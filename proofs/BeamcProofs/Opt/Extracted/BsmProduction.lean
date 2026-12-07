@@ -11,15 +11,6 @@ open BeamcProofs.Ssa (add1_ok bind_eq_ok cast_usize spec_iff_ok)
 open Specret (open_row read_row)
 open MergeBlocks (clone_vals)
 
-private theorem clone_incoming (es : Incoming) :
-    alloc.vec.CloneVec.clone (BuiltinClone (U32 × U32)) es = ok es := by
-  obtain ⟨slice, copied, same⟩ := (spec_iff_ok _ _).mp
-    (Slice.clone_spec (s := es.slice) (clone := (BuiltinClone (U32 × U32)).clone) (fun _ _ => rfl))
-  subst slice
-  unfold alloc.vec.CloneVec.clone
-  change Std.bind (Slice.clone (BuiltinClone (U32 × U32)).clone es.slice) _ = _
-  rw [copied, bind_ok]
-
 structure Hoist (before after : ssa.SsaFunction) (facts next : opt.facts.Facts) (fi h : Usize) where
   block : ssa.SsaBlock
   atHeader : before.blocks.val[h.val]? = some block
@@ -66,119 +57,6 @@ structure Hoist (before after : ssa.SsaFunction) (facts next : opt.facts.Facts) 
   rest : Slice ssa.ValId
   substituted : opt.rewrite.apply_subst prepared
     (substitution.set (UScalar.cast .Usize result) parameter).slice = ok (after, rest)
-
-theorem hoist_one {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
-    {fi h : Usize} {worked : Bool} (run : opt.bsm.hoist_one before facts fi h = ok (worked, after, next)) :
-    (worked = false ∧ after = before ∧ next = facts) ∨ (worked = true ∧ Nonempty (Hoist before after facts next fi h)) := by
-  unfold opt.bsm.hoist_one at run
-  obtain ⟨block, atBlock, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨decision, selected, run⟩ := (bind_eq_ok _ _ _).mp run
-  cases decision with
-  | none =>
-    cases Result.ok_injective run
-    exact .inl ⟨rfl, rfl, rfl⟩
-  | some idx =>
-    obtain ⟨instr, instruction, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨actual, atActual, dsts, args, fail, rfl, _, _⟩, _⟩ := header_start_shape selected
-    have selectedAt := read_row instruction
-    simp only [BeamcProofs.Ssa.deref_val] at atActual
-    have same := Option.some.inj (selectedAt.symm.trans atActual)
-    subst instr
-    simp only [lift, bind_ok] at run
-    obtain ⟨result, resultRead, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨param, paramRead, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨position, positionRead, run⟩ := (bind_eq_ok _ _ _).mp run
-    split at run
-    · cases Result.ok_injective run
-      exact .inl ⟨rfl, rfl, rfl⟩
-    · rename_i present
-      split at run
-      · cases Result.ok_injective run
-        exact .inl ⟨rfl, rfl, rfl⟩
-      · rename_i distinct
-        rw [clone_vals, bind_ok] at run
-        obtain ⟨clean, failure, run⟩ := (bind_eq_ok _ _ _).mp run
-        cases clean <;> simp only [Bool.false_eq_true, ↓reduceIte] at run
-        · cases Result.ok_injective run
-          exact .inl ⟨rfl, rfl, rfl⟩
-        · obtain ⟨marks, classification, run⟩ := (bind_eq_ok _ _ _).mp run
-          obtain ⟨edges, predecessorScan, run⟩ := (bind_eq_ok _ _ _).mp run
-          obtain ⟨group, incomingRead, run⟩ := (bind_eq_ok _ _ _).mp run
-          rw [clone_incoming, bind_ok] at run
-          obtain ⟨empty, emptyCheck, run⟩ := (bind_eq_ok _ _ _).mp run
-          cases empty <;> simp only [Bool.false_eq_true, ↓reduceIte] at run
-          · obtain ⟨allowed, incomingCheck, run⟩ := (bind_eq_ok _ _ _).mp run
-            obtain ⟨possible, sideCheck, run⟩ := (bind_eq_ok _ _ _).mp run
-            cases possible <;> simp only [Bool.false_eq_true, ↓reduceIte] at run
-            · cases Result.ok_injective run
-              exact .inl ⟨rfl, rfl, rfl⟩
-            · obtain ⟨⟨id, modAtom, funAtom, arity, conv, paramTypes, retTypes, blocks, valTypes, fx⟩,
-                  emission, run⟩ := (bind_eq_ok _ _ _).mp run
-              let inserted : ssa.SsaFunction := ⟨id, modAtom, funAtom, arity, conv, paramTypes, retTypes, blocks, valTypes⟩
-              obtain ⟨⟨row, clear⟩, atRow, run⟩ := (bind_eq_ok _ _ _).mp run
-              simp only [core.mem.replace] at run
-              obtain ⟨trim, removal, run⟩ := (bind_eq_ok _ _ _).mp run
-              obtain ⟨⟨emptyRow, write⟩, reopened, run⟩ := (bind_eq_ok _ _ _).mp run
-              obtain ⟨substTable, identity, run⟩ := (bind_eq_ok _ _ _).mp run
-              obtain ⟨⟨_, set⟩, atResult, run⟩ := (bind_eq_ok _ _ _).mp run
-              simp only [alloc.vec.Vec.deref_mut] at run
-              obtain ⟨⟨output, rest⟩, substRun, run⟩ := (bind_eq_ok _ _ _).mp run
-              cases Result.ok_injective run
-              obtain ⟨allowedTrue, noSides⟩ := no_side_entries sideCheck
-              obtain ⟨beforeRemoval, putClear⟩ := open_row atRow
-              obtain ⟨afterClear, putTrim⟩ := open_row reopened
-              obtain ⟨resultSlot, putSubst⟩ := open_row atResult
-              have hasSlot : substTable.val[result.val]?.isSome = true := by
-                rw [cast_usize] at resultSlot
-                rw [resultSlot]
-                rfl
-              refine .inr ⟨rfl, ⟨{
-                block := block
-                atHeader := read_row atBlock
-                index := idx
-                selected := selected
-                dsts := dsts
-                args := args
-                result := result
-                parameter := param
-                fail := fail
-                start := selectedAt
-                dst := read_row resultRead
-                arg := read_row paramRead
-                position := position
-                sourceSlot := positionRead
-                slotPresent := present
-                distinct := distinct
-                failureCheck := failure
-                marks := marks
-                classification := classification
-                edges := edges
-                predecessorScan := predecessorScan
-                incoming := group
-                atIncoming := read_row incomingRead
-                hasIncoming := not_empty emptyCheck
-                accepted := (feasible_incoming (allowedTrue ▸ incomingCheck)).2
-                noSideEntries := noSides
-                inserted := inserted
-                emitted := emit_edges (after := inserted) emission
-                insertedHeader := row
-                beforeRemoval := beforeRemoval
-                trimmed := trim
-                removed := remove_start removal
-                cleared := clear { row with instrs := alloc.vec.Vec.new ssa.SsaInstr }
-                clearHeader := by rw [putClear]
-                emptyHeader := emptyRow
-                reopened := afterClear
-                substitution := substTable
-                identity := identity
-                replaceResult := hasSlot
-                prepared := { inserted with blocks := write { emptyRow with instrs := trim } }
-                preparedEq := by rw [putTrim]
-                rest := rest
-                substituted := by rwa [← putSubst]
-              }⟩⟩
-          · cases Result.ok_injective run
-            exact .inl ⟨rfl, rfl, rfl⟩
 
 theorem Hoist.substitution_slots {before after : ssa.SsaFunction} {facts next : opt.facts.Facts}
     {fi h : Usize} (edit : Hoist before after facts next fi h) :

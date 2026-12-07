@@ -1222,6 +1222,14 @@ fn stamp_vals(s: &mut Stamp, locs: &LocTable, vals: &[ValId]) -> bool {
     ok
 }
 
+fn call_preserved_location(target: Target, webs: &BsWebs, v: ValId, loc: Option<PhysLoc>) -> bool {
+    match loc {
+        Some(PhysLoc::SpillSlot(_)) => true,
+        Some(PhysLoc::Reg(r)) => is_csr(target, r) && webs.of(v) == BS_WEB_NONE,
+        None => false,
+    }
+}
+
 fn all_call_preserved(
     target: Target,
     webs: &BsWebs,
@@ -1232,11 +1240,7 @@ fn all_call_preserved(
     let mut i = 0;
     while i < set.len() {
         let v = set[i];
-        match locs[v.0 as usize] {
-            Some(PhysLoc::SpillSlot(_)) => {}
-            Some(PhysLoc::Reg(r)) if is_csr(target, r) && webs.of(v) == BS_WEB_NONE => {}
-            _ => ok = false,
-        }
+        ok &= call_preserved_location(target, webs, v, locs[v.0 as usize]);
         i += 1;
     }
     ok
@@ -9855,6 +9859,19 @@ fn plan_save_area(
     (off, 8 * n)
 }
 
+fn safepoint_roots(len: usize, saved_csr_mask: u8) -> Vec<StackMapRoot> {
+    if saved_csr_mask == 0 {
+        return Vec::with_capacity(len);
+    }
+    let mut roots = Vec::with_capacity(len + 1);
+    roots.push(StackMapRoot {
+        loc_kind: GcLocKind::SavedCsrMask,
+        root_kind: GcRootKind::TaggedTerm,
+        reg_or_slot: saved_csr_mask as i16,
+    });
+    roots
+}
+
 fn map_safepoints(
     low: &LowFunction,
     target: Target,
@@ -9885,14 +9902,7 @@ fn map_safepoints(
             continue;
         }
         let cold = is_cold_safepoint(f, consts, webs, sp.block as usize, sp.instr as usize);
-        let mut roots = Vec::with_capacity(sp.roots.len() + usize::from(saved_csr_mask != 0));
-        if saved_csr_mask != 0 {
-            roots.push(StackMapRoot {
-                loc_kind: GcLocKind::SavedCsrMask,
-                root_kind: GcRootKind::TaggedTerm,
-                reg_or_slot: saved_csr_mask as i16,
-            });
-        }
+        let mut roots = safepoint_roots(sp.roots.len(), saved_csr_mask);
         let mut wi = 0;
         while wi < web_seen.len() {
             web_seen[wi] = false;
@@ -10132,20 +10142,24 @@ fn can_elide_entry_reds(f: &SsaFunction, consts: &[Option<u64>]) -> bool {
     let mut ok = has_entry_reds;
     let mut b = 0;
     while ok && b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while ok && k < blk.instrs.len() {
-            if instr_blocks_acyclic_leaf(f, consts, &blk.instrs[k], b) {
-                ok = false;
-            }
-            k += 1;
-        }
-        if ok && term_blocks_acyclic_leaf(&blk.term, b) {
-            ok = false;
-        }
+        ok = block_allows_entry_reds_elision(f, consts, b);
         b += 1;
     }
     ok
+}
+
+fn block_allows_entry_reds_elision(f: &SsaFunction, consts: &[Option<u64>], b: usize) -> bool {
+    let blk = &f.blocks[b];
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < blk.instrs.len() {
+        ok = !instr_blocks_acyclic_leaf(f, consts, &blk.instrs[k], b);
+        k += 1;
+    }
+    if !ok {
+        return false;
+    }
+    !term_blocks_acyclic_leaf(&blk.term, b)
 }
 
 fn strip_frame_ops(mut ops: Vec<MachOp>) -> Vec<MachOp> {
@@ -10163,6 +10177,19 @@ fn strip_frame_ops(mut ops: Vec<MachOp>) -> Vec<MachOp> {
         i += 1;
     }
     out
+}
+
+fn finish_frame_ops(
+    target: Target,
+    content: u32,
+    saved_csr_mask: u8,
+    frame: u32,
+    ops: Vec<MachOp>,
+) -> (u32, Vec<MachOp>) {
+    if can_elide_zero_frame(target, content, saved_csr_mask, &ops) {
+        return (0, strip_frame_ops(ops));
+    }
+    (frame, ops)
 }
 
 fn safepoint_block_offsets(num_blocks: usize, safepoints: &[crate::lower_rt::Safepoint]) -> Vec<u32> {
@@ -10280,11 +10307,7 @@ pub fn select_function(
     let mut all = merge_function_ops(frame, grow_hot_start, s.ops, s.cold);
     append_propagation(&mut all, s.propagate_used, s.propagate, ri.rets[0], frame);
     omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
-    let mut frame = frame;
-    if can_elide_zero_frame(target, content, saved_csr_mask, &all) {
-        all = strip_frame_ops(all);
-        frame = 0;
-    }
+    let (frame, all) = finish_frame_ops(target, content, saved_csr_mask, frame, all);
     let pre = peephole::elide_fallthrough_jmps(&all);
     let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
     ops = peephole::run(&ops, &mut s.jump_tables, &mut s.next_label, &ri, target);

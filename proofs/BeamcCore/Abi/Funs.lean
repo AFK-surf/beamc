@@ -891,6 +891,8 @@ def abi.GcLocKind.Insts.CoreFmtDebug.fmt
   | abi.GcLocKind.PhysReg => core.fmt.Formatter.write_str f (toStr "PhysReg")
   | abi.GcLocKind.StackSlot =>
     core.fmt.Formatter.write_str f (toStr "StackSlot")
+  | abi.GcLocKind.SavedCsrMask =>
+    core.fmt.Formatter.write_str f (toStr "SavedCsrMask")
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::GcLocKind}]
     Source: 'crates/beamc-core/src/abi.rs', lines 199:9-199:14 -/
@@ -954,7 +956,7 @@ impl_def abi.GcLocKind.Insts.CoreCmpEq : core.cmp.Eq abi.GcLocKind := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapRoot}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:9-206:14
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:9-210:14
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreFmtDebug.fmt
   (self : abi.StackMapRoot) (f : core.fmt.Formatter) :
@@ -968,21 +970,21 @@ def abi.StackMapRoot.Insts.CoreFmtDebug.fmt
     "StackMapRoot loc_kind root_kind reg_or_slot") dyn dyn1 dyn2
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:9-206:14 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:9-210:14 -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreFmtDebug : core.fmt.Debug abi.StackMapRoot := {
   fmt := abi.StackMapRoot.Insts.CoreFmtDebug.fmt
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapRoot}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:16-206:21
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:16-210:21
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreCloneClone.clone
   (self : abi.StackMapRoot) : Result abi.StackMapRoot := do
   ok self
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:16-206:21 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:16-210:21 -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreCloneClone : core.clone.Clone abi.StackMapRoot
   := {
@@ -990,7 +992,7 @@ def abi.StackMapRoot.Insts.CoreCloneClone : core.clone.Clone abi.StackMapRoot
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::Copy for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:23-206:27 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:23-210:27 -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreMarkerCopy : core.marker.Copy abi.StackMapRoot
   := {
@@ -998,14 +1000,14 @@ def abi.StackMapRoot.Insts.CoreMarkerCopy : core.marker.Copy abi.StackMapRoot
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:29-206:38 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:29-210:38 -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.StackMapRoot := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapRoot> for beamc_core::abi::StackMapRoot}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:29-206:38
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:29-210:38
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot.eq
   (self : abi.StackMapRoot) (other : abi.StackMapRoot) : Result Bool := do
@@ -1022,7 +1024,7 @@ def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapRoot> for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:29-206:38 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:29-210:38 -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot : core.cmp.PartialEq
   abi.StackMapRoot abi.StackMapRoot := {
@@ -1030,14 +1032,14 @@ def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot : core.cmp.PartialEq
 }
 
 /-- [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapRoot}::assert_fields_are_eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:40-206:42
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:40-210:42
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreCmpEq.assert_fields_are_eq
   (self : abi.StackMapRoot) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 206:40-206:42 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 210:40-210:42 -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapRoot := {
   partialEqInst := abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot
@@ -1045,7 +1047,7 @@ def abi.StackMapRoot.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapRoot := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapEntry}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:9-213:14
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:9-217:14
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreFmtDebug.fmt
   (self : abi.StackMapEntry) (f : core.fmt.Formatter) :
@@ -1060,7 +1062,7 @@ def abi.StackMapEntry.Insts.CoreFmtDebug.fmt
     "StackMapEntry pc_offset frame_size roots") dyn dyn1 dyn2
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:9-213:14 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:9-217:14 -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreFmtDebug : core.fmt.Debug abi.StackMapEntry
   := {
@@ -1068,7 +1070,7 @@ def abi.StackMapEntry.Insts.CoreFmtDebug : core.fmt.Debug abi.StackMapEntry
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapEntry}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:16-213:21
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:16-217:21
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreCloneClone.clone
   (self : abi.StackMapEntry) : Result abi.StackMapEntry := do
@@ -1079,7 +1081,7 @@ def abi.StackMapEntry.Insts.CoreCloneClone.clone
   ok { pc_offset := i, frame_size := i1, roots := v }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:16-213:21 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:16-217:21 -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreCloneClone : core.clone.Clone abi.StackMapEntry
   := {
@@ -1087,14 +1089,14 @@ def abi.StackMapEntry.Insts.CoreCloneClone : core.clone.Clone abi.StackMapEntry
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:23-213:32 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:23-217:32 -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.StackMapEntry := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapEntry> for beamc_core::abi::StackMapEntry}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:23-213:32
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:23-217:32
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry.eq
   (self : abi.StackMapEntry) (other : abi.StackMapEntry) : Result Bool := do
@@ -1109,7 +1111,7 @@ def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapEntry> for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:23-213:32 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:23-217:32 -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry : core.cmp.PartialEq
   abi.StackMapEntry abi.StackMapEntry := {
@@ -1117,14 +1119,14 @@ def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry : core.cmp.PartialEq
 }
 
 /-- [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapEntry}::assert_fields_are_eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:34-213:36
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:34-217:36
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreCmpEq.assert_fields_are_eq
   (self : abi.StackMapEntry) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 213:34-213:36 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 217:34-217:36 -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapEntry := {
   partialEqInst := abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry
@@ -1133,7 +1135,7 @@ def abi.StackMapEntry.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapEntry := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::PclnEntry}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:9-220:14
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:9-224:14
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreFmtDebug.fmt
   (self : abi.PclnEntry) (f : core.fmt.Formatter) :
@@ -1152,14 +1154,14 @@ def abi.PclnEntry.Insts.CoreFmtDebug.fmt
     "PclnEntry pc_offset mod_atom fun_atom arity line inline_parent") s
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:9-220:14 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:9-224:14 -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreFmtDebug : core.fmt.Debug abi.PclnEntry := {
   fmt := abi.PclnEntry.Insts.CoreFmtDebug.fmt
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::PclnEntry}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:16-220:21
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:16-224:21
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreCloneClone.clone
   (self : abi.PclnEntry) : Result abi.PclnEntry := do
@@ -1180,21 +1182,21 @@ def abi.PclnEntry.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:16-220:21 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:16-224:21 -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreCloneClone : core.clone.Clone abi.PclnEntry := {
   clone := abi.PclnEntry.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:23-220:32 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:23-224:32 -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.PclnEntry := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::PclnEntry> for beamc_core::abi::PclnEntry}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:23-220:32
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:23-224:32
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry.eq
   (self : abi.PclnEntry) (other : abi.PclnEntry) : Result Bool := do
@@ -1215,7 +1217,7 @@ def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::PclnEntry> for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:23-220:32 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:23-224:32 -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry : core.cmp.PartialEq
   abi.PclnEntry abi.PclnEntry := {
@@ -1223,14 +1225,14 @@ def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry : core.cmp.PartialEq
 }
 
 /-- [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::PclnEntry}::assert_fields_are_eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:34-220:36
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:34-224:36
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreCmpEq.assert_fields_are_eq
   (self : abi.PclnEntry) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 220:34-220:36 -/
+    Source: 'crates/beamc-core/src/abi.rs', lines 224:34-224:36 -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreCmpEq : core.cmp.Eq abi.PclnEntry := {
   partialEqInst := abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry
@@ -1238,7 +1240,7 @@ def abi.PclnEntry.Insts.CoreCmpEq : core.cmp.Eq abi.PclnEntry := {
 }
 
 /-- [beamc_core::mach::X86_ALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 477:0-477:64
+    Source: 'crates/beamc-core/src/mach.rs', lines 480:0-480:64
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_ALLOC : Array Std.U8 10#usize :=
@@ -1247,21 +1249,21 @@ def mach.X86_ALLOC : Array Std.U8 10#usize :=
     ]
 
 /-- [beamc_core::mach::X86_ARGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 478:0-478:49
+    Source: 'crates/beamc-core/src/mach.rs', lines 486:0-486:49
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_ARGS : Array Std.U8 6#usize :=
   Array.make 6#usize [ 7#u8, 6#u8, 2#u8, 1#u8, 8#u8, 9#u8 ]
 
 /-- [beamc_core::mach::X86_RETS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 479:0-479:49
+    Source: 'crates/beamc-core/src/mach.rs', lines 487:0-487:49
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_RETS : Array Std.U8 6#usize :=
   Array.make 6#usize [ 0#u8, 2#u8, 1#u8, 6#u8, 7#u8, 8#u8 ]
 
 /-- [beamc_core::mach::A64_ALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 480:0-482:2
+    Source: 'crates/beamc-core/src/mach.rs', lines 488:0-490:2
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_ALLOC : Array Std.U8 22#usize :=
@@ -1271,14 +1273,14 @@ def mach.A64_ALLOC : Array Std.U8 22#usize :=
     ]
 
 /-- [beamc_core::mach::A64_ARGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 483:0-483:55
+    Source: 'crates/beamc-core/src/mach.rs', lines 494:0-494:55
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_ARGS : Array Std.U8 8#usize :=
   Array.make 8#usize [ 0#u8, 1#u8, 2#u8, 3#u8, 4#u8, 5#u8, 6#u8, 7#u8 ]
 
 /-- [beamc_core::mach::X86_FALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 486:0-486:90
+    Source: 'crates/beamc-core/src/mach.rs', lines 497:0-497:90
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_FALLOC : Array Std.U8 14#usize :=
@@ -1288,7 +1290,7 @@ def mach.X86_FALLOC : Array Std.U8 14#usize :=
     ]
 
 /-- [beamc_core::mach::A64_FALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 490:0-492:2
+    Source: 'crates/beamc-core/src/mach.rs', lines 501:0-503:2
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_FALLOC : Array Std.U8 22#usize :=
@@ -1299,7 +1301,7 @@ def mach.A64_FALLOC : Array Std.U8 22#usize :=
     ]
 
 /-- [beamc_core::mach::X86_REGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 494:0-509:2
+    Source: 'crates/beamc-core/src/mach.rs', lines 505:0-520:2
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_REGS : mach.RegInfo :=
@@ -1318,14 +1320,14 @@ def mach.X86_REGS : mach.RegInfo :=
     reds := 14#u8,
     heap := 13#u8,
     cret := 0#u8,
-    stack_slack := 16#i32,
+    stack_slack := 32#i32,
     falloc := s3,
     fs0 := 46#u8,
     fs1 := 47#u8
   }
 
 /-- [beamc_core::mach::A64_REGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 511:0-526:2
+    Source: 'crates/beamc-core/src/mach.rs', lines 522:0-537:2
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_REGS : mach.RegInfo :=
@@ -1344,7 +1346,7 @@ def mach.A64_REGS : mach.RegInfo :=
     reds := 27#u8,
     heap := 26#u8,
     cret := 0#u8,
-    stack_slack := 0#i32,
+    stack_slack := 32#i32,
     falloc := s3,
     fs0 := 62#u8,
     fs1 := 63#u8

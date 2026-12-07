@@ -392,7 +392,7 @@ theorem emit_moves (e0 : A64Emitter) (ops : Slice mach.MachOp) (labels : U32) (s
   let st : OpsState :=
     { labels := ls, fix_pos := alloc.vec.Vec.new _, fix_label := alloc.vec.Vec.new _,
       fix_kind := alloc.vec.Vec.new _, sp_pcs := sp, relocs := alloc.vec.Vec.new _,
-      func_fixups := alloc.vec.Vec.new _, bad := false }
+      func_fixups := alloc.vec.Vec.new _, saved_csr_mask := 0#u8, bad := false }
   obtain ⟨e, ws, emitted, bytes, paired⟩ := emit_loop e0 st ops pb fragment room
   have patch : encode.aarch64.emit_ops_loop1 e st 0#usize =
       ok (e, st.sp_pcs, st.relocs, st.func_fixups, st.bad) := by

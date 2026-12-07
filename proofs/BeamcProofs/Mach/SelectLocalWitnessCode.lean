@@ -10,12 +10,16 @@ def vec (rows : List α) (bounded : rows.length ≤ Usize.max := by scalar_tac) 
 
 def flags : Slice Bool := Slice.from [true] (by scalar_tac)
 
-def rawRows : List mach.MachOp :=
+def mergedRows : List mach.MachOp :=
   [.FrameEnter 8#u32, .Label 0#u32, .MovRI 0#u8 383#u64, .FrameExit 8#u32, .Ret]
 
-def cleanedRows : List mach.MachOp :=
-  [.FrameEnter 8#u32, .MovRI 0#u8 383#u64, .FrameExit 8#u32, .Ret]
+def rawRows : List mach.MachOp :=
+  [.Label 0#u32, .MovRI 0#u8 383#u64, .Ret]
 
+def cleanedRows : List mach.MachOp :=
+  [.MovRI 0#u8 383#u64, .Ret]
+
+def mergedOps := vec mergedRows (by unfold mergedRows; scalar_tac)
 def raw := vec rawRows (by unfold rawRows; scalar_tac)
 def clean := vec cleanedRows (by unfold cleanedRows; scalar_tac)
 def tables : Slice mach.JumpTable := Slice.from [] (by scalar_tac)

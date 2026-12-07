@@ -250,10 +250,15 @@ private theorem yieldOrdinary :
   have atVal := congrArg (fun x : Isize => x.val) equal
   scalar_tac
 
-/-- Production reduction checks perform the clamped debit, jump to the
+/-- On an acyclic bounded entry, selection may omit the initial debit. -/
+def RetainedRedsCheck (s : mach.Sel) : Prop :=
+  s.elide_entry_reds = false ∨ s.cur_b ≠ 0#usize ∨ s.cur_k ≠ 0#usize
+
+/-- Retained production reduction checks perform the clamped debit, jump to the
     yield stub when required, and return to hot emission after that stub. -/
 theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
-    (hot : s.in_cold = false) (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out)) :
+    (hot : s.in_cold = false) (retained : RetainedRedsCheck s)
+    (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out)) :
     let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
     ∃ slow back point args atRejoin,
       out.ops.val = s.ops.val ++ redsCheckOps s.ri.reds debit slow back ∧
@@ -263,32 +268,39 @@ theorem sel_instr_reds_check {s out : mach.Sel} {cost : U32}
   have amount : (if cost > 4095#u32 then ok 4095#i32 else ok (UScalar.hcast .I32 cost)) =
       ok (if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost) := by
     split <;> simp_all
-  simp only [mach.sel_instr, amount, bind_ok] at run
-  obtain ⟨⟨slow, labelled⟩, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨back, rejoin⟩, rejoinRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨point, numbered⟩, pointRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, debitRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, branchRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨atRejoin, backRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨args, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  have first := labelKeepsCode labelRun
-  have second := labelKeepsCode rejoinRun
-  have numbered := safepointKeepsCode pointRun
-  have numberedHot := numbered.2.1.trans (second.2.1.trans (first.2.1.trans hot))
-  obtain ⟨debitRows, debitHot, _⟩ := emit_hot_append numberedHot debitRun
-  obtain ⟨branchRows, branchHot, _⟩ := emit_hot_append debitHot branchRun
-  obtain ⟨backRows, _, _⟩ := emit_hot_append branchHot backRun
-  obtain ⟨kept, outHot, _⟩ := coldRuntimeRows yieldOrdinary run
-  refine ⟨slow, back, point, args, atRejoin, ?_, outHot, ?_, run⟩
-  · rw [kept, backRows, branchRows, debitRows, numbered.1, second.1, first.1]
-    simp [redsCheckOps, List.append_assoc]
-  · rw [hotEmitKeepsCold branchHot backRun, hotEmitKeepsCold debitHot branchRun,
-      hotEmitKeepsCold numberedHot debitRun, numbered.2.2, second.2.2, first.2.2]
+  rcases retained with disabled | block | instr
+  all_goals
+    first
+    | simp only [mach.sel_instr, disabled, Bool.false_eq_true, ite_false, amount, bind_ok] at run
+    | simp only [mach.sel_instr, ite_eq_right block, ite_self, amount, bind_ok] at run
+    | simp only [mach.sel_instr, ite_eq_right instr, ite_self, amount, bind_ok] at run
+  all_goals
+    obtain ⟨⟨slow, labelled⟩, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨back, rejoin⟩, rejoinRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨point, numbered⟩, pointRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, debitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, branchRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨atRejoin, backRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨args, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    have first := labelKeepsCode labelRun
+    have second := labelKeepsCode rejoinRun
+    have numbered := safepointKeepsCode pointRun
+    have numberedHot := numbered.2.1.trans (second.2.1.trans (first.2.1.trans hot))
+    obtain ⟨debitRows, debitHot, _⟩ := emit_hot_append numberedHot debitRun
+    obtain ⟨branchRows, branchHot, _⟩ := emit_hot_append debitHot branchRun
+    obtain ⟨backRows, _, _⟩ := emit_hot_append branchHot backRun
+    obtain ⟨kept, outHot, _⟩ := coldRuntimeRows yieldOrdinary run
+    refine ⟨slow, back, point, args, atRejoin, ?_, outHot, ?_, run⟩
+    · rw [kept, backRows, branchRows, debitRows, numbered.1, second.1, first.1]
+      simp [redsCheckOps, List.append_assoc]
+    · rw [hotEmitKeepsCold branchHot backRun, hotEmitKeepsCold debitHot branchRun,
+        hotEmitKeepsCold numberedHot debitRun, numbered.2.2, second.2.2, first.2.2]
 
 /-- With enough reductions, the selected instructions fall through to the
     next hot instruction with exactly the production debit applied. -/
 theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState} {tail : List mach.MachOp}
-    (hot : s.in_cold = false) (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out))
+    (hot : s.in_cold = false) (retained : RetainedRedsCheck s)
+    (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out))
     (entry : m.pc = s.ops.val.length) (reds : IsGpr s.ri.reds)
     (enough : (m.regs s.ri.reds.val).sle
       ((if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost).bv.signExtend 64) = false) :
@@ -298,7 +310,7 @@ theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState} {tail 
       finish.mem = m.mem ∧
       (∀ r, r ≠ s.ri.reds.val → finish.regs r = m.regs r) ∧ out.in_cold = false := by
   let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
-  obtain ⟨slow, back, _, _, _, rows, outHot, _, _⟩ := sel_instr_reds_check hot run
+  obtain ⟨slow, back, _, _, _, rows, outHot, _, _⟩ := sel_instr_reds_check hot retained run
   have valid : FragmentFallsThrough m (redsCheckOps s.ri.reds debit slow back) := by
     refine ⟨reds, ?_, trivial, trivial⟩
     simpa only [FallsThrough, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
@@ -528,7 +540,8 @@ theorem heap_check_cold_path {s out : mach.Sel} {words : U32} {bytes : I32} {m :
 /-- When the reductions test branches, it enters the emitted Yield stub.
     The same cold code contains the safepointed runtime call and its rejoin jump. -/
 theorem reds_check_cold_path {s out : mach.Sel} {cost : U32} {m : MState}
-    (hot : s.in_cold = false) (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out))
+    (hot : s.in_cold = false) (retained : RetainedRedsCheck s)
+    (run : mach.sel_instr s (.RedsCheck cost) = ok (.Ok (), out))
     (entry : m.pc = s.ops.val.length) (reds : IsGpr s.ri.reds)
     (spent : (m.regs s.ri.reds.val).sle
       ((if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost).bv.signExtend 64) = true) :
@@ -543,7 +556,7 @@ theorem reds_check_cold_path {s out : mach.Sel} {cost : U32} {m : MState}
   dsimp only
   let debit := if cost > 4095#u32 then 4095#i32 else UScalar.hcast .I32 cost
   let prep := [mach.MachOp.AluRI .Sub s.ri.reds debit]
-  obtain ⟨slow, back, point, _, _, hotRows, _, oldCold, coldRun⟩ := sel_instr_reds_check hot run
+  obtain ⟨slow, back, point, _, _, hotRows, _, oldCold, coldRun⟩ := sel_instr_reds_check hot retained run
   obtain ⟨_, _, setup, restores, coldRows⟩ := coldRuntimeRows yieldOrdinary coldRun
   rw [oldCold] at coldRows
   have valid : FragmentFallsThrough m prep := ⟨reds, trivial⟩

@@ -10,46 +10,30 @@ open BeamcProofs.Spec.Mach (Star)
 
 private theorem raw_labels_unique (label : U32) (i j : Nat)
     (left : LabelAt rawRows label i) (right : LabelAt rawRows label j) : i = j := by
-  have atOne (k : Nat) (found : LabelAt rawRows label k) : k = 1 := by
+  have atLabel (k : Nat) (found : LabelAt rawRows label k) : k = 0 := by
     have bounded := BeamcProofs.Sim.getSome_lt found
-    change k < 5 at bounded
+    change k < 3 at bounded
     interval_cases k <;> simp [LabelAt, rawRows] at found ⊢
-  exact (atOne i left).trans (atOne j right).symm
+  exact (atLabel i left).trans (atLabel j right).symm
 
 private abbrev sp := mach.X86_REGS.sp
-private abbrev frame := (8#u32 : U32)
 
 private theorem raw_entry (m : MState) (entry : m.pc = 0) :
     ∃ last, Star (functionLTS .LinuxX86_64 sp rawRows) m [] last ∧
-      rawRows[last.pc]? = some (.FrameExit frame) ∧
-      rawRows[last.pc + 1]? = some .Ret ∧
-      let exited := (frameEffect .LinuxX86_64 sp false frame last).adv
-      exited.regs 0 = 383#64 ∧ exited.mem = m.mem := by
-  let entered := (frameEffect .LinuxX86_64 sp true frame m).adv
-  let last := (entered.adv.set 0 383#64).adv
-  have bound : frame ≤ mach.MAX_FRAME_BYTES := by unfold mach.MAX_FRAME_BYTES; scalar_tac
-  have start : FunctionStep .LinuxX86_64 sp rawRows m entered :=
-    .enterFrame bound (by rw [entry]; rfl)
-  have enteredAt : entered.pc = 1 := by
-    change (frameEffect .LinuxX86_64 sp true frame m).pc + 1 = 1
-    rw [frameEffect_pc, entry]
-  have label : MachStep rawRows entered entered.adv :=
-    .label (l := 0#u32) (by rw [enteredAt]; rfl)
-  have moved : MachStep rawRows entered.adv last :=
+      rawRows[last.pc]? = some .Ret ∧ last.regs 0 = 383#64 ∧ last.mem = m.mem := by
+  let last := (m.adv.set 0 383#64).adv
+  have label : MachStep rawRows m m.adv := .label (l := 0#u32) (by rw [entry]; rfl)
+  have moved : MachStep rawRows m.adv last :=
     .movRI (d := 0#u8) (imm := 383#u64) (by
-      change rawRows[entered.pc + 1]? = _
-      rw [enteredAt]
+      change rawRows[m.pc + 1]? = _
+      rw [entry]
       rfl) (by change (0 : Nat) < 32; decide)
-  have atLast : last.pc = 3 := by
-    change entered.pc + 1 + 1 = 3
-    rw [enteredAt]
-  refine ⟨last, .step (e := none) ⟨rfl, start⟩ (.step (e := none) ⟨rfl, .localStep label⟩
-    (.single (e := none) ⟨rfl, .localStep moved⟩)), ?_, ?_, ?_⟩
-  · rw [atLast]
+  refine ⟨last, .step (e := none) ⟨rfl, .localStep label⟩
+    (.single (e := none) ⟨rfl, .localStep moved⟩), ?_, ?_⟩
+  · change rawRows[m.pc + 1 + 1]? = some .Ret
+    rw [entry]
     rfl
-  · rw [atLast]
-    rfl
-  · simp [last, entered, frameEffect, sp, mach.X86_REGS, MState.adv, MState.set, MState.setFlags]
+  · simp [last, MState.adv, MState.set]
 
 /-- Actual selection of a nonempty SSA function reaches its ABI return
     through the fixed-point peephole refinement and the target barrier pass. -/
@@ -59,16 +43,15 @@ theorem select_local_from_entry (m : MState) (entry : m.pc = 0) :
     (∃ finish, Star (functionLTS .LinuxX86_64 sp machine.ops.val) m [] finish ∧
       machine.ops.val[finish.pc]? = some .Ret ∧ finish.regs 0 = 383#64 ∧ finish.mem = m.mem) := by
   refine ⟨selected_function, ?_⟩
-  apply select_function_cfg_refines entry selected_function (ri := mach.X86_REGS) rfl
+  apply select_function_cfg_return_refines entry selected_function (ri := mach.X86_REGS) rfl
     (Q := fun last => last.regs 0 = 383#64 ∧ last.mem = m.mem)
   · rintro a b agree ⟨value, mem⟩
     exact ⟨(agree.2 0 (AbiExitRegister.firstReturn _ _)).trans value, agree.1.trans mem⟩
   · intro s prologue selected grow count live offsets merged points init abi _ targetAt
       _ _ _ _ prologueRun blocks merge pointsCount post
     have registers : s.ri = mach.X86_REGS := Result.ok_injective abi.symm
-    have frameSize : s.frame = frame := post.frame.symm
     have observedRows := selected_rows init prologueRun blocks merge pointsCount
-    have mergedEq : merged = raw := alloc.vec.Vec.ext _ _ (congrArg Rows.ops observedRows)
+    have mergedEq : merged = mergedOps := alloc.vec.Vec.ext _ _ (congrArg Rows.ops observedRows)
     have noPropagation : selected.propagate_used = false := congrArg Rows.propagation observedRows
     have noSkipped : selected.skipped_safepoints.val = [] := congrArg Rows.skipped observedRows
     have rejoin : selected.rejoin = vec ([] : List (U32 × U64)) := congrArg Rows.rejoin observedRows
@@ -77,6 +60,8 @@ theorem select_local_from_entry (m : MState) (entry : m.pc = 0) :
     have tableRead : selected.jump_tables.deref = tables := by rw [tabVec]; rfl
     have tableMut : selected.jump_tables.deref_mut.1 = tables := by rw [tabVec]; rfl
     subst merged
+    have frameAt : finishSelectedFrame s machine.saved_csr_mask mergedOps =
+        ok (machine.frame_size, raw) := selected_frame init
     have unique : ∀ label i j, LabelAt raw.val label i → LabelAt raw.val label j → i = j :=
       raw_labels_unique
     have forward : mach.forward_spill_loads raw.deref s.ri selected.rejoin.deref selected.next_label
@@ -93,10 +78,11 @@ theorem select_local_from_entry (m : MState) (entry : m.pc = 0) :
     have inputValid : valid raw.val selected.jump_tables.deref_mut.1 selected.next_label := by
       rw [tableMut, numLabels]
       exact ⟨.inl rfl, rfl, rfl⟩
-    have refines := post.cfg_refines noPropagation noSkipped unique actual_elision forward rfl peephole
+    have refines := post.cfg_refines noPropagation noSkipped frameAt unique actual_elision forward rfl peephole
       passes inputValid
-    obtain ⟨last, trace, atExit, atRet, result⟩ := raw_entry m entry
-    rw [targetAt, registers, frameSize]
-    exact ⟨last, by simpa only [targetAt, registers] using refines, trace, atExit, atRet, result⟩
+    obtain ⟨last, trace, atRet, result⟩ := raw_entry m entry
+    refine ⟨raw, last, frameAt, refines, ?_, atRet, result⟩
+    rw [targetAt, registers]
+    exact trace
 
 end BeamcProofs.Mach.SelectRefinement.LocalWitness

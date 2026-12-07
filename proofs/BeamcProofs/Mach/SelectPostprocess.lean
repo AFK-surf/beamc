@@ -724,7 +724,7 @@ private theorem unrenumbered_layout_input
     (empty : skipped.val = [])
     (propagate : mach.append_propagation merged false label reg frame = ok propagated)
     (omitRun : mach.omit_safepoints propagated.deref_mut.1 points skipped = ok (renumbered, mapped)) :
-    (propagated.deref_mut.2 renumbered).deref = merged.deref := by
+    propagated.deref_mut.2 renumbered = merged := by
   change ok merged = ok propagated at propagate
   cases Result.ok_injective propagate
   have noSkipped : core.slice.Slice.is_empty skipped = ok true := by
@@ -740,24 +740,27 @@ private theorem unrenumbered_layout_input
 theorem FunctionPostprocess.peephole_layouts
     {s selected : mach.Sel} {merged : alloc.vec.Vec mach.MachOp}
     {points : alloc.vec.Vec mach.MachSafepoint} {out : mach.PhysMachFunction}
-    {pruned forwarded cleaned : alloc.vec.Vec mach.MachOp}
+    {framed pruned forwarded cleaned : alloc.vec.Vec mach.MachOp}
     {tables : Slice mach.JumpTable} {labels : U32}
     (post : FunctionPostprocess s selected merged points out)
     (unusedPropagation : selected.propagate_used = false)
     (noSkipped : selected.skipped_safepoints.val = [])
-    (unique : ∀ label i j, LabelAt merged.val label i → LabelAt merged.val label j → i = j)
-    (elision : mach.peephole.elide_fallthrough_jmps merged.deref = ok pruned)
+    (frame : finishSelectedFrame s out.saved_csr_mask merged = ok (out.frame_size, framed))
+    (unique : ∀ label i j, LabelAt framed.val label i → LabelAt framed.val label j → i = j)
+    (elision : mach.peephole.elide_fallthrough_jmps framed.deref = ok pruned)
     (forwarding : mach.forward_spill_loads pruned.deref s.ri selected.rejoin.deref selected.next_label
       selected.jump_tables.deref = ok forwarded)
     (spill : pruned.val = forwarded.val)
     (peephole : mach.peephole.run forwarded.deref selected.jump_tables.deref_mut.1 selected.next_label
       s.ri s.target = ok (cleaned, tables, labels))
-    : (∃ map, FinalLayout merged.val forwarded.val map) ∧
+    : (∃ map, FinalLayout framed.val forwarded.val map) ∧
       (∃ map, FinalLayout cleaned.val out.ops.val map) := by
-  obtain ⟨ret, propagated, renumbered, pruned', forwarded', cleaned', tables', labels',
-    _, propagate, renumber, elide, forward, clean, barrier, _, _⟩ := post.stages
+  obtain ⟨ret, propagated, renumbered, framed', pruned', forwarded', cleaned', tables', labels',
+    _, propagate, renumber, prepared, elide, forward, clean, barrier, _, _⟩ := post.stages
   rw [unusedPropagation] at propagate
-  rw [unrenumbered_layout_input (by simpa only [deref_val] using noSkipped) propagate renumber] at elide
+  rw [unrenumbered_layout_input (by simpa only [deref_val] using noSkipped) propagate renumber] at prepared
+  have frameRows := (Prod.mk.inj (Result.ok_injective (frame.symm.trans prepared))).2
+  subst framed'
   cases Result.ok_injective (elision.symm.trans elide)
   cases Result.ok_injective (forwarding.symm.trans forward)
   cases Result.ok_injective (peephole.symm.trans clean)
@@ -771,13 +774,14 @@ theorem FunctionPostprocess.peephole_layouts
 theorem FunctionPostprocess.layout_of_label_cleanup
     {s selected : mach.Sel} {merged : alloc.vec.Vec mach.MachOp}
     {points : alloc.vec.Vec mach.MachSafepoint} {out : mach.PhysMachFunction}
-    {pruned forwarded cleaned : alloc.vec.Vec mach.MachOp}
+    {framed pruned forwarded cleaned : alloc.vec.Vec mach.MachOp}
     {tables : Slice mach.JumpTable} {labels : U32} {remove : U32 → Bool}
     (post : FunctionPostprocess s selected merged points out)
     (unusedPropagation : selected.propagate_used = false)
     (noSkipped : selected.skipped_safepoints.val = [])
-    (unique : ∀ label i j, LabelAt merged.val label i → LabelAt merged.val label j → i = j)
-    (elision : mach.peephole.elide_fallthrough_jmps merged.deref = ok pruned)
+    (frame : finishSelectedFrame s out.saved_csr_mask merged = ok (out.frame_size, framed))
+    (unique : ∀ label i j, LabelAt framed.val label i → LabelAt framed.val label j → i = j)
+    (elision : mach.peephole.elide_fallthrough_jmps framed.deref = ok pruned)
     (forwarding : mach.forward_spill_loads pruned.deref s.ri selected.rejoin.deref selected.next_label
       selected.jump_tables.deref = ok forwarded)
     (spill : pruned.val = forwarded.val)
@@ -787,9 +791,9 @@ theorem FunctionPostprocess.layout_of_label_cleanup
     (unused : ∀ label, remove label = true → ∀ pc : Nat,
       forwarded.val[pc]? ≠ some (mach.MachOp.Jmp label) ∧
         ∀ cc, forwarded.val[pc]? ≠ some (mach.MachOp.Jcc cc label)) :
-    ∃ pcMap, FinalLayout merged.val out.ops.val pcMap := by
+    ∃ pcMap, FinalLayout framed.val out.ops.val pcMap := by
   obtain ⟨⟨em, elided⟩, ⟨bm, blocked⟩⟩ :=
-    post.peephole_layouts unusedPropagation noSkipped unique elision forwarding spill peephole
+    post.peephole_layouts unusedPropagation noSkipped frame unique elision forwarding spill peephole
   obtain ⟨cm, cleaned⟩ := dead_labels_layout cleanup unused
   exact ⟨bm ∘ (cm ∘ em), (elided.trans cleaned).trans blocked⟩
 

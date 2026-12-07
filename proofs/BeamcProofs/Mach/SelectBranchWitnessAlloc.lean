@@ -236,7 +236,7 @@ private def subtractEmptyLocs : alloc.vec.Vec (Option witness.PhysLoc) :=
 
 private theorem subtractInterference : mach.validate_regalloc_w_loop2 subtractFunc.id subtractFunc.mod_atom subtractFunc.fun_atom
     subtractFunc.arity subtractFunc.conv subtractFunc.param_types subtractFunc.ret_types subtractFunc.blocks
-    subtractFunc.val_types subtractLive webs subtractLocs true 0#usize
+    subtractFunc.val_types subtractLive webs Target.LinuxX86_64 subtractLocs true 0#usize
     ⟨regMarks 0#u32 0#u32 0#u32, 0#u32⟩ = ok true := by
   rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
 
@@ -273,7 +273,7 @@ private theorem validateSubtract :
   rw [defs, bind_ok]
   change Std.bind (mach.validate_regalloc_w_loop2 subtractFunc.id subtractFunc.mod_atom subtractFunc.fun_atom
     subtractFunc.arity subtractFunc.conv subtractFunc.param_types subtractFunc.ret_types subtractFunc.blocks
-    subtractFunc.val_types subtractLive webs subtractLocs true 0#usize ⟨zeroMarks, 0#u32⟩) _ = _
+    subtractFunc.val_types subtractLive webs Target.LinuxX86_64 subtractLocs true 0#usize ⟨zeroMarks, 0#u32⟩) _ = _
   rw [clearRegMarks, subtractInterference, bind_ok]
   rfl
 

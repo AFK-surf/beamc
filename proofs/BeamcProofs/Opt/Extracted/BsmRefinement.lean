@@ -223,7 +223,7 @@ theorem semantic_refinement (runtime : Runtime World) {before after : ssa.SsaFun
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
-      rcases hoist_one edit with ⟨_, rfl, _⟩ | ⟨_, ⟨out⟩⟩
+      rcases hoist_one_ext edit with ⟨_, rfl, _⟩ | ⟨_, _, out, _, _⟩
       · exact prior
       · obtain ⟨linked⟩ := link out
         exact prior.trans linked.refines

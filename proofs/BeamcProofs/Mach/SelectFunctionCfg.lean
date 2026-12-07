@@ -26,6 +26,42 @@ theorem CfgRefines.frameExit {target sp source final}
     exact atRet
   exact refines.run entry (path.trans (.single (e := none) ⟨rfl, step⟩)) .ret after
 
+/-- The execution before peephole cleanup can already have a frameless return.
+    Transport an ABI observation from that execution to the selected output. -/
+theorem select_function_cfg_return_refines
+    {p : lower_rt.LowProgram} {i : Usize} {target : Target}
+    {ws : Slice witness.FuncRegAllocWitness} {nt : Slice Bool} {compact : Bool}
+    {out : mach.PhysMachFunction} {m : MState} (entry : m.pc = 0)
+    (run : mach.select_function p i target ws nt compact = ok (.Ok out))
+    {ri : mach.RegInfo} (registers : mach.reg_info target = ok ri)
+    {Q : MState → Prop}
+    (visible : ∀ a b, CfgExitAgreement target ri.sp a b → Q a → Q b)
+    (body : ∀ (s prologue selected : mach.Sel) growStart count live offsets merged safepoints,
+      selectFunctionInit p i target ws nt compact = ok (s, live, offsets, safepoints) →
+      mach.reg_info target = ok s.ri → s.prog = p → s.target = target →
+      s.ops.val = [] → s.cold.val = [] → s.in_cold = false → s.frame ≤ mach.MAX_FRAME_BYTES →
+      mach.emit_function_prologue s = ok (.Ok growStart, prologue) →
+      mach.select_function_blocks prologue live offsets count = ok (.Ok selected) →
+      mach.merge_function_ops s.frame growStart selected.ops selected.cold = ok merged →
+      safepoints.len = count → FunctionPostprocess s selected merged safepoints out →
+      ∃ framed last,
+        finishSelectedFrame s out.saved_csr_mask merged = ok (out.frame_size, framed) ∧
+        CfgRefines s.target s.ri.sp framed.val out.ops.val ∧
+        Star (functionLTS s.target s.ri.sp framed.val) m [] last ∧
+        framed.val[last.pc]? = some .Ret ∧ Q last) :
+    ∃ finish, Star (functionLTS target ri.sp out.ops.val) m [] finish ∧
+      out.ops.val[finish.pc]? = some .Ret ∧ Q finish := by
+  obtain ⟨s, prologue, selected, start, count, live, offsets, merged, safepoints,
+    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
+    select_function_stages run
+  obtain ⟨_, last, _, refines, trace, retAt, value⟩ :=
+    body s prologue selected start count live offsets merged safepoints init actualRegs prog targetAt
+      empty cold hot bound prologueRun blocksRun mergeRun points post
+  obtain ⟨finish, executed, terminal, agreement⟩ := refines.run entry trace .ret retAt
+  have riAt := Result.ok_injective (actualRegs.symm.trans registers)
+  rw [targetAt, riAt] at executed agreement
+  exact ⟨finish, executed, terminal, visible _ _ agreement value⟩
+
 /-- Connect actual production selection to execution of the final code.
     The body obligation receives the actual merge and postprocess receipts.
     Its trace ends before frame teardown; the resulting observation is

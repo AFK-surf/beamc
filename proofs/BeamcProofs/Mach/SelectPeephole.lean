@@ -235,13 +235,14 @@ theorem PeepholeSound.run {target ri input tables labels final updated next vali
     the middle, with the actual elision and barrier PC maps on either side. -/
 theorem FunctionPostprocess.cfg_refines
     {s selected : mach.Sel} {merged : Ops} {points : alloc.vec.Vec mach.MachSafepoint}
-    {out : mach.PhysMachFunction} {pruned forwarded cleaned : Ops} {tables : Tables} {labels : U32}
+    {out : mach.PhysMachFunction} {framed pruned forwarded cleaned : Ops} {tables : Tables} {labels : U32}
     {valid : List mach.MachOp → Tables → U32 → Prop}
     (post : FunctionPostprocess s selected merged points out)
     (unusedPropagation : selected.propagate_used = false)
     (noSkipped : selected.skipped_safepoints.val = [])
-    (unique : ∀ label i j, LabelAt merged.val label i → LabelAt merged.val label j → i = j)
-    (elision : mach.peephole.elide_fallthrough_jmps merged.deref = ok pruned)
+    (frame : finishSelectedFrame s out.saved_csr_mask merged = ok (out.frame_size, framed))
+    (unique : ∀ label i j, LabelAt framed.val label i → LabelAt framed.val label j → i = j)
+    (elision : mach.peephole.elide_fallthrough_jmps framed.deref = ok pruned)
     (forwarding : mach.forward_spill_loads pruned.deref s.ri selected.rejoin.deref selected.next_label
       selected.jump_tables.deref = ok forwarded)
     (spill : pruned.val = forwarded.val)
@@ -249,9 +250,9 @@ theorem FunctionPostprocess.cfg_refines
       s.ri s.target = ok (cleaned, tables, labels))
     (sound : PeepholeSound s.target s.ri valid)
     (scope : valid forwarded.val selected.jump_tables.deref_mut.1 selected.next_label) :
-    CfgRefines s.target s.ri.sp merged.val out.ops.val := by
+    CfgRefines s.target s.ri.sp framed.val out.ops.val := by
   obtain ⟨⟨_, before⟩, ⟨_, after⟩⟩ :=
-    post.peephole_layouts unusedPropagation noSkipped unique elision forwarding spill peephole
+    post.peephole_layouts unusedPropagation noSkipped frame unique elision forwarding spill peephole
   have refines := sound.run (by simpa only [deref_val] using scope) peephole
   rw [deref_val] at refines
   exact (before.toCfgRefines.trans refines).trans after.toCfgRefines

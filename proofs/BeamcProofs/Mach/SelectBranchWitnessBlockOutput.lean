@@ -21,10 +21,10 @@ def readOutput (s : mach.Sel) : BlockOutput :=
     s.rejoin, s.jump_tables, s.next_label, s.prims⟩
 
 def rawWithStackCheck : List mach.MachOp :=
-  stackCheckRows ++ rawRows
+  stackCheckRows ++ mergedRows
 
 def blockOutput : BlockOutput :=
-  ⟨vec rawWithStackCheck (by unfold rawWithStackCheck stackCheckRows rawRows; scalar_tac),
+  ⟨vec rawWithStackCheck (by unfold rawWithStackCheck stackCheckRows mergedRows; scalar_tac),
     vec prologueColdRows (by unfold prologueColdRows; scalar_tac),
     false, 3#u32, vec [], vec [], vec [], 6#u32, vec []⟩
 

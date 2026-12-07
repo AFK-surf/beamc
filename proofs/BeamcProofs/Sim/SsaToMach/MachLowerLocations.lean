@@ -47,7 +47,7 @@ theorem validate_regalloc_w_checks {f : ssa.SsaFunction} {live : lower_rt.Livene
           ok (locs, true, false) ∧
         mach.validate_regalloc_w_loop1 f.blocks locs true 0#usize = ok true ∧
         mach.validate_regalloc_w_loop2 f.id f.mod_atom f.fun_atom f.arity f.conv
-          f.param_types f.ret_types f.blocks f.val_types live webs locs true
+          f.param_types f.ret_types f.blocks f.val_types live webs t locs true
           0#usize { marks := marks, cur := 0#u32 } = ok true := by
   simp only [mach.validate_regalloc_w] at run
   obtain ⟨ri, selected, rest⟩ := (bind_eq_ok _ _ _).mp run

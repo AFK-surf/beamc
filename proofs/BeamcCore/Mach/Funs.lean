@@ -3,6 +3,7 @@
 module
 public import Aeneas
 public import BeamcCore.Mach.Types
+public import BeamcCore.Encode.FunsExternal
 public import BeamcCore.Lift.FunsExternal
 public import BeamcCore.Mach.FunsExternal
 @[expose] public section
@@ -3334,7 +3335,7 @@ def lower_rt.BlockLive.before
     self.before_vals { start := i2, «end» := i5 }
 
 /-- [beamc_core::mach::tag_check_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4814:0-4819:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4903:0-4908:1 -/
 def mach.tag_check_into
   (ops : alloc.vec.Vec mach.MachOp) (x : Std.U8) (t : Std.U8) (mask : Std.I32)
   (val : Std.I32) (lslow : Std.U32) :
@@ -3347,7 +3348,7 @@ def mach.tag_check_into
   alloc.vec.Vec.push ops3 (mach.MachOp.Jcc mach.Cond.Ne lslow)
 
 /-- [beamc_core::mach::tag_check]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4806:0-4812:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4895:0-4901:1 -/
 def mach.tag_check
   (s : mach.Sel) (x : Std.U8) (t : Std.U8) (mask : Std.I32) (val : Std.I32)
   (lslow : Std.U32) :
@@ -3362,13 +3363,13 @@ def mach.tag_check
     ok { s with ops := v }
 
 /-- [beamc_core::mach::is_fpr]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 573:0-575:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 633:0-635:1
     Visibility: public -/
 def mach.is_fpr (r : Std.U8) : Result Bool := do
   ok (r >= mach.FPR_BASE)
 
 /-- [beamc_core::mach::emit_const_bits_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2343:0-2350:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2430:0-2437:1 -/
 def mach.emit_const_bits_into
   (ops : alloc.vec.Vec mach.MachOp) (s0 : Std.U8) (d : Std.U8) (bits : Std.U64)
   :
@@ -3382,7 +3383,7 @@ def mach.emit_const_bits_into
   else alloc.vec.Vec.push ops (mach.MachOp.MovRI d bits)
 
 /-- [beamc_core::mach::emit_const_bits]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2334:0-2341:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2421:0-2428:1 -/
 def mach.emit_const_bits
   (s : mach.Sel) (d : Std.U8) (bits : Std.U64) : Result mach.Sel := do
   if s.in_cold
@@ -3394,20 +3395,20 @@ def mach.emit_const_bits
     ok { s with ops := v }
 
 /-- [beamc_core::mach::physical_move_loc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2180:0-2185:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2267:0-2272:1 -/
 def mach.physical_move_loc (loc : BeamcCore.Opt.witness.PhysLoc) : Result mach.MLoc := do
   match loc with
   | BeamcCore.Opt.witness.PhysLoc.Reg reg => ok (mach.MLoc.Reg reg)
   | BeamcCore.Opt.witness.PhysLoc.SpillSlot off => ok (mach.MLoc.Slot off)
 
 /-- [beamc_core::mach::err]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 545:0-547:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 605:0-607:1 -/
 def mach.err (msg : Str) : Result BeamcCore.Opt.CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   BeamcCore.Opt.CompileError.new (toStr "mach") s
 
 /-- [beamc_core::mach::value_loc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2171:0-2178:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2258:0-2265:1 -/
 def mach.value_loc
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (v : ssa.ValId) :
   Result (core.result.Result mach.MLoc BeamcCore.Opt.CompileError)
@@ -3423,7 +3424,7 @@ def mach.value_loc
     ok (core.result.Result.Ok m)
 
 /-- [beamc_core::mach::vloc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2167:0-2169:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2254:0-2256:1 -/
 def mach.vloc
   (s : mach.Sel) (v : ssa.ValId) :
   Result (core.result.Result mach.MLoc BeamcCore.Opt.CompileError)
@@ -3432,7 +3433,7 @@ def mach.vloc
   mach.value_loc s1 v
 
 /-- [beamc_core::mach::emit_with_propagation]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2101:0-2106:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2188:0-2193:1 -/
 def mach.emit_with_propagation
   (ops : alloc.vec.Vec mach.MachOp) (op : mach.MachOp) (propagate : Std.U32)
   (used : Bool) :
@@ -3489,7 +3490,7 @@ def mach.emit_with_propagation
   ok (ops1, used1)
 
 /-- [beamc_core::mach::emit]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2092:0-2099:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2179:0-2186:1 -/
 def mach.emit (s : mach.Sel) (op : mach.MachOp) : Result mach.Sel := do
   if s.in_cold
   then
@@ -3502,7 +3503,7 @@ def mach.emit (s : mach.Sel) (op : mach.MachOp) : Result mach.Sel := do
     ok { s with ops := v, propagate_used := b }
 
 /-- [beamc_core::mach::get_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2228:0-2256:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2315:0-2343:1 -/
 def mach.get_into
   (s : mach.Sel) (v : ssa.ValId) (r : Std.U8) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -3575,7 +3576,7 @@ def mach.get_into
       ok (r2, s)
 
 /-- [beamc_core::mach::get_into_ops]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2201:0-2225:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2288:0-2312:1 -/
 def mach.get_into_ops
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
   (skip_def : Slice Bool) (consts : Slice (Option Std.U64)) (v : ssa.ValId)
@@ -3638,7 +3639,7 @@ def mach.get_into_ops
       ok (r1, ops)
 
 /-- [beamc_core::mach::get]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2192:0-2199:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2279:0-2286:1 -/
 def mach.get
   (s : mach.Sel) (v : ssa.ValId) (scratch : Std.U8) :
   Result ((core.result.Result Std.U8 BeamcCore.Opt.CompileError) × mach.Sel)
@@ -3660,13 +3661,13 @@ def mach.get
     ok (r, { s with ops := v1 })
 
 /-- [beamc_core::mach::take_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2155:0-2159:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2242:0-2246:1 -/
 def mach.take_label (next : Std.U32) : Result (Std.U32 × Std.U32) := do
   let next1 ← next + 1#u32
   ok (next, next1)
 
 /-- [beamc_core::mach::new_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2151:0-2153:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2238:0-2240:1 -/
 def mach.new_label (s : mach.Sel) : Result (Std.U32 × mach.Sel) := do
   let (i, i1) ← mach.take_label s.next_label
   ok (i, { s with next_label := i1 })
@@ -3735,7 +3736,7 @@ impl_def witness.PhysLoc.Insts.CoreCmpPartialEqPhysLoc : core.cmp.PartialEq
 }
 
 /-- [beamc_core::mach::uses_register]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9840:4-9842:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10240:4-10242:5 -/
 @[rust_loop_body]
 def mach.uses_register_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -3760,7 +3761,7 @@ def mach.uses_register_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::uses_register]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9840:4-9842:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10240:4-10242:5 -/
 @[rust_loop]
 def mach.uses_register_loop
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -3772,7 +3773,7 @@ def mach.uses_register_loop
     i
 
 /-- [beamc_core::mach::uses_register]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9838:0-9844:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10238:0-10244:1 -/
 def mach.uses_register
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
   (reg : Std.U8) :
@@ -3782,55 +3783,117 @@ def mach.uses_register
   let i1 := Slice.len vals
   ok (i < i1)
 
+/-- [beamc_core::mach::csr_regs]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 555:0-560:1
+    Visibility: public -/
+def mach.csr_regs (t : Target) : Result (Slice Std.U8) := do
+  match t with
+  | Target.LinuxX86_64 => ok (Array.to_slice mach.X86_CSR)
+  | Target.LinuxAArch64 => ok (Array.to_slice mach.A64_CSR)
+  | Target.MacOSAArch64 => ok (Array.to_slice mach.A64_CSR)
+
+/-- [beamc_core::mach::csr_index]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 566:4-573:1
+    Visibility: public -/
+@[rust_loop_body]
+def mach.csr_index_loop.body
+  (reg : Std.U8) (csrs : Slice Std.U8) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option Std.U8))
+  := do
+  let i1 := Slice.len csrs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize csrs i
+    if i2 = reg
+    then let i3 ← lift (UScalar.cast .U8 i)
+         ok (done (some i3))
+    else let i3 ← i + 1#usize
+         ok (cont i3)
+  else ok (done none)
+
+/-- [beamc_core::mach::csr_index]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 566:4-573:1
+    Visibility: public -/
+@[rust_loop]
+def mach.csr_index_loop
+  (reg : Std.U8) (csrs : Slice Std.U8) (i : Std.Usize) :
+  Result (Option Std.U8)
+  := do
+  loop
+    (fun i1 => mach.csr_index_loop.body reg csrs i1)
+    i
+
+/-- [beamc_core::mach::csr_index]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 563:0-573:1
+    Visibility: public -/
+def mach.csr_index (t : Target) (reg : Std.U8) : Result (Option Std.U8) := do
+  let csrs ← mach.csr_regs t
+  mach.csr_index_loop reg csrs 0#usize
+
+/-- [beamc_core::mach::is_csr]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 576:0-578:1
+    Visibility: public -/
+def mach.is_csr (t : Target) (reg : Std.U8) : Result Bool := do
+  let o ← mach.csr_index t reg
+  ok (core.option.Option.is_some o)
+
 /-- [beamc_core::mach::hot_path::find_call_scratch]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 101:4-109:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 107:4-115:1 -/
 @[rust_loop_body]
 def mach.hot_path.find_call_scratch_loop.body
-  (registers : Slice Std.U8) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (args : Slice ssa.ValId) (avoid : Slice Std.U8) (index : Std.Usize) :
+  (target : Target) (registers : Slice Std.U8)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (args : Slice ssa.ValId)
+  (avoid : Slice Std.U8) (index : Std.Usize) :
   Result (ControlFlow Std.Usize (core.result.Result Std.U8 BeamcCore.Opt.CompileError))
   := do
   let i := Slice.len registers
   if index < i
   then
     let reg ← Slice.index_usize registers index
-    let b ← core.slice.Slice.contains core.cmp.PartialEqU8 avoid reg
+    let b ← mach.is_csr target reg
     if b
     then let index1 ← index + 1#usize
          ok (cont index1)
     else
-      let s := alloc.vec.Vec.deref locs
-      let b1 ← mach.uses_register s args reg
+      let b1 ← core.slice.Slice.contains core.cmp.PartialEqU8 avoid reg
       if b1
       then let index1 ← index + 1#usize
            ok (cont index1)
-      else ok (done (core.result.Result.Ok reg))
+      else
+        let s := alloc.vec.Vec.deref locs
+        let b2 ← mach.uses_register s args reg
+        if b2
+        then let index1 ← index + 1#usize
+             ok (cont index1)
+        else ok (done (core.result.Result.Ok reg))
   else
     let ce ← mach.err (toStr "missing fast-path scratch register")
     ok (done (core.result.Result.Err ce))
 
 /-- [beamc_core::mach::hot_path::find_call_scratch]: loop 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 101:4-109:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 107:4-115:1 -/
 @[rust_loop]
 def mach.hot_path.find_call_scratch_loop
-  (registers : Slice Std.U8) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (args : Slice ssa.ValId) (avoid : Slice Std.U8) (index : Std.Usize) :
+  (target : Target) (registers : Slice Std.U8)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (args : Slice ssa.ValId)
+  (avoid : Slice Std.U8) (index : Std.Usize) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
   := do
   loop
-    (fun index1 => mach.hot_path.find_call_scratch_loop.body registers locs
-      args avoid index1)
+    (fun index1 => mach.hot_path.find_call_scratch_loop.body target registers
+      locs args avoid index1)
     index
 
 /-- [beamc_core::mach::hot_path::find_call_scratch]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 99:0-109:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 99:0-115:1 -/
 @[reducible]
 def mach.hot_path.find_call_scratch
-  (registers : Slice Std.U8) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (args : Slice ssa.ValId) (avoid : Slice Std.U8) :
+  (target : Target) (registers : Slice Std.U8)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (args : Slice ssa.ValId)
+  (avoid : Slice Std.U8) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
   := do
-  mach.hot_path.find_call_scratch_loop registers locs args avoid 0#usize
+  mach.hot_path.find_call_scratch_loop target registers locs args avoid 0#usize
 
 /-- [beamc_core::mach::hot_path::call_scratch]:
     Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 95:0-97:1 -/
@@ -3838,7 +3901,7 @@ def mach.hot_path.call_scratch
   (s : mach.Sel) (args : Slice ssa.ValId) (avoid : Slice Std.U8) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
   := do
-  mach.hot_path.find_call_scratch s.ri.alloc s.locs args avoid
+  mach.hot_path.find_call_scratch s.target s.ri.alloc s.locs args avoid
 
 /-- [beamc_core::mach::hot_path::boxed_word_offset]:
     Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 89:0-91:1 -/
@@ -3849,7 +3912,7 @@ def mach.hot_path.boxed_word_offset (word : Std.Usize) : Result Std.I32 := do
   i1 - i2
 
 /-- [beamc_core::mach::put_location_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2277:0-2291:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2364:0-2378:1 -/
 def mach.put_location_into
   (ops : alloc.vec.Vec mach.MachOp) (loc : mach.MLoc) (sp : Std.U8)
   (r : Std.U8) :
@@ -3874,7 +3937,7 @@ def mach.put_location_into
     ok (core.result.Result.Err ce, ops)
 
 /-- [beamc_core::mach::put]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2267:0-2275:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2354:0-2362:1 -/
 def mach.put
   (s : mach.Sel) (v : ssa.ValId) (r : Std.U8) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -4169,7 +4232,7 @@ def mach.binary_part.select
     ok (r1, s)
 
 /-- [beamc_core::mach::value_index]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9832:4-9834:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10232:4-10234:5 -/
 @[rust_loop_body]
 def mach.value_index_loop.body
   (values : Slice ssa.ValId) (value : ssa.ValId) (i : Std.Usize) :
@@ -4189,7 +4252,7 @@ def mach.value_index_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::value_index]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9832:4-9834:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10232:4-10234:5 -/
 @[rust_loop]
 def mach.value_index_loop
   (values : Slice ssa.ValId) (value : ssa.ValId) (i : Std.Usize) :
@@ -4200,7 +4263,7 @@ def mach.value_index_loop
     i
 
 /-- [beamc_core::mach::value_index]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9830:0-9836:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10230:0-10236:1 -/
 def mach.value_index
   (values : Slice ssa.ValId) (value : ssa.ValId) :
   Result (Option Std.Usize)
@@ -4348,7 +4411,7 @@ def mach.branch_fusion.single_incoming
         | some arg => ok (some («from», arg))
 
 /-- [beamc_core::mach::is_pure_compare]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1498:0-1555:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1582:0-1639:1 -/
 def mach.is_pure_compare
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr)
   :
@@ -5180,7 +5243,7 @@ def mach.branch_fusion.candidate
     else ok false
 
 /-- [beamc_core::mach::require]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3144:0-3150:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3233:0-3239:1 -/
 def mach.require
   (cond : Bool) (msg : Str) :
   Result (core.result.Result Unit BeamcCore.Opt.CompileError)
@@ -5191,7 +5254,7 @@ def mach.require
        ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::rt_arg_op]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2934:0-2967:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3021:0-3054:1 -/
 def mach.rt_arg_op
   (arg : mach.RtArg) (dst : Std.U8) (regs : mach.MoveRegs)
   (skip_def : Slice Bool) (consts : Slice (Option Std.U64))
@@ -5226,7 +5289,7 @@ def mach.rt_arg_op
   | mach.RtArg.Reg src => ok (some (mach.MachOp.MovRR dst src))
 
 /-- [beamc_core::mach::emit_rt_args_tail]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2923:4-2931:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3010:4-3018:5 -/
 @[rust_loop_body]
 def mach.emit_rt_args_tail_loop.body
   (args : Slice mach.RtArg) (registers : Slice Std.U8) (regs : mach.MoveRegs)
@@ -5253,7 +5316,7 @@ def mach.emit_rt_args_tail_loop.body
   else ok (done ops)
 
 /-- [beamc_core::mach::emit_rt_args_tail]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2923:4-2931:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3010:4-3018:5 -/
 @[rust_loop]
 def mach.emit_rt_args_tail_loop
   (ops : alloc.vec.Vec mach.MachOp) (args : Slice mach.RtArg)
@@ -5267,7 +5330,7 @@ def mach.emit_rt_args_tail_loop
     (ops, i)
 
 /-- [beamc_core::mach::emit_rt_args_tail]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2913:0-2932:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3000:0-3019:1 -/
 @[reducible]
 def mach.emit_rt_args_tail
   (ops : alloc.vec.Vec mach.MachOp) (args : Slice mach.RtArg)
@@ -5279,7 +5342,7 @@ def mach.emit_rt_args_tail
     0#usize
 
 /-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::MLoc> for beamc_core::mach::MLoc}::eq]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1333:29-1333:38
+    Source: 'crates/beamc-core/src/mach.rs', lines 1417:29-1417:38
     Visibility: public -/
 def mach.MLoc.Insts.CoreCmpPartialEqMLoc.eq
   (self : mach.MLoc) (other : mach.MLoc) : Result Bool := do
@@ -5319,7 +5382,7 @@ def mach.MLoc.Insts.CoreCmpPartialEqMLoc.eq
   else ok false
 
 /-- [beamc_core::mach::is_pending_src]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2475:4-2480:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2562:4-2567:5 -/
 @[rust_loop_body]
 def mach.is_pending_src_loop.body
   (srcs : Slice mach.MLoc) (done1 : Slice Bool) (loc : mach.MLoc)
@@ -5348,7 +5411,7 @@ def mach.is_pending_src_loop.body
   else ok (done found)
 
 /-- [beamc_core::mach::is_pending_src]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2475:4-2480:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2562:4-2567:5 -/
 @[rust_loop]
 def mach.is_pending_src_loop
   (srcs : Slice mach.MLoc) (done1 : Slice Bool) (loc : mach.MLoc)
@@ -5361,7 +5424,7 @@ def mach.is_pending_src_loop
     (i, found)
 
 /-- [beamc_core::mach::is_pending_src]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2472:0-2482:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2559:0-2569:1 -/
 @[reducible]
 def mach.is_pending_src
   (srcs : Slice mach.MLoc) (done1 : Slice Bool) (loc : mach.MLoc)
@@ -5371,7 +5434,7 @@ def mach.is_pending_src
   mach.is_pending_src_loop srcs done1 loc except 0#usize false
 
 /-- [beamc_core::mach::is_x_extra]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2468:0-2470:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2555:0-2557:1 -/
 def mach.is_x_extra (l : mach.MLoc) : Result Bool := do
   match l with
   | mach.MLoc.Reg _ => ok false
@@ -5380,7 +5443,7 @@ def mach.is_x_extra (l : mach.MLoc) : Result Bool := do
   | mach.MLoc.XExtra _ => ok true
 
 /-- [beamc_core::mach::store_x_extra_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2459:0-2466:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2546:0-2553:1 -/
 def mach.store_x_extra_into
   (ops : alloc.vec.Vec mach.MachOp) (ctx : Std.U8) (s1 : Std.U8) (src : Std.U8)
   (off : Std.I32) :
@@ -5391,7 +5454,7 @@ def mach.store_x_extra_into
   alloc.vec.Vec.push ops1 (mach.MachOp.Store src s1 off)
 
 /-- [beamc_core::mach::emit_move_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2371:0-2455:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2458:0-2542:1 -/
 def mach.emit_move_into
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs) (src : mach.MLoc)
   (dst : mach.MLoc) :
@@ -5460,7 +5523,7 @@ def mach.emit_move_into
       mach.store_x_extra_into ops2 regs.ctx regs.s1 r o1
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2501:4-2509:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2588:4-2596:5 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop0.body
   (srcs_in : Slice mach.MLoc) (dsts : Slice mach.MLoc) (n : Std.Usize)
@@ -5485,7 +5548,7 @@ def mach.parallel_move_into_loop0.body
   else ok (done (srcs, done1, remaining))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2501:4-2509:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2588:4-2596:5 -/
 @[rust_loop]
 def mach.parallel_move_into_loop0
   (srcs_in : Slice mach.MLoc) (dsts : Slice mach.MLoc) (n : Std.Usize)
@@ -5499,7 +5562,7 @@ def mach.parallel_move_into_loop0
     (srcs, done1, remaining, i)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2514:4-2521:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2601:4-2608:5 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop1.body
   (regs : mach.MoveRegs) (dsts : Slice mach.MLoc) (n : Std.Usize)
@@ -5538,7 +5601,7 @@ def mach.parallel_move_into_loop1.body
   else ok (done (ops, done1, remaining))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2514:4-2521:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2601:4-2608:5 -/
 @[rust_loop]
 def mach.parallel_move_into_loop1
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
@@ -5552,7 +5615,7 @@ def mach.parallel_move_into_loop1
     (ops, done1, remaining, i)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2524:4-2531:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2611:4-2618:5 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop2.body
   (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc) (done1 : alloc.vec.Vec Bool)
@@ -5589,7 +5652,7 @@ def mach.parallel_move_into_loop2.body
   else ok (done (done1, remaining, deferred))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2524:4-2531:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2611:4-2618:5 -/
 @[rust_loop]
 def mach.parallel_move_into_loop2
   (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc) (done1 : alloc.vec.Vec Bool)
@@ -5602,7 +5665,7 @@ def mach.parallel_move_into_loop2
     (done1, remaining, i, deferred)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2543:12-2548:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2630:12-2635:13 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop3_loop0.body
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -5636,7 +5699,7 @@ def mach.parallel_move_into_loop3_loop0.body
   else ok (done c)
 
 /-- [beamc_core::mach::parallel_move_into]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2543:12-2548:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2630:12-2635:13 -/
 @[rust_loop]
 def mach.parallel_move_into_loop3_loop0
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -5650,7 +5713,7 @@ def mach.parallel_move_into_loop3_loop0
     (c, i2)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2539:4-2552:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2626:4-2639:5 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop3.body
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -5687,7 +5750,7 @@ def mach.parallel_move_into_loop3.body
   else ok (done blockers)
 
 /-- [beamc_core::mach::parallel_move_into]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2539:4-2552:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2626:4-2639:5 -/
 @[rust_loop]
 def mach.parallel_move_into_loop3
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -5701,7 +5764,7 @@ def mach.parallel_move_into_loop3
     (blockers, j0)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2566:20-2571:21 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2653:20-2658:21 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4_loop0_loop0_loop0.body
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -5747,7 +5810,7 @@ def mach.parallel_move_into_loop4_loop0_loop0_loop0.body
   else ok (done blockers)
 
 /-- [beamc_core::mach::parallel_move_into]: loop 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2566:20-2571:21 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2653:20-2658:21 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4_loop0_loop0_loop0
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -5762,7 +5825,7 @@ def mach.parallel_move_into_loop4_loop0_loop0_loop0
     (blockers, t)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2558:12-2574:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2645:12-2661:13 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4_loop0_loop0.body
   (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8)
@@ -5812,7 +5875,7 @@ def mach.parallel_move_into_loop4_loop0_loop0.body
   else ok (done (ops, done1, remaining, blockers, progress))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2558:12-2574:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2645:12-2661:13 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4_loop0_loop0
   (ops : alloc.vec.Vec mach.MachOp) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
@@ -5830,7 +5893,7 @@ def mach.parallel_move_into_loop4_loop0_loop0
     (ops, done1, remaining, blockers, progress, j)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2555:8-2575:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2642:8-2662:9 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4_loop0.body
   (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8)
@@ -5850,7 +5913,7 @@ def mach.parallel_move_into_loop4_loop0.body
   else ok (done (ops, done1, remaining, blockers))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2555:8-2575:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2642:8-2662:9 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4_loop0
   (ops : alloc.vec.Vec mach.MachOp) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
@@ -5867,7 +5930,7 @@ def mach.parallel_move_into_loop4_loop0
     (ops, done1, remaining, blockers, progress)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 9:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2580:12-2585:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2667:12-2672:13 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4_loop1.body
   (n : Std.Usize) (done1 : alloc.vec.Vec Bool) (pick : Std.Usize)
@@ -5892,7 +5955,7 @@ def mach.parallel_move_into_loop4_loop1.body
   else ok (done pick)
 
 /-- [beamc_core::mach::parallel_move_into]: loop 9:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2580:12-2585:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2667:12-2672:13 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4_loop1
   (n : Std.Usize) (done1 : alloc.vec.Vec Bool) (pick : Std.Usize)
@@ -5905,7 +5968,7 @@ def mach.parallel_move_into_loop4_loop1
     (pick, j)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 11:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2594:20-2602:21 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2681:20-2689:21 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4_loop2_loop0.body
   (dsts : Slice mach.MLoc) (n : Std.Usize) (done1 : alloc.vec.Vec Bool)
@@ -5970,7 +6033,7 @@ def mach.parallel_move_into_loop4_loop2_loop0.body
   else ok (done blockers)
 
 /-- [beamc_core::mach::parallel_move_into]: loop 11:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2594:20-2602:21 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2681:20-2689:21 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4_loop2_loop0
   (dsts : Slice mach.MLoc) (n : Std.Usize) (done1 : alloc.vec.Vec Bool)
@@ -5984,7 +6047,7 @@ def mach.parallel_move_into_loop4_loop2_loop0
     (blockers, t)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 10:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2589:12-2605:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2676:12-2692:13 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4_loop2.body
   (dsts : Slice mach.MLoc) (n : Std.Usize) (done1 : alloc.vec.Vec Bool)
@@ -6021,7 +6084,7 @@ def mach.parallel_move_into_loop4_loop2.body
   else ok (done (srcs, blockers))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 10:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2589:12-2605:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2676:12-2692:13 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4_loop2
   (dsts : Slice mach.MLoc) (n : Std.Usize) (srcs : alloc.vec.Vec mach.MLoc)
@@ -6035,7 +6098,7 @@ def mach.parallel_move_into_loop4_loop2
     (srcs, blockers, r)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2553:4-2607:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2640:4-2694:5 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop4.body
   (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8)
@@ -6067,7 +6130,7 @@ def mach.parallel_move_into_loop4.body
   else ok (done (ops, srcs))
 
 /-- [beamc_core::mach::parallel_move_into]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2553:4-2607:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2640:4-2694:5 -/
 @[rust_loop]
 def mach.parallel_move_into_loop4
   (ops : alloc.vec.Vec mach.MachOp) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
@@ -6083,7 +6146,7 @@ def mach.parallel_move_into_loop4
     (ops, srcs, done1, remaining, blockers)
 
 /-- [beamc_core::mach::parallel_move_into]: loop body 12:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2609:4-2613:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2696:4-2700:5 -/
 @[rust_loop_body]
 def mach.parallel_move_into_loop5.body
   (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8)
@@ -6110,7 +6173,7 @@ def mach.parallel_move_into_loop5.body
   else ok (done ops)
 
 /-- [beamc_core::mach::parallel_move_into]: loop 12:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2609:4-2613:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2696:4-2700:5 -/
 @[rust_loop]
 def mach.parallel_move_into_loop5
   (ops : alloc.vec.Vec mach.MachOp) (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8)
@@ -6124,7 +6187,7 @@ def mach.parallel_move_into_loop5
     (ops, k)
 
 /-- [beamc_core::mach::parallel_move_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2495:0-2614:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2582:0-2701:1 -/
 def mach.parallel_move_into
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
   (srcs_in : Slice mach.MLoc) (dsts : Slice mach.MLoc) :
@@ -6152,12 +6215,12 @@ def mach.parallel_move_into
     srcs2 deferred 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::MoveRegs}::new]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2361:4-2368:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2448:4-2455:5 -/
 def mach.MoveRegs.new (ri : mach.RegInfo) : Result mach.MoveRegs := do
   ok { sp := ri.sp, ctx := ri.ctx, s0 := ri.s0, s1 := ri.s1 }
 
 /-- [beamc_core::mach::parallel_move]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2486:0-2493:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2573:0-2580:1 -/
 def mach.parallel_move
   (s : mach.Sel) (srcs : Slice mach.MLoc) (dsts : Slice mach.MLoc) :
   Result mach.Sel
@@ -6172,21 +6235,21 @@ def mach.parallel_move
     ok { s with ops := v }
 
 /-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::MLoc}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1333:16-1333:21
+    Source: 'crates/beamc-core/src/mach.rs', lines 1417:16-1417:21
     Visibility: public -/
 def mach.MLoc.Insts.CoreCloneClone.clone
   (self : mach.MLoc) : Result mach.MLoc := do
   ok self
 
 /-- Trait implementation: [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::MLoc}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1333:16-1333:21 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1417:16-1417:21 -/
 @[reducible]
 def mach.MLoc.Insts.CoreCloneClone : core.clone.Clone mach.MLoc := {
   clone := mach.MLoc.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::mach::prepare_rt_args_inner]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2876:4-2895:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2963:4-2982:5 -/
 @[rust_loop_body]
 def mach.prepare_rt_args_inner_loop.body
   (v : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (p : mach.Plan)
@@ -6248,7 +6311,7 @@ def mach.prepare_rt_args_inner_loop.body
   else ok (done (p, srcs, dsts, none, n))
 
 /-- [beamc_core::mach::prepare_rt_args_inner]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2876:4-2895:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2963:4-2982:5 -/
 @[rust_loop]
 def mach.prepare_rt_args_inner_loop
   (v : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (p : mach.Plan)
@@ -6263,7 +6326,7 @@ def mach.prepare_rt_args_inner_loop
     (srcs, dsts, n, arg_index)
 
 /-- [beamc_core::mach::prepare_rt_args_inner]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2865:0-2911:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2952:0-2998:1 -/
 def mach.prepare_rt_args_inner
   (s : mach.Sel) (args : Slice mach.RtArg) (skip_ctx : Bool) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -6308,7 +6371,7 @@ def mach.prepare_rt_args_inner
     | some ce => ok (core.result.Result.Err ce, { s with plan := p })
 
 /-- [beamc_core::mach::runtime_immediate]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2818:0-2823:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2905:0-2910:1 -/
 def mach.runtime_immediate (arg : mach.RtArg) : Result (Option Std.U64) := do
   match arg with
   | mach.RtArg.Val _ => ok none
@@ -6356,7 +6419,7 @@ impl_def mach.SymRef.Insts.CoreCmpPartialEqSymRef : core.cmp.PartialEq
 }
 
 /-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::RtArg> for beamc_core::mach::RtArg}::eq]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1344:29-1344:38
+    Source: 'crates/beamc-core/src/mach.rs', lines 1428:29-1428:38
     Visibility: public -/
 def mach.RtArg.Insts.CoreCmpPartialEqRtArg.eq
   (self : mach.RtArg) (other : mach.RtArg) : Result Bool := do
@@ -6446,7 +6509,7 @@ def mach.RtArg.Insts.CoreCmpPartialEqRtArg.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::RtArg> for beamc_core::mach::RtArg}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1344:29-1344:38 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1428:29-1428:38 -/
 @[reducible]
 impl_def mach.RtArg.Insts.CoreCmpPartialEqRtArg : core.cmp.PartialEq mach.RtArg
   mach.RtArg := {
@@ -6456,7 +6519,7 @@ impl_def mach.RtArg.Insts.CoreCmpPartialEqRtArg : core.cmp.PartialEq mach.RtArg
 }
 
 /-- [beamc_core::mach::pack_apply_mfa]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2825:0-2843:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2912:0-2930:1 -/
 def mach.pack_apply_mfa
   (args : Slice mach.RtArg) : Result (Option Std.U64) := do
   let i := Slice.len args
@@ -6511,7 +6574,7 @@ def mach.pack_apply_mfa
                       ok (some i6)
 
 /-- [beamc_core::mach::rt_uses_implicit_ctx]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2792:0-2816:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2879:0-2903:1 -/
 def mach.rt_uses_implicit_ctx
   (target : Target) (sym : mach.RtSym) (args : Slice mach.RtArg) :
   Result Bool
@@ -6609,7 +6672,7 @@ def mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq
   ok (self1 = other1)
 
 /-- [beamc_core::mach::call_rt]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2845:0-2863:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2932:0-2950:1 -/
 def mach.call_rt
   (s : mach.Sel) (sym : mach.RtSym) (args : Slice mach.RtArg)
   (safepoint : Std.U32) :
@@ -6656,14 +6719,14 @@ def mach.call_rt
       ok (r1, s1)
 
 /-- [beamc_core::mach::vtype]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2187:0-2189:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2274:0-2276:1 -/
 def mach.vtype (s : mach.Sel) (v : ssa.ValId) : Result ssa.ValType := do
   let i ← lift (UScalar.cast .Usize v)
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
     s.f.val_types i
 
 /-- [beamc_core::mach::next_safepoint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2161:0-2165:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2248:0-2252:1 -/
 def mach.next_safepoint (s : mach.Sel) : Result (Std.U32 × mach.Sel) := do
   let i ← s.sp_next + 1#u32
   ok (s.sp_next, { s with sp_next := i })
@@ -6708,7 +6771,7 @@ def mach.branch_fusion.recv_peek_message
     ok (r1, s)
 
 /-- [beamc_core::mach::skip_safepoint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10743:0-10746:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11187:0-11190:1 -/
 def mach.skip_safepoint (s : mach.Sel) : Result mach.Sel := do
   let (index, s1) ← mach.next_safepoint s
   let v ← alloc.vec.Vec.push s1.skipped_safepoints index
@@ -6736,7 +6799,7 @@ def mach.negate_cond (c : mach.Cond) : Result mach.Cond := do
   | mach.Cond.Ord => ok mach.Cond.Unord
 
 /-- [beamc_core::mach::branch_cond]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4465:0-4474:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4554:0-4563:1 -/
 def mach.branch_cond
   (s : mach.Sel) (cond : mach.Cond) (yes : Std.U32) (no : Std.U32)
   (next : Std.U32) :
@@ -6752,7 +6815,7 @@ def mach.branch_cond
     else ok s1
 
 /-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::TermCmp> for beamc_core::mach::TermCmp}::eq]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3854:29-3854:38
+    Source: 'crates/beamc-core/src/mach.rs', lines 3943:29-3943:38
     Visibility: public -/
 def mach.TermCmp.Insts.CoreCmpPartialEqTermCmp.eq
   (self : mach.TermCmp) (other : mach.TermCmp) : Result Bool := do
@@ -6761,7 +6824,7 @@ def mach.TermCmp.Insts.CoreCmpPartialEqTermCmp.eq
   ok (self1 = other1)
 
 /-- [beamc_core::mach::equality_tests]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3866:0-3942:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3955:0-4031:1 -/
 def mach.equality_tests
   (s : mach.Sel) (mode : mach.TermCmp) (lhs : ssa.ValId) (rhs : ssa.ValId)
   (ltrue : Std.U32) (lfalse : Std.U32) (lslow : Std.U32) :
@@ -6781,7 +6844,7 @@ def mach.equality_tests
         mach.TermCmp.Insts.CoreCmpPartialEqTermCmp.eq mode mach.TermCmp.Exact
       let (lp, sf, s5, s6, s7, i, i1, i2, i3, i4, i5, i6, i7, s8, i8, i9, s9,
         t, v, p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, bl,
-        i16, i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b3, v9, b4) ←
+        i16, i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b3, v9, b4, b5) ←
         if b
         then
           do
@@ -6805,7 +6868,8 @@ def mach.equality_tests
             s16.skipped_safepoints, s16.save_off, s16.det, s16.cur_b,
             s16.cur_k, s16.next_block, s16.prims, s16.jump_tables, s16.webs,
             s16.web_base, s16.web_loc, s16.bs_bound, s16.heap_context,
-            s16.leaf_skip, s16.elide_leaf, s16.rejoin, s16.compact_cold)
+            s16.leaf_skip, s16.elide_leaf, s16.rejoin, s16.compact_cold,
+            s16.elide_entry_reds)
         else
           do
           let s10 ←
@@ -6824,7 +6888,8 @@ def mach.equality_tests
             s13.skipped_safepoints, s13.save_off, s13.det, s13.cur_b,
             s13.cur_k, s13.next_block, s13.prims, s13.jump_tables, s13.webs,
             s13.web_base, s13.web_loc, s13.bs_bound, s13.heap_context,
-            s13.leaf_skip, s13.elide_leaf, s13.rejoin, s13.compact_cold)
+            s13.leaf_skip, s13.elide_leaf, s13.rejoin, s13.compact_cold,
+            s13.elide_entry_reds)
       let s10 ←
         mach.emit
           {
@@ -6878,7 +6943,8 @@ def mach.equality_tests
             leaf_skip := i20,
             elide_leaf := b3,
             rejoin := v9,
-            compact_cold := b4
+            compact_cold := b4,
+            elide_entry_reds := b5
           } (mach.MachOp.Jmp lslow)
       ok (core.result.Result.Ok (), s10)
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -6893,7 +6959,7 @@ def mach.equality_tests
     ok (r1, s1)
 
 /-- [beamc_core::mach::cmp_exact_flag]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3356:0-3361:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3445:0-3450:1 -/
 def mach.cmp_exact_flag (mode : mach.TermCmp) : Result Std.U64 := do
   match mode with
   | mach.TermCmp.Exact => ok 1#u64
@@ -6901,7 +6967,7 @@ def mach.cmp_exact_flag (mode : mach.TermCmp) : Result Std.U64 := do
   | mach.TermCmp.Lt => ok 0#u64
 
 /-- [beamc_core::mach::emit_cold_regs_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3046:4-3056:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3135:4-3145:5 -/
 @[rust_loop_body]
 def mach.emit_cold_regs_into_loop.body
   (regs : Slice Std.U8) (save_off : Slice Std.I32) (sp : Std.U8) (save : Bool)
@@ -6925,7 +6991,7 @@ def mach.emit_cold_regs_into_loop.body
   else ok (done ops)
 
 /-- [beamc_core::mach::emit_cold_regs_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3046:4-3056:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3135:4-3145:5 -/
 @[rust_loop]
 def mach.emit_cold_regs_into_loop
   (ops : alloc.vec.Vec mach.MachOp) (regs : Slice Std.U8)
@@ -6938,7 +7004,7 @@ def mach.emit_cold_regs_into_loop
     (ops, i)
 
 /-- [beamc_core::mach::emit_cold_regs_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3044:0-3057:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3133:0-3146:1 -/
 @[reducible]
 def mach.emit_cold_regs_into
   (ops : alloc.vec.Vec mach.MachOp) (regs : Slice Std.U8)
@@ -6948,7 +7014,7 @@ def mach.emit_cold_regs_into
   mach.emit_cold_regs_into_loop ops regs save_off sp save 0#usize
 
 /-- [beamc_core::mach::emit_cold_regs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3035:0-3042:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3124:0-3131:1 -/
 def mach.emit_cold_regs
   (s : mach.Sel) (regs : Slice Std.U8) (save : Bool) : Result mach.Sel := do
   if s.in_cold
@@ -6962,13 +7028,13 @@ def mach.emit_cold_regs
     ok { s with ops := v }
 
 /-- [beamc_core::mach::emit_saves]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3031:0-3033:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3120:0-3122:1 -/
 def mach.emit_saves
   (s : mach.Sel) (regs : Slice Std.U8) : Result mach.Sel := do
   mach.emit_cold_regs s regs true
 
 /-- [beamc_core::mach::planned_rt_arg]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2777:0-2787:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2864:0-2874:1 -/
 def mach.planned_rt_arg
   (consts : Slice (Option Std.U64)) (skip_def : Slice Bool) (v : ssa.ValId) :
   Result mach.RtArg
@@ -6985,14 +7051,14 @@ def mach.planned_rt_arg
   else ok (mach.RtArg.Val v)
 
 /-- [beamc_core::mach::rt_val]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2773:0-2775:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2860:0-2862:1 -/
 def mach.rt_val (s : mach.Sel) (v : ssa.ValId) : Result mach.RtArg := do
   let s1 := alloc.vec.Vec.deref s.plan.consts
   let s2 := alloc.vec.Vec.deref s.plan.skip_def
   mach.planned_rt_arg s1 s2 v
 
 /-- [beamc_core::mach::call_bif_cmp_compact]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3339:0-3354:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3428:0-3443:1 -/
 def mach.call_bif_cmp_compact
   (s : mach.Sel) (lhs : ssa.ValId) (rhs : ssa.ValId) (mode : mach.TermCmp)
   (regs : Slice Std.U8) :
@@ -7019,13 +7085,13 @@ def mach.call_bif_cmp_compact
     ok (r1, s4)
 
 /-- [beamc_core::mach::emit_restores]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3070:0-3072:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3159:0-3161:1 -/
 def mach.emit_restores
   (s : mach.Sel) (regs : Slice Std.U8) : Result mach.Sel := do
   mach.emit_cold_regs s regs false
 
 /-- [beamc_core::mach::regs_contains]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3061:4-3068:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3150:4-3157:1 -/
 @[rust_loop_body]
 def mach.regs_contains_loop.body
   (regs : Slice Std.U8) (r : Std.U8) (i : Std.Usize) :
@@ -7042,7 +7108,7 @@ def mach.regs_contains_loop.body
   else ok (done false)
 
 /-- [beamc_core::mach::regs_contains]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3061:4-3068:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3150:4-3157:1 -/
 @[rust_loop]
 def mach.regs_contains_loop
   (regs : Slice Std.U8) (r : Std.U8) (i : Std.Usize) : Result Bool := do
@@ -7051,13 +7117,13 @@ def mach.regs_contains_loop
     i
 
 /-- [beamc_core::mach::regs_contains]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3059:0-3068:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3148:0-3157:1 -/
 @[reducible]
 def mach.regs_contains (regs : Slice Std.U8) (r : Std.U8) : Result Bool := do
   mach.regs_contains_loop regs r 0#usize
 
 /-- [beamc_core::mach::filter_clobbered_registers]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3021:4-3027:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3110:4-3116:5 -/
 @[rust_loop_body]
 def mach.filter_clobbered_registers_loop.body
   (live : Slice Std.U8) (clobbered : Slice Std.U8)
@@ -7078,7 +7144,7 @@ def mach.filter_clobbered_registers_loop.body
   else ok (done regs)
 
 /-- [beamc_core::mach::filter_clobbered_registers]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3021:4-3027:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3110:4-3116:5 -/
 @[rust_loop]
 def mach.filter_clobbered_registers_loop
   (live : Slice Std.U8) (clobbered : Slice Std.U8)
@@ -7091,7 +7157,7 @@ def mach.filter_clobbered_registers_loop
     (regs, i)
 
 /-- [beamc_core::mach::filter_clobbered_registers]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3018:0-3029:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3107:0-3118:1 -/
 @[reducible]
 def mach.filter_clobbered_registers
   (live : Slice Std.U8) (clobbered : Slice Std.U8) :
@@ -7101,11 +7167,11 @@ def mach.filter_clobbered_registers
     Std.U8) 0#usize
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2980:4-2986:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3067:4-3075:5 -/
 @[rust_loop_body]
 def mach.cold_regs_in_frame_order_loop0.body
   (across : Slice ssa.ValId) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
-  (regs : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  (save_off : Slice Std.I32) (regs : alloc.vec.Vec Std.U8) (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
     Std.U8))
   := do
@@ -7120,27 +7186,34 @@ def mach.cold_regs_in_frame_order_loop0.body
       | none => ok regs
       | some pl =>
         match pl with
-        | BeamcCore.Opt.witness.PhysLoc.Reg r => alloc.vec.Vec.push regs r
+        | BeamcCore.Opt.witness.PhysLoc.Reg r =>
+          do
+          let i3 ← lift (r &&& 63#u8)
+          let i4 ← lift (UScalar.cast .Usize i3)
+          let i5 ← Slice.index_usize save_off i4
+          if i5 >= 0#i32
+          then alloc.vec.Vec.push regs r
+          else ok regs
         | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok regs
     let i3 ← i + 1#usize
     ok (cont (regs1, i3))
   else ok (done regs)
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2980:4-2986:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3067:4-3075:5 -/
 @[rust_loop]
 def mach.cold_regs_in_frame_order_loop0
   (across : Slice ssa.ValId) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
-  (regs : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  (save_off : Slice Std.I32) (regs : alloc.vec.Vec Std.U8) (i : Std.Usize) :
   Result (alloc.vec.Vec Std.U8)
   := do
   loop
     (fun (regs1, i1) => mach.cold_regs_in_frame_order_loop0.body across locs
-      regs1 i1)
+      save_off regs1 i1)
     (regs, i)
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2993:8-2996:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3082:8-3085:9 -/
 @[rust_loop_body]
 def mach.cold_regs_in_frame_order_loop1_loop0.body
   (save_off : Slice Std.I32) (key_off : Std.I32) (regs : alloc.vec.Vec Std.U8)
@@ -7169,7 +7242,7 @@ def mach.cold_regs_in_frame_order_loop1_loop0.body
   else ok (done (regs, b))
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2993:8-2996:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3082:8-3085:9 -/
 @[rust_loop]
 def mach.cold_regs_in_frame_order_loop1_loop0
   (save_off : Slice Std.I32) (regs : alloc.vec.Vec Std.U8) (key_off : Std.I32)
@@ -7182,7 +7255,7 @@ def mach.cold_regs_in_frame_order_loop1_loop0
     (regs, b)
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2989:4-2999:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3078:4-3088:5 -/
 @[rust_loop_body]
 def mach.cold_regs_in_frame_order_loop1.body
   (save_off : Slice Std.I32) (regs : alloc.vec.Vec Std.U8) (a : Std.Usize) :
@@ -7207,7 +7280,7 @@ def mach.cold_regs_in_frame_order_loop1.body
   else ok (done regs)
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2989:4-2999:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3078:4-3088:5 -/
 @[rust_loop]
 def mach.cold_regs_in_frame_order_loop1
   (save_off : Slice Std.I32) (regs : alloc.vec.Vec Std.U8) (a : Std.Usize) :
@@ -7219,19 +7292,19 @@ def mach.cold_regs_in_frame_order_loop1
     (regs, a)
 
 /-- [beamc_core::mach::cold_regs_in_frame_order]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2977:0-3001:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3064:0-3090:1 -/
 def mach.cold_regs_in_frame_order
   (across : Slice ssa.ValId) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
   (save_off : Slice Std.I32) :
   Result (alloc.vec.Vec Std.U8)
   := do
   let regs ←
-    mach.cold_regs_in_frame_order_loop0 across locs (alloc.vec.Vec.new Std.U8)
-      0#usize
+    mach.cold_regs_in_frame_order_loop0 across locs save_off (alloc.vec.Vec.new
+      Std.U8) 0#usize
   mach.cold_regs_in_frame_order_loop1 save_off regs 1#usize
 
 /-- [beamc_core::mach::cold_live_regs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2972:0-2975:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3059:0-3062:1 -/
 def mach.cold_live_regs (s : mach.Sel) : Result (alloc.vec.Vec Std.U8) := do
   let across ← lower_rt.across_set s.f s.det s.cur_b s.cur_k
   let s1 := alloc.vec.Vec.deref across
@@ -7240,7 +7313,7 @@ def mach.cold_live_regs (s : mach.Sel) : Result (alloc.vec.Vec Std.U8) := do
   mach.cold_regs_in_frame_order s1 s2 s3
 
 /-- [beamc_core::mach::cold_live_bif_cmp_regs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3006:0-3016:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3095:0-3105:1 -/
 def mach.cold_live_bif_cmp_regs
   (s : mach.Sel) : Result (alloc.vec.Vec Std.U8) := do
   let i ← Slice.index_usize s.ri.args 0#usize
@@ -16946,7 +17019,7 @@ def mach.match_read.remember_heap_context
     else ok (known, s)
 
 /-- [beamc_core::mach::hot_path::heap_context_alignment]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 199:0-207:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 205:0-213:1 -/
 def mach.hot_path.heap_context_alignment
   (s : mach.Sel) (known : Bool) (scratch : Std.U8) :
   Result ((Std.I32 × Std.I32) × mach.Sel)
@@ -16963,7 +17036,7 @@ def mach.hot_path.heap_context_alignment
     ok ((i1, 1#i32), s1)
 
 /-- [beamc_core::mach::boxed_subtag_check]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4822:0-4854:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4911:0-4943:1 -/
 def mach.boxed_subtag_check
   (s : mach.Sel) (x : Std.U8) (t : Std.U8) (subtag : Std.U64) (lslow : Std.U32)
   :
@@ -16981,7 +17054,7 @@ def mach.boxed_subtag_check
   mach.emit s4 (mach.MachOp.Jcc mach.Cond.Ne lslow)
 
 /-- [beamc_core::mach::hot_path::check_heap_context_subtag]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 193:0-197:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 199:0-203:1 -/
 def mach.hot_path.check_heap_context_subtag
   (s : mach.Sel) (known : Bool) (context : Std.U8) (scratch : Std.U8)
   (slow : Std.U32) :
@@ -16994,7 +17067,7 @@ def mach.hot_path.check_heap_context_subtag
     mach.boxed_subtag_check s context scratch i slow
 
 /-- [beamc_core::mach::hot_path::heap_bs_aligned_position]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 174:0-191:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 180:0-197:1 -/
 def mach.hot_path.heap_bs_aligned_position
   (s : mach.Sel) (source : ssa.ValId) (position : Std.U8) (scratch : Std.U8)
   (slow : Std.U32) :
@@ -17026,7 +17099,7 @@ def mach.hot_path.heap_bs_aligned_position
     ok (r1, s1)
 
 /-- [beamc_core::mach::hot_path::heap_bs_direct_data]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 145:0-164:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 151:0-170:1 -/
 def mach.hot_path.heap_bs_direct_data
   (s : mach.Sel) (c : Std.U8) (base : Std.U8) (t : Std.U8) (slow : Std.U32) :
   Result mach.Sel
@@ -17061,7 +17134,7 @@ def mach.hot_path.heap_bs_direct_data
   mach.emit s14 (mach.MachOp.Label data)
 
 /-- [beamc_core::mach::restore_emission]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2129:0-2135:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2216:0-2222:1 -/
 def mach.restore_emission
   (s : mach.Sel) (output : mach.MachEmission) : Result mach.Sel := do
   ok
@@ -17076,7 +17149,7 @@ def mach.restore_emission
     }
 
 /-- [beamc_core::mach::take_emission]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2118:0-2127:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2205:0-2214:1 -/
 def mach.take_emission
   (s : mach.Sel) : Result (mach.MachEmission × mach.Sel) := do
   let (v, v1) := core.mem.replace s.ops (alloc.vec.Vec.new mach.MachOp)
@@ -17092,7 +17165,7 @@ def mach.take_emission
      }, { s with ops := v1, cold := v3 })
 
 /-- [beamc_core::mach::emit_mach_op]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2137:0-2143:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2224:0-2230:1 -/
 def mach.emit_mach_op
   (output : mach.MachEmission) (op : mach.MachOp) :
   Result mach.MachEmission
@@ -17110,7 +17183,7 @@ def mach.emit_mach_op
     ok { output with hot := v, propagate_used := b }
 
 /-- [beamc_core::mach::byte_scan::reject_high_bits]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 963:0-968:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 965:0-970:1 -/
 def mach.byte_scan.reject_high_bits
   (output : mach.MachEmission) (temp : Std.U8) (mask : Std.U8)
   (scalar : Std.U32) :
@@ -17124,7 +17197,7 @@ def mach.byte_scan.reject_high_bits
   mach.emit_mach_op output3 (mach.MachOp.Jcc mach.Cond.Ne scalar)
 
 /-- [beamc_core::mach::byte_scan::byte_threshold]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 948:0-961:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 950:0-963:1 -/
 def mach.byte_scan.byte_threshold
   (output : mach.MachEmission) (word : Std.U8) (temp : Std.U8) (mask : Std.U8)
   (threshold : Std.U8) :
@@ -17152,7 +17225,7 @@ def mach.byte_scan.byte_threshold
   else ok output1
 
 /-- [beamc_core::mach::byte_scan::add_byte_bias]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 940:0-944:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 942:0-946:1 -/
 def mach.byte_scan.add_byte_bias
   (output : mach.MachEmission) (word : Std.U8) (temp : Std.U8) (mask : Std.U8)
   (bias : Std.U8) :
@@ -17165,7 +17238,7 @@ def mach.byte_scan.add_byte_bias
   mach.emit_mach_op output2 (mach.MachOp.AluRR mach.AluOp.Add temp mask)
 
 /-- [beamc_core::mach::byte_scan::check_scan_upper]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 920:0-938:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 922:0-940:1 -/
 def mach.byte_scan.check_scan_upper
   (output : mach.MachEmission) (t : (Std.U8 × Std.U8 × Std.U8))
   (upper : Std.U8) (ascii : Bool) (scalar : Std.U32) :
@@ -17189,7 +17262,7 @@ def mach.byte_scan.check_scan_upper
     else ok output
 
 /-- [beamc_core::mach::byte_scan::require_high_bits]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 970:0-975:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 972:0-977:1 -/
 def mach.byte_scan.require_high_bits
   (output : mach.MachEmission) (temp : Std.U8) (mask : Std.U8)
   (scalar : Std.U32) :
@@ -17203,7 +17276,7 @@ def mach.byte_scan.require_high_bits
   mach.emit_mach_op output3 (mach.MachOp.Jcc mach.Cond.Ne scalar)
 
 /-- [beamc_core::mach::byte_scan::check_scan_lower]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 901:0-918:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 903:0-920:1 -/
 def mach.byte_scan.check_scan_lower
   (output : mach.MachEmission) (t : (Std.U8 × Std.U8 × Std.U8))
   (lower : Std.U8) (ascii : Bool) (scalar : Std.U32) :
@@ -17223,7 +17296,7 @@ def mach.byte_scan.check_scan_lower
     mach.byte_scan.require_high_bits output1 temp data scalar
 
 /-- [beamc_core::mach::byte_scan::check_scan_ascii]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 894:0-899:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 896:0-901:1 -/
 def mach.byte_scan.check_scan_ascii
   (output : mach.MachEmission) (t : (Std.U8 × Std.U8 × Std.U8))
   (ascii : Bool) (scalar : Std.U32) :
@@ -17237,7 +17310,7 @@ def mach.byte_scan.check_scan_ascii
   else ok output
 
 /-- [beamc_core::mach::byte_scan::check_omitted_bytes]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 878:4-891:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 880:4-893:5 -/
 @[rust_loop_body]
 def mach.byte_scan.check_omitted_bytes_loop.body
   (omitted : Slice Std.U8) (scalar : Std.U32) (word : Std.U8) (data : Std.U8)
@@ -17264,7 +17337,7 @@ def mach.byte_scan.check_omitted_bytes_loop.body
   else ok (done output)
 
 /-- [beamc_core::mach::byte_scan::check_omitted_bytes]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 878:4-891:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 880:4-893:5 -/
 @[rust_loop]
 def mach.byte_scan.check_omitted_bytes_loop
   (output : mach.MachEmission) (omitted : Slice Std.U8) (scalar : Std.U32)
@@ -17278,7 +17351,7 @@ def mach.byte_scan.check_omitted_bytes_loop
     (output, omitted_index)
 
 /-- [beamc_core::mach::byte_scan::check_omitted_bytes]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 871:0-892:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 873:0-894:1 -/
 def mach.byte_scan.check_omitted_bytes
   (output : mach.MachEmission) (t : (Std.U8 × Std.U8 × Std.U8))
   (omitted : Slice Std.U8) (scalar : Std.U32) :
@@ -17289,7 +17362,7 @@ def mach.byte_scan.check_omitted_bytes
     0#usize
 
 /-- [beamc_core::mach::byte_scan::byte_checks]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 859:0-869:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 861:0-871:1 -/
 def mach.byte_scan.byte_checks
   (s : mach.Sel) (word : Std.U8) (data : Std.U8) (temp : Std.U8)
   (scan : mach.byte_scan.Scan) (scalar : Std.U32) :
@@ -17311,7 +17384,7 @@ def mach.byte_scan.byte_checks
   mach.restore_emission s1 output4
 
 /-- [beamc_core::mach::byte_scan::write_mask_prefix]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 844:0-857:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 846:0-859:1 -/
 def mach.byte_scan.write_mask_prefix
   (ops : alloc.vec.Vec mach.MachOp) (count : Std.U8) (temp : Std.U8) :
   Result (alloc.vec.Vec mach.MachOp)
@@ -17332,7 +17405,7 @@ def mach.byte_scan.write_mask_prefix
   alloc.vec.Vec.push ops7 (mach.MachOp.Shift mach.ShiftOp.Shr count 56#u8)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 820:8-832:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 822:8-834:9 -/
 @[rust_loop_body]
 def mach.byte_scan.write_ascii_bad_mask_loop0.body
   (word : Std.U8) (bad : Std.U8) (temp : Std.U8) (v : alloc.vec.Vec Std.U8)
@@ -17368,7 +17441,7 @@ def mach.byte_scan.write_ascii_bad_mask_loop0.body
   else ok (done ops)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 820:8-832:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 822:8-834:9 -/
 @[rust_loop]
 def mach.byte_scan.write_ascii_bad_mask_loop0
   (ops : alloc.vec.Vec mach.MachOp) (word : Std.U8) (bad : Std.U8)
@@ -17383,7 +17456,7 @@ def mach.byte_scan.write_ascii_bad_mask_loop0
     (ops, omitted_index)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 820:8-832:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 822:8-834:9 -/
 @[rust_loop_body]
 def mach.byte_scan.write_ascii_bad_mask_loop1.body
   (word : Std.U8) (bad : Std.U8) (temp : Std.U8) (v : alloc.vec.Vec Std.U8)
@@ -17419,7 +17492,7 @@ def mach.byte_scan.write_ascii_bad_mask_loop1.body
   else ok (done ops)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]: loop 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 820:8-832:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 822:8-834:9 -/
 @[rust_loop]
 def mach.byte_scan.write_ascii_bad_mask_loop1
   (ops : alloc.vec.Vec mach.MachOp) (word : Std.U8) (bad : Std.U8)
@@ -17434,7 +17507,7 @@ def mach.byte_scan.write_ascii_bad_mask_loop1
     (ops, omitted_index)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]: loop body 2:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 820:8-832:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 822:8-834:9 -/
 @[rust_loop_body]
 def mach.byte_scan.write_ascii_bad_mask_loop2.body
   (word : Std.U8) (bad : Std.U8) (temp : Std.U8) (v : alloc.vec.Vec Std.U8)
@@ -17470,7 +17543,7 @@ def mach.byte_scan.write_ascii_bad_mask_loop2.body
   else ok (done ops)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]: loop 2:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 820:8-832:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 822:8-834:9 -/
 @[rust_loop]
 def mach.byte_scan.write_ascii_bad_mask_loop2
   (ops : alloc.vec.Vec mach.MachOp) (word : Std.U8) (bad : Std.U8)
@@ -17485,7 +17558,7 @@ def mach.byte_scan.write_ascii_bad_mask_loop2
     (ops, omitted_index)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_bad_mask]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 787:0-840:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 789:0-842:1 -/
 def mach.byte_scan.write_ascii_bad_mask
   (ops : alloc.vec.Vec mach.MachOp) (word : Std.U8) (bad : Std.U8)
   (temp : Std.U8) (aux : Option Std.U8) (high_bits_reg : Option Std.U8)
@@ -17704,7 +17777,7 @@ def mach.byte_scan.write_ascii_bad_mask
         alloc.vec.Vec.push ops7 (mach.MachOp.AluRR mach.AluOp.And bad hb)
 
 /-- [beamc_core::mach::byte_scan::compute_ascii_bad_mask]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 760:0-771:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 762:0-773:1 -/
 def mach.byte_scan.compute_ascii_bad_mask
   (s : mach.Sel) (word : Std.U8) (bad : Std.U8) (temp : Std.U8)
   (aux : Option Std.U8) (high_bits_reg : Option Std.U8)
@@ -17722,7 +17795,7 @@ def mach.byte_scan.compute_ascii_bad_mask
   ok { s with ops := v, cold := v1 }
 
 /-- [beamc_core::mach::byte_scan::check_empty_prefix]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 704:0-709:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 706:0-711:1 -/
 def mach.byte_scan.check_empty_prefix
   (s : mach.Sel) (needs_prefix : Bool) (count : Std.U8) (scalar : Std.U32) :
   Result mach.Sel
@@ -17734,7 +17807,7 @@ def mach.byte_scan.check_empty_prefix
   else ok s
 
 /-- [beamc_core::mach::byte_scan::debit_scan_reductions]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 694:0-702:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 696:0-704:1 -/
 def mach.byte_scan.debit_scan_reductions
   (s : mach.Sel) (reds : Std.U8) (count : Std.U8) (temp : Std.U8)
   (cost : Std.I32) :
@@ -17749,7 +17822,7 @@ def mach.byte_scan.debit_scan_reductions
     mach.emit s2 (mach.MachOp.AluRR mach.AluOp.Sub reds temp)
 
 /-- [beamc_core::mach::byte_scan::emit_scan_jump]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 688:0-692:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 690:0-694:1 -/
 def mach.byte_scan.emit_scan_jump
   (s : mach.Sel) (needed : Bool) (label : Std.U32) : Result mach.Sel := do
   if needed
@@ -17757,7 +17830,7 @@ def mach.byte_scan.emit_scan_jump
   else ok s
 
 /-- [beamc_core::mach::byte_scan::advance_full_batch]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 679:0-686:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 681:0-688:1 -/
 def mach.byte_scan.advance_full_batch
   (s : mach.Sel) (full_batch : Option Std.U32) (count : Std.U8) (reds : Std.U8)
   (cost : Std.I32) (scalar : Std.U32) :
@@ -17773,7 +17846,7 @@ def mach.byte_scan.advance_full_batch
     mach.emit s3 (mach.MachOp.Jcc mach.Cond.Gt label)
 
 /-- [beamc_core::mach::byte_scan::update_scan_context]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 673:0-677:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 675:0-679:1 -/
 def mach.byte_scan.update_scan_context
   (s : mach.Sel) (ctx : Std.U8) (word : Std.U8) (count : Std.U8)
   (offset : Std.I32) (op : mach.AluOp) :
@@ -17784,7 +17857,7 @@ def mach.byte_scan.update_scan_context
   mach.emit s2 (mach.MachOp.Store word ctx offset)
 
 /-- [beamc_core::mach::byte_scan::emit_advance]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 640:0-671:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 642:0-673:1 -/
 def mach.byte_scan.emit_advance
   (s : mach.Sel) (scan : mach.byte_scan.Scan) (ctx : Std.U8) (count : Std.U8)
   (temp : Std.U8) (advance : Std.U32) (scalar : Std.U32)
@@ -17843,7 +17916,7 @@ def mach.byte_scan.emit_advance
     ok (r1, s3)
 
 /-- [beamc_core::mach::byte_scan::write_ascii_prefix]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 773:0-785:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 775:0-787:1 -/
 def mach.byte_scan.write_ascii_prefix
   (output : mach.MachEmission) (word : Std.U8) (count : Std.U8) (temp : Std.U8)
   (aux : Option Std.U8) (high_bits_reg : Option Std.U8)
@@ -17862,7 +17935,7 @@ def mach.byte_scan.write_ascii_prefix
   ok { output with hot := v, cold := v1 }
 
 /-- [beamc_core::mach::byte_scan::test_scan_interval]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 749:0-755:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 751:0-757:1 -/
 def mach.byte_scan.test_scan_interval
   (output : mach.MachEmission) (temp : Std.U8) (p : (Std.U8 × Std.U8))
   (previous : Std.U8) (accepted : Std.U32) :
@@ -17883,7 +17956,7 @@ def mach.byte_scan.test_scan_interval
   mach.emit_mach_op output2 (mach.MachOp.Jcc mach.Cond.Ule accepted)
 
 /-- [beamc_core::mach::byte_scan::extract_scan_lane]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 711:0-718:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 713:0-720:1 -/
 def mach.byte_scan.extract_scan_lane
   (output : mach.MachEmission) (word : Std.U8) (count : Std.U8) (temp : Std.U8)
   (lane : Std.I32) :
@@ -17900,7 +17973,7 @@ def mach.byte_scan.extract_scan_lane
   mach.emit_mach_op output3 (mach.MachOp.AluRI mach.AluOp.And temp 255#i32)
 
 /-- [beamc_core::mach::byte_scan::emit_disjoint_lanes]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 734:8-741:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 736:8-743:9 -/
 @[rust_loop_body]
 def mach.byte_scan.emit_disjoint_lanes_loop0_loop0.body
   (ranges : Slice (Std.U8 × Std.U8)) (temp : Std.U8) (accepted : Std.U32)
@@ -17922,7 +17995,7 @@ def mach.byte_scan.emit_disjoint_lanes_loop0_loop0.body
   else ok (done output)
 
 /-- [beamc_core::mach::byte_scan::emit_disjoint_lanes]: loop 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 734:8-741:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 736:8-743:9 -/
 @[rust_loop]
 def mach.byte_scan.emit_disjoint_lanes_loop0_loop0
   (output : mach.MachEmission) (ranges : Slice (Std.U8 × Std.U8))
@@ -17937,7 +18010,7 @@ def mach.byte_scan.emit_disjoint_lanes_loop0_loop0
     (output, previous, range_index)
 
 /-- [beamc_core::mach::byte_scan::emit_disjoint_lanes]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 729:4-745:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 731:4-747:5 -/
 @[rust_loop_body]
 def mach.byte_scan.emit_disjoint_lanes_loop0.body
   (ranges : Slice (Std.U8 × Std.U8)) (word : Std.U8) (count : Std.U8)
@@ -17960,7 +18033,7 @@ def mach.byte_scan.emit_disjoint_lanes_loop0.body
   else ok (done output)
 
 /-- [beamc_core::mach::byte_scan::emit_disjoint_lanes]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 729:4-745:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 731:4-747:5 -/
 @[rust_loop]
 def mach.byte_scan.emit_disjoint_lanes_loop0
   (output : mach.MachEmission) (ranges : Slice (Std.U8 × Std.U8))
@@ -17974,7 +18047,7 @@ def mach.byte_scan.emit_disjoint_lanes_loop0
     (output, lane)
 
 /-- [beamc_core::mach::byte_scan::emit_disjoint_lanes]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 720:0-747:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 722:0-749:1 -/
 def mach.byte_scan.emit_disjoint_lanes
   (output : mach.MachEmission) (ranges : Slice (Std.U8 × Std.U8))
   (word : Std.U8) (count : Std.U8) (temp : Std.U8) (advance : Std.U32) :
@@ -17987,7 +18060,7 @@ def mach.byte_scan.emit_disjoint_lanes
   mach.emit_mach_op output1 (mach.MachOp.MovRI count i)
 
 /-- [beamc_core::mach::byte_scan::check_partial_lane_bounds]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 628:0-637:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 630:0-639:1 -/
 def mach.byte_scan.check_partial_lane_bounds
   (output : mach.MachEmission) (lane : Std.U8) (lower : Std.U8)
   (upper : Std.U8) (advance : Std.U32) :
@@ -18009,7 +18082,7 @@ def mach.byte_scan.check_partial_lane_bounds
   else ok output1
 
 /-- [beamc_core::mach::byte_scan::emit_partial_lanes]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 618:8-623:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 620:8-625:9 -/
 @[rust_loop_body]
 def mach.byte_scan.emit_partial_lanes_loop0_loop0.body
   (v : alloc.vec.Vec Std.U8) (temp : Std.U8) (advance : Std.U32)
@@ -18031,7 +18104,7 @@ def mach.byte_scan.emit_partial_lanes_loop0_loop0.body
   else ok (done output)
 
 /-- [beamc_core::mach::byte_scan::emit_partial_lanes]: loop 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 618:8-623:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 620:8-625:9 -/
 @[rust_loop]
 def mach.byte_scan.emit_partial_lanes_loop0_loop0
   (output : mach.MachEmission) (v : alloc.vec.Vec Std.U8) (temp : Std.U8)
@@ -18045,7 +18118,7 @@ def mach.byte_scan.emit_partial_lanes_loop0_loop0
     (output, omitted_index)
 
 /-- [beamc_core::mach::byte_scan::emit_partial_lanes]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 614:4-625:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 616:4-627:5 -/
 @[rust_loop_body]
 def mach.byte_scan.emit_partial_lanes_loop0.body
   («class» : mach.byte_scan.ByteClass) (word : Std.U8) (count : Std.U8)
@@ -18068,7 +18141,7 @@ def mach.byte_scan.emit_partial_lanes_loop0.body
   else ok (done output)
 
 /-- [beamc_core::mach::byte_scan::emit_partial_lanes]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 614:4-625:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 616:4-627:5 -/
 @[rust_loop]
 def mach.byte_scan.emit_partial_lanes_loop0
   (output : mach.MachEmission) («class» : mach.byte_scan.ByteClass)
@@ -18082,7 +18155,7 @@ def mach.byte_scan.emit_partial_lanes_loop0
     (output, lane)
 
 /-- [beamc_core::mach::byte_scan::emit_partial_lanes]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 605:0-626:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 607:0-628:1 -/
 @[reducible]
 def mach.byte_scan.emit_partial_lanes
   (output : mach.MachEmission) («class» : mach.byte_scan.ByteClass)
@@ -18093,7 +18166,7 @@ def mach.byte_scan.emit_partial_lanes
     advance 0#i32
 
 /-- [beamc_core::mach::byte_scan::emit_partial_word]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 571:0-603:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 573:0-605:1 -/
 def mach.byte_scan.emit_partial_word
   (s : mach.Sel) (scan : mach.byte_scan.Scan) (ctx : Std.U8) (count : Std.U8)
   (temp : Std.U8) (aux : Option Std.U8) (high_bits_reg : Option Std.U8)
@@ -18174,7 +18247,7 @@ def mach.byte_scan.emit_partial_word
     exit.full_batch false
 
 /-- [beamc_core::mach::byte_scan::pad_short_word]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 562:0-569:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 564:0-571:1 -/
 def mach.byte_scan.pad_short_word
   (s : mach.Sel) (word : Std.U8) (remaining : Std.U8) (padding : Std.U8)
   (size : Std.U8) :
@@ -18192,7 +18265,7 @@ def mach.byte_scan.pad_short_word
   else ok s
 
 /-- [beamc_core::mach::byte_scan::check_short_word_size]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 552:0-560:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 554:0-562:1 -/
 def mach.byte_scan.check_short_word_size
   (s : mach.Sel) (remaining : Std.U8) (cost : Std.I32) (size : Std.U8)
   (next : Std.U32) :
@@ -18211,7 +18284,7 @@ def mach.byte_scan.check_short_word_size
   else ok s
 
 /-- [beamc_core::mach::byte_scan::emit_sized_short_word]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 529:0-550:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 531:0-552:1 -/
 def mach.byte_scan.emit_sized_short_word
   (s : mach.Sel) (t : (Std.U8 × Std.U8 × Std.U8)) (p : (Std.U32 × Std.U32))
   (cost : Std.I32) (padding : Option Std.U8) (size : Std.U8) :
@@ -18223,7 +18296,7 @@ def mach.byte_scan.emit_sized_short_word
   let s2 ← mach.byte_scan.check_short_word_size s1 remaining cost size next
   let (lp, sf, s3, s4, s5, i, i1, i2, i3, i4, i5, i6, i7, s6, i8, i9, s7, t1,
     v, p1, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, bl, i16,
-    i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3) ←
+    i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3, b4) ←
     match padding with
     | none =>
       do
@@ -18239,7 +18312,7 @@ def mach.byte_scan.emit_sized_short_word
         s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block, s9.prims,
         s9.jump_tables, s9.webs, s9.web_base, s9.web_loc, s9.bs_bound,
         s9.heap_context, s9.leaf_skip, s9.elide_leaf, s9.rejoin,
-        s9.compact_cold)
+        s9.compact_cold, s9.elide_entry_reds)
     | some padding1 =>
       do
       let s8 ← mach.emit s2 (mach.MachOp.LoadIdx s.ri.s0 base s.ri.s0 size)
@@ -18255,7 +18328,8 @@ def mach.byte_scan.emit_sized_short_word
         s10.sp_next, s10.skipped_safepoints, s10.save_off, s10.det, s10.cur_b,
         s10.cur_k, s10.next_block, s10.prims, s10.jump_tables, s10.webs,
         s10.web_base, s10.web_loc, s10.bs_bound, s10.heap_context,
-        s10.leaf_skip, s10.elide_leaf, s10.rejoin, s10.compact_cold)
+        s10.leaf_skip, s10.elide_leaf, s10.rejoin, s10.compact_cold,
+        s10.elide_entry_reds)
   mach.emit
     {
       prog := lp,
@@ -18308,11 +18382,12 @@ def mach.byte_scan.emit_sized_short_word
       leaf_skip := i20,
       elide_leaf := b2,
       rejoin := v9,
-      compact_cold := b3
+      compact_cold := b3,
+      elide_entry_reds := b4
     } (mach.MachOp.Label next)
 
 /-- [beamc_core::mach::byte_scan::emit_short_word]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 511:0-527:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 513:0-529:1 -/
 def mach.byte_scan.emit_short_word
   (s : mach.Sel) (scan : mach.byte_scan.Scan) (base : Std.U8)
   (remaining : Std.U8) (count : Std.U8) («partial» : Std.U32)
@@ -18331,7 +18406,7 @@ def mach.byte_scan.emit_short_word
     («partial», advance) cost padding 1#u8
 
 /-- [beamc_core::mach::byte_scan::scan_prefix_label]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 504:0-509:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 506:0-511:1 -/
 def mach.byte_scan.scan_prefix_label
   (s : mach.Sel) (fused : Bool) : Result ((Option Std.U32) × mach.Sel) := do
   if fused
@@ -18340,7 +18415,7 @@ def mach.byte_scan.scan_prefix_label
   else ok (none, s)
 
 /-- [beamc_core::mach::byte_scan::emit_scan_batch_label]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 494:0-502:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 496:0-504:1 -/
 def mach.byte_scan.emit_scan_batch_label
   (s : mach.Sel) (retained : Bool) :
   Result ((Option Std.U32) × mach.Sel)
@@ -18353,7 +18428,7 @@ def mach.byte_scan.emit_scan_batch_label
   else ok (none, s)
 
 /-- [beamc_core::mach::byte_scan::emit_scan_reentry]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 474:0-492:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 476:0-494:1 -/
 def mach.byte_scan.emit_scan_reentry
   (s : mach.Sel) (batch : Option Std.U32) (partial_prefix : Bool)
   (scalar : Std.U32) (block : Std.U32) (cost : Std.I32) :
@@ -18369,7 +18444,7 @@ def mach.byte_scan.emit_scan_reentry
     else ok s2
 
 /-- [beamc_core::mach::byte_scan::emit_scan]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 432:8-438:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 434:8-440:9 -/
 @[rust_loop_body]
 def mach.byte_scan.emit_scan_loop.body
   (word : Std.U8) (bits : Std.I32) (ctx : Std.U8)
@@ -18387,7 +18462,7 @@ def mach.byte_scan.emit_scan_loop.body
     ssa.PrimOp) × (alloc.vec.Vec mach.JumpTable) × lower_rt.BsWebs × Std.U32
     × (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) × (Option (Std.U32 ×
     Std.U64)) × (Option ssa.ValId) × Std.U32 × Bool × (alloc.vec.Vec
-    (Std.U32 × Std.U64)) × Bool))
+    (Std.U32 × Std.U64)) × Bool × Bool))
   := do
   let s1 ← lift (Array.to_slice updates)
   let i1 := Slice.len s1
@@ -18410,10 +18485,10 @@ def mach.byte_scan.emit_scan_loop.body
       s.sp_next, s.skipped_safepoints, s.save_off, s.det, s.cur_b, s.cur_k,
       s.next_block, s.prims, s.jump_tables, s.webs, s.web_base, s.web_loc,
       s.bs_bound, s.heap_context, s.leaf_skip, s.elide_leaf, s.rejoin,
-      s.compact_cold))
+      s.compact_cold, s.elide_entry_reds))
 
 /-- [beamc_core::mach::byte_scan::emit_scan]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 432:8-438:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 434:8-440:9 -/
 @[rust_loop]
 def mach.byte_scan.emit_scan_loop
   (s : mach.Sel) (word : Std.U8) (bits : Std.I32) (ctx : Std.U8)
@@ -18429,7 +18504,7 @@ def mach.byte_scan.emit_scan_loop
     Std.U32 × (alloc.vec.Vec ssa.PrimOp) × (alloc.vec.Vec mach.JumpTable) ×
     lower_rt.BsWebs × Std.U32 × (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) ×
     (Option (Std.U32 × Std.U64)) × (Option ssa.ValId) × Std.U32 × Bool ×
-    (alloc.vec.Vec (Std.U32 × Std.U64)) × Bool)
+    (alloc.vec.Vec (Std.U32 × Std.U64)) × Bool × Bool)
   := do
   loop
     (fun (s1, i1) => mach.byte_scan.emit_scan_loop.body word bits ctx updates
@@ -18437,7 +18512,7 @@ def mach.byte_scan.emit_scan_loop
     (s, i)
 
 /-- [beamc_core::mach::byte_scan::emit_scan]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 373:0-472:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 375:0-474:1 -/
 def mach.byte_scan.emit_scan
   (s : mach.Sel) (block : Std.U32) (scan : mach.byte_scan.Scan)
   (scratch : mach.byte_scan.ScanScratch) :
@@ -18539,8 +18614,8 @@ def mach.byte_scan.emit_scan
     else
       let (lp, sf, s21, s22, s23, i3, i4, i5, i6, i7, i8, i9, i10, s24, i11,
         i12, s25, t, v, p, v1, v2, v3, b2, i13, i14, i15, i16, i17, b3, i18,
-        v4, v5, bl, i19, i20, i21, v6, v7, bw, i22, v8, o, o1, i23, b4, v9, b5)
-        ←
+        v4, v5, bl, i19, i20, i21, v6, v7, bw, i22, v8, o, o1, i23, b4, v9, b5,
+        b6) ←
         match partial_prefix with
         | none =>
           do
@@ -18557,7 +18632,8 @@ def mach.byte_scan.emit_scan
             s26.skipped_safepoints, s26.save_off, s26.det, s26.cur_b,
             s26.cur_k, s26.next_block, s26.prims, s26.jump_tables, s26.webs,
             s26.web_base, s26.web_loc, s26.bs_bound, s26.heap_context,
-            s26.leaf_skip, s26.elide_leaf, s26.rejoin, s26.compact_cold)
+            s26.leaf_skip, s26.elide_leaf, s26.rejoin, s26.compact_cold,
+            s26.elide_entry_reds)
         | some prefix_label =>
           do
           let s26 ←
@@ -18575,7 +18651,8 @@ def mach.byte_scan.emit_scan
             s28.skipped_safepoints, s28.save_off, s28.det, s28.cur_b,
             s28.cur_k, s28.next_block, s28.prims, s28.jump_tables, s28.webs,
             s28.web_base, s28.web_loc, s28.bs_bound, s28.heap_context,
-            s28.leaf_skip, s28.elide_leaf, s28.rejoin, s28.compact_cold)
+            s28.leaf_skip, s28.elide_leaf, s28.rejoin, s28.compact_cold,
+            s28.elide_entry_reds)
       let (r1, s26) ←
         mach.get_into
           {
@@ -18629,7 +18706,8 @@ def mach.byte_scan.emit_scan
             leaf_skip := i23,
             elide_leaf := b4,
             rejoin := v9,
-            compact_cold := b5
+            compact_cold := b5,
+            elide_entry_reds := b6
           } scan.counter scratch.data
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
@@ -18646,9 +18724,9 @@ def mach.byte_scan.emit_scan
         match cf2 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
           let (lp1, sf1, s31, s32, s33, i27, i28, i29, i30, i31, i32, i33, i34,
-            s34, i35, i36, s35, t1, v10, p1, v11, v12, v13, b6, i37, i38, i39,
-            i40, i41, b7, i42, v14, v15, bl1, i43, i44, i45, v16, v17, bw1,
-            i46, v18, o2, o3, i47, b8, v19, b9) ←
+            s34, i35, i36, s35, t1, v10, p1, v11, v12, v13, b7, i37, i38, i39,
+            i40, i41, b8, i42, v14, v15, bl1, i43, i44, i45, v16, v17, bw1,
+            i46, v18, o2, o3, i47, b9, v19, b10, b11) ←
             mach.byte_scan.emit_scan_loop s30 s.ri.s0 bits val
               (Array.make 2#usize [
                 (remaining, mach.AluOp.Sub), (position, mach.AluOp.Add)
@@ -18682,13 +18760,13 @@ def mach.byte_scan.emit_scan
                 use_counts := v11,
                 ops := v12,
                 cold := v13,
-                in_cold := b6,
+                in_cold := b7,
                 next_label := i37,
                 frame := i38,
                 stack_base := i39,
                 stack_cursor := i40,
                 propagate := i41,
-                propagate_used := b7,
+                propagate_used := b8,
                 sp_next := i42,
                 skipped_safepoints := v14,
                 save_off := v15,
@@ -18704,14 +18782,15 @@ def mach.byte_scan.emit_scan
                 bs_bound := o2,
                 heap_context := o3,
                 leaf_skip := i47,
-                elide_leaf := b8,
+                elide_leaf := b9,
                 rejoin := v19,
-                compact_cold := b9
+                compact_cold := b10,
+                elide_entry_reds := b11
               } (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds scan.reductions)
-          let b10 := core.option.Option.is_some partial_prefix
+          let b12 := core.option.Option.is_some partial_prefix
           let i48 ← scan.reductions / mach.byte_scan.BATCH
           let s37 ←
-            mach.byte_scan.emit_scan_reentry s36 batch b10 scalar block i48
+            mach.byte_scan.emit_scan_reentry s36 batch b12 scalar block i48
           match partial_prefix with
           | none =>
             let s38 ← mach.emit s37 (mach.MachOp.Label scalar)
@@ -18788,7 +18867,7 @@ def mach.byte_scan.emit_scan
     ok (result, s7)
 
 /-- [beamc_core::mach::byte_scan::next_scan_instruction]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 360:4-362:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 362:4-364:5 -/
 @[rust_loop_body]
 def mach.byte_scan.next_scan_instruction_loop.body
   (instrs : Slice ssa.SsaInstr) (index : Std.Usize) :
@@ -18839,7 +18918,7 @@ def mach.byte_scan.next_scan_instruction_loop.body
   else ok (done index)
 
 /-- [beamc_core::mach::byte_scan::next_scan_instruction]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 360:4-362:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 362:4-364:5 -/
 @[rust_loop]
 def mach.byte_scan.next_scan_instruction_loop
   (instrs : Slice ssa.SsaInstr) (index : Std.Usize) : Result Std.Usize := do
@@ -18849,14 +18928,14 @@ def mach.byte_scan.next_scan_instruction_loop
     index
 
 /-- [beamc_core::mach::byte_scan::next_scan_instruction]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 359:0-364:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 361:0-366:1 -/
 @[reducible]
 def mach.byte_scan.next_scan_instruction
   (instrs : Slice ssa.SsaInstr) (index : Std.Usize) : Result Std.Usize := do
   mach.byte_scan.next_scan_instruction_loop instrs index
 
 /-- [beamc_core::mach::byte_scan::forwarded]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 366:0-371:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 368:0-373:1 -/
 def mach.byte_scan.forwarded
   (params : Slice ssa.ValId) (args : Slice ssa.ValId) (v : ssa.ValId) :
   Result ssa.ValId
@@ -18867,7 +18946,7 @@ def mach.byte_scan.forwarded
   | some i => Slice.index_usize args i
 
 /-- [beamc_core::mach::byte_scan::scan_counter_parameter]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 342:4-355:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 344:4-357:5 -/
 @[rust_loop_body]
 def mach.byte_scan.scan_counter_parameter_loop.body
   (params : Slice ssa.ValId) (back_args : Slice ssa.ValId)
@@ -18944,7 +19023,7 @@ def mach.byte_scan.scan_counter_parameter_loop.body
   else ok (done (counter, i))
 
 /-- [beamc_core::mach::byte_scan::scan_counter_parameter]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 342:4-355:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 344:4-357:5 -/
 @[rust_loop]
 def mach.byte_scan.scan_counter_parameter_loop
   (params : Slice ssa.ValId) (back_args : Slice ssa.ValId)
@@ -18961,7 +19040,7 @@ def mach.byte_scan.scan_counter_parameter_loop
     (counter, i)
 
 /-- [beamc_core::mach::byte_scan::scan_counter_parameter]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 329:0-357:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 331:0-359:1 -/
 def mach.byte_scan.scan_counter_parameter
   (params : Slice ssa.ValId) (back_args : Slice ssa.ValId)
   (step_params : Slice ssa.ValId) (edge_args : Slice ssa.ValId)
@@ -18978,7 +19057,7 @@ def mach.byte_scan.scan_counter_parameter
   else ok none
 
 /-- [beamc_core::mach::byte_scan::loop_counter]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 297:0-327:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 299:0-329:1 -/
 def mach.byte_scan.loop_counter
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
   (header : ssa.BlockId) (params : Slice ssa.ValId) (source : ssa.ValId)
@@ -19097,7 +19176,7 @@ def mach.byte_scan.loop_counter
     | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::mach::byte_scan::byte_has_edge]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 292:0-295:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 294:0-297:1 -/
 def mach.byte_scan.byte_has_edge
   (cases : Slice ssa.SwitchCase) (byte_case : Option Std.Usize)
   (edge : Std.Usize) :
@@ -19116,7 +19195,7 @@ def mach.byte_scan.byte_has_edge
     else ok false
 
 /-- [beamc_core::mach::byte_scan::edge_class]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 258:4-271:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 260:4-273:5 -/
 @[rust_loop_body]
 def mach.byte_scan.edge_class_loop0.body
   (cases : Slice ssa.SwitchCase) (bytes : Array (Option Std.Usize) 256#usize)
@@ -19160,7 +19239,7 @@ def mach.byte_scan.edge_class_loop0.body
   else ok (done (seen, last, total, start, ranges))
 
 /-- [beamc_core::mach::byte_scan::edge_class]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 258:4-271:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 260:4-273:5 -/
 @[rust_loop]
 def mach.byte_scan.edge_class_loop0
   (cases : Slice ssa.SwitchCase) (bytes : Array (Option Std.Usize) 256#usize)
@@ -19177,7 +19256,7 @@ def mach.byte_scan.edge_class_loop0
     (seen, last, total, start, ranges, byte_index)
 
 /-- [beamc_core::mach::byte_scan::edge_class]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 280:8-286:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 282:8-288:9 -/
 @[rust_loop_body]
 def mach.byte_scan.edge_class_loop1.body
   (cases : Slice ssa.SwitchCase) (bytes : Array (Option Std.Usize) 256#usize)
@@ -19200,7 +19279,7 @@ def mach.byte_scan.edge_class_loop1.body
   else ok (done omitted)
 
 /-- [beamc_core::mach::byte_scan::edge_class]: loop 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 280:8-286:9 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 282:8-288:9 -/
 @[rust_loop]
 def mach.byte_scan.edge_class_loop1
   (cases : Slice ssa.SwitchCase) (bytes : Array (Option Std.Usize) 256#usize)
@@ -19214,7 +19293,7 @@ def mach.byte_scan.edge_class_loop1
     (omitted, byte_index)
 
 /-- [beamc_core::mach::byte_scan::edge_class]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 246:0-290:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 248:0-292:1 -/
 def mach.byte_scan.edge_class
   (cases : Slice ssa.SwitchCase) (bytes : Array (Option Std.Usize) 256#usize)
   (seen : Array Bool 256#usize) (first : Std.Usize) (edge : Std.Usize) :
@@ -19280,7 +19359,7 @@ def mach.byte_scan.edge_class
          }, seen1)
 
 /-- [beamc_core::mach::byte_scan::scan_case_byte]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 239:0-244:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 241:0-246:1 -/
 def mach.byte_scan.scan_case_byte
   (key : ssa.SwitchKey) : Result (Option Std.Usize) := do
   match key with
@@ -19295,7 +19374,7 @@ def mach.byte_scan.scan_case_byte
   | ssa.SwitchKey.Atom _ => ok none
 
 /-- [beamc_core::mach::byte_scan::scan_edge]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 216:4-235:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 218:4-237:5 -/
 @[rust_loop_body]
 def mach.byte_scan.scan_edge_loop0_loop0.body
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
@@ -19337,7 +19416,7 @@ def mach.byte_scan.scan_edge_loop0_loop0.body
   else ok (done best)
 
 /-- [beamc_core::mach::byte_scan::scan_edge]: loop 1:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 216:4-235:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 218:4-237:5 -/
 @[rust_loop]
 def mach.byte_scan.scan_edge_loop0_loop0
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
@@ -19355,7 +19434,7 @@ def mach.byte_scan.scan_edge_loop0_loop0
     (seen, best, best_coverage, byte_index)
 
 /-- [beamc_core::mach::byte_scan::scan_edge]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 203:4-237:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 205:4-239:1 -/
 @[rust_loop_body]
 def mach.byte_scan.scan_edge_loop0.body
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
@@ -19391,7 +19470,7 @@ def mach.byte_scan.scan_edge_loop0.body
     ok (done best)
 
 /-- [beamc_core::mach::byte_scan::scan_edge]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 203:4-237:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 205:4-239:1 -/
 @[rust_loop]
 def mach.byte_scan.scan_edge_loop0
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
@@ -19406,7 +19485,7 @@ def mach.byte_scan.scan_edge_loop0
     (bytes, case_index)
 
 /-- [beamc_core::mach::byte_scan::scan_edge]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 192:0-237:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 194:0-239:1 -/
 def mach.byte_scan.scan_edge
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
   (header : ssa.BlockId) (params : Slice ssa.ValId) (source : ssa.ValId)
@@ -19418,7 +19497,7 @@ def mach.byte_scan.scan_edge
     bytes 0#usize
 
 /-- [beamc_core::mach::byte_scan::scan_byte_value]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 181:0-190:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 183:0-192:1 -/
 def mach.byte_scan.scan_byte_value
   (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr) (context : ssa.ValId)
   :
@@ -19591,7 +19670,7 @@ def mach.byte_scan.scan_byte_value
     | some _ => ok none
 
 /-- [beamc_core::mach::byte_scan::scan_byte_bound]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 171:0-179:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 173:0-181:1 -/
 def mach.byte_scan.scan_byte_bound
   (ins : ssa.SsaInstr) (context : ssa.ValId) : Result (Option ssa.ValId) := do
   match ins with
@@ -19712,7 +19791,7 @@ def mach.byte_scan.scan_byte_bound
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::mach::byte_scan::scan_saves_position]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 164:0-169:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 166:0-171:1 -/
 def mach.byte_scan.scan_saves_position
   (ins : ssa.SsaInstr) (context : ssa.ValId) : Result Bool := do
   match ins with
@@ -19818,7 +19897,7 @@ def mach.byte_scan.scan_saves_position
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::byte_scan::scan_start_match]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 156:0-162:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 158:0-164:1 -/
 def mach.byte_scan.scan_start_match
   (ins : ssa.SsaInstr) : Result (Option (ssa.ValId × ssa.ValId)) := do
   match ins with
@@ -19924,7 +20003,7 @@ def mach.byte_scan.scan_start_match
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::mach::byte_scan::find_scan]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 119:0-154:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 121:0-156:1 -/
 def mach.byte_scan.find_scan
   (s : mach.Sel) (header : ssa.SsaBlock) :
   Result (Option mach.byte_scan.Scan)
@@ -20120,13 +20199,13 @@ def mach.byte_scan.find_scan
     | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::mach::byte_scan::scan_scratch]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 100:4-110:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 101:4-112:5 -/
 @[rust_loop_body]
 def mach.byte_scan.scan_scratch_loop.body
-  (registers : Slice Std.U8) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
-  (live : Slice ssa.ValId) (source : BeamcCore.Opt.witness.PhysLoc)
-  (counter : BeamcCore.Opt.witness.PhysLoc) (scratch : Array Std.U8 4#usize)
-  (reg_index : Std.Usize) (used : Std.Usize) :
+  (target : Target) (registers : Slice Std.U8)
+  (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (live : Slice ssa.ValId)
+  (source : BeamcCore.Opt.witness.PhysLoc) (counter : BeamcCore.Opt.witness.PhysLoc)
+  (scratch : Array Std.U8 4#usize) (reg_index : Std.Usize) (used : Std.Usize) :
   Result (ControlFlow ((Array Std.U8 4#usize) × Std.Usize × Std.Usize)
     ((Array Std.U8 4#usize) × Std.Usize))
   := do
@@ -20138,61 +20217,65 @@ def mach.byte_scan.scan_scratch_loop.body
     if used < i1
     then
       let reg ← Slice.index_usize registers reg_index
-      let b ← mach.uses_register locs live reg
+      let b ← mach.is_csr target reg
       let (scratch1, used1) ←
         if b
         then ok (scratch, used)
         else
           do
-          let b1 ←
-            core.cmp.PartialEq.ne.trait_default
-              BeamcCore.Mach.witness.PhysLoc.Insts.CoreCmpPartialEqPhysLoc source
-              (BeamcCore.Opt.witness.PhysLoc.Reg reg)
+          let b1 ← mach.uses_register locs live reg
           if b1
-          then
+          then ok (scratch, used)
+          else
             let b2 ←
               core.cmp.PartialEq.ne.trait_default
-                BeamcCore.Mach.witness.PhysLoc.Insts.CoreCmpPartialEqPhysLoc counter
+                BeamcCore.Mach.witness.PhysLoc.Insts.CoreCmpPartialEqPhysLoc source
                 (BeamcCore.Opt.witness.PhysLoc.Reg reg)
             if b2
             then
-              let a ← Array.update scratch used reg
-              let used2 ← used + 1#usize
-              ok (a, used2)
+              let b3 ←
+                core.cmp.PartialEq.ne.trait_default
+                  BeamcCore.Mach.witness.PhysLoc.Insts.CoreCmpPartialEqPhysLoc counter
+                  (BeamcCore.Opt.witness.PhysLoc.Reg reg)
+              if b3
+              then
+                let a ← Array.update scratch used reg
+                let used2 ← used + 1#usize
+                ok (a, used2)
+              else ok (scratch, used)
             else ok (scratch, used)
-          else ok (scratch, used)
       let reg_index1 ← reg_index + 1#usize
       ok (cont (scratch1, reg_index1, used1))
     else ok (done (scratch, used))
   else ok (done (scratch, used))
 
 /-- [beamc_core::mach::byte_scan::scan_scratch]: loop 0:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 100:4-110:5 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 101:4-112:5 -/
 @[rust_loop]
 def mach.byte_scan.scan_scratch_loop
-  (registers : Slice Std.U8) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
-  (live : Slice ssa.ValId) (source : BeamcCore.Opt.witness.PhysLoc)
-  (counter : BeamcCore.Opt.witness.PhysLoc) (scratch : Array Std.U8 4#usize)
-  (reg_index : Std.Usize) (used : Std.Usize) :
+  (target : Target) (registers : Slice Std.U8)
+  (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (live : Slice ssa.ValId)
+  (source : BeamcCore.Opt.witness.PhysLoc) (counter : BeamcCore.Opt.witness.PhysLoc)
+  (scratch : Array Std.U8 4#usize) (reg_index : Std.Usize) (used : Std.Usize) :
   Result ((Array Std.U8 4#usize) × Std.Usize)
   := do
   loop
     (fun (scratch1, reg_index1, used1) => mach.byte_scan.scan_scratch_loop.body
-      registers locs live source counter scratch1 reg_index1 used1)
+      target registers locs live source counter scratch1 reg_index1 used1)
     (scratch, reg_index, used)
 
 /-- [beamc_core::mach::byte_scan::scan_scratch]:
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 90:0-117:1 -/
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 90:0-119:1 -/
 def mach.byte_scan.scan_scratch
-  (registers : Slice Std.U8) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
-  (live : Slice ssa.ValId) (source : BeamcCore.Opt.witness.PhysLoc)
-  (counter : BeamcCore.Opt.witness.PhysLoc) :
+  (target : Target) (registers : Slice Std.U8)
+  (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (live : Slice ssa.ValId)
+  (source : BeamcCore.Opt.witness.PhysLoc) (counter : BeamcCore.Opt.witness.PhysLoc) :
   Result (Option mach.byte_scan.ScanScratch)
   := do
   let scratch := Array.repeat 4#usize 0#u8
   let (scratch1, used) ←
-    mach.byte_scan.scan_scratch_loop registers locs live source counter scratch
-      0#usize 0#usize
+    mach.byte_scan.scan_scratch_loop target registers locs live source counter
+      scratch 0#usize 0#usize
   if used < 2#usize
   then ok none
   else
@@ -20247,7 +20330,8 @@ def mach.byte_scan.select
           let s1 := alloc.vec.Vec.deref s.locs
           let s2 ← lower_rt.BlockLive.after s.det 0#usize
           let o3 ←
-            mach.byte_scan.scan_scratch s.ri.alloc s1 s2 source counter
+            mach.byte_scan.scan_scratch s.target s.ri.alloc s1 s2 source
+              counter
           match o3 with
           | none => ok (core.result.Result.Ok (), { s with cur_k := 0#usize })
           | some scratch =>
@@ -22027,7 +22111,7 @@ def ssa.PrimOp.Insts.CoreCmpPartialEqPrimOp.eq
   else ok false
 
 /-- [beamc_core::mach::register_primitive]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10661:0-10665:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11061:0-11065:1 -/
 def mach.register_primitive
   (s : mach.Sel) (op : ssa.PrimOp) : Result (Std.U32 × mach.Sel) := do
   let i := alloc.vec.Vec.len s.prims
@@ -22037,7 +22121,7 @@ def mach.register_primitive
   ok («local», { s with prims := v })
 
 /-- [beamc_core::mach::sel_prim_branch_staged]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4424:0-4444:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4513:0-4533:1 -/
 def mach.sel_prim_branch_staged
   (s : mach.Sel) (op : ssa.PrimOp) (nargs : Std.U64) (yes : Std.U32)
   (no : Std.U32) :
@@ -22065,7 +22149,7 @@ def mach.sel_prim_branch_staged
     ok (r1, s4)
 
 /-- [beamc_core::mach::load_prim_result_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4405:0-4422:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4494:0-4511:1 -/
 def mach.load_prim_result_into
   (ops : alloc.vec.Vec mach.MachOp) (loc : Option BeamcCore.Opt.witness.PhysLoc)
   (t : (Std.U8 × Std.U8 × Std.U8)) (off : Std.I32) :
@@ -22088,7 +22172,7 @@ def mach.load_prim_result_into
       ok (core.result.Result.Ok (), ops2)
 
 /-- [beamc_core::mach::load_prim_results_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4386:4-4398:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4475:4-4487:5 -/
 @[rust_loop_body]
 def mach.load_prim_results_into_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (dsts : Slice ssa.ValId)
@@ -22121,7 +22205,7 @@ def mach.load_prim_results_into_loop.body
   else ok (done (ops, none))
 
 /-- [beamc_core::mach::load_prim_results_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4386:4-4398:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4475:4-4487:5 -/
 @[rust_loop]
 def mach.load_prim_results_into_loop
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -22135,7 +22219,7 @@ def mach.load_prim_results_into_loop
     (ops, i)
 
 /-- [beamc_core::mach::load_prim_results_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4377:0-4403:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4466:0-4492:1 -/
 def mach.load_prim_results_into
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
   (dsts : Slice ssa.ValId) (registers : (Std.U8 × Std.U8 × Std.U8))
@@ -22150,7 +22234,7 @@ def mach.load_prim_results_into
   | some ce => ok (core.result.Result.Err ce, ops1)
 
 /-- [beamc_core::mach::load_prim_results]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4366:0-4375:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4455:0-4464:1 -/
 def mach.load_prim_results
   (s : mach.Sel) (dsts : Slice ssa.ValId) (scratch : Std.U8) (ctx : Std.U8)
   (skip : Option Std.Usize) :
@@ -22167,7 +22251,7 @@ def mach.load_prim_results
   ok (r, { s with ops := v, cold := v1 })
 
 /-- [beamc_core::mach::exc_target]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4137:0-4142:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4226:0-4231:1 -/
 def mach.exc_target
   (s : mach.Sel) (exc : Option ssa.BlockId) : Result Std.U32 := do
   match exc with
@@ -22175,7 +22259,7 @@ def mach.exc_target
   | some bb => ok bb
 
 /-- [beamc_core::mach::sel_prim_staged]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4330:0-4364:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4419:0-4453:1 -/
 def mach.sel_prim_staged
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp) (nargs : Std.U64)
   (fail1 : Option ssa.BlockId) :
@@ -22230,7 +22314,7 @@ def mach.sel_prim_staged
     ok (r1, s)
 
 /-- [beamc_core::mach::finish_bool]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3118:0-3142:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3207:0-3231:1 -/
 def mach.finish_bool
   (s : mach.Sel) (dst : ssa.ValId) (r : Std.U8) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -23187,7 +23271,7 @@ def mach.flatmap.select_dynamic_single
         ok (r1, s3)
 
 /-- [beamc_core::mach::store_xarg_at]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4129:0-4135:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4218:0-4224:1 -/
 def mach.store_xarg_at
   (ops : alloc.vec.Vec mach.MachOp) (ctx : Std.U8) (s1 : Std.U8) (src : Std.U8)
   (index : Std.Usize) :
@@ -23206,7 +23290,7 @@ def mach.store_xarg_at
     mach.store_x_extra_into ops ctx s1 src i2
 
 /-- [beamc_core::mach::store_xargs_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4121:4-4127:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4210:4-4216:1 -/
 @[rust_loop_body]
 def mach.store_xargs_into_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (skip_def : Slice Bool)
@@ -23235,7 +23319,7 @@ def mach.store_xargs_into_loop.body
   else ok (done (core.result.Result.Ok (), ops))
 
 /-- [beamc_core::mach::store_xargs_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4121:4-4127:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4210:4-4216:1 -/
 @[rust_loop]
 def mach.store_xargs_into_loop
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -23251,7 +23335,7 @@ def mach.store_xargs_into_loop
     (ops, i)
 
 /-- [beamc_core::mach::store_xargs_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4111:0-4127:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4200:0-4216:1 -/
 @[reducible]
 def mach.store_xargs_into
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -23264,7 +23348,7 @@ def mach.store_xargs_into
     regs.s0 regs.s1 0#usize
 
 /-- [beamc_core::mach::store_xargs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4098:0-4109:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4187:0-4198:1 -/
 def mach.store_xargs
   (s : mach.Sel) (args : Slice ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -24347,7 +24431,7 @@ def mach.flatmap.select_branch
     ok (r1, s2)
 
 /-- [beamc_core::mach::all_type]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3155:4-3160:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3244:4-3249:5 -/
 @[rust_loop_body]
 def mach.all_type_loop.body
   (types : Slice ssa.ValType) (vals : Slice ssa.ValId) (t : ssa.ValType)
@@ -24371,7 +24455,7 @@ def mach.all_type_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::all_type]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3155:4-3160:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3244:4-3249:5 -/
 @[rust_loop]
 def mach.all_type_loop
   (types : Slice ssa.ValType) (vals : Slice ssa.ValId) (t : ssa.ValType)
@@ -24383,7 +24467,7 @@ def mach.all_type_loop
     (ok1, i)
 
 /-- [beamc_core::mach::all_type]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3152:0-3162:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3241:0-3251:1 -/
 @[reducible]
 def mach.all_type
   (types : Slice ssa.ValType) (vals : Slice ssa.ValId) (t : ssa.ValType) :
@@ -24755,7 +24839,7 @@ def mach.heap_match.start
     ok (r1, s1)
 
 /-- [beamc_core::mach::shift_by_unit]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6674:0-6678:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6763:0-6767:1 -/
 def mach.shift_by_unit
   (s : mach.Sel) (op : mach.ShiftOp) (dst : Std.U8) (amt : Std.U8) :
   Result mach.Sel
@@ -24765,7 +24849,7 @@ def mach.shift_by_unit
   else ok s
 
 /-- [beamc_core::mach::log2_u64]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6217:4-6219:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6306:4-6308:5 -/
 @[rust_loop_body]
 def mach.log2_u64_loop.body
   (u : Std.U64) (k : Std.U32) : Result (ControlFlow Std.U32 Std.U32) := do
@@ -24779,7 +24863,7 @@ def mach.log2_u64_loop.body
   else ok (done k)
 
 /-- [beamc_core::mach::log2_u64]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6217:4-6219:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6306:4-6308:5 -/
 @[rust_loop]
 def mach.log2_u64_loop (u : Std.U64) (k : Std.U32) : Result Std.U32 := do
   loop
@@ -24787,7 +24871,7 @@ def mach.log2_u64_loop (u : Std.U64) (k : Std.U32) : Result Std.U32 := do
     k
 
 /-- [beamc_core::mach::log2_u64]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6215:0-6221:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6304:0-6310:1 -/
 @[reducible]
 def mach.log2_u64 (u : Std.U64) : Result Std.U32 := do
   mach.log2_u64_loop u 0#u32
@@ -24977,7 +25061,7 @@ def mach.match_segment.Size.of
   | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::mach::hot_path::heap_bs_context]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 130:0-143:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 136:0-149:1 -/
 def mach.hot_path.heap_bs_context
   (s : mach.Sel) (value : ssa.ValId) (slow : Std.U32) :
   Result ((core.result.Result Std.U8 BeamcCore.Opt.CompileError) × mach.Sel)
@@ -25011,7 +25095,7 @@ def mach.hot_path.heap_bs_context
     ok (r1, s1)
 
 /-- [beamc_core::mach::sel_prim_generic]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4318:0-4328:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4407:0-4417:1 -/
 def mach.sel_prim_generic
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -25031,7 +25115,7 @@ def mach.sel_prim_generic
     ok (r1, s1)
 
 /-- [beamc_core::mach::hot_path::emit_prim_slow]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 111:0-128:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 117:0-134:1 -/
 def mach.hot_path.emit_prim_slow
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (slow : Std.U32)
@@ -25992,7 +26076,7 @@ def mach.heap_match.read_utf8_tail
     ok (r1, s)
 
 /-- [beamc_core::mach::hot_path::check_heap_remaining]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 232:0-237:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 238:0-243:1 -/
 def mach.hot_path.check_heap_remaining
   (s : mach.Sel) (remaining : Std.U8) (bits : Std.I32)
   (exhausted : Option Std.U32) :
@@ -26005,7 +26089,7 @@ def mach.hot_path.check_heap_remaining
     mach.emit s1 (mach.MachOp.Jcc mach.Cond.Ult exhausted1)
 
 /-- [beamc_core::mach::hot_path::heap_bs_cursor]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 209:0-230:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 215:0-236:1 -/
 def mach.hot_path.heap_bs_cursor
   (s : mach.Sel) (args : Slice ssa.ValId) (bits : Std.I32)
   (exhausted : Option Std.U32) (slow : Std.U32) :
@@ -26078,7 +26162,7 @@ def mach.hot_path.heap_bs_cursor
     ok (r1, s)
 
 /-- [beamc_core::mach::hot_path::heap_bs_advance]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 239:0-245:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 245:0-251:1 -/
 def mach.hot_path.heap_bs_advance
   (s : mach.Sel) (cursor : mach.hot_path.HeapCursor) (bits : Std.I32) :
   Result mach.Sel
@@ -26127,7 +26211,7 @@ def mach.match_read.Read.check_value
       let s1 ← mach.emit s (mach.MachOp.MovRR tmp value)
       let (lp, sf, s2, s3, s4, i, i1, i2, i3, i4, i5, i6, i7, s5, i8, i9, s6,
         t, v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, bl,
-        i16, i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3) ←
+        i16, i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3, b4) ←
         if self.signed
         then
           do
@@ -26145,7 +26229,7 @@ def mach.match_read.Read.check_value
             s9.skipped_safepoints, s9.save_off, s9.det, s9.cur_b, s9.cur_k,
             s9.next_block, s9.prims, s9.jump_tables, s9.webs, s9.web_base,
             s9.web_loc, s9.bs_bound, s9.heap_context, s9.leaf_skip,
-            s9.elide_leaf, s9.rejoin, s9.compact_cold)
+            s9.elide_leaf, s9.rejoin, s9.compact_cold, s9.elide_entry_reds)
         else
           do
           let i21 ← lift (UScalar.cast .U8 beamc_core.abi.SMALL_SHIFT)
@@ -26162,7 +26246,7 @@ def mach.match_read.Read.check_value
             s8.skipped_safepoints, s8.save_off, s8.det, s8.cur_b, s8.cur_k,
             s8.next_block, s8.prims, s8.jump_tables, s8.webs, s8.web_base,
             s8.web_loc, s8.bs_bound, s8.heap_context, s8.leaf_skip,
-            s8.elide_leaf, s8.rejoin, s8.compact_cold)
+            s8.elide_leaf, s8.rejoin, s8.compact_cold, s8.elide_entry_reds)
       mach.emit
         {
           prog := lp,
@@ -26215,7 +26299,8 @@ def mach.match_read.Read.check_value
           leaf_skip := i20,
           elide_leaf := b2,
           rejoin := v9,
-          compact_cold := b3
+          compact_cold := b3,
+          elide_entry_reds := b4
         } (mach.MachOp.Jcc mach.Cond.Ne slow)
     else ok s
 
@@ -26366,7 +26451,7 @@ def mach.match_read.Read.load_with_remaining
   let b ← core.num.U8.is_power_of_two total_bytes
   let (lp, sf, s1, s2, s3, i, i1, i2, i3, i4, i5, i6, i7, s4, i8, i9, s5, t, v,
     p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, bl, i16, i17,
-    i18, v6, v7, bw, i19, v8, o, o1, i20, b3, v9, b4) ←
+    i18, v6, v7, bw, i19, v8, o, o1, i20, b3, v9, b4, b5) ←
     if b
     then
       do
@@ -26382,7 +26467,7 @@ def mach.match_read.Read.load_with_remaining
         s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block, s6.prims,
         s6.jump_tables, s6.webs, s6.web_base, s6.web_loc, s6.bs_bound,
         s6.heap_context, s6.leaf_skip, s6.elide_leaf, s6.rejoin,
-        s6.compact_cold)
+        s6.compact_cold, s6.elide_entry_reds)
     else
       match remaining with
       | none =>
@@ -26399,7 +26484,7 @@ def mach.match_read.Read.load_with_remaining
           s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block, s6.prims,
           s6.jump_tables, s6.webs, s6.web_base, s6.web_loc, s6.bs_bound,
           s6.heap_context, s6.leaf_skip, s6.elide_leaf, s6.rejoin,
-          s6.compact_cold)
+          s6.compact_cold, s6.elide_entry_reds)
       | some rem_reg =>
         do
         let wide_bytes ← if total_bytes < 4#u8
@@ -26414,9 +26499,9 @@ def mach.match_read.Read.load_with_remaining
         let s10 ←
           mach.emit s9 (mach.MachOp.LoadIdx dst base index wide_bytes)
         let (lp1, sf1, s11, s12, s13, i22, i23, i24, i25, i26, i27, i28, i29,
-          s14, i30, i31, s15, t1, v10, p1, v11, v12, v13, b5, i32, i33, i34,
-          i35, i36, b6, i37, v14, v15, bl1, i38, i39, i40, v16, v17, bw1, i41,
-          v18, o2, o3, i42, b7, v19, b8) ←
+          s14, i30, i31, s15, t1, v10, p1, v11, v12, v13, b6, i32, i33, i34,
+          i35, i36, b7, i37, v14, v15, bl1, i38, i39, i40, v16, v17, bw1, i41,
+          v18, o2, o3, i42, b8, v19, b9, b10) ←
           if self.little
           then
             do
@@ -26436,7 +26521,7 @@ def mach.match_read.Read.load_with_remaining
               s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
               s17.webs, s17.web_base, s17.web_loc, s17.bs_bound,
               s17.heap_context, s17.leaf_skip, s17.elide_leaf, s17.rejoin,
-              s17.compact_cold)
+              s17.compact_cold, s17.elide_entry_reds)
           else
             do
             let s16 ←
@@ -26456,7 +26541,7 @@ def mach.match_read.Read.load_with_remaining
               s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
               s17.webs, s17.web_base, s17.web_loc, s17.bs_bound,
               s17.heap_context, s17.leaf_skip, s17.elide_leaf, s17.rejoin,
-              s17.compact_cold)
+              s17.compact_cold, s17.elide_entry_reds)
         let s16 ←
           mach.emit
             {
@@ -26486,13 +26571,13 @@ def mach.match_read.Read.load_with_remaining
               use_counts := v11,
               ops := v12,
               cold := v13,
-              in_cold := b5,
+              in_cold := b6,
               next_label := i32,
               frame := i33,
               stack_base := i34,
               stack_cursor := i35,
               propagate := i36,
-              propagate_used := b6,
+              propagate_used := b7,
               sp_next := i37,
               skipped_safepoints := v14,
               save_off := v15,
@@ -26508,9 +26593,10 @@ def mach.match_read.Read.load_with_remaining
               bs_bound := o2,
               heap_context := o3,
               leaf_skip := i42,
-              elide_leaf := b7,
+              elide_leaf := b8,
               rejoin := v19,
-              compact_cold := b8
+              compact_cold := b9,
+              elide_entry_reds := b10
             } (mach.MachOp.Label loaded)
         let s17 ←
           mach.emit { s16 with in_cold := true } (mach.MachOp.Label bounded)
@@ -26528,7 +26614,7 @@ def mach.match_read.Read.load_with_remaining
           s19.skipped_safepoints, s19.save_off, s19.det, s19.cur_b, s19.cur_k,
           s19.next_block, s19.prims, s19.jump_tables, s19.webs, s19.web_base,
           s19.web_loc, s19.bs_bound, s19.heap_context, s19.leaf_skip,
-          s19.elide_leaf, s19.rejoin, s19.compact_cold)
+          s19.elide_leaf, s19.rejoin, s19.compact_cold, s19.elide_entry_reds)
   if self.signed
   then
     if self.bits < 64#u8
@@ -26587,7 +26673,8 @@ def mach.match_read.Read.load_with_remaining
             leaf_skip := i20,
             elide_leaf := b3,
             rejoin := v9,
-            compact_cold := b4
+            compact_cold := b4,
+            elide_entry_reds := b5
           } (mach.MachOp.Shift mach.ShiftOp.Shl dst shift)
       mach.emit s6 (mach.MachOp.Shift mach.ShiftOp.Sar dst shift)
     else
@@ -26643,7 +26730,8 @@ def mach.match_read.Read.load_with_remaining
           leaf_skip := i20,
           elide_leaf := b3,
           rejoin := v9,
-          compact_cold := b4
+          compact_cold := b4,
+          elide_entry_reds := b5
         }
   else
     ok
@@ -26698,7 +26786,8 @@ def mach.match_read.Read.load_with_remaining
         leaf_skip := i20,
         elide_leaf := b3,
         rejoin := v9,
-        compact_cold := b4
+        compact_cold := b4,
+        elide_entry_reds := b5
       }
 
 /-- [beamc_core::mach::match_read::{beamc_core::mach::match_read::Read}::is_utf8]:
@@ -26715,7 +26804,7 @@ def mach.match_read.Read.is_pow2_bytes
   core.num.U8.is_power_of_two i
 
 /-- [beamc_core::mach::hot_path::heap_bs_read]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 253:0-290:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 259:0-296:1 -/
 def mach.hot_path.heap_bs_read
   (s : mach.Sel) (args : Slice ssa.ValId) (output : mach.hot_path.HeapRead)
   (exhausted : Option Std.U32) (slow : Std.U32) :
@@ -26915,7 +27004,7 @@ def mach.hot_path.heap_bs_read
     ok (r1, s1)
 
 /-- [beamc_core::mach::hot_path::compare_bytes]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 292:0-301:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 298:0-307:1 -/
 def mach.hot_path.compare_bytes
   (output : mach.MachEmission) (loaded : Std.U8) (tmp : Std.U8) (s0 : Std.U8)
   (expected : Std.U64) (different : Std.U32) :
@@ -26938,7 +27027,7 @@ def mach.hot_path.compare_bytes
   mach.emit_mach_op output1 (mach.MachOp.Jcc mach.Cond.Ne different)
 
 /-- [beamc_core::mach::hot_path::compare_heap_bytes]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 318:4-327:5 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 324:4-333:5 -/
 @[rust_loop_body]
 def mach.hot_path.compare_heap_bytes_loop.body
   (different : Std.U32) (base : Std.U8) (tmp : Std.U8) (loaded : Std.U8)
@@ -26967,7 +27056,7 @@ def mach.hot_path.compare_heap_bytes_loop.body
   else ok (done output)
 
 /-- [beamc_core::mach::hot_path::compare_heap_bytes]: loop 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 318:4-327:5 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 324:4-333:5 -/
 @[rust_loop]
 def mach.hot_path.compare_heap_bytes_loop
   (output : mach.MachEmission) (bytes : Std.U8) (expected : Std.U64)
@@ -26982,7 +27071,7 @@ def mach.hot_path.compare_heap_bytes_loop
     (output, bytes, expected, offset)
 
 /-- [beamc_core::mach::hot_path::compare_heap_bytes]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 303:0-328:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 309:0-334:1 -/
 def mach.hot_path.compare_heap_bytes
   (output : mach.MachEmission) (t : (Std.U8 × Std.U8 × Std.U8 × Std.U8))
   (bytes : Std.U8) (expected : Std.U64) (different : Std.U32)
@@ -27002,7 +27091,7 @@ def mach.hot_path.compare_heap_bytes
       tmp loaded s0 0#u64
 
 /-- [beamc_core::mach::hot_path::heap_bs_mismatch_label]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 389:0-394:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 395:0-400:1 -/
 def mach.hot_path.heap_bs_mismatch_label
   (s : mach.Sel) (branch : Option (Std.U32 × Std.U32 × Std.U32)) :
   Result (Std.U32 × mach.Sel)
@@ -27013,17 +27102,17 @@ def mach.hot_path.heap_bs_mismatch_label
               ok (no, s)
 
 /-- [beamc_core::mach::hot_path::reverse_match_bytes::WORDS]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 381:4-381:45 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 387:4-387:45 -/
 @[global_simps, irreducible]
 def mach.hot_path.reverse_match_bytes.WORDS : Std.U64 := 281470681808895#u64
 
 /-- [beamc_core::mach::hot_path::reverse_match_bytes::BYTES]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 380:4-380:45 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 386:4-386:45 -/
 @[global_simps, irreducible]
 def mach.hot_path.reverse_match_bytes.BYTES : Std.U64 := 71777214294589695#u64
 
 /-- [beamc_core::mach::hot_path::reverse_match_bytes]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 379:0-387:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 385:0-393:1 -/
 def mach.hot_path.reverse_match_bytes (value : Std.U64) : Result Std.U64 := do
   let i ← lift (value &&& mach.hot_path.reverse_match_bytes.BYTES)
   let i1 ← i <<< 8#i32
@@ -27044,7 +27133,7 @@ def mach.hot_path.reverse_match_bytes (value : Std.U64) : Result Std.U64 := do
   ok (i10 ||| i11)
 
 /-- [beamc_core::mach::hot_path::heap_bs_equal]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 330:0-377:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 336:0-383:1 -/
 def mach.hot_path.heap_bs_equal
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : Option ssa.ValId)
   (bits : Std.U32) (value : Std.U64) (ensured : Bool) (slow : Std.U32)
@@ -27142,7 +27231,7 @@ def mach.hot_path.heap_bs_equal
     ok (r1, s2)
 
 /-- [beamc_core::mach::hot_path::heap_bs_value_reg]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 396:0-401:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 402:0-407:1 -/
 def mach.hot_path.heap_bs_value_reg
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (value : ssa.ValId) :
   Result (core.result.Result (Option Std.U8) BeamcCore.Opt.CompileError)
@@ -27161,11 +27250,11 @@ def mach.hot_path.heap_bs_value_reg
       (Option Std.U8) (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::hot_path::heap_bs_set_position]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 410:4-420:5 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 417:4-427:5 -/
 @[rust_loop_body]
 def mach.hot_path.heap_bs_set_position_loop.body
-  (s : Slice Std.U8) (c : Std.U8) (val_reg : Option Std.U8) (i : Std.Usize)
-  (pos : Option Std.U8) :
+  (s : Slice Std.U8) (t : Target) (c : Std.U8) (val_reg : Option Std.U8)
+  (i : Std.Usize) (pos : Option Std.U8) :
   Result (ControlFlow (Std.Usize × (Option Std.U8)) ((Option Std.U8) ×
     (Option Std.U8)))
   := do
@@ -27173,40 +27262,45 @@ def mach.hot_path.heap_bs_set_position_loop.body
   if i < i1
   then
     let reg ← Slice.index_usize s i
-    if reg != c
-    then
-      let b ←
-        core.cmp.PartialEq.ne.trait_default
-          (core.option.Option.Insts.CoreCmpPartialEqOption
-          core.cmp.PartialEqU8) (some reg) val_reg
-      if b
+    let b ← mach.is_csr t reg
+    if b
+    then let i2 ← i + 1#usize
+         ok (cont (i2, pos))
+    else
+      if reg != c
       then
-        let b1 := core.option.Option.is_some pos
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            (core.option.Option.Insts.CoreCmpPartialEqOption
+            core.cmp.PartialEqU8) (some reg) val_reg
         if b1
-        then ok (done (pos, some reg))
+        then
+          let b2 := core.option.Option.is_some pos
+          if b2
+          then ok (done (pos, some reg))
+          else let i2 ← i + 1#usize
+               ok (cont (i2, some reg))
         else let i2 ← i + 1#usize
-             ok (cont (i2, some reg))
+             ok (cont (i2, pos))
       else let i2 ← i + 1#usize
            ok (cont (i2, pos))
-    else let i2 ← i + 1#usize
-         ok (cont (i2, pos))
   else ok (done (pos, none))
 
 /-- [beamc_core::mach::hot_path::heap_bs_set_position]: loop 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 410:4-420:5 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 417:4-427:5 -/
 @[rust_loop]
 def mach.hot_path.heap_bs_set_position_loop
-  (s : Slice Std.U8) (c : Std.U8) (val_reg : Option Std.U8) (i : Std.Usize)
-  (pos : Option Std.U8) :
+  (s : Slice Std.U8) (t : Target) (c : Std.U8) (val_reg : Option Std.U8)
+  (i : Std.Usize) (pos : Option Std.U8) :
   Result ((Option Std.U8) × (Option Std.U8))
   := do
   loop
-    (fun (i1, pos1) => mach.hot_path.heap_bs_set_position_loop.body s c val_reg
-      i1 pos1)
+    (fun (i1, pos1) => mach.hot_path.heap_bs_set_position_loop.body s t c
+      val_reg i1 pos1)
     (i, pos)
 
 /-- [beamc_core::mach::hot_path::heap_bs_set_position]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 403:0-444:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 409:0-451:1 -/
 def mach.hot_path.heap_bs_set_position
   (s : mach.Sel) (c : Std.U8) (val : ssa.ValId) (slow : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -27217,7 +27311,8 @@ def mach.hot_path.heap_bs_set_position
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val1 =>
     let (pos, rem) ←
-      mach.hot_path.heap_bs_set_position_loop s.ri.alloc c val1 0#usize none
+      mach.hot_path.heap_bs_set_position_loop s.ri.alloc s.target c val1
+        0#usize none
     match pos with
     | none =>
       let ce ← mach.err (toStr "missing position scratch register")
@@ -27275,7 +27370,7 @@ def mach.hot_path.heap_bs_set_position
     ok (r1, s)
 
 /-- [beamc_core::mach::hot_path::proven_heap_ensure]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 446:0-451:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 453:0-458:1 -/
 def mach.hot_path.proven_heap_ensure
   (op : ssa.PrimOp) (ensured : Bool) : Result Bool := do
   if ensured
@@ -27336,7 +27431,7 @@ def mach.hot_path.proven_heap_ensure
   else ok false
 
 /-- [beamc_core::mach::hot_path::emit_heap_ensure_unit_check]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 453:0-458:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 460:0-465:1 -/
 def mach.hot_path.emit_heap_ensure_unit_check
   (s : mach.Sel) (target : Std.U8) (bits : Std.I32) (unit : Std.U32)
   (no : Std.U32) :
@@ -27350,7 +27445,7 @@ def mach.hot_path.emit_heap_ensure_unit_check
   mach.emit s3 (mach.MachOp.CmpRI target 0#i32)
 
 /-- [beamc_core::mach::hot_path::emit_heap_ensure_result]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 460:0-473:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 467:0-480:1 -/
 def mach.hot_path.emit_heap_ensure_result
   (s : mach.Sel) (target : Std.U8) (bits : Std.I32) (unit : Std.U32) :
   Result mach.Sel
@@ -27368,7 +27463,7 @@ def mach.hot_path.emit_heap_ensure_result
     mach.emit s7 (mach.MachOp.Label result)
 
 /-- [beamc_core::mach::hot_path::heap_read_exhausted]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 475:0-484:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 482:0-491:1 -/
 def mach.hot_path.heap_read_exhausted
   (ensured : Bool) (branch_only : Bool) (exception : Std.U32) (slow : Std.U32)
   :
@@ -27801,7 +27896,7 @@ def mach.match_read.raw_switch
     else ok (none, s1)
 
 /-- [beamc_core::mach::hot_path::sel_heap_bs::{impl core::ops::function::FnOnce<(u64,), bool> for beamc_core::mach::hot_path::sel_heap_bs::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}::call_once]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 504:38-504:90 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 511:38-511:90 -/
 def
   mach.hot_path.sel_heap_bs.closure_1.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once
   (c : mach.hot_path.sel_heap_bs.closure_1) (tupled_args : Std.U64) :
@@ -27812,7 +27907,7 @@ def
   mach.match_read.heap_fact s vi (some tupled_args)
 
 /-- Trait implementation: [beamc_core::mach::hot_path::sel_heap_bs::{impl core::ops::function::FnOnce<(u64,), bool> for beamc_core::mach::hot_path::sel_heap_bs::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 504:38-504:90 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 511:38-511:90 -/
 @[reducible]
 def mach.hot_path.sel_heap_bs.closure_1.Insts.CoreOpsFunctionFnOnceTupleU64Bool
   : core.ops.function.FnOnce mach.hot_path.sel_heap_bs.closure_1 Std.U64 Bool
@@ -27822,7 +27917,7 @@ def mach.hot_path.sel_heap_bs.closure_1.Insts.CoreOpsFunctionFnOnceTupleU64Bool
 }
 
 /-- [beamc_core::mach::hot_path::sel_heap_bs::{impl core::ops::function::FnOnce<(beamc_core::mach::match_read::Read,), u64> for beamc_core::mach::hot_path::sel_heap_bs::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 502:22-502:49 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 509:22-509:49 -/
 def
   mach.hot_path.sel_heap_bs.closure.Insts.CoreOpsFunctionFnOnceTupleReadU64.call_once
   (c : mach.hot_path.sel_heap_bs.closure) (tupled_args : mach.match_read.Read)
@@ -27832,7 +27927,7 @@ def
   ok (core.convert.num.FromU64U8.from tupled_args.bits)
 
 /-- Trait implementation: [beamc_core::mach::hot_path::sel_heap_bs::{impl core::ops::function::FnOnce<(beamc_core::mach::match_read::Read,), u64> for beamc_core::mach::hot_path::sel_heap_bs::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 502:22-502:49 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 509:22-509:49 -/
 @[reducible]
 def mach.hot_path.sel_heap_bs.closure.Insts.CoreOpsFunctionFnOnceTupleReadU64 :
   core.ops.function.FnOnce mach.hot_path.sel_heap_bs.closure
@@ -27842,7 +27937,7 @@ def mach.hot_path.sel_heap_bs.closure.Insts.CoreOpsFunctionFnOnceTupleReadU64 :
 }
 
 /-- [beamc_core::mach::hot_path::sel_heap_bs]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 486:0-595:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 493:0-602:1 -/
 def mach.hot_path.sel_heap_bs
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -29072,7 +29167,7 @@ def mach.hot_path.sel_heap_bs
           ok (core.result.Result.Err ce, s3)
 
 /-- [beamc_core::mach::hot_path::can_inline_heap_bs]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 597:0-619:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 604:0-626:1 -/
 def mach.hot_path.can_inline_heap_bs
   (s : mach.Sel) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (dsts : Slice ssa.ValId) :
@@ -29238,7 +29333,7 @@ def mach.hot_path.can_inline_heap_bs
   | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::hot_path::can_inline_heap_bs_bool]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 621:0-640:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 628:0-647:1 -/
 def mach.hot_path.can_inline_heap_bs_bool
   (op : ssa.PrimOp) (args : Slice ssa.ValId) : Result Bool := do
   match op with
@@ -29343,7 +29438,7 @@ def mach.hot_path.can_inline_heap_bs_bool
   | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::hot_path::emit_heap_unit_branch]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 642:0-653:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 649:0-660:1 -/
 def mach.hot_path.emit_heap_unit_branch
   (s : mach.Sel) (ctx : Std.U8) (target : Std.U8) (unit : Std.U32)
   (t : (Std.U32 × Std.U32 × Std.U32)) :
@@ -29365,7 +29460,7 @@ def mach.hot_path.emit_heap_unit_branch
     mach.branch_cond s3 mach.Cond.Eq yes no next
 
 /-- [beamc_core::mach::hot_path::emit_heap_ensure_branch]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 655:0-662:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 662:0-669:1 -/
 def mach.hot_path.emit_heap_ensure_branch
   (s : mach.Sel) (target : Std.U8) (bits : Std.I32) (unit : Std.U32)
   (t : (Std.U32 × Std.U32 × Std.U32)) :
@@ -29379,7 +29474,7 @@ def mach.hot_path.emit_heap_ensure_branch
     mach.branch_cond s1 mach.Cond.Eq yes no next
 
 /-- [beamc_core::mach::emit_prim_branch_slow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4446:0-4463:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4535:0-4552:1 -/
 def mach.emit_prim_branch_slow
   (s : mach.Sel) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (fail1 : Option ssa.BlockId) (slow : Std.U32) (yes : Std.U32) (no : Std.U32)
@@ -29410,7 +29505,7 @@ def mach.emit_prim_branch_slow
     ok (r1, s2)
 
 /-- [beamc_core::mach::hot_path::sel_heap_bs_branch::{impl core::ops::function::FnOnce<(u64,), bool> for beamc_core::mach::hot_path::sel_heap_bs_branch::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 678:38-678:90 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 685:38-685:90 -/
 def
   mach.hot_path.sel_heap_bs_branch.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once
   (c : mach.hot_path.sel_heap_bs_branch.closure) (tupled_args : Std.U64) :
@@ -29421,7 +29516,7 @@ def
   mach.match_read.heap_fact s vi (some tupled_args)
 
 /-- Trait implementation: [beamc_core::mach::hot_path::sel_heap_bs_branch::{impl core::ops::function::FnOnce<(u64,), bool> for beamc_core::mach::hot_path::sel_heap_bs_branch::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 678:38-678:90 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 685:38-685:90 -/
 @[reducible]
 def
   mach.hot_path.sel_heap_bs_branch.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool
@@ -29432,7 +29527,7 @@ def
 }
 
 /-- [beamc_core::mach::hot_path::sel_heap_bs_branch]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 664:0-726:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 671:0-733:1 -/
 def mach.hot_path.sel_heap_bs_branch
   (s : mach.Sel) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (fail1 : Option ssa.BlockId) (yes : Std.U32) (no : Std.U32) (next : Std.U32)
@@ -30086,7 +30181,7 @@ def mach.type_guard.function_arity_branch
     ok (r1, { s with f := sf })
 
 /-- [beamc_core::mach::hot_path::sel_prim_branch]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 728:0-749:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 735:0-756:1 -/
 def mach.hot_path.sel_prim_branch
   (s : mach.Sel) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (fail1 : Option ssa.BlockId) (yes : Std.U32) (no : Std.U32) (next : Std.U32)
@@ -30769,7 +30864,7 @@ def mach.hot_path.record_update.select
   | ssa.PrimOp.NifStart => ok (core.result.Result.Ok false, s)
 
 /-- [beamc_core::mach::hot_path::record_heap_context]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 803:0-817:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 810:0-824:1 -/
 def mach.hot_path.record_heap_context
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) :
@@ -30854,7 +30949,7 @@ def mach.hot_path.record_heap_context
   | ssa.PrimOp.NifStart => ok s
 
 /-- [beamc_core::mach::hot_path::select_heap_or_generic]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 784:0-801:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 791:0-808:1 -/
 def mach.hot_path.select_heap_or_generic
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -30891,7 +30986,7 @@ def mach.hot_path.select_heap_or_generic
     ok (r1, s1)
 
 /-- [beamc_core::mach::hot_path::select_map_primitive]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 770:0-782:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 777:0-789:1 -/
 def mach.hot_path.select_map_primitive
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -30956,7 +31051,7 @@ def mach.hot_path.select_map_primitive
   | ssa.PrimOp.NifStart => ok (core.result.Result.Ok false, s)
 
 /-- [beamc_core::mach::hot_path::sel_prim_fallback]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 751:0-768:1 -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 758:0-775:1 -/
 def mach.hot_path.sel_prim_fallback
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -31002,7 +31097,7 @@ def mach.inline_bif.ResultDest.is_tail
   | mach.inline_bif.ResultDest.Tail => ok true
 
 /-- [beamc_core::mach::dst_reg]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2259:0-2264:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2346:0-2351:1 -/
 def mach.dst_reg
   (s : mach.Sel) (v : ssa.ValId) (scratch : Std.U8) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
@@ -31033,7 +31128,7 @@ def mach.inline_bif.dest_reg
     ok (core.result.Result.Ok i)
 
 /-- [beamc_core::mach::emit_reg_copy_if_needed]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2145:0-2149:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2232:0-2236:1 -/
 def mach.emit_reg_copy_if_needed
   (s : mach.Sel) (src : Std.U8) (dst : Std.U8) : Result mach.Sel := do
   if src != dst
@@ -31265,7 +31360,7 @@ def mach.inline_bif.inline_call
             else ok none
 
 /-- [beamc_core::mach::exc_check]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3076:0-3116:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3165:0-3205:1 -/
 def mach.exc_check
   (s : mach.Sel) (nonvalue_reg : Option Std.U8) (exc : Option ssa.BlockId) :
   Result mach.Sel
@@ -31283,7 +31378,7 @@ def mach.exc_check
     mach.emit s1 (mach.MachOp.Jcc mach.Cond.Eq target)
 
 /-- [beamc_core::mach::sel_dyn_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4182:0-4216:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4271:0-4305:1 -/
 def mach.sel_dyn_call
   (s : mach.Sel) (resolver : mach.RtSym) (rt_args : Slice mach.RtArg)
   (args : Slice ssa.ValId) (exc : Option ssa.BlockId) (dst : ssa.ValId) :
@@ -31609,7 +31704,7 @@ def mach.inline_bif.sel_flatmap_bif
           let (lp, sf, s17, s18, s19, i5, i6, i7, i8, i9, i10, i11, i12, s20,
             i13, i14, s21, t, v, p, v1, v2, v3, b1, i15, i16, i17, i18, i19,
             b2, i20, v4, v5, bl, i21, i22, i23, v6, v7, bw, i24, v8, o, o1,
-            i25, b3, v9, b4) ←
+            i25, b3, v9, b4, b5) ←
             match const_default with
             | none =>
               do
@@ -31626,7 +31721,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s22.cur_k, s22.next_block, s22.prims, s22.jump_tables,
                 s22.webs, s22.web_base, s22.web_loc, s22.bs_bound,
                 s22.heap_context, s22.leaf_skip, s22.elide_leaf, s22.rejoin,
-                s22.compact_cold)
+                s22.compact_cold, s22.elide_entry_reds)
             | some imm =>
               do
               let s22 ← mach.emit s16 (mach.MachOp.MovRI s16.ri.cret imm)
@@ -31641,7 +31736,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s22.cur_k, s22.next_block, s22.prims, s22.jump_tables,
                 s22.webs, s22.web_base, s22.web_loc, s22.bs_bound,
                 s22.heap_context, s22.leaf_skip, s22.elide_leaf, s22.rejoin,
-                s22.compact_cold)
+                s22.compact_cold, s22.elide_entry_reds)
           let s22 ←
             mach.emit
               {
@@ -31695,7 +31790,8 @@ def mach.inline_bif.sel_flatmap_bif
                 leaf_skip := i25,
                 elide_leaf := b3,
                 rejoin := v9,
-                compact_cold := b4
+                compact_cold := b4,
+                elide_entry_reds := b5
               } (mach.MachOp.Label hit)
           let s23 ←
             mach.emit s22 (mach.MachOp.AluRI mach.AluOp.Sub s22.ri.reds 1#i32)
@@ -31712,9 +31808,9 @@ def mach.inline_bif.sel_flatmap_bif
             let i27 ← Slice.index_usize s27.ri.args 1#usize
             let s28 ← mach.emit s27 (mach.MachOp.MovRR i26 i27)
             let (lp1, sf1, s29, s30, s31, i28, i29, i30, i31, i32, i33, i34,
-              i35, s32, i36, i37, s33, t1, v10, p1, v11, v12, v13, b5, i38,
-              i39, i40, i41, i42, b6, i43, v14, v15, bl1, i44, i45, i46, v16,
-              v17, bw1, i47, v18, o2, o3, i48, b7, v19, b8) ←
+              i35, s32, i36, i37, s33, t1, v10, p1, v11, v12, v13, b6, i38,
+              i39, i40, i41, i42, b7, i43, v14, v15, bl1, i44, i45, i46, v16,
+              v17, bw1, i47, v18, o2, o3, i48, b8, v19, b9, b10) ←
               match const_default with
               | none =>
                 do
@@ -31731,7 +31827,7 @@ def mach.inline_bif.sel_flatmap_bif
                   s34.cur_k, s34.next_block, s34.prims, s34.jump_tables,
                   s34.webs, s34.web_base, s34.web_loc, s34.bs_bound,
                   s34.heap_context, s34.leaf_skip, s34.elide_leaf, s34.rejoin,
-                  s34.compact_cold)
+                  s34.compact_cold, s34.elide_entry_reds)
               | some imm =>
                 do
                 let i49 ← Slice.index_usize s28.ri.args 4#usize
@@ -31747,7 +31843,7 @@ def mach.inline_bif.sel_flatmap_bif
                   s34.cur_k, s34.next_block, s34.prims, s34.jump_tables,
                   s34.webs, s34.web_base, s34.web_loc, s34.bs_bound,
                   s34.heap_context, s34.leaf_skip, s34.elide_leaf, s34.rejoin,
-                  s34.compact_cold)
+                  s34.compact_cold, s34.elide_entry_reds)
             let i49 ← Slice.index_usize s30 1#usize
             let i50 ← lift (core.convert.num.FromU64U32.from direct_key_id)
             let s34 ←
@@ -31779,13 +31875,13 @@ def mach.inline_bif.sel_flatmap_bif
                   use_counts := v11,
                   ops := v12,
                   cold := v13,
-                  in_cold := b5,
+                  in_cold := b6,
                   next_label := i38,
                   frame := i39,
                   stack_base := i40,
                   stack_cursor := i41,
                   propagate := i42,
-                  propagate_used := b6,
+                  propagate_used := b7,
                   sp_next := i43,
                   skipped_safepoints := v14,
                   save_off := v15,
@@ -31801,9 +31897,10 @@ def mach.inline_bif.sel_flatmap_bif
                   bs_bound := o2,
                   heap_context := o3,
                   leaf_skip := i48,
-                  elide_leaf := b7,
+                  elide_leaf := b8,
                   rejoin := v19,
-                  compact_cold := b8
+                  compact_cold := b9,
+                  elide_entry_reds := b10
                 } (mach.MachOp.MovRI i49 i50)
             let (r3, s35) ←
               mach.inline_bif.finish_direct_slow s34 dest exc done1
@@ -31861,7 +31958,7 @@ def mach.inline_bif.sel_flatmap_bif
         let (lp, sf, s15, s16, s17, i4, i5, i6, i7, i8, i9, i10, i11, s18, i12,
           i13, s19, t, v, p, v1, v2, v3, b1, i14, i15, i16, i17, i18, b2, i19,
           v4, v5, bl, i20, i21, i22, v6, v7, bw, i23, v8, o, o1, i24, b3, v9,
-          b4) ←
+          b4, b5) ←
           match const_default with
           | none =>
             do
@@ -31879,7 +31976,7 @@ def mach.inline_bif.sel_flatmap_bif
               s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
               s20.webs, s20.web_base, s20.web_loc, s20.bs_bound,
               s20.heap_context, s20.leaf_skip, s20.elide_leaf, s20.rejoin,
-              s20.compact_cold)
+              s20.compact_cold, s20.elide_entry_reds)
           | some imm =>
             do
             let s20 ← mach.emit s14 (mach.MachOp.MovRI s14.ri.cret imm)
@@ -31894,7 +31991,7 @@ def mach.inline_bif.sel_flatmap_bif
               s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
               s20.webs, s20.web_base, s20.web_loc, s20.bs_bound,
               s20.heap_context, s20.leaf_skip, s20.elide_leaf, s20.rejoin,
-              s20.compact_cold)
+              s20.compact_cold, s20.elide_entry_reds)
         let s20 ←
           mach.emit
             {
@@ -31948,7 +32045,8 @@ def mach.inline_bif.sel_flatmap_bif
               leaf_skip := i24,
               elide_leaf := b3,
               rejoin := v9,
-              compact_cold := b4
+              compact_cold := b4,
+              elide_entry_reds := b5
             } (mach.MachOp.Label hit)
         let s21 ←
           mach.emit s20 (mach.MachOp.AluRI mach.AluOp.Sub s20.ri.reds 1#i32)
@@ -31964,9 +32062,9 @@ def mach.inline_bif.sel_flatmap_bif
           let i26 ← Slice.index_usize s25.ri.args 1#usize
           let s26 ← mach.emit s25 (mach.MachOp.MovRR i25 i26)
           let (lp1, sf1, s27, s28, s29, i27, i28, i29, i30, i31, i32, i33, i34,
-            s30, i35, i36, s31, t1, v10, p1, v11, v12, v13, b5, i37, i38, i39,
-            i40, i41, b6, i42, v14, v15, bl1, i43, i44, i45, v16, v17, bw1,
-            i46, v18, o2, o3, i47, b7, v19, b8) ←
+            s30, i35, i36, s31, t1, v10, p1, v11, v12, v13, b6, i37, i38, i39,
+            i40, i41, b7, i42, v14, v15, bl1, i43, i44, i45, v16, v17, bw1,
+            i46, v18, o2, o3, i47, b8, v19, b9, b10) ←
             match const_default with
             | none =>
               do
@@ -31984,7 +32082,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s32.cur_k, s32.next_block, s32.prims, s32.jump_tables,
                 s32.webs, s32.web_base, s32.web_loc, s32.bs_bound,
                 s32.heap_context, s32.leaf_skip, s32.elide_leaf, s32.rejoin,
-                s32.compact_cold)
+                s32.compact_cold, s32.elide_entry_reds)
             | some imm =>
               do
               let i48 ← Slice.index_usize s26.ri.args 4#usize
@@ -32000,7 +32098,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s32.cur_k, s32.next_block, s32.prims, s32.jump_tables,
                 s32.webs, s32.web_base, s32.web_loc, s32.bs_bound,
                 s32.heap_context, s32.leaf_skip, s32.elide_leaf, s32.rejoin,
-                s32.compact_cold)
+                s32.compact_cold, s32.elide_entry_reds)
           let i48 ← Slice.index_usize s28 1#usize
           let i49 ← lift (core.convert.num.FromU64U32.from direct_key_id)
           let s32 ←
@@ -32032,13 +32130,13 @@ def mach.inline_bif.sel_flatmap_bif
                 use_counts := v11,
                 ops := v12,
                 cold := v13,
-                in_cold := b5,
+                in_cold := b6,
                 next_label := i37,
                 frame := i38,
                 stack_base := i39,
                 stack_cursor := i40,
                 propagate := i41,
-                propagate_used := b6,
+                propagate_used := b7,
                 sp_next := i42,
                 skipped_safepoints := v14,
                 save_off := v15,
@@ -32054,9 +32152,10 @@ def mach.inline_bif.sel_flatmap_bif
                 bs_bound := o2,
                 heap_context := o3,
                 leaf_skip := i47,
-                elide_leaf := b7,
+                elide_leaf := b8,
                 rejoin := v19,
-                compact_cold := b8
+                compact_cold := b9,
+                elide_entry_reds := b10
               } (mach.MachOp.MovRI i48 i49)
           let (r2, s33) ←
             mach.inline_bif.finish_direct_slow s32 dest exc done1
@@ -33453,14 +33552,14 @@ def mach.inline_bif.sel_map_size
     ok (r1, s1)
 
 /-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::RtArg}::clone]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1344:16-1344:21
+    Source: 'crates/beamc-core/src/mach.rs', lines 1428:16-1428:21
     Visibility: public -/
 def mach.RtArg.Insts.CoreCloneClone.clone
   (self : mach.RtArg) : Result mach.RtArg := do
   ok self
 
 /-- Trait implementation: [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::RtArg}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1344:16-1344:21 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1428:16-1428:21 -/
 @[reducible]
 def mach.RtArg.Insts.CoreCloneClone : core.clone.Clone mach.RtArg := {
   clone := mach.RtArg.Insts.CoreCloneClone.clone
@@ -34319,7 +34418,7 @@ def mach.inline_bif.sel_call_bif
       ok (r1, s)
 
 /-- [beamc_core::mach::first_return_is_term]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7356:0-7362:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7445:0-7451:1 -/
 def mach.first_return_is_term (types : Slice ssa.ValType) : Result Bool := do
   let b ← core.slice.Slice.is_empty types
   if b
@@ -34329,7 +34428,7 @@ def mach.first_return_is_term (types : Slice ssa.ValType) : Result Bool := do
     ssa.ValType.Insts.CoreCmpPartialEqValType.eq first ssa.ValType.Term
 
 /-- [beamc_core::mach::sel_dyn_tail]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4219:0-4248:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4308:0-4337:1 -/
 def mach.sel_dyn_tail
   (s : mach.Sel) (resolver : mach.RtSym) (rt_args : Slice mach.RtArg)
   (args : Slice ssa.ValId) :
@@ -34757,7 +34856,7 @@ def mach.match_read.Read.load
   mach.match_read.Read.load_with_remaining self s dst base index none
 
 /-- [beamc_core::mach::bs_bits_ensured::{impl core::ops::function::FnOnce<((u32, u64),), bool> for beamc_core::mach::bs_bits_ensured::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6916:27-6916:86 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7005:27-7005:86 -/
 def
   mach.bs_bits_ensured.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U64Bool.call_once
   (c : mach.bs_bits_ensured.closure) (tupled_args : (Std.U32 × Std.U64)) :
@@ -34771,7 +34870,7 @@ def
   else ok false
 
 /-- Trait implementation: [beamc_core::mach::bs_bits_ensured::{impl core::ops::function::FnOnce<((u32, u64),), bool> for beamc_core::mach::bs_bits_ensured::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6916:27-6916:86 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7005:27-7005:86 -/
 @[reducible]
 def mach.bs_bits_ensured.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U64Bool
   : core.ops.function.FnOnce mach.bs_bits_ensured.closure (Std.U32 × Std.U64)
@@ -34781,7 +34880,7 @@ def mach.bs_bits_ensured.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U64Bool
 }
 
 /-- [beamc_core::mach::bs_bits_ensured]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6915:0-6917:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7004:0-7006:1 -/
 def mach.bs_bits_ensured
   (s : mach.Sel) (c : ssa.ValId) (bits : Std.U64) : Result Bool := do
   core.option.Option.is_some_and
@@ -34789,7 +34888,7 @@ def mach.bs_bits_ensured
     s.bs_bound (s, c, bits)
 
 /-- [beamc_core::mach::MS_END]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6161:0-6161:23 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6250:0-6250:23 -/
 @[global_simps, irreducible] def mach.MS_END : Std.I32 := 24#i32
 
 /-- [beamc_core::mach::match_read::check_stack_read_bounds]:
@@ -34813,7 +34912,7 @@ def mach.match_read.check_stack_read_bounds
     mach.emit s5 (mach.MachOp.Jcc mach.Cond.Ult exhausted)
 
 /-- [beamc_core::mach::ms_off]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6211:0-6213:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6300:0-6302:1 -/
 def mach.ms_off (s : mach.Sel) (v : ssa.ValId) : Result Std.I32 := do
   let i ← lower_rt.BsWebs.of s.webs v
   let i1 ← 32#u32 * i
@@ -34821,11 +34920,11 @@ def mach.ms_off (s : mach.Sel) (v : ssa.ValId) : Result Std.I32 := do
   ok (UScalar.hcast .I32 i2)
 
 /-- [beamc_core::mach::MS_OFFSET]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6160:0-6160:26 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6249:0-6249:26 -/
 @[global_simps, irreducible] def mach.MS_OFFSET : Std.I32 := 16#i32
 
 /-- [beamc_core::mach::bs_off_reg]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6260:0-6274:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6349:0-6363:1 -/
 def mach.bs_off_reg
   (s : mach.Sel) (c : ssa.ValId) (scratch : Std.U8) :
   Result (Std.U8 × mach.Sel)
@@ -34849,11 +34948,11 @@ def mach.bs_off_reg
       ok (scratch, s1)
 
 /-- [beamc_core::mach::MS_BASE]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6159:0-6159:23 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6248:0-6248:23 -/
 @[global_simps, irreducible] def mach.MS_BASE : Std.I32 := 8#i32
 
 /-- [beamc_core::mach::bs_off_set]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6277:0-6289:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6366:0-6378:1 -/
 def mach.bs_off_set
   (s : mach.Sel) (c : ssa.ValId) (r : Std.U8) : Result mach.Sel := do
   let ms ← mach.ms_off s c
@@ -36320,7 +36419,7 @@ def mach.peephole.rewrite_cfg_op
     else ok ((next, false), out1)
 
 /-- [beamc_core::mach::is_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8827:0-8829:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8930:0-8932:1 -/
 def mach.is_label (op : mach.MachOp) : Result Bool := do
   match op with
   | mach.MachOp.Label _ => ok true
@@ -36362,7 +36461,7 @@ def mach.is_label (op : mach.MachOp) : Result Bool := do
   | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::skip_labels]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8836:4-8841:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8939:4-8944:5 -/
 @[rust_loop_body]
 def mach.skip_labels_loop.body
   (ops : Slice mach.MachOp) (i : Std.Usize) :
@@ -36380,7 +36479,7 @@ def mach.skip_labels_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::skip_labels]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8836:4-8841:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8939:4-8944:5 -/
 @[rust_loop]
 def mach.skip_labels_loop
   (ops : Slice mach.MachOp) (i : Std.Usize) : Result Std.Usize := do
@@ -36389,7 +36488,7 @@ def mach.skip_labels_loop
     i
 
 /-- [beamc_core::mach::skip_labels]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8835:0-8843:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8938:0-8946:1 -/
 @[reducible]
 def mach.skip_labels
   (ops : Slice mach.MachOp) (i : Std.Usize) : Result Std.Usize := do
@@ -37444,7 +37543,7 @@ def mach.peephole.count_local_predecessors
     0#usize
 
 /-- [beamc_core::mach::op_writes]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8279:0-8307:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8382:0-8410:1 -/
 def mach.op_writes
   (op : mach.MachOp) (all : Bool) : Result ((Option Std.U8) × Bool) := do
   match op with
@@ -37556,7 +37655,7 @@ def mach.peephole.LocalState.clear_all
     { self with imm_known := a, copy_of := a1, tag_mask := a2, hdr_mask := a3 }
 
 /-- [beamc_core::mach::REG_LIMIT]
-    Source: 'crates/beamc-core/src/mach.rs', lines 538:0-538:29
+    Source: 'crates/beamc-core/src/mach.rs', lines 598:0-598:29
     Visibility: public -/
 @[global_simps, irreducible] def mach.REG_LIMIT : Std.U8 := 64#u8
 
@@ -42920,7 +43019,7 @@ def mach.peephole.emit_local_peephole
   ok state1.out
 
 /-- [beamc_core::mach::register_allowed]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 563:4-568:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 623:4-628:5 -/
 @[rust_loop_body]
 def mach.register_allowed_loop.body
   (registers : Slice Std.U8) (r : Std.U8) (i : Std.Usize) (found : Bool) :
@@ -42938,7 +43037,7 @@ def mach.register_allowed_loop.body
   else ok (done found)
 
 /-- [beamc_core::mach::register_allowed]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 563:4-568:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 623:4-628:5 -/
 @[rust_loop]
 def mach.register_allowed_loop
   (registers : Slice Std.U8) (r : Std.U8) (i : Std.Usize) (found : Bool) :
@@ -42949,7 +43048,7 @@ def mach.register_allowed_loop
     (i, found)
 
 /-- [beamc_core::mach::register_allowed]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 560:0-570:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 620:0-630:1 -/
 @[reducible]
 def mach.register_allowed
   (registers : Slice Std.U8) (r : Std.U8) : Result Bool := do
@@ -47884,7 +47983,7 @@ def ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq
   ok (self1 = other1)
 
 /-- [beamc_core::mach::switch_key_bits]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6996:0-7012:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7085:0-7101:1 -/
 def mach.switch_key_bits
   (kind : ssa.SwitchKind) (key : ssa.SwitchKey) :
   Result (core.result.Result Std.U64 BeamcCore.Opt.CompileError)
@@ -48061,7 +48160,7 @@ def mach.switch_opt.runs
   else ok none
 
 /-- [beamc_core::mach::edge_types_match]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7846:4-7851:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7939:4-7944:5 -/
 @[rust_loop_body]
 def mach.edge_types_match_loop.body
   (types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -48088,7 +48187,7 @@ def mach.edge_types_match_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::edge_types_match]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7846:4-7851:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7939:4-7944:5 -/
 @[rust_loop]
 def mach.edge_types_match_loop
   (types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -48100,7 +48199,7 @@ def mach.edge_types_match_loop
     (ok1, i)
 
 /-- [beamc_core::mach::edge_types_match]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7843:0-7853:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7936:0-7946:1 -/
 @[reducible]
 def mach.edge_types_match
   (types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -48110,7 +48209,7 @@ def mach.edge_types_match
   mach.edge_types_match_loop types params args true 0#usize
 
 /-- [beamc_core::mach::vals_locs]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2674:4-2683:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2761:4-2770:5 -/
 @[rust_loop_body]
 def mach.vals_locs_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -48132,7 +48231,7 @@ def mach.vals_locs_loop.body
   else ok (done (out, none))
 
 /-- [beamc_core::mach::vals_locs]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2674:4-2683:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2761:4-2770:5 -/
 @[rust_loop]
 def mach.vals_locs_loop
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -48144,7 +48243,7 @@ def mach.vals_locs_loop
     (out, i)
 
 /-- [beamc_core::mach::vals_locs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2670:0-2688:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2757:0-2775:1 -/
 def mach.vals_locs
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId) :
   Result (core.result.Result (alloc.vec.Vec mach.MLoc) BeamcCore.Opt.CompileError)
@@ -48157,7 +48256,7 @@ def mach.vals_locs
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::edge_destinations]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7855:0-7864:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7948:0-7957:1 -/
 def mach.edge_destinations
   (f : ssa.SsaFunction) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
   (target : ssa.BlockId) (args : Slice ssa.ValId) :
@@ -48181,7 +48280,7 @@ def mach.edge_destinations
       (alloc.vec.Vec mach.MLoc) (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::materialize_move]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2753:0-2770:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2840:0-2857:1 -/
 def mach.materialize_move
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs) (dst : mach.MLoc)
   (bits : Std.U64) :
@@ -48200,7 +48299,7 @@ def mach.materialize_move
     mach.store_x_extra_into ops1 regs.ctx regs.s1 regs.s0 off
 
 /-- [beamc_core::mach::materialize_moves]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2747:4-2750:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2834:4-2837:5 -/
 @[rust_loop_body]
 def mach.materialize_moves_loop.body
   (regs : mach.MoveRegs) (dsts : Slice mach.MLoc) (bits : Slice Std.U64)
@@ -48219,7 +48318,7 @@ def mach.materialize_moves_loop.body
   else ok (done ops)
 
 /-- [beamc_core::mach::materialize_moves]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2747:4-2750:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2834:4-2837:5 -/
 @[rust_loop]
 def mach.materialize_moves_loop
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
@@ -48231,7 +48330,7 @@ def mach.materialize_moves_loop
     (ops, i)
 
 /-- [beamc_core::mach::materialize_moves]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2745:0-2751:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2832:0-2838:1 -/
 @[reducible]
 def mach.materialize_moves
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
@@ -48241,7 +48340,7 @@ def mach.materialize_moves
   mach.materialize_moves_loop ops regs dsts bits 0#usize
 
 /-- [beamc_core::mach::move_vals_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2716:4-2736:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2803:4-2823:5 -/
 @[rust_loop_body]
 def mach.move_vals_into_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
@@ -48292,7 +48391,7 @@ def mach.move_vals_into_loop.body
   else ok (done (ps, pd, cb, cd, none))
 
 /-- [beamc_core::mach::move_vals_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2716:4-2736:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2803:4-2823:5 -/
 @[rust_loop]
 def mach.move_vals_into_loop
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
@@ -48309,7 +48408,7 @@ def mach.move_vals_into_loop
     (ps, pd, cb, cd, i)
 
 /-- [beamc_core::mach::move_vals_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2701:0-2743:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2788:0-2830:1 -/
 def mach.move_vals_into
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
@@ -48336,7 +48435,7 @@ def mach.move_vals_into
   | some ce => ok (core.result.Result.Err ce, ops)
 
 /-- [beamc_core::mach::switch_opt::emit_edge_stub]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 604:0-620:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 619:0-635:1 -/
 def mach.switch_opt.emit_edge_stub
   (cold : alloc.vec.Vec mach.MachOp) (next_label : Std.U32)
   (propagate : Std.U32) (propagate_used : Bool)
@@ -48527,8 +48626,225 @@ def mach.switch_opt.emit_linear_cases
   let s5 ← mach.restore_emission s1 output1
   ok (result, s5)
 
+/-- [beamc_core::mach::switch_opt::bsearch_table_entries]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 998:4-1010:5 -/
+@[rust_loop_body]
+def mach.switch_opt.bsearch_table_entries_loop.body
+  (f : ssa.SsaFunction) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
+  (consts : Slice (Option Std.U64)) (skip_def : Slice Bool)
+  (regs : mach.MoveRegs) (pairs : Slice mach.switch_opt.KeyIdx)
+  (cases : Slice ssa.SwitchCase) (output : mach.MachEmission)
+  (keys : alloc.vec.Vec Std.U32) (targets : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow (mach.MachEmission × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) (mach.MachEmission × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32) × (Option BeamcCore.Opt.CompileError)))
+  := do
+  let i1 := Slice.len pairs
+  if i < i1
+  then
+    let pair ← Slice.index_usize pairs i
+    let keys1 ← alloc.vec.Vec.push keys pair.key
+    let sc ← Slice.index_usize cases pair.idx
+    let (r, output1) ←
+      mach.switch_opt.switch_output_edge output
+        { f, locs, consts, skip_def, regs } sc
+    match r with
+    | core.result.Result.Ok label =>
+      let targets1 ← alloc.vec.Vec.push targets label
+      let i2 ← i + 1#usize
+      ok (cont (output1, keys1, targets1, i2))
+    | core.result.Result.Err ce => ok (done (output1, keys1, targets, some ce))
+  else ok (done (output, keys, targets, none))
+
+/-- [beamc_core::mach::switch_opt::bsearch_table_entries]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 998:4-1010:5 -/
+@[rust_loop]
+def mach.switch_opt.bsearch_table_entries_loop
+  (output : mach.MachEmission) (f : ssa.SsaFunction)
+  (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
+  (skip_def : Slice Bool) (regs : mach.MoveRegs)
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase)
+  (keys : alloc.vec.Vec Std.U32) (targets : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (mach.MachEmission × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × (Option BeamcCore.Opt.CompileError))
+  := do
+  loop
+    (fun (output1, keys1, targets1, i1) =>
+      mach.switch_opt.bsearch_table_entries_loop.body f locs consts skip_def
+      regs pairs cases output1 keys1 targets1 i1)
+    (output, keys, targets, i)
+
+/-- [beamc_core::mach::switch_opt::bsearch_table_entries]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 984:0-1015:1 -/
+def mach.switch_opt.bsearch_table_entries
+  (output : mach.MachEmission) (f : ssa.SsaFunction)
+  (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
+  (skip_def : Slice Bool) (regs : mach.MoveRegs)
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase) :
+  Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) BeamcCore.Opt.CompileError) × mach.MachEmission)
+  := do
+  let i := Slice.len pairs
+  let keys := alloc.vec.Vec.with_capacity Std.U32 i
+  let i1 := Slice.len pairs
+  let i2 ← i1 + 1#usize
+  let targets := alloc.vec.Vec.with_capacity Std.U32 i2
+  let (output1, keys1, targets1, failure) ←
+    mach.switch_opt.bsearch_table_entries_loop output f locs consts skip_def
+      regs pairs cases keys targets 0#usize
+  match failure with
+  | none => ok (core.result.Result.Ok (keys1, targets1), output1)
+  | some ce => ok (core.result.Result.Err ce, output1)
+
+/-- [beamc_core::mach::switch_opt::emit_table_key]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 917:0-922:1 -/
+def mach.switch_opt.emit_table_key
+  (s : mach.Sel) (key : Std.U8) : Result mach.Sel := do
+  if key != s.ri.s1
+  then mach.emit s (mach.MachOp.MovRR s.ri.s1 key)
+  else ok s
+
+/-- [beamc_core::mach::switch_opt::record_switch_propagation]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 260:0-264:1 -/
+def mach.switch_opt.record_switch_propagation
+  (s : mach.Sel) (label : Std.U32) (used : Bool) : Result mach.Sel := do
+  if label = s.propagate
+  then if used
+       then ok { s with propagate_used := true }
+       else ok s
+  else ok s
+
+/-- [beamc_core::mach::switch_opt::emit_key_range_check]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 760:0-794:1 -/
+def mach.switch_opt.emit_key_range_check
+  (s : mach.Sel) (key : Std.U8) (raw : Option mach.match_read.SmallRange)
+  (signed : Bool) (default_label : Std.U32) :
+  Result mach.Sel
+  := do
+  let proven ←
+    match raw with
+    | none => ok false
+    | some range =>
+      if signed
+      then
+        do
+        let i ← lift (IScalar.cast .I64 core.num.I32.MIN)
+        if range.min >= i
+        then
+          let i1 ← lift (IScalar.cast .I64 core.num.I32.MAX)
+          ok (range.max <= i1)
+        else ok false
+      else
+        if range.min >= 0#i64
+        then
+          do
+          let i ← lift (UScalar.hcast .I64 core.num.U32.MAX)
+          ok (range.max <= i)
+        else ok false
+  if proven
+  then ok s
+  else
+    let (lp, sf, s1, s2, s3, i, i1, i2, i3, i4, i5, i6, i7, s4, i8, i9, s5, t,
+      v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, bl, i16,
+      i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3, b4) ←
+      if signed
+      then
+        do
+        let s6 ← mach.emit s (mach.MachOp.MovRR s.ri.s0 key)
+        let s7 ←
+          mach.emit s6 (mach.MachOp.Shift mach.ShiftOp.Shl s.ri.s0 32#u8)
+        let s8 ←
+          mach.emit s7 (mach.MachOp.Shift mach.ShiftOp.Sar s.ri.s0 32#u8)
+        let s9 ← mach.emit s8 (mach.MachOp.CmpRR s.ri.s0 key)
+        let s10 ← mach.emit s9 (mach.MachOp.Jcc mach.Cond.Ne default_label)
+        ok (s10.prog, s10.f, s10.ri.alloc, s10.ri.args, s10.ri.rets,
+          s10.ri.s0, s10.ri.s1, s10.ri.sp, s10.ri.ctx, s10.ri.reds,
+          s10.ri.heap, s10.ri.cret, s10.ri.stack_slack, s10.ri.falloc,
+          s10.ri.fs0, s10.ri.fs1, s10.nothrow, s10.target, s10.locs,
+          s10.plan, s10.use_counts, s10.ops, s10.cold, s10.in_cold,
+          s10.next_label, s10.frame, s10.stack_base, s10.stack_cursor,
+          s10.propagate, s10.propagate_used, s10.sp_next,
+          s10.skipped_safepoints, s10.save_off, s10.det, s10.cur_b, s10.cur_k,
+          s10.next_block, s10.prims, s10.jump_tables, s10.webs, s10.web_base,
+          s10.web_loc, s10.bs_bound, s10.heap_context, s10.leaf_skip,
+          s10.elide_leaf, s10.rejoin, s10.compact_cold, s10.elide_entry_reds)
+      else
+        do
+        let s6 ← mach.emit s (mach.MachOp.MovRR s.ri.s0 key)
+        let s7 ←
+          mach.emit s6 (mach.MachOp.Shift mach.ShiftOp.Shr s.ri.s0 32#u8)
+        let s8 ← mach.emit s7 (mach.MachOp.CmpRI s.ri.s0 0#i32)
+        let s9 ← mach.emit s8 (mach.MachOp.Jcc mach.Cond.Ne default_label)
+        ok (s9.prog, s9.f, s9.ri.alloc, s9.ri.args, s9.ri.rets, s9.ri.s0,
+          s9.ri.s1, s9.ri.sp, s9.ri.ctx, s9.ri.reds, s9.ri.heap, s9.ri.cret,
+          s9.ri.stack_slack, s9.ri.falloc, s9.ri.fs0, s9.ri.fs1, s9.nothrow,
+          s9.target, s9.locs, s9.plan, s9.use_counts, s9.ops, s9.cold,
+          s9.in_cold, s9.next_label, s9.frame, s9.stack_base, s9.stack_cursor,
+          s9.propagate, s9.propagate_used, s9.sp_next, s9.skipped_safepoints,
+          s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block, s9.prims,
+          s9.jump_tables, s9.webs, s9.web_base, s9.web_loc, s9.bs_bound,
+          s9.heap_context, s9.leaf_skip, s9.elide_leaf, s9.rejoin,
+          s9.compact_cold, s9.elide_entry_reds)
+    mach.switch_opt.record_switch_propagation
+      {
+        prog := lp,
+        f := sf,
+        ri :=
+          {
+            alloc := s1,
+            args := s2,
+            rets := s3,
+            s0 := i,
+            s1 := i1,
+            sp := i2,
+            ctx := i3,
+            reds := i4,
+            heap := i5,
+            cret := i6,
+            stack_slack := i7,
+            falloc := s4,
+            fs0 := i8,
+            fs1 := i9
+          },
+        nothrow := s5,
+        target := t,
+        locs := v,
+        plan := p,
+        use_counts := v1,
+        ops := v2,
+        cold := v3,
+        in_cold := b,
+        next_label := i10,
+        frame := i11,
+        stack_base := i12,
+        stack_cursor := i13,
+        propagate := i14,
+        propagate_used := b1,
+        sp_next := i15,
+        skipped_safepoints := v4,
+        save_off := v5,
+        det := bl,
+        cur_b := i16,
+        cur_k := i17,
+        next_block := i18,
+        prims := v6,
+        jump_tables := v7,
+        webs := bw,
+        web_base := i19,
+        web_loc := v8,
+        bs_bound := o,
+        heap_context := o1,
+        leaf_skip := i20,
+        elide_leaf := b2,
+        rejoin := v9,
+        compact_cold := b3,
+        elide_entry_reds := b4
+      } default_label true
+
 /-- [beamc_core::mach::switch_opt::switch_edge]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 584:0-602:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 599:0-617:1 -/
 def mach.switch_opt.switch_edge
   (s : mach.Sel) (target : ssa.BlockId) (args : Slice ssa.ValId) :
   Result ((core.result.Result Std.U32 BeamcCore.Opt.CompileError) × mach.Sel)
@@ -48562,8 +48878,1110 @@ def mach.switch_opt.switch_edge
             cold := v, in_cold := true, next_label := i, propagate_used := b1
         })
 
+/-- [beamc_core::mach::switch_opt::try_bsearch_table]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 1018:0-1056:1 -/
+def mach.switch_opt.try_bsearch_table
+  (s : mach.Sel) (key : Std.U8) (raw : Option mach.match_read.SmallRange)
+  (signed : Bool) (pairs : Slice mach.switch_opt.KeyIdx)
+  (cases : Slice ssa.SwitchCase) (default : ssa.BlockId)
+  (default_args : Slice ssa.ValId) :
+  Result ((core.result.Result Bool BeamcCore.Opt.CompileError) × mach.Sel)
+  := do
+  let i := Slice.len pairs
+  if i < 14#usize
+  then ok (core.result.Result.Ok false, s)
+  else
+    let (r, s1) ← mach.switch_opt.switch_edge s default default_args
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let s2 ← mach.switch_opt.emit_key_range_check s1 key raw signed val
+      let s3 ← mach.switch_opt.emit_table_key s2 key
+      let (output, s4) ← mach.take_emission s3
+      let s5 := alloc.vec.Vec.deref s4.locs
+      let s6 := alloc.vec.Vec.deref s4.plan.consts
+      let s7 := alloc.vec.Vec.deref s4.plan.skip_def
+      let mr ← mach.MoveRegs.new s4.ri
+      let (result, output1) ←
+        mach.switch_opt.bsearch_table_entries output s4.f s5 s6 s7 mr pairs
+          cases
+      let s8 ← mach.restore_emission s4 output1
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch result
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let (keys, targets) := val1
+        let targets1 ← alloc.vec.Vec.push targets val
+        let (dispatch, s9) ← mach.new_label s8
+        let s10 ← mach.emit s9 (mach.MachOp.Label dispatch)
+        let s11 ← mach.emit s10 (mach.MachOp.TailJmpInd s10.ri.s1)
+        let v ←
+          alloc.vec.Vec.push s11.jump_tables
+            ({
+               dispatch,
+               kind := (mach.SwitchTableKind.BSearch signed),
+               keys,
+               values := (alloc.vec.Vec.new Std.U64),
+               targets := targets1
+             } : mach.JumpTable)
+        ok (core.result.Result.Ok true, { s11 with jump_tables := v })
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (r1, s8)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      ok (r1, s1)
+
+/-- [beamc_core::mach::switch_opt::join_table_value]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 874:0-888:1 -/
+def mach.switch_opt.join_table_value
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (case : ssa.SwitchCase) (target : ssa.BlockId) :
+  Result (Option Std.U64)
+  := do
+  let b ←
+    core.cmp.PartialEq.ne.trait_default
+      ssa.BlockId.Insts.CoreCmpPartialEqBlockId case.target target
+  if b
+  then ok none
+  else
+    let i := alloc.vec.Vec.len case.args
+    if i != 1#usize
+    then ok none
+    else
+      let vi ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          case.args 0#usize
+      let arg ← lift (UScalar.cast .Usize vi)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types arg
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.F64
+      if b1
+      then ok none
+      else Slice.index_usize consts arg
+
+/-- [beamc_core::mach::switch_opt::join_table_values]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 909:4-913:5 -/
+@[rust_loop_body]
+def mach.switch_opt.join_table_values_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase)
+  (i3 : Std.U32) (values : alloc.vec.Vec Std.U64) (i4 : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U64) × Std.Usize) ((alloc.vec.Vec
+    Std.U64) × Std.Usize))
+  := do
+  let i5 := Slice.len pairs
+  if i4 < i5
+  then
+    let ki ← Slice.index_usize pairs i4
+    let sc ← Slice.index_usize cases ki.idx
+    let o ←
+      mach.switch_opt.join_table_value
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } consts sc i3
+    match o with
+    | none => ok (done (values, i4))
+    | some value =>
+      let values1 ← alloc.vec.Vec.push values value
+      let i6 ← i4 + 1#usize
+      ok (cont (values1, i6))
+  else ok (done (values, i4))
+
+/-- [beamc_core::mach::switch_opt::join_table_values]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 909:4-913:5 -/
+@[rust_loop]
+def mach.switch_opt.join_table_values_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase)
+  (i3 : Std.U32) (values : alloc.vec.Vec Std.U64) (i4 : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U64) × Std.Usize)
+  := do
+  loop
+    (fun (values1, i5) => mach.switch_opt.join_table_values_loop.body fi i i1
+      i2 cc v v1 v2 v3 consts pairs cases i3 values1 i5)
+    (values, i4)
+
+/-- [beamc_core::mach::switch_opt::join_table_values]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 890:0-915:1 -/
+def mach.switch_opt.join_table_values
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase) :
+  Result (Option (ssa.BlockId × ssa.ValId × (alloc.vec.Vec Std.U64)))
+  := do
+  let ki ← Slice.index_usize pairs 0#usize
+  let first_case ← Slice.index_usize cases ki.idx
+  let i := first_case.target
+  let i1 ← lift (UScalar.cast .Usize i)
+  let blk ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks i1
+  let i2 := alloc.vec.Vec.len first_case.args
+  if i2 != 1#usize
+  then ok none
+  else
+    let i3 := alloc.vec.Vec.len blk.params
+    if i3 != 1#usize
+    then ok none
+    else
+      let param ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          blk.params 0#usize
+      let i4 ← lift (UScalar.cast .Usize param)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i4
+      let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.F64
+      if b
+      then ok none
+      else
+        let i5 := Slice.len pairs
+        let values := alloc.vec.Vec.with_capacity Std.U64 i5
+        let (values1, i6) ←
+          mach.switch_opt.join_table_values_loop f.id f.mod_atom f.fun_atom
+            f.arity f.conv f.param_types f.ret_types f.blocks f.val_types
+            consts pairs cases i values 0#usize
+        let i7 := Slice.len pairs
+        if i6 = i7
+        then ok (some (first_case.target, param, values1))
+        else ok none
+
+/-- [beamc_core::mach::switch_opt::const_return_instrs]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 823:4-829:5 -/
+@[rust_loop_body]
+def mach.switch_opt.const_return_instrs_loop.body
+  (instrs : Slice ssa.SsaInstr) (valid : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if valid
+  then
+    let i1 := Slice.len instrs
+    if i < i1
+    then
+      let si ← Slice.index_usize instrs i
+      let valid1 ←
+        match si with
+        | ssa.SsaInstr.ConstSmall _ _ => ok true
+        | ssa.SsaInstr.ConstAtom _ _ => ok true
+        | ssa.SsaInstr.ConstNil _ => ok true
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+        | ssa.SsaInstr.BoxI64 _ _ => ok false
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+        | ssa.SsaInstr.Add _ _ _ _ => ok false
+        | ssa.SsaInstr.Sub _ _ _ _ => ok false
+        | ssa.SsaInstr.Mul _ _ _ _ => ok false
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+        | ssa.SsaInstr.CmpEq _ _ _ => ok false
+        | ssa.SsaInstr.CmpLt _ _ _ => ok false
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+        | ssa.SsaInstr.TupleGet _ _ _ => ok false
+        | ssa.SsaInstr.MakeCons _ _ _ => ok false
+        | ssa.SsaInstr.ConsHead _ _ => ok false
+        | ssa.SsaInstr.ConsTail _ _ => ok false
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+        | ssa.SsaInstr.Send _ _ _ _ => ok false
+        | ssa.SsaInstr.RecvPeek _ _ => ok false
+        | ssa.SsaInstr.RecvWait _ _ => ok false
+        | ssa.SsaInstr.RecvRemove => ok false
+        | ssa.SsaInstr.RedsCheck _ => ok false
+        | ssa.SsaInstr.HeapCheck _ => ok false
+        | ssa.SsaInstr.Line _ => ok false
+        | ssa.SsaInstr.ConstLiteral _ _ => ok false
+        | ssa.SsaInstr.MakeFun _ _ _ => ok false
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+        | ssa.SsaInstr.Prim _ _ _ _ => ok false
+      let i2 ← i + 1#usize
+      ok (cont (valid1, i2))
+    else ok (done valid)
+  else ok (done valid)
+
+/-- [beamc_core::mach::switch_opt::const_return_instrs]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 823:4-829:5 -/
+@[rust_loop]
+def mach.switch_opt.const_return_instrs_loop
+  (instrs : Slice ssa.SsaInstr) (valid : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (valid1, i1) => mach.switch_opt.const_return_instrs_loop.body instrs
+      valid1 i1)
+    (valid, i)
+
+/-- [beamc_core::mach::switch_opt::const_return_instrs]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 820:0-831:1 -/
+@[reducible]
+def mach.switch_opt.const_return_instrs
+  (instrs : Slice ssa.SsaInstr) : Result Bool := do
+  mach.switch_opt.const_return_instrs_loop instrs true 0#usize
+
+/-- [beamc_core::mach::switch_opt::const_return_value]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 835:0-849:1 -/
+def mach.switch_opt.const_return_value
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (target : ssa.BlockId) :
+  Result (Option Std.U64)
+  := do
+  let i ← lift (UScalar.cast .Usize target)
+  let blk ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks i
+  let b ← alloc.vec.Vec.is_empty blk.params
+  if b
+  then
+    let s := alloc.vec.Vec.deref blk.instrs
+    let b1 ← mach.switch_opt.const_return_instrs s
+    if b1
+    then
+      match blk.term with
+      | ssa.SsaTerm.Return vals =>
+        let i1 := alloc.vec.Vec.len vals
+        if i1 != 1#usize
+        then ok none
+        else
+          let v ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) vals 0#usize
+          let i2 ← lift (UScalar.cast .Usize v)
+          let vt ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValType) f.val_types i2
+          let b2 ←
+            ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.F64
+          if b2
+          then ok none
+          else
+            let i3 ← lift (UScalar.cast .Usize v)
+            Slice.index_usize consts i3
+      | ssa.SsaTerm.Jump _ _ => ok none
+      | ssa.SsaTerm.Branch _ _ _ _ _ => ok none
+      | ssa.SsaTerm.TailCallDirect _ _ => ok none
+      | ssa.SsaTerm.Raise _ _ => ok none
+      | ssa.SsaTerm.Unreachable => ok none
+      | ssa.SsaTerm.Switch _ _ _ _ _ => ok none
+      | ssa.SsaTerm.TailCallApply _ _ _ => ok none
+      | ssa.SsaTerm.TailCallFun _ _ => ok none
+      | ssa.SsaTerm.TailCallBif _ _ _ => ok none
+    else ok none
+  else ok none
+
+/-- [beamc_core::mach::switch_opt::return_table_values]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 862:4-870:5 -/
+@[rust_loop_body]
+def mach.switch_opt.return_table_values_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase)
+  (values : alloc.vec.Vec Std.U64) (i3 : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U64) × Std.Usize) ((alloc.vec.Vec
+    Std.U64) × Std.Usize))
+  := do
+  let i4 := Slice.len pairs
+  if i3 < i4
+  then
+    let ki ← Slice.index_usize pairs i3
+    let sc ← Slice.index_usize cases ki.idx
+    let b ← alloc.vec.Vec.is_empty sc.args
+    if b
+    then
+      let o ←
+        mach.switch_opt.const_return_value
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } consts sc.target
+      match o with
+      | none => ok (done (values, i3))
+      | some value =>
+        let values1 ← alloc.vec.Vec.push values value
+        let i5 ← i3 + 1#usize
+        ok (cont (values1, i5))
+    else ok (done (values, i3))
+  else ok (done (values, i3))
+
+/-- [beamc_core::mach::switch_opt::return_table_values]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 862:4-870:5 -/
+@[rust_loop]
+def mach.switch_opt.return_table_values_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase)
+  (values : alloc.vec.Vec Std.U64) (i3 : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U64) × Std.Usize)
+  := do
+  loop
+    (fun (values1, i4) => mach.switch_opt.return_table_values_loop.body fi i i1
+      i2 cc v v1 v2 v3 consts pairs cases values1 i4)
+    (values, i3)
+
+/-- [beamc_core::mach::switch_opt::return_table_values]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 851:0-872:1 -/
+def mach.switch_opt.return_table_values
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
+  (pairs : Slice mach.switch_opt.KeyIdx) (cases : Slice ssa.SwitchCase) :
+  Result (Option (alloc.vec.Vec Std.U64))
+  := do
+  let i := alloc.vec.Vec.len f.ret_types
+  if i != 1#usize
+  then ok none
+  else
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+        f.ret_types 0#usize
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.F64
+    if b
+    then ok none
+    else
+      let i1 := Slice.len pairs
+      let values := alloc.vec.Vec.with_capacity Std.U64 i1
+      let (values1, i2) ←
+        mach.switch_opt.return_table_values_loop f.id f.mod_atom f.fun_atom
+          f.arity f.conv f.param_types f.ret_types f.blocks f.val_types consts
+          pairs cases values 0#usize
+      let i3 := Slice.len pairs
+      if i2 = i3
+      then ok (some values1)
+      else ok none
+
+/-- [beamc_core::mach::switch_opt::select_val_kind]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 800:4-810:5 -/
+@[rust_loop_body]
+def mach.switch_opt.select_val_kind_loop.body
+  (values : Slice Std.U64) (all_u32 : Bool) (all_i32 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Bool × Std.Usize) (Bool × Bool))
+  := do
+  let i1 := Slice.len values
+  if i < i1
+  then
+    let v ← Slice.index_usize values i
+    let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+    let all_u321 ← if v > i2
+                     then ok false
+                     else ok all_u32
+    let sv ← lift (UScalar.hcast .I64 v)
+    let i3 ← lift (IScalar.cast .I64 core.num.I32.MIN)
+    let all_i321 ←
+      if sv < i3
+      then ok false
+      else
+        do
+        let i4 ← lift (IScalar.cast .I64 core.num.I32.MAX)
+        if sv > i4
+        then ok false
+        else ok all_i32
+    let i4 ← i + 1#usize
+    ok (cont (all_u321, all_i321, i4))
+  else ok (done (all_u32, all_i32))
+
+/-- [beamc_core::mach::switch_opt::select_val_kind]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 800:4-810:5 -/
+@[rust_loop]
+def mach.switch_opt.select_val_kind_loop
+  (values : Slice Std.U64) (all_u32 : Bool) (all_i32 : Bool) (i : Std.Usize) :
+  Result (Bool × Bool)
+  := do
+  loop
+    (fun (all_u321, all_i321, i1) => mach.switch_opt.select_val_kind_loop.body
+      values all_u321 all_i321 i1)
+    (all_u32, all_i32, i)
+
+/-- [beamc_core::mach::switch_opt::select_val_kind]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 796:0-818:1 -/
+def mach.switch_opt.select_val_kind
+  (values : Slice Std.U64) : Result mach.SwitchValKind := do
+  let (all_u32, all_i32) ←
+    mach.switch_opt.select_val_kind_loop values true true 0#usize
+  if all_u32
+  then ok mach.SwitchValKind.U32
+  else if all_i32
+       then ok mach.SwitchValKind.I32
+       else ok mach.SwitchValKind.U64
+
+/-- [beamc_core::mach::switch_opt::try_value_table]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 948:4-951:5 -/
+@[rust_loop_body]
+def mach.switch_opt.try_value_table_loop0.body
+  (pairs : Slice mach.switch_opt.KeyIdx) (keys : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := Slice.len pairs
+  if i < i1
+  then
+    let ki ← Slice.index_usize pairs i
+    let keys1 ← alloc.vec.Vec.push keys ki.key
+    let i2 ← i + 1#usize
+    ok (cont (keys1, i2))
+  else ok (done keys)
+
+/-- [beamc_core::mach::switch_opt::try_value_table]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 948:4-951:5 -/
+@[rust_loop]
+def mach.switch_opt.try_value_table_loop0
+  (pairs : Slice mach.switch_opt.KeyIdx) (keys : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (keys1, i1) => mach.switch_opt.try_value_table_loop0.body pairs keys1
+      i1)
+    (keys, i)
+
+/-- [beamc_core::mach::switch_opt::try_value_table]: loop body 1:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 948:4-951:5 -/
+@[rust_loop_body]
+def mach.switch_opt.try_value_table_loop1.body
+  (pairs : Slice mach.switch_opt.KeyIdx) (keys : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := Slice.len pairs
+  if i < i1
+  then
+    let ki ← Slice.index_usize pairs i
+    let keys1 ← alloc.vec.Vec.push keys ki.key
+    let i2 ← i + 1#usize
+    ok (cont (keys1, i2))
+  else ok (done keys)
+
+/-- [beamc_core::mach::switch_opt::try_value_table]: loop 1:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 948:4-951:5 -/
+@[rust_loop]
+def mach.switch_opt.try_value_table_loop1
+  (pairs : Slice mach.switch_opt.KeyIdx) (keys : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (keys1, i1) => mach.switch_opt.try_value_table_loop1.body pairs keys1
+      i1)
+    (keys, i)
+
+/-- [beamc_core::mach::switch_opt::try_value_table]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 925:0-981:1 -/
+def mach.switch_opt.try_value_table
+  (s : mach.Sel) (key : Std.U8) (raw : Option mach.match_read.SmallRange)
+  (signed : Bool) (pairs : Slice mach.switch_opt.KeyIdx)
+  (cases : Slice ssa.SwitchCase) (default : ssa.BlockId)
+  (default_args : Slice ssa.ValId) :
+  Result ((core.result.Result Bool BeamcCore.Opt.CompileError) × mach.Sel)
+  := do
+  let s1 := alloc.vec.Vec.deref s.plan.consts
+  let o ← mach.switch_opt.return_table_values s.f s1 pairs cases
+  match o with
+  | none =>
+    let s2 := alloc.vec.Vec.deref s.plan.consts
+    let o1 ← mach.switch_opt.join_table_values s.f s2 pairs cases
+    match o1 with
+    | none => ok (core.result.Result.Ok false, s)
+    | some t =>
+      let (target, param, values) := t
+      let s3 := alloc.vec.Vec.deref values
+      let val_kind ← mach.switch_opt.select_val_kind s3
+      let i := Slice.len pairs
+      let keys := alloc.vec.Vec.with_capacity Std.U32 i
+      let keys1 ← mach.switch_opt.try_value_table_loop0 pairs keys 0#usize
+      let (r, s4) ← mach.switch_opt.switch_edge s default default_args
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let s5 ← mach.switch_opt.emit_key_range_check s4 key raw signed val
+        let s6 ← mach.switch_opt.emit_table_key s5 key
+        let (dispatch, s7) ← mach.new_label s6
+        let (hit, s8) ← mach.new_label s7
+        let s9 ← mach.emit s8 (mach.MachOp.Label dispatch)
+        let s10 ← mach.emit s9 (mach.MachOp.TailJmpInd s9.ri.s1)
+        let s11 ← mach.emit s10 (mach.MachOp.Label hit)
+        let (r1, s12) ← mach.put s11 param s11.ri.s0
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s13 ← mach.emit s12 (mach.MachOp.Jmp target)
+          let s14 ← lift (Array.to_slice (Array.make 2#usize [ hit, val ]))
+          let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s14
+          let v1 ←
+            alloc.vec.Vec.push s13.jump_tables
+              ({
+                 dispatch,
+                 kind := (mach.SwitchTableKind.Value signed val_kind),
+                 keys := keys1,
+                 values,
+                 targets := v
+               } : mach.JumpTable)
+          ok (core.result.Result.Ok true, { s13 with jump_tables := v1 })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (r2, s12)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (r1, s4)
+  | some values =>
+    let s2 := alloc.vec.Vec.deref values
+    let val_kind ← mach.switch_opt.select_val_kind s2
+    let i := Slice.len pairs
+    let keys := alloc.vec.Vec.with_capacity Std.U32 i
+    let keys1 ← mach.switch_opt.try_value_table_loop1 pairs keys 0#usize
+    let (r, s3) ← mach.switch_opt.switch_edge s default default_args
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let s4 ← mach.switch_opt.emit_key_range_check s3 key raw signed val
+      let s5 ← mach.switch_opt.emit_table_key s4 key
+      let (dispatch, s6) ← mach.new_label s5
+      let (hit, s7) ← mach.new_label s6
+      let s8 ← mach.emit s7 (mach.MachOp.Label dispatch)
+      let s9 ← mach.emit s8 (mach.MachOp.TailJmpInd s8.ri.s1)
+      let s10 ← mach.emit s9 (mach.MachOp.Label hit)
+      let ret0 ← Slice.index_usize s10.ri.rets 0#usize
+      let s11 ← mach.emit s10 (mach.MachOp.MovRR ret0 s10.ri.s0)
+      let s12 ← mach.emit s11 (mach.MachOp.FrameExit s11.frame)
+      let s13 ← mach.emit s12 mach.MachOp.Ret
+      let s14 ← lift (Array.to_slice (Array.make 2#usize [ hit, val ]))
+      let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 s14
+      let v1 ←
+        alloc.vec.Vec.push s13.jump_tables
+          ({
+             dispatch,
+             kind := (mach.SwitchTableKind.Value signed val_kind),
+             keys := keys1,
+             values,
+             targets := v
+           } : mach.JumpTable)
+      ok (core.result.Result.Ok true, { s13 with jump_tables := v1 })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      ok (r1, s3)
+
+/-- [beamc_core::mach::switch_opt::key_idx_lt]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 643:0-651:1 -/
+def mach.switch_opt.key_idx_lt
+  (a : mach.switch_opt.KeyIdx) (b : mach.switch_opt.KeyIdx) (signed : Bool) :
+  Result Bool
+  := do
+  if signed
+  then
+    let ka ← lift (UScalar.hcast .I32 a.key)
+    let kb ← lift (UScalar.hcast .I32 b.key)
+    if ka < kb
+    then ok true
+    else if ka = kb
+         then ok (a.idx < b.idx)
+         else ok false
+  else
+    if a.key < b.key
+    then ok true
+    else if a.key = b.key
+         then ok (a.idx < b.idx)
+         else ok false
+
+/-- [beamc_core::mach::switch_opt::sift_down_key_idx]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 655:4-676:1 -/
+@[rust_loop_body]
+def mach.switch_opt.sift_down_key_idx_loop.body
+  («end» : Std.Usize) (signed : Bool) (arr : Slice mach.switch_opt.KeyIdx)
+  (root : Std.Usize) :
+  Result (ControlFlow ((Slice mach.switch_opt.KeyIdx) × Std.Usize) (Slice
+    mach.switch_opt.KeyIdx))
+  := do
+  let i ← root * 2#usize
+  let left ← i + 1#usize
+  if left >= «end»
+  then ok (done arr)
+  else
+    let ki ← Slice.index_usize arr root
+    let ki1 ← Slice.index_usize arr left
+    let b ← mach.switch_opt.key_idx_lt ki ki1 signed
+    let best ← if b
+                 then ok left
+                 else ok root
+    let right ← left + 1#usize
+    let best1 ←
+      if right < «end»
+      then
+        do
+        let ki2 ← Slice.index_usize arr best
+        let ki3 ← Slice.index_usize arr right
+        let b1 ← mach.switch_opt.key_idx_lt ki2 ki3 signed
+        if b1
+        then ok right
+        else ok best
+      else ok best
+    if best1 = root
+    then ok (done arr)
+    else
+      let ki2 ← Slice.index_usize arr best1
+      let arr1 ← Slice.update arr root ki2
+      let s ← Slice.update arr1 best1 ki
+      ok (cont (s, best1))
+
+/-- [beamc_core::mach::switch_opt::sift_down_key_idx]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 655:4-676:1 -/
+@[rust_loop]
+def mach.switch_opt.sift_down_key_idx_loop
+  (arr : Slice mach.switch_opt.KeyIdx) (root : Std.Usize) («end» : Std.Usize)
+  (signed : Bool) :
+  Result (Slice mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (arr1, root1) => mach.switch_opt.sift_down_key_idx_loop.body «end»
+      signed arr1 root1)
+    (arr, root)
+
+/-- [beamc_core::mach::switch_opt::sift_down_key_idx]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 654:0-676:1 -/
+@[reducible]
+def mach.switch_opt.sift_down_key_idx
+  (arr : Slice mach.switch_opt.KeyIdx) (root : Std.Usize) («end» : Std.Usize)
+  (signed : Bool) :
+  Result (Slice mach.switch_opt.KeyIdx)
+  := do
+  mach.switch_opt.sift_down_key_idx_loop arr root «end» signed
+
+/-- [beamc_core::mach::switch_opt::sort_key_idx]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 686:4-689:5 -/
+@[rust_loop_body]
+def mach.switch_opt.sort_key_idx_loop0.body
+  (signed : Bool) (n : Std.Usize) (arr : Slice mach.switch_opt.KeyIdx)
+  (start : Std.Usize) :
+  Result (ControlFlow ((Slice mach.switch_opt.KeyIdx) × Std.Usize) (Slice
+    mach.switch_opt.KeyIdx))
+  := do
+  if start > 0#usize
+  then
+    let start1 ← start - 1#usize
+    let arr1 ← mach.switch_opt.sift_down_key_idx arr start1 n signed
+    ok (cont (arr1, start1))
+  else ok (done arr)
+
+/-- [beamc_core::mach::switch_opt::sort_key_idx]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 686:4-689:5 -/
+@[rust_loop]
+def mach.switch_opt.sort_key_idx_loop0
+  (arr : Slice mach.switch_opt.KeyIdx) (signed : Bool) (n : Std.Usize)
+  (start : Std.Usize) :
+  Result (Slice mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (arr1, start1) => mach.switch_opt.sort_key_idx_loop0.body signed n
+      arr1 start1)
+    (arr, start)
+
+/-- [beamc_core::mach::switch_opt::sort_key_idx]: loop body 1:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 691:4-697:5 -/
+@[rust_loop_body]
+def mach.switch_opt.sort_key_idx_loop1.body
+  (signed : Bool) (arr : Slice mach.switch_opt.KeyIdx) («end» : Std.Usize) :
+  Result (ControlFlow ((Slice mach.switch_opt.KeyIdx) × Std.Usize) (Slice
+    mach.switch_opt.KeyIdx))
+  := do
+  if «end» > 1#usize
+  then
+    let end1 ← «end» - 1#usize
+    let tmp ← Slice.index_usize arr 0#usize
+    let ki ← Slice.index_usize arr end1
+    let arr1 ← Slice.update arr 0#usize ki
+    let arr2 ← Slice.update arr1 end1 tmp
+    let arr3 ← mach.switch_opt.sift_down_key_idx arr2 0#usize end1 signed
+    ok (cont (arr3, end1))
+  else ok (done arr)
+
+/-- [beamc_core::mach::switch_opt::sort_key_idx]: loop 1:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 691:4-697:5 -/
+@[rust_loop]
+def mach.switch_opt.sort_key_idx_loop1
+  (arr : Slice mach.switch_opt.KeyIdx) (signed : Bool) («end» : Std.Usize) :
+  Result (Slice mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (arr1, end1) => mach.switch_opt.sort_key_idx_loop1.body signed arr1
+      end1)
+    (arr, «end»)
+
+/-- [beamc_core::mach::switch_opt::sort_key_idx]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 680:0-698:1 -/
+def mach.switch_opt.sort_key_idx
+  (arr : Slice mach.switch_opt.KeyIdx) (signed : Bool) :
+  Result (Slice mach.switch_opt.KeyIdx)
+  := do
+  let n := Slice.len arr
+  if n < 2#usize
+  then ok arr
+  else
+    let start ← n / 2#usize
+    let arr1 ← mach.switch_opt.sort_key_idx_loop0 arr signed n start
+    mach.switch_opt.sort_key_idx_loop1 arr1 signed n
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop body 1:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 741:4-744:5 -/
+@[rust_loop_body]
+def mach.switch_opt.extract_keys_32_loop0_loop0.body
+  (raw_bits : alloc.vec.Vec (Std.U64 × Std.Usize))
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.switch_opt.KeyIdx) × Std.Usize)
+    (alloc.vec.Vec mach.switch_opt.KeyIdx))
+  := do
+  let i := alloc.vec.Vec.len raw_bits
+  if j < i
+  then
+    let (i1, i2) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+        Std.Usize)) raw_bits j
+    let i3 ← lift (UScalar.cast .U32 i1)
+    let pairs1 ←
+      alloc.vec.Vec.push pairs ({ key := i3, idx := i2 } :
+        mach.switch_opt.KeyIdx)
+    let j1 ← j + 1#usize
+    ok (cont (pairs1, j1))
+  else ok (done pairs)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop 1:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 741:4-744:5 -/
+@[rust_loop]
+def mach.switch_opt.extract_keys_32_loop0_loop0
+  (raw_bits : alloc.vec.Vec (Std.U64 × Std.Usize))
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx) (j : Std.Usize) :
+  Result (alloc.vec.Vec mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (pairs1, j1) => mach.switch_opt.extract_keys_32_loop0_loop0.body
+      raw_bits pairs1 j1)
+    (pairs, j)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop body 2:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 748:4-753:5 -/
+@[rust_loop_body]
+def mach.switch_opt.extract_keys_32_loop0_loop1.body
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx)
+  (dedup : alloc.vec.Vec mach.switch_opt.KeyIdx) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.switch_opt.KeyIdx) × Std.Usize)
+    (alloc.vec.Vec mach.switch_opt.KeyIdx))
+  := do
+  let i := alloc.vec.Vec.len pairs
+  if k < i
+  then
+    let b ← alloc.vec.Vec.is_empty dedup
+    let dedup1 ←
+      if b
+      then
+        do
+        let ki ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.switch_opt.KeyIdx) pairs k
+        alloc.vec.Vec.push dedup ki
+      else
+        do
+        let i1 := alloc.vec.Vec.len dedup
+        let i2 ← i1 - 1#usize
+        let ki ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.switch_opt.KeyIdx) dedup i2
+        let ki1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.switch_opt.KeyIdx) pairs k
+        if ki.key != ki1.key
+        then alloc.vec.Vec.push dedup ki1
+        else ok dedup
+    let k1 ← k + 1#usize
+    ok (cont (dedup1, k1))
+  else ok (done dedup)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop 2:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 748:4-753:5 -/
+@[rust_loop]
+def mach.switch_opt.extract_keys_32_loop0_loop1
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx)
+  (dedup : alloc.vec.Vec mach.switch_opt.KeyIdx) (k : Std.Usize) :
+  Result (alloc.vec.Vec mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (dedup1, k1) => mach.switch_opt.extract_keys_32_loop0_loop1.body pairs
+      dedup1 k1)
+    (dedup, k)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop body 3:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 741:4-744:5 -/
+@[rust_loop_body]
+def mach.switch_opt.extract_keys_32_loop0_loop2.body
+  (raw_bits : alloc.vec.Vec (Std.U64 × Std.Usize))
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.switch_opt.KeyIdx) × Std.Usize)
+    (alloc.vec.Vec mach.switch_opt.KeyIdx))
+  := do
+  let i := alloc.vec.Vec.len raw_bits
+  if j < i
+  then
+    let (i1, i2) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+        Std.Usize)) raw_bits j
+    let i3 ← lift (UScalar.cast .U32 i1)
+    let pairs1 ←
+      alloc.vec.Vec.push pairs ({ key := i3, idx := i2 } :
+        mach.switch_opt.KeyIdx)
+    let j1 ← j + 1#usize
+    ok (cont (pairs1, j1))
+  else ok (done pairs)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop 3:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 741:4-744:5 -/
+@[rust_loop]
+def mach.switch_opt.extract_keys_32_loop0_loop2
+  (raw_bits : alloc.vec.Vec (Std.U64 × Std.Usize))
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx) (j : Std.Usize) :
+  Result (alloc.vec.Vec mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (pairs1, j1) => mach.switch_opt.extract_keys_32_loop0_loop2.body
+      raw_bits pairs1 j1)
+    (pairs, j)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop body 4:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 748:4-753:5 -/
+@[rust_loop_body]
+def mach.switch_opt.extract_keys_32_loop0_loop3.body
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx)
+  (dedup : alloc.vec.Vec mach.switch_opt.KeyIdx) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.switch_opt.KeyIdx) × Std.Usize)
+    (alloc.vec.Vec mach.switch_opt.KeyIdx))
+  := do
+  let i := alloc.vec.Vec.len pairs
+  if k < i
+  then
+    let b ← alloc.vec.Vec.is_empty dedup
+    let dedup1 ←
+      if b
+      then
+        do
+        let ki ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.switch_opt.KeyIdx) pairs k
+        alloc.vec.Vec.push dedup ki
+      else
+        do
+        let i1 := alloc.vec.Vec.len dedup
+        let i2 ← i1 - 1#usize
+        let ki ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.switch_opt.KeyIdx) dedup i2
+        let ki1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.switch_opt.KeyIdx) pairs k
+        if ki.key != ki1.key
+        then alloc.vec.Vec.push dedup ki1
+        else ok dedup
+    let k1 ← k + 1#usize
+    ok (cont (dedup1, k1))
+  else ok (done dedup)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop 4:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 748:4-753:5 -/
+@[rust_loop]
+def mach.switch_opt.extract_keys_32_loop0_loop3
+  (pairs : alloc.vec.Vec mach.switch_opt.KeyIdx)
+  (dedup : alloc.vec.Vec mach.switch_opt.KeyIdx) (k : Std.Usize) :
+  Result (alloc.vec.Vec mach.switch_opt.KeyIdx)
+  := do
+  loop
+    (fun (dedup1, k1) => mach.switch_opt.extract_keys_32_loop0_loop3.body pairs
+      dedup1 k1)
+    (dedup, k)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 712:4-758:1 -/
+@[rust_loop_body]
+def mach.switch_opt.extract_keys_32_loop0.body
+  (kind : ssa.SwitchKind) (cases : Slice ssa.SwitchCase)
+  (min_unique : Std.Usize) (raw : Option mach.match_read.SmallRange)
+  (raw_bits : alloc.vec.Vec (Std.U64 × Std.Usize)) (all_u32 : Bool)
+  (all_i32 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((Option mach.match_read.SmallRange) × (alloc.vec.Vec
+    (Std.U64 × Std.Usize)) × Bool × Bool × Std.Usize) (core.result.Result
+    (Option (Bool × (alloc.vec.Vec mach.switch_opt.KeyIdx))) BeamcCore.Opt.CompileError))
+  := do
+  let i1 := Slice.len cases
+  if i < i1
+  then
+    let sc ← Slice.index_usize cases i
+    match raw with
+    | none =>
+      let r ← mach.switch_key_bits kind sc.key
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+        let sbits ← lift (UScalar.hcast .I64 val)
+        let i3 ← lift (IScalar.cast .I32 sbits)
+        let i4 ← lift (IScalar.cast .I64 i3)
+        let raw_bits1 ← alloc.vec.Vec.push raw_bits (val, i)
+        let i5 ← i + 1#usize
+        ok (cont (none, raw_bits1, all_u32 && (val <= i2), all_i32 && (i4 =
+          sbits), i5))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            (Option (Bool × (alloc.vec.Vec mach.switch_opt.KeyIdx)))
+            (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (done r1)
+    | some range =>
+      let r ← mach.switch_key_bits ssa.SwitchKind.Exact sc.key
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        match sc.key with
+        | ssa.SwitchKey.Small value =>
+          if value >= range.min
+          then
+            if value <= range.max
+            then
+              let bits ← lift (IScalar.hcast .U64 value)
+              let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+              let sbits ← lift (UScalar.hcast .I64 bits)
+              let i3 ← lift (IScalar.cast .I32 sbits)
+              let i4 ← lift (IScalar.cast .I64 i3)
+              let raw_bits1 ← alloc.vec.Vec.push raw_bits (bits, i)
+              let i5 ← i + 1#usize
+              ok (cont (raw, raw_bits1, all_u32 && (bits <= i2), all_i32 && (i4
+                = sbits), i5))
+            else
+              let i2 ← i + 1#usize
+              ok (cont (raw, raw_bits, all_u32, all_i32, i2))
+          else
+            let i2 ← i + 1#usize
+            ok (cont (raw, raw_bits, all_u32, all_i32, i2))
+        | ssa.SwitchKey.Atom _ =>
+          let i2 ← i + 1#usize
+          ok (cont (raw, raw_bits, all_u32, all_i32, i2))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            (Option (Bool × (alloc.vec.Vec mach.switch_opt.KeyIdx)))
+            (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (done r1)
+  else
+    if all_u32
+    then
+      let i2 := alloc.vec.Vec.len raw_bits
+      let pairs := alloc.vec.Vec.with_capacity mach.switch_opt.KeyIdx i2
+      let pairs1 ←
+        mach.switch_opt.extract_keys_32_loop0_loop0 raw_bits pairs 0#usize
+      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut pairs1)
+      let s1 ← mach.switch_opt.sort_key_idx s (¬ all_u32)
+      let pairs2 := deref_mut_back s1
+      let i3 := alloc.vec.Vec.len pairs2
+      let dedup := alloc.vec.Vec.with_capacity mach.switch_opt.KeyIdx i3
+      let dedup1 ←
+        mach.switch_opt.extract_keys_32_loop0_loop1 pairs2 dedup 0#usize
+      let i4 := alloc.vec.Vec.len dedup1
+      if i4 < min_unique
+      then ok (done (core.result.Result.Ok none))
+      else ok (done (core.result.Result.Ok (some (¬ all_u32, dedup1))))
+    else
+      if all_i32
+      then
+        let i2 := alloc.vec.Vec.len raw_bits
+        let pairs := alloc.vec.Vec.with_capacity mach.switch_opt.KeyIdx i2
+        let pairs1 ←
+          mach.switch_opt.extract_keys_32_loop0_loop2 raw_bits pairs 0#usize
+        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut pairs1)
+        let s1 ← mach.switch_opt.sort_key_idx s (¬ all_u32)
+        let pairs2 := deref_mut_back s1
+        let i3 := alloc.vec.Vec.len pairs2
+        let dedup := alloc.vec.Vec.with_capacity mach.switch_opt.KeyIdx i3
+        let dedup1 ←
+          mach.switch_opt.extract_keys_32_loop0_loop3 pairs2 dedup 0#usize
+        let i4 := alloc.vec.Vec.len dedup1
+        if i4 < min_unique
+        then ok (done (core.result.Result.Ok none))
+        else ok (done (core.result.Result.Ok (some (¬ all_u32, dedup1))))
+      else ok (done (core.result.Result.Ok none))
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]: loop 0:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 712:4-758:1 -/
+@[rust_loop]
+def mach.switch_opt.extract_keys_32_loop0
+  (kind : ssa.SwitchKind) (raw : Option mach.match_read.SmallRange)
+  (cases : Slice ssa.SwitchCase) (min_unique : Std.Usize)
+  (raw_bits : alloc.vec.Vec (Std.U64 × Std.Usize)) (all_u32 : Bool)
+  (all_i32 : Bool) (i : Std.Usize) :
+  Result (core.result.Result (Option (Bool × (alloc.vec.Vec
+    mach.switch_opt.KeyIdx))) BeamcCore.Opt.CompileError)
+  := do
+  loop
+    (fun (raw1, raw_bits1, all_u321, all_i321, i1) =>
+      mach.switch_opt.extract_keys_32_loop0.body kind cases min_unique raw1
+      raw_bits1 all_u321 all_i321 i1)
+    (raw, raw_bits, all_u32, all_i32, i)
+
+/-- [beamc_core::mach::switch_opt::extract_keys_32]:
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 702:0-758:1 -/
+def mach.switch_opt.extract_keys_32
+  (kind : ssa.SwitchKind) (raw : Option mach.match_read.SmallRange)
+  (cases : Slice ssa.SwitchCase) (min_unique : Std.Usize) :
+  Result (core.result.Result (Option (Bool × (alloc.vec.Vec
+    mach.switch_opt.KeyIdx))) BeamcCore.Opt.CompileError)
+  := do
+  let i := Slice.len cases
+  let raw_bits := alloc.vec.Vec.with_capacity (Std.U64 × Std.Usize) i
+  mach.switch_opt.extract_keys_32_loop0 kind raw cases min_unique raw_bits true
+    true 0#usize
+
+/-- [beamc_core::mach::{beamc_core::mach::JumpTable}::dense]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 11176:4-11184:5
+    Visibility: public -/
+def mach.JumpTable.dense
+  (dispatch : Std.U32) (targets : alloc.vec.Vec Std.U32) :
+  Result mach.JumpTable
+  := do
+  ok
+    {
+      dispatch,
+      kind := mach.SwitchTableKind.Dense,
+      keys := (alloc.vec.Vec.new Std.U32),
+      values := (alloc.vec.Vec.new Std.U64),
+      targets
+    }
+
 /-- [beamc_core::mach::switch_opt::emit_table_index]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 536:0-566:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 551:0-581:1 -/
 def mach.switch_opt.emit_table_index
   (ops : alloc.vec.Vec mach.MachOp) (key : Std.U8) (index : Std.U8)
   (tmp : Std.U8) (p : (Std.I32 × Std.I64)) (shift : Std.U8)
@@ -48608,7 +50026,7 @@ def mach.switch_opt.emit_table_index
   else ok ops4
 
 /-- [beamc_core::mach::switch_opt::fill_jump_target_range]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 529:4-532:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 544:4-547:5 -/
 @[rust_loop_body]
 def mach.switch_opt.fill_jump_target_range_loop.body
   (label : Std.U32) (last : Std.Usize) (targets : Slice Std.U32)
@@ -48623,7 +50041,7 @@ def mach.switch_opt.fill_jump_target_range_loop.body
   else ok (done targets)
 
 /-- [beamc_core::mach::switch_opt::fill_jump_target_range]: loop 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 529:4-532:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 544:4-547:5 -/
 @[rust_loop]
 def mach.switch_opt.fill_jump_target_range_loop
   (targets : Slice Std.U32) (label : Std.U32) (i : Std.Usize)
@@ -48636,7 +50054,7 @@ def mach.switch_opt.fill_jump_target_range_loop
     (targets, i)
 
 /-- [beamc_core::mach::switch_opt::fill_jump_target_range]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 526:0-533:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 541:0-548:1 -/
 def mach.switch_opt.fill_jump_target_range
   (targets : Slice Std.U32) (run : mach.switch_opt.Run) (first : Std.I32)
   (shift : Std.U8) (label : Std.U32) :
@@ -48655,7 +50073,7 @@ def mach.switch_opt.fill_jump_target_range
   mach.switch_opt.fill_jump_target_range_loop targets label i4 last
 
 /-- [beamc_core::mach::switch_opt::fill_jump_targets]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 508:4-519:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 523:4-534:5 -/
 @[rust_loop_body]
 def mach.switch_opt.fill_jump_targets_loop.body
   (f : ssa.SsaFunction) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -48685,7 +50103,7 @@ def mach.switch_opt.fill_jump_targets_loop.body
   else ok (done (output, targets, none))
 
 /-- [beamc_core::mach::switch_opt::fill_jump_targets]: loop 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 508:4-519:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 523:4-534:5 -/
 @[rust_loop]
 def mach.switch_opt.fill_jump_targets_loop
   (output : mach.MachEmission) (f : ssa.SsaFunction)
@@ -48702,7 +50120,7 @@ def mach.switch_opt.fill_jump_targets_loop
     (output, targets, run_index)
 
 /-- [beamc_core::mach::switch_opt::fill_jump_targets]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 493:0-524:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 508:0-539:1 -/
 def mach.switch_opt.fill_jump_targets
   (output : mach.MachEmission) (f : ssa.SsaFunction)
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
@@ -48719,24 +50137,8 @@ def mach.switch_opt.fill_jump_targets
   | none => ok (core.result.Result.Ok (), output1, targets1)
   | some ce => ok (core.result.Result.Err ce, output1, targets1)
 
-/-- [beamc_core::mach::switch_opt::record_switch_propagation]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 245:0-249:1 -/
-def mach.switch_opt.record_switch_propagation
-  (s : mach.Sel) (label : Std.U32) (lower_checked : Bool)
-  (upper_checked : Bool) :
-  Result mach.Sel
-  := do
-  if label = s.propagate
-  then
-    if lower_checked
-    then ok { s with propagate_used := true }
-    else if upper_checked
-         then ok { s with propagate_used := true }
-         else ok s
-  else ok s
-
 /-- [beamc_core::mach::switch_opt::jump_table]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 453:0-491:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 468:0-506:1 -/
 def mach.switch_opt.jump_table
   (s : mach.Sel) (cases : Slice ssa.SwitchCase)
   (runs : Slice mach.switch_opt.Run) (key : Std.U8) (shift : Std.U8)
@@ -48781,42 +50183,76 @@ def mach.switch_opt.jump_table
         mach.switch_opt.emit_table_index s.ops key s.ri.s0 s.ri.s1 (r.first,
           «end») shift default (tag_test, bounds)
       ok (v2, s.cold)
-  let s1 ←
-    mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
-      default bounds false
-  let i4 ← lift (IScalar.hcast .Usize «end»)
-  let i5 ← i4 >>> shift
-  let i6 ← i5 + 1#usize
-  let targets ← alloc.vec.from_elem_global core.clone.CloneU32 default i6
-  let (output, s2) ← mach.take_emission s1
-  let s3 := alloc.vec.Vec.deref s2.locs
-  let s4 := alloc.vec.Vec.deref s2.plan.consts
-  let s5 := alloc.vec.Vec.deref s2.plan.skip_def
-  let mr ← mach.MoveRegs.new s2.ri
-  let (s6, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut targets)
-  let (filled, output1, s7) ←
-    mach.switch_opt.fill_jump_targets output s2.f s3 s4 s5 mr cases runs
-      r.first shift s6
-  let s8 ← mach.restore_emission s2 output1
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch filled
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue _ =>
-    let (dispatch, s9) ← mach.new_label s8
-    let s10 ← mach.emit s9 (mach.MachOp.Label dispatch)
-    let s11 ← mach.emit s10 (mach.MachOp.TailJmpInd s10.ri.s1)
-    let targets1 := deref_mut_back s7
-    let v2 ←
-      alloc.vec.Vec.push s11.jump_tables ({ dispatch, targets := targets1 } :
-        mach.JumpTable)
-    ok (core.result.Result.Ok true, { s11 with jump_tables := v2 })
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r2 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-    ok (r2, s8)
+  if tag_test
+  then
+    let s1 ←
+      mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
+        default true
+    let i4 ← lift (IScalar.hcast .Usize «end»)
+    let i5 ← i4 >>> shift
+    let i6 ← i5 + 1#usize
+    let targets ← alloc.vec.from_elem_global core.clone.CloneU32 default i6
+    let (output, s2) ← mach.take_emission s1
+    let s3 := alloc.vec.Vec.deref s2.locs
+    let s4 := alloc.vec.Vec.deref s2.plan.consts
+    let s5 := alloc.vec.Vec.deref s2.plan.skip_def
+    let mr ← mach.MoveRegs.new s2.ri
+    let (s6, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut targets)
+    let (filled, output1, s7) ←
+      mach.switch_opt.fill_jump_targets output s2.f s3 s4 s5 mr cases runs
+        r.first shift s6
+    let s8 ← mach.restore_emission s2 output1
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch filled
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let (dispatch, s9) ← mach.new_label s8
+      let s10 ← mach.emit s9 (mach.MachOp.Label dispatch)
+      let s11 ← mach.emit s10 (mach.MachOp.TailJmpInd s10.ri.s1)
+      let targets1 := deref_mut_back s7
+      let jt ← mach.JumpTable.dense dispatch targets1
+      let v2 ← alloc.vec.Vec.push s11.jump_tables jt
+      ok (core.result.Result.Ok true, { s11 with jump_tables := v2 })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r2 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      ok (r2, s8)
+  else
+    let s1 ←
+      mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
+        default bounds
+    let i4 ← lift (IScalar.hcast .Usize «end»)
+    let i5 ← i4 >>> shift
+    let i6 ← i5 + 1#usize
+    let targets ← alloc.vec.from_elem_global core.clone.CloneU32 default i6
+    let (output, s2) ← mach.take_emission s1
+    let s3 := alloc.vec.Vec.deref s2.locs
+    let s4 := alloc.vec.Vec.deref s2.plan.consts
+    let s5 := alloc.vec.Vec.deref s2.plan.skip_def
+    let mr ← mach.MoveRegs.new s2.ri
+    let (s6, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut targets)
+    let (filled, output1, s7) ←
+      mach.switch_opt.fill_jump_targets output s2.f s3 s4 s5 mr cases runs
+        r.first shift s6
+    let s8 ← mach.restore_emission s2 output1
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch filled
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let (dispatch, s9) ← mach.new_label s8
+      let s10 ← mach.emit s9 (mach.MachOp.Label dispatch)
+      let s11 ← mach.emit s10 (mach.MachOp.TailJmpInd s10.ri.s1)
+      let targets1 := deref_mut_back s7
+      let jt ← mach.JumpTable.dense dispatch targets1
+      let v2 ← alloc.vec.Vec.push s11.jump_tables jt
+      ok (core.result.Result.Ok true, { s11 with jump_tables := v2 })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r2 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      ok (r2, s8)
 
 /-- [beamc_core::mach::move_vals]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2692:0-2699:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2779:0-2786:1 -/
 def mach.move_vals
   (s : mach.Sel) (vals : Slice ssa.ValId) (dsts : Slice mach.MLoc) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -48837,7 +50273,7 @@ def mach.move_vals
     ok (r, { s with ops := v })
 
 /-- [beamc_core::mach::edge_moves]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7866:0-7869:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7959:0-7962:1 -/
 def mach.edge_moves
   (s : mach.Sel) (target : ssa.BlockId) (args : Slice ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -48856,7 +50292,7 @@ def mach.edge_moves
     ok (r1, s)
 
 /-- [beamc_core::mach::switch_opt::emit_raw_case]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 427:0-451:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 442:0-466:1 -/
 def mach.switch_opt.emit_raw_case
   (output : mach.MachEmission) (inputs : mach.switch_opt.EdgeInputs)
   (key : Std.U8) (scratch : Std.U8) (range : mach.match_read.SmallRange)
@@ -48908,7 +50344,7 @@ def mach.switch_opt.emit_raw_case
     ok (r1, output)
 
 /-- [beamc_core::mach::switch_opt::emit_raw_cases]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 413:4-420:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 428:4-435:5 -/
 @[rust_loop_body]
 def mach.switch_opt.emit_raw_cases_loop.body
   (f : ssa.SsaFunction) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -48932,7 +50368,7 @@ def mach.switch_opt.emit_raw_cases_loop.body
   else ok (done (output, none))
 
 /-- [beamc_core::mach::switch_opt::emit_raw_cases]: loop 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 413:4-420:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 428:4-435:5 -/
 @[rust_loop]
 def mach.switch_opt.emit_raw_cases_loop
   (output : mach.MachEmission) (f : ssa.SsaFunction)
@@ -48948,7 +50384,7 @@ def mach.switch_opt.emit_raw_cases_loop
     (output, i)
 
 /-- [beamc_core::mach::switch_opt::emit_raw_cases]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 399:0-425:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 414:0-440:1 -/
 def mach.switch_opt.emit_raw_cases
   (output : mach.MachEmission) (f : ssa.SsaFunction)
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
@@ -48965,7 +50401,7 @@ def mach.switch_opt.emit_raw_cases
   | some ce => ok (core.result.Result.Err ce, output1)
 
 /-- [beamc_core::mach::switch_opt::raw_cases]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 378:0-397:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 393:0-412:1 -/
 def mach.switch_opt.raw_cases
   (s : mach.Sel) (key : Std.U8) (raw : Option mach.match_read.SmallRange)
   (cases : Slice ssa.SwitchCase) (default : ssa.BlockId)
@@ -49015,7 +50451,7 @@ impl_def ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind : core.cmp.PartialEq
 }
 
 /-- [beamc_core::mach::switch_opt::switch_range]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 333:0-341:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 348:0-356:1 -/
 def mach.switch_opt.switch_range
   (s : mach.Sel) (value : ssa.ValId) (kind : ssa.SwitchKind)
   (raw : Option mach.match_read.SmallRange) :
@@ -49032,7 +50468,7 @@ def mach.switch_opt.switch_range
     | some _ => ok raw
 
 /-- [beamc_core::mach::switch_opt::emit_run_test]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 568:0-581:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 583:0-596:1 -/
 def mach.switch_opt.emit_run_test
   (output : mach.MachEmission) (inputs : mach.switch_opt.EdgeInputs)
   (key : Std.U8) (tmp : Std.U8) (run : mach.switch_opt.Run)
@@ -49068,7 +50504,7 @@ def mach.switch_opt.emit_run_test
     ok (r1, output1)
 
 /-- [beamc_core::mach::switch_opt::emit_tree_leaf]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 363:4-370:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 378:4-385:5 -/
 @[rust_loop_body]
 def mach.switch_opt.emit_tree_leaf_loop.body
   (f : ssa.SsaFunction) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -49092,7 +50528,7 @@ def mach.switch_opt.emit_tree_leaf_loop.body
   else ok (done (output, none))
 
 /-- [beamc_core::mach::switch_opt::emit_tree_leaf]: loop 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 363:4-370:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 378:4-385:5 -/
 @[rust_loop]
 def mach.switch_opt.emit_tree_leaf_loop
   (output : mach.MachEmission) (f : ssa.SsaFunction)
@@ -49108,7 +50544,7 @@ def mach.switch_opt.emit_tree_leaf_loop
     (output, i)
 
 /-- [beamc_core::mach::switch_opt::emit_tree_leaf]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 343:0-376:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 358:0-391:1 -/
 def mach.switch_opt.emit_tree_leaf
   (output : mach.MachEmission) (inputs : mach.switch_opt.EdgeInputs)
   (key : Std.U8) (scratch : Std.U8) (runs : Slice mach.switch_opt.Run)
@@ -49143,7 +50579,7 @@ def mach.switch_opt.emit_tree_leaf
     | some ce => ok (core.result.Result.Err ce, output1)
 
 /-- [beamc_core::mach::switch_opt::emit_compare_tree]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 302:4-326:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 317:4-341:5 -/
 @[rust_loop_body]
 def mach.switch_opt.emit_compare_tree_loop.body
   (f : ssa.SsaFunction) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -49197,7 +50633,7 @@ def mach.switch_opt.emit_compare_tree_loop.body
     | core.result.Result.Err ce => ok (done (output1, some ce))
 
 /-- [beamc_core::mach::switch_opt::emit_compare_tree]: loop 0:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 302:4-326:5 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 317:4-341:5 -/
 @[rust_loop]
 def mach.switch_opt.emit_compare_tree_loop
   (output : mach.MachEmission) (f : ssa.SsaFunction)
@@ -49218,7 +50654,7 @@ def mach.switch_opt.emit_compare_tree_loop
     (output, pending, start, «end»)
 
 /-- [beamc_core::mach::switch_opt::emit_compare_tree]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 280:0-331:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 295:0-346:1 -/
 def mach.switch_opt.emit_compare_tree
   (output : mach.MachEmission) (f : ssa.SsaFunction)
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (consts : Slice (Option Std.U64))
@@ -49240,7 +50676,7 @@ def mach.switch_opt.emit_compare_tree
   | some ce => ok (core.result.Result.Err ce, output1)
 
 /-- [beamc_core::mach::switch_opt::emit_tree_checks]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 251:0-278:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 266:0-293:1 -/
 def mach.switch_opt.emit_tree_checks
   (ops : alloc.vec.Vec mach.MachOp) (key : Std.U8) (scratch : Std.U8)
   (fallback : Std.U32) (tag_test : Bool) (lo : Option Std.I32)
@@ -49269,7 +50705,7 @@ def mach.switch_opt.emit_tree_checks
     alloc.vec.Vec.push ops3 (mach.MachOp.Jcc mach.Cond.Gt fallback)
 
 /-- [beamc_core::mach::switch_opt::emit_switch_tree_checks]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 233:0-243:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 248:0-258:1 -/
 def mach.switch_opt.emit_switch_tree_checks
   (s : mach.Sel) (key : Std.U8) (fallback : Std.U32) (tag_test : Bool)
   (lo : Option Std.I32) (hi : Option Std.I32) :
@@ -49289,13 +50725,23 @@ def mach.switch_opt.emit_switch_tree_checks
         mach.switch_opt.emit_tree_checks s.ops key s.ri.s0 fallback tag_test lo
           hi
       ok (v2, s.cold)
-  let b := core.option.Option.is_some lo
-  let b1 := core.option.Option.is_some hi
-  mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
-    fallback b b1
+  if tag_test
+  then
+    mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
+      fallback true
+  else
+    let b := core.option.Option.is_some lo
+    if b
+    then
+      mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
+        fallback true
+    else
+      let b1 := core.option.Option.is_some hi
+      mach.switch_opt.record_switch_propagation { s with ops := v, cold := v1 }
+        fallback b1
 
 /-- [beamc_core::mach::switch_opt::unproven_tree_bound]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 229:0-231:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 244:0-246:1 -/
 def mach.switch_opt.unproven_tree_bound
   (full : Bool) (proven : Bool) (bound : Std.I32) :
   Result (Option Std.I32)
@@ -49307,7 +50753,7 @@ def mach.switch_opt.unproven_tree_bound
   else ok none
 
 /-- [beamc_core::mach::switch_opt::tree_needs_tag_test]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 225:0-227:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 240:0-242:1 -/
 def mach.switch_opt.tree_needs_tag_test
   (shift : Std.U32) (unknown_range : Bool) (full : Bool) (runs : Std.Usize)
   (cases : Std.Usize) :
@@ -49323,7 +50769,7 @@ def mach.switch_opt.tree_needs_tag_test
   else ok false
 
 /-- [beamc_core::mach::switch_opt::select::{impl core::ops::function::FnOnce<(beamc_core::mach::match_read::SmallRange,), bool> for beamc_core::mach::switch_opt::select::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 204:41-204:78 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 200:53-200:90 -/
 def
   mach.switch_opt.select.closure_1.Insts.CoreOpsFunctionFnOnceTupleSmallRangeBool.call_once
   (c : mach.switch_opt.select.closure_1)
@@ -49336,7 +50782,7 @@ def
   ok (tupled_args.max <= i3)
 
 /-- Trait implementation: [beamc_core::mach::switch_opt::select::{impl core::ops::function::FnOnce<(beamc_core::mach::match_read::SmallRange,), bool> for beamc_core::mach::switch_opt::select::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 204:41-204:78 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 200:53-200:90 -/
 @[reducible]
 def
   mach.switch_opt.select.closure_1.Insts.CoreOpsFunctionFnOnceTupleSmallRangeBool
@@ -49347,7 +50793,7 @@ def
 }
 
 /-- [beamc_core::mach::switch_opt::select::{impl core::ops::function::FnOnce<(beamc_core::mach::match_read::SmallRange,), bool> for beamc_core::mach::switch_opt::select::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 203:41-203:79 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 199:53-199:91 -/
 def
   mach.switch_opt.select.closure.Insts.CoreOpsFunctionFnOnceTupleSmallRangeBool.call_once
   (c : mach.switch_opt.select.closure)
@@ -49360,7 +50806,7 @@ def
   ok (tupled_args.min >= i3)
 
 /-- Trait implementation: [beamc_core::mach::switch_opt::select::{impl core::ops::function::FnOnce<(beamc_core::mach::match_read::SmallRange,), bool> for beamc_core::mach::switch_opt::select::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 203:41-203:79 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 199:53-199:91 -/
 @[reducible]
 def
   mach.switch_opt.select.closure.Insts.CoreOpsFunctionFnOnceTupleSmallRangeBool
@@ -49371,7 +50817,7 @@ def
 }
 
 /-- [beamc_core::mach::switch_opt::select]:
-    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 173:0-223:1 -/
+    Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 173:0-238:1 -/
 def mach.switch_opt.select
   (s : mach.Sel) (key : Std.U8) (kind : ssa.SwitchKind)
   (cases : Slice ssa.SwitchCase) (default : ssa.BlockId)
@@ -49391,13 +50837,68 @@ def mach.switch_opt.select
   | ssa.SsaTerm.Switch val _ _ _ _ =>
     let (raw, s1) ← mach.match_read.raw_switch s val
     let i := Slice.len cases
-    if i < 6#usize
-    then mach.switch_opt.raw_cases s1 key raw cases default default_args
-    else
+    if i >= 6#usize
+    then
       let b := core.option.Option.is_some raw
       let o ← mach.switch_opt.runs kind b cases
       match o with
-      | none => mach.switch_opt.raw_cases s1 key raw cases default default_args
+      | none =>
+        let i1 := Slice.len cases
+        if i1 >= 5#usize
+        then
+          let r ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            match val1 with
+            | none =>
+              mach.switch_opt.raw_cases s1 key raw cases default default_args
+            | some p =>
+              let (signed, pairs) := p
+              let s2 := alloc.vec.Vec.deref pairs
+              let (r1, s3) ←
+                mach.switch_opt.try_value_table s1 key raw signed s2 cases
+                  default default_args
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val2 =>
+                if val2
+                then ok (core.result.Result.Ok true, s3)
+                else
+                  let i2 := alloc.vec.Vec.len pairs
+                  if i2 >= 14#usize
+                  then
+                    let s4 := alloc.vec.Vec.deref pairs
+                    let (r2, s5) ←
+                      mach.switch_opt.try_bsearch_table s3 key raw signed s4
+                        cases default default_args
+                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                    match cf2 with
+                    | core.ops.control_flow.ControlFlow.Continue val3 =>
+                      if val3
+                      then ok (core.result.Result.Ok true, s5)
+                      else
+                        mach.switch_opt.raw_cases s5 key raw cases default
+                          default_args
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r3 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                      ok (r3, s5)
+                  else
+                    mach.switch_opt.raw_cases s3 key raw cases default
+                      default_args
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r2, s3)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r1, s1)
+        else mach.switch_opt.raw_cases s1 key raw cases default default_args
       | some runs =>
         let r ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -49432,7 +50933,7 @@ def mach.switch_opt.select
         let dense ←
           if span <= i10
           then let i11 := Slice.len cases
-               ok (i11 >= 16#usize)
+               ok (i11 >= 6#usize)
           else ok false
         let full ←
           if dense
@@ -49466,21 +50967,22 @@ def mach.switch_opt.select
             if dense
             then
               let i14 ← 4#u64 * span
-              let i15 ← i14 + 40#u64
+              let i15 ← i14 + 32#u64
               let i16 := alloc.vec.Vec.len runs
               let i17 ← lift (UScalar.cast .U64 i16)
-              let i18 ← 9#u64 * i17
-              if i15 <= i18
+              let i18 ← 8#u64 * i17
+              let i19 ← i18 + 24#u64
+              if i15 <= i19
               then
                 let s4 := alloc.vec.Vec.deref runs
-                let i19 ← lift (UScalar.cast .U8 shift)
-                mach.switch_opt.jump_table s3 cases s4 key i19 val1 range
+                let i20 ← lift (UScalar.cast .U8 shift)
+                mach.switch_opt.jump_table s3 cases s4 key i20 val1 range
               else
                 let b2 := core.option.Option.is_none range
-                let i19 := alloc.vec.Vec.len runs
-                let i20 := Slice.len cases
+                let i20 := alloc.vec.Vec.len runs
+                let i21 := Slice.len cases
                 let tag_test ←
-                  mach.switch_opt.tree_needs_tag_test shift b2 full i19 i20
+                  mach.switch_opt.tree_needs_tag_test shift b2 full i20 i21
                 let lo ←
                   mach.switch_opt.unproven_tree_bound full lower_proven r.first
                 let hi ←
@@ -49564,21 +51066,22 @@ def mach.switch_opt.select
               if dense
               then
                 let i14 ← 4#u64 * span
-                let i15 ← i14 + 40#u64
+                let i15 ← i14 + 32#u64
                 let i16 := alloc.vec.Vec.len runs
                 let i17 ← lift (UScalar.cast .U64 i16)
-                let i18 ← 9#u64 * i17
-                if i15 <= i18
+                let i18 ← 8#u64 * i17
+                let i19 ← i18 + 24#u64
+                if i15 <= i19
                 then
                   let s4 := alloc.vec.Vec.deref runs
-                  let i19 ← lift (UScalar.cast .U8 shift)
-                  mach.switch_opt.jump_table s3 cases s4 key i19 val1 range
+                  let i20 ← lift (UScalar.cast .U8 shift)
+                  mach.switch_opt.jump_table s3 cases s4 key i20 val1 range
                 else
                   let b2 := core.option.Option.is_none range
-                  let i19 := alloc.vec.Vec.len runs
-                  let i20 := Slice.len cases
+                  let i20 := alloc.vec.Vec.len runs
+                  let i21 := Slice.len cases
                   let tag_test ←
-                    mach.switch_opt.tree_needs_tag_test shift b2 full i19 i20
+                    mach.switch_opt.tree_needs_tag_test shift b2 full i20 i21
                   let lo ←
                     mach.switch_opt.unproven_tree_bound full lower_proven
                       r.first
@@ -49644,7 +51147,124 @@ def mach.switch_opt.select
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
               ok (r3, s3)
-          else mach.switch_opt.raw_cases s2 key raw cases default default_args
+          else
+            let i14 := Slice.len cases
+            if i14 >= 5#usize
+            then
+              let r2 ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
+              let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                match val1 with
+                | none =>
+                  mach.switch_opt.raw_cases s2 key raw cases default
+                    default_args
+                | some p =>
+                  let (signed, pairs) := p
+                  let s3 := alloc.vec.Vec.deref pairs
+                  let (r3, s4) ←
+                    mach.switch_opt.try_value_table s2 key raw signed s3 cases
+                      default default_args
+                  let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf1 with
+                  | core.ops.control_flow.ControlFlow.Continue val2 =>
+                    if val2
+                    then ok (core.result.Result.Ok true, s4)
+                    else
+                      let i15 := alloc.vec.Vec.len pairs
+                      if i15 >= 14#usize
+                      then
+                        let s5 := alloc.vec.Vec.deref pairs
+                        let (r4, s6) ←
+                          mach.switch_opt.try_bsearch_table s4 key raw signed
+                            s5 cases default default_args
+                        let cf2 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r4
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          if val3
+                          then ok (core.result.Result.Ok true, s6)
+                          else
+                            mach.switch_opt.raw_cases s6 key raw cases default
+                              default_args
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r5 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
+                              residual
+                          ok (r5, s6)
+                      else
+                        mach.switch_opt.raw_cases s4 key raw cases default
+                          default_args
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r4 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (r4, s4)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r3 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r3, s2)
+            else
+              mach.switch_opt.raw_cases s2 key raw cases default default_args
+    else
+      let i1 := Slice.len cases
+      if i1 >= 5#usize
+      then
+        let r ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          match val1 with
+          | none =>
+            mach.switch_opt.raw_cases s1 key raw cases default default_args
+          | some p =>
+            let (signed, pairs) := p
+            let s2 := alloc.vec.Vec.deref pairs
+            let (r1, s3) ←
+              mach.switch_opt.try_value_table s1 key raw signed s2 cases
+                default default_args
+            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+            match cf1 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              if val2
+              then ok (core.result.Result.Ok true, s3)
+              else
+                let i2 := alloc.vec.Vec.len pairs
+                if i2 >= 14#usize
+                then
+                  let s4 := alloc.vec.Vec.deref pairs
+                  let (r2, s5) ←
+                    mach.switch_opt.try_bsearch_table s3 key raw signed s4
+                      cases default default_args
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                    if val3
+                    then ok (core.result.Result.Ok true, s5)
+                    else
+                      mach.switch_opt.raw_cases s5 key raw cases default
+                        default_args
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (r3, s5)
+                else
+                  mach.switch_opt.raw_cases s3 key raw cases default
+                    default_args
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r2 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (r2, s3)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (r1, s1)
+      else mach.switch_opt.raw_cases s1 key raw cases default default_args
   | ssa.SsaTerm.TailCallApply _ _ _ => ok (core.result.Result.Ok false, s)
   | ssa.SsaTerm.TailCallFun _ _ => ok (core.result.Result.Ok false, s)
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (core.result.Result.Ok false, s)
@@ -51876,7 +53496,7 @@ def mach.type_guard.guard_branches_reg
     let i1 ← 1#u32 <<< 24#i32
     let (lp, sf, s2, s3, s4, i2, i3, i4, i5, i6, i7, i8, i9, s5, i10, i11, s6,
       t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, bl,
-      i18, i19, i20, v6, v7, bw, i21, v8, o, o1, i22, b2, v9, b3) ←
+      i18, i19, i20, v6, v7, bw, i21, v8, o, o1, i22, b2, v9, b3, b4) ←
       if arity < i1
       then
         do
@@ -51894,7 +53514,7 @@ def mach.type_guard.guard_branches_reg
           s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block, s7.prims,
           s7.jump_tables, s7.webs, s7.web_base, s7.web_loc, s7.bs_bound,
           s7.heap_context, s7.leaf_skip, s7.elide_leaf, s7.rejoin,
-          s7.compact_cold)
+          s7.compact_cold, s7.elide_entry_reds)
       else
         do
         let s7 ←
@@ -51910,7 +53530,7 @@ def mach.type_guard.guard_branches_reg
           s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block, s8.prims,
           s8.jump_tables, s8.webs, s8.web_base, s8.web_loc, s8.bs_bound,
           s8.heap_context, s8.leaf_skip, s8.elide_leaf, s8.rejoin,
-          s8.compact_cold)
+          s8.compact_cold, s8.elide_entry_reds)
     mach.type_guard.branch_eq
       {
         prog := lp,
@@ -51963,7 +53583,8 @@ def mach.type_guard.guard_branches_reg
         leaf_skip := i22,
         elide_leaf := b2,
         rejoin := v9,
-        compact_cold := b3
+        compact_cold := b3,
+        elide_entry_reds := b4
       } yes no next
   | mach.type_guard.GuardTest.TaggedTuple arity tag_atom =>
     if arity = 0#u32
@@ -52193,8 +53814,17 @@ def mach.MachSafepoint.Insts.CoreCloneClone : core.clone.Clone
   clone := mach.MachSafepoint.Insts.CoreCloneClone.clone
 }
 
+/-- [beamc_core::mach::X86_ALLOC_ORDERED]
+    Source: 'crates/beamc-core/src/mach.rs', lines 485:0-485:72
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach.X86_ALLOC_ORDERED : Array Std.U8 10#usize :=
+  Array.make 10#usize [
+    0#u8, 1#u8, 2#u8, 6#u8, 7#u8, 8#u8, 9#u8, 3#u8, 5#u8, 12#u8
+    ]
+
 /-- [beamc_core::mach::reg_info]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 528:0-533:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 539:0-544:1
     Visibility: public -/
 def mach.reg_info (t : Target) : Result mach.RegInfo := do
   match t with
@@ -52202,28 +53832,92 @@ def mach.reg_info (t : Target) : Result mach.RegInfo := do
   | Target.LinuxAArch64 => ok mach.A64_REGS
   | Target.MacOSAArch64 => ok mach.A64_REGS
 
+/-- [beamc_core::mach::alloc_gprs_ordered]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 547:0-552:1
+    Visibility: public -/
+def mach.alloc_gprs_ordered (t : Target) : Result (Slice Std.U8) := do
+  match t with
+  | Target.LinuxX86_64 => ok (Array.to_slice mach.X86_ALLOC_ORDERED)
+  | Target.LinuxAArch64 => ok (Array.to_slice mach.A64_ALLOC)
+  | Target.MacOSAArch64 => ok (Array.to_slice mach.A64_ALLOC)
+
+/-- [beamc_core::mach::saved_csr_mask_for_locs]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 584:4-591:5
+    Visibility: public -/
+@[rust_loop_body]
+def mach.saved_csr_mask_for_locs_loop.body
+  (t : Target) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (mask : Std.U8)
+  (i : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len locs
+  if i < i1
+  then
+    let o ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option
+        BeamcCore.Opt.witness.PhysLoc)) locs i
+    let mask1 ←
+      match o with
+      | none => ok mask
+      | some pl =>
+        match pl with
+        | BeamcCore.Opt.witness.PhysLoc.Reg r =>
+          do
+          let o1 ← mach.csr_index t r
+          match o1 with
+          | none => ok mask
+          | some idx => let i2 ← 1#u8 <<< idx
+                        ok (mask ||| i2)
+        | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok mask
+    let i2 ← i + 1#usize
+    ok (cont (mask1, i2))
+  else ok (done mask)
+
+/-- [beamc_core::mach::saved_csr_mask_for_locs]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 584:4-591:5
+    Visibility: public -/
+@[rust_loop]
+def mach.saved_csr_mask_for_locs_loop
+  (t : Target) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (mask : Std.U8)
+  (i : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (mask1, i1) => mach.saved_csr_mask_for_locs_loop.body t locs mask1 i1)
+    (mask, i)
+
+/-- [beamc_core::mach::saved_csr_mask_for_locs]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 581:0-593:1
+    Visibility: public -/
+@[reducible]
+def mach.saved_csr_mask_for_locs
+  (t : Target) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) :
+  Result Std.U8
+  := do
+  mach.saved_csr_mask_for_locs_loop t locs 0#u8 0#usize
+
 /-- [beamc_core::mach::MAX_SPILL_BYTES]
-    Source: 'crates/beamc-core/src/mach.rs', lines 541:0-541:39
+    Source: 'crates/beamc-core/src/mach.rs', lines 601:0-601:39
     Visibility: public -/
 @[global_simps, irreducible] def mach.MAX_SPILL_BYTES : Std.U32 := 16384#u32
 
 /-- [beamc_core::mach::MAX_FRAME_BYTES]
-    Source: 'crates/beamc-core/src/mach.rs', lines 543:0-543:39
+    Source: 'crates/beamc-core/src/mach.rs', lines 603:0-603:39
     Visibility: public -/
 @[global_simps, irreducible] def mach.MAX_FRAME_BYTES : Std.U32 := 32752#u32
 
 /-- [beamc_core::mach::reg_allowed]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 550:0-552:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 610:0-612:1 -/
 def mach.reg_allowed (ri : mach.RegInfo) (r : Std.U8) : Result Bool := do
   mach.register_allowed ri.alloc r
 
 /-- [beamc_core::mach::freg_allowed]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 556:0-558:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 616:0-618:1 -/
 def mach.freg_allowed (ri : mach.RegInfo) (r : Std.U8) : Result Bool := do
   mach.register_allowed ri.falloc r
 
 /-- [beamc_core::mach::touch_val]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 596:0-604:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 656:0-664:1 -/
 def mach.touch_val
   (iv : mach.Intervals) (v : ssa.ValId) (point : Std.U32) :
   Result mach.Intervals
@@ -52254,7 +53948,7 @@ def mach.touch_val
   else ok { iv with start := v1 }
 
 /-- [beamc_core::mach::touch]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 590:4-593:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 650:4-653:5 -/
 @[rust_loop_body]
 def mach.touch_loop.body
   (set : Slice ssa.ValId) (point : Std.U32) (iv : mach.Intervals)
@@ -52271,7 +53965,7 @@ def mach.touch_loop.body
   else ok (done iv)
 
 /-- [beamc_core::mach::touch]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 590:4-593:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 650:4-653:5 -/
 @[rust_loop]
 def mach.touch_loop
   (iv : mach.Intervals) (set : Slice ssa.ValId) (point : Std.U32)
@@ -52283,7 +53977,7 @@ def mach.touch_loop
     (iv, i)
 
 /-- [beamc_core::mach::touch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 588:0-594:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 648:0-654:1 -/
 @[reducible]
 def mach.touch
   (iv : mach.Intervals) (set : Slice ssa.ValId) (point : Std.U32) :
@@ -52292,7 +53986,7 @@ def mach.touch
   mach.touch_loop iv set point 0#usize
 
 /-- [beamc_core::mach::mark_forced]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 608:4-611:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 668:4-671:5 -/
 @[rust_loop_body]
 def mach.mark_forced_loop.body
   (set : Slice ssa.ValId) (iv : mach.Intervals) (i : Std.Usize) :
@@ -52312,7 +54006,7 @@ def mach.mark_forced_loop.body
   else ok (done iv)
 
 /-- [beamc_core::mach::mark_forced]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 608:4-611:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 668:4-671:5 -/
 @[rust_loop]
 def mach.mark_forced_loop
   (iv : mach.Intervals) (set : Slice ssa.ValId) (i : Std.Usize) :
@@ -52323,14 +54017,14 @@ def mach.mark_forced_loop
     (iv, i)
 
 /-- [beamc_core::mach::mark_forced]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 606:0-612:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 666:0-672:1 -/
 @[reducible]
 def mach.mark_forced
   (iv : mach.Intervals) (set : Slice ssa.ValId) : Result mach.Intervals := do
   mach.mark_forced_loop iv set 0#usize
 
 /-- [beamc_core::mach::interval_block]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 628:4-631:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 688:4-691:5 -/
 @[rust_loop_body]
 def mach.interval_block_loop0.body
   (blk : ssa.SsaBlock) (s : Std.U32) (iv : mach.Intervals) (p : Std.Usize) :
@@ -52351,7 +54045,7 @@ def mach.interval_block_loop0.body
   else ok (done (iv, blk.instrs))
 
 /-- [beamc_core::mach::interval_block]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 628:4-631:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 688:4-691:5 -/
 @[rust_loop]
 def mach.interval_block_loop0
   (iv : mach.Intervals) (blk : ssa.SsaBlock) (s : Std.U32) (p : Std.Usize) :
@@ -52362,7 +54056,7 @@ def mach.interval_block_loop0
     (iv, p)
 
 /-- [beamc_core::mach::interval_block]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 641:8-644:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 701:8-704:9 -/
 @[rust_loop_body]
 def mach.interval_block_loop1_loop0.body
   (cur : Std.U32) (defs : alloc.vec.Vec ssa.ValId) (iv : mach.Intervals)
@@ -52383,7 +54077,7 @@ def mach.interval_block_loop1_loop0.body
   else ok (done iv)
 
 /-- [beamc_core::mach::interval_block]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 641:8-644:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 701:8-704:9 -/
 @[rust_loop]
 def mach.interval_block_loop1_loop0
   (iv : mach.Intervals) (cur : Std.U32) (defs : alloc.vec.Vec ssa.ValId)
@@ -52395,7 +54089,7 @@ def mach.interval_block_loop1_loop0
     (iv, d)
 
 /-- [beamc_core::mach::interval_block]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 634:4-651:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 694:4-711:5 -/
 @[rust_loop_body]
 def mach.interval_block_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -52466,7 +54160,7 @@ def mach.interval_block_loop1.body
   else ok (done (iv, cur))
 
 /-- [beamc_core::mach::interval_block]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 634:4-651:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 694:4-711:5 -/
 @[rust_loop]
 def mach.interval_block_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -52483,7 +54177,7 @@ def mach.interval_block_loop1
     (iv, cur, k)
 
 /-- [beamc_core::mach::interval_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 614:0-654:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 674:0-714:1 -/
 def mach.interval_block
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (b : Std.Usize) (pos : Std.U32) (iv : mach.Intervals) :
@@ -52512,7 +54206,7 @@ def mach.interval_block
   ok (i4, iv5)
 
 /-- [beamc_core::mach::compute_intervals]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 669:4-672:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 729:4-732:5 -/
 @[rust_loop_body]
 def mach.compute_intervals_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -52545,7 +54239,7 @@ def mach.compute_intervals_loop.body
   else ok (done (iv, pos))
 
 /-- [beamc_core::mach::compute_intervals]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 669:4-672:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 729:4-732:5 -/
 @[rust_loop]
 def mach.compute_intervals_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -52562,7 +54256,7 @@ def mach.compute_intervals_loop
     (iv, pos, b)
 
 /-- [beamc_core::mach::compute_intervals]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 656:0-675:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 716:0-735:1 -/
 def mach.compute_intervals
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs) :
   Result mach.Intervals
@@ -52586,7 +54280,7 @@ def mach.compute_intervals
   ok { iv with max_point := i1 }
 
 /-- [beamc_core::mach::pick_slot]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 695:4-700:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 755:4-760:5 -/
 @[rust_loop_body]
 def mach.pick_slot_loop.body
   (st : mach.ScanState) (start : Std.U32) (i : Std.Usize) (found : Std.U32) :
@@ -52622,7 +54316,7 @@ def mach.pick_slot_loop.body
       st.kind, st.idx, st.active, st.track_slots, found))
 
 /-- [beamc_core::mach::pick_slot]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 695:4-700:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 755:4-760:5 -/
 @[rust_loop]
 def mach.pick_slot_loop
   (st : mach.ScanState) (start : Std.U32) (i : Std.Usize) (found : Std.U32) :
@@ -52635,7 +54329,7 @@ def mach.pick_slot_loop
     (i, found)
 
 /-- [beamc_core::mach::pick_slot]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 692:0-708:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 752:0-768:1 -/
 def mach.pick_slot
   (st : mach.ScanState) (start : Std.U32) :
   Result (Std.U32 × mach.ScanState)
@@ -52669,7 +54363,7 @@ def mach.pick_slot
     })
 
 /-- [beamc_core::mach::pick_reg]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 714:4-719:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 774:4-779:5 -/
 @[rust_loop_body]
 def mach.pick_reg_loop.body
   (start : Std.U32) (hi : Std.Usize) (st : mach.ScanState) (i : Std.Usize)
@@ -52704,7 +54398,7 @@ def mach.pick_reg_loop.body
   else ok (done (st, found))
 
 /-- [beamc_core::mach::pick_reg]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 714:4-719:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 774:4-779:5 -/
 @[rust_loop]
 def mach.pick_reg_loop
   (st : mach.ScanState) (start : Std.U32) (hi : Std.Usize) (i : Std.Usize)
@@ -52716,7 +54410,7 @@ def mach.pick_reg_loop
     (st, i, found)
 
 /-- [beamc_core::mach::pick_reg]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 711:0-724:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 771:0-784:1 -/
 def mach.pick_reg
   (st : mach.ScanState) (start : Std.U32) (lo : Std.Usize) (hi : Std.Usize) :
   Result (Std.U32 × mach.ScanState)
@@ -52733,7 +54427,7 @@ def mach.pick_reg
   else ok (found, st1)
 
 /-- [beamc_core::mach::expire]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 729:4-746:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 789:4-806:5 -/
 @[rust_loop_body]
 def mach.expire_loop.body
   (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U32)
@@ -52871,7 +54565,7 @@ def mach.expire_loop.body
   else ok (done (v3, v4, v5, v6, keep))
 
 /-- [beamc_core::mach::expire]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 729:4-746:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 789:4-806:5 -/
 @[rust_loop]
 def mach.expire_loop
   (v : alloc.vec.Vec Bool) (v1 : alloc.vec.Vec Std.U32)
@@ -52888,7 +54582,7 @@ def mach.expire_loop
     (v, v1, v2, v3, iv, keep, i)
 
 /-- [beamc_core::mach::expire]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 726:0-748:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 786:0-808:1 -/
 def mach.expire
   (st : mach.ScanState) (iv : mach.Intervals) (start : Std.U32) :
   Result mach.ScanState
@@ -52911,7 +54605,7 @@ def mach.expire
     }
 
 /-- [beamc_core::mach::order_by_start]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 755:4-760:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 815:4-820:5 -/
 @[rust_loop_body]
 def mach.order_by_start_loop0.body
   (v : alloc.vec.Vec Std.U32) (count : alloc.vec.Vec Std.U32) (v1 : Std.Usize)
@@ -52941,7 +54635,7 @@ def mach.order_by_start_loop0.body
   else ok (done count)
 
 /-- [beamc_core::mach::order_by_start]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 755:4-760:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 815:4-820:5 -/
 @[rust_loop]
 def mach.order_by_start_loop0
   (v : alloc.vec.Vec Std.U32) (count : alloc.vec.Vec Std.U32) (v1 : Std.Usize)
@@ -52953,7 +54647,7 @@ def mach.order_by_start_loop0
     (count, v1)
 
 /-- [beamc_core::mach::order_by_start]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 762:4-765:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 822:4-825:5 -/
 @[rust_loop_body]
 def mach.order_by_start_loop1.body
   (np : Std.Usize) (count : alloc.vec.Vec Std.U32) (c : Std.Usize) :
@@ -52975,7 +54669,7 @@ def mach.order_by_start_loop1.body
   else ok (done count)
 
 /-- [beamc_core::mach::order_by_start]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 762:4-765:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 822:4-825:5 -/
 @[rust_loop]
 def mach.order_by_start_loop1
   (np : Std.Usize) (count : alloc.vec.Vec Std.U32) (c : Std.Usize) :
@@ -52986,7 +54680,7 @@ def mach.order_by_start_loop1
     (count, c)
 
 /-- [beamc_core::mach::order_by_start]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 769:4-776:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 829:4-836:5 -/
 @[rust_loop_body]
 def mach.order_by_start_loop2.body
   (v : alloc.vec.Vec Std.U32) (count : alloc.vec.Vec Std.U32) (v1 : Std.Usize)
@@ -53025,7 +54719,7 @@ def mach.order_by_start_loop2.body
   else ok (done order)
 
 /-- [beamc_core::mach::order_by_start]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 769:4-776:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 829:4-836:5 -/
 @[rust_loop]
 def mach.order_by_start_loop2
   (v : alloc.vec.Vec Std.U32) (count : alloc.vec.Vec Std.U32) (v1 : Std.Usize)
@@ -53038,7 +54732,7 @@ def mach.order_by_start_loop2
     (count, v1, order)
 
 /-- [beamc_core::mach::order_by_start]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 750:0-778:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 810:0-838:1 -/
 def mach.order_by_start
   (iv : mach.Intervals) : Result (alloc.vec.Vec Std.U32) := do
   let i ← lift (UScalar.cast .Usize iv.max_point)
@@ -53059,7 +54753,7 @@ def mach.order_by_start
   mach.order_by_start_loop2 iv.start count2 0#usize order
 
 /-- [beamc_core::mach::lowest_free_slot]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 908:4-913:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 980:4-985:5 -/
 @[rust_loop_body]
 def mach.lowest_free_slot_loop.body
   (marks : alloc.vec.Vec Std.U32) (stamp : Std.U32) (s : Std.Usize)
@@ -53085,7 +54779,7 @@ def mach.lowest_free_slot_loop.body
   else ok (done found)
 
 /-- [beamc_core::mach::lowest_free_slot]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 908:4-913:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 980:4-985:5 -/
 @[rust_loop]
 def mach.lowest_free_slot_loop
   (marks : alloc.vec.Vec Std.U32) (stamp : Std.U32) (s : Std.Usize)
@@ -53097,7 +54791,7 @@ def mach.lowest_free_slot_loop
     (s, found)
 
 /-- [beamc_core::mach::lowest_free_slot]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 905:0-919:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 977:0-991:1 -/
 def mach.lowest_free_slot
   (marks : alloc.vec.Vec Std.U32) (stamp : Std.U32) :
   Result (Std.U32 × (alloc.vec.Vec Std.U32))
@@ -53112,7 +54806,7 @@ def mach.lowest_free_slot
   else ok (found, marks)
 
 /-- [beamc_core::mach::assign_spill_slots]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 952:4-961:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1024:4-1033:5 -/
 @[rust_loop_body]
 def mach.assign_spill_slots_loop.body
   (values : Slice ssa.ValId) (kind : Slice Std.U8) (stamp : Std.U32)
@@ -53150,7 +54844,7 @@ def mach.assign_spill_slots_loop.body
   else ok (done (nslots, marks, slot))
 
 /-- [beamc_core::mach::assign_spill_slots]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 952:4-961:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1024:4-1033:5 -/
 @[rust_loop]
 def mach.assign_spill_slots_loop
   (marks : alloc.vec.Vec Std.U32) (slot : Slice Std.U32)
@@ -53164,7 +54858,7 @@ def mach.assign_spill_slots_loop
     (marks, slot, nslots, i)
 
 /-- [beamc_core::mach::assign_spill_slots]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 943:0-963:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1015:0-1035:1 -/
 @[reducible]
 def mach.assign_spill_slots
   (marks : alloc.vec.Vec Std.U32) (slot : Slice Std.U32)
@@ -53175,7 +54869,7 @@ def mach.assign_spill_slots
   mach.assign_spill_slots_loop marks slot values kind stamp nslots 0#usize
 
 /-- [beamc_core::mach::has_spilled_params]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 936:4-939:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1008:4-1011:5 -/
 @[rust_loop_body]
 def mach.has_spilled_params_loop.body
   (params : Slice ssa.ValId) (kind : Slice Std.U8) (any : Bool) (p : Std.Usize)
@@ -53193,7 +54887,7 @@ def mach.has_spilled_params_loop.body
   else ok (done any)
 
 /-- [beamc_core::mach::has_spilled_params]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 936:4-939:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1008:4-1011:5 -/
 @[rust_loop]
 def mach.has_spilled_params_loop
   (params : Slice ssa.ValId) (kind : Slice Std.U8) (any : Bool) (p : Std.Usize)
@@ -53205,14 +54899,14 @@ def mach.has_spilled_params_loop
     (any, p)
 
 /-- [beamc_core::mach::has_spilled_params]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 933:0-941:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1005:0-1013:1 -/
 @[reducible]
 def mach.has_spilled_params
   (params : Slice ssa.ValId) (kind : Slice Std.U8) : Result Bool := do
   mach.has_spilled_params_loop params kind false 0#usize
 
 /-- [beamc_core::mach::forbid_slots]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 924:4-930:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 996:4-1002:5 -/
 @[rust_loop_body]
 def mach.forbid_slots_loop.body
   (slot : Slice Std.U32) (vals : Slice ssa.ValId) (stamp : Std.U32)
@@ -53237,7 +54931,7 @@ def mach.forbid_slots_loop.body
   else ok (done marks)
 
 /-- [beamc_core::mach::forbid_slots]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 924:4-930:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 996:4-1002:5 -/
 @[rust_loop]
 def mach.forbid_slots_loop
   (marks : Slice Std.U32) (slot : Slice Std.U32) (vals : Slice ssa.ValId)
@@ -53249,7 +54943,7 @@ def mach.forbid_slots_loop
     (marks, i)
 
 /-- [beamc_core::mach::forbid_slots]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 922:0-931:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 994:0-1003:1 -/
 @[reducible]
 def mach.forbid_slots
   (marks : Slice Std.U32) (slot : Slice Std.U32) (vals : Slice ssa.ValId)
@@ -53259,7 +54953,7 @@ def mach.forbid_slots
   mach.forbid_slots_loop marks slot vals stamp 0#usize
 
 /-- [beamc_core::mach::color_spill_params]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 965:0-981:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1037:0-1053:1 -/
 def mach.color_spill_params
   (marks : alloc.vec.Vec Std.U32) (slot : Slice Std.U32)
   (params : Slice ssa.ValId) (live_in : Slice ssa.ValId) (kind : Slice Std.U8)
@@ -53282,7 +54976,7 @@ def mach.color_spill_params
   else ok (nslots, marks, slot, stamp)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1004:4-1007:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1076:4-1079:5 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop0.body
   (g : opt.cfg.Cfg) (order : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
@@ -53307,7 +55001,7 @@ def mach.color_spill_slots_loop0.body
       g.dom_last, order))
 
 /-- [beamc_core::mach::color_spill_slots]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1004:4-1007:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1076:4-1079:5 -/
 @[rust_loop]
 def mach.color_spill_slots_loop0
   (g : opt.cfg.Cfg) (order : alloc.vec.Vec Std.Usize) (i : Std.Usize) :
@@ -53321,7 +55015,7 @@ def mach.color_spill_slots_loop0
     (order, i)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1009:4-1014:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1081:4-1086:5 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop1.body
   (nb : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -53353,7 +55047,7 @@ def mach.color_spill_slots_loop1.body
   else ok (done order)
 
 /-- [beamc_core::mach::color_spill_slots]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1009:4-1014:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1081:4-1086:5 -/
 @[rust_loop]
 def mach.color_spill_slots_loop1
   (nb : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -53369,7 +55063,7 @@ def mach.color_spill_slots_loop1
     (order, b)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1031:12-1036:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1103:12-1108:13 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop2_loop0_loop0.body
   (kind : Slice Std.U8) (defs : alloc.vec.Vec ssa.ValId) (has_def : Bool)
@@ -53392,7 +55086,7 @@ def mach.color_spill_slots_loop2_loop0_loop0.body
   else ok (done has_def)
 
 /-- [beamc_core::mach::color_spill_slots]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1031:12-1036:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1103:12-1108:13 -/
 @[rust_loop]
 def mach.color_spill_slots_loop2_loop0_loop0
   (kind : Slice Std.U8) (has_def : Bool) (defs : alloc.vec.Vec ssa.ValId)
@@ -53405,7 +55099,7 @@ def mach.color_spill_slots_loop2_loop0_loop0
     (has_def, d)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1027:8-1038:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1099:8-1110:9 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop2_loop0.body
   (kind : Slice Std.U8) (v : alloc.vec.Vec ssa.SsaInstr) (has_def : Bool)
@@ -53426,7 +55120,7 @@ def mach.color_spill_slots_loop2_loop0.body
   else ok (done has_def)
 
 /-- [beamc_core::mach::color_spill_slots]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1027:8-1038:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1099:8-1110:9 -/
 @[rust_loop]
 def mach.color_spill_slots_loop2_loop0
   (kind : Slice Std.U8) (v : alloc.vec.Vec ssa.SsaInstr) (has_def : Bool)
@@ -53439,7 +55133,7 @@ def mach.color_spill_slots_loop2_loop0
     (has_def, k)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1047:16-1052:17 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1119:16-1124:17 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop2_loop1_loop0.body
   (kind : Slice Std.U8) (slot : alloc.vec.Vec Std.U32)
@@ -53471,7 +55165,7 @@ def mach.color_spill_slots_loop2_loop1_loop0.body
   else ok (done spilled)
 
 /-- [beamc_core::mach::color_spill_slots]: loop 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1047:16-1052:17 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1119:16-1124:17 -/
 @[rust_loop]
 def mach.color_spill_slots_loop2_loop1_loop0
   (kind : Slice Std.U8) (slot : alloc.vec.Vec Std.U32)
@@ -53484,7 +55178,7 @@ def mach.color_spill_slots_loop2_loop1_loop0
     (spilled, d)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1042:12-1061:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1114:12-1133:13 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop2_loop1.body
   (kind : Slice Std.U8) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -53536,7 +55230,7 @@ def mach.color_spill_slots_loop2_loop1.body
   else ok (done (slot, marks, stamp, nslots))
 
 /-- [beamc_core::mach::color_spill_slots]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1042:12-1061:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1114:12-1133:13 -/
 @[rust_loop]
 def mach.color_spill_slots_loop2_loop1
   (kind : Slice Std.U8) (slot : alloc.vec.Vec Std.U32)
@@ -53552,7 +55246,7 @@ def mach.color_spill_slots_loop2_loop1
     (slot, marks, stamp, nslots, k)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1019:4-1064:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1091:4-1136:5 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop2.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -53608,7 +55302,7 @@ def mach.color_spill_slots_loop2.body
   else ok (done (slot, nslots))
 
 /-- [beamc_core::mach::color_spill_slots]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1019:4-1064:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1091:4-1136:5 -/
 @[rust_loop]
 def mach.color_spill_slots_loop2
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -53627,7 +55321,7 @@ def mach.color_spill_slots_loop2
     (slot, marks, stamp, nslots, oi)
 
 /-- [beamc_core::mach::color_spill_slots]: loop body 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1067:4-1072:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1139:4-1144:5 -/
 @[rust_loop_body]
 def mach.color_spill_slots_loop3.body
   (kind : Slice Std.U8) (nv : Std.Usize) (slot : alloc.vec.Vec Std.U32)
@@ -53653,7 +55347,7 @@ def mach.color_spill_slots_loop3.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::color_spill_slots]: loop 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1067:4-1072:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1139:4-1144:5 -/
 @[rust_loop]
 def mach.color_spill_slots_loop3
   (kind : Slice Std.U8) (nv : Std.Usize) (slot : alloc.vec.Vec Std.U32)
@@ -53665,7 +55359,7 @@ def mach.color_spill_slots_loop3
     (ok1, v)
 
 /-- [beamc_core::mach::color_spill_slots]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 996:0-1078:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1068:0-1150:1 -/
 def mach.color_spill_slots
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (kind : Slice Std.U8) :
   Result ((alloc.vec.Vec Std.U32) × Std.U32)
@@ -53691,7 +55385,7 @@ def mach.color_spill_slots
   else ok (slot1, core.num.U32.MAX)
 
 /-- [beamc_core::mach::baseline_regalloc_w]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 836:16-847:17
+    Source: 'crates/beamc-core/src/mach.rs', lines 908:16-919:17
     Visibility: public -/
 @[rust_loop_body]
 def mach.baseline_regalloc_w_loop0_loop0.body
@@ -53747,7 +55441,7 @@ def mach.baseline_regalloc_w_loop0_loop0.body
       st.kind, st.idx, st.active, st.track_slots, best))
 
 /-- [beamc_core::mach::baseline_regalloc_w]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 836:16-847:17
+    Source: 'crates/beamc-core/src/mach.rs', lines 908:16-919:17
     Visibility: public -/
 @[rust_loop]
 def mach.baseline_regalloc_w_loop0_loop0
@@ -53762,17 +55456,90 @@ def mach.baseline_regalloc_w_loop0_loop0
       best1 a1)
     (best, a)
 
+/-- [beamc_core::mach::baseline_regalloc_w]: loop body 2:
+    Source: 'crates/beamc-core/src/mach.rs', lines 908:16-919:17
+    Visibility: public -/
+@[rust_loop_body]
+def mach.baseline_regalloc_w_loop0_loop1.body
+  (v : alloc.vec.Vec Std.U32) (st : mach.ScanState) (lo : Std.Usize)
+  (hi : Std.Usize) (best : Std.U32) (a : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Std.Usize) ((alloc.vec.Vec Bool) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × Bool × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len st.active
+  if a < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        st.active a
+    let cand ← lift (UScalar.cast .Usize i1)
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        st.idx cand
+    let ci ← lift (UScalar.cast .Usize i2)
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+        st.kind cand
+    let best1 ←
+      if i3 = 1#u8
+      then
+        if ci >= lo
+        then
+          if ci < hi
+          then
+            if best = core.num.U32.MAX
+            then ok (UScalar.cast .U32 cand)
+            else
+              do
+              let i4 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) v cand
+              let i5 ← lift (UScalar.cast .Usize best)
+              let i6 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) v i5
+              if i4 > i6
+              then ok (UScalar.cast .U32 cand)
+              else ok best
+          else ok best
+        else ok best
+      else ok best
+    let a1 ← a + 1#usize
+    ok (cont (best1, a1))
+  else
+    ok (done (st.reg_busy, st.reg_free_from, st.slot_busy, st.slot_free_from,
+      st.kind, st.idx, st.active, st.track_slots, best))
+
+/-- [beamc_core::mach::baseline_regalloc_w]: loop 2:
+    Source: 'crates/beamc-core/src/mach.rs', lines 908:16-919:17
+    Visibility: public -/
+@[rust_loop]
+def mach.baseline_regalloc_w_loop0_loop1
+  (v : alloc.vec.Vec Std.U32) (st : mach.ScanState) (lo : Std.Usize)
+  (hi : Std.Usize) (best : Std.U32) (a : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Bool) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Bool × Std.U32)
+  := do
+  loop
+    (fun (best1, a1) => mach.baseline_regalloc_w_loop0_loop1.body v st lo hi
+      best1 a1)
+    (best, a)
+
 /-- [beamc_core::mach::baseline_regalloc_w]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 816:4-868:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 878:4-940:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.baseline_regalloc_w_loop0.body
-  (v : alloc.vec.Vec ssa.ValType) (iv : mach.Intervals)
-  (order : alloc.vec.Vec Std.U32) (ng : Std.Usize) (npool : Std.Usize)
-  (v1 : alloc.vec.Vec Bool) (v2 : alloc.vec.Vec Std.U32)
-  (v3 : alloc.vec.Vec Bool) (v4 : alloc.vec.Vec Std.U32)
-  (v5 : alloc.vec.Vec Std.U8) (v6 : alloc.vec.Vec Std.U32)
-  (v7 : alloc.vec.Vec Std.U32) (b : Bool) (oi : Std.Usize) :
+  (v : alloc.vec.Vec ssa.ValType) (webs : lower_rt.BsWebs)
+  (iv : mach.Intervals) (order : alloc.vec.Vec Std.U32) (ng : Std.Usize)
+  (n_caller : Std.Usize) (npool : Std.Usize) (v1 : alloc.vec.Vec Bool)
+  (v2 : alloc.vec.Vec Std.U32) (v3 : alloc.vec.Vec Bool)
+  (v4 : alloc.vec.Vec Std.U32) (v5 : alloc.vec.Vec Std.U8)
+  (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Std.U32) (b : Bool)
+  (oi : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U8)
     × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Bool × Std.Usize)
@@ -53801,56 +55568,295 @@ def mach.baseline_regalloc_w_loop0.body
           active := v7,
           track_slots := b
         } iv s
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType) v
+        v8
+    let fp ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.F64
+    let i2 ← lift (UScalar.cast .U32 v8)
+    let i3 ← lower_rt.BsWebs.of webs i2
     let b1 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
         iv.forced v8
     if b1
     then
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-          st.kind v8
-      let (v9, v10, v11, v12, v13, v14, v15, b2) ←
-        if st.track_slots
+      if fp
+      then
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U8) st.kind v8
+        let (v9, v10, v11, v12, v13, v14, v15, b2) ←
+          if st.track_slots
+          then
+            do
+            let v16 := index_mut_back 2#u8
+            let (i4, st1) ← mach.pick_slot { st with kind := v16 } s
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) st1.idx v8
+            let v17 := index_mut_back1 i4
+            ok (st1.reg_busy, st1.reg_free_from, st1.slot_busy,
+              st1.slot_free_from, st1.kind, v17, st1.active, st1.track_slots)
+          else
+            let v16 := index_mut_back 2#u8
+            ok (st.reg_busy, st.reg_free_from, st.slot_busy, st.slot_free_from,
+              v16, st.idx, st.active, st.track_slots)
+        let v16 ←
+          if b2
+          then
+            do
+            let i4 ← lift (UScalar.cast .U32 v8)
+            alloc.vec.Vec.push v15 i4
+          else
+            do
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) v13 v8
+            if i4 != 2#u8
+            then
+              let i5 ← lift (UScalar.cast .U32 v8)
+              alloc.vec.Vec.push v15 i5
+            else ok v15
+        let oi1 ← oi + 1#usize
+        ok (cont (v9, v10, v11, v12, v13, v14, v16, b2, oi1))
+      else
+        if i3 != lower_rt.BS_WEB_NONE
         then
-          do
-          let v16 := index_mut_back 2#u8
-          let (i2, st1) ← mach.pick_slot { st with kind := v16 } s
-          let (_, index_mut_back1) ←
+          let (_, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) st1.idx v8
-          let v17 := index_mut_back1 i2
-          ok (st1.reg_busy, st1.reg_free_from, st1.slot_busy,
-            st1.slot_free_from, st1.kind, v17, st1.active, st1.track_slots)
+              Std.U8) st.kind v8
+          let (v9, v10, v11, v12, v13, v14, v15, b2) ←
+            if st.track_slots
+            then
+              do
+              let v16 := index_mut_back 2#u8
+              let (i4, st1) ← mach.pick_slot { st with kind := v16 } s
+              let (_, index_mut_back1) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) st1.idx v8
+              let v17 := index_mut_back1 i4
+              ok (st1.reg_busy, st1.reg_free_from, st1.slot_busy,
+                st1.slot_free_from, st1.kind, v17, st1.active, st1.track_slots)
+            else
+              let v16 := index_mut_back 2#u8
+              ok (st.reg_busy, st.reg_free_from, st.slot_busy,
+                st.slot_free_from, v16, st.idx, st.active, st.track_slots)
+          let v16 ←
+            if b2
+            then
+              do
+              let i4 ← lift (UScalar.cast .U32 v8)
+              alloc.vec.Vec.push v15 i4
+            else
+              do
+              let i4 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U8) v13 v8
+              if i4 != 2#u8
+              then
+                let i5 ← lift (UScalar.cast .U32 v8)
+                alloc.vec.Vec.push v15 i5
+              else ok v15
+          let oi1 ← oi + 1#usize
+          ok (cont (v9, v10, v11, v12, v13, v14, v16, b2, oi1))
         else
-          let v16 := index_mut_back 2#u8
-          ok (st.reg_busy, st.reg_free_from, st.slot_busy, st.slot_free_from,
-            v16, st.idx, st.active, st.track_slots)
-      let v16 ←
-        if b2
-        then
-          do
-          let i2 ← lift (UScalar.cast .U32 v8)
-          alloc.vec.Vec.push v15 i2
-        else
-          do
-          let i2 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-              v13 v8
-          if i2 != 2#u8
-          then let i3 ← lift (UScalar.cast .U32 v8)
-               alloc.vec.Vec.push v15 i3
-          else ok v15
-      let oi1 ← oi + 1#usize
-      ok (cont (v9, v10, v11, v12, v13, v14, v16, b2, oi1))
+          let (lo, hi) ←
+            if fp
+            then ok (ng, npool)
+            else
+              do
+              let i4 ← if b1
+                         then ok n_caller
+                         else ok 0#usize
+              ok (i4, ng)
+          let (r, st1) ← mach.pick_reg st s lo hi
+          if r != core.num.U32.MAX
+          then
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) st1.kind v8
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) st1.idx v8
+            let (v9, v10, v11) ←
+              if st1.track_slots
+              then
+                do
+                let i4 ← lift (UScalar.cast .U32 v8)
+                let v12 ← alloc.vec.Vec.push st1.active i4
+                let v13 := index_mut_back1 r
+                let v14 := index_mut_back 1#u8
+                ok (v14, v13, v12)
+              else
+                do
+                let v12 := index_mut_back 1#u8
+                let i4 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) v12 v8
+                let (v13, v14) ←
+                  if i4 != 2#u8
+                  then
+                    do
+                    let i5 ← lift (UScalar.cast .U32 v8)
+                    let v15 ← alloc.vec.Vec.push st1.active i5
+                    let v16 := index_mut_back1 r
+                    ok (v16, v15)
+                  else let v15 := index_mut_back1 r
+                       ok (v15, st1.active)
+                ok (v12, v13, v14)
+            let oi1 ← oi + 1#usize
+            ok (cont (st1.reg_busy, st1.reg_free_from, st1.slot_busy,
+              st1.slot_free_from, v9, v10, v11, st1.track_slots, oi1))
+          else
+            let (v9, v10, v11, v12, v13, v14, v15, b2, best) ←
+              mach.baseline_regalloc_w_loop0_loop0 iv.end st1 lo hi
+                core.num.U32.MAX 0#usize
+            let (v16, v17, v18, v19, v20, v21, v22, b3) ←
+              if best != core.num.U32.MAX
+              then
+                do
+                let i4 ← lift (UScalar.cast .Usize best)
+                let i5 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U32) iv.end i4
+                let i6 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U32) iv.end v8
+                if i5 > i6
+                then
+                  let bv ← lift (UScalar.cast .Usize best)
+                  let (_, index_mut_back) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.U8) v13 v8
+                  let i7 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U32) v14 bv
+                  let (_, index_mut_back1) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.U32) v14 v8
+                  let v23 := index_mut_back 1#u8
+                  let (_, index_mut_back2) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.U8) v23 bv
+                  if b2
+                  then
+                    let v24 := index_mut_back2 2#u8
+                    let v25 := index_mut_back1 i7
+                    let i8 ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        iv.start bv
+                    let (i9, st2) ←
+                      mach.pick_slot
+                        {
+                          reg_busy := v9,
+                          reg_free_from := v10,
+                          slot_busy := v11,
+                          slot_free_from := v12,
+                          kind := v24,
+                          idx := v25,
+                          active := v15,
+                          track_slots := b2
+                        } i8
+                    let (_, index_mut_back3) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        st2.idx bv
+                    let v26 := index_mut_back3 i9
+                    ok (st2.reg_busy, st2.reg_free_from, st2.slot_busy,
+                      st2.slot_free_from, st2.kind, v26, st2.active,
+                      st2.track_slots)
+                  else
+                    let v24 := index_mut_back2 2#u8
+                    let v25 := index_mut_back1 i7
+                    ok (v9, v10, v11, v12, v24, v25, v15, b2)
+                else
+                  let (_, index_mut_back) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.U8) v13 v8
+                  if b2
+                  then
+                    let v23 := index_mut_back 2#u8
+                    let (i7, st2) ←
+                      mach.pick_slot
+                        {
+                          reg_busy := v9,
+                          reg_free_from := v10,
+                          slot_busy := v11,
+                          slot_free_from := v12,
+                          kind := v23,
+                          idx := v14,
+                          active := v15,
+                          track_slots := b2
+                        } s
+                    let (_, index_mut_back1) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        st2.idx v8
+                    let v24 := index_mut_back1 i7
+                    ok (st2.reg_busy, st2.reg_free_from, st2.slot_busy,
+                      st2.slot_free_from, st2.kind, v24, st2.active,
+                      st2.track_slots)
+                  else
+                    let v23 := index_mut_back 2#u8
+                    ok (v9, v10, v11, v12, v23, v14, v15, b2)
+              else
+                do
+                let (_, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Std.U8) v13 v8
+                if b2
+                then
+                  let v23 := index_mut_back 2#u8
+                  let (i4, st2) ←
+                    mach.pick_slot
+                      {
+                        reg_busy := v9,
+                        reg_free_from := v10,
+                        slot_busy := v11,
+                        slot_free_from := v12,
+                        kind := v23,
+                        idx := v14,
+                        active := v15,
+                        track_slots := b2
+                      } s
+                  let (_, index_mut_back1) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                      st2.idx v8
+                  let v24 := index_mut_back1 i4
+                  ok (st2.reg_busy, st2.reg_free_from, st2.slot_busy,
+                    st2.slot_free_from, st2.kind, v24, st2.active,
+                    st2.track_slots)
+                else
+                  let v23 := index_mut_back 2#u8
+                  ok (v9, v10, v11, v12, v23, v14, v15, b2)
+            let v23 ←
+              if b3
+              then
+                do
+                let i4 ← lift (UScalar.cast .U32 v8)
+                alloc.vec.Vec.push v22 i4
+              else
+                do
+                let i4 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) v20 v8
+                if i4 != 2#u8
+                then
+                  let i5 ← lift (UScalar.cast .U32 v8)
+                  alloc.vec.Vec.push v22 i5
+                else ok v22
+            let oi1 ← oi + 1#usize
+            ok (cont (v16, v17, v18, v19, v20, v21, v23, b3, oi1))
     else
-      let vt ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
-          v v8
-      let fp ←
-        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.F64
-      let (lo, hi) ← if fp
-                       then ok (ng, npool)
-                       else ok (0#usize, ng)
+      let (lo, hi) ←
+        if fp
+        then ok (ng, npool)
+        else do
+             let i4 ← if b1
+                        then ok n_caller
+                        else ok 0#usize
+             ok (i4, ng)
       let (r, st1) ← mach.pick_reg st s lo hi
       if r != core.num.U32.MAX
       then
@@ -53864,23 +55870,23 @@ def mach.baseline_regalloc_w_loop0.body
           if st1.track_slots
           then
             do
-            let i2 ← lift (UScalar.cast .U32 v8)
-            let v12 ← alloc.vec.Vec.push st1.active i2
+            let i4 ← lift (UScalar.cast .U32 v8)
+            let v12 ← alloc.vec.Vec.push st1.active i4
             let v13 := index_mut_back1 r
             let v14 := index_mut_back 1#u8
             ok (v14, v13, v12)
           else
             do
             let v12 := index_mut_back 1#u8
-            let i2 ←
+            let i4 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 Std.U8) v12 v8
             let (v13, v14) ←
-              if i2 != 2#u8
+              if i4 != 2#u8
               then
                 do
-                let i3 ← lift (UScalar.cast .U32 v8)
-                let v15 ← alloc.vec.Vec.push st1.active i3
+                let i5 ← lift (UScalar.cast .U32 v8)
+                let v15 ← alloc.vec.Vec.push st1.active i5
                 let v16 := index_mut_back1 r
                 ok (v16, v15)
               else let v15 := index_mut_back1 r
@@ -53891,26 +55897,26 @@ def mach.baseline_regalloc_w_loop0.body
           st1.slot_free_from, v9, v10, v11, st1.track_slots, oi1))
       else
         let (v9, v10, v11, v12, v13, v14, v15, b2, best) ←
-          mach.baseline_regalloc_w_loop0_loop0 iv.end st1 lo hi
+          mach.baseline_regalloc_w_loop0_loop1 iv.end st1 lo hi
             core.num.U32.MAX 0#usize
         let (v16, v17, v18, v19, v20, v21, v22, b3) ←
           if best != core.num.U32.MAX
           then
             do
-            let i2 ← lift (UScalar.cast .Usize best)
-            let i3 ←
+            let i4 ← lift (UScalar.cast .Usize best)
+            let i5 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) iv.end i2
-            let i4 ←
+                Std.U32) iv.end i4
+            let i6 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 Std.U32) iv.end v8
-            if i3 > i4
+            if i5 > i6
             then
               let bv ← lift (UScalar.cast .Usize best)
               let (_, index_mut_back) ←
                 alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
                   Std.U8) v13 v8
-              let i5 ←
+              let i7 ←
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                   Std.U32) v14 bv
               let (_, index_mut_back1) ←
@@ -53923,11 +55929,11 @@ def mach.baseline_regalloc_w_loop0.body
               if b2
               then
                 let v24 := index_mut_back2 2#u8
-                let v25 := index_mut_back1 i5
-                let i6 ←
+                let v25 := index_mut_back1 i7
+                let i8 ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     Std.U32) iv.start bv
-                let (i7, st2) ←
+                let (i9, st2) ←
                   mach.pick_slot
                     {
                       reg_busy := v9,
@@ -53938,17 +55944,17 @@ def mach.baseline_regalloc_w_loop0.body
                       idx := v25,
                       active := v15,
                       track_slots := b2
-                    } i6
+                    } i8
                 let (_, index_mut_back3) ←
                   alloc.vec.Vec.index_mut
                     (core.slice.index.SliceIndexUsizeSlice Std.U32) st2.idx bv
-                let v26 := index_mut_back3 i7
+                let v26 := index_mut_back3 i9
                 ok (st2.reg_busy, st2.reg_free_from, st2.slot_busy,
                   st2.slot_free_from, st2.kind, v26, st2.active,
                   st2.track_slots)
               else
                 let v24 := index_mut_back2 2#u8
-                let v25 := index_mut_back1 i5
+                let v25 := index_mut_back1 i7
                 ok (v9, v10, v11, v12, v24, v25, v15, b2)
             else
               let (_, index_mut_back) ←
@@ -53957,7 +55963,7 @@ def mach.baseline_regalloc_w_loop0.body
               if b2
               then
                 let v23 := index_mut_back 2#u8
-                let (i5, st2) ←
+                let (i7, st2) ←
                   mach.pick_slot
                     {
                       reg_busy := v9,
@@ -53972,7 +55978,7 @@ def mach.baseline_regalloc_w_loop0.body
                 let (_, index_mut_back1) ←
                   alloc.vec.Vec.index_mut
                     (core.slice.index.SliceIndexUsizeSlice Std.U32) st2.idx v8
-                let v24 := index_mut_back1 i5
+                let v24 := index_mut_back1 i7
                 ok (st2.reg_busy, st2.reg_free_from, st2.slot_busy,
                   st2.slot_free_from, st2.kind, v24, st2.active,
                   st2.track_slots)
@@ -53987,7 +55993,7 @@ def mach.baseline_regalloc_w_loop0.body
             if b2
             then
               let v23 := index_mut_back 2#u8
-              let (i2, st2) ←
+              let (i4, st2) ←
                 mach.pick_slot
                   {
                     reg_busy := v9,
@@ -54002,7 +56008,7 @@ def mach.baseline_regalloc_w_loop0.body
               let (_, index_mut_back1) ←
                 alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
                   Std.U32) st2.idx v8
-              let v24 := index_mut_back1 i2
+              let v24 := index_mut_back1 i4
               ok (st2.reg_busy, st2.reg_free_from, st2.slot_busy,
                 st2.slot_free_from, st2.kind, v24, st2.active, st2.track_slots)
             else
@@ -54012,44 +56018,45 @@ def mach.baseline_regalloc_w_loop0.body
           if b3
           then
             do
-            let i2 ← lift (UScalar.cast .U32 v8)
-            alloc.vec.Vec.push v22 i2
+            let i4 ← lift (UScalar.cast .U32 v8)
+            alloc.vec.Vec.push v22 i4
           else
             do
-            let i2 ←
+            let i4 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 Std.U8) v20 v8
-            if i2 != 2#u8
+            if i4 != 2#u8
             then
-              let i3 ← lift (UScalar.cast .U32 v8)
-              alloc.vec.Vec.push v22 i3
+              let i5 ← lift (UScalar.cast .U32 v8)
+              alloc.vec.Vec.push v22 i5
             else ok v22
         let oi1 ← oi + 1#usize
         ok (cont (v16, v17, v18, v19, v20, v21, v23, b3, oi1))
   else ok (done (v3, v5, v6))
 
 /-- [beamc_core::mach::baseline_regalloc_w]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 816:4-868:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 878:4-940:5
     Visibility: public -/
 @[rust_loop]
 def mach.baseline_regalloc_w_loop0
-  (v : alloc.vec.Vec ssa.ValType) (iv : mach.Intervals)
-  (order : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Bool)
-  (v2 : alloc.vec.Vec Std.U32) (v3 : alloc.vec.Vec Bool)
-  (v4 : alloc.vec.Vec Std.U32) (v5 : alloc.vec.Vec Std.U8)
-  (v6 : alloc.vec.Vec Std.U32) (v7 : alloc.vec.Vec Std.U32) (b : Bool)
-  (ng : Std.Usize) (npool : Std.Usize) (oi : Std.Usize) :
+  (v : alloc.vec.Vec ssa.ValType) (webs : lower_rt.BsWebs)
+  (iv : mach.Intervals) (order : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec Bool) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Bool) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U8) (v6 : alloc.vec.Vec Std.U32)
+  (v7 : alloc.vec.Vec Std.U32) (b : Bool) (ng : Std.Usize)
+  (n_caller : Std.Usize) (npool : Std.Usize) (oi : Std.Usize) :
   Result ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec
     Std.U32))
   := do
   loop
     (fun (v8, v9, v10, v11, v12, v13, v14, b1, oi1) =>
-      mach.baseline_regalloc_w_loop0.body v iv order ng npool v8 v9 v10 v11 v12
-      v13 v14 b1 oi1)
+      mach.baseline_regalloc_w_loop0.body v webs iv order ng n_caller npool v8
+      v9 v10 v11 v12 v13 v14 b1 oi1)
     (v1, v2, v3, v4, v5, v6, v7, b, oi)
 
-/-- [beamc_core::mach::baseline_regalloc_w]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 876:12-881:13
+/-- [beamc_core::mach::baseline_regalloc_w]: loop body 3:
+    Source: 'crates/beamc-core/src/mach.rs', lines 948:12-953:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.baseline_regalloc_w_loop1.body
@@ -54078,8 +56085,8 @@ def mach.baseline_regalloc_w_loop1.body
     ok (cont (v3, v4))
   else ok (done v1)
 
-/-- [beamc_core::mach::baseline_regalloc_w]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 876:12-881:13
+/-- [beamc_core::mach::baseline_regalloc_w]: loop 3:
+    Source: 'crates/beamc-core/src/mach.rs', lines 948:12-953:13
     Visibility: public -/
 @[rust_loop]
 def mach.baseline_regalloc_w_loop1
@@ -54091,13 +56098,13 @@ def mach.baseline_regalloc_w_loop1
     (fun (v3, v4) => mach.baseline_regalloc_w_loop1.body nv v slot v3 v4)
     (v1, v2)
 
-/-- [beamc_core::mach::baseline_regalloc_w]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 887:4-896:5
+/-- [beamc_core::mach::baseline_regalloc_w]: loop body 4:
+    Source: 'crates/beamc-core/src/mach.rs', lines 959:4-968:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.baseline_regalloc_w_loop2.body
-  (s : Slice Std.U8) (s1 : Slice Std.U8) (nv : Std.Usize)
-  (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U32) (ng : Std.Usize)
+  (s : Slice Std.U8) (nv : Std.Usize) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec Std.U32) (gprs : Slice Std.U8) (ng : Std.Usize)
   (assignments : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) (v2 : Std.Usize)
   :
   Result (ControlFlow ((alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) ×
@@ -54117,74 +56124,10 @@ def mach.baseline_regalloc_w_loop2.body
         let ix ← lift (UScalar.cast .Usize i1)
         let r ←
           if ix < ng
-          then Slice.index_usize s ix
+          then Slice.index_usize gprs ix
           else do
                let i2 ← ix - ng
-               Slice.index_usize s1 i2
-        let i2 ← lift (UScalar.cast .U32 v2)
-        alloc.vec.Vec.push assignments (i2, BeamcCore.Opt.witness.PhysLoc.Reg r)
-      else
-        if i = 2#u8
-        then
-          do
-          let i1 ← lift (UScalar.cast .U32 v2)
-          let i2 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              v1 v2
-          let i3 ← lift (UScalar.hcast .I32 i2)
-          let i4 ← i3 * 8#i32
-          alloc.vec.Vec.push assignments (i1, BeamcCore.Opt.witness.PhysLoc.SpillSlot i4)
-        else ok assignments
-    let v3 ← v2 + 1#usize
-    ok (cont (assignments1, v3))
-  else ok (done assignments)
-
-/-- [beamc_core::mach::baseline_regalloc_w]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 887:4-896:5
-    Visibility: public -/
-@[rust_loop]
-def mach.baseline_regalloc_w_loop2
-  (s : Slice Std.U8) (s1 : Slice Std.U8) (nv : Std.Usize)
-  (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U32) (ng : Std.Usize)
-  (assignments : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) (v2 : Std.Usize)
-  :
-  Result (alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
-  := do
-  loop
-    (fun (assignments1, v3) => mach.baseline_regalloc_w_loop2.body s s1 nv v v1
-      ng assignments1 v3)
-    (assignments, v2)
-
-/-- [beamc_core::mach::baseline_regalloc_w]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 887:4-896:5
-    Visibility: public -/
-@[rust_loop_body]
-def mach.baseline_regalloc_w_loop3.body
-  (s : Slice Std.U8) (s1 : Slice Std.U8) (nv : Std.Usize)
-  (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U32) (ng : Std.Usize)
-  (assignments : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) (v2 : Std.Usize)
-  :
-  Result (ControlFlow ((alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) ×
-    Std.Usize) (alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)))
-  := do
-  if v2 < nv
-  then
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v v2
-    let assignments1 ←
-      if i = 1#u8
-      then
-        do
-        let i1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            v1 v2
-        let ix ← lift (UScalar.cast .Usize i1)
-        let r ←
-          if ix < ng
-          then Slice.index_usize s ix
-          else do
-               let i2 ← ix - ng
-               Slice.index_usize s1 i2
+               Slice.index_usize s i2
         let i2 ← lift (UScalar.cast .U32 v2)
         alloc.vec.Vec.push assignments (i2, BeamcCore.Opt.witness.PhysLoc.Reg r)
       else
@@ -54204,23 +56147,87 @@ def mach.baseline_regalloc_w_loop3.body
   else ok (done assignments)
 
 /-- [beamc_core::mach::baseline_regalloc_w]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 887:4-896:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 959:4-968:5
     Visibility: public -/
 @[rust_loop]
-def mach.baseline_regalloc_w_loop3
-  (s : Slice Std.U8) (s1 : Slice Std.U8) (nv : Std.Usize)
-  (v : alloc.vec.Vec Std.U8) (v1 : alloc.vec.Vec Std.U32) (ng : Std.Usize)
+def mach.baseline_regalloc_w_loop2
+  (s : Slice Std.U8) (nv : Std.Usize) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec Std.U32) (gprs : Slice Std.U8) (ng : Std.Usize)
   (assignments : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) (v2 : Std.Usize)
   :
   Result (alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
   := do
   loop
-    (fun (assignments1, v3) => mach.baseline_regalloc_w_loop3.body s s1 nv v v1
-      ng assignments1 v3)
+    (fun (assignments1, v3) => mach.baseline_regalloc_w_loop2.body s nv v v1
+      gprs ng assignments1 v3)
+    (assignments, v2)
+
+/-- [beamc_core::mach::baseline_regalloc_w]: loop body 5:
+    Source: 'crates/beamc-core/src/mach.rs', lines 959:4-968:5
+    Visibility: public -/
+@[rust_loop_body]
+def mach.baseline_regalloc_w_loop3.body
+  (s : Slice Std.U8) (nv : Std.Usize) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec Std.U32) (gprs : Slice Std.U8) (ng : Std.Usize)
+  (assignments : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) (v2 : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) ×
+    Std.Usize) (alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)))
+  := do
+  if v2 < nv
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v v2
+    let assignments1 ←
+      if i = 1#u8
+      then
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            v1 v2
+        let ix ← lift (UScalar.cast .Usize i1)
+        let r ←
+          if ix < ng
+          then Slice.index_usize gprs ix
+          else do
+               let i2 ← ix - ng
+               Slice.index_usize s i2
+        let i2 ← lift (UScalar.cast .U32 v2)
+        alloc.vec.Vec.push assignments (i2, BeamcCore.Opt.witness.PhysLoc.Reg r)
+      else
+        if i = 2#u8
+        then
+          do
+          let i1 ← lift (UScalar.cast .U32 v2)
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              v1 v2
+          let i3 ← lift (UScalar.hcast .I32 i2)
+          let i4 ← i3 * 8#i32
+          alloc.vec.Vec.push assignments (i1, BeamcCore.Opt.witness.PhysLoc.SpillSlot i4)
+        else ok assignments
+    let v3 ← v2 + 1#usize
+    ok (cont (assignments1, v3))
+  else ok (done assignments)
+
+/-- [beamc_core::mach::baseline_regalloc_w]: loop 5:
+    Source: 'crates/beamc-core/src/mach.rs', lines 959:4-968:5
+    Visibility: public -/
+@[rust_loop]
+def mach.baseline_regalloc_w_loop3
+  (s : Slice Std.U8) (nv : Std.Usize) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec Std.U32) (gprs : Slice Std.U8) (ng : Std.Usize)
+  (assignments : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) (v2 : Std.Usize)
+  :
+  Result (alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
+  := do
+  loop
+    (fun (assignments1, v3) => mach.baseline_regalloc_w_loop3.body s nv v v1
+      gprs ng assignments1 v3)
     (assignments, v2)
 
 /-- [beamc_core::mach::baseline_regalloc_w]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 787:0-902:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 847:0-974:1
     Visibility: public -/
 def mach.baseline_regalloc_w
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -54231,9 +56238,13 @@ def mach.baseline_regalloc_w
   let iv ← mach.compute_intervals f lv webs
   let order ← mach.order_by_start iv
   let nv := alloc.vec.Vec.len f.val_types
-  let ng := Slice.len ri.alloc
-  let i := Slice.len ri.falloc
-  let npool ← ng + i
+  let gprs ← mach.alloc_gprs_ordered target
+  let ng := Slice.len gprs
+  let s ← mach.csr_regs target
+  let i := Slice.len s
+  let n_caller ← ng - i
+  let i1 := Slice.len ri.falloc
+  let npool ← ng + i1
   let v ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) npool
       false
@@ -54246,34 +56257,34 @@ def mach.baseline_regalloc_w
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nv
       0#u32
   let (v4, v5, v6) ←
-    mach.baseline_regalloc_w_loop0 f.val_types iv order v v1 (alloc.vec.Vec.new
-      Bool) (alloc.vec.Vec.new Std.U32) v2 v3 (alloc.vec.Vec.new Std.U32) (¬
-      color_slots) ng npool 0#usize
-  let i1 := alloc.vec.Vec.len v4
-  let nslots ← lift (UScalar.cast .U32 i1)
+    mach.baseline_regalloc_w_loop0 f.val_types webs iv order v v1
+      (alloc.vec.Vec.new Bool) (alloc.vec.Vec.new Std.U32) v2 v3
+      (alloc.vec.Vec.new Std.U32) (¬ color_slots) ng n_caller npool 0#usize
+  let i2 := alloc.vec.Vec.len v4
+  let nslots ← lift (UScalar.cast .U32 i2)
   if color_slots
   then
-    let s := alloc.vec.Vec.deref v5
-    let (slot, n) ← mach.color_spill_slots f lv s
+    let s1 := alloc.vec.Vec.deref v5
+    let (slot, n) ← mach.color_spill_slots f lv s1
     if n = core.num.U32.MAX
     then mach.baseline_regalloc_w f lv webs target false
     else
       let v7 ← mach.baseline_regalloc_w_loop1 nv v5 v6 slot 0#usize
       let assignments ←
-        mach.baseline_regalloc_w_loop2 ri.alloc ri.falloc nv v5 v7 ng
+        mach.baseline_regalloc_w_loop2 ri.falloc nv v5 v7 gprs ng
           (alloc.vec.Vec.new (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) 0#usize
-      let i2 ← n * 8#u32
-      ok { func := f.id, frame_size := i2, assignments }
+      let i3 ← n * 8#u32
+      ok { func := f.id, frame_size := i3, assignments }
   else
     let assignments ←
-      mach.baseline_regalloc_w_loop3 ri.alloc ri.falloc nv v5 v6 ng
+      mach.baseline_regalloc_w_loop3 ri.falloc nv v5 v6 gprs ng
         (alloc.vec.Vec.new (ssa.ValId × BeamcCore.Opt.witness.PhysLoc)) 0#usize
-    let i2 ← nslots * 8#u32
-    ok { func := f.id, frame_size := i2, assignments }
+    let i3 ← nslots * 8#u32
+    ok { func := f.id, frame_size := i3, assignments }
 partial_fixpoint
 
 /-- [beamc_core::mach::loc_id]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1087:0-1092:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1159:0-1164:1 -/
 def mach.loc_id (l : BeamcCore.Opt.witness.PhysLoc) : Result Std.Usize := do
   match l with
   | BeamcCore.Opt.witness.PhysLoc.Reg r => ok (UScalar.cast .Usize r)
@@ -54283,13 +56294,13 @@ def mach.loc_id (l : BeamcCore.Opt.witness.PhysLoc) : Result Std.Usize := do
     64#usize + i1
 
 /-- [beamc_core::mach::stamp_next]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1099:0-1101:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1171:0-1173:1 -/
 def mach.stamp_next (s : mach.Stamp) : Result mach.Stamp := do
   let i ← s.cur + 1#u32
   ok { s with cur := i }
 
 /-- [beamc_core::mach::stamp_set]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1111:8-1116:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1183:8-1188:9 -/
 @[rust_loop_body]
 def mach.stamp_set_loop0_loop0.body
   (skip : Slice ssa.ValId) (v : Std.U32) (skipped : Bool) (j : Std.Usize) :
@@ -54307,7 +56318,7 @@ def mach.stamp_set_loop0_loop0.body
   else ok (done skipped)
 
 /-- [beamc_core::mach::stamp_set]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1111:8-1116:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1183:8-1188:9 -/
 @[rust_loop]
 def mach.stamp_set_loop0_loop0
   (skip : Slice ssa.ValId) (v : Std.U32) (skipped : Bool) (j : Std.Usize) :
@@ -54318,7 +56329,7 @@ def mach.stamp_set_loop0_loop0
     (skipped, j)
 
 /-- [beamc_core::mach::stamp_set]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1107:4-1130:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1179:4-1202:5 -/
 @[rust_loop_body]
 def mach.stamp_set_loop0.body
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (set : Slice ssa.ValId)
@@ -54359,7 +56370,7 @@ def mach.stamp_set_loop0.body
   else ok (done (ok1, s))
 
 /-- [beamc_core::mach::stamp_set]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1107:4-1130:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1179:4-1202:5 -/
 @[rust_loop]
 def mach.stamp_set_loop0
   (s : mach.Stamp) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -54372,7 +56383,7 @@ def mach.stamp_set_loop0
     (s, ok1, i)
 
 /-- [beamc_core::mach::stamp_set]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1104:0-1132:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1176:0-1204:1 -/
 @[reducible]
 def mach.stamp_set
   (s : mach.Stamp) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -54382,7 +56393,7 @@ def mach.stamp_set
   mach.stamp_set_loop0 s locs set skip true 0#usize
 
 /-- [beamc_core::mach::stamp_vals]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1137:4-1149:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1209:4-1221:5 -/
 @[rust_loop_body]
 def mach.stamp_vals_loop.body
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -54419,7 +56430,7 @@ def mach.stamp_vals_loop.body
   else ok (done (ok1, s))
 
 /-- [beamc_core::mach::stamp_vals]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1137:4-1149:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1209:4-1221:5 -/
 @[rust_loop]
 def mach.stamp_vals_loop
   (s : mach.Stamp) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -54431,7 +56442,7 @@ def mach.stamp_vals_loop
     (s, ok1, i)
 
 /-- [beamc_core::mach::stamp_vals]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1134:0-1151:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1206:0-1223:1 -/
 @[reducible]
 def mach.stamp_vals
   (s : mach.Stamp) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -54440,10 +56451,30 @@ def mach.stamp_vals
   := do
   mach.stamp_vals_loop s locs vals true 0#usize
 
-/-- [beamc_core::mach::all_in_slots]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1156:4-1162:5 -/
+/-- [beamc_core::mach::call_preserved_location]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 1225:0-1231:1 -/
+def mach.call_preserved_location
+  (target : Target) (webs : lower_rt.BsWebs) (v : ssa.ValId)
+  (loc : Option BeamcCore.Opt.witness.PhysLoc) :
+  Result Bool
+  := do
+  match loc with
+  | none => ok false
+  | some pl =>
+    match pl with
+    | BeamcCore.Opt.witness.PhysLoc.Reg r =>
+      let b ← mach.is_csr target r
+      if b
+      then let i ← lower_rt.BsWebs.of webs v
+           ok (i = lower_rt.BS_WEB_NONE)
+      else ok false
+    | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok true
+
+/-- [beamc_core::mach::all_call_preserved]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 1241:4-1245:5 -/
 @[rust_loop_body]
-def mach.all_in_slots_loop.body
+def mach.all_call_preserved_loop.body
+  (target : Target) (webs : lower_rt.BsWebs)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (set : Slice ssa.ValId)
   (ok1 : Bool) (i : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
@@ -54451,51 +56482,48 @@ def mach.all_in_slots_loop.body
   let i1 := Slice.len set
   if i < i1
   then
-    let vi ← Slice.index_usize set i
-    let i2 ← lift (UScalar.cast .Usize vi)
+    let v ← Slice.index_usize set i
+    let i2 ← lift (UScalar.cast .Usize v)
     let o ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option
         BeamcCore.Opt.witness.PhysLoc)) locs i2
-    let ok2 ←
-      match o with
-      | none => ok false
-      | some pl =>
-        match pl with
-        | BeamcCore.Opt.witness.PhysLoc.Reg _ => ok false
-        | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok ok1
+    let b ← mach.call_preserved_location target webs v o
     let i3 ← i + 1#usize
-    ok (cont (ok2, i3))
+    ok (cont (ok1 && b, i3))
   else ok (done ok1)
 
-/-- [beamc_core::mach::all_in_slots]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1156:4-1162:5 -/
+/-- [beamc_core::mach::all_call_preserved]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 1241:4-1245:5 -/
 @[rust_loop]
-def mach.all_in_slots_loop
+def mach.all_call_preserved_loop
+  (target : Target) (webs : lower_rt.BsWebs)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (set : Slice ssa.ValId)
   (ok1 : Bool) (i : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (ok2, i1) => mach.all_in_slots_loop.body locs set ok2 i1)
+    (fun (ok2, i1) => mach.all_call_preserved_loop.body target webs locs set
+      ok2 i1)
     (ok1, i)
 
-/-- [beamc_core::mach::all_in_slots]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1153:0-1164:1 -/
+/-- [beamc_core::mach::all_call_preserved]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 1233:0-1247:1 -/
 @[reducible]
-def mach.all_in_slots
+def mach.all_call_preserved
+  (target : Target) (webs : lower_rt.BsWebs)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (set : Slice ssa.ValId) :
   Result Bool
   := do
-  mach.all_in_slots_loop locs set true 0#usize
+  mach.all_call_preserved_loop target webs locs set true 0#usize
 
 /-- [beamc_core::mach::validate_block]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1182:4-1201:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1266:4-1285:5 -/
 @[rust_loop_body]
 def mach.validate_block_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (webs : lower_rt.BsWebs)
+  (v3 : alloc.vec.Vec ssa.ValType) (webs : lower_rt.BsWebs) (target : Target)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (b : Std.Usize)
   (v4 : alloc.vec.Vec ssa.SsaInstr) (det : lower_rt.BlockLive)
   (stamp : mach.Stamp) (ok1 : Bool) (k : Std.Usize) :
@@ -54555,7 +56583,7 @@ def mach.validate_block_loop.body
               val_types := v3
             } det b k
         let s := alloc.vec.Vec.deref across
-        let b3 ← mach.all_in_slots locs s
+        let b3 ← mach.all_call_preserved target webs locs s
         if b3
         then ok ok2
         else ok false
@@ -54565,13 +56593,13 @@ def mach.validate_block_loop.body
   else ok (done (ok1, stamp))
 
 /-- [beamc_core::mach::validate_block]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1182:4-1201:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1266:4-1285:5 -/
 @[rust_loop]
 def mach.validate_block_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (webs : lower_rt.BsWebs)
+  (v3 : alloc.vec.Vec ssa.ValType) (webs : lower_rt.BsWebs) (target : Target)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (stamp : mach.Stamp)
   (b : Std.Usize) (v4 : alloc.vec.Vec ssa.SsaInstr) (det : lower_rt.BlockLive)
   (ok1 : Bool) (k : Std.Usize) :
@@ -54579,15 +56607,15 @@ def mach.validate_block_loop
   := do
   loop
     (fun (stamp1, ok2, k1) => mach.validate_block_loop.body fi i i1 i2 cc v v1
-      v2 v3 webs locs b v4 det stamp1 ok2 k1)
+      v2 v3 webs target locs b v4 det stamp1 ok2 k1)
     (stamp, ok1, k)
 
 /-- [beamc_core::mach::validate_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1166:0-1203:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1249:0-1287:1 -/
 def mach.validate_block
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
-  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (stamp : mach.Stamp)
-  (b : Std.Usize) :
+  (target : Target) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
+  (stamp : mach.Stamp) (b : Std.Usize) :
   Result (Bool × mach.Stamp)
   := do
   let blk ←
@@ -54601,7 +56629,7 @@ def mach.validate_block
   let s2 := alloc.vec.Vec.deref blk.params
   let (params_ok, stamp3) ← mach.stamp_vals stamp2 locs s2
   mach.validate_block_loop f.id f.mod_atom f.fun_atom f.arity f.conv
-    f.param_types f.ret_types f.blocks f.val_types webs locs stamp3 b
+    f.param_types f.ret_types f.blocks f.val_types webs target locs stamp3 b
     blk.instrs det (live_ok && params_ok) 0#usize
 
 /-- [beamc_core::witness::{impl core::clone::Clone for beamc_core::witness::PhysLoc}::clone]:
@@ -54630,7 +56658,7 @@ impl_def ssa.FuncId.Insts.CoreCmpPartialEqFuncId : core.cmp.PartialEq
 }
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1241:4-1269:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 1325:4-1353:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.validate_regalloc_w_loop0.body
@@ -54709,7 +56737,7 @@ def mach.validate_regalloc_w_loop0.body
   else ok (done (locs, ok1, fpr))
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1241:4-1269:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 1325:4-1353:5
     Visibility: public -/
 @[rust_loop]
 def mach.validate_regalloc_w_loop0
@@ -54726,7 +56754,7 @@ def mach.validate_regalloc_w_loop0
     (locs, prev, ok1, fpr, i1)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1286:8-1289:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 1370:8-1373:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.validate_regalloc_w_loop1_loop0.body
@@ -54746,7 +56774,7 @@ def mach.validate_regalloc_w_loop1_loop0.body
   else ok (done (blk.instrs, defs))
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1286:8-1289:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 1370:8-1373:9
     Visibility: public -/
 @[rust_loop]
 def mach.validate_regalloc_w_loop1_loop0
@@ -54758,7 +56786,7 @@ def mach.validate_regalloc_w_loop1_loop0
     (defs, p)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1291:8-1294:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 1375:8-1378:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.validate_regalloc_w_loop1_loop1.body
@@ -54779,7 +56807,7 @@ def mach.validate_regalloc_w_loop1_loop1.body
   else ok (done defs)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1291:8-1294:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 1375:8-1378:9
     Visibility: public -/
 @[rust_loop]
 def mach.validate_regalloc_w_loop1_loop1
@@ -54792,7 +56820,7 @@ def mach.validate_regalloc_w_loop1_loop1
     (defs, k)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1296:8-1301:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 1380:8-1385:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.validate_regalloc_w_loop1_loop2.body
@@ -54819,7 +56847,7 @@ def mach.validate_regalloc_w_loop1_loop2.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1296:8-1301:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 1380:8-1385:9
     Visibility: public -/
 @[rust_loop]
 def mach.validate_regalloc_w_loop1_loop2
@@ -54833,7 +56861,7 @@ def mach.validate_regalloc_w_loop1_loop2
     (ok1, d)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1282:4-1303:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 1366:4-1387:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.validate_regalloc_w_loop1.body
@@ -54858,7 +56886,7 @@ def mach.validate_regalloc_w_loop1.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1282:4-1303:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 1366:4-1387:5
     Visibility: public -/
 @[rust_loop]
 def mach.validate_regalloc_w_loop1
@@ -54872,7 +56900,7 @@ def mach.validate_regalloc_w_loop1
     (ok1, b)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1315:4-1320:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 1399:4-1404:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.validate_regalloc_w_loop2.body
@@ -54880,8 +56908,9 @@ def mach.validate_regalloc_w_loop2.body
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (lv : lower_rt.Liveness)
-  (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (ok1 : Bool) (b : Std.Usize) (stamp : mach.Stamp) :
+  (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (ok1 : Bool) (b : Std.Usize)
+  (stamp : mach.Stamp) :
   Result (ControlFlow (Bool × Std.Usize × mach.Stamp) Bool)
   := do
   let i3 := alloc.vec.Vec.len v2
@@ -54899,7 +56928,7 @@ def mach.validate_regalloc_w_loop2.body
           ret_types := v1,
           blocks := v2,
           val_types := v3
-        } lv webs locs stamp b
+        } lv webs target locs stamp b
     let ok2 ← if b1
                 then ok ok1
                 else ok false
@@ -54908,7 +56937,7 @@ def mach.validate_regalloc_w_loop2.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::validate_regalloc_w]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1315:4-1320:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 1399:4-1404:5
     Visibility: public -/
 @[rust_loop]
 def mach.validate_regalloc_w_loop2
@@ -54916,17 +56945,18 @@ def mach.validate_regalloc_w_loop2
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (lv : lower_rt.Liveness)
-  (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (ok1 : Bool) (b : Std.Usize) (stamp : mach.Stamp) :
+  (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (ok1 : Bool) (b : Std.Usize)
+  (stamp : mach.Stamp) :
   Result Bool
   := do
   loop
     (fun (ok2, b1, stamp1) => mach.validate_regalloc_w_loop2.body fi i i1 i2 cc
-      v v1 v2 v3 lv webs locs ok2 b1 stamp1)
+      v v1 v2 v3 lv webs target locs ok2 b1 stamp1)
     (ok1, b, stamp)
 
 /-- [beamc_core::mach::validate_regalloc_w]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1218:0-1327:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 1302:0-1411:1
     Visibility: public -/
 def mach.validate_regalloc_w
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -54986,7 +57016,7 @@ def mach.validate_regalloc_w
               let ok3 ←
                 mach.validate_regalloc_w_loop2 f.id f.mod_atom f.fun_atom
                   f.arity f.conv f.param_types f.ret_types f.blocks f.val_types
-                  lv webs locs1 ok2 0#usize { marks := v, cur := 0#u32 }
+                  lv webs target locs1 ok2 0#usize { marks := v, cur := 0#u32 }
               if ok3
               then ok (core.result.Result.Ok locs1)
               else
@@ -55006,7 +57036,7 @@ def mach.validate_regalloc_w
             ok (core.result.Result.Err ce)
 
 /-- Trait implementation: [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::MLoc> for beamc_core::mach::MLoc}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1333:29-1333:38 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1417:29-1417:38 -/
 @[reducible]
 impl_def mach.MLoc.Insts.CoreCmpPartialEqMLoc : core.cmp.PartialEq mach.MLoc
   mach.MLoc := {
@@ -55016,14 +57046,14 @@ impl_def mach.MLoc.Insts.CoreCmpPartialEqMLoc : core.cmp.PartialEq mach.MLoc
 }
 
 /-- [beamc_core::mach::ATOM_TRUE_TERM]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1359:0-1359:47 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1443:0-1443:47 -/
 @[global_simps, irreducible]
 def mach.ATOM_TRUE_TERM : Result Std.U64 := do
   let i ← 1#u64 <<< 6#i32
   ok (i ||| 11#u64)
 
 /-- [beamc_core::mach::folded_prim_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1438:0-1469:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1522:0-1553:1 -/
 def mach.folded_prim_cmp
   (consts : Slice (Option Std.U64)) (cmp : ssa.CmpOp) (args : Slice ssa.ValId)
   :
@@ -55096,7 +57126,7 @@ def mach.folded_prim_cmp
         else ok none
 
 /-- [beamc_core::mach::folded_operand]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1363:0-1436:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 1447:0-1520:1
     Visibility: public -/
 def mach.folded_operand
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr)
@@ -55302,7 +57332,7 @@ def mach.folded_operand
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::mach::folded_const_side]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1472:0-1495:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1556:0-1579:1 -/
 def mach.folded_const_side
   (ins : ssa.SsaInstr) (other : ssa.ValId) : Result (Option ssa.ValId) := do
   match ins with
@@ -55371,7 +57401,7 @@ def mach.folded_const_side
       else ok (some vi)
 
 /-- [beamc_core::mach::count_imm_moves]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1582:4-1587:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1666:4-1671:5 -/
 @[rust_loop_body]
 def mach.count_imm_moves_loop.body
   (consts : Slice (Option Std.U64)) (vals : Slice ssa.ValId)
@@ -55399,7 +57429,7 @@ def mach.count_imm_moves_loop.body
   else ok (done folded)
 
 /-- [beamc_core::mach::count_imm_moves]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1582:4-1587:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1666:4-1671:5 -/
 @[rust_loop]
 def mach.count_imm_moves_loop
   (consts : Slice (Option Std.U64)) (vals : Slice ssa.ValId)
@@ -55412,7 +57442,7 @@ def mach.count_imm_moves_loop
     (folded, k)
 
 /-- [beamc_core::mach::count_imm_moves]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1580:0-1588:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1664:0-1672:1 -/
 @[reducible]
 def mach.count_imm_moves
   (consts : Slice (Option Std.U64)) (vals : Slice ssa.ValId)
@@ -55422,7 +57452,7 @@ def mach.count_imm_moves
   mach.count_imm_moves_loop consts vals folded 0#usize
 
 /-- [beamc_core::mach::spilled_const_remat_ok]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1592:0-1604:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1676:0-1688:1 -/
 def mach.spilled_const_remat_ok
   (target : Target) (bits : Std.U64) (uses : Std.U32) : Result Bool := do
   if uses <= 1#u32
@@ -55454,7 +57484,7 @@ def mach.spilled_const_remat_ok
            else ok false
 
 /-- [beamc_core::mach::count_instruction_imm_moves]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1606:0-1616:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1690:0-1700:1 -/
 def mach.count_instruction_imm_moves
   (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr)
   (folded : Slice Std.U32) :
@@ -55560,7 +57590,7 @@ def mach.count_instruction_imm_moves
     | ssa.PrimOp.NifStart => ok folded
 
 /-- [beamc_core::mach::small_match_result]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1618:0-1640:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1702:0-1724:1 -/
 def mach.small_match_result
   (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs)
   (instrs : Slice ssa.SsaInstr) (k : Std.Usize) :
@@ -55689,7 +57719,7 @@ def mach.small_match_result
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::mach::position_result]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1642:0-1657:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1726:0-1741:1 -/
 def mach.position_result
   (webs : lower_rt.BsWebs) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (dsts : Slice ssa.ValId) :
@@ -55764,7 +57794,7 @@ def mach.position_result
   | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::mach::record_position_result]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1659:0-1671:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1743:0-1755:1 -/
 def mach.record_position_result
   (webs : lower_rt.BsWebs) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (dsts : Slice ssa.ValId) (pos_ok : Slice Bool) (pos_web : Slice Std.U32) :
@@ -55782,7 +57812,7 @@ def mach.record_position_result
     ok (pos_ok1, pos_web1)
 
 /-- [beamc_core::mach::count_plan_uses]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1688:12-1691:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1772:12-1775:13 -/
 @[rust_loop_body]
 def mach.count_plan_uses_loop0_loop0_loop0.body
   (us : alloc.vec.Vec ssa.ValId) (total : alloc.vec.Vec Std.U32)
@@ -55807,7 +57837,7 @@ def mach.count_plan_uses_loop0_loop0_loop0.body
   else ok (done total)
 
 /-- [beamc_core::mach::count_plan_uses]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1688:12-1691:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1772:12-1775:13 -/
 @[rust_loop]
 def mach.count_plan_uses_loop0_loop0_loop0
   (total : alloc.vec.Vec Std.U32) (us : alloc.vec.Vec ssa.ValId)
@@ -55820,7 +57850,7 @@ def mach.count_plan_uses_loop0_loop0_loop0
     (total, u)
 
 /-- [beamc_core::mach::count_plan_uses]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1683:8-1699:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1767:8-1783:9 -/
 @[rust_loop_body]
 def mach.count_plan_uses_loop0_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -55878,7 +57908,7 @@ def mach.count_plan_uses_loop0_loop0.body
   else ok (done (total, folded, blk.term))
 
 /-- [beamc_core::mach::count_plan_uses]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1683:8-1699:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1767:8-1783:9 -/
 @[rust_loop]
 def mach.count_plan_uses_loop0_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -55895,7 +57925,7 @@ def mach.count_plan_uses_loop0_loop0
     (total, folded, k)
 
 /-- [beamc_core::mach::count_plan_uses]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1703:8-1706:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1787:8-1790:9 -/
 @[rust_loop_body]
 def mach.count_plan_uses_loop0_loop1.body
   (tu : alloc.vec.Vec ssa.ValId) (total : alloc.vec.Vec Std.U32)
@@ -55920,7 +57950,7 @@ def mach.count_plan_uses_loop0_loop1.body
   else ok (done total)
 
 /-- [beamc_core::mach::count_plan_uses]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1703:8-1706:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1787:8-1790:9 -/
 @[rust_loop]
 def mach.count_plan_uses_loop0_loop1
   (total : alloc.vec.Vec Std.U32) (tu : alloc.vec.Vec ssa.ValId)
@@ -55932,7 +57962,7 @@ def mach.count_plan_uses_loop0_loop1
     (total, u)
 
 /-- [beamc_core::mach::count_plan_uses]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1717:16-1720:17 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1801:16-1804:17 -/
 @[rust_loop_body]
 def mach.count_plan_uses_loop0_loop2.body
   (consts : Slice (Option Std.U64)) (cases : alloc.vec.Vec ssa.SwitchCase)
@@ -55955,7 +57985,7 @@ def mach.count_plan_uses_loop0_loop2.body
   else ok (done folded)
 
 /-- [beamc_core::mach::count_plan_uses]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1717:16-1720:17 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1801:16-1804:17 -/
 @[rust_loop]
 def mach.count_plan_uses_loop0_loop2
   (consts : Slice (Option Std.U64)) (folded : alloc.vec.Vec Std.U32)
@@ -55968,7 +57998,7 @@ def mach.count_plan_uses_loop0_loop2
     (folded, ci)
 
 /-- [beamc_core::mach::count_plan_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1680:4-1726:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1764:4-1810:5 -/
 @[rust_loop_body]
 def mach.count_plan_uses_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -56051,7 +58081,7 @@ def mach.count_plan_uses_loop0.body
   else ok (done (total, folded))
 
 /-- [beamc_core::mach::count_plan_uses]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1680:4-1726:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1764:4-1810:5 -/
 @[rust_loop]
 def mach.count_plan_uses_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -56068,7 +58098,7 @@ def mach.count_plan_uses_loop0
     (total, folded, b)
 
 /-- [beamc_core::mach::count_plan_uses]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1673:0-1728:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1757:0-1812:1 -/
 def mach.count_plan_uses
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
@@ -56081,7 +58111,7 @@ def mach.count_plan_uses
     f.param_types f.ret_types f.blocks f.val_types consts total total 0#usize
 
 /-- [beamc_core::mach::plan_skip_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1742:4-1756:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1826:4-1840:5 -/
 @[rust_loop_body]
 def mach.plan_skip_defs_loop.body
   (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -56144,7 +58174,7 @@ def mach.plan_skip_defs_loop.body
   else ok (done skip_def)
 
 /-- [beamc_core::mach::plan_skip_defs]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1742:4-1756:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1826:4-1840:5 -/
 @[rust_loop]
 def mach.plan_skip_defs_loop
   (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -56159,7 +58189,7 @@ def mach.plan_skip_defs_loop
     (skip_def, v)
 
 /-- [beamc_core::mach::plan_skip_defs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1730:0-1758:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1814:0-1842:1 -/
 def mach.plan_skip_defs
   (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
   (target : Target) (consts : Slice (Option Std.U64)) (total : Slice Std.U32)
@@ -56173,7 +58203,7 @@ def mach.plan_skip_defs
     0#usize
 
 /-- [beamc_core::mach::is_line_instr]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1760:0-1762:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1844:0-1846:1 -/
 def mach.is_line_instr (instr : ssa.SsaInstr) : Result Bool := do
   match instr with
   | ssa.SsaInstr.ConstSmall _ _ => ok false
@@ -56210,7 +58240,7 @@ def mach.is_line_instr (instr : ssa.SsaInstr) : Result Bool := do
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::mach::last_semantic_instr]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1767:4-1772:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1851:4-1856:5 -/
 @[rust_loop_body]
 def mach.last_semantic_instr_loop.body
   (instrs : Slice ssa.SsaInstr) (last : Std.Usize) (k : Std.Usize) :
@@ -56229,7 +58259,7 @@ def mach.last_semantic_instr_loop.body
   else ok (done last)
 
 /-- [beamc_core::mach::last_semantic_instr]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1767:4-1772:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1851:4-1856:5 -/
 @[rust_loop]
 def mach.last_semantic_instr_loop
   (instrs : Slice ssa.SsaInstr) (last : Std.Usize) (k : Std.Usize) :
@@ -56240,14 +58270,14 @@ def mach.last_semantic_instr_loop
     (last, k)
 
 /-- [beamc_core::mach::last_semantic_instr]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1764:0-1774:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1848:0-1858:1 -/
 @[reducible]
 def mach.last_semantic_instr
   (instrs : Slice ssa.SsaInstr) : Result Std.Usize := do
   mach.last_semantic_instr_loop instrs core.num.Usize.MAX 0#usize
 
 /-- [beamc_core::mach::single_condition_def]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1776:0-1780:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1860:0-1864:1 -/
 def mach.single_condition_def
   (instr : ssa.SsaInstr) (cond : ssa.ValId) : Result Bool := do
   let defs ← lower_rt.instr_defs instr (alloc.vec.Vec.new ssa.ValId)
@@ -56261,7 +58291,7 @@ def mach.single_condition_def
   else ok false
 
 /-- [beamc_core::mach::bs_test_ctx]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6188:0-6208:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6277:0-6297:1 -/
 def mach.bs_test_ctx
   (webs : lower_rt.BsWebs) (ins : ssa.SsaInstr) :
   Result (Std.U32 × ssa.ValId)
@@ -56374,7 +58404,7 @@ def mach.bs_test_ctx
     else ok (core.num.U32.MAX, 0#u32)
 
 /-- [beamc_core::mach::simple_branch_fusion]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1782:0-1799:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1866:0-1883:1 -/
 def mach.simple_branch_fusion
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
   (consts : Slice (Option Std.U64)) (instr : ssa.SsaInstr) (cond : ssa.ValId) :
@@ -56396,7 +58426,7 @@ def mach.simple_branch_fusion
   else ok false
 
 /-- [beamc_core::mach::fused_block_instr]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1801:0-1821:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1885:0-1905:1 -/
 def mach.fused_block_instr
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
   (consts : Slice (Option Std.U64)) (total : Slice Std.U32) (block : Std.Usize)
@@ -56440,7 +58470,7 @@ def mach.fused_block_instr
     | ssa.SsaTerm.TailCallBif _ _ _ => ok core.num.Usize.MAX
 
 /-- [beamc_core::mach::plan_fused]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1826:4-1829:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1910:4-1913:5 -/
 @[rust_loop_body]
 def mach.plan_fused_loop.body
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
@@ -56459,7 +58489,7 @@ def mach.plan_fused_loop.body
   else ok (done fused)
 
 /-- [beamc_core::mach::plan_fused]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1826:4-1829:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1910:4-1913:5 -/
 @[rust_loop]
 def mach.plan_fused_loop
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
@@ -56473,7 +58503,7 @@ def mach.plan_fused_loop
     (fused, b)
 
 /-- [beamc_core::mach::plan_fused]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1823:0-1831:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1907:0-1915:1 -/
 @[reducible]
 def mach.plan_fused
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
@@ -56484,7 +58514,7 @@ def mach.plan_fused
     0#usize
 
 /-- [beamc_core::mach::plan_small]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1841:8-1846:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1925:8-1930:9 -/
 @[rust_loop_body]
 def mach.plan_small_loop0_loop0.body
   (webs : lower_rt.BsWebs) (consts : Slice (Option Std.U64))
@@ -56511,7 +58541,7 @@ def mach.plan_small_loop0_loop0.body
   else ok (done small)
 
 /-- [beamc_core::mach::plan_small]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1841:8-1846:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1925:8-1930:9 -/
 @[rust_loop]
 def mach.plan_small_loop0_loop0
   (webs : lower_rt.BsWebs) (consts : Slice (Option Std.U64))
@@ -56524,7 +58554,7 @@ def mach.plan_small_loop0_loop0
     (small, k)
 
 /-- [beamc_core::mach::plan_small]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1838:4-1848:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1922:4-1932:5 -/
 @[rust_loop_body]
 def mach.plan_small_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (webs : lower_rt.BsWebs)
@@ -56544,7 +58574,7 @@ def mach.plan_small_loop0.body
   else ok (done small)
 
 /-- [beamc_core::mach::plan_small]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1838:4-1848:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1922:4-1932:5 -/
 @[rust_loop]
 def mach.plan_small_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (webs : lower_rt.BsWebs)
@@ -56557,7 +58587,7 @@ def mach.plan_small_loop0
     (small, b)
 
 /-- [beamc_core::mach::plan_small]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1833:0-1850:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1917:0-1934:1 -/
 def mach.plan_small
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
   (consts : Slice (Option Std.U64)) :
@@ -56569,7 +58599,7 @@ def mach.plan_small
   mach.plan_small_loop0 f.blocks webs consts small 0#usize
 
 /-- [beamc_core::mach::count_raw_position_use]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1927:0-1944:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2011:0-2028:1 -/
 def mach.count_raw_position_use
   (webs : lower_rt.BsWebs) (instr : ssa.SsaInstr) (pos_ok : Slice Bool)
   (pos_web : Slice Std.U32) (pos_uses : Slice Std.U32) :
@@ -56692,7 +58722,7 @@ def mach.count_raw_position_use
     | ssa.PrimOp.NifStart => ok pos_uses
 
 /-- [beamc_core::mach::plan_raw_positions]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1911:8-1914:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1995:8-1998:9 -/
 @[rust_loop_body]
 def mach.plan_raw_positions_loop0_loop0.body
   (webs : lower_rt.BsWebs) (pos_ok : Slice Bool) (pos_web : Slice Std.U32)
@@ -56714,7 +58744,7 @@ def mach.plan_raw_positions_loop0_loop0.body
   else ok (done pos_uses)
 
 /-- [beamc_core::mach::plan_raw_positions]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1911:8-1914:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1995:8-1998:9 -/
 @[rust_loop]
 def mach.plan_raw_positions_loop0_loop0
   (webs : lower_rt.BsWebs) (pos_ok : Slice Bool) (pos_web : Slice Std.U32)
@@ -56727,7 +58757,7 @@ def mach.plan_raw_positions_loop0_loop0
     (pos_uses, k)
 
 /-- [beamc_core::mach::plan_raw_positions]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1908:4-1916:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1992:4-2000:5 -/
 @[rust_loop_body]
 def mach.plan_raw_positions_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (webs : lower_rt.BsWebs)
@@ -56750,7 +58780,7 @@ def mach.plan_raw_positions_loop0.body
   else ok (done pos_uses)
 
 /-- [beamc_core::mach::plan_raw_positions]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1908:4-1916:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1992:4-2000:5 -/
 @[rust_loop]
 def mach.plan_raw_positions_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (webs : lower_rt.BsWebs)
@@ -56764,7 +58794,7 @@ def mach.plan_raw_positions_loop0
     (pos_uses, b)
 
 /-- [beamc_core::mach::plan_raw_positions]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1920:4-1923:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2004:4-2007:5 -/
 @[rust_loop_body]
 def mach.plan_raw_positions_loop1.body
   (total : Slice Std.U32) (pos_ok : Slice Bool) (nv : Std.Usize)
@@ -56796,7 +58826,7 @@ def mach.plan_raw_positions_loop1.body
   else ok (done raw_pos)
 
 /-- [beamc_core::mach::plan_raw_positions]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1920:4-1923:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2004:4-2007:5 -/
 @[rust_loop]
 def mach.plan_raw_positions_loop1
   (total : Slice Std.U32) (pos_ok : Slice Bool) (nv : Std.Usize)
@@ -56810,7 +58840,7 @@ def mach.plan_raw_positions_loop1
     (raw_pos, v)
 
 /-- [beamc_core::mach::plan_raw_positions]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1895:0-1925:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1979:0-2009:1 -/
 def mach.plan_raw_positions
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (total : Slice Std.U32)
   (pos_ok : Slice Bool) (pos_web : Slice Std.U32) :
@@ -56827,7 +58857,7 @@ def mach.plan_raw_positions
   mach.plan_raw_positions_loop1 total pos_ok nv pos_uses1 raw_pos 0#usize
 
 /-- [beamc_core::mach::plan_matches]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1872:8-1888:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1956:8-1972:9 -/
 @[rust_loop_body]
 def mach.plan_matches_loop0_loop0.body
   (webs : lower_rt.BsWebs) (small : Slice Bool) (total : Slice Std.U32)
@@ -57007,7 +59037,7 @@ def mach.plan_matches_loop0_loop0.body
   else ok (done (bs_raw_into, unbox_noop, pos_ok, pos_web))
 
 /-- [beamc_core::mach::plan_matches]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1872:8-1888:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1956:8-1972:9 -/
 @[rust_loop]
 def mach.plan_matches_loop0_loop0
   (webs : lower_rt.BsWebs) (small : Slice Bool) (total : Slice Std.U32)
@@ -57024,7 +59054,7 @@ def mach.plan_matches_loop0_loop0
     (bs_raw_into, unbox_noop, pos_ok, pos_web, k)
 
 /-- [beamc_core::mach::plan_matches]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1869:4-1890:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1953:4-1974:5 -/
 @[rust_loop_body]
 def mach.plan_matches_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (webs : lower_rt.BsWebs)
@@ -57051,7 +59081,7 @@ def mach.plan_matches_loop0.body
   else ok (done (bs_raw_into, unbox_noop, pos_ok, pos_web))
 
 /-- [beamc_core::mach::plan_matches]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1869:4-1890:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1953:4-1974:5 -/
 @[rust_loop]
 def mach.plan_matches_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (webs : lower_rt.BsWebs)
@@ -57069,7 +59099,7 @@ def mach.plan_matches_loop0
     (bs_raw_into, unbox_noop, pos_ok, pos_web, b)
 
 /-- [beamc_core::mach::plan_matches]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1858:0-1893:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1942:0-1977:1 -/
 def mach.plan_matches
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (small : Slice Bool)
   (total : Slice Std.U32) :
@@ -57093,7 +59123,7 @@ def mach.plan_matches
   ok { bs_raw_into := bs_raw_into1, unbox_noop := unbox_noop1, raw_pos }
 
 /-- [beamc_core::mach::plan_predecessors]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1958:8-1963:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2042:8-2047:9 -/
 @[rust_loop_body]
 def mach.plan_predecessors_loop0_loop0.body
   (v : alloc.vec.Vec ssa.SsaInstr) (ts : alloc.vec.Vec ssa.BlockId)
@@ -57117,7 +59147,7 @@ def mach.plan_predecessors_loop0_loop0.body
   else ok (done ts)
 
 /-- [beamc_core::mach::plan_predecessors]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1958:8-1963:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2042:8-2047:9 -/
 @[rust_loop]
 def mach.plan_predecessors_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaInstr) (ts : alloc.vec.Vec ssa.BlockId)
@@ -57129,7 +59159,7 @@ def mach.plan_predecessors_loop0_loop0
     (ts, q)
 
 /-- [beamc_core::mach::plan_predecessors]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1965:8-1972:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2049:8-2056:9 -/
 @[rust_loop_body]
 def mach.plan_predecessors_loop0_loop1.body
   (nb : Std.Usize) (x : Std.Usize) (ts : alloc.vec.Vec ssa.BlockId)
@@ -57165,7 +59195,7 @@ def mach.plan_predecessors_loop0_loop1.body
   else ok (done (npred, last_pred))
 
 /-- [beamc_core::mach::plan_predecessors]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1965:8-1972:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2049:8-2056:9 -/
 @[rust_loop]
 def mach.plan_predecessors_loop0_loop1
   (nb : Std.Usize) (npred : alloc.vec.Vec Std.U32)
@@ -57179,7 +59209,7 @@ def mach.plan_predecessors_loop0_loop1
     (npred, last_pred, t)
 
 /-- [beamc_core::mach::plan_predecessors]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1953:4-1974:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2037:4-2058:5 -/
 @[rust_loop_body]
 def mach.plan_predecessors_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -57202,7 +59232,7 @@ def mach.plan_predecessors_loop0.body
   else ok (done (npred, last_pred))
 
 /-- [beamc_core::mach::plan_predecessors]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1953:4-1974:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2037:4-2058:5 -/
 @[rust_loop]
 def mach.plan_predecessors_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -57216,7 +59246,7 @@ def mach.plan_predecessors_loop0
     (npred, last_pred, x)
 
 /-- [beamc_core::mach::plan_predecessors]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1946:0-1976:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2030:0-2060:1 -/
 def mach.plan_predecessors
   (f : ssa.SsaFunction) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.Usize))
@@ -57231,7 +59261,7 @@ def mach.plan_predecessors
   mach.plan_predecessors_loop0 f.blocks nb npred last_pred 0#usize
 
 /-- [beamc_core::mach::make_plan]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 1978:0-1997:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2062:0-2081:1 -/
 def mach.make_plan
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (target : Target) :
@@ -57267,7 +59297,7 @@ def mach.make_plan
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::from_parts]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2030:12-2034:13; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2044:0-2090:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2114:12-2118:13; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2128:0-2177:1 -/
 def mach.Sel.from_parts
   (inputs : mach.SelectionInputs) (state : mach.SelectionState) :
   Result mach.Sel
@@ -57308,11 +59338,12 @@ def mach.Sel.from_parts
       leaf_skip := state.leaf_skip,
       elide_leaf := state.elide_leaf,
       rejoin := state.rejoin,
-      compact_cold := state.compact_cold
+      compact_cold := state.compact_cold,
+      elide_entry_reds := state.elide_entry_reds
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_parts]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2025:12-2028:13; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2044:0-2090:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2109:12-2112:13; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2128:0-2177:1 -/
 def mach.Sel.into_parts
   (self : mach.Sel) :
   Result (mach.SelectionInputs × mach.SelectionState)
@@ -57350,11 +59381,12 @@ def mach.Sel.into_parts
       leaf_skip := self.leaf_skip,
       elide_leaf := self.elide_leaf,
       rejoin := self.rejoin,
-      compact_cold := self.compact_cold
+      compact_cold := self.compact_cold,
+      elide_entry_reds := self.elide_entry_reds
     })
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_state]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2036:12-2039:13; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2044:0-2090:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2120:12-2123:13; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2128:0-2177:1 -/
 def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
   ok
     {
@@ -57388,11 +59420,12 @@ def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
       leaf_skip := self.leaf_skip,
       elide_leaf := self.elide_leaf,
       rejoin := self.rejoin,
-      compact_cold := self.compact_cold
+      compact_cold := self.compact_cold,
+      elide_entry_reds := self.elide_entry_reds
     }
 
 /-- [beamc_core::mach::fget]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2295:0-2322:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2382:0-2409:1 -/
 def mach.fget
   (s : mach.Sel) (v : ssa.ValId) (fscratch : Std.U8) :
   Result ((core.result.Result Std.U8 BeamcCore.Opt.CompileError) × mach.Sel)
@@ -57467,7 +59500,7 @@ def mach.fget
       ok (r1, s)
 
 /-- [beamc_core::mach::fdst]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2326:0-2331:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2413:0-2418:1 -/
 def mach.fdst
   (s : mach.Sel) (v : ssa.ValId) (fscratch : Std.U8) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
@@ -57490,7 +59523,7 @@ def mach.fdst
       Std.U8 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::arg_loc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2616:0-2626:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2703:0-2713:1 -/
 def mach.arg_loc
   (ri : mach.RegInfo) (i : Std.Usize) :
   Result (core.result.Result mach.MLoc BeamcCore.Opt.CompileError)
@@ -57528,7 +59561,7 @@ def mach.arg_loc
         ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::ret_loc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2628:0-2638:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2715:0-2725:1 -/
 def mach.ret_loc
   (ri : mach.RegInfo) (i : Std.Usize) :
   Result (core.result.Result mach.MLoc BeamcCore.Opt.CompileError)
@@ -57566,7 +59599,7 @@ def mach.ret_loc
         ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::select_abi_loc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2661:0-2668:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2748:0-2755:1 -/
 def mach.select_abi_loc
   (target : Target) (index : Std.Usize) (returns : Bool) :
   Result (core.result.Result mach.MLoc BeamcCore.Opt.CompileError)
@@ -57577,7 +59610,7 @@ def mach.select_abi_loc
   else mach.arg_loc ri index
 
 /-- [beamc_core::mach::abi_locs]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2644:4-2654:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2731:4-2741:5 -/
 @[rust_loop_body]
 def mach.abi_locs_loop.body
   (target : Target) (count : Std.Usize) (returns : Bool)
@@ -57597,7 +59630,7 @@ def mach.abi_locs_loop.body
   else ok (done (locations, none))
 
 /-- [beamc_core::mach::abi_locs]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2644:4-2654:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2731:4-2741:5 -/
 @[rust_loop]
 def mach.abi_locs_loop
   (target : Target) (count : Std.Usize) (returns : Bool)
@@ -57610,7 +59643,7 @@ def mach.abi_locs_loop
     (locations, i)
 
 /-- [beamc_core::mach::abi_locs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 2640:0-2659:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2727:0-2746:1 -/
 def mach.abi_locs
   (target : Target) (count : Std.Usize) (returns : Bool) :
   Result (core.result.Result (alloc.vec.Vec mach.MLoc) BeamcCore.Opt.CompileError)
@@ -57623,7 +59656,7 @@ def mach.abi_locs
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::unary_value_types]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3164:0-3175:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3253:0-3264:1 -/
 def mach.unary_value_types
   (types : Slice ssa.ValType) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
   (input : ssa.ValType) (output : ssa.ValType) :
@@ -57650,7 +59683,7 @@ def mach.unary_value_types
       else ok false
 
 /-- [beamc_core::mach::float_arithmetic_types]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3177:0-3182:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3266:0-3271:1 -/
 def mach.float_arithmetic_types
   (types : Slice ssa.ValType) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
   (arity : Std.Usize) :
@@ -57674,7 +59707,7 @@ def mach.float_arithmetic_types
       else ok false
 
 /-- [beamc_core::mach::inline_bif_types]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3184:0-3189:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3273:0-3278:1 -/
 def mach.inline_bif_types
   (types : Slice ssa.ValType) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
   (arity : Std.Usize) :
@@ -57698,7 +59731,7 @@ def mach.inline_bif_types
       else ok false
 
 /-- [beamc_core::mach::types_match]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3197:4-3202:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3286:4-3291:5 -/
 @[rust_loop_body]
 def mach.types_match_loop.body
   (types : Slice ssa.ValType) (vals : Slice ssa.ValId) (ts : Slice ssa.ValType)
@@ -57723,7 +59756,7 @@ def mach.types_match_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::types_match]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3197:4-3202:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3286:4-3291:5 -/
 @[rust_loop]
 def mach.types_match_loop
   (types : Slice ssa.ValType) (vals : Slice ssa.ValId) (ts : Slice ssa.ValType)
@@ -57735,7 +59768,7 @@ def mach.types_match_loop
     (ok1, i)
 
 /-- [beamc_core::mach::types_match]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3191:0-3204:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3280:0-3293:1 -/
 def mach.types_match
   (types : Slice ssa.ValType) (vals : Slice ssa.ValId) (ts : Slice ssa.ValType)
   :
@@ -57748,7 +59781,7 @@ def mach.types_match
   else mach.types_match_loop types vals ts true 0#usize
 
 /-- [beamc_core::mach::subtract_match_bits]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6377:0-6387:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6466:0-6476:1 -/
 def mach.subtract_match_bits
   (s : mach.Sel) (remaining : Std.U8) (scratch : Std.U8) (bits : Std.U64) :
   Result mach.Sel
@@ -57766,7 +59799,7 @@ def mach.subtract_match_bits
       mach.emit s1 (mach.MachOp.AluRR mach.AluOp.Sub remaining scratch)
 
 /-- [beamc_core::mach::cmp_s0_imm]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6367:0-6375:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6456:0-6464:1 -/
 def mach.cmp_s0_imm (s : mach.Sel) (imm : Std.U64) : Result mach.Sel := do
   let i ← 1#u64 <<< 31#i32
   if imm < i
@@ -57778,7 +59811,7 @@ def mach.cmp_s0_imm (s : mach.Sel) (imm : Std.U64) : Result mach.Sel := do
     mach.emit s1 (mach.MachOp.CmpRR s.ri.s0 s.ri.s1)
 
 /-- [beamc_core::mach::bs_remaining]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6313:0-6319:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6402:0-6408:1 -/
 def mach.bs_remaining (s : mach.Sel) (c : ssa.ValId) : Result mach.Sel := do
   let ms ← mach.ms_off s c
   let (r, s1) ← mach.bs_off_reg s c s.ri.s1
@@ -57787,7 +59820,7 @@ def mach.bs_remaining (s : mach.Sel) (c : ssa.ValId) : Result mach.Sel := do
   mach.emit s2 (mach.MachOp.AluRR mach.AluOp.Sub s.ri.s0 r)
 
 /-- [beamc_core::mach::bs_emit_test]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6391:0-6431:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6480:0-6520:1 -/
 def mach.bs_emit_test
   (s : mach.Sel) (op : ssa.PrimOp) (c : ssa.ValId) :
   Result ((core.result.Result mach.Cond BeamcCore.Opt.CompileError) × mach.Sel)
@@ -57926,7 +59959,7 @@ def mach.bs_emit_test
     let i1 ← 1#u64 <<< 31#i32
     let (lp, sf, s2, s3, s4, i2, i3, i4, i5, i6, i7, i8, i9, s5, i10, i11, s6,
       t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, bl,
-      i18, i19, i20, v6, v7, bw, i21, v8, o, o1, i22, b2, v9, b3) ←
+      i18, i19, i20, v6, v7, bw, i21, v8, o, o1, i22, b2, v9, b3, b4) ←
       if m < i1
       then
         do
@@ -57941,7 +59974,7 @@ def mach.bs_emit_test
           s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block, s7.prims,
           s7.jump_tables, s7.webs, s7.web_base, s7.web_loc, s7.bs_bound,
           s7.heap_context, s7.leaf_skip, s7.elide_leaf, s7.rejoin,
-          s7.compact_cold)
+          s7.compact_cold, s7.elide_entry_reds)
       else
         do
         let s7 ← mach.emit s1 (mach.MachOp.MovRI s.ri.s1 m)
@@ -57956,7 +59989,7 @@ def mach.bs_emit_test
           s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block, s8.prims,
           s8.jump_tables, s8.webs, s8.web_base, s8.web_loc, s8.bs_bound,
           s8.heap_context, s8.leaf_skip, s8.elide_leaf, s8.rejoin,
-          s8.compact_cold)
+          s8.compact_cold, s8.elide_entry_reds)
     let s7 ←
       mach.emit
         {
@@ -58010,7 +60043,8 @@ def mach.bs_emit_test
           leaf_skip := i22,
           elide_leaf := b2,
           rejoin := v9,
-          compact_cold := b3
+          compact_cold := b3,
+          elide_entry_reds := b4
         } (mach.MachOp.CmpRI s.ri.s0 0#i32)
     ok (core.result.Result.Ok mach.Cond.Eq, s7)
   | ssa.PrimOp.BsEnsureAtLeast bits unit =>
@@ -58054,7 +60088,7 @@ def mach.bs_emit_test
     ok (core.result.Result.Err ce, s1)
 
 /-- [beamc_core::mach::emit_float_cmp_flags]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3263:0-3276:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3352:0-3365:1 -/
 def mach.emit_float_cmp_flags
   (s : mach.Sel) (cmp : ssa.CmpOp) (args : Slice ssa.ValId) :
   Result ((core.result.Result mach.Cond BeamcCore.Opt.CompileError) × mach.Sel)
@@ -58151,7 +60185,7 @@ def mach.emit_float_cmp_flags
     ok (r1, s)
 
 /-- [beamc_core::mach::emit_compare]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3207:0-3261:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3296:0-3350:1 -/
 def mach.emit_compare
   (s : mach.Sel) (ins : ssa.SsaInstr) :
   Result ((core.result.Result mach.Cond BeamcCore.Opt.CompileError) × mach.Sel)
@@ -58674,7 +60708,7 @@ def mach.emit_compare
         ok (core.result.Result.Err ce, s)
 
 /-- [beamc_core::mach::emit_small_term_lt]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4006:0-4069:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4095:0-4158:1 -/
 def mach.emit_small_term_lt
   (s : mach.Sel) (lhs : ssa.ValId) (rhs : ssa.ValId) (folded : Option Std.I32)
   (lslow : Std.U32) :
@@ -58735,7 +60769,7 @@ def mach.emit_small_term_lt
       ok (r1, s1)
 
 /-- [beamc_core::mach::folded_term_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3806:0-3816:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3895:0-3905:1 -/
 def mach.folded_term_cmp
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr)
   (lt : Bool) :
@@ -58751,7 +60785,7 @@ def mach.folded_term_cmp
   else ok none
 
 /-- [beamc_core::mach::emit_compare_lt_term]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3280:0-3318:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3369:0-3407:1 -/
 def mach.emit_compare_lt_term
   (s : mach.Sel) (ins : ssa.SsaInstr) :
   Result ((core.result.Result mach.Cond BeamcCore.Opt.CompileError) × mach.Sel)
@@ -59235,7 +61269,7 @@ def mach.emit_compare_lt_term
       ok (core.result.Result.Err ce, s)
 
 /-- [beamc_core::mach::preserve_return_register]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3580:0-3586:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3669:0-3675:1 -/
 def mach.preserve_return_register
   (s : mach.Sel) (saved : Slice Std.U8) (result : Std.U8) (scratch : Std.U8) :
   Result (Std.U8 × mach.Sel)
@@ -59248,7 +61282,7 @@ def mach.preserve_return_register
   else ok (result, s)
 
 /-- [beamc_core::mach::preserve_call_result]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3576:0-3578:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3665:0-3667:1 -/
 def mach.preserve_call_result
   (s : mach.Sel) (saved : Slice Std.U8) (scratch : Std.U8) :
   Result (Std.U8 × mach.Sel)
@@ -59256,7 +61290,7 @@ def mach.preserve_call_result
   mach.preserve_return_register s saved s.ri.cret scratch
 
 /-- [beamc_core::mach::call_rt_preserving]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3322:0-3335:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3411:0-3424:1 -/
 def mach.call_rt_preserving
   (s : mach.Sel) (sym : mach.RtSym) (args : Slice mach.RtArg) (sp : Std.U32)
   (regs : Slice Std.U8) :
@@ -59277,7 +61311,7 @@ def mach.call_rt_preserving
     ok (r1, s2)
 
 /-- [beamc_core::mach::term_arith_symbol]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3363:0-3369:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3452:0-3458:1 -/
 def mach.term_arith_symbol (op : mach.AluOp) : Result mach.RtSym := do
   match op with
   | mach.AluOp.Add => ok mach.RtSym.BifAdd
@@ -59288,7 +61322,7 @@ def mach.term_arith_symbol (op : mach.AluOp) : Result mach.RtSym := do
   | mach.AluOp.Mul => ok mach.RtSym.BifMul
 
 /-- [beamc_core::mach::folded_arith_operand]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3371:0-3381:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3460:0-3470:1 -/
 def mach.folded_arith_operand
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr)
   (op : mach.AluOp) :
@@ -59303,7 +61337,7 @@ def mach.folded_arith_operand
   | mach.AluOp.Mul => ok none
 
 /-- [beamc_core::mach::overflow_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3383:0-3388:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3472:0-3477:1 -/
 def mach.overflow_label
   (s : mach.Sel) (overflow : Option ssa.BlockId) :
   Result (Std.U32 × mach.Sel)
@@ -59313,7 +61347,7 @@ def mach.overflow_label
   | some block => ok (block, s)
 
 /-- [beamc_core::mach::emit_tagged_arith]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3390:0-3456:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3479:0-3545:1 -/
 def mach.emit_tagged_arith
   (s : mach.Sel) (op : mach.AluOp) (s0 : Std.U8) (s1 : Std.U8) (slow : Std.U32)
   :
@@ -59354,7 +61388,7 @@ def mach.emit_tagged_arith
     ok (s1, s5)
 
 /-- [beamc_core::mach::sel_arith_term]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3458:0-3574:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3547:0-3663:1 -/
 def mach.sel_arith_term
   (s : mach.Sel) (ins : ssa.SsaInstr) (op : mach.AluOp) (dst : ssa.ValId)
   (lhs : ssa.ValId) (rhs : ssa.ValId) (overflow : Option ssa.BlockId) :
@@ -59758,7 +61792,7 @@ def mach.sel_arith_term
     ok (r1, s)
 
 /-- [beamc_core::mach::add_in_place_rhs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3588:0-3593:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3677:0-3682:1 -/
 def mach.add_in_place_rhs
   (op : mach.AluOp) (dst : mach.MLoc) (rhs : mach.MLoc) (distinct : Bool) :
   Result (Option Std.U8)
@@ -59784,7 +61818,7 @@ def mach.add_in_place_rhs
   | mach.AluOp.Mul => ok none
 
 /-- [beamc_core::mach::arithmetic_work_reg]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3595:0-3600:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3684:0-3689:1 -/
 def mach.arithmetic_work_reg
   (dst : mach.MLoc) (rhs : mach.MLoc) (same_input : Bool) (scratch : Std.U8) :
   Result Std.U8
@@ -59804,7 +61838,7 @@ def mach.arithmetic_work_reg
   | mach.MLoc.XExtra _ => ok scratch
 
 /-- [beamc_core::mach::i64_register_arithmetic]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3602:0-3607:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3691:0-3696:1 -/
 def mach.i64_register_arithmetic
   (op : mach.AluOp) (dst : Std.U8) (src : Std.U8) (checked : Bool) :
   Result mach.MachOp
@@ -59821,7 +61855,7 @@ def mach.i64_register_arithmetic
     else ok (mach.MachOp.AluRR op dst src)
 
 /-- [beamc_core::mach::location_register_or]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3609:0-3614:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3698:0-3703:1 -/
 def mach.location_register_or
   (location : mach.MLoc) (scratch : Std.U8) : Result Std.U8 := do
   match location with
@@ -59831,7 +61865,7 @@ def mach.location_register_or
   | mach.MLoc.XExtra _ => ok scratch
 
 /-- [beamc_core::mach::i64_immediate_lea]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3618:0-3633:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3707:0-3722:1 -/
 def mach.i64_immediate_lea
   (op : mach.AluOp) (imm : Std.I32) (dst : mach.MLoc) (lhs : mach.MLoc)
   (checked : Bool) :
@@ -59891,7 +61925,7 @@ def mach.i64_immediate_lea
     | mach.AluOp.Mul => ok none
 
 /-- [beamc_core::mach::i64_overflow_cond]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3684:0-3689:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3773:0-3778:1 -/
 def mach.i64_overflow_cond (op : mach.AluOp) : Result mach.Cond := do
   match op with
   | mach.AluOp.Add => ok mach.Cond.Ovf
@@ -59902,7 +61936,7 @@ def mach.i64_overflow_cond (op : mach.AluOp) : Result mach.Cond := do
   | mach.AluOp.Mul => ok mach.Cond.MulOvf
 
 /-- [beamc_core::mach::emit_i64_overflow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3691:0-3695:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3780:0-3784:1 -/
 def mach.emit_i64_overflow
   (s : mach.Sel) (op : mach.AluOp) (overflow : Option ssa.BlockId) :
   Result mach.Sel
@@ -59914,7 +61948,7 @@ def mach.emit_i64_overflow
     mach.emit s (mach.MachOp.Jcc c bb)
 
 /-- [beamc_core::mach::sel_arith_i64]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3635:0-3682:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3724:0-3771:1 -/
 def mach.sel_arith_i64
   (s : mach.Sel) (ins : ssa.SsaInstr) (op : mach.AluOp) (dst : ssa.ValId)
   (lhs : ssa.ValId) (rhs : ssa.ValId) (overflow : Option ssa.BlockId) :
@@ -60053,14 +62087,14 @@ def mach.sel_arith_i64
     ok (r1, s)
 
 /-- [beamc_core::mach::term_divrem_symbol]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3697:0-3699:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3786:0-3788:1 -/
 def mach.term_divrem_symbol (rem : Bool) : Result mach.RtSym := do
   if rem
   then ok mach.RtSym.BifRem
   else ok mach.RtSym.BifDiv
 
 /-- [beamc_core::mach::emit_div_minus_one]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3701:0-3723:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3790:0-3812:1 -/
 def mach.emit_div_minus_one
   (s : mach.Sel) (rem : Bool) (s0 : Std.U8) (s1 : Std.U8) (fail1 : ssa.BlockId)
   :
@@ -60075,7 +62109,7 @@ def mach.emit_div_minus_one
     mach.emit s4 (mach.MachOp.MovRR s0 s1)
 
 /-- [beamc_core::mach::sel_divrem]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3725:0-3797:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3814:0-3886:1 -/
 def mach.sel_divrem
   (s : mach.Sel) (rem : Bool) (dst : ssa.ValId) (lhs : ssa.ValId)
   (rhs : ssa.ValId) (fail1 : ssa.BlockId) :
@@ -60191,7 +62225,7 @@ def mach.sel_divrem
     ok (core.result.Result.Err ce, s)
 
 /-- [beamc_core::mach::emit_bool_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3799:0-3804:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3888:0-3893:1 -/
 def mach.emit_bool_cmp
   (s : mach.Sel) (ins : ssa.SsaInstr) (dst : ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -60209,14 +62243,14 @@ def mach.emit_bool_cmp
     ok (r1, s1)
 
 /-- [beamc_core::mach::term_cmp_mode]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3818:0-3820:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3907:0-3909:1 -/
 def mach.term_cmp_mode (lt : Bool) : Result mach.TermCmp := do
   if lt
   then ok mach.TermCmp.Lt
   else ok mach.TermCmp.Exact
 
 /-- [beamc_core::mach::sel_compact_term_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4071:0-4091:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4160:0-4180:1 -/
 def mach.sel_compact_term_cmp
   (s : mach.Sel) (mode : mach.TermCmp) (negate : Bool) (dst : ssa.ValId)
   (lhs : ssa.ValId) (rhs : ssa.ValId) :
@@ -60250,7 +62284,7 @@ def mach.sel_compact_term_cmp
     ok (r1, s2)
 
 /-- [beamc_core::mach::emit_term_cmp_negation]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4000:0-4004:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4089:0-4093:1 -/
 def mach.emit_term_cmp_negation
   (s : mach.Sel) (dst : Std.U8) (negate : Bool) : Result mach.Sel := do
   if negate
@@ -60258,7 +62292,7 @@ def mach.emit_term_cmp_negation
   else ok s
 
 /-- [beamc_core::mach::sel_term_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3946:0-3998:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4035:0-4087:1 -/
 def mach.sel_term_cmp
   (s : mach.Sel) (mode : mach.TermCmp) (negate : Bool) (dst : ssa.ValId)
   (lhs : ssa.ValId) (rhs : ssa.ValId) (folded : Option Std.I32) :
@@ -60431,7 +62465,7 @@ def mach.sel_term_cmp
         ok (r1, s4)
 
 /-- [beamc_core::mach::sel_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 3822:0-3851:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 3911:0-3940:1 -/
 def mach.sel_cmp
   (s : mach.Sel) (ins : ssa.SsaInstr) (lt : Bool) (dst : ssa.ValId)
   (lhs : ssa.ValId) (rhs : ssa.ValId) :
@@ -60509,7 +62543,7 @@ def mach.sel_cmp
         else mach.emit_bool_cmp s ins dst
 
 /-- [beamc_core::mach::exception_restore_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4144:0-4146:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4233:0-4235:1 -/
 def mach.exception_restore_label
   (s : mach.Sel) (target : Std.U32) (needs_restore : Bool) :
   Result (Std.U32 × mach.Sel)
@@ -60519,7 +62553,7 @@ def mach.exception_restore_label
   else ok (target, s)
 
 /-- [beamc_core::mach::emit_shared_restore_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4148:0-4155:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4237:0-4244:1 -/
 def mach.emit_shared_restore_label
   (s : mach.Sel) (exception : Std.U32) (target : Std.U32) (saved : Std.Usize) :
   Result ((Option Std.U32) × mach.Sel)
@@ -60535,7 +62569,7 @@ def mach.emit_shared_restore_label
       ok (some label, s2)
 
 /-- [beamc_core::mach::emit_bif_exception_restore]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4157:0-4177:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4246:0-4266:1 -/
 def mach.emit_bif_exception_restore
   (s : mach.Sel) (exception : Std.U32) (target : Std.U32)
   (shared : Option Std.U32) (saved : Slice Std.U8) (result : Std.U8) :
@@ -60555,7 +62589,7 @@ def mach.emit_bif_exception_restore
       mach.emit s2 (mach.MachOp.Jmp label)
 
 /-- [beamc_core::mach::sel_const]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7209:0-7217:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7298:0-7306:1 -/
 def mach.sel_const
   (s : mach.Sel) (dst : ssa.ValId) (bits : Std.U64) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -60580,7 +62614,7 @@ def mach.sel_const
       ok (r1, s)
 
 /-- [beamc_core::mach::sel_const_literal]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4250:0-4280:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4339:0-4369:1 -/
 def mach.sel_const_literal
   (s : mach.Sel) (dst : ssa.ValId) (lit : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -60729,7 +62763,7 @@ def mach.sel_const_literal
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_make_fun]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4282:0-4313:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4371:0-4402:1 -/
 def mach.sel_make_fun
   (s : mach.Sel) (dst : ssa.ValId) (callee : ssa.FuncId)
   (free : Slice ssa.ValId) :
@@ -60819,7 +62853,7 @@ def mach.sel_make_fun
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_float_box]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4478:0-4529:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4567:0-4618:1 -/
 def mach.sel_float_box
   (s : mach.Sel) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -60868,7 +62902,7 @@ def mach.sel_float_box
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_float_unbox]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4534:0-4656:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4623:0-4745:1 -/
 def mach.sel_float_unbox
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -60992,12 +63026,12 @@ def mach.sel_float_unbox
     ok (r1, s)
 
 /-- [beamc_core::mach::F64_ONE_BITS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 4659:0-4659:48 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4748:0-4748:48 -/
 @[global_simps, irreducible]
 def mach.F64_ONE_BITS : Std.U64 := 4607182418800017408#u64
 
 /-- [beamc_core::mach::jump_if_not_finite]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4666:0-4685:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4755:0-4774:1 -/
 def mach.jump_if_not_finite
   (s : mach.Sel) (d : Std.U8) (lslow : Std.U32) : Result mach.Sel := do
   let s1 ← mach.emit s (mach.MachOp.FloatBin mach.FloatBin.Sub s.ri.fs1 d d)
@@ -61005,7 +63039,7 @@ def mach.jump_if_not_finite
   mach.emit s2 (mach.MachOp.Jcc mach.Cond.Unord lslow)
 
 /-- [beamc_core::mach::float_bin_destination]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4687:0-4694:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4776:0-4783:1 -/
 def mach.float_bin_destination
   (bin : mach.FloatBin) (dst : Std.U8) (lhs : Std.U8) (rhs : Std.U8)
   (scratch : Std.U8) :
@@ -61028,7 +63062,7 @@ def mach.float_bin_destination
     else ok dst
 
 /-- [beamc_core::mach::sel_float_arith]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4703:0-4803:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4792:0-4892:1 -/
 def mach.sel_float_arith
   (s : mach.Sel) (dsts : Slice ssa.ValId) (fop : ssa.FloatOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (check : Bool) :
@@ -61842,7 +63876,7 @@ def mach.sel_float_arith
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_float_from_term]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4859:0-4946:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 4948:0-5035:1 -/
 def mach.sel_float_from_term
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -61964,7 +63998,7 @@ def mach.sel_float_from_term
     ok (r1, s)
 
 /-- [beamc_core::mach::element_index_scratch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4948:0-4953:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5037:0-5042:1 -/
 def mach.element_index_scratch
   (s : mach.Sel) (dst : ssa.ValId) (tuple : Std.U8) (scratch : Std.U8) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
@@ -61983,7 +64017,7 @@ def mach.element_index_scratch
         Std.U8 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::emit_size_in_bytes]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4955:0-4961:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5044:0-5050:1 -/
 def mach.emit_size_in_bytes
   (s : mach.Sel) (convert : Bool) (dst : Std.U8) : Result mach.Sel := do
   if convert
@@ -61993,7 +64027,7 @@ def mach.emit_size_in_bytes
   else ok s
 
 /-- [beamc_core::mach::emit_size_in_bits]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4963:0-4967:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5052:0-5056:1 -/
 def mach.emit_size_in_bits
   (s : mach.Sel) (convert : Bool) (dst : Std.U8) : Result mach.Sel := do
   if convert
@@ -62001,7 +64035,7 @@ def mach.emit_size_in_bits
   else ok s
 
 /-- [beamc_core::mach::emit_bif_small_shift]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5559:0-5580:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5648:0-5669:1 -/
 def mach.emit_bif_small_shift
   (s : mach.Sel) (value : Std.U8) (temp : Std.U8) (shift : Std.I64)
   (slow : Std.U32) :
@@ -62034,7 +64068,7 @@ def mach.emit_bif_small_shift
     else ok s
 
 /-- [beamc_core::mach::emit_bif_bit_shift]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5524:0-5557:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5613:0-5646:1 -/
 def mach.emit_bif_bit_shift
   (s : mach.Sel) («bif» : ssa.InlineBif) (args : Slice ssa.ValId)
   (dst : ssa.ValId) (lslow : Std.U32) :
@@ -62097,7 +64131,7 @@ def mach.emit_bif_bit_shift
     else ok (core.result.Result.Ok false, s)
 
 /-- [beamc_core::mach::emit_bif_bitwise_not]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5506:0-5522:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5595:0-5611:1 -/
 def mach.emit_bif_bitwise_not
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : ssa.ValId) (lslow : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -62137,7 +64171,7 @@ def mach.emit_bif_bitwise_not
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_xor_tag]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5591:0-5595:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5680:0-5684:1 -/
 def mach.emit_bif_xor_tag
   (s : mach.Sel) (dst : Std.U8) (xor : Bool) : Result mach.Sel := do
   if xor
@@ -62145,7 +64179,7 @@ def mach.emit_bif_xor_tag
   else ok s
 
 /-- [beamc_core::mach::emit_bif_bitwise]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5466:0-5504:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5555:0-5593:1 -/
 def mach.emit_bif_bitwise
   (s : mach.Sel) («bif» : ssa.InlineBif) (args : Slice ssa.ValId)
   (dst : ssa.ValId) (lslow : Std.U32) :
@@ -62270,7 +64304,7 @@ def mach.emit_bif_bitwise
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_divisor_checks]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5582:0-5589:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5671:0-5678:1 -/
 def mach.emit_bif_divisor_checks
   (s : mach.Sel) (divisor : Std.U8) (division : Bool) (slow : Std.U32) :
   Result mach.Sel
@@ -62284,7 +64318,7 @@ def mach.emit_bif_divisor_checks
   else ok s2
 
 /-- [beamc_core::mach::emit_bif_div_rem]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5402:0-5464:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5491:0-5553:1 -/
 def mach.emit_bif_div_rem
   (s : mach.Sel) («bif» : ssa.InlineBif) (args : Slice ssa.ValId)
   (dst : ssa.ValId) (lslow : Std.U32) :
@@ -62358,7 +64392,7 @@ def mach.emit_bif_div_rem
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_trunc_fixnum]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5606:0-5651:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5695:0-5740:1 -/
 def mach.emit_trunc_fixnum
   (s : mach.Sel) (x : Std.U8) (lslow : Std.U32) : Result mach.Sel := do
   let s1 ← mach.emit s (mach.MachOp.FloatToInt s.ri.s0 x)
@@ -62371,7 +64405,7 @@ def mach.emit_trunc_fixnum
   mach.emit s7 (mach.MachOp.AluRI mach.AluOp.Or s.ri.s0 15#i32)
 
 /-- [beamc_core::mach::emit_bif_trunc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5363:0-5400:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5452:0-5489:1 -/
 def mach.emit_bif_trunc
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : ssa.ValId) (lslow : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -62439,7 +64473,7 @@ def mach.emit_bif_trunc
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_math_sqrt]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5270:0-5361:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5359:0-5450:1 -/
 def mach.emit_bif_math_sqrt
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : ssa.ValId) (lslow : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -62496,7 +64530,7 @@ def mach.emit_bif_math_sqrt
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_size]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5152:0-5268:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5241:0-5357:1 -/
 def mach.emit_bif_size
   (s : mach.Sel) («bif» : ssa.InlineBif) (args : Slice ssa.ValId)
   (dst : ssa.ValId) (lslow : Std.U32) :
@@ -62573,7 +64607,7 @@ def mach.emit_bif_size
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_list_access]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5135:0-5150:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5224:0-5239:1 -/
 def mach.emit_bif_list_access
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : ssa.ValId) (lslow : Std.U32)
   (off : Std.I32) :
@@ -62613,7 +64647,7 @@ def mach.emit_bif_list_access
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_tuple_size]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5095:0-5133:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5184:0-5222:1 -/
 def mach.emit_bif_tuple_size
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : ssa.ValId) (lslow : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -62656,7 +64690,7 @@ def mach.emit_bif_tuple_size
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_bif_element]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4996:0-5093:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5085:0-5182:1 -/
 def mach.emit_bif_element
   (s : mach.Sel) (args : Slice ssa.ValId) (dst : ssa.ValId) (lslow : Std.U32) :
   Result ((core.result.Result Bool BeamcCore.Opt.CompileError) × mach.Sel)
@@ -62910,7 +64944,7 @@ def mach.emit_bif_element
     ok (r1, s1)
 
 /-- [beamc_core::mach::bif_fast_path]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 4973:0-4994:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5062:0-5083:1 -/
 def mach.bif_fast_path
   (s : mach.Sel) («bif» : ssa.InlineBif) (args : Slice ssa.ValId)
   (dst : ssa.ValId) (lslow : Std.U32) :
@@ -63071,7 +65105,7 @@ def mach.bif_fast_path
       ok (r1, s1)
 
 /-- [beamc_core::mach::sel_float_trunc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5658:0-5764:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5747:0-5853:1 -/
 def mach.sel_float_trunc
   (s : mach.Sel) (dsts : Slice ssa.ValId) (mod_atom : Std.U32)
   (fun_atom : Std.U32) (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -63249,7 +65283,7 @@ def mach.sel_float_trunc
     ok (r1, s)
 
 /-- [beamc_core::mach::emit_dynamic_bif_done_jump]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5898:0-5902:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5987:0-5991:1 -/
 def mach.emit_dynamic_bif_done_jump
   (s : mach.Sel) (cold_labels : Option (Std.U32 × Std.U32)) :
   Result mach.Sel
@@ -63260,7 +65294,7 @@ def mach.emit_dynamic_bif_done_jump
               mach.emit s (mach.MachOp.Jmp done1)
 
 /-- [beamc_core::mach::open_cold_bif_path]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5816:0-5821:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5905:0-5910:1 -/
 def mach.open_cold_bif_path
   (s : mach.Sel) (labels : Option (Std.U32 × Std.U32)) : Result mach.Sel := do
   match labels with
@@ -63270,7 +65304,7 @@ def mach.open_cold_bif_path
     mach.emit { s with in_cold := true } (mach.MachOp.Label slow)
 
 /-- [beamc_core::mach::sel_bif_dynamic]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5827:0-5896:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5916:0-5985:1 -/
 def mach.sel_bif_dynamic
   (s : mach.Sel) (mod_atom : Std.U32) (fun_atom : Std.U32)
   (args : Slice ssa.ValId) (dst : ssa.ValId) (fail1 : Option ssa.BlockId)
@@ -63381,7 +65415,7 @@ def mach.sel_bif_dynamic
     ok (r1, s6)
 
 /-- [beamc_core::mach::sel_bif]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5770:0-5814:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5859:0-5903:1 -/
 def mach.sel_bif
   (s : mach.Sel) (dsts : Slice ssa.ValId) («bif» : ssa.InlineBif)
   (mod_atom : Std.U32) (fun_atom : Std.U32) (args : Slice ssa.ValId)
@@ -63482,7 +65516,7 @@ def mach.sel_bif
     ok (r1, s)
 
 /-- [beamc_core::mach::reject_empty_tagged_tuple]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5904:0-5908:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5993:0-5997:1 -/
 def mach.reject_empty_tagged_tuple
   (s : mach.Sel) (arity : Std.U32) (lfalse : Std.U32) : Result mach.Sel := do
   if arity = 0#u32
@@ -63490,7 +65524,7 @@ def mach.reject_empty_tagged_tuple
   else ok s
 
 /-- [beamc_core::mach::sel_tuple_tests]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 5910:0-6033:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 5999:0-6122:1 -/
 def mach.sel_tuple_tests
   (s : mach.Sel) (op : ssa.PrimOp) (v : ssa.ValId) (dst : ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -63741,7 +65775,7 @@ def mach.sel_tuple_tests
     ok (r1, s)
 
 /-- [beamc_core::mach::emit_pure_term_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6035:0-6060:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6124:0-6149:1 -/
 def mach.emit_pure_term_cmp
   (s : mach.Sel) (dst : ssa.ValId) (a : ssa.ValId) (b : ssa.ValId)
   (cmp : ssa.CmpOp) :
@@ -63801,7 +65835,7 @@ def mach.emit_pure_term_cmp
       ok (r1, s2)
 
 /-- [beamc_core::mach::folded_prim_cmp_imm]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6062:0-6067:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6151:0-6156:1 -/
 def mach.folded_prim_cmp_imm
   (consts : Slice (Option Std.U64)) (cmp : ssa.CmpOp) (args : Slice ssa.ValId)
   :
@@ -63814,7 +65848,7 @@ def mach.folded_prim_cmp_imm
               ok (some imm)
 
 /-- [beamc_core::mach::sel_float_cmp]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6069:0-6082:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6158:0-6171:1 -/
 def mach.sel_float_cmp
   (s : mach.Sel) (dsts : Slice ssa.ValId) (cmp : ssa.CmpOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -63854,7 +65888,7 @@ def mach.sel_float_cmp
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_recv_next]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10806:0-10814:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11250:0-11258:1 -/
 def mach.sel_recv_next
   (s : mach.Sel) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -63887,7 +65921,7 @@ def mach.sel_recv_next
     ok (r1, s)
 
 /-- [beamc_core::mach::bs_off_sync_in]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6303:0-6310:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6392:0-6399:1 -/
 def mach.bs_off_sync_in (s : mach.Sel) (c : ssa.ValId) : Result mach.Sel := do
   let i ← lower_rt.BsWebs.of s.webs c
   let i1 ← lift (UScalar.cast .Usize i)
@@ -63904,15 +65938,15 @@ def mach.bs_off_sync_in (s : mach.Sel) (c : ssa.ValId) : Result mach.Sel := do
   else ok s
 
 /-- [beamc_core::mach::ATOM_FALSE_TERM_BITS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6162:0-6162:39 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6251:0-6251:39 -/
 @[global_simps, irreducible] def mach.ATOM_FALSE_TERM_BITS : Std.U64 := 11#u64
 
 /-- [beamc_core::mach::MS_BIN]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6158:0-6158:22 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6247:0-6247:22 -/
 @[global_simps, irreducible] def mach.MS_BIN : Std.I32 := 0#i32
 
 /-- [beamc_core::mach::sel_bs_start]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6938:0-6994:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7027:0-7083:1 -/
 def mach.sel_bs_start
   (s : mach.Sel) (ctx_v : ssa.ValId) (bin : ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -64116,7 +66150,7 @@ def mach.sel_bs_start
     ok (r1, s2)
 
 /-- [beamc_core::mach::stack_remaining]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6680:0-6697:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6769:0-6786:1 -/
 def mach.stack_remaining
   (s : mach.Sel) (c : ssa.ValId) (fail1 : Std.U32) : Result mach.Sel := do
   let (offset, s1) ← mach.bs_off_reg s c s.ri.s1
@@ -64128,7 +66162,7 @@ def mach.stack_remaining
   mach.emit s4 (mach.MachOp.AluRR mach.AluOp.Sub s.ri.s0 offset)
 
 /-- [beamc_core::mach::verify_stack_match_bits]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6907:0-6913:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6996:0-7002:1 -/
 def mach.verify_stack_match_bits
   (s : mach.Sel) (context : ssa.ValId) (bits : Std.U64) (failed : Std.U32) :
   Result mach.Sel
@@ -64142,7 +66176,7 @@ def mach.verify_stack_match_bits
     mach.emit s2 (mach.MachOp.Jcc mach.Cond.Ult failed)
 
 /-- [beamc_core::mach::bs_off_sync_out]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6293:0-6300:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6382:0-6389:1 -/
 def mach.bs_off_sync_out (s : mach.Sel) (c : ssa.ValId) : Result mach.Sel := do
   let i ← lower_rt.BsWebs.of s.webs c
   let i1 ← lift (UScalar.cast .Usize i)
@@ -64159,7 +66193,7 @@ def mach.bs_off_sync_out (s : mach.Sel) (c : ssa.ValId) : Result mach.Sel := do
   else ok s
 
 /-- [beamc_core::mach::bs_call_slice]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6813:0-6835:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6902:0-6924:1 -/
 def mach.bs_call_slice
   (s : mach.Sel) (c : ssa.ValId) (flags : Std.U32) (sp_i : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -64193,7 +66227,7 @@ def mach.bs_call_slice
     ok (r1, s5)
 
 /-- [beamc_core::mach::bs_var_bits]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6657:0-6672:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6746:0-6761:1 -/
 def mach.bs_var_bits
   (s : mach.Sel) (c : ssa.ValId) (size : ssa.ValId) (unit : Std.U32)
   (lfail : Std.U32) :
@@ -64232,7 +66266,7 @@ def mach.bs_var_bits
     ok (r1, s1)
 
 /-- [beamc_core::mach::bs_finish]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6519:0-6528:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6608:0-6617:1 -/
 def mach.bs_finish
   (s : mach.Sel) (dst : Option ssa.ValId) (fail1 : Option ssa.BlockId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -64246,7 +66280,7 @@ def mach.bs_finish
   | some d => mach.put s2 d s.ri.s0
 
 /-- [beamc_core::mach::bs_match_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6435:0-6464:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6524:0-6553:1 -/
 def mach.bs_match_call
   (s : mach.Sel) (c : ssa.ValId) (code : Std.U32) (bits : Std.U64)
   (flags : Std.U32) (sp : Std.U32) :
@@ -64281,7 +66315,7 @@ def mach.bs_match_call
     ok (r1, s5)
 
 /-- [beamc_core::mach::sel_bs_slice]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6733:0-6810:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6822:0-6899:1 -/
 def mach.sel_bs_slice
   (s : mach.Sel) (dst : ssa.ValId) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (flags : Std.U32) (fail1 : Option ssa.BlockId) :
@@ -64532,7 +66566,7 @@ def mach.sel_bs_slice
           ok (r1, s7)
 
 /-- [beamc_core::mach::sel_bs_skip]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6699:0-6729:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6788:0-6818:1 -/
 def mach.sel_bs_skip
   (s : mach.Sel) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -64598,7 +66632,7 @@ def mach.sel_bs_skip
         ok (r1, s1)
 
 /-- [beamc_core::mach::finish_bs_get]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6558:0-6568:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6647:0-6657:1 -/
 def mach.finish_bs_get
   (s : mach.Sel) (dst : Option ssa.ValId) (raw : ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -64621,7 +66655,7 @@ def mach.finish_bs_get
       ok (r1, s1)
 
 /-- [beamc_core::mach::bs_read_destination]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6554:0-6556:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6643:0-6645:1 -/
 def mach.bs_read_destination
   (dsts : Slice ssa.ValId) (raw : ssa.ValId) : Result (ssa.ValId × Bool) := do
   if raw = core.num.U32.MAX
@@ -64630,7 +66664,7 @@ def mach.bs_read_destination
   else ok (raw, true)
 
 /-- [beamc_core::mach::untag_bs_position]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6548:0-6552:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6637:0-6641:1 -/
 def mach.untag_bs_position
   (s : mach.Sel) (offset : ssa.ValId) (reg : Std.U8) : Result mach.Sel := do
   let i ← lift (UScalar.cast .Usize offset)
@@ -64642,7 +66676,7 @@ def mach.untag_bs_position
   else mach.emit s (mach.MachOp.Shift mach.ShiftOp.Sar reg 4#u8)
 
 /-- [beamc_core::mach::sel_bs_set_position]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6541:0-6546:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6630:0-6635:1 -/
 def mach.sel_bs_set_position
   (s : mach.Sel) (context : ssa.ValId) (offset : ssa.ValId) (scratch : Std.U8)
   :
@@ -64662,7 +66696,7 @@ def mach.sel_bs_set_position
     ok (r1, s1)
 
 /-- [beamc_core::mach::sel_bs_get_position]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6530:0-6539:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6619:0-6628:1 -/
 def mach.sel_bs_get_position
   (s : mach.Sel) (dst : ssa.ValId) (context : ssa.ValId) (scratch : Std.U8) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -64681,7 +66715,7 @@ def mach.sel_bs_get_position
     mach.put s4 dst scratch
 
 /-- [beamc_core::mach::stash_bs_tail_offset]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6466:0-6474:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6555:0-6563:1 -/
 def mach.stash_bs_tail_offset
   (s : mach.Sel) (resident : Bool) (frame_offset : Std.I32) (stash : Std.I32) :
   Result mach.Sel
@@ -64695,7 +66729,7 @@ def mach.stash_bs_tail_offset
     mach.emit s3 (mach.MachOp.Store s.ri.s0 s.ri.ctx stash)
 
 /-- [beamc_core::mach::sel_bs_get_tail]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6484:0-6516:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6573:0-6605:1 -/
 def mach.sel_bs_get_tail
   (s : mach.Sel) (c : ssa.ValId) (sp_i : Std.U32) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -64748,7 +66782,7 @@ def mach.sel_bs_get_tail
     ok (r1, s6)
 
 /-- [beamc_core::mach::sel_bs_inline]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6570:0-6648:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6659:0-6737:1 -/
 def mach.sel_bs_inline
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -65130,7 +67164,7 @@ def mach.sel_bs_inline
     ok (core.result.Result.Err ce, s)
 
 /-- [beamc_core::mach::bs_inline_web]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6165:0-6185:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6254:0-6274:1 -/
 def mach.bs_inline_web
   (s : mach.Sel) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (dsts : Slice ssa.ValId) :
@@ -65507,7 +67541,7 @@ def mach.bs_inline_web
   else ok lower_rt.BS_WEB_NONE
 
 /-- [beamc_core::mach::sel_prim]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6084:0-6150:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6173:0-6239:1 -/
 def mach.sel_prim
   (s : mach.Sel) (dsts : Slice ssa.ValId) (op : ssa.PrimOp)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -66684,7 +68718,7 @@ def mach.sel_prim
           ok (r1, s)
 
 /-- [beamc_core::mach::web_locations]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6230:4-6247:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6319:4-6336:5 -/
 @[rust_loop_body]
 def mach.web_locations_loop0.body
   (v : alloc.vec.Vec Std.U32) (i : Std.U32)
@@ -66745,7 +68779,7 @@ def mach.web_locations_loop0.body
   else ok (done (out, mixed))
 
 /-- [beamc_core::mach::web_locations]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6230:4-6247:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6319:4-6336:5 -/
 @[rust_loop]
 def mach.web_locations_loop0
   (v : alloc.vec.Vec Std.U32) (i : Std.U32)
@@ -66760,7 +68794,7 @@ def mach.web_locations_loop0
     (out, mixed, v1)
 
 /-- [beamc_core::mach::web_locations]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6249:4-6254:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6338:4-6343:5 -/
 @[rust_loop_body]
 def mach.web_locations_loop1.body
   (mixed : alloc.vec.Vec Bool) (out : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -66787,7 +68821,7 @@ def mach.web_locations_loop1.body
   else ok (done out)
 
 /-- [beamc_core::mach::web_locations]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6249:4-6254:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6338:4-6343:5 -/
 @[rust_loop]
 def mach.web_locations_loop1
   (out : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (mixed : alloc.vec.Vec Bool)
@@ -66799,7 +68833,7 @@ def mach.web_locations_loop1
     (out, w)
 
 /-- [beamc_core::mach::web_locations]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6224:0-6256:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6313:0-6345:1 -/
 def mach.web_locations
   (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
   (nv : Std.Usize) :
@@ -66818,7 +68852,7 @@ def mach.web_locations
   mach.web_locations_loop1 out1 mixed1 0#usize
 
 /-- [beamc_core::mach::block_has_recv_peek]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6325:4-6330:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6414:4-6419:5 -/
 @[rust_loop_body]
 def mach.block_has_recv_peek_loop.body
   (b : ssa.SsaBlock) (i : Std.Usize) (found : Bool) :
@@ -66872,7 +68906,7 @@ def mach.block_has_recv_peek_loop.body
   else ok (done found)
 
 /-- [beamc_core::mach::block_has_recv_peek]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6325:4-6330:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6414:4-6419:5 -/
 @[rust_loop]
 def mach.block_has_recv_peek_loop
   (b : ssa.SsaBlock) (i : Std.Usize) (found : Bool) : Result Bool := do
@@ -66881,13 +68915,13 @@ def mach.block_has_recv_peek_loop
     (i, found)
 
 /-- [beamc_core::mach::block_has_recv_peek]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6322:0-6332:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6411:0-6421:1 -/
 @[reducible]
 def mach.block_has_recv_peek (b : ssa.SsaBlock) : Result Bool := do
   mach.block_has_recv_peek_loop b 0#usize false
 
 /-- [beamc_core::mach::recv_wait_ignores_messages]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6344:4-6362:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6433:4-6451:5 -/
 @[rust_loop_body]
 def mach.recv_wait_ignores_messages_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (start_b : Std.Usize) (cur : Std.Usize)
@@ -66941,7 +68975,7 @@ def mach.recv_wait_ignores_messages_loop.body
     else ok (done loops_without_peek)
 
 /-- [beamc_core::mach::recv_wait_ignores_messages]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6344:4-6362:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6433:4-6451:5 -/
 @[rust_loop]
 def mach.recv_wait_ignores_messages_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (start_b : Std.Usize) (cur : Std.Usize)
@@ -66955,7 +68989,7 @@ def mach.recv_wait_ignores_messages_loop
     (cur, steps, loops_without_peek, done1)
 
 /-- [beamc_core::mach::recv_wait_ignores_messages]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6336:0-6364:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6425:0-6453:1 -/
 def mach.recv_wait_ignores_messages
   (f : ssa.SsaFunction) (start_b : Std.Usize) : Result Bool := do
   let sb ←
@@ -66969,7 +69003,7 @@ def mach.recv_wait_ignores_messages
       false
 
 /-- [beamc_core::mach::bs_moves_web]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6838:0-6855:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6927:0-6944:1 -/
 def mach.bs_moves_web
   (webs : lower_rt.BsWebs) (w : Std.U32) (ins : ssa.SsaInstr) :
   Result Bool
@@ -67125,7 +69159,7 @@ def mach.bs_moves_web
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::instruction_bs_bound]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6885:0-6905:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6974:0-6994:1 -/
 def mach.instruction_bs_bound
   (webs : lower_rt.BsWebs) (ins : ssa.SsaInstr) (cond : ssa.ValId)
   (bound : Option (Std.U32 × Std.U64)) :
@@ -67929,7 +69963,7 @@ def mach.instruction_bs_bound
         else ok bound
 
 /-- [beamc_core::mach::predecessor_bs_bound]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6878:4-6881:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6967:4-6970:5 -/
 @[rust_loop_body]
 def mach.predecessor_bs_bound_loop.body
   (webs : lower_rt.BsWebs) (instrs : Slice ssa.SsaInstr) (cond : ssa.ValId)
@@ -67947,7 +69981,7 @@ def mach.predecessor_bs_bound_loop.body
   else ok (done bound)
 
 /-- [beamc_core::mach::predecessor_bs_bound]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6878:4-6881:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6967:4-6970:5 -/
 @[rust_loop]
 def mach.predecessor_bs_bound_loop
   (webs : lower_rt.BsWebs) (instrs : Slice ssa.SsaInstr) (cond : ssa.ValId)
@@ -67960,7 +69994,7 @@ def mach.predecessor_bs_bound_loop
     (bound, instr_index)
 
 /-- [beamc_core::mach::predecessor_bs_bound]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6875:0-6883:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6964:0-6972:1 -/
 @[reducible]
 def mach.predecessor_bs_bound
   (webs : lower_rt.BsWebs) (instrs : Slice ssa.SsaInstr) (cond : ssa.ValId) :
@@ -67969,7 +70003,7 @@ def mach.predecessor_bs_bound
   mach.predecessor_bs_bound_loop webs instrs cond none 0#usize
 
 /-- [beamc_core::mach::entry_bs_bound]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6860:0-6873:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 6949:0-6962:1 -/
 def mach.entry_bs_bound
   (s : mach.Sel) (b : Std.Usize) : Result (Option (Std.U32 × Std.U64)) := do
   let pred ←
@@ -68013,7 +70047,7 @@ def mach.entry_bs_bound
         | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::mach::update_bs_bound::{impl core::ops::function::FnOnce<(u64,), (u32, u64)> for beamc_core::mach::update_bs_bound::{closure}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6929:39-6929:57 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7018:39-7018:57 -/
 def
   mach.update_bs_bound.closure.Insts.CoreOpsFunctionFnOnceTupleU64PairU32U64.call_once
   (c : mach.update_bs_bound.closure) (tupled_args : Std.U64) :
@@ -68022,7 +70056,7 @@ def
   ok (c, tupled_args)
 
 /-- Trait implementation: [beamc_core::mach::update_bs_bound::{impl core::ops::function::FnOnce<(u64,), (u32, u64)> for beamc_core::mach::update_bs_bound::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 6929:39-6929:57 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7018:39-7018:57 -/
 @[reducible]
 def mach.update_bs_bound.closure.Insts.CoreOpsFunctionFnOnceTupleU64PairU32U64
   : core.ops.function.FnOnce mach.update_bs_bound.closure Std.U64 (Std.U32 ×
@@ -68032,7 +70066,7 @@ def mach.update_bs_bound.closure.Insts.CoreOpsFunctionFnOnceTupleU64PairU32U64
 }
 
 /-- [beamc_core::mach::update_bs_bound]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 6919:0-6933:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7008:0-7022:1 -/
 def mach.update_bs_bound
   (s : mach.Sel) (ins : ssa.SsaInstr) : Result mach.Sel := do
   match s.bs_bound with
@@ -68169,7 +70203,7 @@ def mach.update_bs_bound
     else ok s
 
 /-- [beamc_core::mach::switch_key_register]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7036:0-7045:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7125:0-7134:1 -/
 def mach.switch_key_register
   (s : mach.Sel) (kind : ssa.SwitchKind) (reg : Std.U8) (scratch : Std.U8) :
   Result (Std.U8 × mach.Sel)
@@ -68184,7 +70218,7 @@ def mach.switch_key_register
     ok (scratch, s2)
 
 /-- [beamc_core::mach::sel_switch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7014:0-7034:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7103:0-7123:1 -/
 def mach.sel_switch
   (s : mach.Sel) (val : ssa.ValId) (kind : ssa.SwitchKind)
   (cases : Slice ssa.SwitchCase) (default : ssa.BlockId)
@@ -68248,7 +70282,7 @@ def mach.sel_switch
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_box]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7047:0-7174:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7136:0-7263:1 -/
 def mach.sel_box
   (s : mach.Sel) (dst : ssa.ValId) (src : ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -68337,7 +70371,7 @@ def mach.sel_box
     ok (r1, s)
 
 /-- [beamc_core::mach::check_small_before_unbox]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7176:0-7180:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7265:0-7269:1 -/
 def mach.check_small_before_unbox
   (ops : alloc.vec.Vec mach.MachOp) (needed : Bool) (src : Std.U8)
   (scratch : Std.U8) (fail1 : Std.U32) :
@@ -68348,7 +70382,7 @@ def mach.check_small_before_unbox
   else ok ops
 
 /-- [beamc_core::mach::emit_unbox_check]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7182:0-7188:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7271:0-7277:1 -/
 def mach.emit_unbox_check
   (s : mach.Sel) (needed : Bool) (src : Std.U8) (scratch : Std.U8)
   (fail1 : Std.U32) :
@@ -68363,7 +70397,7 @@ def mach.emit_unbox_check
     ok { s with ops := v }
 
 /-- [beamc_core::mach::sel_unbox]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7190:0-7207:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7279:0-7296:1 -/
 def mach.sel_unbox
   (s : mach.Sel) (dst : ssa.ValId) (src : ssa.ValId) (fail1 : ssa.BlockId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -68409,7 +70443,7 @@ def mach.sel_unbox
     ok (r1, s)
 
 /-- [beamc_core::mach::tuple_storage]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7219:0-7231:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7308:0-7320:1 -/
 def mach.tuple_storage
   (stack_alloc : Bool) (p : (Std.U8 × Std.U8)) (stack_base : Std.U32)
   (cursor : Std.U32) (elements : Std.Usize) :
@@ -68428,7 +70462,7 @@ def mach.tuple_storage
   else ok (heap, 0#i32, cursor)
 
 /-- [beamc_core::mach::advance_tuple_heap]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7233:0-7244:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7322:0-7333:1 -/
 def mach.advance_tuple_heap
   (s : mach.Sel) (stack_alloc : Bool) (base : Std.U8) (elements : Std.Usize) :
   Result mach.Sel
@@ -68442,7 +70476,7 @@ def mach.advance_tuple_heap
     mach.emit s (mach.MachOp.AluRI mach.AluOp.Add base i2)
 
 /-- [beamc_core::mach::emit_tuple_elements_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7271:4-7277:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7360:4-7366:1 -/
 @[rust_loop_body]
 def mach.emit_tuple_elements_into_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (skip_def : Slice Bool)
@@ -68476,7 +70510,7 @@ def mach.emit_tuple_elements_into_loop.body
   else ok (done (core.result.Result.Ok (), ops))
 
 /-- [beamc_core::mach::emit_tuple_elements_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7271:4-7277:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7360:4-7366:1 -/
 @[rust_loop]
 def mach.emit_tuple_elements_into_loop
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
@@ -68492,7 +70526,7 @@ def mach.emit_tuple_elements_into_loop
     (ops, i)
 
 /-- [beamc_core::mach::emit_tuple_elements_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7261:0-7277:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7350:0-7366:1 -/
 def mach.emit_tuple_elements_into
   (ops : alloc.vec.Vec mach.MachOp) (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc))
   (skip_def : Slice Bool) (consts : Slice (Option Std.U64))
@@ -68507,7 +70541,7 @@ def mach.emit_tuple_elements_into
     s0 scratch 0#usize
 
 /-- [beamc_core::mach::emit_tuple_elements]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7246:0-7259:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7335:0-7348:1 -/
 def mach.emit_tuple_elements
   (s : mach.Sel) (elems : Slice ssa.ValId) (base : Std.U8) (off : Std.I32)
   (scratch : Std.U8) :
@@ -68532,7 +70566,7 @@ def mach.emit_tuple_elements
     ok (r, { s with ops := v })
 
 /-- [beamc_core::mach::sel_make_tuple]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7279:0-7323:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7368:0-7412:1 -/
 def mach.sel_make_tuple
   (s : mach.Sel) (dst : ssa.ValId) (elems : Slice ssa.ValId)
   (stack_alloc : Bool) :
@@ -68635,7 +70669,7 @@ def mach.sel_make_tuple
     ok (r1, s)
 
 /-- [beamc_core::mach::saved_register_mask]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7328:4-7331:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7417:4-7420:5 -/
 @[rust_loop_body]
 def mach.saved_register_mask_loop.body
   (regs : Slice Std.U8) (mask : Std.U64) (i : Std.Usize) :
@@ -68653,7 +70687,7 @@ def mach.saved_register_mask_loop.body
   else ok (done mask)
 
 /-- [beamc_core::mach::saved_register_mask]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7328:4-7331:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7417:4-7420:5 -/
 @[rust_loop]
 def mach.saved_register_mask_loop
   (regs : Slice Std.U8) (mask : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -68662,13 +70696,13 @@ def mach.saved_register_mask_loop
     (mask, i)
 
 /-- [beamc_core::mach::saved_register_mask]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7325:0-7333:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7414:0-7422:1 -/
 @[reducible]
 def mach.saved_register_mask (regs : Slice Std.U8) : Result Std.U64 := do
   mach.saved_register_mask_loop regs 0#u64 0#usize
 
 /-- [beamc_core::mach::sel_cold_runtime]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7335:0-7354:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7424:0-7443:1 -/
 def mach.sel_cold_runtime
   (s : mach.Sel) (sym : mach.RtSym) (args : Slice mach.RtArg) (lslow : Std.U32)
   (lback : Std.U32) (sp : Std.U32) :
@@ -68697,7 +70731,7 @@ def mach.sel_cold_runtime
     ok (r1, s5)
 
 /-- [beamc_core::mach::callee_proven_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7364:0-7366:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7453:0-7455:1 -/
 def mach.callee_proven_nothrow
   (nothrow : Slice Bool) (index : Std.Usize) : Result Bool := do
   let i := Slice.len nothrow
@@ -68706,7 +70740,7 @@ def mach.callee_proven_nothrow
   else ok false
 
 /-- [beamc_core::mach::clear_call_exception_class]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7368:0-7381:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7457:0-7470:1 -/
 def mach.clear_call_exception_class
   (s : mach.Sel) (needed : Bool) (scratch : Std.U8) (ctx : Std.U8) :
   Result mach.Sel
@@ -68718,7 +70752,7 @@ def mach.clear_call_exception_class
   else ok s
 
 /-- [beamc_core::mach::check_direct_call_exception]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7423:0-7430:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7512:0-7519:1 -/
 def mach.check_direct_call_exception
   (s : mach.Sel) (nothrow : Bool) (ret_term : Bool) (exc : Option ssa.BlockId)
   :
@@ -68733,7 +70767,7 @@ def mach.check_direct_call_exception
     else mach.exc_check s none exc
 
 /-- [beamc_core::mach::sel_direct_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7383:0-7421:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7472:0-7510:1 -/
 def mach.sel_direct_call
   (s : mach.Sel) (callee : ssa.FuncId) (dsts : Slice ssa.ValId)
   (args : Slice ssa.ValId) (exc : Option ssa.BlockId) :
@@ -68884,7 +70918,7 @@ def mach.sel_direct_call
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_send]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7432:0-7448:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7521:0-7537:1 -/
 def mach.sel_send
   (s : mach.Sel) (dst : ssa.ValId) (pid : ssa.ValId) (msg : ssa.ValId)
   (move_unique : Bool) :
@@ -68924,7 +70958,7 @@ def mach.sel_send
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_recv_wait]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7450:0-7485:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7539:0-7574:1 -/
 def mach.sel_recv_wait
   (s : mach.Sel) (timeout : Option ssa.ValId) (timeout_bb : Option ssa.BlockId)
   :
@@ -68993,7 +71027,7 @@ def mach.sel_recv_wait
       ok (r1, s1)
 
 /-- [beamc_core::mach::fun_args]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8128:0-8132:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8221:0-8225:1 -/
 def mach.fun_args
   (s : mach.Sel) (function : ssa.ValId) (arity : Std.Usize) :
   Result (core.result.Result (Array mach.RtArg 3#usize) BeamcCore.Opt.CompileError)
@@ -69013,7 +71047,7 @@ def mach.fun_args
       (Array mach.RtArg 3#usize) (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::apply_args]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8115:0-8126:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8208:0-8219:1 -/
 def mach.apply_args
   (s : mach.Sel) (module : ssa.ValId) (function : ssa.ValId)
   (arity : Std.Usize) :
@@ -69048,7 +71082,7 @@ def mach.apply_args
       (Array mach.RtArg 4#usize) (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::sel_instr]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7487:0-7841:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7576:0-7934:1 -/
 def mach.sel_instr
   (s : mach.Sel) (ins : ssa.SsaInstr) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -69501,18 +71535,55 @@ def mach.sel_instr
     let s2 ← lift (Array.to_slice (Array.make 1#usize [ mach.RtArg.Ctx ]))
     mach.call_rt s1 mach.RtSym.RecvRemove s2 sp
   | ssa.SsaInstr.RedsCheck cost =>
-    let c ←
-      if cost > 4095#u32
-      then ok 4095#i32
-      else ok (UScalar.hcast .I32 cost)
-    let (lslow, s1) ← mach.new_label s
-    let (lback, s2) ← mach.new_label s1
-    let (sp, s3) ← mach.next_safepoint s2
-    let s4 ← mach.emit s3 (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds c)
-    let s5 ← mach.emit s4 (mach.MachOp.Jcc mach.Cond.Le lslow)
-    let s6 ← mach.emit s5 (mach.MachOp.Label lback)
-    let s7 ← lift (Array.to_slice (Array.make 1#usize [ mach.RtArg.Ctx ]))
-    mach.sel_cold_runtime s6 mach.RtSym.Yield s7 lslow lback sp
+    if s.elide_entry_reds
+    then
+      if s.cur_b = 0#usize
+      then
+        if s.cur_k = 0#usize
+        then let s1 ← mach.skip_safepoint s
+             ok (core.result.Result.Ok (), s1)
+        else
+          let c ←
+            if cost > 4095#u32
+            then ok 4095#i32
+            else ok (UScalar.hcast .I32 cost)
+          let (lslow, s1) ← mach.new_label s
+          let (lback, s2) ← mach.new_label s1
+          let (sp, s3) ← mach.next_safepoint s2
+          let s4 ←
+            mach.emit s3 (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds c)
+          let s5 ← mach.emit s4 (mach.MachOp.Jcc mach.Cond.Le lslow)
+          let s6 ← mach.emit s5 (mach.MachOp.Label lback)
+          let s7 ←
+            lift (Array.to_slice (Array.make 1#usize [ mach.RtArg.Ctx ]))
+          mach.sel_cold_runtime s6 mach.RtSym.Yield s7 lslow lback sp
+      else
+        let c ←
+          if cost > 4095#u32
+          then ok 4095#i32
+          else ok (UScalar.hcast .I32 cost)
+        let (lslow, s1) ← mach.new_label s
+        let (lback, s2) ← mach.new_label s1
+        let (sp, s3) ← mach.next_safepoint s2
+        let s4 ← mach.emit s3 (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds c)
+        let s5 ← mach.emit s4 (mach.MachOp.Jcc mach.Cond.Le lslow)
+        let s6 ← mach.emit s5 (mach.MachOp.Label lback)
+        let s7 ←
+          lift (Array.to_slice (Array.make 1#usize [ mach.RtArg.Ctx ]))
+        mach.sel_cold_runtime s6 mach.RtSym.Yield s7 lslow lback sp
+    else
+      let c ←
+        if cost > 4095#u32
+        then ok 4095#i32
+        else ok (UScalar.hcast .I32 cost)
+      let (lslow, s1) ← mach.new_label s
+      let (lback, s2) ← mach.new_label s1
+      let (sp, s3) ← mach.next_safepoint s2
+      let s4 ← mach.emit s3 (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds c)
+      let s5 ← mach.emit s4 (mach.MachOp.Jcc mach.Cond.Le lslow)
+      let s6 ← mach.emit s5 (mach.MachOp.Label lback)
+      let s7 ← lift (Array.to_slice (Array.make 1#usize [ mach.RtArg.Ctx ]))
+      mach.sel_cold_runtime s6 mach.RtSym.Yield s7 lslow lback sp
   | ssa.SsaInstr.HeapCheck words =>
     let (lslow, s1) ← mach.new_label s
     let (lback, s2) ← mach.new_label s1
@@ -69555,7 +71626,7 @@ def mach.sel_instr
     mach.sel_prim s s1 op s2 fail1
 
 /-- [beamc_core::mach::is_term_order_test]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7871:0-7877:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7964:0-7970:1 -/
 def mach.is_term_order_test
   (types : Slice ssa.ValType) (ins : ssa.SsaInstr) : Result Bool := do
   match ins with
@@ -69656,7 +71727,7 @@ def mach.is_term_order_test
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::eq_destinations]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7879:0-7881:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7972:0-7974:1 -/
 def mach.eq_destinations
   (negate : Bool) (yes : Std.U32) (no : Std.U32) :
   Result (Std.U32 × Std.U32)
@@ -69666,7 +71737,7 @@ def mach.eq_destinations
   else ok (yes, no)
 
 /-- [beamc_core::mach::emit_edge_jump]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8064:0-8068:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8157:0-8161:1 -/
 def mach.emit_edge_jump
   (s : mach.Sel) (block : ssa.BlockId) (args : Slice ssa.ValId) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -69684,7 +71755,7 @@ def mach.emit_edge_jump
     ok (r1, s1)
 
 /-- [beamc_core::mach::emit_cold_branch_edge]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8070:0-8079:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8163:0-8172:1 -/
 def mach.emit_cold_branch_edge
   (s : mach.Sel) (cond : mach.Cond) (block : ssa.BlockId)
   (args : Slice ssa.ValId) :
@@ -69705,7 +71776,7 @@ def mach.emit_cold_branch_edge
     ok (r1, s4)
 
 /-- [beamc_core::mach::emit_branch_edges]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8081:0-8113:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8174:0-8206:1 -/
 def mach.emit_branch_edges
   (s : mach.Sel) (ct : mach.Cond) (then_bb : ssa.BlockId)
   (then_args : Slice ssa.ValId) (else_bb : ssa.BlockId)
@@ -70872,7 +72943,7 @@ def mach.emit_branch_edges
                 ok (r1, s3)
 
 /-- [beamc_core::mach::same_edge]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8060:0-8062:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8153:0-8155:1 -/
 def mach.same_edge
   (lhs : ssa.BlockId) (lhs_args : Slice ssa.ValId) (rhs : ssa.BlockId)
   (rhs_args : Slice ssa.ValId) :
@@ -70886,7 +72957,7 @@ def mach.same_edge
   else ok false
 
 /-- [beamc_core::mach::emit_type_guard_branch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8024:0-8058:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8117:0-8151:1 -/
 def mach.emit_type_guard_branch
   (s : mach.Sel) (test : mach.type_guard.GuardTest) (value : ssa.ValId)
   (then_bb : ssa.BlockId) (then_args : Slice ssa.ValId) (else_bb : ssa.BlockId)
@@ -71143,7 +73214,7 @@ def mach.emit_type_guard_branch
         ok (r1, s2)
 
 /-- [beamc_core::mach::emit_fused_primitive_branch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8006:0-8022:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8099:0-8115:1 -/
 def mach.emit_fused_primitive_branch
   (s : mach.Sel) (fk : Std.Usize) (ins : ssa.SsaInstr) (then_bb : ssa.BlockId)
   (then_args : Slice ssa.ValId) (else_bb : ssa.BlockId)
@@ -71268,7 +73339,7 @@ def mach.emit_fused_primitive_branch
       ok (r1, s1)
 
 /-- [beamc_core::mach::fused_branch_kind]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7940:0-7961:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8033:0-8054:1 -/
 def mach.fused_branch_kind
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
   (webs : lower_rt.BsWebs) (ins : ssa.SsaInstr) (cond : ssa.ValId) :
@@ -71938,7 +74009,7 @@ def mach.fused_branch_kind
               ok (mach.FusedBranch.Guard test value)
 
 /-- [beamc_core::mach::emit_fused_branch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7963:0-8004:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8056:0-8097:1 -/
 def mach.emit_fused_branch
   (s : mach.Sel) (fk : Std.Usize) (cond : ssa.ValId) (then_bb : ssa.BlockId)
   (then_args : Slice ssa.ValId) (else_bb : ssa.BlockId)
@@ -72053,7 +74124,7 @@ def mach.emit_fused_branch
       ok (r1, s2)
 
 /-- [beamc_core::mach::emit_branch_test]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7913:0-7927:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8006:0-8020:1 -/
 def mach.emit_branch_test
   (s : mach.Sel) (cond : ssa.ValId) :
   Result ((core.result.Result mach.Cond BeamcCore.Opt.CompileError) × mach.Sel)
@@ -72088,7 +74159,7 @@ def mach.emit_branch_test
     ok (r1, s1)
 
 /-- [beamc_core::mach::sel_branch]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 7883:0-7911:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7976:0-8004:1 -/
 def mach.sel_branch
   (s : mach.Sel) (cond : ssa.ValId) (then_bb : ssa.BlockId)
   (then_args : Slice ssa.ValId) (else_bb : ssa.BlockId)
@@ -72188,7 +74259,7 @@ def mach.sel_branch
         ok (r1, s1)
 
 /-- [beamc_core::mach::sel_term]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8134:0-8242:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8227:0-8335:1 -/
 def mach.sel_term
   (s : mach.Sel) (t : ssa.SsaTerm) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -72529,7 +74600,7 @@ def mach.sel_term
     mach.inline_bif.sel_tail_bif s mod_atom fun_atom s1
 
 /-- [beamc_core::mach::stack_tuple_bytes]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8244:0-8249:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8337:0-8342:1 -/
 def mach.stack_tuple_bytes (ins : ssa.SsaInstr) : Result Std.U32 := do
   match ins with
   | ssa.SsaInstr.ConstSmall _ _ => ok 0#u32
@@ -72573,7 +74644,7 @@ def mach.stack_tuple_bytes (ins : ssa.SsaInstr) : Result Std.U32 := do
   | ssa.SsaInstr.Prim _ _ _ _ => ok 0#u32
 
 /-- [beamc_core::mach::block_stack_alloc_bytes]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8253:4-8256:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8346:4-8349:5 -/
 @[rust_loop_body]
 def mach.block_stack_alloc_bytes_loop.body
   (instrs : Slice ssa.SsaInstr) (total : Std.U32) (i : Std.Usize) :
@@ -72590,7 +74661,7 @@ def mach.block_stack_alloc_bytes_loop.body
   else ok (done total)
 
 /-- [beamc_core::mach::block_stack_alloc_bytes]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8253:4-8256:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8346:4-8349:5 -/
 @[rust_loop]
 def mach.block_stack_alloc_bytes_loop
   (instrs : Slice ssa.SsaInstr) (total : Std.U32) (i : Std.Usize) :
@@ -72602,14 +74673,14 @@ def mach.block_stack_alloc_bytes_loop
     (total, i)
 
 /-- [beamc_core::mach::block_stack_alloc_bytes]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8251:0-8258:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8344:0-8351:1 -/
 @[reducible]
 def mach.block_stack_alloc_bytes
   (instrs : Slice ssa.SsaInstr) (total : Std.U32) : Result Std.U32 := do
   mach.block_stack_alloc_bytes_loop instrs total 0#usize
 
 /-- [beamc_core::mach::stack_alloc_bytes]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8263:4-8266:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8356:4-8359:5 -/
 @[rust_loop_body]
 def mach.stack_alloc_bytes_loop.body
   (f : ssa.SsaFunction) (total : Std.U32) (b : Std.Usize) :
@@ -72628,7 +74699,7 @@ def mach.stack_alloc_bytes_loop.body
   else ok (done total)
 
 /-- [beamc_core::mach::stack_alloc_bytes]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8263:4-8266:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8356:4-8359:5 -/
 @[rust_loop]
 def mach.stack_alloc_bytes_loop
   (f : ssa.SsaFunction) (total : Std.U32) (b : Std.Usize) :
@@ -72639,45 +74710,63 @@ def mach.stack_alloc_bytes_loop
     (total, b)
 
 /-- [beamc_core::mach::stack_alloc_bytes]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8260:0-8268:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8353:0-8361:1 -/
 @[reducible]
 def mach.stack_alloc_bytes (f : ssa.SsaFunction) : Result Std.U32 := do
   mach.stack_alloc_bytes_loop f 0#u32 0#usize
 
+/-- [beamc_core::mach::frame_size_for_csr]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 8369:0-8378:1
+    Visibility: public -/
+def mach.frame_size_for_csr
+  (target : Target) (content : Std.U32) (saved_csr_mask : Std.U8) :
+  Result Std.U32
+  := do
+  let i ← core.num.U8.count_ones saved_csr_mask
+  let csr_bytes ← i * 8#u32
+  match target with
+  | Target.LinuxX86_64 =>
+    let i1 ← content + csr_bytes
+    let i2 ← i1 + 8#u32
+    let i3 ← i2 + 15#u32
+    let i4 ← i3 / 16#u32
+    let i5 ← i4 * 16#u32
+    i5 - 8#u32
+  | Target.LinuxAArch64 =>
+    let extra ← if csr_bytes = 0#u32
+                  then ok 16#u32
+                  else csr_bytes + 8#u32
+    let i1 ← content + extra
+    let i2 ← i1 + 15#u32
+    let i3 ← i2 / 16#u32
+    i3 * 16#u32
+  | Target.MacOSAArch64 =>
+    let extra ← if csr_bytes = 0#u32
+                  then ok 16#u32
+                  else csr_bytes + 8#u32
+    let i1 ← content + extra
+    let i2 ← i1 + 15#u32
+    let i3 ← i2 / 16#u32
+    i3 * 16#u32
+
 /-- [beamc_core::mach::frame_size_for]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8270:0-8275:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 8363:0-8365:1
     Visibility: public -/
 def mach.frame_size_for
   (target : Target) (content : Std.U32) : Result Std.U32 := do
-  match target with
-  | Target.LinuxX86_64 =>
-    let i ← content + 8#u32
-    let i1 ← i + 15#u32
-    let i2 ← i1 / 16#u32
-    let i3 ← i2 * 16#u32
-    i3 - 8#u32
-  | Target.LinuxAArch64 =>
-    let i ← content + 16#u32
-    let i1 ← i + 15#u32
-    let i2 ← i1 / 16#u32
-    i2 * 16#u32
-  | Target.MacOSAArch64 =>
-    let i ← content + 16#u32
-    let i1 ← i + 15#u32
-    let i2 ← i1 / 16#u32
-    i2 * 16#u32
+  mach.frame_size_for_csr target content 0#u8
 
 /-- [beamc_core::mach::NO_SLOT]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8309:0-8309:30 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8412:0-8412:30 -/
 @[global_simps, irreducible] def mach.NO_SLOT : Std.I64 := core.num.I64.MIN
 
 /-- [beamc_core::mach::NO_RESTORE]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8310:0-8310:37 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8413:0-8413:37 -/
 @[global_simps, irreducible]
 def mach.NO_RESTORE : Std.Usize := core.num.Usize.MAX
 
 /-- [beamc_core::mach::forget_slot]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8321:4-8327:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8424:4-8430:5 -/
 @[rust_loop_body]
 def mach.forget_slot_loop.body
   (off : Std.I32) (held : Slice Std.I64) (slot_index : Std.Usize) :
@@ -72704,7 +74793,7 @@ def mach.forget_slot_loop.body
   else ok (done held)
 
 /-- [beamc_core::mach::forget_slot]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8321:4-8327:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8424:4-8430:5 -/
 @[rust_loop]
 def mach.forget_slot_loop
   (held : Slice Std.I64) (off : Std.I32) (slot_index : Std.Usize) :
@@ -72716,14 +74805,14 @@ def mach.forget_slot_loop
     (held, slot_index)
 
 /-- [beamc_core::mach::forget_slot]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8319:0-8328:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8422:0-8431:1 -/
 @[reducible]
 def mach.forget_slot
   (held : Slice Std.I64) (off : Std.I32) : Result (Slice Std.I64) := do
   mach.forget_slot_loop held off 0#usize
 
 /-- [beamc_core::mach::require_copy]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8333:4-8337:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8436:4-8440:5 -/
 @[rust_loop_body]
 def mach.require_copy_loop.body
   (previous : Std.Usize) (restores : Slice mach.SpillRestore) :
@@ -72742,7 +74831,7 @@ def mach.require_copy_loop.body
   else ok (done restores)
 
 /-- [beamc_core::mach::require_copy]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8333:4-8337:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8436:4-8440:5 -/
 @[rust_loop]
 def mach.require_copy_loop
   (previous : Std.Usize) (restores : Slice mach.SpillRestore) :
@@ -72754,7 +74843,7 @@ def mach.require_copy_loop
     (previous, restores)
 
 /-- [beamc_core::mach::require_copy]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8332:0-8338:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8435:0-8441:1 -/
 @[reducible]
 def mach.require_copy
   (previous : Std.Usize) (restores : Slice mach.SpillRestore) :
@@ -72763,7 +74852,7 @@ def mach.require_copy
   mach.require_copy_loop previous restores
 
 /-- [beamc_core::mach::spill_forwarding_registers]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8350:4-8358:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8453:4-8461:5 -/
 @[rust_loop_body]
 def mach.spill_forwarding_registers_loop.body
   (alloc : Slice Std.U8) (falloc : Slice Std.U8) (s0 : Std.U8) (s1 : Std.U8)
@@ -72800,7 +74889,7 @@ def mach.spill_forwarding_registers_loop.body
   else ok (done trackable)
 
 /-- [beamc_core::mach::spill_forwarding_registers]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8350:4-8358:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8453:4-8461:5 -/
 @[rust_loop]
 def mach.spill_forwarding_registers_loop
   (alloc : Slice Std.U8) (falloc : Slice Std.U8) (s0 : Std.U8) (s1 : Std.U8)
@@ -72813,7 +74902,7 @@ def mach.spill_forwarding_registers_loop
     (trackable, i)
 
 /-- [beamc_core::mach::spill_forwarding_registers]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8340:0-8360:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8443:0-8463:1 -/
 def mach.spill_forwarding_registers
   (alloc : Slice Std.U8) (falloc : Slice Std.U8) (s0 : Std.U8) (s1 : Std.U8)
   (fs0 : Std.U8) :
@@ -72823,7 +74912,7 @@ def mach.spill_forwarding_registers
   mach.spill_forwarding_registers_loop alloc falloc s0 s1 fs0 trackable 0#usize
 
 /-- [beamc_core::mach::rejoin_lookup]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8667:0-8673:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8770:0-8776:1 -/
 def mach.rejoin_lookup
   (table : Slice Std.Usize) (l : Std.U32) : Result Std.Usize := do
   let i ← lift (UScalar.cast .Usize l)
@@ -72834,7 +74923,7 @@ def mach.rejoin_lookup
   else ok core.num.Usize.MAX
 
 /-- [beamc_core::mach::record_jump_table_targets]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8400:4-8408:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8503:4-8511:5 -/
 @[rust_loop_body]
 def mach.record_jump_table_targets_loop.body
   (rejoin : Slice Std.Usize) (labels : alloc.vec.Vec Std.U32)
@@ -72869,7 +74958,7 @@ def mach.record_jump_table_targets_loop.body
   else ok (done uses)
 
 /-- [beamc_core::mach::record_jump_table_targets]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8400:4-8408:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8503:4-8511:5 -/
 @[rust_loop]
 def mach.record_jump_table_targets_loop
   (uses : mach.JumpTableUses) (rejoin : Slice Std.Usize)
@@ -72882,7 +74971,7 @@ def mach.record_jump_table_targets_loop
     (uses, k)
 
 /-- [beamc_core::mach::record_jump_table_targets]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8397:0-8409:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8500:0-8512:1 -/
 def mach.record_jump_table_targets
   (uses : mach.JumpTableUses) (tables : Slice mach.JumpTable)
   (index : Std.Usize) (rejoin : Slice Std.Usize) :
@@ -72892,7 +74981,7 @@ def mach.record_jump_table_targets
   mach.record_jump_table_targets_loop uses rejoin jt.targets 0#usize
 
 /-- [beamc_core::mach::count_jump_table_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8390:4-8393:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8493:4-8496:5 -/
 @[rust_loop_body]
 def mach.count_jump_table_uses_loop.body
   (tables : Slice mach.JumpTable) (rejoin : Slice Std.Usize)
@@ -72908,7 +74997,7 @@ def mach.count_jump_table_uses_loop.body
   else ok (done uses)
 
 /-- [beamc_core::mach::count_jump_table_uses]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8390:4-8393:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8493:4-8496:5 -/
 @[rust_loop]
 def mach.count_jump_table_uses_loop
   (tables : Slice mach.JumpTable) (rejoin : Slice Std.Usize)
@@ -72921,7 +75010,7 @@ def mach.count_jump_table_uses_loop
     (uses, i)
 
 /-- [beamc_core::mach::count_jump_table_uses]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8379:0-8395:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8482:0-8498:1 -/
 def mach.count_jump_table_uses
   (tables : Slice mach.JumpTable) (rejoin : Slice Std.Usize)
   (label_count : Std.Usize) (rejoin_count : Std.Usize) :
@@ -72933,7 +75022,7 @@ def mach.count_jump_table_uses
     { targeted := v, poisoned := v1 } 0#usize
 
 /-- [beamc_core::mach::count_spill_branch_uses]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8411:0-8432:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8514:0-8535:1 -/
 def mach.count_spill_branch_uses
   (op : mach.MachOp) (rj_of : Slice Std.Usize) (targeted : Slice Bool)
   (poisoned : Slice Bool) (jmps : Slice Std.U32) :
@@ -73001,7 +75090,7 @@ def mach.count_spill_branch_uses
   | mach.MachOp.FloatCmp _ _ => ok (targeted, poisoned, jmps)
 
 /-- [beamc_core::mach::count_direct_spill_branches]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8442:4-8445:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8545:4-8548:5 -/
 @[rust_loop_body]
 def mach.count_direct_spill_branches_loop.body
   (ops : Slice mach.MachOp) (rj_of : Slice Std.Usize) (targeted : Slice Bool)
@@ -73020,7 +75109,7 @@ def mach.count_direct_spill_branches_loop.body
   else ok (done (targeted, poisoned, jumps))
 
 /-- [beamc_core::mach::count_direct_spill_branches]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8442:4-8445:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8545:4-8548:5 -/
 @[rust_loop]
 def mach.count_direct_spill_branches_loop
   (ops : Slice mach.MachOp) (rj_of : Slice Std.Usize) (targeted : Slice Bool)
@@ -73034,7 +75123,7 @@ def mach.count_direct_spill_branches_loop
     (targeted, poisoned, jumps, i)
 
 /-- [beamc_core::mach::count_direct_spill_branches]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8434:0-8446:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8537:0-8549:1 -/
 @[reducible]
 def mach.count_direct_spill_branches
   (ops : Slice mach.MachOp) (rj_of : Slice Std.Usize) (targeted : Slice Bool)
@@ -73045,7 +75134,7 @@ def mach.count_direct_spill_branches
     0#usize
 
 /-- [beamc_core::mach::record_rejoin_copies]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8451:4-8465:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8554:4-8568:5 -/
 @[rust_loop_body]
 def mach.record_rejoin_copies_loop.body
   (mask : Std.U64) (a : Array Std.I64 64#usize) (a1 : Array Std.Usize 64#usize)
@@ -73089,7 +75178,7 @@ def mach.record_rejoin_copies_loop.body
   else ok (done (a, a1, v))
 
 /-- [beamc_core::mach::record_rejoin_copies]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8451:4-8465:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8554:4-8568:5 -/
 @[rust_loop]
 def mach.record_rejoin_copies_loop
   (a : Array Std.I64 64#usize) (a1 : Array Std.Usize 64#usize)
@@ -73103,7 +75192,7 @@ def mach.record_rejoin_copies_loop
     (a, a1, v, reg)
 
 /-- [beamc_core::mach::record_rejoin_copies]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8448:0-8467:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8551:0-8570:1 -/
 def mach.record_rejoin_copies
   (copies : mach.SpillCopies) (index : Std.Usize) (mask : Std.U64) :
   Result mach.SpillCopies
@@ -73120,7 +75209,7 @@ def mach.record_rejoin_copies
   ok { copies with held := a, previous := a1, restores := v, ranges := v1 }
 
 /-- [beamc_core::mach::spill_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8469:0-8477:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8572:0-8580:1 -/
 def mach.spill_label
   (copies : mach.SpillCopies) (label : Std.U32)
   (rejoin : Slice (Std.U32 × Std.U64)) :
@@ -73232,7 +75321,7 @@ def mach.spill_label
       else ok copies
 
 /-- [beamc_core::mach::spill_jump]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8484:12-8490:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8587:12-8593:13 -/
 @[rust_loop_body]
 def mach.spill_jump_loop.body
   (v : alloc.vec.Vec mach.SpillRestore) (sp : Std.U8) («end» : Std.Usize)
@@ -73255,7 +75344,7 @@ def mach.spill_jump_loop.body
   else ok (done out)
 
 /-- [beamc_core::mach::spill_jump]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8484:12-8490:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8587:12-8593:13 -/
 @[rust_loop]
 def mach.spill_jump_loop
   (v : alloc.vec.Vec mach.SpillRestore) (sp : Std.U8)
@@ -73267,7 +75356,7 @@ def mach.spill_jump_loop
     (out, next)
 
 /-- [beamc_core::mach::spill_jump]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8479:0-8496:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8582:0-8599:1 -/
 def mach.spill_jump
   (copies : mach.SpillCopies) (label : Std.U32) (sp : Std.U8)
   (out : alloc.vec.Vec mach.MachOp) :
@@ -73304,7 +75393,7 @@ def mach.spill_jump
     ok ({ copies with held := a }, out)
 
 /-- [beamc_core::mach::track_spill_move]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8498:0-8514:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8601:0-8617:1 -/
 def mach.track_spill_move
   (copies : mach.SpillCopies) (trackable : Slice Bool) (dst : Std.U8)
   (src : Std.U8) :
@@ -73337,7 +75426,7 @@ def mach.track_spill_move
       ok (false, { copies with held := a, previous := a1 })
 
 /-- [beamc_core::mach::track_spill_load]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8524:4-8526:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8627:4-8629:5 -/
 @[rust_loop_body]
 def mach.track_spill_load_loop.body
   (copies : mach.SpillCopies) (offset : Std.I32) (src : Std.Usize) :
@@ -73365,7 +75454,7 @@ def mach.track_spill_load_loop.body
       src))
 
 /-- [beamc_core::mach::track_spill_load]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8524:4-8526:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8627:4-8629:5 -/
 @[rust_loop]
 def mach.track_spill_load_loop
   (copies : mach.SpillCopies) (offset : Std.I32) (src : Std.Usize) :
@@ -73379,7 +75468,7 @@ def mach.track_spill_load_loop
     src
 
 /-- [beamc_core::mach::track_spill_load]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8516:0-8538:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8619:0-8641:1 -/
 def mach.track_spill_load
   (copies : mach.SpillCopies) (trackable : Slice Bool) (dst : Std.U8)
   (offset : Std.I32) (out : alloc.vec.Vec mach.MachOp) :
@@ -73427,7 +75516,7 @@ def mach.track_spill_load
     }, out1)
 
 /-- [beamc_core::mach::track_spill_store]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8540:0-8551:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8643:0-8654:1 -/
 def mach.track_spill_store
   (copies : mach.SpillCopies) (trackable : Slice Bool) (src : Std.U8)
   (offset : Std.I32) :
@@ -73470,7 +75559,7 @@ def mach.track_spill_store
          ok (false, { copies with held := a })
 
 /-- [beamc_core::mach::forget_overwritten_spill_copies]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8553:0-8561:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8656:0-8664:1 -/
 def mach.forget_overwritten_spill_copies
   (held : Slice Std.I64) (op : mach.MachOp) : Result (Slice Std.I64) := do
   let (dst, all) ← mach.op_writes op false
@@ -73485,7 +75574,7 @@ def mach.forget_overwritten_spill_copies
       Slice.update held i1 mach.NO_SLOT
 
 /-- [beamc_core::mach::rejoin_table]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8651:4-8656:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8754:4-8759:5 -/
 @[rust_loop_body]
 def mach.rejoin_table_loop0.body
   (rejoin : Slice (Std.U32 × Std.U64)) (maxl : Std.Usize) (k : Std.Usize) :
@@ -73508,7 +75597,7 @@ def mach.rejoin_table_loop0.body
   else ok (done maxl)
 
 /-- [beamc_core::mach::rejoin_table]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8651:4-8656:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8754:4-8759:5 -/
 @[rust_loop]
 def mach.rejoin_table_loop0
   (rejoin : Slice (Std.U32 × Std.U64)) (maxl : Std.Usize) (k : Std.Usize) :
@@ -73519,7 +75608,7 @@ def mach.rejoin_table_loop0
     (maxl, k)
 
 /-- [beamc_core::mach::rejoin_table]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8660:4-8663:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8763:4-8766:5 -/
 @[rust_loop_body]
 def mach.rejoin_table_loop1.body
   (rejoin : Slice (Std.U32 × Std.U64)) (k : Std.Usize)
@@ -73541,7 +75630,7 @@ def mach.rejoin_table_loop1.body
   else ok (done t)
 
 /-- [beamc_core::mach::rejoin_table]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8660:4-8663:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8763:4-8766:5 -/
 @[rust_loop]
 def mach.rejoin_table_loop1
   (rejoin : Slice (Std.U32 × Std.U64)) (k : Std.Usize)
@@ -73553,7 +75642,7 @@ def mach.rejoin_table_loop1
     (k, t)
 
 /-- [beamc_core::mach::rejoin_table]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8648:0-8665:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8751:0-8768:1 -/
 def mach.rejoin_table
   (rejoin : Slice (Std.U32 × Std.U64)) :
   Result (alloc.vec.Vec Std.Usize)
@@ -73565,7 +75654,7 @@ def mach.rejoin_table
   mach.rejoin_table_loop1 rejoin 0#usize t
 
 /-- [beamc_core::mach::track_spill_op]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8615:0-8644:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8718:0-8747:1 -/
 def mach.track_spill_op
   (copies : mach.SpillCopies) (op : mach.MachOp) (sp : Std.U8)
   (trackable : Slice Bool) (rejoin : Slice (Std.U32 × Std.U64))
@@ -73762,7 +75851,7 @@ def mach.track_spill_op
     ok (false, { copies with held := a }, out)
 
 /-- [beamc_core::mach::forward_spill_loads_with_regs]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8605:4-8611:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8708:4-8714:5 -/
 @[rust_loop_body]
 def mach.forward_spill_loads_with_regs_loop.body
   (ops : Slice mach.MachOp) (sp : Std.U8) (trackable : Array Bool 64#usize)
@@ -73787,7 +75876,7 @@ def mach.forward_spill_loads_with_regs_loop.body
   else ok (done out)
 
 /-- [beamc_core::mach::forward_spill_loads_with_regs]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8605:4-8611:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8708:4-8714:5 -/
 @[rust_loop]
 def mach.forward_spill_loads_with_regs_loop
   (ops : Slice mach.MachOp) (sp : Std.U8) (trackable : Array Bool 64#usize)
@@ -73802,7 +75891,7 @@ def mach.forward_spill_loads_with_regs_loop
     (copies, out, op_index)
 
 /-- [beamc_core::mach::forward_spill_loads_with_regs]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8580:0-8613:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8683:0-8716:1 -/
 def mach.forward_spill_loads_with_regs
   (ops : Slice mach.MachOp) (sp : Std.U8) (trackable : Array Bool 64#usize)
   (rejoin : Slice (Std.U32 × Std.U64)) (num_labels : Std.U32)
@@ -73845,7 +75934,7 @@ def mach.forward_spill_loads_with_regs
     } out 0#usize
 
 /-- [beamc_core::mach::forward_spill_loads]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8569:0-8578:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8672:0-8681:1 -/
 def mach.forward_spill_loads
   (ops : Slice mach.MachOp) (ri : mach.RegInfo)
   (rejoin : Slice (Std.U32 × Std.U64)) (num_labels : Std.U32)
@@ -73858,7 +75947,7 @@ def mach.forward_spill_loads
     jump_tables
 
 /-- [beamc_core::mach::cold_unconditional]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8675:0-8678:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8778:0-8781:1 -/
 def mach.cold_unconditional (op : mach.MachOp) : Result Bool := do
   match op with
   | mach.MachOp.Label _ => ok false
@@ -73900,7 +75989,7 @@ def mach.cold_unconditional (op : mach.MachOp) : Result Bool := do
   | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::cold_block_start]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8681:4-8688:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8784:4-8791:5 -/
 @[rust_loop_body]
 def mach.cold_block_start_loop.body
   (ops : Slice mach.MachOp) (idx : Std.Usize) :
@@ -75819,7 +77908,7 @@ def mach.cold_block_start_loop.body
         else ok (cont i)
 
 /-- [beamc_core::mach::cold_block_start]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8681:4-8688:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8784:4-8791:5 -/
 @[rust_loop]
 def mach.cold_block_start_loop
   (ops : Slice mach.MachOp) (idx : Std.Usize) : Result Std.Usize := do
@@ -75828,7 +77917,7 @@ def mach.cold_block_start_loop
     idx
 
 /-- [beamc_core::mach::cold_block_start]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8680:0-8690:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8783:0-8793:1 -/
 def mach.cold_block_start
   (ops : Slice mach.MachOp) (idx : Std.Usize) : Result (Option Std.Usize) := do
   let idx1 ← mach.cold_block_start_loop ops idx
@@ -75877,7 +77966,7 @@ def mach.cold_block_start
   else ok none
 
 /-- [beamc_core::mach::is_propagation_return_value]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8692:0-8697:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8795:0-8800:1 -/
 def mach.is_propagation_return_value
   (op : mach.MachOp) (ret : Std.U8) : Result Bool := do
   match op with
@@ -75923,7 +78012,7 @@ def mach.is_propagation_return_value
   | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::propagation_tail_label]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8699:0-8710:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8802:0-8813:1 -/
 def mach.propagation_tail_label
   (ops : Slice mach.MachOp) (i : Std.Usize) (ret : Std.U8) :
   Result (Option Std.U32)
@@ -76063,7 +78152,7 @@ def mach.propagation_tail_label
   | mach.MachOp.FloatCmp _ _ => ok none
 
 /-- [beamc_core::mach::is_trap]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8831:0-8833:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8934:0-8936:1 -/
 def mach.is_trap (op : mach.MachOp) : Result Bool := do
   match op with
   | mach.MachOp.Label _ => ok false
@@ -76105,7 +78194,7 @@ def mach.is_trap (op : mach.MachOp) : Result Bool := do
   | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::ends_with_propagation_jump]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8712:0-8724:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8815:0-8827:1 -/
 def mach.ends_with_propagation_jump
   (ops : Slice mach.MachOp) (first : Std.Usize) («end» : Std.Usize)
   (label : Std.U32) (trap : Bool) :
@@ -78064,7 +80153,7 @@ def mach.ends_with_propagation_jump
       else ok false
 
 /-- [beamc_core::mach::label_after]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8726:0-8731:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8829:0-8834:1 -/
 def mach.label_after (op : mach.MachOp) (label : Std.U32) : Result Bool := do
   match op with
   | mach.MachOp.Label candidate => ok (candidate > label)
@@ -78106,7 +80195,7 @@ def mach.label_after (op : mach.MachOp) (label : Std.U32) : Result Bool := do
   | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::find_cold_start]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8738:4-8740:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8841:4-8843:5 -/
 @[rust_loop_body]
 def mach.find_cold_start_loop0.body
   (ops : Slice mach.MachOp) (grow : Std.Usize) :
@@ -78162,7 +80251,7 @@ def mach.find_cold_start_loop0.body
   else ok (done grow)
 
 /-- [beamc_core::mach::find_cold_start]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8738:4-8740:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8841:4-8843:5 -/
 @[rust_loop]
 def mach.find_cold_start_loop0
   (ops : Slice mach.MachOp) (grow : Std.Usize) : Result Std.Usize := do
@@ -78171,7 +80260,7 @@ def mach.find_cold_start_loop0
     grow
 
 /-- [beamc_core::mach::find_cold_start]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8746:4-8765:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8849:4-8868:5 -/
 @[rust_loop_body]
 def mach.find_cold_start_loop1.body
   (ops : Slice mach.MachOp) (first_cold : Std.Usize) (op_index : Std.Usize) :
@@ -78248,7 +80337,7 @@ def mach.find_cold_start_loop1.body
   else ok (done first_cold)
 
 /-- [beamc_core::mach::find_cold_start]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8746:4-8765:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8849:4-8868:5 -/
 @[rust_loop]
 def mach.find_cold_start_loop1
   (ops : Slice mach.MachOp) (first_cold : Std.Usize) (op_index : Std.Usize) :
@@ -78259,7 +80348,7 @@ def mach.find_cold_start_loop1
     op_index
 
 /-- [beamc_core::mach::find_cold_start]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8801:12-8812:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8904:12-8915:13 -/
 @[rust_loop_body]
 def mach.find_cold_start_loop2_loop0.body
   (ops : Slice mach.MachOp) (start : Std.Usize) (has_raise : Bool)
@@ -78318,7 +80407,7 @@ def mach.find_cold_start_loop2_loop0.body
   else ok (done (has_raise, has_call, has_exit))
 
 /-- [beamc_core::mach::find_cold_start]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8801:12-8812:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8904:12-8915:13 -/
 @[rust_loop]
 def mach.find_cold_start_loop2_loop0
   (ops : Slice mach.MachOp) (start : Std.Usize) (has_raise : Bool)
@@ -78332,7 +80421,7 @@ def mach.find_cold_start_loop2_loop0
     (has_raise, has_call, has_exit, idx)
 
 /-- [beamc_core::mach::find_cold_start]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8789:8-8822:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8892:8-8925:9 -/
 @[rust_loop_body]
 def mach.find_cold_start_loop2.body
   (ops : Slice mach.MachOp) (has_trailing_trap : Bool) (p : Std.U32)
@@ -78388,7 +80477,7 @@ def mach.find_cold_start_loop2.body
   else ok (done start)
 
 /-- [beamc_core::mach::find_cold_start]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8789:8-8822:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8892:8-8925:9 -/
 @[rust_loop]
 def mach.find_cold_start_loop2
   (ops : Slice mach.MachOp) (has_trailing_trap : Bool) (start : Std.Usize)
@@ -78401,7 +80490,7 @@ def mach.find_cold_start_loop2
     start
 
 /-- [beamc_core::mach::find_cold_start]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8736:0-8825:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8839:0-8928:1 -/
 def mach.find_cold_start
   (ops : Slice mach.MachOp) (ret0 : Std.U8) (has_trailing_trap : Bool) :
   Result Std.Usize
@@ -78466,7 +80555,7 @@ def mach.find_cold_start
           else ok (Slice.len ops)
 
 /-- [beamc_core::mach::sls_barrier_needed]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8875:0-8905:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8978:0-9008:1 -/
 def mach.sls_barrier_needed
   (ops : Slice mach.MachOp) (i : Std.Usize) (cold_start : Std.Usize) :
   Result Bool
@@ -78659,7 +80748,7 @@ def mach.sls_barrier_needed
       | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::append_sls_op]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8868:0-8873:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8971:0-8976:1 -/
 def mach.append_sls_op
   (ops : Slice mach.MachOp) (i : Std.Usize) (cold_start : Std.Usize)
   (out : alloc.vec.Vec mach.MachOp) :
@@ -78674,7 +80763,7 @@ def mach.append_sls_op
   else ok out1
 
 /-- [beamc_core::mach::sls_barriers_from]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8861:4-8864:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8964:4-8967:5 -/
 @[rust_loop_body]
 def mach.sls_barriers_from_loop.body
   (ops : Slice mach.MachOp) (cold_start : Std.Usize)
@@ -78691,7 +80780,7 @@ def mach.sls_barriers_from_loop.body
   else ok (done out)
 
 /-- [beamc_core::mach::sls_barriers_from]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8861:4-8864:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8964:4-8967:5 -/
 @[rust_loop]
 def mach.sls_barriers_from_loop
   (ops : Slice mach.MachOp) (cold_start : Std.Usize)
@@ -78703,7 +80792,7 @@ def mach.sls_barriers_from_loop
     (out, i)
 
 /-- [beamc_core::mach::sls_barriers_from]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8858:0-8866:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8961:0-8969:1 -/
 def mach.sls_barriers_from
   (ops : Slice mach.MachOp) (cold_start : Std.Usize) :
   Result (alloc.vec.Vec mach.MachOp)
@@ -78716,7 +80805,7 @@ def mach.sls_barriers_from
   mach.sls_barriers_from_loop ops cold_start out 0#usize
 
 /-- [beamc_core::mach::sls_barriers]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8853:0-8856:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 8956:0-8959:1 -/
 def mach.sls_barriers
   (ops : Slice mach.MachOp) : Result (alloc.vec.Vec mach.MachOp) := do
   let i ← Slice.index_usize mach.X86_REGS.rets 0#usize
@@ -78724,7 +80813,7 @@ def mach.sls_barriers
   mach.sls_barriers_from ops cold_start
 
 /-- [beamc_core::mach::target_barriers]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8907:0-8913:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9010:0-9016:1 -/
 def mach.target_barriers
   (target : Target) (ops : alloc.vec.Vec mach.MachOp) :
   Result (alloc.vec.Vec mach.MachOp)
@@ -78736,7 +80825,7 @@ def mach.target_barriers
   else ok ops
 
 /-- [beamc_core::mach::is_cold_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8916:0-8921:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9019:0-9024:1 -/
 def mach.is_cold_block
   (f : ssa.SsaFunction) (b : Std.Usize) : Result Bool := do
   let sb ←
@@ -78755,7 +80844,7 @@ def mach.is_cold_block
   | ssa.SsaTerm.TailCallBif _ _ _ => ok false
 
 /-- [beamc_core::mach::layout_next::{impl core::ops::function::Fn<(usize,), bool> for beamc_core::mach::layout_next::{closure}<'_0, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8927:13-8927:80 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9030:13-9030:80 -/
 def mach.layout_next.closure.Insts.CoreOpsFunctionFnTupleUsizeBool.call
   (c : mach.layout_next.closure) (tupled_args : Std.Usize) : Result Bool := do
   let (sf, s) := c
@@ -78770,7 +80859,7 @@ def mach.layout_next.closure.Insts.CoreOpsFunctionFnTupleUsizeBool.call
   else ok false
 
 /-- [beamc_core::mach::layout_next]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8926:0-8957:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9029:0-9060:1 -/
 def mach.layout_next
   (f : ssa.SsaFunction) (depth : Slice Std.U32) (placed : Slice Bool)
   (b : Std.Usize) :
@@ -78830,7 +80919,7 @@ def mach.layout_next
   | ssa.SsaTerm.TailCallBif _ _ _ => ok core.num.Usize.MAX
 
 /-- [beamc_core::mach::block_layout]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8968:4-8971:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9071:4-9074:5 -/
 @[rust_loop_body]
 def mach.block_layout_loop0.body
   (nb : Std.Usize) (loops : opt.cfg.Loops) (depth : alloc.vec.Vec Std.U32)
@@ -78856,7 +80945,7 @@ def mach.block_layout_loop0.body
   else ok (done depth)
 
 /-- [beamc_core::mach::block_layout]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8968:4-8971:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9071:4-9074:5 -/
 @[rust_loop]
 def mach.block_layout_loop0
   (nb : Std.Usize) (loops : opt.cfg.Loops) (depth : alloc.vec.Vec Std.U32)
@@ -78868,7 +80957,7 @@ def mach.block_layout_loop0
     (depth, b)
 
 /-- [beamc_core::mach::block_layout]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8983:12-8987:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9086:12-9090:13 -/
 @[rust_loop_body]
 def mach.block_layout_loop1_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -78906,7 +80995,7 @@ def mach.block_layout_loop1_loop0.body
   else ok (done (placed, order))
 
 /-- [beamc_core::mach::block_layout]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8983:12-8987:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9086:12-9090:13 -/
 @[rust_loop]
 def mach.block_layout_loop1_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -78923,7 +81012,7 @@ def mach.block_layout_loop1_loop0
     (placed, order, cur)
 
 /-- [beamc_core::mach::block_layout]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8980:4-8990:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9083:4-9093:5 -/
 @[rust_loop_body]
 def mach.block_layout_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -78969,7 +81058,7 @@ def mach.block_layout_loop1.body
   else ok (done (placed, order))
 
 /-- [beamc_core::mach::block_layout]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8980:4-8990:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9083:4-9093:5 -/
 @[rust_loop]
 def mach.block_layout_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -78986,7 +81075,7 @@ def mach.block_layout_loop1
     (placed, order, start)
 
 /-- [beamc_core::mach::block_layout]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8992:4-8998:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9095:4-9101:5 -/
 @[rust_loop_body]
 def mach.block_layout_loop2.body
   (extra_cold : Std.U32) (elide : Bool) (nb : Std.Usize) (b : Std.Usize)
@@ -79028,7 +81117,7 @@ def mach.block_layout_loop2.body
   else ok (done order)
 
 /-- [beamc_core::mach::block_layout]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8992:4-8998:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9095:4-9101:5 -/
 @[rust_loop]
 def mach.block_layout_loop2
   (extra_cold : Std.U32) (elide : Bool) (nb : Std.Usize) (b : Std.Usize)
@@ -79041,7 +81130,7 @@ def mach.block_layout_loop2
     (b, placed, order)
 
 /-- [beamc_core::mach::block_layout]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 8961:0-9000:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9064:0-9103:1 -/
 def mach.block_layout
   (f : ssa.SsaFunction) (extra_cold : Std.U32) (elide : Bool) :
   Result (alloc.vec.Vec Std.Usize)
@@ -79077,17 +81166,17 @@ def mach.block_layout
   mach.block_layout_loop2 extra_cold elide nb 0#usize placed2 order1
 
 /-- [beamc_core::mach::RECOLOR_MAX_VALUES]
-    Source: 'crates/beamc-core/src/mach.rs', lines 9007:0-9007:39 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9110:0-9110:39 -/
 @[global_simps, irreducible]
 def mach.RECOLOR_MAX_VALUES : Std.Usize := 1024#usize
 
 /-- [beamc_core::mach::RECOLOR_MAX_TRIES]
-    Source: 'crates/beamc-core/src/mach.rs', lines 9009:0-9009:37 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9112:0-9112:37 -/
 @[global_simps, irreducible]
 def mach.RECOLOR_MAX_TRIES : Std.Usize := 160#usize
 
 /-- [beamc_core::mach::push_hint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9011:0-9013:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9114:0-9116:1 -/
 def mach.push_hint
   (hints : alloc.vec.Vec (ssa.ValId × Std.U8)) (v : ssa.ValId) (r : Std.U8) :
   Result (alloc.vec.Vec (ssa.ValId × Std.U8))
@@ -79095,7 +81184,7 @@ def mach.push_hint
   alloc.vec.Vec.push hints (v, r)
 
 /-- [beamc_core::mach::push_abi_hints]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9017:4-9020:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9120:4-9123:5 -/
 @[rust_loop_body]
 def mach.push_abi_hints_loop.body
   (vals : Slice ssa.ValId) (regs : Slice Std.U8)
@@ -79118,7 +81207,7 @@ def mach.push_abi_hints_loop.body
   else ok (done hints)
 
 /-- [beamc_core::mach::push_abi_hints]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9017:4-9020:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9120:4-9123:5 -/
 @[rust_loop]
 def mach.push_abi_hints_loop
   (hints : alloc.vec.Vec (ssa.ValId × Std.U8)) (vals : Slice ssa.ValId)
@@ -79130,7 +81219,7 @@ def mach.push_abi_hints_loop
     (hints, i)
 
 /-- [beamc_core::mach::push_abi_hints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9015:0-9021:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9118:0-9124:1 -/
 @[reducible]
 def mach.push_abi_hints
   (hints : alloc.vec.Vec (ssa.ValId × Std.U8)) (vals : Slice ssa.ValId)
@@ -79140,7 +81229,7 @@ def mach.push_abi_hints
   mach.push_abi_hints_loop hints vals regs 0#usize
 
 /-- [beamc_core::mach::push_operand_hint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9023:0-9028:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9126:0-9131:1 -/
 def mach.push_operand_hint
   (hints : alloc.vec.Vec (ssa.ValId × Std.U8))
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (dst : ssa.ValId)
@@ -79159,7 +81248,7 @@ def mach.push_operand_hint
     | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok hints
 
 /-- [beamc_core::mach::collect_instruction_hints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9030:0-9051:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9133:0-9154:1 -/
 def mach.collect_instruction_hints
   (instr : ssa.SsaInstr) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
   (arg_regs : Slice Std.U8) (ret_regs : Slice Std.U8)
@@ -79207,7 +81296,7 @@ def mach.collect_instruction_hints
   | ssa.SsaInstr.Prim _ _ _ _ => ok hints
 
 /-- [beamc_core::mach::collect_block_hints]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9061:4-9064:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9164:4-9167:5 -/
 @[rust_loop_body]
 def mach.collect_block_hints_loop.body
   (block : ssa.SsaBlock) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79229,7 +81318,7 @@ def mach.collect_block_hints_loop.body
   else ok (done (block.term, hints))
 
 /-- [beamc_core::mach::collect_block_hints]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9061:4-9064:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9164:4-9167:5 -/
 @[rust_loop]
 def mach.collect_block_hints_loop
   (block : ssa.SsaBlock) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79243,7 +81332,7 @@ def mach.collect_block_hints_loop
     (hints, index)
 
 /-- [beamc_core::mach::collect_block_hints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9053:0-9070:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9156:0-9173:1 -/
 def mach.collect_block_hints
   (block : ssa.SsaBlock) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
   (arg_regs : Slice Std.U8) (ret_regs : Slice Std.U8)
@@ -79269,7 +81358,7 @@ def mach.collect_block_hints
   | ssa.SsaTerm.TailCallBif _ _ _ => ok hints1
 
 /-- [beamc_core::mach::collect_hints]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9077:4-9080:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9180:4-9183:5 -/
 @[rust_loop_body]
 def mach.collect_hints_loop.body
   (f : ssa.SsaFunction) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79290,7 +81379,7 @@ def mach.collect_hints_loop.body
   else ok (done hints)
 
 /-- [beamc_core::mach::collect_hints]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9077:4-9080:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9180:4-9183:5 -/
 @[rust_loop]
 def mach.collect_hints_loop
   (f : ssa.SsaFunction) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79304,7 +81393,7 @@ def mach.collect_hints_loop
     (hints, b)
 
 /-- [beamc_core::mach::collect_hints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9074:0-9082:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9177:0-9185:1 -/
 @[reducible]
 def mach.collect_hints
   (f : ssa.SsaFunction) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79315,7 +81404,7 @@ def mach.collect_hints
     (ssa.ValId × Std.U8)) 0#usize
 
 /-- [beamc_core::mach::phantom_values]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9090:4-9095:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9193:4-9198:5 -/
 @[rust_loop_body]
 def mach.phantom_values_loop0.body
   (plan : mach.Plan) (ph : alloc.vec.Vec Bool) (v : Std.Usize) :
@@ -79349,7 +81438,7 @@ def mach.phantom_values_loop0.body
   else ok (done (plan, ph))
 
 /-- [beamc_core::mach::phantom_values]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9090:4-9095:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9193:4-9198:5 -/
 @[rust_loop]
 def mach.phantom_values_loop0
   (plan : mach.Plan) (ph : alloc.vec.Vec Bool) (v : Std.Usize) :
@@ -79360,7 +81449,7 @@ def mach.phantom_values_loop0
     (ph, v)
 
 /-- [beamc_core::mach::phantom_values]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9097:4-9105:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9200:4-9208:5 -/
 @[rust_loop_body]
 def mach.phantom_values_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (plan : mach.Plan) (ph : alloc.vec.Vec Bool)
@@ -79402,7 +81491,7 @@ def mach.phantom_values_loop1.body
   else ok (done ph)
 
 /-- [beamc_core::mach::phantom_values]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9097:4-9105:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9200:4-9208:5 -/
 @[rust_loop]
 def mach.phantom_values_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (plan : mach.Plan) (ph : alloc.vec.Vec Bool)
@@ -79414,7 +81503,7 @@ def mach.phantom_values_loop1
     (ph, b)
 
 /-- [beamc_core::mach::phantom_values]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9086:0-9107:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9189:0-9210:1 -/
 def mach.phantom_values
   (f : ssa.SsaFunction) (plan : mach.Plan) : Result (alloc.vec.Vec Bool) := do
   let i := alloc.vec.Vec.len f.val_types
@@ -79424,7 +81513,7 @@ def mach.phantom_values
   mach.phantom_values_loop1 f.blocks plan1 ph1 0#usize
 
 /-- [beamc_core::mach::witness_of]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9112:4-9117:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9215:4-9220:5 -/
 @[rust_loop_body]
 def mach.witness_of_loop.body
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79451,7 +81540,7 @@ def mach.witness_of_loop.body
   else ok (done assignments)
 
 /-- [beamc_core::mach::witness_of]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9112:4-9117:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9215:4-9220:5 -/
 @[rust_loop]
 def mach.witness_of_loop
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -79464,7 +81553,7 @@ def mach.witness_of_loop
     (assignments, v)
 
 /-- [beamc_core::mach::witness_of]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9109:0-9119:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9212:0-9222:1 -/
 def mach.witness_of
   (f : ssa.SsaFunction) (frame_size : Std.U32)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) :
@@ -79476,7 +81565,7 @@ def mach.witness_of
   ok { func := f.id, frame_size, assignments }
 
 /-- [beamc_core::mach::evict_phantom]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9147:12-9159:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9250:12-9262:13 -/
 @[rust_loop_body]
 def mach.evict_phantom_loop0_loop0.body
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -79526,7 +81615,7 @@ def mach.evict_phantom_loop0_loop0.body
   else ok (done (tries, found))
 
 /-- [beamc_core::mach::evict_phantom]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9147:12-9159:13 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9250:12-9262:13 -/
 @[rust_loop]
 def mach.evict_phantom_loop0_loop0
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -79544,7 +81633,7 @@ def mach.evict_phantom_loop0_loop0
     (tries, found, a)
 
 /-- [beamc_core::mach::evict_phantom]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9144:4-9162:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9247:4-9265:5 -/
 @[rust_loop_body]
 def mach.evict_phantom_loop0.body
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -79602,7 +81691,7 @@ def mach.evict_phantom_loop0.body
   else ok (done (found, tries))
 
 /-- [beamc_core::mach::evict_phantom]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9144:4-9162:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9247:4-9265:5 -/
 @[rust_loop]
 def mach.evict_phantom_loop0
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -79620,7 +81709,7 @@ def mach.evict_phantom_loop0
     (v, tries, found, p)
 
 /-- [beamc_core::mach::evict_phantom]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9129:0-9164:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9232:0-9267:1 -/
 @[reducible]
 def mach.evict_phantom
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -79634,7 +81723,7 @@ def mach.evict_phantom
     tries none 0#usize
 
 /-- [beamc_core::mach::can_recolor]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9167:0-9174:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9270:0-9277:1 -/
 def mach.can_recolor
   (alloc : Slice Std.U8) (location : Option BeamcCore.Opt.witness.PhysLoc) (wanted : Std.U8)
   :
@@ -79655,7 +81744,7 @@ def mach.can_recolor
     | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok false
 
 /-- [beamc_core::mach::try_recolor]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9176:0-9196:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9279:0-9299:1 -/
 def mach.try_recolor
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (target : Target) (ri : mach.RegInfo)
@@ -79674,7 +81763,7 @@ def mach.try_recolor
       frame tries
 
 /-- [beamc_core::mach::consider_recolor_hint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9204:0-9228:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9307:0-9331:1 -/
 def mach.consider_recolor_hint
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (target : Target) (state : mach.RecolorState) (phantom : Slice Bool)
@@ -79709,7 +81798,7 @@ def mach.consider_recolor_hint
   else ok state
 
 /-- [beamc_core::mach::recolor]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9235:4-9240:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9338:4-9343:5 -/
 @[rust_loop_body]
 def mach.recolor_loop0.body
   (f : ssa.SsaFunction) (unboxed : Bool) (t : Std.Usize) :
@@ -79742,7 +81831,7 @@ def mach.recolor_loop0.body
       f.ret_types, f.blocks, f.val_types, unboxed))
 
 /-- [beamc_core::mach::recolor]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9235:4-9240:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9338:4-9343:5 -/
 @[rust_loop]
 def mach.recolor_loop0
   (f : ssa.SsaFunction) (unboxed : Bool) (t : Std.Usize) :
@@ -79755,7 +81844,7 @@ def mach.recolor_loop0
     (unboxed, t)
 
 /-- [beamc_core::mach::recolor]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9249:4-9253:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9352:4-9356:5 -/
 @[rust_loop_body]
 def mach.recolor_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -79797,7 +81886,7 @@ def mach.recolor_loop1.body
   else ok (done state)
 
 /-- [beamc_core::mach::recolor]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9249:4-9253:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9352:4-9356:5 -/
 @[rust_loop]
 def mach.recolor_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -79815,7 +81904,7 @@ def mach.recolor_loop1
     (state, h)
 
 /-- [beamc_core::mach::recolor]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9230:0-9255:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9333:0-9358:1 -/
 def mach.recolor
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (target : Target) (wit : BeamcCore.Opt.witness.FuncRegAllocWitness)
@@ -79852,7 +81941,7 @@ def mach.recolor
   else ok (wit, locs)
 
 /-- [beamc_core::mach::find_witness]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9268:4-9273:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 9371:4-9376:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.find_witness_loop0.body
@@ -79871,7 +81960,7 @@ def mach.find_witness_loop0.body
   else ok (done i1)
 
 /-- [beamc_core::mach::find_witness]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9268:4-9273:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 9371:4-9376:5
     Visibility: public -/
 @[rust_loop]
 def mach.find_witness_loop0
@@ -79883,7 +81972,7 @@ def mach.find_witness_loop0
     i1
 
 /-- [beamc_core::mach::find_witness]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9268:4-9273:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 9371:4-9376:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.find_witness_loop1.body
@@ -79902,7 +81991,7 @@ def mach.find_witness_loop1.body
   else ok (done i1)
 
 /-- [beamc_core::mach::find_witness]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9268:4-9273:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 9371:4-9376:5
     Visibility: public -/
 @[rust_loop]
 def mach.find_witness_loop1
@@ -79914,7 +82003,7 @@ def mach.find_witness_loop1
     i1
 
 /-- [beamc_core::mach::find_witness]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9259:0-9275:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 9362:0-9378:1
     Visibility: public -/
 def mach.find_witness
   (ws : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) (id : ssa.FuncId) :
@@ -79942,7 +82031,7 @@ def mach.find_witness
     else ok none
 
 /-- [beamc_core::mach::record_match_root]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9278:0-9296:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9381:0-9399:1 -/
 def mach.record_match_root
   (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot) (web_seen : Slice Bool)
   (web_base : Std.U32) (web : Std.U32) :
@@ -79973,7 +82062,7 @@ def mach.record_match_root
       ok (roots1, web_seen1)
 
 /-- [beamc_core::mach::skip_raw_root]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9298:0-9300:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9401:0-9403:1 -/
 def mach.skip_raw_root
   (raw_pos : Slice Bool) (i : Std.Usize) (web : Std.U32) : Result Bool := do
   if web != lower_rt.BS_WEB_NONE
@@ -79981,9 +82070,9 @@ def mach.skip_raw_root
   else Slice.index_usize raw_pos i
 
 /-- [beamc_core::mach::record_value_root]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9302:0-9332:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9405:0-9454:1 -/
 def mach.record_value_root
-  (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot)
+  (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot) (target : Target)
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
   (i : Std.Usize) (kind : beamc_core.abi.GcRootKind) (skip : Bool) (cold : Bool) :
   Result (Bool × (alloc.vec.Vec beamc_core.abi.StackMapRoot))
@@ -79997,24 +82086,43 @@ def mach.record_value_root
     | some pl =>
       match pl with
       | BeamcCore.Opt.witness.PhysLoc.Reg reg =>
-        let i1 ← lift (reg &&& 63#u8)
-        let i2 ← lift (UScalar.cast .Usize i1)
-        let offset ← Slice.index_usize save_off i2
-        if cold
-        then
-          if offset < 0#i32
+        let o ← mach.csr_index target reg
+        match o with
+        | none =>
+          let i1 ← lift (reg &&& 63#u8)
+          let i2 ← lift (UScalar.cast .Usize i1)
+          let offset ← Slice.index_usize save_off i2
+          if cold
+          then
+            if offset < 0#i32
+            then ok (false, roots)
+            else
+              let i3 ← lift (IScalar.cast .I16 offset)
+              let roots1 ←
+                alloc.vec.Vec.push roots
+                  ({
+                     loc_kind := beamc_core.abi.GcLocKind.StackSlot,
+                     root_kind := kind,
+                     reg_or_slot := i3
+                   } : beamc_core.abi.StackMapRoot)
+              ok (true, roots1)
+          else ok (false, roots)
+        | some csr_idx =>
+          let b ←
+            beamc_core.abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq kind
+              beamc_core.abi.GcRootKind.BinaryMatchBase
+          if b
           then ok (false, roots)
           else
-            let i3 ← lift (IScalar.cast .I16 offset)
+            let i1 ← lift (UScalar.hcast .I16 csr_idx)
             let roots1 ←
               alloc.vec.Vec.push roots
                 ({
-                   loc_kind := beamc_core.abi.GcLocKind.StackSlot,
+                   loc_kind := beamc_core.abi.GcLocKind.PhysReg,
                    root_kind := kind,
-                   reg_or_slot := i3
+                   reg_or_slot := i1
                  } : beamc_core.abi.StackMapRoot)
             ok (true, roots1)
-        else ok (false, roots)
       | BeamcCore.Opt.witness.PhysLoc.SpillSlot offset =>
         let i1 ← lift (IScalar.cast .I16 offset)
         let roots1 ←
@@ -80027,7 +82135,7 @@ def mach.record_value_root
         ok (true, roots1)
 
 /-- [beamc_core::mach::is_cold_safepoint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9335:0-9350:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9457:0-9472:1 -/
 def mach.is_cold_safepoint
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
   (webs : lower_rt.BsWebs) (b : Std.Usize) (k : Std.Usize) :
@@ -80050,10 +82158,10 @@ def mach.is_cold_safepoint
     else ok false
 
 /-- [beamc_core::mach::plan_save_area]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9373:16-9378:17 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9498:16-9507:17 -/
 @[rust_loop_body]
 def mach.plan_save_area_loop0_loop0_loop0.body
-  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
+  (target : Target) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
   (across : alloc.vec.Vec ssa.ValId) (used : alloc.vec.Vec Bool)
   (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
@@ -80075,39 +82183,45 @@ def mach.plan_save_area_loop0_loop0_loop0.body
         match pl with
         | BeamcCore.Opt.witness.PhysLoc.Reg r =>
           do
-          let i3 ← lift (r &&& 63#u8)
-          let i4 ← lift (UScalar.cast .Usize i3)
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Bool) used i4
-          ok (index_mut_back true)
+          let b ← mach.is_csr target r
+          if b
+          then ok used
+          else
+            let i3 ← lift (r &&& 63#u8)
+            let i4 ← lift (UScalar.cast .Usize i3)
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Bool) used i4
+            ok (index_mut_back true)
         | BeamcCore.Opt.witness.PhysLoc.SpillSlot _ => ok used
     let i3 ← i + 1#usize
     ok (cont (used1, i3))
   else ok (done used)
 
 /-- [beamc_core::mach::plan_save_area]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9373:16-9378:17 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9498:16-9507:17 -/
 @[rust_loop]
 def mach.plan_save_area_loop0_loop0_loop0
-  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (used : alloc.vec.Vec Bool)
-  (across : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
+  (target : Target) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
+  (used : alloc.vec.Vec Bool) (across : alloc.vec.Vec ssa.ValId)
+  (i : Std.Usize) :
   Result (alloc.vec.Vec Bool)
   := do
   loop
-    (fun (used1, i1) => mach.plan_save_area_loop0_loop0_loop0.body locs across
-      used1 i1)
+    (fun (used1, i1) => mach.plan_save_area_loop0_loop0_loop0.body target locs
+      across used1 i1)
     (used, i)
 
 /-- [beamc_core::mach::plan_save_area]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9369:8-9381:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9493:8-9510:9 -/
 @[rust_loop_body]
 def mach.plan_save_area_loop0_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
-  (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
+  (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (elide_entry_reds : Bool)
   (b : Std.Usize) (det : lower_rt.BlockLive) (used : alloc.vec.Vec Bool)
   (k : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
@@ -80118,23 +82232,18 @@ def mach.plan_save_area_loop0_loop0.body
   let i3 := alloc.vec.Vec.len sb.instrs
   if k < i3
   then
-    let b1 ←
-      mach.is_cold_safepoint
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } consts webs b k
-    if b1
-    then
-      let across ←
-        lower_rt.across_set
+    let skipped ←
+      if elide_entry_reds
+      then if b = 0#usize
+           then ok (k = 0#usize)
+           else ok false
+      else ok false
+    if skipped
+    then let k1 ← k + 1#usize
+         ok (cont (used, k1))
+    else
+      let b1 ←
+        mach.is_cold_safepoint
           {
             id := fi,
             mod_atom := i,
@@ -80145,41 +82254,57 @@ def mach.plan_save_area_loop0_loop0.body
             ret_types := v1,
             blocks := v2,
             val_types := v3
-          } det b k
-      let used1 ←
-        mach.plan_save_area_loop0_loop0_loop0 locs used across 0#usize
-      let k1 ← k + 1#usize
-      ok (cont (used1, k1))
-    else let k1 ← k + 1#usize
-         ok (cont (used, k1))
+          } consts webs b k
+      if b1
+      then
+        let across ←
+          lower_rt.across_set
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              conv := cc,
+              param_types := v,
+              ret_types := v1,
+              blocks := v2,
+              val_types := v3
+            } det b k
+        let used1 ←
+          mach.plan_save_area_loop0_loop0_loop0 target locs used across 0#usize
+        let k1 ← k + 1#usize
+        ok (cont (used1, k1))
+      else let k1 ← k + 1#usize
+           ok (cont (used, k1))
   else ok (done used)
 
 /-- [beamc_core::mach::plan_save_area]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9369:8-9381:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9493:8-9510:9 -/
 @[rust_loop]
 def mach.plan_save_area_loop0_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
-  (webs : lower_rt.BsWebs) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
+  (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (elide_entry_reds : Bool)
   (used : alloc.vec.Vec Bool) (b : Std.Usize) (det : lower_rt.BlockLive)
   (k : Std.Usize) :
   Result (alloc.vec.Vec Bool)
   := do
   loop
     (fun (used1, k1) => mach.plan_save_area_loop0_loop0.body fi i i1 i2 cc v v1
-      v2 v3 consts webs locs b det used1 k1)
+      v2 v3 consts webs target locs elide_entry_reds b det used1 k1)
     (used, k)
 
 /-- [beamc_core::mach::plan_save_area]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9366:4-9383:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9490:4-9512:5 -/
 @[rust_loop_body]
 def mach.plan_save_area_loop0.body
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness)
-  (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs)
-  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (used : alloc.vec.Vec Bool)
-  (b : Std.Usize) :
+  (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (elide_entry_reds : Bool)
+  (used : alloc.vec.Vec Bool) (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
   := do
   let i := alloc.vec.Vec.len f.blocks
@@ -80188,29 +82313,29 @@ def mach.plan_save_area_loop0.body
     let det ← lower_rt.block_live_detail f lv b
     let used1 ←
       mach.plan_save_area_loop0_loop0 f.id f.mod_atom f.fun_atom f.arity
-        f.conv f.param_types f.ret_types f.blocks f.val_types consts webs locs
-        used b det 0#usize
+        f.conv f.param_types f.ret_types f.blocks f.val_types consts webs
+        target locs elide_entry_reds used b det 0#usize
     let b1 ← b + 1#usize
     ok (cont (used1, b1))
   else ok (done used)
 
 /-- [beamc_core::mach::plan_save_area]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9366:4-9383:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9490:4-9512:5 -/
 @[rust_loop]
 def mach.plan_save_area_loop0
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness)
-  (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs)
-  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (used : alloc.vec.Vec Bool)
-  (b : Std.Usize) :
+  (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (elide_entry_reds : Bool)
+  (used : alloc.vec.Vec Bool) (b : Std.Usize) :
   Result (alloc.vec.Vec Bool)
   := do
   loop
-    (fun (used1, b1) => mach.plan_save_area_loop0.body f lv consts webs locs
-      used1 b1)
+    (fun (used1, b1) => mach.plan_save_area_loop0.body f lv consts webs target
+      locs elide_entry_reds used1 b1)
     (used, b)
 
 /-- [beamc_core::mach::plan_save_area]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9388:4-9394:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9517:4-9523:5 -/
 @[rust_loop_body]
 def mach.plan_save_area_loop1.body
   (base : Std.U32) (nregs : Std.Usize) (used : alloc.vec.Vec Bool)
@@ -80241,7 +82366,7 @@ def mach.plan_save_area_loop1.body
   else ok (done (off, n))
 
 /-- [beamc_core::mach::plan_save_area]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9388:4-9394:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9517:4-9523:5 -/
 @[rust_loop]
 def mach.plan_save_area_loop1
   (base : Std.U32) (nregs : Std.Usize) (used : alloc.vec.Vec Bool)
@@ -80254,18 +82379,21 @@ def mach.plan_save_area_loop1
     (off, n, r)
 
 /-- [beamc_core::mach::plan_save_area]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9354:0-9396:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9476:0-9525:1 -/
 def mach.plan_save_area
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness)
-  (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs)
-  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (base : Std.U32) :
+  (consts : Slice (Option Std.U64)) (webs : lower_rt.BsWebs) (target : Target)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (base : Std.U32)
+  (elide_entry_reds : Bool) :
   Result ((alloc.vec.Vec Std.I32) × Std.U32)
   := do
   let nregs ← lift (UScalar.cast .Usize mach.REG_LIMIT)
   let used ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) nregs
       false
-  let used1 ← mach.plan_save_area_loop0 f lv consts webs locs used 0#usize
+  let used1 ←
+    mach.plan_save_area_loop0 f lv consts webs target locs elide_entry_reds
+      used 0#usize
   let off ←
     alloc.vec.Vec.resize core.clone.CloneI32 (alloc.vec.Vec.new Std.I32) nregs
       (-1)#i32
@@ -80274,8 +82402,27 @@ def mach.plan_save_area
   let i ← 8#u32 * n
   ok (off1, i)
 
+/-- [beamc_core::mach::safepoint_roots]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9527:0-9538:1 -/
+def mach.safepoint_roots
+  (len : Std.Usize) (saved_csr_mask : Std.U8) :
+  Result (alloc.vec.Vec beamc_core.abi.StackMapRoot)
+  := do
+  if saved_csr_mask = 0#u8
+  then ok (alloc.vec.Vec.with_capacity beamc_core.abi.StackMapRoot len)
+  else
+    let i ← len + 1#usize
+    let roots := alloc.vec.Vec.with_capacity beamc_core.abi.StackMapRoot i
+    let i1 ← lift (UScalar.hcast .I16 saved_csr_mask)
+    alloc.vec.Vec.push roots
+      ({
+         loc_kind := beamc_core.abi.GcLocKind.SavedCsrMask,
+         root_kind := beamc_core.abi.GcRootKind.TaggedTerm,
+         reg_or_slot := i1
+       } : beamc_core.abi.StackMapRoot)
+
 /-- [beamc_core::mach::map_safepoints]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9419:8-9422:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9572:8-9575:9 -/
 @[rust_loop_body]
 def mach.map_safepoints_loop0_loop0.body
   (web_seen : alloc.vec.Vec Bool) (wi : Std.Usize) :
@@ -80293,7 +82440,7 @@ def mach.map_safepoints_loop0_loop0.body
   else ok (done web_seen)
 
 /-- [beamc_core::mach::map_safepoints]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9419:8-9422:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9572:8-9575:9 -/
 @[rust_loop]
 def mach.map_safepoints_loop0_loop0
   (web_seen : alloc.vec.Vec Bool) (wi : Std.Usize) :
@@ -80305,10 +82452,10 @@ def mach.map_safepoints_loop0_loop0
     (web_seen, wi)
 
 /-- [beamc_core::mach::map_safepoints]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9424:8-9435:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9577:8-9588:9 -/
 @[rust_loop_body]
 def mach.map_safepoints_loop0_loop1.body
-  (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (target : Target) (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
   (v : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
   (v1 : alloc.vec.Vec (ssa.ValId × beamc_core.abi.GcRootKind)) (cold : Bool) (ok1 : Bool)
@@ -80333,17 +82480,18 @@ def mach.map_safepoints_loop0_loop1.body
     let b := core.option.Option.is_some o
     let s2 := alloc.vec.Vec.deref locs
     let (b1, roots2) ←
-      mach.record_value_root roots1 s2 save_off index kind (b || not_root) cold
+      mach.record_value_root roots1 target s2 save_off index kind (b ||
+        not_root) cold
     let r1 ← r + 1#usize
     let web_seen1 := deref_mut_back s1
     ok (cont (ok1 && b1, web_seen1, roots2, r1))
   else ok (done (ok1, web_seen, roots))
 
 /-- [beamc_core::mach::map_safepoints]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9424:8-9435:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9577:8-9588:9 -/
 @[rust_loop]
 def mach.map_safepoints_loop0_loop1
-  (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (target : Target) (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
   (v : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
   (ok1 : Bool) (web_seen : alloc.vec.Vec Bool)
@@ -80353,18 +82501,187 @@ def mach.map_safepoints_loop0_loop1
   := do
   loop
     (fun (ok2, web_seen1, roots1, r1) => mach.map_safepoints_loop0_loop1.body
-      consts raw_pos v i web_base locs save_off v1 cold ok2 web_seen1 roots1
-      r1)
+      target consts raw_pos v i web_base locs save_off v1 cold ok2 web_seen1
+      roots1 r1)
+    (ok1, web_seen, roots, r)
+
+/-- [beamc_core::mach::map_safepoints]: loop body 3:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9572:8-9575:9 -/
+@[rust_loop_body]
+def mach.map_safepoints_loop0_loop2.body
+  (web_seen : alloc.vec.Vec Bool) (wi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
+  := do
+  let i := alloc.vec.Vec.len web_seen
+  if wi < i
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+        web_seen wi
+    let wi1 ← wi + 1#usize
+    let web_seen1 := index_mut_back false
+    ok (cont (web_seen1, wi1))
+  else ok (done web_seen)
+
+/-- [beamc_core::mach::map_safepoints]: loop 3:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9572:8-9575:9 -/
+@[rust_loop]
+def mach.map_safepoints_loop0_loop2
+  (web_seen : alloc.vec.Vec Bool) (wi : Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  loop
+    (fun (web_seen1, wi1) => mach.map_safepoints_loop0_loop2.body web_seen1
+      wi1)
+    (web_seen, wi)
+
+/-- [beamc_core::mach::map_safepoints]: loop body 4:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9577:8-9588:9 -/
+@[rust_loop_body]
+def mach.map_safepoints_loop0_loop3.body
+  (target : Target) (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (v : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
+  (v1 : alloc.vec.Vec (ssa.ValId × beamc_core.abi.GcRootKind)) (cold : Bool) (ok1 : Bool)
+  (web_seen : alloc.vec.Vec Bool) (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot)
+  (r : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec Bool) × (alloc.vec.Vec
+    beamc_core.abi.StackMapRoot) × Std.Usize) (Bool × (alloc.vec.Vec Bool) ×
+    (alloc.vec.Vec beamc_core.abi.StackMapRoot)))
+  := do
+  let i1 := alloc.vec.Vec.len v1
+  if r < i1
+  then
+    let (v2, kind) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.ValId ×
+        beamc_core.abi.GcRootKind)) v1 r
+    let w ← lower_rt.BsWebs.of { web := v, count := i } v2
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut web_seen)
+    let (roots1, s1) ← mach.record_match_root roots s web_base w
+    let index ← lift (UScalar.cast .Usize v2)
+    let not_root ← mach.skip_raw_root raw_pos index w
+    let o ← Slice.index_usize consts index
+    let b := core.option.Option.is_some o
+    let s2 := alloc.vec.Vec.deref locs
+    let (b1, roots2) ←
+      mach.record_value_root roots1 target s2 save_off index kind (b ||
+        not_root) cold
+    let r1 ← r + 1#usize
+    let web_seen1 := deref_mut_back s1
+    ok (cont (ok1 && b1, web_seen1, roots2, r1))
+  else ok (done (ok1, web_seen, roots))
+
+/-- [beamc_core::mach::map_safepoints]: loop 4:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9577:8-9588:9 -/
+@[rust_loop]
+def mach.map_safepoints_loop0_loop3
+  (target : Target) (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (v : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
+  (ok1 : Bool) (web_seen : alloc.vec.Vec Bool)
+  (v1 : alloc.vec.Vec (ssa.ValId × beamc_core.abi.GcRootKind)) (cold : Bool)
+  (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot) (r : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Bool) × (alloc.vec.Vec beamc_core.abi.StackMapRoot))
+  := do
+  loop
+    (fun (ok2, web_seen1, roots1, r1) => mach.map_safepoints_loop0_loop3.body
+      target consts raw_pos v i web_base locs save_off v1 cold ok2 web_seen1
+      roots1 r1)
+    (ok1, web_seen, roots, r)
+
+/-- [beamc_core::mach::map_safepoints]: loop body 5:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9572:8-9575:9 -/
+@[rust_loop_body]
+def mach.map_safepoints_loop0_loop4.body
+  (web_seen : alloc.vec.Vec Bool) (wi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
+  := do
+  let i := alloc.vec.Vec.len web_seen
+  if wi < i
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+        web_seen wi
+    let wi1 ← wi + 1#usize
+    let web_seen1 := index_mut_back false
+    ok (cont (web_seen1, wi1))
+  else ok (done web_seen)
+
+/-- [beamc_core::mach::map_safepoints]: loop 5:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9572:8-9575:9 -/
+@[rust_loop]
+def mach.map_safepoints_loop0_loop4
+  (web_seen : alloc.vec.Vec Bool) (wi : Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  loop
+    (fun (web_seen1, wi1) => mach.map_safepoints_loop0_loop4.body web_seen1
+      wi1)
+    (web_seen, wi)
+
+/-- [beamc_core::mach::map_safepoints]: loop body 6:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9577:8-9588:9 -/
+@[rust_loop_body]
+def mach.map_safepoints_loop0_loop5.body
+  (target : Target) (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (v : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
+  (v1 : alloc.vec.Vec (ssa.ValId × beamc_core.abi.GcRootKind)) (cold : Bool) (ok1 : Bool)
+  (web_seen : alloc.vec.Vec Bool) (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot)
+  (r : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec Bool) × (alloc.vec.Vec
+    beamc_core.abi.StackMapRoot) × Std.Usize) (Bool × (alloc.vec.Vec Bool) ×
+    (alloc.vec.Vec beamc_core.abi.StackMapRoot)))
+  := do
+  let i1 := alloc.vec.Vec.len v1
+  if r < i1
+  then
+    let (v2, kind) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.ValId ×
+        beamc_core.abi.GcRootKind)) v1 r
+    let w ← lower_rt.BsWebs.of { web := v, count := i } v2
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut web_seen)
+    let (roots1, s1) ← mach.record_match_root roots s web_base w
+    let index ← lift (UScalar.cast .Usize v2)
+    let not_root ← mach.skip_raw_root raw_pos index w
+    let o ← Slice.index_usize consts index
+    let b := core.option.Option.is_some o
+    let s2 := alloc.vec.Vec.deref locs
+    let (b1, roots2) ←
+      mach.record_value_root roots1 target s2 save_off index kind (b ||
+        not_root) cold
+    let r1 ← r + 1#usize
+    let web_seen1 := deref_mut_back s1
+    ok (cont (ok1 && b1, web_seen1, roots2, r1))
+  else ok (done (ok1, web_seen, roots))
+
+/-- [beamc_core::mach::map_safepoints]: loop 6:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9577:8-9588:9 -/
+@[rust_loop]
+def mach.map_safepoints_loop0_loop5
+  (target : Target) (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (v : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
+  (ok1 : Bool) (web_seen : alloc.vec.Vec Bool)
+  (v1 : alloc.vec.Vec (ssa.ValId × beamc_core.abi.GcRootKind)) (cold : Bool)
+  (roots : alloc.vec.Vec beamc_core.abi.StackMapRoot) (r : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Bool) × (alloc.vec.Vec beamc_core.abi.StackMapRoot))
+  := do
+  loop
+    (fun (ok2, web_seen1, roots1, r1) => mach.map_safepoints_loop0_loop5.body
+      target consts raw_pos v i web_base locs save_off v1 cold ok2 web_seen1
+      roots1 r1)
     (ok1, web_seen, roots, r)
 
 /-- [beamc_core::mach::map_safepoints]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9414:4-9441:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9559:4-9594:5 -/
 @[rust_loop_body]
 def mach.map_safepoints_loop0.body
-  (v : alloc.vec.Vec lower_rt.Safepoint) (consts : Slice (Option Std.U64))
-  (raw_pos : Slice Bool) (v1 : alloc.vec.Vec Std.U32) (i : Std.U32)
-  (web_base : Std.U32) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (save_off : Slice Std.I32) (f : ssa.SsaFunction)
+  (v : alloc.vec.Vec lower_rt.Safepoint) (target : Target)
+  (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (v1 : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
+  (saved_csr_mask : Std.U8) (elide_entry_reds : Bool) (f : ssa.SsaFunction)
   (out : alloc.vec.Vec mach.MachSafepoint) (i1 : Std.Usize) (ok1 : Bool)
   (web_seen : alloc.vec.Vec Bool) :
   Result (ControlFlow ((alloc.vec.Vec mach.MachSafepoint) × Std.Usize × Bool
@@ -80376,47 +82693,95 @@ def mach.map_safepoints_loop0.body
     let sp ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
         lower_rt.Safepoint) v i1
-    let i3 ← lift (UScalar.cast .Usize sp.block)
-    let i4 ← lift (UScalar.cast .Usize sp.instr)
-    let cold ←
-      mach.is_cold_safepoint f consts { web := v1, count := i } i3 i4
-    let i5 := alloc.vec.Vec.len sp.roots
-    let roots := alloc.vec.Vec.with_capacity beamc_core.abi.StackMapRoot i5
-    let web_seen1 ← mach.map_safepoints_loop0_loop0 web_seen 0#usize
-    let (ok2, web_seen2, roots1) ←
-      mach.map_safepoints_loop0_loop1 consts raw_pos v1 i web_base locs
-        save_off ok1 web_seen1 sp.roots cold roots 0#usize
-    let out1 ←
-      alloc.vec.Vec.push out ({ line := sp.line, roots := roots1 } :
-        mach.MachSafepoint)
-    let i6 ← i1 + 1#usize
-    ok (cont (out1, i6, ok2, web_seen2))
+    if elide_entry_reds
+    then
+      if sp.block = 0#u32
+      then
+        if sp.instr = 0#u32
+        then
+          let out1 ←
+            alloc.vec.Vec.push out
+              ({ line := sp.line, roots := (alloc.vec.Vec.new beamc_core.abi.StackMapRoot)
+               } : mach.MachSafepoint)
+          let i3 ← i1 + 1#usize
+          ok (cont (out1, i3, ok1, web_seen))
+        else
+          let i3 ← lift (UScalar.cast .Usize sp.block)
+          let i4 ← lift (UScalar.cast .Usize sp.instr)
+          let cold ←
+            mach.is_cold_safepoint f consts { web := v1, count := i } i3 i4
+          let i5 := alloc.vec.Vec.len sp.roots
+          let roots ← mach.safepoint_roots i5 saved_csr_mask
+          let web_seen1 ← mach.map_safepoints_loop0_loop0 web_seen 0#usize
+          let (ok2, web_seen2, roots1) ←
+            mach.map_safepoints_loop0_loop1 target consts raw_pos v1 i web_base
+              locs save_off ok1 web_seen1 sp.roots cold roots 0#usize
+          let out1 ←
+            alloc.vec.Vec.push out ({ line := sp.line, roots := roots1 } :
+              mach.MachSafepoint)
+          let i6 ← i1 + 1#usize
+          ok (cont (out1, i6, ok2, web_seen2))
+      else
+        let i3 ← lift (UScalar.cast .Usize sp.block)
+        let i4 ← lift (UScalar.cast .Usize sp.instr)
+        let cold ←
+          mach.is_cold_safepoint f consts { web := v1, count := i } i3 i4
+        let i5 := alloc.vec.Vec.len sp.roots
+        let roots ← mach.safepoint_roots i5 saved_csr_mask
+        let web_seen1 ← mach.map_safepoints_loop0_loop2 web_seen 0#usize
+        let (ok2, web_seen2, roots1) ←
+          mach.map_safepoints_loop0_loop3 target consts raw_pos v1 i web_base
+            locs save_off ok1 web_seen1 sp.roots cold roots 0#usize
+        let out1 ←
+          alloc.vec.Vec.push out ({ line := sp.line, roots := roots1 } :
+            mach.MachSafepoint)
+        let i6 ← i1 + 1#usize
+        ok (cont (out1, i6, ok2, web_seen2))
+    else
+      let i3 ← lift (UScalar.cast .Usize sp.block)
+      let i4 ← lift (UScalar.cast .Usize sp.instr)
+      let cold ←
+        mach.is_cold_safepoint f consts { web := v1, count := i } i3 i4
+      let i5 := alloc.vec.Vec.len sp.roots
+      let roots ← mach.safepoint_roots i5 saved_csr_mask
+      let web_seen1 ← mach.map_safepoints_loop0_loop4 web_seen 0#usize
+      let (ok2, web_seen2, roots1) ←
+        mach.map_safepoints_loop0_loop5 target consts raw_pos v1 i web_base
+          locs save_off ok1 web_seen1 sp.roots cold roots 0#usize
+      let out1 ←
+        alloc.vec.Vec.push out ({ line := sp.line, roots := roots1 } :
+          mach.MachSafepoint)
+      let i6 ← i1 + 1#usize
+      ok (cont (out1, i6, ok2, web_seen2))
   else ok (done (out, ok1))
 
 /-- [beamc_core::mach::map_safepoints]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9414:4-9441:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9559:4-9594:5 -/
 @[rust_loop]
 def mach.map_safepoints_loop0
-  (v : alloc.vec.Vec lower_rt.Safepoint) (consts : Slice (Option Std.U64))
-  (raw_pos : Slice Bool) (v1 : alloc.vec.Vec Std.U32) (i : Std.U32)
-  (web_base : Std.U32) (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
-  (save_off : Slice Std.I32) (f : ssa.SsaFunction)
+  (v : alloc.vec.Vec lower_rt.Safepoint) (target : Target)
+  (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (v1 : alloc.vec.Vec Std.U32) (i : Std.U32) (web_base : Std.U32)
+  (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
+  (saved_csr_mask : Std.U8) (elide_entry_reds : Bool) (f : ssa.SsaFunction)
   (out : alloc.vec.Vec mach.MachSafepoint) (i1 : Std.Usize) (ok1 : Bool)
   (web_seen : alloc.vec.Vec Bool) :
   Result ((alloc.vec.Vec mach.MachSafepoint) × Bool)
   := do
   loop
-    (fun (out1, i2, ok2, web_seen1) => mach.map_safepoints_loop0.body v consts
-      raw_pos v1 i web_base locs save_off f out1 i2 ok2 web_seen1)
+    (fun (out1, i2, ok2, web_seen1) => mach.map_safepoints_loop0.body v target
+      consts raw_pos v1 i web_base locs save_off saved_csr_mask
+      elide_entry_reds f out1 i2 ok2 web_seen1)
     (out, i1, ok1, web_seen)
 
 /-- [beamc_core::mach::map_safepoints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9398:0-9446:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9540:0-9599:1 -/
 def mach.map_safepoints
-  (low : lower_rt.LowFunction) (consts : Slice (Option Std.U64))
-  (raw_pos : Slice Bool) (webs : lower_rt.BsWebs) (web_base : Std.U32)
+  (low : lower_rt.LowFunction) (target : Target)
+  (consts : Slice (Option Std.U64)) (raw_pos : Slice Bool)
+  (webs : lower_rt.BsWebs) (web_base : Std.U32)
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) (save_off : Slice Std.I32)
-  (frame : Std.U32) :
+  (frame : Std.U32) (saved_csr_mask : Std.U8) (elide_entry_reds : Bool) :
   Result (core.result.Result (alloc.vec.Vec mach.MachSafepoint) BeamcCore.Opt.CompileError)
   := do
   let i := alloc.vec.Vec.len low.safepoints
@@ -80425,8 +82790,9 @@ def mach.map_safepoints
   let web_seen ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i1 false
   let (out1, ok1) ←
-    mach.map_safepoints_loop0 low.safepoints consts raw_pos webs.web
-      webs.count web_base locs save_off low.ssa out 0#usize true web_seen
+    mach.map_safepoints_loop0 low.safepoints target consts raw_pos webs.web
+      webs.count web_base locs save_off saved_csr_mask elide_entry_reds
+      low.ssa out 0#usize true web_seen
   if ok1
   then
     if frame > mach.MAX_FRAME_BYTES
@@ -80439,7 +82805,7 @@ def mach.map_safepoints
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::is_beam_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9462:0-9469:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9615:0-9622:1 -/
 def mach.is_beam_call (op : mach.MachOp) : Result Bool := do
   match op with
   | mach.MachOp.Label _ => ok false
@@ -80483,7 +82849,7 @@ def mach.is_beam_call (op : mach.MachOp) : Result Bool := do
   | mach.MachOp.FloatCmp _ _ => ok false
 
 /-- [beamc_core::mach::has_nontail_beam_call]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9453:4-9458:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9606:4-9611:5 -/
 @[rust_loop_body]
 def mach.has_nontail_beam_call_loop.body
   (ops : Slice mach.MachOp) (i : Std.Usize) :
@@ -80501,7 +82867,7 @@ def mach.has_nontail_beam_call_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::has_nontail_beam_call]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9453:4-9458:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9606:4-9611:5 -/
 @[rust_loop]
 def mach.has_nontail_beam_call_loop
   (ops : Slice mach.MachOp) (i : Std.Usize) : Result Std.Usize := do
@@ -80510,14 +82876,834 @@ def mach.has_nontail_beam_call_loop
     i
 
 /-- [beamc_core::mach::has_nontail_beam_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9451:0-9460:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9604:0-9613:1 -/
 def mach.has_nontail_beam_call (ops : Slice mach.MachOp) : Result Bool := do
   let i ← mach.has_nontail_beam_call_loop ops 0#usize
   let i1 := Slice.len ops
   ok (i < i1)
 
+/-- [beamc_core::mach::x64_rt_allows_zero_frame]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9628:0-9648:1 -/
+def mach.x64_rt_allows_zero_frame (sym : mach.RtSym) : Result Bool := do
+  match sym with
+  | mach.RtSym.Yield => ok true
+  | mach.RtSym.GcAlloc => ok true
+  | mach.RtSym.GrowStack => ok false
+  | mach.RtSym.Raise => ok true
+  | mach.RtSym.ApplyMfa => ok false
+  | mach.RtSym.Send => ok true
+  | mach.RtSym.RecvPeek => ok true
+  | mach.RtSym.RecvWait => ok true
+  | mach.RtSym.RecvRemove => ok true
+  | mach.RtSym.BifAdd => ok true
+  | mach.RtSym.BifSub => ok true
+  | mach.RtSym.BifMul => ok true
+  | mach.RtSym.BifDiv => ok true
+  | mach.RtSym.BifRem => ok true
+  | mach.RtSym.BifCmp => ok true
+  | mach.RtSym.ApplyFun => ok false
+  | mach.RtSym.MakeFun => ok false
+  | mach.RtSym.Prim => ok true
+  | mach.RtSym.BsStartMatch => ok true
+  | mach.RtSym.BsMatch => ok true
+
+/-- [beamc_core::mach::op_needs_frame]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9655:0-9672:1 -/
+def mach.op_needs_frame
+  (target : Target) (op : mach.MachOp) : Result Bool := do
+  match target with
+  | Target.LinuxX86_64 =>
+    match op with
+    | mach.MachOp.Label _ => ok false
+    | mach.MachOp.MovRR _ _ => ok false
+    | mach.MachOp.MovRI _ _ => ok false
+    | mach.MachOp.Load _ _ _ => ok false
+    | mach.MachOp.Store _ _ _ => ok false
+    | mach.MachOp.Lea _ _ _ => ok false
+    | mach.MachOp.AluRR _ _ _ => ok false
+    | mach.MachOp.AluRI _ _ _ => ok false
+    | mach.MachOp.MulOvf _ _ => ok false
+    | mach.MachOp.Shift _ _ _ => ok false
+    | mach.MachOp.CmpRR _ _ => ok false
+    | mach.MachOp.CmpRI _ _ => ok false
+    | mach.MachOp.SetCC _ _ => ok false
+    | mach.MachOp.Jmp _ => ok false
+    | mach.MachOp.Jcc _ _ => ok false
+    | mach.MachOp.DivRem _ => ok false
+    | mach.MachOp.CallFunc _ _ => ok true
+    | mach.MachOp.CallRt sym _ =>
+      let b ← mach.x64_rt_allows_zero_frame sym
+      ok (¬ b)
+    | mach.MachOp.TailJmpFunc _ => ok false
+    | mach.MachOp.GrowStack _ => ok true
+    | mach.MachOp.FrameEnter _ => ok false
+    | mach.MachOp.FrameExit _ => ok false
+    | mach.MachOp.Ret => ok false
+    | mach.MachOp.Trap => ok false
+    | mach.MachOp.LeaSym _ _ => ok false
+    | mach.MachOp.PrimDesc _ _ => ok false
+    | mach.MachOp.CallInd _ _ => ok true
+    | mach.MachOp.TailJmpInd _ => ok false
+    | mach.MachOp.LoadIdx _ _ _ _ => ok false
+    | mach.MachOp.Bswap _ _ => ok false
+    | mach.MachOp.RorRI _ _ => ok false
+    | mach.MachOp.FloatBin _ _ _ _ => ok false
+    | mach.MachOp.FloatSqrt _ _ => ok false
+    | mach.MachOp.FloatNeg _ _ => ok false
+    | mach.MachOp.IntToFloat _ _ => ok false
+    | mach.MachOp.FloatToInt _ _ => ok false
+    | mach.MachOp.FloatCmp _ _ => ok false
+  | Target.LinuxAArch64 =>
+    match op with
+    | mach.MachOp.Label _ => ok false
+    | mach.MachOp.MovRR _ _ => ok false
+    | mach.MachOp.MovRI _ _ => ok false
+    | mach.MachOp.Load _ _ _ => ok false
+    | mach.MachOp.Store _ _ _ => ok false
+    | mach.MachOp.Lea _ _ _ => ok false
+    | mach.MachOp.AluRR _ _ _ => ok false
+    | mach.MachOp.AluRI _ _ _ => ok false
+    | mach.MachOp.MulOvf _ _ => ok false
+    | mach.MachOp.Shift _ _ _ => ok false
+    | mach.MachOp.CmpRR _ _ => ok false
+    | mach.MachOp.CmpRI _ _ => ok false
+    | mach.MachOp.SetCC _ _ => ok false
+    | mach.MachOp.Jmp _ => ok false
+    | mach.MachOp.Jcc _ _ => ok false
+    | mach.MachOp.DivRem _ => ok false
+    | mach.MachOp.CallFunc _ _ => ok true
+    | mach.MachOp.CallRt _ _ => ok true
+    | mach.MachOp.TailJmpFunc _ => ok false
+    | mach.MachOp.GrowStack _ => ok true
+    | mach.MachOp.FrameEnter _ => ok false
+    | mach.MachOp.FrameExit _ => ok false
+    | mach.MachOp.Ret => ok false
+    | mach.MachOp.Trap => ok false
+    | mach.MachOp.LeaSym _ _ => ok false
+    | mach.MachOp.PrimDesc _ _ => ok false
+    | mach.MachOp.CallInd _ _ => ok true
+    | mach.MachOp.TailJmpInd _ => ok false
+    | mach.MachOp.LoadIdx _ _ _ _ => ok false
+    | mach.MachOp.Bswap _ _ => ok false
+    | mach.MachOp.RorRI _ _ => ok false
+    | mach.MachOp.FloatBin _ _ _ _ => ok false
+    | mach.MachOp.FloatSqrt _ _ => ok false
+    | mach.MachOp.FloatNeg _ _ => ok false
+    | mach.MachOp.IntToFloat _ _ => ok false
+    | mach.MachOp.FloatToInt _ _ => ok false
+    | mach.MachOp.FloatCmp _ _ => ok false
+  | Target.MacOSAArch64 =>
+    match op with
+    | mach.MachOp.Label _ => ok false
+    | mach.MachOp.MovRR _ _ => ok false
+    | mach.MachOp.MovRI _ _ => ok false
+    | mach.MachOp.Load _ _ _ => ok false
+    | mach.MachOp.Store _ _ _ => ok false
+    | mach.MachOp.Lea _ _ _ => ok false
+    | mach.MachOp.AluRR _ _ _ => ok false
+    | mach.MachOp.AluRI _ _ _ => ok false
+    | mach.MachOp.MulOvf _ _ => ok false
+    | mach.MachOp.Shift _ _ _ => ok false
+    | mach.MachOp.CmpRR _ _ => ok false
+    | mach.MachOp.CmpRI _ _ => ok false
+    | mach.MachOp.SetCC _ _ => ok false
+    | mach.MachOp.Jmp _ => ok false
+    | mach.MachOp.Jcc _ _ => ok false
+    | mach.MachOp.DivRem _ => ok false
+    | mach.MachOp.CallFunc _ _ => ok true
+    | mach.MachOp.CallRt _ _ => ok true
+    | mach.MachOp.TailJmpFunc _ => ok false
+    | mach.MachOp.GrowStack _ => ok true
+    | mach.MachOp.FrameEnter _ => ok false
+    | mach.MachOp.FrameExit _ => ok false
+    | mach.MachOp.Ret => ok false
+    | mach.MachOp.Trap => ok false
+    | mach.MachOp.LeaSym _ _ => ok false
+    | mach.MachOp.PrimDesc _ _ => ok false
+    | mach.MachOp.CallInd _ _ => ok true
+    | mach.MachOp.TailJmpInd _ => ok false
+    | mach.MachOp.LoadIdx _ _ _ _ => ok false
+    | mach.MachOp.Bswap _ _ => ok false
+    | mach.MachOp.RorRI _ _ => ok false
+    | mach.MachOp.FloatBin _ _ _ _ => ok false
+    | mach.MachOp.FloatSqrt _ _ => ok false
+    | mach.MachOp.FloatNeg _ _ => ok false
+    | mach.MachOp.IntToFloat _ _ => ok false
+    | mach.MachOp.FloatToInt _ _ => ok false
+    | mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach::can_elide_zero_frame]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9682:4-9687:5 -/
+@[rust_loop_body]
+def mach.can_elide_zero_frame_loop.body
+  (target : Target) (ops : Slice mach.MachOp) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i1 := Slice.len ops
+    if i < i1
+    then
+      let mo ← Slice.index_usize ops i
+      let b ← mach.op_needs_frame target mo
+      let ok2 ← if b
+                  then ok false
+                  else ok ok1
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::mach::can_elide_zero_frame]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9682:4-9687:5 -/
+@[rust_loop]
+def mach.can_elide_zero_frame_loop
+  (target : Target) (ops : Slice mach.MachOp) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => mach.can_elide_zero_frame_loop.body target ops ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::mach::can_elide_zero_frame]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9674:0-9689:1 -/
+def mach.can_elide_zero_frame
+  (target : Target) (content : Std.U32) (saved_csr_mask : Std.U8)
+  (ops : Slice mach.MachOp) :
+  Result Bool
+  := do
+  let ok1 ← if content = 0#u32
+              then ok (saved_csr_mask = 0#u8)
+              else ok false
+  mach.can_elide_zero_frame_loop target ops ok1 0#usize
+
+/-- [beamc_core::mach::prim_is_bounded_leaf]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9693:0-9711:1 -/
+def mach.prim_is_bounded_leaf
+  (consts : Slice (Option Std.U64)) (op : ssa.PrimOp) (args : Slice ssa.ValId)
+  :
+  Result Bool
+  := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok true
+  | ssa.PrimOp.IsFunctionArity => ok false
+  | ssa.PrimOp.TestArity _ => ok true
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok true
+  | ssa.PrimOp.IsNativeRecord _ => ok false
+  | ssa.PrimOp.IsRecordAccessible => ok false
+  | ssa.PrimOp.Cmp co =>
+    match co with
+    | ssa.CmpOp.EqExact =>
+      let i := Slice.len args
+      if i = 2#usize
+      then
+        let vi ← Slice.index_usize args 0#usize
+        let o ← lower_rt.term_immediate consts vi
+        let b := core.option.Option.is_some o
+        if b
+        then ok true
+        else
+          let vi1 ← Slice.index_usize args 1#usize
+          let o1 ← lower_rt.term_immediate consts vi1
+          ok (core.option.Option.is_some o1)
+      else ok false
+    | ssa.CmpOp.NeExact =>
+      let i := Slice.len args
+      if i = 2#usize
+      then
+        let vi ← Slice.index_usize args 0#usize
+        let o ← lower_rt.term_immediate consts vi
+        let b := core.option.Option.is_some o
+        if b
+        then ok true
+        else
+          let vi1 ← Slice.index_usize args 1#usize
+          let o1 ← lower_rt.term_immediate consts vi1
+          ok (core.option.Option.is_some o1)
+      else ok false
+    | ssa.CmpOp.Eq => ok false
+    | ssa.CmpOp.Ne => ok false
+    | ssa.CmpOp.Lt => ok false
+    | ssa.CmpOp.Ge => ok false
+  | ssa.PrimOp.HasMapFields => ok false
+  | ssa.PrimOp.TupleSetElement _ => ok false
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+  | ssa.PrimOp.MapGetElements => ok false
+  | ssa.PrimOp.MapPutAssoc => ok false
+  | ssa.PrimOp.MapPutExact => ok false
+  | ssa.PrimOp.PutRecord _ _ _ => ok false
+  | ssa.PrimOp.GetRecordElements _ => ok false
+  | ssa.PrimOp.GetRecordField _ _ => ok false
+  | ssa.PrimOp.GetException => ok false
+  | ssa.PrimOp.CatchValue => ok false
+  | ssa.PrimOp.BuildStacktrace => ok false
+  | ssa.PrimOp.RawRaise => ok false
+  | ssa.PrimOp.ReRaise => ok false
+  | ssa.PrimOp.Raise _ => ok false
+  | ssa.PrimOp.FloatFromTerm => ok true
+  | ssa.PrimOp.FloatUnbox => ok true
+  | ssa.PrimOp.FloatBox => ok true
+  | ssa.PrimOp.FloatArith _ => ok true
+  | ssa.PrimOp.FloatArithUnchecked _ => ok true
+  | ssa.PrimOp.FloatCmp _ => ok true
+  | ssa.PrimOp.FloatTrunc _ _ => ok false
+  | ssa.PrimOp.Bif _ _ _ => ok false
+  | ssa.PrimOp.CheckTimeout => ok false
+  | ssa.PrimOp.RecvNext => ok false
+  | ssa.PrimOp.RecvTimeout => ok false
+  | ssa.PrimOp.RecvMarkerReserve => ok false
+  | ssa.PrimOp.RecvMarkerBind => ok false
+  | ssa.PrimOp.RecvMarkerUse => ok false
+  | ssa.PrimOp.RecvMarkerClear => ok false
+  | ssa.PrimOp.BsStartMatch => ok false
+  | ssa.PrimOp.BsGetPosition => ok false
+  | ssa.PrimOp.BsSetPosition => ok false
+  | ssa.PrimOp.BsGetTail => ok false
+  | ssa.PrimOp.BsTestTail _ => ok false
+  | ssa.PrimOp.BsTestUnit _ => ok false
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+  | ssa.PrimOp.BsEnsureExactly _ => ok false
+  | ssa.PrimOp.BsMatchString _ _ => ok false
+  | ssa.PrimOp.BsEqual _ _ => ok false
+  | ssa.PrimOp.BsGet _ _ _ => ok false
+  | ssa.PrimOp.BsSkip _ _ _ => ok false
+  | ssa.PrimOp.BsInitWritable => ok false
+  | ssa.PrimOp.BsCreateBin _ _ => ok false
+  | ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::mach::instr_blocks_acyclic_leaf]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9713:0-9762:1 -/
+def mach.instr_blocks_acyclic_leaf
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) (ins : ssa.SsaInstr)
+  (block : Std.Usize) :
+  Result Bool
+  := do
+  let o ← lower_rt.instr_side_exit ins
+  match o with
+  | none =>
+    match ins with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ lhs _ _ =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+    | ssa.SsaInstr.Sub _ lhs _ _ =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+    | ssa.SsaInstr.Mul _ lhs _ _ =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+    | ssa.SsaInstr.IntDiv _ lhs _ _ =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+    | ssa.SsaInstr.IntRem _ lhs _ _ =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+    | ssa.SsaInstr.CmpEq vi lhs vi1 =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      let b ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+      if b
+      then
+        let b1 ←
+          lower_rt.term_eq_is_pure f consts (ssa.SsaInstr.CmpEq vi lhs vi1)
+        ok (¬ b1)
+      else ok false
+    | ssa.SsaInstr.CmpLt _ lhs _ =>
+      let i ← lift (UScalar.cast .Usize lhs)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i
+      ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok true
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok true
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
+    | ssa.SsaInstr.Send _ _ _ _ => ok true
+    | ssa.SsaInstr.RecvPeek _ _ => ok true
+    | ssa.SsaInstr.RecvWait _ _ => ok true
+    | ssa.SsaInstr.RecvRemove => ok true
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok true
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok true
+    | ssa.SsaInstr.Prim _ op args _ =>
+      let s := alloc.vec.Vec.deref args
+      let b ← mach.prim_is_bounded_leaf consts op s
+      ok (¬ b)
+  | some target =>
+    let i ← lift (UScalar.cast .Usize target)
+    if i <= block
+    then ok true
+    else
+      match ins with
+      | ssa.SsaInstr.ConstSmall _ _ => ok false
+      | ssa.SsaInstr.ConstAtom _ _ => ok false
+      | ssa.SsaInstr.ConstNil _ => ok false
+      | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+      | ssa.SsaInstr.BoxI64 _ _ => ok false
+      | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+      | ssa.SsaInstr.Add _ lhs _ _ =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+      | ssa.SsaInstr.Sub _ lhs _ _ =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+      | ssa.SsaInstr.Mul _ lhs _ _ =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+      | ssa.SsaInstr.IntDiv _ lhs _ _ =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+      | ssa.SsaInstr.IntRem _ lhs _ _ =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+      | ssa.SsaInstr.CmpEq vi lhs vi1 =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        let b ←
+          ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+        if b
+        then
+          let b1 ←
+            lower_rt.term_eq_is_pure f consts (ssa.SsaInstr.CmpEq vi lhs vi1)
+          ok (¬ b1)
+        else ok false
+      | ssa.SsaInstr.CmpLt _ lhs _ =>
+        let i1 ← lift (UScalar.cast .Usize lhs)
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.val_types i1
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+      | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+      | ssa.SsaInstr.TupleGet _ _ _ => ok false
+      | ssa.SsaInstr.MakeCons _ _ _ => ok false
+      | ssa.SsaInstr.ConsHead _ _ => ok false
+      | ssa.SsaInstr.ConsTail _ _ => ok false
+      | ssa.SsaInstr.CallDirect _ _ _ _ => ok true
+      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok true
+      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
+      | ssa.SsaInstr.Send _ _ _ _ => ok true
+      | ssa.SsaInstr.RecvPeek _ _ => ok true
+      | ssa.SsaInstr.RecvWait _ _ => ok true
+      | ssa.SsaInstr.RecvRemove => ok true
+      | ssa.SsaInstr.RedsCheck _ => ok false
+      | ssa.SsaInstr.HeapCheck _ => ok false
+      | ssa.SsaInstr.Line _ => ok false
+      | ssa.SsaInstr.ConstLiteral _ _ => ok false
+      | ssa.SsaInstr.MakeFun _ _ _ => ok true
+      | ssa.SsaInstr.CallFun _ _ _ _ => ok true
+      | ssa.SsaInstr.Prim _ op args _ =>
+        let s := alloc.vec.Vec.deref args
+        let b ← mach.prim_is_bounded_leaf consts op s
+        ok (¬ b)
+
+/-- [beamc_core::mach::term_blocks_acyclic_leaf]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9774:12-9779:13 -/
+@[rust_loop_body]
+def mach.term_blocks_acyclic_leaf_loop.body
+  (cases : alloc.vec.Vec ssa.SwitchCase) (block : Std.Usize) (blocked : Bool)
+  (ci : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if blocked
+  then ok (done blocked)
+  else
+    let i := alloc.vec.Vec.len cases
+    if ci < i
+    then
+      let sc ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SwitchCase) cases ci
+      let i1 := sc.target
+      let i2 ← lift (UScalar.cast .Usize i1)
+      let blocked1 ← if i2 <= block
+                       then ok true
+                       else ok blocked
+      let ci1 ← ci + 1#usize
+      ok (cont (blocked1, ci1))
+    else ok (done blocked)
+
+/-- [beamc_core::mach::term_blocks_acyclic_leaf]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9774:12-9779:13 -/
+@[rust_loop]
+def mach.term_blocks_acyclic_leaf_loop
+  (cases : alloc.vec.Vec ssa.SwitchCase) (block : Std.Usize) (blocked : Bool)
+  (ci : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (blocked1, ci1) => mach.term_blocks_acyclic_leaf_loop.body cases block
+      blocked1 ci1)
+    (blocked, ci)
+
+/-- [beamc_core::mach::term_blocks_acyclic_leaf]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9764:0-9787:1 -/
+def mach.term_blocks_acyclic_leaf
+  (term : ssa.SsaTerm) (block : Std.Usize) : Result Bool := do
+  match term with
+  | ssa.SsaTerm.Return _ => ok false
+  | ssa.SsaTerm.Jump target _ =>
+    let i ← lift (UScalar.cast .Usize target)
+    ok (i <= block)
+  | ssa.SsaTerm.Branch _ then_bb _ else_bb _ =>
+    let i ← lift (UScalar.cast .Usize then_bb)
+    if i <= block
+    then ok true
+    else let i1 ← lift (UScalar.cast .Usize else_bb)
+         ok (i1 <= block)
+  | ssa.SsaTerm.TailCallDirect _ _ => ok true
+  | ssa.SsaTerm.Raise _ _ => ok false
+  | ssa.SsaTerm.Unreachable => ok false
+  | ssa.SsaTerm.Switch _ _ cases default _ =>
+    let i ← lift (UScalar.cast .Usize default)
+    mach.term_blocks_acyclic_leaf_loop cases block (i <= block) 0#usize
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok true
+  | ssa.SsaTerm.TailCallFun _ _ => ok true
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok true
+
+/-- [beamc_core::mach::block_allows_entry_reds_elision]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9814:4-9817:5 -/
+@[rust_loop_body]
+def mach.block_allows_entry_reds_elision_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (b : Std.Usize) (blk : ssa.SsaBlock) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) (ssa.SsaBlock × Bool))
+  := do
+  if ok1
+  then
+    let i3 := alloc.vec.Vec.len blk.instrs
+    if k < i3
+    then
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) blk.instrs k
+      let b1 ←
+        mach.instr_blocks_acyclic_leaf
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } consts si b
+      let k1 ← k + 1#usize
+      ok (cont (¬ b1, k1))
+    else ok (done (blk, ok1))
+  else ok (done (blk, ok1))
+
+/-- [beamc_core::mach::block_allows_entry_reds_elision]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9814:4-9817:5 -/
+@[rust_loop]
+def mach.block_allows_entry_reds_elision_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (b : Std.Usize) (blk : ssa.SsaBlock) (ok1 : Bool) (k : Std.Usize) :
+  Result (ssa.SsaBlock × Bool)
+  := do
+  loop
+    (fun (ok2, k1) => mach.block_allows_entry_reds_elision_loop.body fi i i1 i2
+      cc v v1 v2 v3 consts b blk ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::mach::block_allows_entry_reds_elision]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9810:0-9822:1 -/
+def mach.block_allows_entry_reds_elision
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) (b : Std.Usize) :
+  Result Bool
+  := do
+  let blk ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let (blk1, ok1) ←
+    mach.block_allows_entry_reds_elision_loop f.id f.mod_atom f.fun_atom
+      f.arity f.conv f.param_types f.ret_types f.blocks f.val_types consts b
+      blk true 0#usize
+  if ok1
+  then let b1 ← mach.term_blocks_acyclic_leaf blk1.term b
+       ok (¬ b1)
+  else ok false
+
+/-- [beamc_core::mach::can_elide_entry_reds]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9803:4-9806:5 -/
+@[rust_loop_body]
+def mach.can_elide_entry_reds_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i3 := alloc.vec.Vec.len v2
+    if b < i3
+    then
+      let ok2 ←
+        mach.block_allows_entry_reds_elision
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } consts b
+      let b1 ← b + 1#usize
+      ok (cont (ok2, b1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::mach::can_elide_entry_reds]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9803:4-9806:5 -/
+@[rust_loop]
+def mach.can_elide_entry_reds_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (consts : Slice (Option Std.U64))
+  (ok1 : Bool) (b : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, b1) => mach.can_elide_entry_reds_loop.body fi i i1 i2 cc v v1 v2
+      v3 consts ok2 b1)
+    (ok1, b)
+
+/-- [beamc_core::mach::can_elide_entry_reds]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9795:0-9808:1 -/
+def mach.can_elide_entry_reds
+  (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) : Result Bool := do
+  let b ← alloc.vec.Vec.is_empty f.blocks
+  let has_entry_reds ←
+    if b
+    then ok false
+    else
+      do
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks 0#usize
+      let b1 ← alloc.vec.Vec.is_empty sb.instrs
+      if b1
+      then ok false
+      else
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) sb.instrs 0#usize
+        match si with
+        | ssa.SsaInstr.ConstSmall _ _ => ok false
+        | ssa.SsaInstr.ConstAtom _ _ => ok false
+        | ssa.SsaInstr.ConstNil _ => ok false
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+        | ssa.SsaInstr.BoxI64 _ _ => ok false
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+        | ssa.SsaInstr.Add _ _ _ _ => ok false
+        | ssa.SsaInstr.Sub _ _ _ _ => ok false
+        | ssa.SsaInstr.Mul _ _ _ _ => ok false
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+        | ssa.SsaInstr.CmpEq _ _ _ => ok false
+        | ssa.SsaInstr.CmpLt _ _ _ => ok false
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+        | ssa.SsaInstr.TupleGet _ _ _ => ok false
+        | ssa.SsaInstr.MakeCons _ _ _ => ok false
+        | ssa.SsaInstr.ConsHead _ _ => ok false
+        | ssa.SsaInstr.ConsTail _ _ => ok false
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+        | ssa.SsaInstr.Send _ _ _ _ => ok false
+        | ssa.SsaInstr.RecvPeek _ _ => ok false
+        | ssa.SsaInstr.RecvWait _ _ => ok false
+        | ssa.SsaInstr.RecvRemove => ok false
+        | ssa.SsaInstr.RedsCheck i =>
+          match i with
+          | 1#uscalar => ok true
+          | _ => ok false
+        | ssa.SsaInstr.HeapCheck _ => ok false
+        | ssa.SsaInstr.Line _ => ok false
+        | ssa.SsaInstr.ConstLiteral _ _ => ok false
+        | ssa.SsaInstr.MakeFun _ _ _ => ok false
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+        | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  mach.can_elide_entry_reds_loop f.id f.mod_atom f.fun_atom f.arity f.conv
+    f.param_types f.ret_types f.blocks f.val_types consts has_entry_reds
+    0#usize
+
+/-- [beamc_core::mach::strip_frame_ops]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9827:4-9837:5 -/
+@[rust_loop_body]
+def mach.strip_frame_ops_loop.body
+  (ops : alloc.vec.Vec mach.MachOp) (out : alloc.vec.Vec mach.MachOp)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.MachOp) × (alloc.vec.Vec
+    mach.MachOp) × Std.Usize) (alloc.vec.Vec mach.MachOp))
+  := do
+  let i1 := alloc.vec.Vec.len ops
+  if i < i1
+  then
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+        ops i
+    let skip ←
+      match mo with
+      | mach.MachOp.Label _ => ok false
+      | mach.MachOp.MovRR _ _ => ok false
+      | mach.MachOp.MovRI _ _ => ok false
+      | mach.MachOp.Load _ _ _ => ok false
+      | mach.MachOp.Store _ _ _ => ok false
+      | mach.MachOp.Lea _ _ _ => ok false
+      | mach.MachOp.AluRR _ _ _ => ok false
+      | mach.MachOp.AluRI _ _ _ => ok false
+      | mach.MachOp.MulOvf _ _ => ok false
+      | mach.MachOp.Shift _ _ _ => ok false
+      | mach.MachOp.CmpRR _ _ => ok false
+      | mach.MachOp.CmpRI _ _ => ok false
+      | mach.MachOp.SetCC _ _ => ok false
+      | mach.MachOp.Jmp _ => ok false
+      | mach.MachOp.Jcc _ _ => ok false
+      | mach.MachOp.DivRem _ => ok false
+      | mach.MachOp.CallFunc _ _ => ok false
+      | mach.MachOp.CallRt _ _ => ok false
+      | mach.MachOp.TailJmpFunc _ => ok false
+      | mach.MachOp.GrowStack _ => ok false
+      | mach.MachOp.FrameEnter _ => ok true
+      | mach.MachOp.FrameExit _ => ok true
+      | mach.MachOp.Ret => ok false
+      | mach.MachOp.Trap => ok false
+      | mach.MachOp.LeaSym _ _ => ok false
+      | mach.MachOp.PrimDesc _ _ => ok false
+      | mach.MachOp.CallInd _ _ => ok false
+      | mach.MachOp.TailJmpInd _ => ok false
+      | mach.MachOp.LoadIdx _ _ _ _ => ok false
+      | mach.MachOp.Bswap _ _ => ok false
+      | mach.MachOp.RorRI _ _ => ok false
+      | mach.MachOp.FloatBin _ _ _ _ => ok false
+      | mach.MachOp.FloatSqrt _ _ => ok false
+      | mach.MachOp.FloatNeg _ _ => ok false
+      | mach.MachOp.IntToFloat _ _ => ok false
+      | mach.MachOp.FloatToInt _ _ => ok false
+      | mach.MachOp.FloatCmp _ _ => ok false
+    let (ops1, out1) ←
+      if skip
+      then ok (ops, out)
+      else
+        do
+        let (mo1, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            mach.MachOp) ops i
+        let (op, mo2) := core.mem.replace mo1 (mach.MachOp.Label 0#u32)
+        let out2 ← alloc.vec.Vec.push out op
+        let ops2 := index_mut_back mo2
+        ok (ops2, out2)
+    let i2 ← i + 1#usize
+    ok (cont (ops1, out1, i2))
+  else ok (done out)
+
+/-- [beamc_core::mach::strip_frame_ops]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9827:4-9837:5 -/
+@[rust_loop]
+def mach.strip_frame_ops_loop
+  (ops : alloc.vec.Vec mach.MachOp) (out : alloc.vec.Vec mach.MachOp)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec mach.MachOp)
+  := do
+  loop
+    (fun (ops1, out1, i1) => mach.strip_frame_ops_loop.body ops1 out1 i1)
+    (ops, out, i)
+
+/-- [beamc_core::mach::strip_frame_ops]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9824:0-9839:1 -/
+def mach.strip_frame_ops
+  (ops : alloc.vec.Vec mach.MachOp) : Result (alloc.vec.Vec mach.MachOp) := do
+  let i := alloc.vec.Vec.len ops
+  let out := alloc.vec.Vec.with_capacity mach.MachOp i
+  mach.strip_frame_ops_loop ops out 0#usize
+
+/-- [beamc_core::mach::finish_frame_ops]:
+    Source: 'crates/beamc-core/src/mach.rs', lines 9841:0-9852:1 -/
+def mach.finish_frame_ops
+  (target : Target) (content : Std.U32) (saved_csr_mask : Std.U8)
+  (frame : Std.U32) (ops : alloc.vec.Vec mach.MachOp) :
+  Result (Std.U32 × (alloc.vec.Vec mach.MachOp))
+  := do
+  let s := alloc.vec.Vec.deref ops
+  let b ← mach.can_elide_zero_frame target content saved_csr_mask s
+  if b
+  then let v ← mach.strip_frame_ops ops
+       ok (0#u32, v)
+  else ok (frame, ops)
+
 /-- [beamc_core::mach::safepoint_block_offsets]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9475:4-9479:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9858:4-9862:5 -/
 @[rust_loop_body]
 def mach.safepoint_block_offsets_loop0.body
   (safepoints : Slice lower_rt.Safepoint) (offsets : alloc.vec.Vec Std.U32)
@@ -80541,7 +83727,7 @@ def mach.safepoint_block_offsets_loop0.body
   else ok (done offsets)
 
 /-- [beamc_core::mach::safepoint_block_offsets]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9475:4-9479:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9858:4-9862:5 -/
 @[rust_loop]
 def mach.safepoint_block_offsets_loop0
   (safepoints : Slice lower_rt.Safepoint) (offsets : alloc.vec.Vec Std.U32)
@@ -80554,7 +83740,7 @@ def mach.safepoint_block_offsets_loop0
     (offsets, i)
 
 /-- [beamc_core::mach::safepoint_block_offsets]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9481:4-9484:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9864:4-9867:5 -/
 @[rust_loop_body]
 def mach.safepoint_block_offsets_loop1.body
   (num_blocks : Std.Usize) (offsets : alloc.vec.Vec Std.U32)
@@ -80577,7 +83763,7 @@ def mach.safepoint_block_offsets_loop1.body
   else ok (done offsets)
 
 /-- [beamc_core::mach::safepoint_block_offsets]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9481:4-9484:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9864:4-9867:5 -/
 @[rust_loop]
 def mach.safepoint_block_offsets_loop1
   (num_blocks : Std.Usize) (offsets : alloc.vec.Vec Std.U32)
@@ -80590,7 +83776,7 @@ def mach.safepoint_block_offsets_loop1
     (offsets, block)
 
 /-- [beamc_core::mach::safepoint_block_offsets]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9471:0-9486:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9854:0-9869:1 -/
 def mach.safepoint_block_offsets
   (num_blocks : Std.Usize) (safepoints : Slice lower_rt.Safepoint) :
   Result (alloc.vec.Vec Std.U32)
@@ -80604,7 +83790,7 @@ def mach.safepoint_block_offsets
   mach.safepoint_block_offsets_loop1 num_blocks offsets1 0#usize
 
 /-- [beamc_core::mach::remapped_safepoint_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10791:0-10804:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11235:0-11248:1 -/
 def mach.remapped_safepoint_call
   (op : mach.MachOp) (remap : Slice Std.U32) :
   Result (Option mach.MachOp)
@@ -80667,7 +83853,7 @@ def mach.remapped_safepoint_call
   | mach.MachOp.FloatCmp _ _ => ok none
 
 /-- [beamc_core::mach::omit_safepoints]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10765:4-10769:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11209:4-11213:5 -/
 @[rust_loop_body]
 def mach.omit_safepoints_loop0.body
   (skipped : Slice Std.U32) (remap : alloc.vec.Vec Std.U32)
@@ -80689,7 +83875,7 @@ def mach.omit_safepoints_loop0.body
   else ok (done remap)
 
 /-- [beamc_core::mach::omit_safepoints]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10765:4-10769:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11209:4-11213:5 -/
 @[rust_loop]
 def mach.omit_safepoints_loop0
   (skipped : Slice Std.U32) (remap : alloc.vec.Vec Std.U32)
@@ -80702,7 +83888,7 @@ def mach.omit_safepoints_loop0
     (remap, skip_index)
 
 /-- [beamc_core::mach::omit_safepoints]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10772:4-10779:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11216:4-11223:5 -/
 @[rust_loop_body]
 def mach.omit_safepoints_loop1.body
   (safepoints : alloc.vec.Vec mach.MachSafepoint)
@@ -80737,7 +83923,7 @@ def mach.omit_safepoints_loop1.body
   else ok (done (safepoints, remap, retained))
 
 /-- [beamc_core::mach::omit_safepoints]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10772:4-10779:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11216:4-11223:5 -/
 @[rust_loop]
 def mach.omit_safepoints_loop1
   (safepoints : alloc.vec.Vec mach.MachSafepoint)
@@ -80751,7 +83937,7 @@ def mach.omit_safepoints_loop1
     (safepoints, remap, index, retained)
 
 /-- [beamc_core::mach::omit_safepoints]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10782:4-10788:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11226:4-11232:5 -/
 @[rust_loop_body]
 def mach.omit_safepoints_loop2.body
   (remap : alloc.vec.Vec Std.U32) (ops : Slice mach.MachOp)
@@ -80774,7 +83960,7 @@ def mach.omit_safepoints_loop2.body
   else ok (done ops)
 
 /-- [beamc_core::mach::omit_safepoints]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10782:4-10788:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11226:4-11232:5 -/
 @[rust_loop]
 def mach.omit_safepoints_loop2
   (ops : Slice mach.MachOp) (remap : alloc.vec.Vec Std.U32)
@@ -80787,7 +83973,7 @@ def mach.omit_safepoints_loop2
     (ops, op_index)
 
 /-- [beamc_core::mach::omit_safepoints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10759:0-10789:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11203:0-11233:1 -/
 def mach.omit_safepoints
   (ops : Slice mach.MachOp) (safepoints : alloc.vec.Vec mach.MachSafepoint)
   (skipped : Slice Std.U32) :
@@ -80810,7 +83996,7 @@ def mach.omit_safepoints
     ok (ops1, safepoints2)
 
 /-- [beamc_core::mach::append_propagation]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10748:0-10755:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11192:0-11199:1 -/
 def mach.append_propagation
   (ops : alloc.vec.Vec mach.MachOp) (needed : Bool) (label : Std.U32)
   (ret : Std.U8) (frame : Std.U32) :
@@ -80826,7 +84012,7 @@ def mach.append_propagation
   else ok ops
 
 /-- [beamc_core::mach::merge_function_ops]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9789:8-9792:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10189:8-10192:9 -/
 @[rust_loop_body]
 def mach.merge_function_ops_loop0.body
   (grow_hot_start : Std.Usize) (ops : alloc.vec.Vec mach.MachOp)
@@ -80846,7 +84032,7 @@ def mach.merge_function_ops_loop0.body
   else ok (done v)
 
 /-- [beamc_core::mach::merge_function_ops]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9789:8-9792:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10189:8-10192:9 -/
 @[rust_loop]
 def mach.merge_function_ops_loop0
   (grow_hot_start : Std.Usize) (ops : alloc.vec.Vec mach.MachOp)
@@ -80859,7 +84045,7 @@ def mach.merge_function_ops_loop0
     (v, k)
 
 /-- [beamc_core::mach::merge_function_ops]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9794:8-9797:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10194:8-10197:9 -/
 @[rust_loop_body]
 def mach.merge_function_ops_loop1.body
   (ops : alloc.vec.Vec mach.MachOp) (v : alloc.vec.Vec mach.MachOp)
@@ -80880,7 +84066,7 @@ def mach.merge_function_ops_loop1.body
   else ok (done v)
 
 /-- [beamc_core::mach::merge_function_ops]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9794:8-9797:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10194:8-10197:9 -/
 @[rust_loop]
 def mach.merge_function_ops_loop1
   (ops : alloc.vec.Vec mach.MachOp) (v : alloc.vec.Vec mach.MachOp)
@@ -80892,7 +84078,7 @@ def mach.merge_function_ops_loop1
     (v, k)
 
 /-- [beamc_core::mach::merge_function_ops]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9799:8-9802:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10199:8-10202:9 -/
 @[rust_loop_body]
 def mach.merge_function_ops_loop2.body
   (cold : alloc.vec.Vec mach.MachOp) (v : alloc.vec.Vec mach.MachOp)
@@ -80913,7 +84099,7 @@ def mach.merge_function_ops_loop2.body
   else ok (done v)
 
 /-- [beamc_core::mach::merge_function_ops]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9799:8-9802:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10199:8-10202:9 -/
 @[rust_loop]
 def mach.merge_function_ops_loop2
   (cold : alloc.vec.Vec mach.MachOp) (v : alloc.vec.Vec mach.MachOp)
@@ -80925,7 +84111,7 @@ def mach.merge_function_ops_loop2
     (v, k)
 
 /-- [beamc_core::mach::merge_function_ops]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9807:8-9812:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10207:8-10212:9 -/
 @[rust_loop_body]
 def mach.merge_function_ops_loop3.body
   (cold : alloc.vec.Vec mach.MachOp) (v : alloc.vec.Vec mach.MachOp)
@@ -80947,7 +84133,7 @@ def mach.merge_function_ops_loop3.body
   else ok (done v)
 
 /-- [beamc_core::mach::merge_function_ops]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9807:8-9812:9 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10207:8-10212:9 -/
 @[rust_loop]
 def mach.merge_function_ops_loop3
   (cold : alloc.vec.Vec mach.MachOp) (v : alloc.vec.Vec mach.MachOp)
@@ -80959,7 +84145,7 @@ def mach.merge_function_ops_loop3
     (cold, v, i)
 
 /-- [beamc_core::mach::merge_function_ops]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9777:0-9815:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10177:0-10215:1 -/
 def mach.merge_function_ops
   (frame : Std.U32) (grow_hot_start : Std.Usize)
   (ops : alloc.vec.Vec mach.MachOp) (cold : alloc.vec.Vec mach.MachOp) :
@@ -80992,7 +84178,7 @@ def mach.merge_function_ops
   else mach.merge_function_ops_loop3 cold ops 0#usize
 
 /-- [beamc_core::mach::select_one_instruction]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10729:0-10733:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11129:0-11133:1 -/
 def mach.select_one_instruction
   (s : mach.Sel) (ins : ssa.SsaInstr) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -81010,7 +84196,7 @@ def mach.select_one_instruction
     ok (r1, s1)
 
 /-- [beamc_core::mach::select_instruction_with_state]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10714:0-10727:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11114:0-11127:1 -/
 def mach.select_instruction_with_state
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
   (state : mach.SelectionState) (instrs : Slice ssa.SsaInstr)
@@ -81025,7 +84211,7 @@ def mach.select_instruction_with_state
   ok (ss, result)
 
 /-- [beamc_core::mach::select_block_instructions]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10701:4-10712:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11101:4-11112:1 -/
 @[rust_loop_body]
 def mach.select_block_instructions_loop.body
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -81050,7 +84236,7 @@ def mach.select_block_instructions_loop.body
   else ok (done (state, core.result.Result.Ok ()))
 
 /-- [beamc_core::mach::select_block_instructions]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10701:4-10712:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11101:4-11112:1 -/
 @[rust_loop]
 def mach.select_block_instructions_loop
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -81064,7 +84250,7 @@ def mach.select_block_instructions_loop
     (state, k)
 
 /-- [beamc_core::mach::select_block_instructions]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10692:0-10712:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11092:0-11112:1 -/
 @[reducible]
 def mach.select_block_instructions
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -81075,7 +84261,7 @@ def mach.select_block_instructions
   mach.select_block_instructions_loop prog f nothrow state instrs fused 0#usize
 
 /-- [beamc_core::mach::select_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10669:0-10690:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11069:0-11090:1 -/
 def mach.select_block
   (s : mach.Sel) (b : Std.Usize) (blk : ssa.SsaBlock) :
   Result (mach.SelectionState × (core.result.Result Unit BeamcCore.Opt.CompileError))
@@ -81122,7 +84308,7 @@ def mach.select_block
                                   ok (ss, r)
 
 /-- [beamc_core::mach::emit_selection_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9750:0-9775:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10150:0-10175:1 -/
 def mach.emit_selection_block
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
   (state : mach.SelectionState) (lv : lower_rt.Liveness) (block : Std.Usize)
@@ -81146,7 +84332,7 @@ def mach.emit_selection_block
   | core.result.Result.Err ce => ok (state1, core.result.Result.Err ce)
 
 /-- [beamc_core::mach::next_layout_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9742:0-9748:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10142:0-10148:1 -/
 def mach.next_layout_block
   (order : Slice Std.Usize) (index : Std.Usize) : Result Std.U32 := do
   let i ← index + 1#usize
@@ -81157,7 +84343,7 @@ def mach.next_layout_block
   else ok core.num.U32.MAX
 
 /-- [beamc_core::mach::emit_ordered_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9726:4-9740:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10126:4-10140:1 -/
 @[rust_loop_body]
 def mach.emit_ordered_blocks_loop.body
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -81184,7 +84370,7 @@ def mach.emit_ordered_blocks_loop.body
   else ok (done (state, core.result.Result.Ok numbering_matches))
 
 /-- [beamc_core::mach::emit_ordered_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9726:4-9740:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10126:4-10140:1 -/
 @[rust_loop]
 def mach.emit_ordered_blocks_loop
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -81200,7 +84386,7 @@ def mach.emit_ordered_blocks_loop
     (state, numbering_matches, oi)
 
 /-- [beamc_core::mach::emit_ordered_blocks]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9715:0-9740:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10115:0-10140:1 -/
 @[reducible]
 def mach.emit_ordered_blocks
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -81212,7 +84398,7 @@ def mach.emit_ordered_blocks
     0#usize
 
 /-- [beamc_core::mach::select_function_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9682:4-9695:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10082:4-10095:5 -/
 @[rust_loop_body]
 def mach.select_function_blocks_loop0.body
   (i : Std.U32) (sp_base : Slice Std.U32) (fi : ssa.FuncId) (i1 : Std.U32)
@@ -81328,7 +84514,7 @@ def mach.select_function_blocks_loop0.body
   else ok (done (p, elided))
 
 /-- [beamc_core::mach::select_function_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9682:4-9695:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10082:4-10095:5 -/
 @[rust_loop]
 def mach.select_function_blocks_loop0
   (p : mach.Plan) (i : Std.U32) (sp_base : Slice Std.U32) (fi : ssa.FuncId)
@@ -81345,7 +84531,7 @@ def mach.select_function_blocks_loop0
     (p, elided, ei)
 
 /-- [beamc_core::mach::select_function_blocks]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9698:4-9704:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10098:4-10104:5 -/
 @[rust_loop_body]
 def mach.select_function_blocks_loop1.body
   (order : alloc.vec.Vec Std.Usize) (elided : alloc.vec.Vec Bool)
@@ -81370,7 +84556,7 @@ def mach.select_function_blocks_loop1.body
   else ok (done filtered_order)
 
 /-- [beamc_core::mach::select_function_blocks]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9698:4-9704:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10098:4-10104:5 -/
 @[rust_loop]
 def mach.select_function_blocks_loop1
   (order : alloc.vec.Vec Std.Usize) (elided : alloc.vec.Vec Bool)
@@ -81383,7 +84569,7 @@ def mach.select_function_blocks_loop1
     (filtered_order, fi)
 
 /-- [beamc_core::mach::select_function_blocks]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9667:0-9713:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10067:0-10113:1 -/
 def mach.select_function_blocks
   (s : mach.Sel) (lv : lower_rt.Liveness) (sp_base : Slice Std.U32)
   (safepoint_count : Std.Usize) :
@@ -81428,7 +84614,7 @@ def mach.select_function_blocks
       mach.Sel (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::has_self_tail_call]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10108:4-10116:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10508:4-10516:5 -/
 @[rust_loop_body]
 def mach.has_self_tail_call_loop.body
   (f : ssa.SsaFunction) (block : Std.Usize) :
@@ -81474,7 +84660,7 @@ def mach.has_self_tail_call_loop.body
   else ok (done false)
 
 /-- [beamc_core::mach::has_self_tail_call]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10108:4-10116:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10508:4-10516:5 -/
 @[rust_loop]
 def mach.has_self_tail_call_loop
   (f : ssa.SsaFunction) (block : Std.Usize) : Result Bool := do
@@ -81483,13 +84669,13 @@ def mach.has_self_tail_call_loop
     block
 
 /-- [beamc_core::mach::has_self_tail_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10105:0-10118:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10505:0-10518:1 -/
 @[reducible]
 def mach.has_self_tail_call (f : ssa.SsaFunction) : Result Bool := do
   mach.has_self_tail_call_loop f 0#usize
 
 /-- [beamc_core::mach::emit_entry_return_into]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10038:4-10045:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10438:4-10445:5 -/
 @[rust_loop_body]
 def mach.emit_entry_return_into_loop0.body
   (rets : Slice Std.U8) (vals : Slice mach.EntryValue)
@@ -81516,7 +84702,7 @@ def mach.emit_entry_return_into_loop0.body
   else ok (done (srcs, dsts))
 
 /-- [beamc_core::mach::emit_entry_return_into]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10038:4-10045:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10438:4-10445:5 -/
 @[rust_loop]
 def mach.emit_entry_return_into_loop0
   (rets : Slice Std.U8) (vals : Slice mach.EntryValue)
@@ -81530,7 +84716,7 @@ def mach.emit_entry_return_into_loop0
     (srcs, dsts, i)
 
 /-- [beamc_core::mach::emit_entry_return_into]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10048:4-10054:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10448:4-10454:5 -/
 @[rust_loop_body]
 def mach.emit_entry_return_into_loop1.body
   (rets : Slice Std.U8) (vals : Slice mach.EntryValue)
@@ -81555,7 +84741,7 @@ def mach.emit_entry_return_into_loop1.body
   else ok (done ops)
 
 /-- [beamc_core::mach::emit_entry_return_into]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10048:4-10054:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10448:4-10454:5 -/
 @[rust_loop]
 def mach.emit_entry_return_into_loop1
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
@@ -81568,7 +84754,7 @@ def mach.emit_entry_return_into_loop1
     (ops, regs, i)
 
 /-- [beamc_core::mach::emit_entry_return_into]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10034:0-10056:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10434:0-10456:1 -/
 def mach.emit_entry_return_into
   (ops : alloc.vec.Vec mach.MachOp) (regs : mach.MoveRegs)
   (rets : Slice Std.U8) (vals : Slice mach.EntryValue) :
@@ -81584,7 +84770,7 @@ def mach.emit_entry_return_into
   alloc.vec.Vec.push ops2 mach.MachOp.Ret
 
 /-- [beamc_core::mach::emit_entry_return]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10024:0-10032:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10424:0-10432:1 -/
 def mach.emit_entry_return
   (s : mach.Sel) (vals : Slice mach.EntryValue) : Result mach.Sel := do
   let regs ← mach.MoveRegs.new s.ri
@@ -81597,7 +84783,7 @@ def mach.emit_entry_return
     ok { s with ops := v }
 
 /-- [beamc_core::mach::emit_entry_immediate]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10013:0-10020:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10413:0-10420:1 -/
 def mach.emit_entry_immediate
   (ops : alloc.vec.Vec mach.MachOp) (s0 : Std.U8) (reg : Std.U8)
   (bits : Std.U64) :
@@ -81611,7 +84797,7 @@ def mach.emit_entry_immediate
   | some imm => alloc.vec.Vec.push ops (mach.MachOp.CmpRI reg imm)
 
 /-- [beamc_core::mach::emit_entry_compare]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9989:0-10011:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10389:0-10411:1 -/
 def mach.emit_entry_compare
   (ops : alloc.vec.Vec mach.MachOp) (s0 : Std.U8) (a : mach.EntryValue)
   (b : mach.EntryValue) (fail1 : mach.Cond) (full : Std.U32) :
@@ -81654,7 +84840,7 @@ def mach.emit_entry_compare
   alloc.vec.Vec.push ops1 (mach.MachOp.Jcc cond full)
 
 /-- [beamc_core::mach::emit_entry_guard]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9969:0-9987:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10369:0-10387:1 -/
 def mach.emit_entry_guard
   (s : mach.Sel) (guard : mach.EntryGuard) (taken : Bool) (full : Std.U32) :
   Result mach.Sel
@@ -81680,7 +84866,7 @@ def mach.emit_entry_guard
     mach.emit s2 (mach.MachOp.Label leaf)
 
 /-- [beamc_core::mach::resolve_entry_value]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9851:0-9860:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10251:0-10260:1 -/
 def mach.resolve_entry_value
   (params : Slice ssa.ValId) (regs : Slice Std.U8)
   (consts : Slice (Option Std.U64)) (v : ssa.ValId) :
@@ -81702,7 +84888,7 @@ def mach.resolve_entry_value
     else ok none
 
 /-- [beamc_core::mach::resolve_entry_returns]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9952:4-9965:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10352:4-10365:5 -/
 @[rust_loop_body]
 def mach.resolve_entry_returns_loop.body
   (vals : Slice ssa.ValId) (params : Slice ssa.ValId) (args : Slice ssa.ValId)
@@ -81742,7 +84928,7 @@ def mach.resolve_entry_returns_loop.body
   else ok (done (out, i))
 
 /-- [beamc_core::mach::resolve_entry_returns]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9952:4-9965:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10352:4-10365:5 -/
 @[rust_loop]
 def mach.resolve_entry_returns_loop
   (vals : Slice ssa.ValId) (params : Slice ssa.ValId) (args : Slice ssa.ValId)
@@ -81757,7 +84943,7 @@ def mach.resolve_entry_returns_loop
     (out, i)
 
 /-- [beamc_core::mach::resolve_entry_returns]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9942:0-9967:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10342:0-10367:1 -/
 def mach.resolve_entry_returns
   (vals : Slice ssa.ValId) (params : Slice ssa.ValId) (args : Slice ssa.ValId)
   (entry_params : Slice ssa.ValId) (regs : Slice Std.U8)
@@ -81773,7 +84959,7 @@ def mach.resolve_entry_returns
   else ok none
 
 /-- [beamc_core::mach::entry_constant]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9907:0-9916:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10307:0-10316:1 -/
 def mach.entry_constant
   (ins : ssa.SsaInstr) (consts : Slice (Option Std.U64)) : Result Bool := do
   match ins with
@@ -81823,7 +85009,7 @@ def mach.entry_constant
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::mach::entry_constants]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9920:4-9922:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10320:4-10322:5 -/
 @[rust_loop_body]
 def mach.entry_constants_loop.body
   (instrs : Slice ssa.SsaInstr) (consts : Slice (Option Std.U64))
@@ -81842,7 +85028,7 @@ def mach.entry_constants_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::entry_constants]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9920:4-9922:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10320:4-10322:5 -/
 @[rust_loop]
 def mach.entry_constants_loop
   (instrs : Slice ssa.SsaInstr) (consts : Slice (Option Std.U64))
@@ -81854,7 +85040,7 @@ def mach.entry_constants_loop
     i
 
 /-- [beamc_core::mach::entry_constants]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9918:0-9924:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10318:0-10324:1 -/
 def mach.entry_constants
   (instrs : Slice ssa.SsaInstr) (consts : Slice (Option Std.U64)) :
   Result Bool
@@ -81864,7 +85050,7 @@ def mach.entry_constants
   ok (i = i1)
 
 /-- [beamc_core::mach::entry_leaf]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9928:0-9940:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10328:0-10340:1 -/
 def mach.entry_leaf
   (s : mach.Sel) (bb : ssa.BlockId) (args : Slice ssa.ValId) :
   Result (Option (alloc.vec.Vec mach.EntryValue))
@@ -81912,7 +85098,7 @@ def mach.entry_leaf
       | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::mach::entry_value]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9847:0-9849:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10247:0-10249:1 -/
 def mach.entry_value
   (s : mach.Sel) (v : ssa.ValId) : Result (Option mach.EntryValue) := do
   let sb ←
@@ -81923,7 +85109,7 @@ def mach.entry_value
   mach.resolve_entry_value s1 s.ri.args s2 v
 
 /-- [beamc_core::mach::entry_guard]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9862:0-9905:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10262:0-10305:1 -/
 def mach.entry_guard
   (s : mach.Sel) (ins : ssa.SsaInstr) : Result (Option mach.EntryGuard) := do
   let o ← mach.type_guard.candidate ins
@@ -82535,167 +85721,173 @@ def mach.entry_guard
       else ok none
 
 /-- [beamc_core::mach::emit_entry_fast_return]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10061:0-10104:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10461:0-10504:1 -/
 def mach.emit_entry_fast_return (s : mach.Sel) : Result mach.Sel := do
   if s.compact_cold
   then ok s
   else
-    let entry ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        s.f.blocks 0#usize
-    let test ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
-        s.plan.fused 0#usize
-    if test = core.num.Usize.MAX
+    if s.elide_entry_reds
     then ok s
     else
-      if test = 0#usize
+      let entry ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) s.f.blocks 0#usize
+      let test ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+          s.plan.fused 0#usize
+      if test = core.num.Usize.MAX
       then ok s
       else
-        let si ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaInstr) entry.instrs 0#usize
-        let b ←
-          match si with
-          | ssa.SsaInstr.ConstSmall _ _ => ok false
-          | ssa.SsaInstr.ConstAtom _ _ => ok false
-          | ssa.SsaInstr.ConstNil _ => ok false
-          | ssa.SsaInstr.ConstFloatBits _ _ => ok false
-          | ssa.SsaInstr.BoxI64 _ _ => ok false
-          | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
-          | ssa.SsaInstr.Add _ _ _ _ => ok false
-          | ssa.SsaInstr.Sub _ _ _ _ => ok false
-          | ssa.SsaInstr.Mul _ _ _ _ => ok false
-          | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
-          | ssa.SsaInstr.IntRem _ _ _ _ => ok false
-          | ssa.SsaInstr.CmpEq _ _ _ => ok false
-          | ssa.SsaInstr.CmpLt _ _ _ => ok false
-          | ssa.SsaInstr.MakeTuple _ _ _ => ok false
-          | ssa.SsaInstr.TupleGet _ _ _ => ok false
-          | ssa.SsaInstr.MakeCons _ _ _ => ok false
-          | ssa.SsaInstr.ConsHead _ _ => ok false
-          | ssa.SsaInstr.ConsTail _ _ => ok false
-          | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-          | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
-          | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
-          | ssa.SsaInstr.Send _ _ _ _ => ok false
-          | ssa.SsaInstr.RecvPeek _ _ => ok false
-          | ssa.SsaInstr.RecvWait _ _ => ok false
-          | ssa.SsaInstr.RecvRemove => ok false
-          | ssa.SsaInstr.RedsCheck i =>
-            if 1#u32 <= i
-            then if i <= 4095#u32
-                 then ok true
-                 else ok false
-            else ok false
-          | ssa.SsaInstr.HeapCheck _ => ok false
-          | ssa.SsaInstr.Line _ => ok false
-          | ssa.SsaInstr.ConstLiteral _ _ => ok false
-          | ssa.SsaInstr.MakeFun _ _ _ => ok false
-          | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-          | ssa.SsaInstr.Prim _ _ _ _ => ok false
-        if b
-        then
-          let s1 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
-              ssa.SsaInstr) entry.instrs { start := 1#usize, «end» := test }
-          let s2 := alloc.vec.Vec.deref s.plan.consts
-          let b1 ← mach.entry_constants s1 s2
-          if b1
+        if test = 0#usize
+        then ok s
+        else
+          let si ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaInstr) entry.instrs 0#usize
+          let b ←
+            match si with
+            | ssa.SsaInstr.ConstSmall _ _ => ok false
+            | ssa.SsaInstr.ConstAtom _ _ => ok false
+            | ssa.SsaInstr.ConstNil _ => ok false
+            | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+            | ssa.SsaInstr.BoxI64 _ _ => ok false
+            | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+            | ssa.SsaInstr.Add _ _ _ _ => ok false
+            | ssa.SsaInstr.Sub _ _ _ _ => ok false
+            | ssa.SsaInstr.Mul _ _ _ _ => ok false
+            | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+            | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+            | ssa.SsaInstr.CmpEq _ _ _ => ok false
+            | ssa.SsaInstr.CmpLt _ _ _ => ok false
+            | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+            | ssa.SsaInstr.TupleGet _ _ _ => ok false
+            | ssa.SsaInstr.MakeCons _ _ _ => ok false
+            | ssa.SsaInstr.ConsHead _ _ => ok false
+            | ssa.SsaInstr.ConsTail _ _ => ok false
+            | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+            | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+            | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+            | ssa.SsaInstr.Send _ _ _ _ => ok false
+            | ssa.SsaInstr.RecvPeek _ _ => ok false
+            | ssa.SsaInstr.RecvWait _ _ => ok false
+            | ssa.SsaInstr.RecvRemove => ok false
+            | ssa.SsaInstr.RedsCheck i =>
+              if 1#u32 <= i
+              then if i <= 4095#u32
+                   then ok true
+                   else ok false
+              else ok false
+            | ssa.SsaInstr.HeapCheck _ => ok false
+            | ssa.SsaInstr.Line _ => ok false
+            | ssa.SsaInstr.ConstLiteral _ _ => ok false
+            | ssa.SsaInstr.MakeFun _ _ _ => ok false
+            | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+            | ssa.SsaInstr.Prim _ _ _ _ => ok false
+          if b
           then
-            let si1 ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                ssa.SsaInstr) entry.instrs test
-            let o ← mach.entry_guard s si1
-            match o with
-            | none => ok s
-            | some guard =>
-              match entry.term with
-              | ssa.SsaTerm.Return _ => ok s
-              | ssa.SsaTerm.Jump _ _ => ok s
-              | ssa.SsaTerm.Branch _ then_bb then_args else_bb else_args =>
-                let b2 ←
-                  ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq then_bb else_bb
-                if b2
-                then ok s
-                else
-                  let s3 := alloc.vec.Vec.deref then_args
-                  let o1 ← mach.entry_leaf s then_bb s3
-                  match o1 with
-                  | none =>
-                    let s4 := alloc.vec.Vec.deref else_args
-                    let o2 ← mach.entry_leaf s else_bb s4
-                    match o2 with
-                    | none => ok s
+            let s1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
+                ssa.SsaInstr) entry.instrs
+                { start := 1#usize, «end» := test }
+            let s2 := alloc.vec.Vec.deref s.plan.consts
+            let b1 ← mach.entry_constants s1 s2
+            if b1
+            then
+              let si1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.SsaInstr) entry.instrs test
+              let o ← mach.entry_guard s si1
+              match o with
+              | none => ok s
+              | some guard =>
+                match entry.term with
+                | ssa.SsaTerm.Return _ => ok s
+                | ssa.SsaTerm.Jump _ _ => ok s
+                | ssa.SsaTerm.Branch _ then_bb then_args else_bb else_args =>
+                  let b2 ←
+                    ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq then_bb
+                      else_bb
+                  if b2
+                  then ok s
+                  else
+                    let s3 := alloc.vec.Vec.deref then_args
+                    let o1 ← mach.entry_leaf s then_bb s3
+                    match o1 with
+                    | none =>
+                      let s4 := alloc.vec.Vec.deref else_args
+                      let o2 ← mach.entry_leaf s else_bb s4
+                      match o2 with
+                      | none => ok s
+                      | some vals =>
+                        let (full, s5) ← mach.new_label s
+                        let s6 ← mach.emit_entry_guard s5 guard false full
+                        let s7 := alloc.vec.Vec.deref vals
+                        let s8 ← mach.emit_entry_return s6 s7
+                        let s9 ← mach.emit s8 (mach.MachOp.Label full)
+                        let i ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                            s9.plan.npred 0#usize
+                        if i = 0#u32
+                        then
+                          let b3 ← mach.has_self_tail_call s9.f
+                          if b3
+                          then ok s9
+                          else
+                            let i1 ← lift (UScalar.cast .Usize else_bb)
+                            let i2 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                                s9.plan.npred i1
+                            ok
+                              {
+                                s9
+                                  with
+                                  leaf_skip := else_bb,
+                                  elide_leaf := (i2 = 1#u32)
+                              }
+                        else ok s9
                     | some vals =>
-                      let (full, s5) ← mach.new_label s
-                      let s6 ← mach.emit_entry_guard s5 guard false full
-                      let s7 := alloc.vec.Vec.deref vals
-                      let s8 ← mach.emit_entry_return s6 s7
-                      let s9 ← mach.emit s8 (mach.MachOp.Label full)
+                      let (full, s4) ← mach.new_label s
+                      let s5 ← mach.emit_entry_guard s4 guard true full
+                      let s6 := alloc.vec.Vec.deref vals
+                      let s7 ← mach.emit_entry_return s5 s6
+                      let s8 ← mach.emit s7 (mach.MachOp.Label full)
                       let i ←
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                          s9.plan.npred 0#usize
+                          s8.plan.npred 0#usize
                       if i = 0#u32
                       then
-                        let b3 ← mach.has_self_tail_call s9.f
+                        let b3 ← mach.has_self_tail_call s8.f
                         if b3
-                        then ok s9
+                        then ok s8
                         else
-                          let i1 ← lift (UScalar.cast .Usize else_bb)
+                          let i1 ← lift (UScalar.cast .Usize then_bb)
                           let i2 ←
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                              s9.plan.npred i1
+                              s8.plan.npred i1
                           ok
                             {
-                              s9
+                              s8
                                 with
-                                leaf_skip := else_bb,
+                                leaf_skip := then_bb,
                                 elide_leaf := (i2 = 1#u32)
                             }
-                      else ok s9
-                  | some vals =>
-                    let (full, s4) ← mach.new_label s
-                    let s5 ← mach.emit_entry_guard s4 guard true full
-                    let s6 := alloc.vec.Vec.deref vals
-                    let s7 ← mach.emit_entry_return s5 s6
-                    let s8 ← mach.emit s7 (mach.MachOp.Label full)
-                    let i ←
-                      alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                        s8.plan.npred 0#usize
-                    if i = 0#u32
-                    then
-                      let b3 ← mach.has_self_tail_call s8.f
-                      if b3
-                      then ok s8
-                      else
-                        let i1 ← lift (UScalar.cast .Usize then_bb)
-                        let i2 ←
-                          alloc.vec.Vec.index
-                            (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                            s8.plan.npred i1
-                        ok
-                          {
-                            s8
-                              with
-                              leaf_skip := then_bb, elide_leaf := (i2 = 1#u32)
-                          }
-                    else ok s8
-              | ssa.SsaTerm.TailCallDirect _ _ => ok s
-              | ssa.SsaTerm.Raise _ _ => ok s
-              | ssa.SsaTerm.Unreachable => ok s
-              | ssa.SsaTerm.Switch _ _ _ _ _ => ok s
-              | ssa.SsaTerm.TailCallApply _ _ _ => ok s
-              | ssa.SsaTerm.TailCallFun _ _ => ok s
-              | ssa.SsaTerm.TailCallBif _ _ _ => ok s
+                      else ok s8
+                | ssa.SsaTerm.TailCallDirect _ _ => ok s
+                | ssa.SsaTerm.Raise _ _ => ok s
+                | ssa.SsaTerm.Unreachable => ok s
+                | ssa.SsaTerm.Switch _ _ _ _ _ => ok s
+                | ssa.SsaTerm.TailCallApply _ _ _ => ok s
+                | ssa.SsaTerm.TailCallFun _ _ => ok s
+                | ssa.SsaTerm.TailCallBif _ _ _ => ok s
+            else ok s
           else ok s
-        else ok s
 
 /-- [beamc_core::mach::emit_function_prologue]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9620:0-9665:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10020:0-10065:1 -/
 def mach.emit_function_prologue
   (s : mach.Sel) :
   Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) × mach.Sel)
@@ -82762,7 +85954,7 @@ def witness.FuncRegAllocWitness.Insts.CoreCloneClone.clone
   ok { func := fi, frame_size := i, assignments := v }
 
 /-- [beamc_core::mach::compact_witness_spills]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10834:4-10837:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11278:4-11281:5 -/
 @[rust_loop_body]
 def mach.compact_witness_spills_loop0.body
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -82794,7 +85986,7 @@ def mach.compact_witness_spills_loop0.body
   else ok (done kinds)
 
 /-- [beamc_core::mach::compact_witness_spills]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10834:4-10837:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11278:4-11281:5 -/
 @[rust_loop]
 def mach.compact_witness_spills_loop0
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -82806,7 +85998,7 @@ def mach.compact_witness_spills_loop0
     (kinds, i)
 
 /-- [beamc_core::mach::compact_witness_spills]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10844:4-10852:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11288:4-11296:5 -/
 @[rust_loop_body]
 def mach.compact_witness_spills_loop1.body
   (v : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
@@ -82840,7 +86032,7 @@ def mach.compact_witness_spills_loop1.body
   else ok (done assignments)
 
 /-- [beamc_core::mach::compact_witness_spills]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10844:4-10852:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11288:4-11296:5 -/
 @[rust_loop]
 def mach.compact_witness_spills_loop1
   (v : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
@@ -82855,7 +86047,7 @@ def mach.compact_witness_spills_loop1
     (assignments, i)
 
 /-- [beamc_core::mach::compact_witness_spills]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10819:0-10863:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11263:0-11307:1 -/
 def mach.compact_witness_spills
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (target : Target) (witness : BeamcCore.Opt.witness.FuncRegAllocWitness)
@@ -82901,7 +86093,7 @@ def mach.compact_witness_spills
         ok (fraw, locs)
 
 /-- [beamc_core::mach::select_regalloc]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9593:0-9618:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9993:0-10018:1 -/
 def mach.select_regalloc
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (target : Target) (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) :
@@ -82959,7 +86151,7 @@ def mach.select_regalloc
             BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::select_function]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 9490:0-9591:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 9873:0-9991:1
     Visibility: public -/
 def mach.select_function
   (prog : lower_rt.LowProgram) (fi : Std.Usize) (target : Target)
@@ -82981,25 +86173,31 @@ def mach.select_function
     let phantom ← mach.phantom_values low.ssa plan
     let s := alloc.vec.Vec.deref phantom
     let (wit1, locs1) ← mach.recolor low.ssa lv webs target wit locs s
+    let saved_csr_mask ← mach.saved_csr_mask_for_locs target locs1
     let s1 := alloc.vec.Vec.deref plan.consts
+    let elide_entry_reds ← mach.can_elide_entry_reds low.ssa s1
+    let s2 := alloc.vec.Vec.deref plan.consts
     let (save_off, save_bytes) ←
-      mach.plan_save_area low.ssa lv s1 webs locs1 wit1.frame_size
+      mach.plan_save_area low.ssa lv s2 webs target locs1 wit1.frame_size
+        elide_entry_reds
     let stack_base ← wit1.frame_size + save_bytes
     let i ← mach.stack_alloc_bytes low.ssa
     let web_base ← lift (core.num.U32.saturating_add stack_base i)
     let i1 ← 32#u32 * webs.count
     let content ← lift (core.num.U32.saturating_add web_base i1)
-    let frame ← mach.frame_size_for target content
+    let frame ← mach.frame_size_for_csr target content saved_csr_mask
     let r1 ←
       mach.require (frame <= mach.MAX_FRAME_BYTES) (toStr
         "stack frame too large")
     let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
     match cf1 with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      let s2 := alloc.vec.Vec.deref plan.consts
-      let s3 := alloc.vec.Vec.deref plan.raw_pos
-      let s4 := alloc.vec.Vec.deref save_off
-      let r2 ← mach.map_safepoints low s2 s3 webs web_base locs1 s4 frame
+      let s3 := alloc.vec.Vec.deref plan.consts
+      let s4 := alloc.vec.Vec.deref plan.raw_pos
+      let s5 := alloc.vec.Vec.deref save_off
+      let r2 ←
+        mach.map_safepoints low target s3 s4 webs web_base locs1 s5 frame
+          saved_csr_mask elide_entry_reds
       let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
       match cf2 with
       | core.ops.control_flow.ControlFlow.Continue val1 =>
@@ -83009,7 +86207,7 @@ def mach.select_function
         let i3 := alloc.vec.Vec.len low.ssa.blocks
         let nb ← lift (UScalar.cast .U32 i3)
         let bl ← lower_rt.BlockLive.empty
-        let (r3, s5) ←
+        let (r3, s6) ←
           mach.emit_function_prologue
             {
               prog,
@@ -83046,46 +86244,49 @@ def mach.select_function
               leaf_skip := core.num.U32.MAX,
               elide_leaf := false,
               rejoin := (alloc.vec.Vec.new (Std.U32 × Std.U64)),
-              compact_cold
+              compact_cold,
+              elide_entry_reds
             }
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
         | core.ops.control_flow.ControlFlow.Continue val2 =>
           let i4 := alloc.vec.Vec.len low.ssa.blocks
-          let s6 := alloc.vec.Vec.deref low.safepoints
-          let sp_base ← mach.safepoint_block_offsets i4 s6
-          let s7 := alloc.vec.Vec.deref sp_base
+          let s7 := alloc.vec.Vec.deref low.safepoints
+          let sp_base ← mach.safepoint_block_offsets i4 s7
+          let s8 := alloc.vec.Vec.deref sp_base
           let i5 := alloc.vec.Vec.len val1
-          let r4 ← mach.select_function_blocks s5 lv s7 i5
+          let r4 ← mach.select_function_blocks s6 lv s8 i5
           let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
           match cf4 with
-          | core.ops.control_flow.ControlFlow.Continue s8 =>
-            let all ← mach.merge_function_ops frame val2 s8.ops s8.cold
+          | core.ops.control_flow.ControlFlow.Continue s9 =>
+            let all ← mach.merge_function_ops frame val2 s9.ops s9.cold
             let i6 ← Slice.index_usize ri.rets 0#usize
             let all1 ←
-              mach.append_propagation all s8.propagate_used s8.propagate i6
+              mach.append_propagation all s9.propagate_used s9.propagate i6
                 frame
-            let (s9, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut all1)
-            let s10 := alloc.vec.Vec.deref s8.skipped_safepoints
-            let (s11, val3) ← mach.omit_safepoints s9 val1 s10
-            let all2 := deref_mut_back s11
-            let s12 := alloc.vec.Vec.deref all2
-            let pre ← mach.peephole.elide_fallthrough_jmps s12
-            let s13 := alloc.vec.Vec.deref pre
-            let s14 := alloc.vec.Vec.deref s8.rejoin
-            let s15 := alloc.vec.Vec.deref s8.jump_tables
-            let ops ← mach.forward_spill_loads s13 ri s14 s8.next_label s15
-            let s16 := alloc.vec.Vec.deref ops
-            let (s17, deref_mut_back1) ←
-              lift (alloc.vec.Vec.deref_mut s8.jump_tables)
-            let (ops1, s18, i7) ←
-              mach.peephole.run s16 s17 s8.next_label ri target
+            let (s10, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut all1)
+            let s11 := alloc.vec.Vec.deref s9.skipped_safepoints
+            let (s12, val3) ← mach.omit_safepoints s10 val1 s11
+            let all2 := deref_mut_back s12
+            let (frame1, all3) ←
+              mach.finish_frame_ops target content saved_csr_mask frame all2
+            let s13 := alloc.vec.Vec.deref all3
+            let pre ← mach.peephole.elide_fallthrough_jmps s13
+            let s14 := alloc.vec.Vec.deref pre
+            let s15 := alloc.vec.Vec.deref s9.rejoin
+            let s16 := alloc.vec.Vec.deref s9.jump_tables
+            let ops ← mach.forward_spill_loads s14 ri s15 s9.next_label s16
+            let s17 := alloc.vec.Vec.deref ops
+            let (s18, deref_mut_back1) ←
+              lift (alloc.vec.Vec.deref_mut s9.jump_tables)
+            let (ops1, s19, i7) ←
+              mach.peephole.run s17 s18 s9.next_label ri target
             let ops2 ← mach.target_barriers target ops1
             let i8 := alloc.vec.Vec.len low.ssa.param_types
             let i9 ← lift (UScalar.cast .U32 i8)
             let i10 := alloc.vec.Vec.len low.ssa.ret_types
             let i11 ← lift (UScalar.cast .U32 i10)
-            let v := deref_mut_back1 s18
+            let v := deref_mut_back1 s19
             ok (core.result.Result.Ok
               {
                 id := low.ssa.id,
@@ -83094,14 +86295,15 @@ def mach.select_function
                 arity := low.ssa.arity,
                 nparams := i9,
                 nrets := i11,
-                frame_size := frame,
+                frame_size := frame1,
+                saved_csr_mask,
                 num_labels := i7,
                 ops := ops2,
                 jump_tables := v,
                 safepoints := val3,
                 regalloc := wit1,
                 regalloc_source := source,
-                prims := s8.prims
+                prims := s9.prims
               })
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -83121,7 +86323,7 @@ def mach.select_function
       mach.PhysMachFunction (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::{impl beamc_core::mach::FuncTable for beamc_core::lower_rt::LowProgram}::func]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10216:4-10218:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10616:4-10618:5
     Visibility: public -/
 def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable.func
   (self : lower_rt.LowProgram) (i : Std.Usize) : Result ssa.SsaFunction := do
@@ -83131,14 +86333,14 @@ def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable.func
   ok lf.ssa
 
 /-- [beamc_core::mach::{impl beamc_core::mach::FuncTable for beamc_core::lower_rt::LowProgram}::func_count]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10213:4-10215:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10613:4-10615:5
     Visibility: public -/
 def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable.func_count
   (self : lower_rt.LowProgram) : Result Std.Usize := do
   ok (alloc.vec.Vec.len self.functions)
 
 /-- Trait implementation: [beamc_core::mach::{impl beamc_core::mach::FuncTable for beamc_core::lower_rt::LowProgram}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 10212:0-10219:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10612:0-10619:1 -/
 @[reducible]
 def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable : mach.FuncTable
   lower_rt.LowProgram := {
@@ -83147,7 +86349,7 @@ def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable : mach.FuncTable
 }
 
 /-- [beamc_core::mach::compute_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10201:0-10203:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 10601:0-10603:1
     Visibility: public -/
 def mach.compute_nothrow
   (prog : lower_rt.LowProgram) : Result (alloc.vec.Vec Bool) := do
@@ -83155,13 +86357,13 @@ def mach.compute_nothrow
     prog
 
 /-- [beamc_core::mach::COMPACT_COLD_MIN_INSTRS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 10401:0-10401:46
+    Source: 'crates/beamc-core/src/mach.rs', lines 10801:0-10801:46
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.COMPACT_COLD_MIN_INSTRS : Std.Usize := 16#usize
 
 /-- [beamc_core::mach::record_compact_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10421:0-10427:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10821:0-10827:1 -/
 def mach.record_compact_call
   (ins : ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
   (make_funs : alloc.vec.Vec Std.U32) :
@@ -83206,7 +86408,7 @@ def mach.record_compact_call
   | ssa.SsaInstr.Prim _ _ _ _ => ok (callees, make_funs)
 
 /-- [beamc_core::mach::collect_compact_calls]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10415:4-10418:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10815:4-10818:5 -/
 @[rust_loop_body]
 def mach.collect_compact_calls_loop.body
   (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
@@ -83225,7 +86427,7 @@ def mach.collect_compact_calls_loop.body
   else ok (done (callees, make_funs))
 
 /-- [beamc_core::mach::collect_compact_calls]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10415:4-10418:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10815:4-10818:5 -/
 @[rust_loop]
 def mach.collect_compact_calls_loop
   (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
@@ -83238,7 +86440,7 @@ def mach.collect_compact_calls_loop
     (callees, make_funs, i)
 
 /-- [beamc_core::mach::collect_compact_calls]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10413:0-10419:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10813:0-10819:1 -/
 @[reducible]
 def mach.collect_compact_calls
   (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
@@ -83248,7 +86450,7 @@ def mach.collect_compact_calls
   mach.collect_compact_calls_loop instrs callees make_funs 0#usize
 
 /-- [beamc_core::mach::compact_cold_summary]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10435:4-10443:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10835:4-10843:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compact_cold_summary_loop0.body
@@ -83292,7 +86494,7 @@ def mach.compact_cold_summary_loop0.body
       f.ret_types, f.blocks, f.val_types, ninstr, callees, make_funs))
 
 /-- [beamc_core::mach::compact_cold_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10435:4-10443:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10835:4-10843:5
     Visibility: public -/
 @[rust_loop]
 def mach.compact_cold_summary_loop0
@@ -83309,7 +86511,7 @@ def mach.compact_cold_summary_loop0
     (ninstr, callees, make_funs, b)
 
 /-- [beamc_core::mach::compact_cold_summary]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10448:4-10453:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10848:4-10853:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compact_cold_summary_loop1.body
@@ -83330,7 +86532,7 @@ def mach.compact_cold_summary_loop1.body
   else ok (done has_loop)
 
 /-- [beamc_core::mach::compact_cold_summary]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10448:4-10453:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10848:4-10853:5
     Visibility: public -/
 @[rust_loop]
 def mach.compact_cold_summary_loop1
@@ -83343,7 +86545,7 @@ def mach.compact_cold_summary_loop1
     (has_loop, lb)
 
 /-- [beamc_core::mach::compact_cold_summary]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10430:0-10460:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 10830:0-10860:1
     Visibility: public -/
 def mach.compact_cold_summary
   (f : ssa.SsaFunction) : Result mach.CompactColdSummary := do
@@ -83386,7 +86588,7 @@ def mach.compact_cold_summary
     }
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10530:24-10537:25
+    Source: 'crates/beamc-core/src/mach.rs', lines 10930:24-10937:25
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0.body
@@ -83410,7 +86612,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0.body
     else ok (cont (on_stack1, scc_stack1, members1, done1))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10530:24-10537:25
+    Source: 'crates/beamc-core/src/mach.rs', lines 10930:24-10937:25
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0
@@ -83426,7 +86628,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0
     (on_stack, scc_stack, members, done1)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10540:28-10543:29
+    Source: 'crates/beamc-core/src/mach.rs', lines 10940:28-10943:29
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1.body
@@ -83447,7 +86649,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1.body
   else ok (done hot_seed)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10540:28-10543:29
+    Source: 'crates/beamc-core/src/mach.rs', lines 10940:28-10943:29
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1
@@ -83462,7 +86664,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1
     (hot_seed, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10496:12-10547:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 10896:12-10947:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0_loop0.body
@@ -83612,7 +86814,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0.body
         ok (cont (index, low1, on_stack, scc_stack, hot_seed, counter, work3))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10496:12-10547:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 10896:12-10947:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0_loop0
@@ -83631,7 +86833,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0
     (index, low, on_stack, scc_stack, hot_seed, counter, work)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10484:4-10550:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10884:4-10950:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0.body
@@ -83686,7 +86888,7 @@ def mach.compute_compact_cold_from_summaries_loop0.body
   else ok (done hot_seed)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10484:4-10550:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10884:4-10950:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0
@@ -83703,7 +86905,7 @@ def mach.compute_compact_cold_from_summaries_loop0
     (index, low, on_stack, scc_stack, hot_seed, counter, root)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10564:8-10575:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 10964:8-10975:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1_loop0.body
@@ -83740,7 +86942,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop0.body
   else ok (done (hot, calls_seed))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10564:8-10575:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 10964:8-10975:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1_loop0
@@ -83756,7 +86958,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop0
     (hot, calls_seed, k)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10579:12-10585:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 10979:12-10985:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1_loop1.body
@@ -83781,7 +86983,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop1.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10579:12-10585:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 10979:12-10985:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1_loop1
@@ -83795,7 +86997,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop1
     (hot, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10579:12-10585:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 10979:12-10985:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1_loop2.body
@@ -83820,7 +87022,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop2.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10579:12-10585:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 10979:12-10985:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1_loop2
@@ -83834,7 +87036,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop2
     (hot, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10556:4-10588:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10956:4-10988:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1.body
@@ -83877,7 +87079,7 @@ def mach.compute_compact_cold_from_summaries_loop1.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10556:4-10588:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10956:4-10988:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1
@@ -83891,7 +87093,7 @@ def mach.compute_compact_cold_from_summaries_loop1
     (hot, u)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10593:4-10596:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10993:4-10996:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop2.body
@@ -83915,7 +87117,7 @@ def mach.compute_compact_cold_from_summaries_loop2.body
   else ok (done cold)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10593:4-10596:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 10993:4-10996:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop2
@@ -83929,7 +87131,7 @@ def mach.compute_compact_cold_from_summaries_loop2
     (cold, i)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10470:0-10598:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 10870:0-10998:1
     Visibility: public -/
 def mach.compute_compact_cold_from_summaries
   (sums : Slice mach.CompactColdSummary) : Result (alloc.vec.Vec Bool) := do
@@ -83952,7 +87154,7 @@ def mach.compute_compact_cold_from_summaries
   mach.compute_compact_cold_from_summaries_loop2 sums n hot1 cold 0#usize
 
 /-- [beamc_core::mach::compute_compact_cold]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10605:4-10608:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11005:4-11008:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_loop.body
@@ -83973,7 +87175,7 @@ def mach.compute_compact_cold_loop.body
   else ok (done sums)
 
 /-- [beamc_core::mach::compute_compact_cold]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10605:4-10608:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11005:4-11008:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_loop
@@ -83986,7 +87188,7 @@ def mach.compute_compact_cold_loop
     (sums, i)
 
 /-- [beamc_core::mach::compute_compact_cold]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10601:0-10610:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11001:0-11010:1
     Visibility: public -/
 def mach.compute_compact_cold
   (prog : lower_rt.LowProgram) : Result (alloc.vec.Vec Bool) := do
@@ -83997,7 +87199,7 @@ def mach.compute_compact_cold
   mach.compute_compact_cold_from_summaries s
 
 /-- [beamc_core::mach::select_and_validate]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10622:4-10631:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11022:4-11031:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.select_and_validate_loop.body
@@ -84037,7 +87239,7 @@ def mach.select_and_validate_loop.body
   else ok (done (functions, none))
 
 /-- [beamc_core::mach::select_and_validate]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10622:4-10631:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11022:4-11031:5
     Visibility: public -/
 @[rust_loop]
 def mach.select_and_validate_loop
@@ -84057,7 +87259,7 @@ def mach.select_and_validate_loop
     (functions, i)
 
 /-- [beamc_core::mach::select_and_validate]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10612:0-10643:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11012:0-11043:1
     Visibility: public -/
 def mach.select_and_validate
   (prog : lower_rt.LowProgram) (target : Target)

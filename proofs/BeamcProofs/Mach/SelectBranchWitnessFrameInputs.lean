@@ -12,12 +12,12 @@ set_option cbv.maxSteps 2400000
 theorem stackAllocRun : mach.stack_alloc_bytes subtractFunc = ok 0#u32 := by
   selector_eval
 
-theorem frameRun : mach.frame_size_for .LinuxX86_64 0#u32 = ok 8#u32 := by
+theorem frameRun : mach.frame_size_for_csr .LinuxX86_64 0#u32 0#u8 = ok 8#u32 := by
   selector_eval
 
 theorem mapPointsRun :
-    mach.map_safepoints ⟨subtractFunc, vec []⟩ plan.consts.deref plan.raw_pos.deref
-      webs 0#u32 subtractLocs initial.save_off.deref 8#u32 = ok (.Ok (vec [])) := by
+    mach.map_safepoints ⟨subtractFunc, vec []⟩ .LinuxX86_64 plan.consts.deref plan.raw_pos.deref
+      webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false = ok (.Ok (vec [])) := by
   selector_eval
 
 theorem webLocRun :
