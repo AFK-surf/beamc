@@ -26,10 +26,14 @@ pub(super) fn write_sub_binary(s: &mut Sel, scratch: u8, origin: u8, offset: u8,
     super::match_segment::write_origin(s, origin);
 }
 
-pub(super) fn finish_sub_binary(s: &mut Sel, scratch: u8, dst: ValId) -> Result<(), CompileError> {
+pub(super) fn alloc_sub_binary(s: &mut Sel, scratch: u8) {
     let heap = s.ri.heap;
     emit(s, MachOp::Lea { dst: scratch, base: heap, off: TAG_PRIMARY_BOXED as i32 });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: (SUB_BIN_WORDS * 8) as i32 });
+}
+
+pub(super) fn finish_sub_binary(s: &mut Sel, scratch: u8, dst: ValId) -> Result<(), CompileError> {
+    alloc_sub_binary(s, scratch);
     put(s, dst, scratch)
 }
 
@@ -525,7 +529,7 @@ fn sel_heap_bs(
     let slow = new_label(s);
     let done = new_label(s);
     if starts_match {
-        super::heap_match::start(s, dsts[0], args, slow)?;
+        super::heap_match::start(s, dsts[0], args, slow, done)?;
         return emit_prim_slow(s, dsts, op, args, fail, slow, done);
     }
     let t = s.ri.s0;
