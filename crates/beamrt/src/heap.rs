@@ -713,7 +713,10 @@ impl FragChunks {
             return;
         }
         if let Self::One(first) = core::mem::replace(self, Self::Empty) {
-            *self = Self::Many(vec![first, chunk]);
+            let mut v = Vec::with_capacity(8);
+            v.push(first);
+            v.push(chunk);
+            *self = Self::Many(v);
         } else {
             *self = Self::One(chunk);
         }
@@ -808,7 +811,42 @@ impl HeapFrag {
     pub(crate) fn clear_attached_chunks(&mut self) {
         debug_assert!(self.mso.is_empty());
         if let FragChunks::Many(chunks) = &mut self.chunks {
-            chunks.clear();
+            if chunks.len() > 1 {
+                let on_normal = crate::scheduler::on_normal_scheduler();
+                let mut shared_overflow: Vec<BlockAllocation> = Vec::new();
+                let batched = BLOCK_POOL
+                    .try_with(|p| {
+                        let Ok(mut pools) = p.try_borrow_mut() else {
+                            return false;
+                        };
+                        for (mut block, _) in chunks.drain(..) {
+                            let words = block.words();
+                            // SAFETY: `block` is uniquely owned here and forgotten immediately
+                            // after taking its `ManuallyDrop` allocation.
+                            let allocation = unsafe { ManuallyDrop::take(&mut block.allocation) };
+                            core::mem::forget(block);
+                            if words >= POOL_MIN_WORDS {
+                                if on_normal && words <= LOCAL_MAX_BLOCK_WORDS {
+                                    pools.1.put(allocation, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
+                                } else {
+                                    shared_overflow.push(allocation);
+                                }
+                            } else if let Some(cls) = small_class(words) {
+                                pools.0.put(cls, allocation);
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                for block in shared_overflow {
+                    cache_shared_block(block);
+                }
+                if !batched {
+                    chunks.clear();
+                }
+            } else {
+                chunks.clear();
+            }
         } else {
             self.chunks = FragChunks::Empty;
         }
@@ -2936,5 +2974,31 @@ mod tests {
         }
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
         unsafe { RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn clear_attached_chunks_batch_recycles_small_and_large_blocks() {
+        let mut attached = HeapFrag::new();
+        let mut small_ptrs = Vec::new();
+        for _ in 0..10 {
+            let mut f = HeapFrag::with_capacity(16);
+            let _ = f.alloc_words(8);
+            small_ptrs.push(f.chunk(0).expect("chunk 0").0 as usize);
+            attached.absorb(f);
+        }
+        let mut big = HeapFrag::with_capacity(POOL_MIN_WORDS + 16);
+        let _ = big.alloc_words(16);
+        attached.absorb(big);
+        assert_eq!(attached.chunk_count(), 11);
+        assert!(attached.used_words() > 0);
+        attached.clear_attached_chunks();
+        assert_eq!(attached.chunk_count(), 0);
+        assert_eq!(attached.used_words(), 0);
+        // Verify the batch path recycled the small blocks into this thread's `BLOCK_POOL`.
+        let reused = Block::new(16);
+        assert!(
+            small_ptrs.contains(&(reused.start() as usize)),
+            "expected Block::new(16) to reuse a batch-recycled block from BLOCK_POOL"
+        );
     }
 }

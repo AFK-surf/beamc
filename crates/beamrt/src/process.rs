@@ -306,15 +306,18 @@ impl ProcHeap {
             .map_or(0, |b| (self.old_top - b.start() as usize) / 8)
     }
 
+    #[inline]
     pub(crate) fn attach_frag(&mut self, mut frag: HeapFrag) {
         if frag.is_empty() {
             return;
         }
-        let objects = frag.take_mso();
-        for &obj in objects.as_slice() {
-            self.charge_binary(obj);
+        if !frag.mso.is_empty() {
+            let objects = frag.take_mso();
+            for &obj in objects.as_slice() {
+                self.charge_binary(obj);
+            }
+            objects.drain_into(&mut self.mso);
         }
-        objects.drain_into(&mut self.mso);
         self.frag_words += frag.used_words();
         self.frags.absorb(frag);
     }

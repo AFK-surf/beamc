@@ -4922,17 +4922,56 @@ mod tests {
             l_onoff: 1,
             l_linger: 0,
         };
-        unsafe {
+        let rc = unsafe {
             libc::setsockopt(
                 peer.as_raw_fd(),
                 libc::SOL_SOCKET,
                 libc::SO_LINGER,
                 (&linger as *const libc::linger).cast(),
                 std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(
+            rc,
+            0,
+            "setsockopt(SO_LINGER) failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let server_fd = driver
+            .state()
+            .fd
+            .as_ref()
+            .expect("accepted server fd")
+            .as_raw_fd();
+        drop(peer);
+        let rst_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let mut pfd = libc::pollfd {
+                fd: server_fd,
+                events: libc::POLLIN | libc::POLLERR | libc::POLLHUP,
+                revents: 0,
+            };
+            let n = unsafe { libc::poll(&mut pfd, 1, 50) };
+            if n > 0 {
+                assert_eq!(
+                    pfd.revents & libc::POLLNVAL,
+                    0,
+                    "poll() reported POLLNVAL on server socket"
+                );
+                if pfd.revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
+                    break;
+                }
+            } else if n < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::EINTR) {
+                    panic!("poll() failed waiting for peer RST: {err}");
+                }
+            }
+            assert!(
+                Instant::now() < rst_deadline,
+                "timed out waiting for peer RST readiness on server socket"
             );
         }
-        drop(peer);
-        std::thread::sleep(Duration::from_millis(10));
 
         // Re-arm Active::Once: application read must observe `{tcp_error, Port, econnreset}`!
         {
