@@ -92,7 +92,7 @@ theorem merge_resolved_kept (code : ReferenceFunctionCode program f base)
     cases Option.some.inj (atB.symm.trans atB')
     obtain ⟨nonEntry, hb, one⟩ := held.absorbed_one inside empty
     have aliased := merge_value_alias code accepted fits edgesFit run plan.predCounts hb one nonEntry atO jump
-      named atB' (Ne.symm (Ne.symm distinct)) param' arg runtime
+      named atB' distinct param' arg runtime
     refine ⟨u, found, ⟨pc, reach, aliased.inScope pc scope⟩, ?_⟩
     -- The entry of `b` is reachable: it is the write site of `p`.
     obtain ⟨writer, site, dominates⟩ := scope

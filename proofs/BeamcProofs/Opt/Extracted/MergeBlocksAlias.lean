@@ -193,7 +193,7 @@ theorem jump_code {program : Program} {f : ssa.SsaFunction} {base a : Nat}
 
 /-! ### 4. The alias -/
 
-private theorem walk_of_run {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+theorem walk_of_run {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
     {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
     (run : FunctionRun cfg runtime program process args callers state) :
     Relation.ReflTransGen (CfgSuccessor cfg) cfg.entry state.frame.point.pc := by

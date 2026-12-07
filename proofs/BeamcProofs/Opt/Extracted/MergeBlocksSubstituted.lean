@@ -119,6 +119,26 @@ private theorem resolve_deterministic {table first second : Slice ssa.ValId}
     (one : opt.rewrite.resolve_subst table = ok first) (two : opt.rewrite.resolve_subst table = ok second) :
     first = second := Result.ok_injective (one.symm.trans two)
 
+/-- The substituted source for given chains of the plan rows. -/
+theorem merge_substituted_source_of {f output : ssa.SsaFunction} {count : U32}
+    (plan : MergeBlocks.Output f output count) (merged : 0#u32 < count) {chains : Nat → List Nat}
+    (held : Spliced f plan.preds plan.rows chains) :
+    ∃ (fs : ssa.SsaFunction) (resolved : Slice ssa.ValId),
+      opt.rewrite.apply_subst { f with blocks := plan.rows } plan.table.slice = ok (output, resolved) ∧
+      opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved) ∧
+      RewrittenBlocks resolved f.blocks fs.blocks ∧
+      Spliced fs plan.preds output.blocks chains := by
+  obtain ⟨resolved, applied⟩ : ∃ resolved,
+      opt.rewrite.apply_subst { f with blocks := plan.rows } plan.table.slice = ok (output, resolved) := by
+    rcases plan.finish with ⟨_, resolved, applied⟩ | ⟨untouched, _⟩
+    · exact ⟨resolved, applied⟩
+    · exact (untouched merged).elim
+  obtain ⟨⟨fs, resolved'⟩, run⟩ := RewriteSubst.apply_subst_total f plan.table.slice
+  obtain ⟨outResolving, outRows⟩ := production_apply_substitution applied
+  obtain ⟨sourceResolving, sourceRows⟩ := production_apply_substitution run
+  cases resolve_deterministic sourceResolving outResolving
+  exact ⟨fs, _, applied, run, sourceRows, held.rewritten sourceRows outRows⟩
+
 /-- **Substituted source of a merge.** A production run that splices has an
 intermediate function `fs`: the production substitution of the source with
 the plan's table. It resolves the same table as the run, rewrites each
@@ -132,16 +152,8 @@ theorem merge_substituted_source {f output : ssa.SsaFunction} {count : U32}
       RewrittenBlocks resolved f.blocks fs.blocks ∧
       Spliced fs plan.preds output.blocks chains := by
   obtain ⟨chains, held⟩ := MergeBlocks.Output.spliced plan
-  obtain ⟨resolved, applied⟩ : ∃ resolved,
-      opt.rewrite.apply_subst { f with blocks := plan.rows } plan.table.slice = ok (output, resolved) := by
-    rcases plan.finish with ⟨_, resolved, applied⟩ | ⟨untouched, _⟩
-    · exact ⟨resolved, applied⟩
-    · exact (untouched merged).elim
-  obtain ⟨⟨fs, resolved'⟩, run⟩ := RewriteSubst.apply_subst_total f plan.table.slice
-  obtain ⟨outResolving, outRows⟩ := production_apply_substitution applied
-  obtain ⟨sourceResolving, sourceRows⟩ := production_apply_substitution run
-  cases resolve_deterministic sourceResolving outResolving
-  exact ⟨chains, fs, _, applied, run, held, sourceRows, held.rewritten sourceRows outRows⟩
+  obtain ⟨fs, resolved, applied, run, rewritten, spliced⟩ := merge_substituted_source_of plan merged held
+  exact ⟨chains, fs, resolved, applied, run, held, rewritten, spliced⟩
 
 /-- The production entry point: every splicing `merge_blocks` run factors
 through the substituted source. -/
