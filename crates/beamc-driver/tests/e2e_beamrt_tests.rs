@@ -1531,6 +1531,30 @@ fn e2e_embedded_priv_files_are_read_from_the_executable() {
     assert_eq!(lines(&run_exe(&exe, &[])), expected);
 }
 
+/// The name resolver program of the executable's release tree is the runtime's own: a
+/// port opened on it answers `inet_gethost_native`'s requests from the C library's
+/// resolver, and is an ordinary port to open, name and close.
+#[test]
+fn e2e_inet_gethost_of_the_release_tree_is_served_by_the_runtime() {
+    let dir = TempDir::new("bundle-inet-gethost");
+    let exe = dir.join("inet_gethost_probe");
+    let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--entry", "beamc_inet_gethost:main/0", "--embed"])
+        .arg(format!(
+            "beamc_files_app/priv={}",
+            e2e_fixture("embedded_files/priv").display()
+        ))
+        .arg("--runtime")
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe)
+        .arg(e2e_fixture("embedded_files/beamc_inet_gethost.beam"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
+}
+
 #[test]
 fn embed_collects_regular_files_and_refuses_what_leaves_the_directory() {
     use beamc_driver::{embed_priv, parse_embed_spec, Bundle, EmbeddedFile};
@@ -1662,13 +1686,29 @@ fn bundle_tree_is_laid_out_as_an_otp_release() {
     assert_eq!(boot_file("bin/start.boot"), Some(&b"clean"[..]));
 
     // A script named start.boot is the default itself, wherever it comes in the list.
-    let (_, files) = bundle_tree(&[], &[], &[second, boot.clone()]).unwrap();
-    let mut both = Bundle { files, ..Bundle::default() };
-    both.normalize().unwrap();
-    let listed: Vec<(&str, &[u8])> =
-        both.files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
-    assert_eq!(listed, [("bin/start.boot", &b"start"[..]), ("bin/start_clean.boot", b"clean")]);
+    for order in [[second.clone(), boot.clone()], [boot.clone(), second.clone()]] {
+        let (_, files) = bundle_tree(&[], &[], &order).unwrap();
+        let mut both = Bundle { files, ..Bundle::default() };
+        both.normalize().unwrap();
+        let listed: Vec<(&str, &[u8])> =
+            both.files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
+        assert_eq!(
+            listed,
+            [("bin/start.boot", &b"start"[..]), ("bin/start_clean.boot", b"clean")],
+            "{order:?}"
+        );
+    }
     assert!(bundle_tree(&[], &[], &[dir.join("missing.boot")]).is_err());
+    // Two scripts of one name are refused as scripts, before any is read.
+    let other_dir = dir.join("other");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let same_name = other_dir.join("start_clean.boot");
+    std::fs::write(&same_name, b"other").unwrap();
+    let error = bundle_tree(&[], &[], &[boot.clone(), same_name]).unwrap_err();
+    assert!(
+        error.starts_with("--keep-boot: two scripts named start_clean.boot"),
+        "{error}"
+    );
 
     // The `.app` files beside the inputs are the ones carried.
     let found = sibling_app_files(&[dir.join("lib/kernel-11.0.4/ebin/kernel.beam")]);
