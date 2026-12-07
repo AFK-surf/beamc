@@ -17,6 +17,11 @@ impl Request {
     fn new(action: impl FnOnce(Option<&mut Process>) + Send + 'static) -> Self {
         Self(Box::new(action))
     }
+
+    #[cfg(test)]
+    pub(crate) fn noop() -> Self {
+        Self::new(|_| {})
+    }
 }
 
 impl Request {

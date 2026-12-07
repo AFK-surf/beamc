@@ -349,6 +349,10 @@ const SPIN_MISS_CUTOFF: u8 = 3;
 /// this long: the owner picks it up from its warm local queue instead of bouncing every
 /// message hop across cores (Go's `runnext` grace, BEAM's local run-queue affinity).
 const STEAL_GRACE_NS: u64 = 10_000;
+/// Maximum consecutive in-place reduction-slice continuations for a lone runnable process
+/// before returning to `run_loop` (ensuring bounded latency for `pterm::reap()`, work-stealing
+/// checks, and periodic maintenance; note `spin_handoff` only targets sleeping schedulers).
+const SOLO_YIELD_CONTINUE_CAP: u8 = 8;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
 static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
@@ -2095,26 +2099,81 @@ impl Scheduler {
             }
             p.hibernating = false;
         }
-        p.ctx.reds_left = abi::CONTEXT_REDS;
-        p.ctx.scheduler_ptr = self as *const Scheduler as *mut u8;
-        p.yield_reason = Y_NONE;
-        p.started = true;
-        p.context_switches += 1;
-        self.context_switches.fetch_add(1, Ordering::Relaxed);
-        let system_monitor = crate::trace::system::schedule_in(p);
-        p.fast_mfa_cache = mfa_cache;
-        unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
-        p.fast_mfa_cache = core::ptr::null_mut();
-        if let Some(slice) = system_monitor {
-            slice.complete(p);
+        let rt = runtime();
+        let mut solo_continuations = 0u8;
+        loop {
+            p.ctx.reds_left = abi::CONTEXT_REDS;
+            p.ctx.scheduler_ptr = self as *const Scheduler as *mut u8;
+            p.yield_reason = Y_NONE;
+            p.started = true;
+            p.context_switches += 1;
+            self.context_switches.fetch_add(1, Ordering::Relaxed);
+            let system_monitor = crate::trace::system::schedule_in(p);
+            p.fast_mfa_cache = mfa_cache;
+            unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+            p.fast_mfa_cache = core::ptr::null_mut();
+            if let Some(slice) = system_monitor {
+                slice.complete(p);
+            }
+            if p.yield_reason == Y_YIELD
+                && solo_continuations < SOLO_YIELD_CONTINUE_CAP
+                && self.can_continue_solo_yield(rt, cell, p)
+            {
+                debug_assert!(!p.hibernating);
+                check_stack_overflow(p);
+                p.reductions += (abi::CONTEXT_REDS - p.ctx.reds_left).max(0) as u64;
+                solo_continuations += 1;
+                continue;
+            }
+            break;
         }
         after_switch_out(pr, false);
     }
+
+    /// Returns `true` when a process that just yielded on reduction exhaustion (`Y_YIELD`) is
+    /// the sole runnable work on this scheduler with no pending signals, GC, controls, due
+    /// timers, or integrated netpoller busy-poll demand, so it can refill its reduction budget
+    /// in place without a `run_loop` roundtrip.
+    #[inline]
+    fn can_continue_solo_yield(&self, rt: &Runtime, cell: &ProcCell, p: &Process) -> bool {
+        self.can_continue_solo_yield_inner(
+            rt,
+            cell,
+            p,
+            rt.urgent_total.load(Ordering::Relaxed) != 0,
+            crate::io_poller::needs_busy_poll(),
+        )
+    }
+
+    #[inline]
+    fn can_continue_solo_yield_inner(
+        &self,
+        rt: &Runtime,
+        cell: &ProcCell,
+        p: &Process,
+        urgent_pending: bool,
+        busy_poll: bool,
+    ) -> bool {
+        if self.len.load(Ordering::Relaxed) != 0
+            || urgent_pending
+            || self.controls_pending.load(Ordering::Relaxed)
+            || busy_poll
+            || p.gc_wanted()
+            || p.pending_exit.is_some()
+            || p.literal_sweep_requested
+            || !p.suspended_by.is_empty()
+            || !p.system_tasks.is_empty()
+            || !cell.sh.inbound.is_empty()
+        {
+            return false;
+        }
+        let next_timer = self.next_timer_deadline.load(Ordering::Relaxed);
+        next_timer == NO_TIMER_DEADLINE || rt.now_ms() < next_timer
+    }
 }
 
-/// Handles a process that just switched out (normal or dirty scheduler).
-fn after_switch_out(pr: ProcRef, on_dirty: bool) {
-    let p = unsafe { pr.proc_mut() };
+#[inline]
+fn check_stack_overflow(p: &Process) {
     if let Some(s) = &p.stack {
         if !s.sp_ok(p.switch_sp) {
             eprintln!(
@@ -2125,6 +2184,12 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             std::process::abort();
         }
     }
+}
+
+/// Handles a process that just switched out (normal or dirty scheduler).
+fn after_switch_out(pr: ProcRef, on_dirty: bool) {
+    let p = unsafe { pr.proc_mut() };
+    check_stack_overflow(p);
     p.reductions += (abi::CONTEXT_REDS - p.ctx.reds_left).max(0) as u64;
     match p.yield_reason {
         Y_EXIT => {
@@ -5777,5 +5842,87 @@ mod tests {
             "discarded MsgBatch must release its HeapFrag MSO ProcBin refcount"
         );
         unsafe { crate::binary::RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn solo_yield_continue_guards_all_bailout_conditions() {
+        let sched = Scheduler::new(0);
+        let rt = runtime();
+        let guard = TestProcGuard::register(990_331);
+        let cell: &ProcCell = &guard.cell;
+        let p = unsafe { cell.proc_mut() };
+
+        // Baseline: empty queue, no urgent work, no controls, no busy-poll, no GC/signals/exit, no timer.
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 1. Local run queue non-empty.
+        sched.len.store(1, Ordering::Relaxed);
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        sched.len.store(0, Ordering::Relaxed);
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 2. Global urgent work pending.
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, true, false));
+
+        // 3. Controls pending.
+        sched.controls_pending.store(true, Ordering::Relaxed);
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        sched.controls_pending.store(false, Ordering::Relaxed);
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 4. Integrated netpoller needs busy-poll.
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, true));
+
+        // 5. GC wanted (heap_limit lowered below heap_top).
+        let saved_limit = p.ctx.heap_limit;
+        p.ctx.heap_limit = p.ctx.heap_top;
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        p.ctx.heap_limit = saved_limit;
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 6. Pending exit.
+        p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::NORMAL));
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        p.pending_exit = crate::process::PendingExit::None;
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 7. Literal sweep requested.
+        p.literal_sweep_requested = true;
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        p.literal_sweep_requested = false;
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 8. Suspended.
+        p.suspended_by.push(Eterm::from_pid(1));
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        p.suspended_by.clear();
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 9. System task queued.
+        p.system_tasks.push(crate::process_request::Request::noop());
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        p.system_tasks.clear();
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 10. Inbound signal queued.
+        cell.sh
+            .inbound
+            .push(Signal::Msg(OwnedTerm::immediate(Eterm::OK)));
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        fetch_signals(p);
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+
+        // 11. Future timer allows continuation; due timer bails out.
+        let now = rt.now_ms();
+        sched
+            .next_timer_deadline
+            .store(now.saturating_add(60_000), Ordering::Relaxed);
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        sched.next_timer_deadline.store(now, Ordering::Relaxed);
+        assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
+        sched
+            .next_timer_deadline
+            .store(NO_TIMER_DEADLINE, Ordering::Relaxed);
+        assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
     }
 }
