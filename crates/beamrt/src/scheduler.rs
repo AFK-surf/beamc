@@ -2516,6 +2516,8 @@ pub struct SpawnOpts {
     pub monitor_priority: bool,
     pub priority: Priority,
     pub min_heap: usize,
+    pub min_bin_vheap_size: Option<usize>,
+    pub max_heap_raw: Option<u64>,
     pub stack_reserve: usize,
     pub trap_exit: bool,
     pub name: Option<Eterm>,
@@ -2535,6 +2537,8 @@ impl Default for SpawnOpts {
             monitor_priority: false,
             priority: Priority::Normal,
             min_heap: MIN_HEAP_SIZE,
+            min_bin_vheap_size: None,
+            max_heap_raw: None,
             stack_reserve: asm_ctx::STACK_RESERVE_DEFAULT,
             trap_exit: false,
             name: None,
@@ -2620,6 +2624,12 @@ fn make_process(
     }
     if let Some(f) = opts.fullsweep_after {
         p.heap.fullsweep_after = f;
+    }
+    if let Some(min_bin) = opts.min_bin_vheap_size {
+        p.heap.set_binary_heap_floor(min_bin);
+    }
+    if let Some(max_heap_raw) = opts.max_heap_raw {
+        p.max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
     }
     let mut mon = None;
     if let Some(parent) = parent {

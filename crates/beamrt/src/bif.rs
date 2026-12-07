@@ -630,6 +630,7 @@ const BIF_IOLIST: usize = 4;
 pub(crate) const BIF_PROCESS_INFO: usize = 5;
 pub(crate) const BIF_GARBAGE_COLLECT: usize = 6;
 const BIF_SUSPEND_PROCESS: usize = 7;
+pub(crate) const BIF_IS_PROCESS_ALIVE: usize = 8;
 
 struct SuspendTrap {
     ref_id: u64,
@@ -2184,15 +2185,22 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     if flag == crate::atom!("fullsweep_after") {
         let n = as_usize(a[1])?;
         let old = std::mem::replace(&mut p.heap.fullsweep_after, n.min(u32::MAX as usize) as u32);
-        return Ok(Eterm::small(old as i64));
+        return Ok(heap::make_uint(p, u64::from(old)));
     }
     if flag == crate::atom!("max_heap_size") {
         return crate::max_heap::process_flag(p, a[1]);
     }
     if flag == crate::atom!("min_heap_size") {
         let n = as_usize(a[1])?;
-        let old = std::mem::replace(&mut p.heap.min_heap, n.max(crate::process::MIN_HEAP_SIZE));
-        return Ok(Eterm::small(old as i64));
+        let new_min = crate::process::next_heap_size(n);
+        if p.max_heap.size() != 0 && new_min > p.max_heap.size() {
+            return Err(Exc::badarg());
+        }
+        let old = std::mem::replace(&mut p.heap.min_heap, new_min);
+        if p.heap.young_target < new_min {
+            p.heap.young_target = new_min;
+        }
+        return Ok(heap::make_uint(p, old as u64));
     }
     if flag == crate::atom!("min_bin_vheap_size") {
         let min = crate::process::binary_heap_floor(as_usize(a[1])?);
@@ -2224,12 +2232,6 @@ pub(crate) fn process_flag_shared(p: &mut Process, flag: Eterm, value: Eterm) ->
         p.ctx.reds_left = 0;
     }
     Ok(Eterm::small(old.map_or(0, |history| history.size) as i64))
-}
-fn b_is_process_alive(_: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_pid() {
-        return Err(Exc::badarg());
-    }
-    Ok(Eterm::from_bool(scheduler::is_alive(a[0])))
 }
 fn b_register(p: &mut Process, a: &[Eterm]) -> BifResult {
     let _ = p;
@@ -3108,6 +3110,9 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     if item == crate::atom!("otp_release") {
         return Ok(heap::make_charlist(p, "29"));
     }
+    if item == crate::atom!("system_version") {
+        return Ok(heap::make_charlist(p, "Erlang/OTP 29 [beamc-aot]\n"));
+    }
     if item == crate::atom!("version") {
         return Ok(heap::make_charlist(p, "beamrt"));
     }
@@ -3618,7 +3623,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"link"/1 => b_link, "erlang":"unlink"/1 => b_unlink, "erlang":"monitor"/2 => b_monitor,
     "erlang":"demonitor"/1 => b_demonitor, "erlang":"demonitor"/2 => b_demonitor,
     "erlang":"exit"/1 => b_exit1, "erlang":"exit"/2 => b_exit2, "erlang":"error"/1 => b_error, "erlang":"throw"/1 => b_throw,
-    "erlang":"process_flag"/2 => b_process_flag, "erlang":"is_process_alive"/1 => b_is_process_alive,
+    "erlang":"process_flag"/2 => b_process_flag, "erlang":"is_process_alive"/1 => crate::process_request::is_process_alive_sync,
     "erlang":"register"/2 => b_register, "erlang":"unregister"/1 => b_unregister, "erlang":"whereis"/1 => b_whereis,
     "erlang":"registered"/0 => b_registered, "erlang":"processes"/0 => b_processes,
     "erlang":"send"/2 => b_send, "erlang":"send"/3 => b_send, "erlang":"!"/2 => b_send,

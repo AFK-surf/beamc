@@ -18,6 +18,18 @@ impl MaxHeap {
         Self(DEFAULT.load(Ordering::Acquire))
     }
 
+    pub(crate) fn parse_opt(value: Eterm) -> Result<Self, Exc> {
+        Self::current_default().parse(value)
+    }
+
+    pub(crate) fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub(crate) fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
     pub(crate) fn size(self) -> usize {
         (self.0 & SIZE_MASK) as usize
     }

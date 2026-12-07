@@ -77,6 +77,27 @@ pub(crate) fn is_process_alive(caller: &mut Process, args: &[Eterm]) -> BifResul
     Ok(Eterm::OK)
 }
 
+/// Ordered `erlang:is_process_alive/1`: routes through the target's signal queue
+/// (`Signal::ProcessRequest`) just like `process_info/2`, so any exit signal already
+/// sent by `process` to `target` is processed before the liveness check answers.
+pub(crate) fn is_process_alive_sync(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() {
+        return Err(Exc::badarg());
+    }
+    if target == process.pid() {
+        return Ok(Eterm::TRUE);
+    }
+    wait_for(process, crate::bif::BIF_IS_PROCESS_ALIVE, move |complete| {
+        send(
+            target,
+            Request(Box::new(move |target| {
+                complete.finish(Ok(OwnedTerm::immediate(Eterm::from_bool(target.is_some()))));
+            })),
+        );
+    })
+}
+
 pub(crate) fn group_leader(caller: &mut Process, args: &[Eterm]) -> BifResult {
     let (leader, target) = (args[0], args[1]);
     if args.len() == 2 {
@@ -182,10 +203,22 @@ fn atom(name: &str) -> Eterm {
 fn gc_info(process: &mut Process) -> Eterm {
     let settings = [
         (atom("max_heap_size"), process.max_heap.as_map(process)),
-        (atom("min_bin_vheap_size"), Eterm::small(process.heap.min_bin_vheap_size as i64)),
-        (atom("min_heap_size"), Eterm::small(process.heap.min_heap as i64)),
-        (atom("fullsweep_after"), Eterm::small(i64::from(process.heap.fullsweep_after))),
-        (atom("minor_gcs"), Eterm::small(i64::from(process.heap.minor_since_major))),
+        (
+            atom("min_bin_vheap_size"),
+            heap::make_uint(process, process.heap.min_bin_vheap_size as u64),
+        ),
+        (
+            atom("min_heap_size"),
+            heap::make_uint(process, process.heap.min_heap as u64),
+        ),
+        (
+            atom("fullsweep_after"),
+            heap::make_uint(process, u64::from(process.heap.fullsweep_after)),
+        ),
+        (
+            atom("minor_gcs"),
+            heap::make_uint(process, u64::from(process.heap.minor_since_major)),
+        ),
     ];
     let mut result = Eterm::NIL;
     for (key, value) in settings.into_iter().rev() {
