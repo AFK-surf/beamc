@@ -1986,6 +1986,16 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
                 .ok_or_else(Exc::badarg)? as usize;
             opts.min_heap = crate::process::next_heap_size(words)
         }
+        Some("min_bin_vheap_size") => {
+            let words = value
+                .as_small()
+                .filter(|size| *size >= 0)
+                .ok_or_else(Exc::badarg)? as usize;
+            opts.min_bin_vheap_size = Some(crate::process::binary_heap_floor(words))
+        }
+        Some("max_heap_size") => {
+            opts.max_heap_raw = Some(crate::max_heap::MaxHeap::parse_opt(value)?.raw())
+        }
         Some("fullsweep_after") => {
             opts.fullsweep_after = Some(
                 value
@@ -2004,6 +2014,12 @@ pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let mut opts = SpawnOpts::default();
     for option in options[0].list_iter() {
         spawn_option(&mut opts, option)?;
+    }
+    if let Some(max_heap_raw) = opts.max_heap_raw {
+        let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
+        if max_heap.size() != 0 && max_heap.size() < opts.min_heap {
+            return Err(Exc::badarg());
+        }
     }
     let spawned = spawn_common(p, target, opts)?;
     Ok(match spawned.monitor {
@@ -2041,6 +2057,12 @@ fn parse_spawn_request_opts(
             }
         }
         badopt |= !matches!(spawn_option(opts, option), Ok(true));
+    }
+    if let Some(max_heap_raw) = opts.max_heap_raw {
+        let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
+        if max_heap.size() != 0 && max_heap.size() < opts.min_heap {
+            badopt = true;
+        }
     }
     Some((tag, on_success, on_error, badopt))
 }
@@ -2337,6 +2359,39 @@ mod resolve_call_tests {
         assert!(opts.min_heap > 10_000, "gproc's t_server_opts relies on H1 > H");
         let neg = heap::make_tuple(&mut p, &[crate::atom::atom("min_heap_size"), Eterm::small(-1)]);
         assert!(spawn_option(&mut opts, neg).is_err());
+    }
+
+    #[test]
+    fn spawn_opt_parses_min_bin_vheap_size_and_max_heap_size_and_enforces_bounds() {
+        let mut p = test_proc();
+        let mut opts = SpawnOpts::default();
+        let bin_opt = heap::make_tuple(
+            &mut p,
+            &[crate::atom::atom("min_bin_vheap_size"), Eterm::small(8192)],
+        );
+        assert!(spawn_option(&mut opts, bin_opt).unwrap());
+        assert_eq!(
+            opts.min_bin_vheap_size,
+            Some(crate::process::binary_heap_floor(8192))
+        );
+
+        let max_opt = heap::make_tuple(
+            &mut p,
+            &[crate::atom::atom("max_heap_size"), Eterm::small(50_000)],
+        );
+        assert!(spawn_option(&mut opts, max_opt).unwrap());
+        assert_eq!(
+            crate::max_heap::MaxHeap::from_raw(opts.max_heap_raw.unwrap()).size(),
+            50_000
+        );
+
+        // `parse_spawn_request_opts` rejects `max_heap_size < min_heap_size`.
+        let t1 = heap::make_tuple(&mut p, &[crate::atom::atom("min_heap_size"), Eterm::small(10_000)]);
+        let t2 = heap::make_tuple(&mut p, &[crate::atom::atom("max_heap_size"), Eterm::small(5_000)]);
+        let bad_list = heap::make_list(&mut p, &[t1, t2]);
+        let mut bad_opts = SpawnOpts::default();
+        let (_, _, _, badopt) = parse_spawn_request_opts(bad_list, &mut bad_opts).unwrap();
+        assert!(badopt, "max_heap_size < min_heap_size must be rejected");
     }
 
     #[test]

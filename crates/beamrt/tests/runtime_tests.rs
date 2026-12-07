@@ -4566,3 +4566,149 @@ fn t12b_gc_statistics_are_striped_but_exact() {
     assert_eq!(done.load(Ordering::SeqCst), n);
     assert!(after - before >= (n * 100) as u64, "{before} -> {after}");
 }
+
+fn call_bif_sync(p: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> Result<Eterm, beamrt::bif::Exc> {
+    const EXC_WAIT: u64 = 0x7D;
+    loop {
+        match p.call_bif(m, f, args) {
+            Err(e) if e.class == EXC_WAIT => {
+                p.process().yield_reason = beamrt::process::Y_WAIT;
+                unsafe { beamrt::asm_ctx::beamrt_ctx_switch_out(p.process().ctx_ptr()) };
+            }
+            Err(e) if e.class == beamrt::bif::EXC_TRAP => {
+                p.process().yield_reason = beamrt::process::Y_YIELD;
+                unsafe { beamrt::asm_ctx::beamrt_ctx_switch_out(p.process().ctx_ptr()) };
+            }
+            other => return other,
+        }
+    }
+}
+
+#[test]
+fn ordered_is_process_alive_observes_prior_exit_kill_across_schedulers() {
+    let _g = heavy();
+    let r = run(|p| {
+        // Self is always alive; non-pid raises badarg.
+        assert_eq!(
+            call_bif_sync(p, "erlang", "is_process_alive", &[p.pid()]).unwrap(),
+            Eterm::TRUE
+        );
+        assert!(call_bif_sync(p, "erlang", "is_process_alive", &[a("not_a_pid")]).is_err());
+
+        // Strict OTP signal order: `exit(Pid, kill)` followed immediately by
+        // `is_process_alive(Pid)` must never observe a stale `true`.
+        for i in 0..100usize {
+            let child = if i % 2 == 0 {
+                // Waiting process
+                p.spawn(|c| {
+                    let _ = c.receive(|_| true, Some(Duration::from_secs(30)));
+                })
+            } else {
+                // Active spinning process
+                p.spawn(|c| loop {
+                    c.bump_reds(100);
+                })
+            };
+            assert_eq!(
+                call_bif_sync(p, "erlang", "is_process_alive", &[child]).unwrap(),
+                Eterm::TRUE
+            );
+            p.call_bif("erlang", "exit", &[child, a("kill")]).unwrap();
+            let alive = call_bif_sync(p, "erlang", "is_process_alive", &[child]).unwrap();
+            assert_eq!(
+                alive,
+                Eterm::FALSE,
+                "iter {i}: is_process_alive observed stale true after exit(Pid, kill)"
+            );
+            // Calling again on already-dead pid returns false synchronously.
+            assert_eq!(
+                p.call_bif("erlang", "is_process_alive", &[child]).unwrap(),
+                Eterm::FALSE
+            );
+        }
+
+        // Suspended process still answers `is_process_alive/1` (`true`), then `false` after kill.
+        let susp = p.spawn(|c| {
+            let _ = c.receive(|_| true, Some(Duration::from_secs(30)));
+        });
+        assert_eq!(
+            call_bif_sync(p, "erlang", "suspend_process", &[susp]).unwrap(),
+            Eterm::TRUE
+        );
+        assert_eq!(
+            call_bif_sync(p, "erlang", "is_process_alive", &[susp]).unwrap(),
+            Eterm::TRUE
+        );
+        p.call_bif("erlang", "exit", &[susp, a("kill")]).unwrap();
+        assert_eq!(
+            call_bif_sync(p, "erlang", "is_process_alive", &[susp]).unwrap(),
+            Eterm::FALSE
+        );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn gc_heap_options_consistent_across_process_flag_and_process_info() {
+    let _g = heavy();
+    let r = run(|p| {
+        let expected_min = beamrt::process::next_heap_size(10_000);
+        let old_min = p
+            .call_bif("erlang", "process_flag", &[a("min_heap_size"), Eterm::small(10_000)])
+            .unwrap();
+        assert_eq!(old_min, Eterm::small(beamrt::process::MIN_HEAP_SIZE as i64));
+        assert_eq!(p.process().heap.min_heap, expected_min);
+        assert!(p.process().heap.young_target >= expected_min);
+
+        p.call_bif(
+            "erlang",
+            "process_flag",
+            &[a("min_bin_vheap_size"), Eterm::small(12_345)],
+        )
+        .unwrap();
+        p.call_bif(
+            "erlang",
+            "process_flag",
+            &[a("fullsweep_after"), Eterm::small(42)],
+        )
+        .unwrap();
+        p.call_bif(
+            "erlang",
+            "process_flag",
+            &[a("max_heap_size"), Eterm::small(100_000)],
+        )
+        .unwrap();
+
+        // Setting `min_heap_size > max_heap_size` must fail with badarg and leave state intact.
+        assert!(p
+            .call_bif("erlang", "process_flag", &[a("min_heap_size"), Eterm::small(200_000)])
+            .is_err());
+        assert_eq!(p.process().heap.min_heap, expected_min);
+
+        // Single-item `process_info/2` matches configured values.
+        let min_info = call_bif_sync(p, "erlang", "process_info", &[p.pid(), a("min_heap_size")]).unwrap();
+        assert_eq!(min_info.tuple_elems()[1].as_small().unwrap() as usize, expected_min);
+        let bin_info = call_bif_sync(p, "erlang", "process_info", &[p.pid(), a("min_bin_vheap_size")]).unwrap();
+        let bin_val = bin_info.tuple_elems()[1].as_small().unwrap() as usize;
+        assert!(bin_val >= 12_345, "got {bin_val}");
+        let fs_info = call_bif_sync(p, "erlang", "process_info", &[p.pid(), a("fullsweep_after")]).unwrap();
+        assert_eq!(fs_info.tuple_elems()[1], Eterm::small(42));
+        let mh_info = call_bif_sync(p, "erlang", "process_info", &[p.pid(), a("max_heap_size")]).unwrap();
+        assert_eq!(
+            beamrt::map::get(mh_info.tuple_elems()[1], a("size")),
+            Some(Eterm::small(100_000))
+        );
+
+        // `erlang:system_info(system_version)` returns OTP 29 banner string.
+        let sys_ver = p
+            .call_bif("erlang", "system_info", &[a("system_version")])
+            .unwrap();
+        assert!(sys_ver.is_cons());
+        let ver_str: String = sys_ver
+            .list_iter()
+            .map(|c| char::from_u32(c.as_small().unwrap() as u32).unwrap())
+            .collect();
+        assert!(ver_str.starts_with("Erlang/OTP 29"), "got {ver_str:?}");
+    });
+    assert_eq!(r, "normal");
+}
