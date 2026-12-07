@@ -75,6 +75,42 @@ private theorem wrapper_result_count {arity : U32} {facts : alloc.vec.Vec witnes
       exact ⟨by scalar_tac, by simp [push_ok _ _ _ pushed, prior, advance]⟩
     · cases Result.ok_injective advance
 
+private theorem wrapper_param_count {v v1 : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)}
+    {v2 : alloc.vec.Vec opt.util.BitSet} {bs : opt.util.BitSet} {fi : Usize} {source : Values}
+    {ptypes types typesOut : alloc.vec.Vec ssa.ValType} {known knownOut : alloc.vec.Vec witness.ValFact}
+    {start ids : Values} (empty : start.val = [])
+    (run : opt.sroa.apply_one_loop3 v v1 v2 bs fi 0#u32 source ptypes types known start =
+      ok (typesOut, knownOut, ids)) :
+    ids.val.length = (UScalar.cast .U32 source.len).val := by
+  unfold opt.sroa.apply_one_loop3 at run
+  refine loop_partial _ (fun (i, _, _, np) => i ≤ UScalar.cast .U32 source.len ∧ np.val.length = i.val)
+    (fun (_, _, np) => np.val.length = (UScalar.cast .U32 source.len).val) ?_ _
+    ⟨by scalar_tac, by simp [empty]⟩ _ run
+  rintro ⟨i, current, currentFacts, np⟩ ⟨within, prior⟩
+  constructor
+  · intro out stop
+    simp only [opt.sroa.apply_one_loop3.body, lift, bind_ok] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · rename_i beyond
+      have indexEq : i = UScalar.cast .U32 source.len := le_antisymm within (le_of_not_gt beyond)
+      cases Result.ok_injective stop
+      exact indexEq ▸ prior
+  · rintro ⟨i', nextTypes, nextFacts, np'⟩ advance
+    simp only [opt.sroa.apply_one_loop3.body, lift, bind_ok] at advance
+    split at advance
+    · obtain ⟨_, pushed, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, inc, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      cases Result.ok_injective advance
+      have advance := plus_one inc
+      exact ⟨by scalar_tac, by simp [push_ok _ _ _ pushed, prior, advance]⟩
+    · cases Result.ok_injective advance
+
 /-- Caller rewriting excludes the wrapper index by the production guard,
 so the final wrapper is exactly the one installed before that loop. -/
 theorem callers_keep_wrapper {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
@@ -111,6 +147,42 @@ theorem callers_keep_wrapper {p q : ssa.SsaProgram} {facts updated : opt.facts.F
         exact prior
     · cases Result.ok_injective advance
 
+/-- **The caller loop is a chain of single-call edits.** The production
+guard skips the wrapper itself. -/
+theorem callers_chain {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {fi wid i : Usize} {arity count total : U32} {callers : Slice U32}
+    (run : opt.sroa.apply_one_loop5 p facts fi arity wid count callers i = ok (q, updated, total)) :
+    CallChain fi wid arity p.functions q.functions := by
+  unfold opt.sroa.apply_one_loop5 at run
+  refine loop_partial _ (fun (cur, _, _, _) => CallChain fi wid arity p.functions cur.functions)
+    (fun (cur, _, _) => CallChain fi wid arity p.functions cur.functions) ?_ _ (.refl _) _ run
+  rintro ⟨cur, fx, n, j⟩ prior
+  constructor
+  · intro out stop
+    simp only [opt.sroa.apply_one_loop5.body] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact prior
+  · rintro ⟨cur', fx', n', j'⟩ advance
+    simp only [opt.sroa.apply_one_loop5.body] at advance
+    split at advance
+    · obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨gi, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨⟨next, _, _⟩, edited, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      cases Result.ok_injective advance
+      split at edited
+      · rename_i nonWrapper
+        obtain ⟨⟨_, changed, _⟩, sitePass, edited⟩ := (bind_eq_ok _ _ _).mp edited
+        obtain ⟨_, _, edited⟩ := (bind_eq_ok _ _ _).mp edited
+        cases Result.ok_injective edited
+        have notEqual : gi.val ≠ fi.val := by simpa using nonWrapper
+        exact prior.trans (rewrite_calls_chain notEqual sitePass)
+      · cases Result.ok_injective edited
+        exact prior
+    · cases Result.ok_injective advance
+
 /-- The wrapper calls the worker, keeps its ordered results, allocates one
 boxed tuple and returns it. Its signature is still the original one. -/
 structure TupleWrapper (original wrapper : ssa.SsaFunction) (wid : Usize) (arity : U32) where
@@ -126,6 +198,8 @@ structure TupleWrapper (original wrapper : ssa.SsaFunction) (wid : Usize) (arity
   ret : Values
   retShape : ret.val = [boxedId]
   blockShape : wrapper.blocks.val = [⟨0#u32, params, instructions, .Return ret⟩]
+  paramsCount : ∃ entry, original.blocks.val[0]? = some entry ∧
+    params.val.length = (UScalar.cast .U32 entry.params.len).val
   metadata : wrapper = { original with blocks := wrapper.blocks, val_types := wrapper.val_types }
 
 /-- A successful production application exposes the exact fresh worker,
@@ -141,11 +215,18 @@ structure AppliedOne (p q : ssa.SsaProgram) (fi : Usize) (arity : U32) where
   workerConv : worker.conv = .UnboxedWorker
   workerParameters : worker.param_types = original.param_types
   workerResults : worker.ret_types.val = List.replicate arity.val .Term
+  workerHeader : worker =
+      ({ original with id := worker.id, conv := worker.conv, ret_types := worker.ret_types, blocks := worker.blocks } :
+        ssa.SsaFunction)
+  workerLength : worker.blocks.val.length = original.blocks.val.length
   returnRows : ∀ (j : Nat) row, original.blocks.val[j]? = some row →
       ∃ edited, worker.blocks.val[j]? = some edited ∧ WorkerReturn original candidate.definitions arity row edited
   wrapper : ssa.SsaFunction
   wrapperAt : q.functions.val[fi.val]? = some wrapper
   wrapperCode : TupleWrapper original wrapper p.functions.len arity
+  installed : Functions
+  installedShape : installed = beforeCalls.set fi wrapper
+  calls : CallChain fi p.functions.len arity installed q.functions
 
 set_option maxHeartbeats 3500000 in
 set_option maxRecDepth 4000 in
@@ -174,10 +255,10 @@ theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.F
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨old, oldRead, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sb, sbRead, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨entryParams, paramsClone, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨paramTypes, paramFacts, params⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨paramTypes, paramFacts, params⟩, paramLoop, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨aritySize, arityCast, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _, results⟩, generated, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨boxed, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -228,6 +309,24 @@ theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.F
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     cases Result.ok_injective run
     exact (rewrite_calls_other (Nat.ne_of_lt fiBound) sites).trans kept
+  have tailChain : CallChain fi p.functions.len arity callerEdits.functions q.functions := by
+    have fiBound : fi.val < p.functions.len.val := index
+    have distinct : p.functions.len ≠ fi := by
+      intro eq
+      have values := congrArg UScalar.val eq
+      omega
+    have active : (p.functions.len != fi) = true := by simpa using distinct
+    change (if p.functions.len != fi then
+        (do
+          let (changed, result, resultFacts) ← opt.sroa.rewrite_calls callerEdits callerFacts p.functions.len fi p.functions.len arity
+          let total ← callerCount + changed
+          ok (total, result, resultFacts))
+      else ok (callerCount, callerEdits, callerFacts)) = ok (count, q, final) at run
+    rw [ite_eq_left active] at run
+    obtain ⟨⟨_, _, _⟩, sites, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+    exact rewrite_calls_chain (Nat.ne_of_gt fiBound) sites
   have defEq := Result.ok_injective (candidate.definitionsAre.symm.trans defsRead)
   have arityEq : aritySize = UScalar.cast .Usize arity :=
     (Result.ok_injective (by simpa only [lift] using arityCast)).symm
@@ -246,6 +345,8 @@ theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.F
     workerConv := rfl
     workerParameters := rfl
     workerResults := result_types (by simpa only [sizeEq] using newSig)
+    workerHeader := rfl
+    workerLength := (worker_return_rows candidate sourceRead (by simpa only [defEq] using convertReturns)).1
     returnRows := (worker_return_rows candidate sourceRead (by simpa only [defEq] using convertReturns)).2
     wrapper := wrapper
     wrapperAt := finalWrapper
@@ -263,8 +364,19 @@ theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.F
       ret := ret
       retShape := ?_
       blockShape := push_ok _ _ _ singleton
+      paramsCount := by
+        have oldAt := read_row oldRead
+        rw [extension, List.getElem?_append_left index, sourceAt] at oldAt
+        cases Option.some.inj oldAt
+        have sameParams : entryParams = sb.params :=
+          (Result.ok_injective ((clone_vals sb.params).symm.trans paramsClone)).symm
+        subst sameParams
+        exact ⟨sb, read_row sbRead, wrapper_param_count (by simp [alloc.vec.Vec.with_capacity]) paramLoop⟩
       metadata := by simp [wrapper, ← isOriginal]
     }
+    installed := putWrapper wrapper
+    installedShape := by rw [(open_row openWrapper).2]
+    calls := (callers_chain callerPass).trans tailChain
   }⟩
   have spec := alloc.vec.Vec.resize_spec ssa.ValId.Insts.CoreCloneClone
     (alloc.vec.Vec.with_capacity _ 1#usize) 1#usize boxed rfl

@@ -203,6 +203,13 @@ import BeamcProofs.Opt.Extracted.SroaProjection
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.SroaPhisLayout
 import BeamcProofs.Opt.Extracted.SroaPhisRefinement
+import BeamcProofs.Opt.Extracted.LinkExtend
+import BeamcProofs.Opt.Extracted.FunctionShape
+import BeamcProofs.Opt.Extracted.ProgramAppend
+import BeamcProofs.Opt.Extracted.ProgramReplace
+import BeamcProofs.Opt.Extracted.SroaAppend
+import BeamcProofs.Opt.Extracted.SroaInstall
+import BeamcProofs.Opt.Extracted.SroaStepLowering
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain
