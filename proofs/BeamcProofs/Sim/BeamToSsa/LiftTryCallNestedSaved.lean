@@ -83,6 +83,17 @@ theorem lifted_protection (value : FullVal) :
   .cons ⟨.unprotected rfl rfl, fun guarded => (guarded rfl).elim⟩
     (.cons ⟨.guarded sourceHandler Stage.lifted.callEdge.handler [] rfl rfl rfl, fun _ => rfl⟩ .nil)
 
+/-- The same installed continuations are used by both call pushes and by unwind. -/
+theorem frames_at_stage (stage : Stage) (value : FullVal) :
+    List.Forall₂ (SavedFramesAcross (OriginalSaved value) (code .lifted) (savedLayouts stage) (code stage))
+      [sourceMiddle, sourceCaller value] [targetMiddle stage, targetCaller stage value] := by
+  obtain ⟨merge, compact⟩ := saved_relocations value
+  have initial := lifted_protection value
+  cases stage
+  · exact initial.imp (fun _ _ h => .emitted h)
+  · exact SavedFramesAcross.relocate_once initial merge
+  · exact SavedFramesAcross.relocate_merged_compacted initial merge compact
+
 private theorem catch_slots {before after : Stage} {s t : Frame}
     (moved : LandingAcross (savedLayout before after) s t) (caught : t.point.pc = after.catchPc) :
     s.point.pc = before.catchPc ∧

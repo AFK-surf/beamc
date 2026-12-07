@@ -395,6 +395,7 @@ private theorem optimized_callee_return (prep : Prepared) {source : SourceProgra
       (sourceState 6) stopped :=
     ⟨SavedFramesAcross.relocate_merged_compacted emitted mergedStack compactedStack, rfl⟩
   have site : ContinuationSite (core atoms) (SavedFramesAgree (core atoms) (target atoms)) (target atoms) optimized
+      [LiftOptimizedNonTailStages.relocation false, LiftOptimizedNonTailStages.relocation true]
       runtime source (sourceState 6) stopped (.returning argument) :=
     .returning (fun h => h) (rows 6 (by decide)) (operand := .param 1)
       (by with_unfolding_all rfl) rfl rfl (by decide)
