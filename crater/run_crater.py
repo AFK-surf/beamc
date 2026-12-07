@@ -150,9 +150,7 @@ def validate_manifest(pkgs: list[dict]) -> None:
         if not isinstance(skips, list) or not all(isinstance(s, dict) and s.get("test") and s.get("reason")
                                                   for s in skips):
             errors.append(f"{where}: skip_tests entries need test and reason")
-        elif skips and p.get("ecosystem") == "elixir":
-            errors.append(f"{where}: skip_tests is not supported for ExUnit packages yet")
-        elif any(":" in str(s["test"]) for s in skips):
+        elif p.get("ecosystem") != "elixir" and any(":" in str(s["test"]) for s in skips):
             errors.append(f"{where}: skip_tests supports whole modules only (no mod:fun entries)")
     if errors:
         raise ManifestError("\n".join(errors))
@@ -453,6 +451,10 @@ def write_entry(work: Path, kind: str, cfg_term: str) -> Path:
     return src
 
 
+def erl_binary(text: str) -> str:
+    return '<<"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"/utf8>>'
+
+
 def erl_atom(a: str) -> str:
     return "'" + a.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
@@ -608,7 +610,9 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         modules = re.findall(r"'(Elixir\.[^']+)'|\b(Elixir\.[A-Za-z0-9_.]+)\b",
                              prep_term.split("modules =>", 1)[1].split("]", 1)[0])
         modules = sorted({a or b for a, b in modules})
-        cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, apps => [" +
+        skip_names = ",".join(erl_binary(s["test"]) for s in pkg.get("skip_tests", []))
+        cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, skip_tests => [" + skip_names
+               + "], apps => [" +
                ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", [])) + "]})")
     cfg = "maps:put(app_specs, [" + ",\n".join(app_spec_terms(
         list(app_dirs) + (tools.lib_ebins(ELIXIR_APPS) if runner_kind == "exunit" else [])

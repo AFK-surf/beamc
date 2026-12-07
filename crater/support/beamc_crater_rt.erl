@@ -109,9 +109,14 @@ run_kind(eunit, #{modules := Mods} = Cfg) ->
         #{crash => fmt({no_listener_result, Ret})}
     end;
 run_kind(exunit, #{modules := Mods} = Cfg) ->
+    Base = maps:get(exunit_config, Cfg, []),
+    %% Manifest skip_tests for ExUnit: exclude tests by full name on both engines.
+    Skip = [{test, binary_to_atom(T)} || T <- maps:get(skip_tests, Cfg, [])],
+    Exclude = proplists:get_value(exclude, Base, []) ++ Skip,
     Config = [{autorun, false}, {seed, 0},
-              {formatters, ['Elixir.BeamcCraterExUnitFormatter']}
-              | maps:get(exunit_config, Cfg, [])],
+              {formatters, ['Elixir.BeamcCraterExUnitFormatter']},
+              {exclude, Exclude}
+              | proplists:delete(exclude, Base)],
     'Elixir.ExUnit':start(Config),
     Ret = 'Elixir.ExUnit':run(Mods),
     receive
