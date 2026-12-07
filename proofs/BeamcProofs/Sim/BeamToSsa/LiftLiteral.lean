@@ -339,7 +339,7 @@ theorem relocated_compacted_positions {base delta : U32}
       (afterRank.trans ((rank _ (Nat.le_of_lt inside)).symm.trans beforeRank.symm))
     exact ⟨dense, b, a, beforeAt, same ▸ afterAt, beforeId, afterId.trans same⟩
 
-private theorem edge_remap_rows {ids : alloc.vec.Vec U32}
+theorem edge_remap_rows {ids : alloc.vec.Vec U32}
     {source output : alloc.vec.Vec ssa.SsaInstr}
     (run : ssa.verify.compact_and_mark_loops_core_loop1_loop0 ids source 0#usize = ok output) :
     output.val.length = source.val.length ∧
@@ -846,6 +846,10 @@ theorem new_block_relocated {base delta : U32} {source shifted after shiftedAfte
       · intro i instruction unexpected
         change ([] : List ssa.SsaInstr)[i]? = some instruction at unexpected
         simp at unexpected
+
+/-- Every block parameter of an emitter state names an allocated value. -/
+def ParamsBelow (state : FnLift) : Prop :=
+  ∀ row ∈ state.blocks.val, ∀ id ∈ row.params.val, id.val < state.val_types.val.length
 
 /-- The first three operations of the production `lift_all` entry path. -/
 def allocateEntryBlock (state : FnLift) : Result (U32 × FnLift) := do
@@ -1419,19 +1423,19 @@ private theorem set_block_params_relocated {base delta : U32} {source shifted : 
       obtain ⟨revised, revisedAt, revisedRel⟩ := related.blocks idx row found
       exact ⟨revised, by rwa [List.getElem?_set_ne same], revisedRel⟩
 
-private def entryScheduleFields (s : FnLift) :=
+def entryScheduleFields (s : FnLift) :=
   (s.new_lits, s.lit_base, s.fi, s.lay, s.bstart, s.bend, s.label_block, s.effs,
     s.entry_state, s.live, s.blocks, s.val_types, s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack)
 
-private def entryScheduleCursor (s : FnLift) (b : Usize) :=
+def entryScheduleCursor (s : FnLift) (b : Usize) :=
   (s.new_lits, s.lit_base, s.fi, s.lay, s.bstart, s.bend, s.label_block, s.effs,
     s.entry_state, s.live, s.blocks, s.val_types, s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack, b)
 
-private def entryScheduleBody (nb : Usize) (total : U32) :=
+def entryScheduleBody (nb : Usize) (total : U32) :=
   fun (v, i, fi, l, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o, v12, b) =>
     FnLift.lift_all_loop1.body nb total v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 b
 
-private def entrySchedule (s : FnLift) (nb : Usize) (total : U32) (b : Usize) :=
+def entrySchedule (s : FnLift) (nb : Usize) (total : U32) (b : Usize) :=
   FnLift.lift_all_loop1 s.new_lits s.lit_base s.fi s.lay s.bstart s.bend s.label_block s.effs
     s.entry_state s.live s.blocks s.val_types s.ssa_of s.param_regs s.regs s.cur s.hstack nb total b
 
@@ -1569,7 +1573,7 @@ theorem entry_schedule_relocated {base delta : U32} {source shifted : FnLift}
         ite_eq_right inside] at step
       cases Result.ok_injective step
 
-private def entryParameters (s : FnLift) (params : alloc.vec.Vec ssa.ValId) :=
+def entryParameters (s : FnLift) (params : alloc.vec.Vec ssa.ValId) :=
   (s.new_lits, s.lit_base, s.fi.module, s.fi.start, s.fi.info_idx, s.fi.end, s.fi.fun_atom, s.fi.arity,
     s.lay, s.bstart, s.bend, s.label_block, s.effs, s.entry_state, s.live, s.blocks, s.val_types,
     s.ssa_of, s.param_regs, s.regs, s.cur, s.hstack, params)
@@ -1659,7 +1663,7 @@ theorem lift_all_entry_parameters_relocated {base delta : U32}
   exact ⟨entry, initialized, movedInit, first, second, arguments, allocated, movedAllocated,
     prepared, by rwa [arity], paired⟩
 
-private def installEntryParams (state : FnLift) (entry : U32)
+def installEntryParams (state : FnLift) (entry : U32)
     (params : alloc.vec.Vec ssa.ValId) (nb : Usize) : Result FnLift := do
   let copied ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone params
   let (row, update) ← alloc.vec.Vec.index_mut
@@ -1692,14 +1696,14 @@ private theorem install_entry_params_relocated {base delta : U32}
     installedPair.blockCount, installedPair.blocks⟩
   exact congrArg (fun (s : FnLift) => { s with ssa_of := numbers }) installedPair.fields
 
-private def readEntryLabel (input : LiftInput) (info : Usize) : Result U32 := do
+def readEntryLabel (input : LiftInput) (info : Usize) : Result U32 := do
   let pc ← info + 1#usize
   let instruction ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr) input.m.code pc
   let arg ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) instruction.args 0#usize
   let label ← BeamcCore.Lift.ssa.lift.uval arg
   ok (UScalar.cast .U32 label)
 
-private def entryWithRegisters (state : FnLift) (blocks : Slice ssa.SsaBlock)
+def entryWithRegisters (state : FnLift) (blocks : Slice ssa.SsaBlock)
     (regs : Slice (Option ssa.ValId)) (cur : Option U32) : FnLift :=
   { state with
     blocks := alloc.slice.Slice.into_vec blocks
@@ -5366,15 +5370,25 @@ private theorem entry_schedule_effects {state after : FnLift} {nb b : Usize} {to
         rfl
     · cases Result.ok_injective step
 
-/-- Synthetic entry allocation, parameter installation and the entry jump
-retain the actual handler effects when the block emission schedule begins. -/
-theorem lift_all_start_effects {state emitted : FnLift} {input : LiftInput}
+/-- The production `lift_all` prefix up to the block emission schedule:
+synthetic entry allocation, formal parameters, their installation, the
+live-in parameters of every reachable block, and the entry jump. The start
+of the schedule retains the actual handler effects. -/
+theorem lift_all_start_run {state emitted : FnLift} {input : LiftInput}
     (run : FnLift.lift_all state input = ok (.Ok (), emitted)) :
-    ∃ start, HandlerEffects start = HandlerEffects state ∧
+    ∃ (start : FnLift) (entry : U32) (initialized params : FnLift) (args : alloc.vec.Vec ssa.ValId)
+      (before scheduled : FnLift) (total : U32),
+      allocateEntryBlock state = ok (entry, initialized) ∧
+      FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+        (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (entryParameters params args) ∧
+      installEntryParams params entry args (alloc.vec.Vec.len state.bstart) = ok before ∧
+      entrySchedule before (alloc.vec.Vec.len state.bstart) total 0#usize = ok (entryScheduleFields scheduled) ∧
+      EntryJump input entry args scheduled start ∧
+      HandlerEffects start = HandlerEffects state ∧
       LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, alloc.vec.Vec.len state.bstart) := by
   obtain ⟨entry, initialized, _, params, _, args, allocated, _, arguments, _, _⟩ :=
     lift_all_entry_parameters_relocated (zero_rebase_states state) run run
-  obtain ⟨_, before, out, _, installed, scheduled, tail⟩ := lift_all_schedule_run run allocated arguments
+  obtain ⟨total, before, out, _, installed, scheduled, tail⟩ := lift_all_schedule_run run allocated arguments
   obtain ⟨plan, _, rfl, _, _⟩ := entry_schedule_relocated (zero_rebase_states before) scheduled
   obtain ⟨start, jump, walk⟩ := tail plan rfl
   have initial : emissionEffects initialized = emissionEffects state := by
@@ -5398,7 +5412,18 @@ theorem lift_all_start_effects {state emitted : FnLift} {input : LiftInput}
     rfl
   have preserved := started.trans ((entry_schedule_effects scheduled).trans
     (install.trans ((entry_parameter_loop_effects arguments).trans initial)))
-  exact ⟨start, congrArg (fun x => (x.1, handlerRows x.2)) preserved, walk⟩
+  exact ⟨start, entry, initialized, params, args, before, plan, total, allocated, arguments, installed,
+    scheduled, jump, congrArg (fun x => (x.1, handlerRows x.2)) preserved, walk⟩
+
+
+/-- Synthetic entry allocation, parameter installation and the entry jump
+retain the actual handler effects when the block emission schedule begins. -/
+theorem lift_all_start_effects {state emitted : FnLift} {input : LiftInput}
+    (run : FnLift.lift_all state input = ok (.Ok (), emitted)) :
+    ∃ start, HandlerEffects start = HandlerEffects state ∧
+      LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, alloc.vec.Vec.len state.bstart) := by
+  obtain ⟨start, _, _, _, _, _, _, _, _, _, _, _, _, effects, walk⟩ := lift_all_start_run run
+  exact ⟨start, effects, walk⟩
 
 /-- The handler analysis worklist changes the block entry stacks while
 preserving the effect rows used by the emission-time stack transition. -/

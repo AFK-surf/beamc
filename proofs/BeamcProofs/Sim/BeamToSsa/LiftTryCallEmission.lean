@@ -47,20 +47,20 @@ private def scheduled : FnLift :=
     param_regs := vec [vec [], vec [0#u32], vec [3#u32]]
     regs := vec [some 0#u32, none, none, none, none] }
 
-private def afterInfo : FnLift :=
+def afterInfo : FnLift :=
   { scheduled with
     blocks := vec [echoRawEntry, infoEnd, bodyStart, handlerStart]
     val_types := vec [.Term, .Term, .Term, .Term]
     regs := emptyRegs }
 
-private def beforeBody : FnLift :=
+def beforeBody : FnLift :=
   { afterInfo with regs := vec [some 1#u32, none, none, none, none], cur := some 2#u32 }
 
 private def saved : FnLift := { beforeBody with regs := vec [some 1#u32, none, none, some 1#u32, none] }
 
 private def protectedFrame : FnLift := { saved with hstack := vec [tryRow] }
 
-private def beforeCall : FnLift :=
+def beforeCall : FnLift :=
   { protectedFrame with
     blocks := vec [echoRawEntry, infoEnd, nilRow, handlerStart]
     val_types := vec [.Term, .Term, .Term, .Term, .Term]
@@ -77,7 +77,7 @@ private def afterEnd : FnLift := { resumeCursor with hstack := vec [] }
 private def beforeReturn : FnLift :=
   { afterEnd with regs := vec [some 5#u32, none, none, none, none] }
 
-private def afterBody : FnLift :=
+def afterBody : FnLift :=
   { beforeReturn with
     blocks := vec [echoRawEntry, infoEnd, bodyEnd, handlerStart, trampoline]
     cur := none }
@@ -94,13 +94,13 @@ private theorem info_emit : FnLift.lift_block scheduled input 0#usize = ok (.Ok 
     conv_lhs => cbv
     finish_lift_reduction
 
-private theorem body_emit : FnLift.lift_block afterInfo input 1#usize = ok (.Ok (), afterBody) := by
+theorem body_emit : FnLift.lift_block afterInfo input 1#usize = ok (.Ok (), afterBody) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
     finish_lift_reduction
 
-private theorem handler_emit : FnLift.lift_block afterBody input 2#usize = ok (.Ok (), emitted) := by
+theorem handler_emit : FnLift.lift_block afterBody input 2#usize = ok (.Ok (), emitted) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
@@ -118,14 +118,14 @@ theorem compact_rows : ssa.verify.compact_and_mark_loops_core rawRows = ok (.Ok 
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem started : LiftLiteral.BlockStarts afterInfo 1#usize (beforeBody, 3#usize) := by
+theorem started : LiftLiteral.BlockStarts afterInfo 1#usize (beforeBody, 3#usize) := by
   refine ⟨emptyRegs, ?_, ?_⟩
   all_goals rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem body_done : LiftCfgSim.blockBody input 1#usize (afterBody, 11#usize) =
+theorem body_done : LiftCfgSim.blockBody input 1#usize (afterBody, 11#usize) =
     ok (.done (.Ok (), afterBody)) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
@@ -195,7 +195,7 @@ private theorem body_step (i : Nat) (inside : i < 8) :
       conv_lhs => cbv
       finish_lift_reduction
 
-private theorem body_path (a n : Nat) (inside : a + n ≤ 8) :
+theorem body_path (a n : Nat) (inside : a + n ≤ 8) :
     LiftCfgSim.EmissionSteps input 1#usize (bodyCursor a, bodyIndex a)
       (bodyCursor (a + n), bodyIndex (a + n)) := by
   induction n with
@@ -203,7 +203,7 @@ private theorem body_path (a n : Nat) (inside : a + n ≤ 8) :
   | succ n ih =>
     exact Branch.append_emission (ih (by omega)) (body_step (a + n) (by omega))
 
-private theorem info_schedule :
+theorem info_schedule :
     LiftCfgSim.FunctionEmissionSteps input (scheduled, 0#usize) (afterInfo, 1#usize) :=
   .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ info_emit rfl
 
@@ -223,11 +223,6 @@ def linked : LiftMixed.LinkedLift (core atomVector) caller where
   startEffects := rfl
   stop := 3#usize
   schedule := .emit body_schedule ⟨3#u32, rfl, by with_unfolding_all decide⟩ handler_emit rfl
-
-theorem resume_emits : linked.emitsIn 1#usize 8#usize resumeCursor := by
-  exact ⟨2#usize, afterInfo, afterBody, (beforeBody, 3#usize), (afterBody, 11#usize),
-    info_schedule, body_emit, rfl, .emit .refl ⟨3#u32, rfl, by with_unfolding_all decide⟩ handler_emit rfl,
-    started, body_path 0 5 (by decide), body_path 5 3 (by decide), body_done⟩
 
 theorem lift_caller : lift_function plan.prog plan.ctx plan.literals.deref 0#u32 = ok (.Ok (caller, vec [])) := by
   apply LiftFunction.lift_function_of_emission

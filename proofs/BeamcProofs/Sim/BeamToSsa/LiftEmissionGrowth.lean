@@ -11,34 +11,54 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
 /-- Every existing row keeps its parameters and can only gain instructions
-at its end. Its terminator may change. -/
+at its end. Its terminator may change. Rows added later have no parameters. -/
 def RowsGrow (before after : List ssa.SsaBlock) : Prop :=
-  ∀ (i : Nat) row, before[i]? = some row → ∃ next, after[i]? = some next ∧
-    next.params = row.params ∧ row.instrs.val <+: next.instrs.val
+  (∀ (i : Nat) row, before[i]? = some row → ∃ next, after[i]? = some next ∧
+    next.params = row.params ∧ row.instrs.val <+: next.instrs.val) ∧
+  ∀ (i : Nat) row, before[i]? = none → after[i]? = some row → row.params.val = []
 
 theorem RowsGrow.refl (rows : List ssa.SsaBlock) : RowsGrow rows rows :=
-  fun _ row found => ⟨row, found, rfl, List.prefix_rfl⟩
+  ⟨fun _ row found => ⟨row, found, rfl, List.prefix_rfl⟩, fun _ _ absent found => nomatch absent.symm.trans found⟩
 
 theorem RowsGrow.trans {first second third : List ssa.SsaBlock} (left : RowsGrow first second)
     (right : RowsGrow second third) : RowsGrow first third := by
-  intro i row found
-  obtain ⟨middle, atMiddle, params, body⟩ := left i row found
-  obtain ⟨last, atLast, lastParams, lastBody⟩ := right i middle atMiddle
-  exact ⟨last, atLast, lastParams.trans params, body.trans lastBody⟩
+  refine ⟨fun i row found => ?_, fun i row absent found => ?_⟩
+  · obtain ⟨middle, atMiddle, params, body⟩ := left.1 i row found
+    obtain ⟨last, atLast, lastParams, lastBody⟩ := right.1 i middle atMiddle
+    exact ⟨last, atLast, lastParams.trans params, body.trans lastBody⟩
+  · cases atMiddle : second[i]? with
+    | none => exact right.2 i row atMiddle found
+    | some middle =>
+      obtain ⟨last, atLast, lastParams, _⟩ := right.1 i middle atMiddle
+      obtain rfl := Option.some.inj (atLast.symm.trans found)
+      rw [lastParams]
+      exact left.2 i middle absent atMiddle
 
 private theorem RowsGrow.set {rows : List ssa.SsaBlock} {i : Nat} {row next : ssa.SsaBlock}
     (found : rows[i]? = some row) (params : next.params = row.params) (body : row.instrs.val <+: next.instrs.val) :
     RowsGrow rows (rows.set i next) := by
-  intro j old atOld
-  by_cases same : i = j
-  · subst j
-    obtain rfl := Option.some.inj (found.symm.trans atOld)
-    exact ⟨next, List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1, params, body⟩
-  · exact ⟨old, (List.getElem?_set_ne same).trans atOld, rfl, List.prefix_rfl⟩
+  refine ⟨fun j old atOld => ?_, fun j _ absent found => ?_⟩
+  · by_cases same : i = j
+    · subst j
+      obtain rfl := Option.some.inj (found.symm.trans atOld)
+      exact ⟨next, List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1, params, body⟩
+    · exact ⟨old, (List.getElem?_set_ne same).trans atOld, rfl, List.prefix_rfl⟩
+  · have outside := List.getElem?_eq_none_iff.mp absent
+    rw [List.getElem?_eq_none_iff.mpr (by rw [List.length_set]; exact outside)] at found
+    cases found
 
-private theorem RowsGrow.append (rows : List ssa.SsaBlock) (fresh : ssa.SsaBlock) : RowsGrow rows (rows ++ [fresh]) :=
-  fun _ row found => ⟨row, (List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1).trans found,
-    rfl, List.prefix_rfl⟩
+private theorem RowsGrow.append (rows : List ssa.SsaBlock) (fresh : ssa.SsaBlock) (empty : fresh.params.val = []) :
+    RowsGrow rows (rows ++ [fresh]) := by
+  refine ⟨fun _ row found => ⟨row, (List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1).trans found,
+    rfl, List.prefix_rfl⟩, fun i row absent found => ?_⟩
+  have outside := List.getElem?_eq_none_iff.mp absent
+  rw [List.getElem?_append_right outside] at found
+  rcases h : i - rows.length with _ | n
+  · rw [h] at found
+    obtain rfl := Option.some.inj found
+    exact empty
+  · rw [h] at found
+    cases found
 
 /-- The number of SSA values allocated so far. -/
 abbrev count (state : FnLift) : Nat := state.val_types.val.length
@@ -679,7 +699,7 @@ theorem new_block (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps 
   intro out run
   obtain ⟨blocks, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain rfl := Result.ok_injective run
-  exact ⟨keeps_blocks (current := self.cur) held (by rw [BeamcProofs.Ssa.push_ok _ _ _ pushed]; exact .append _ _),
+  exact ⟨keeps_blocks (current := self.cur) held (by rw [BeamcProofs.Ssa.push_ok _ _ _ pushed]; exact .append _ _ rfl),
     le_refl _⟩
 
 theorem clobber_x (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :

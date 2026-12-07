@@ -1,5 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
-import BeamcProofs.Sim.BeamToSsa.LiftEmissionSchedule
+import BeamcProofs.Sim.BeamToSsa.LiftStartParams
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Opt.Extracted.LiftCalls
 
@@ -30,6 +30,7 @@ theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} {f : ssa.SsaFunction
   · exact ⟨skip, after, dispatch⟩
 
 open LiftEmissionGrowth (count RowsGrow)
+open LiftLiteral (ParamsBelow)
 
 /-- Everything emitted before a cursor survives to the end of the function. -/
 theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction}
@@ -43,19 +44,20 @@ theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction
 name was allocated since the block began, so all of them are below the count. -/
 theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state)
-    (numbered : ∀ row ∈ lifted.emitted.blocks.val, ∀ id ∈ row.params.val, id.val < count state) :
+    (startNamed : ParamsBelow lifted.start) :
     ∀ (i : Nat) id, state.regs.val[i]? = some (some id) → id.val < count state := by
-  have retained := lifted.emitsIn_retained emission
-  obtain ⟨_, blockIn, _, start, _, _, _, _, _, initialized, before, _, _⟩ := emission
-  obtain ⟨_, _, blocks, row, member, params⟩ := LiftEmissionGrowth.block_start_fields initialized
+  obtain ⟨_, blockIn, _, start, _, prefixSteps, _, _, _, initialized, before, _, _⟩ := emission
+  obtain ⟨_, prefixValues, prefixRows⟩ := LiftEmissionGrowth.function_steps_grow prefixSteps
+  have atBlock := startNamed.grow prefixRows prefixValues
+  obtain ⟨_, values, blocks, row, member, params⟩ := LiftEmissionGrowth.block_start_fields initialized
   have grown := LiftEmissionGrowth.emission_steps_grow before
-  obtain ⟨position, inside, rfl⟩ := List.getElem_of_mem member
-  have found : start.1.blocks.val[position]? = some blockIn.blocks.val[position] := by
-    rw [blocks, List.getElem?_eq_getElem inside]
-  obtain ⟨final, atFinal, sameParams, _⟩ := (grown.rows.trans retained) position _ found
+  have startCount : count start.1 = count blockIn := by simp only [count, values]
   intro i id bound
   have named := grown.names (count state) (fun j other live => by
-    have := numbered final (List.mem_of_getElem? atFinal) other (by rw [sameParams]; exact params j other live)
+    have below := atBlock row member other (params j other live)
+    have more := grown.values
+    change other.val < max (count state) (count start.1)
+    simp only [count] at more below startCount ⊢
     omega) i id bound
   simpa using named
 
@@ -68,6 +70,7 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcCore.Lift.ssa.program (lift_program)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Extracted
+open LiftLiteral (ParamsBelow)
 
 variable {World : Type}
 
@@ -629,14 +632,6 @@ private theorem linked_call {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
     rw [resolved] at translated
     simp [differs] at translated
 
-local elab "mixedSites% " helper:ident : term =>
-  return Lean.mkConst (Lean.mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftMixed
-    (`BeamcProofs.Sim.BeamToSsa.LiftMixed ++ helper.getId))
-
-local elab "literalRows% " helper:ident : term =>
-  return Lean.mkConst (Lean.mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftLiteral
-    (`BeamcProofs.Sim.BeamToSsa.LiftLiteral ++ helper.getId))
-
 /-- Compaction keeps a call's operands and renumbers its exception edge. The
 result is fetched at the cursor's linked PC. -/
 private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
@@ -657,12 +652,12 @@ private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : Fra
   have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
   have denseEq : dense.val = site.dense.val := by
     rw [rank, site.rank]
-    exact (mixedSites% reachable_rank_congr) (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    exact LiftMixed.reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
       fun i => (reachable i).trans (site.visitedRows i).symm
   have finalEq : final = site.row := by
     rw [denseEq, site.rowAt] at row
     exact (Option.some.inj row).symm
-  obtain ⟨movedWidth, rewritten⟩ := (literalRows% edge_remap_rows) remapped.2.2.1
+  obtain ⟨movedWidth, rewritten⟩ := LiftLiteral.edge_remap_rows remapped.2.2.1
   obtain ⟨updated, movedAt, operation⟩ := rewritten _ _ emitted
   obtain ⟨installed, protection, rfl⟩ : ∃ installed, (installed = none ↔ handler = none) ∧
       updated = .CallDirect dsts id args installed := by
@@ -697,7 +692,7 @@ structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsa
   labels : LocalLabels core site.lifted.input.mc.label_func.val site.fn.mod_atom.val
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32
-  numbered : ∀ row ∈ site.lifted.emitted.blocks.val, ∀ id ∈ row.params.val, id.val < site.state.val_types.val.length
+  startNamed : ParamsBelow site.lifted.start
   ins : beam.BeamInstr
   arity : U64
   label : U32
@@ -750,7 +745,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     have fits := cursor.fits
     by_contra large
     have last : site.lifted.emitted.blocks.val.length < site.state.blocks.val.length := by omega
-    obtain ⟨_, beyond, _⟩ := retained _ _ (List.getElem?_eq_getElem last)
+    obtain ⟨_, beyond, _⟩ := retained.1 _ _ (List.getElem?_eq_getElem last)
     exact Nat.lt_irrefl _ (List.getElem?_eq_some_iff.mp beyond).1
   obtain ⟨skip, after, dispatch⟩ :=
     site.lifted.emitsIn_dispatch site.emission site.active cursor.stopAt cursor.within
@@ -760,7 +755,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
   obtain ⟨next, step, emission⟩ := site.lifted.emitsIn_successor site.emission site.active cursor.stopAt
     cursor.within dispatch
   have kept : nextRow.instrs.val <+: site.original.instrs.val := by
-    obtain ⟨final, atFinal, _, body⟩ := site.lifted.emitsIn_retained emission _ _ nextAt
+    obtain ⟨final, atFinal, _, body⟩ := (site.lifted.emitsIn_retained emission).1 _ _ nextAt
     obtain rfl := Option.some.inj (site.originalAt.symm.trans atFinal)
     exact body
   have emitted : site.original.instrs.val[site.prefixRow.instrs.val.length]? =
@@ -790,7 +785,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
       CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
     intro i id bound same
     have equal := CoreToFullSsa.slot_injective _ same
-    have below := site.lifted.emitsIn_names site.emission cursor.numbered i id bound
+    have below := site.lifted.emitsIn_names site.emission cursor.startNamed i id bound
     rw [equal] at below
     exact Nat.lt_irrefl _ (below.trans_le newer)
   have resume (value : FullVal) : FrameSite core

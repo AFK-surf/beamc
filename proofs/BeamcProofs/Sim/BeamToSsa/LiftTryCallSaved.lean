@@ -85,19 +85,15 @@ private theorem visited_rows (i : Nat) :
 private def context : Frontend.Context :=
   (Frontend.moduleContext linkage beamModule []).get (by with_unfolding_all rfl)
 
-local elab "callerEmission% " helper:ident : term =>
-  return Lean.mkConst (Lean.mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftTryCallEmission
-    (`BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall ++ helper.getId))
-
-private def callCursor : BeamcCore.Lift.ssa.lift.FnLift := callerEmission% beforeCall
+private def callCursor : BeamcCore.Lift.ssa.lift.FnLift := beforeCall
 
 /-- The protected CALL is the fifth instruction of the emitted body block. -/
 private theorem call_emits : linked.emitsIn 1#usize 7#usize callCursor :=
-  ⟨2#usize, callerEmission% afterInfo, callerEmission% afterBody, (callerEmission% beforeBody, 3#usize),
-    (callerEmission% afterBody, 11#usize), callerEmission% info_schedule, callerEmission% body_emit, rfl,
-    .emit .refl ⟨3#u32, rfl, by with_unfolding_all decide⟩ (callerEmission% handler_emit) rfl,
-    callerEmission% started, (callerEmission% body_path) 0 4 (by decide), (callerEmission% body_path) 4 4 (by decide),
-    callerEmission% body_done⟩
+  ⟨2#usize, afterInfo, afterBody, (beforeBody, 3#usize),
+    (afterBody, 11#usize), info_schedule, body_emit, rfl,
+    .emit .refl ⟨3#u32, rfl, by with_unfolding_all decide⟩ handler_emit rfl,
+    started, body_path 0 4 (by decide), body_path 4 4 (by decide),
+    body_done⟩
 
 private def placement (value : FullVal) (extra : Nat) :
     FramePlacement (core atomVector) (sourceState value extra 5).frame (ssaBeforeCall .lifted value extra).frame where
@@ -162,6 +158,10 @@ private theorem call_row : raw.fetch ⟨31, 7⟩ = some (.reference (.callLocal 
 private theorem landing_target : LiftSsaExt.exceptionTarget caller 0 3#u32 = some Stage.lifted.callEdge := by
   with_unfolding_all rfl
 
+private theorem linked_named : LiftLiteral.ParamsBelow linked.start := by
+  unfold LiftLiteral.ParamsBelow
+  with_unfolding_all decide
+
 private def call_cursor (value : FullVal) (extra : Nat) :
     DirectCallCursor raw Stage.lifted.code (s := sourceState value extra 5) (t := ssaBeforeCall .lifted value extra)
       (placement value extra) where
@@ -182,9 +182,7 @@ private def call_cursor (value : FullVal) (extra : Nat) :
       rfl
   fits := by change rawRows.val.length < _; with_unfolding_all decide
   valuesFit := by change 5 + 1 < 2 ^ 32; decide
-  numbered := by
-    change ∀ row ∈ rawRows.val, ∀ id ∈ row.params.val, id.val < 5
-    with_unfolding_all decide
+  startNamed := linked_named
   ins := call
   arity := 1#u64
   label := 5#u32

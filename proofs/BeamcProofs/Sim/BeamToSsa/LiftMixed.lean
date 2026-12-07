@@ -3311,7 +3311,7 @@ theorem matched_normal_handler_end {runtime : Runtime World} {source : LiftGuard
 
 /-- The trace driver can check continuing register steps and caller returns
 from decoded sites, their emitted bindings, and the fetched target control. -/
-private theorem reachable_rank_congr {left right : List U32} {n : Nat}
+theorem reachable_rank_congr {left right : List U32} {n : Nat}
     (li : n ≤ left.length) (ri : n ≤ right.length)
     (same : ∀ i, BeamcProofs.Ssa.marked left i ↔ BeamcProofs.Ssa.marked right i) :
     LiftNumbering.reachableRank left n = LiftNumbering.reachableRank right n := by
