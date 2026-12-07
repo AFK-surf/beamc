@@ -43,21 +43,6 @@ private theorem k_vec_idx6_7 {α : Type} (a0 a1 a2 a3 a4 a5 a6 : α) (h) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
       (alloc.vec.Vec.from [a0, a1, a2, a3, a4, a5, a6] h) 6#usize = ok a6 := rfl
 
-private theorem k_slice_idx4 {α : Type} (a b c d e : α) (l : List α)
-    (h : (a :: b :: c :: d :: e :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a :: b :: c :: d :: e :: l) h) 4#usize = ok e :=
-  k_slice_idx (a :: b :: c :: d :: e :: l) h 4#usize 4 rfl (by simp)
-
-private theorem k_slice_idx6 {α : Type} (a b c d e f g : α) (l : List α)
-    (h : (a :: b :: c :: d :: e :: f :: g :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a :: b :: c :: d :: e :: f :: g :: l) h) 6#usize = ok g :=
-  k_slice_idx (a :: b :: c :: d :: e :: f :: g :: l) h 6#usize 6 rfl (by simp)
-
-private theorem k_slice_idx7 {α : Type} (a b c d e f g x : α) (l : List α)
-    (h : (a :: b :: c :: d :: e :: f :: g :: x :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a :: b :: c :: d :: e :: f :: g :: x :: l) h) 7#usize = ok x :=
-  k_slice_idx (a :: b :: c :: d :: e :: f :: g :: x :: l) h 7#usize 7 rfl (by simp)
-
 private theorem k_vec_idx4_8 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (h) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
       (alloc.vec.Vec.from [a0, a1, a2, a3, a4, a5, a6, a7] h) 4#usize = ok a4 := rfl

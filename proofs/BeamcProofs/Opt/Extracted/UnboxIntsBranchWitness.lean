@@ -155,44 +155,10 @@ def intBranchUnboxDefs : alloc.vec.Vec opt.cfg.DefSite :=
 
 /-! ### 2. Small kernel evaluation helpers -/
 
-private theorem k_vec_len8 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α)
-    (h : [a0, a1, a2, a3, a4, a5, a6, a7].length ≤ Usize.max) :
-    alloc.vec.Vec.len (alloc.vec.Vec.from [a0, a1, a2, a3, a4, a5, a6, a7] h) = 8#usize := by
-  apply UScalar.eq_of_val_eq; rfl
-
-private theorem k_slice_len8 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α)
-    (h : [a0, a1, a2, a3, a4, a5, a6, a7].length ≤ Usize.max) :
-    Slice.len (Slice.from [a0, a1, a2, a3, a4, a5, a6, a7] h) = 8#usize := by
-  apply UScalar.eq_of_val_eq; rfl
-
 private theorem k_vec_len6' {α : Type} (a0 a1 a2 a3 a4 a5 : α)
     (h : [a0, a1, a2, a3, a4, a5].length ≤ Usize.max) :
     alloc.vec.Vec.len (alloc.vec.Vec.from [a0, a1, a2, a3, a4, a5] h) = 6#usize := by
   apply UScalar.eq_of_val_eq; rfl
-
-private theorem k_vec_idx4 {α : Type} (a0 a1 a2 a3 a4 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: l) h) 4#usize = ok a4 :=
-  k_vec_idx _ h 4#usize 4 rfl (by simp)
-
-private theorem k_vec_idx5 {α : Type} (a0 a1 a2 a3 a4 a5 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l) h) 5#usize = ok a5 :=
-  k_vec_idx _ h 5#usize 5 rfl (by simp)
-
-private theorem k_vec_idx6 {α : Type} (a0 a1 a2 a3 a4 a5 a6 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l) h) 6#usize = ok a6 :=
-  k_vec_idx _ h 6#usize 6 rfl (by simp)
-
-private theorem k_vec_idx7 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l) h) 7#usize = ok a7 :=
-  k_vec_idx _ h 7#usize 7 rfl (by simp)
 
 private theorem k_vec_len9 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 a8 : α)
     (h : [a0, a1, a2, a3, a4, a5, a6, a7, a8].length ≤ Usize.max) :
@@ -203,26 +169,6 @@ private theorem k_slice_len9 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 a8 : α)
     (h : [a0, a1, a2, a3, a4, a5, a6, a7, a8].length ≤ Usize.max) :
     Slice.len (Slice.from [a0, a1, a2, a3, a4, a5, a6, a7, a8] h) = 9#usize := by
   apply UScalar.eq_of_val_eq; rfl
-
-private theorem k_slice_idx4 {α : Type} (a0 a1 a2 a3 a4 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: l) h) 4#usize = ok a4 :=
-  k_slice_idx _ h 4#usize 4 rfl (by simp)
-
-private theorem k_slice_idx5 {α : Type} (a0 a1 a2 a3 a4 a5 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l) h) 5#usize = ok a5 :=
-  k_slice_idx _ h 5#usize 5 rfl (by simp)
-
-private theorem k_slice_idx6 {α : Type} (a0 a1 a2 a3 a4 a5 a6 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l) h) 6#usize = ok a6 :=
-  k_slice_idx _ h 6#usize 6 rfl (by simp)
-
-private theorem k_slice_idx7 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l) h) 7#usize = ok a7 :=
-  k_slice_idx _ h 7#usize 7 rfl (by simp)
 
 private theorem k_arith_fact_0_9_1_1 :
     opt.facts.arith_fact 0#u8 (.SmallInt 0#i64 9#i64) (.SmallInt 1#i64 1#i64) false =
@@ -1461,7 +1407,7 @@ theorem intBranchUnbox_unbox_ints :
     bind_ok, k_prod_cases]
   rw [loop.eq_1]; simp only [k_vec_len0, show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok,
     k_usize_add 1#usize 1#usize 2#usize rfl]
-  -- blk 2: Return [2]
+  -- blk 2: Unreachable
   rw [loop.eq_1]; simp only [show (2#usize < 3#usize) by decide, ↓reduceIte, k_vec_idx_mut2,
     bind_ok, k_prod_cases]
   rw [loop.eq_1]; simp only [k_vec_len0, show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok,
