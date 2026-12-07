@@ -506,6 +506,7 @@ pub fn is_pure_prim(op: &PrimOp) -> bool {
             | PrimOp::FloatCmp(_)
             | PrimOp::FloatBox
             | PrimOp::FloatUnbox
+            | PrimOp::IntBitOp(_)
     )
 }
 

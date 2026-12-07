@@ -2582,3 +2582,481 @@ fn csr_gc_yield_tailcall_and_exception_e2e() {
         "unexpected CSR GC/yield/tailcall/exception output: {out_lines:?}"
     );
 }
+
+#[test]
+fn e2e_int_bitwise_unbox_spec_and_edge_cases() {
+    use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES;
+    use beamc_core::ssa::{
+        BlockId, CallConv, FuncId, InlineBif, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram,
+        SsaTerm, ValId, ValType,
+    };
+    use beamc_core::witness::ProgramWitness;
+
+    let mut atom_table: Vec<String> = WELL_KNOWN_ATOM_NAMES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let mut atom = |name: &str| -> u32 {
+        if let Some(pos) = atom_table.iter().position(|a| a == name) {
+            pos as u32
+        } else {
+            let id = atom_table.len() as u32;
+            atom_table.push(name.to_owned());
+            id
+        }
+    };
+    let a_ok = atom("ok");
+    let m_mod = atom("bit_e2e");
+    let f_main = atom("main");
+    let m_erl = atom("erlang");
+    let f_disp = atom("display");
+    let f_band = atom("band");
+    let f_bor = atom("bor");
+    let f_bxor = atom("bxor");
+    let f_bnot = atom("bnot");
+    let f_bsl = atom("bsl");
+    let f_bsr = atom("bsr");
+    let f_work = atom("work_loop");
+    let f_shl = atom("shl_loop");
+    let f_edges = atom("edges");
+
+    // Func 1: work_loop(H, I, Iters) -> specialized unboxed bitwise loop.
+    let mut vt1 = vec![ValType::Term; 20];
+    vt1[5] = ValType::Bool;
+    let f1 = SsaFunction {
+        id: FuncId(1),
+        mod_atom: m_mod,
+        fun_atom: f_work,
+        arity: 3,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vt1,
+        blocks: vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0), ValId(1), ValId(2)],
+                instrs: vec![],
+                term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(0), ValId(1)] },
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![ValId(3), ValId(4)],
+                instrs: vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::CmpLt { dst: ValId(5), lhs: ValId(4), rhs: ValId(2) },
+                ],
+                term: SsaTerm::Branch {
+                    cond: ValId(5),
+                    then_bb: BlockId(2),
+                    then_args: vec![],
+                    else_bb: BlockId(3),
+                    else_args: vec![],
+                },
+            },
+            SsaBlock {
+                id: BlockId(2),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(6), val: 1_664_525 },
+                    SsaInstr::Mul { dst: ValId(7), lhs: ValId(3), rhs: ValId(6), overflow: None },
+                    SsaInstr::ConstSmall { dst: ValId(8), val: 1_013_904_223 },
+                    SsaInstr::Add { dst: ValId(9), lhs: ValId(7), rhs: ValId(8), overflow: None },
+                    SsaInstr::ConstSmall { dst: ValId(10), val: 0xFFFF_FFFF },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(11)],
+                        op: PrimOp::Bif { bif: InlineBif::Band, mod_atom: m_erl, fun_atom: f_band },
+                        args: vec![ValId(9), ValId(10)],
+                        fail: None,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(12), val: 13 },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(13)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsr, mod_atom: m_erl, fun_atom: f_bsr },
+                        args: vec![ValId(3), ValId(12)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(14)],
+                        op: PrimOp::Bif { bif: InlineBif::Bxor, mod_atom: m_erl, fun_atom: f_bxor },
+                        args: vec![ValId(11), ValId(13)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(15)],
+                        op: PrimOp::Bif { bif: InlineBif::Band, mod_atom: m_erl, fun_atom: f_band },
+                        args: vec![ValId(4), ValId(10)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(16)],
+                        op: PrimOp::Bif { bif: InlineBif::Bxor, mod_atom: m_erl, fun_atom: f_bxor },
+                        args: vec![ValId(14), ValId(15)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(17)],
+                        op: PrimOp::Bif { bif: InlineBif::Band, mod_atom: m_erl, fun_atom: f_band },
+                        args: vec![ValId(16), ValId(10)],
+                        fail: None,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(18), val: 1 },
+                    SsaInstr::Add { dst: ValId(19), lhs: ValId(4), rhs: ValId(18), overflow: None },
+                ],
+                term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(17), ValId(19)] },
+            },
+            SsaBlock {
+                id: BlockId(3),
+                params: vec![],
+                instrs: vec![],
+                term: SsaTerm::Return(vec![ValId(3)]),
+            },
+        ],
+    };
+
+    // Func 2: shl_loop(Acc, I, N) -> Acc bsl 4 each iteration; overflows i64 into bignum via deopt.
+    let mut vt2 = vec![ValType::Term; 10];
+    vt2[5] = ValType::Bool;
+    let f2 = SsaFunction {
+        id: FuncId(2),
+        mod_atom: m_mod,
+        fun_atom: f_shl,
+        arity: 3,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term, ValType::Term, ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vt2,
+        blocks: vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0), ValId(1), ValId(2)],
+                instrs: vec![],
+                term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(0), ValId(1)] },
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![ValId(3), ValId(4)],
+                instrs: vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::CmpLt { dst: ValId(5), lhs: ValId(4), rhs: ValId(2) },
+                ],
+                term: SsaTerm::Branch {
+                    cond: ValId(5),
+                    then_bb: BlockId(2),
+                    then_args: vec![],
+                    else_bb: BlockId(3),
+                    else_args: vec![],
+                },
+            },
+            SsaBlock {
+                id: BlockId(2),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(6), val: 4 },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(7)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsl, mod_atom: m_erl, fun_atom: f_bsl },
+                        args: vec![ValId(3), ValId(6)],
+                        fail: None,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(8), val: 1 },
+                    SsaInstr::Add { dst: ValId(9), lhs: ValId(4), rhs: ValId(8), overflow: None },
+                ],
+                term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(7), ValId(9)] },
+            },
+            SsaBlock {
+                id: BlockId(3),
+                params: vec![],
+                instrs: vec![],
+                term: SsaTerm::Return(vec![ValId(3)]),
+            },
+        ],
+    };
+
+    // Func 3: edges(Neg1, Pos16, Pos4, Pos12345) -> tests negative operands, negative shifts,
+    // large shifts (>= 60, >= 64), bor, bnot inside a real 1-iteration loop with back-edge so
+    // spec_loops specializes the loop body into unboxed IntBitOp instructions.
+    let mut vt3 = vec![ValType::Term; 24];
+    vt3[5] = ValType::Bool;
+    let f3 = SsaFunction {
+        id: FuncId(3),
+        mod_atom: m_mod,
+        fun_atom: f_edges,
+        arity: 4,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+        ret_types: vec![ValType::Term],
+        val_types: vt3,
+        blocks: vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0), ValId(1), ValId(2), ValId(3)],
+                instrs: vec![SsaInstr::ConstSmall { dst: ValId(4), val: 0 }],
+                term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(4), ValId(4)] },
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![ValId(6), ValId(23)],
+                instrs: vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::ConstSmall { dst: ValId(7), val: 1 },
+                    SsaInstr::CmpLt { dst: ValId(5), lhs: ValId(6), rhs: ValId(7) },
+                ],
+                term: SsaTerm::Branch {
+                    cond: ValId(5),
+                    then_bb: BlockId(2),
+                    then_args: vec![],
+                    else_bb: BlockId(3),
+                    else_args: vec![],
+                },
+            },
+            SsaBlock {
+                id: BlockId(2),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::ConstSmall { dst: ValId(8), val: 0xFF },
+                    // -1 band 0xFF = 255
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(9)],
+                        op: PrimOp::Bif { bif: InlineBif::Band, mod_atom: m_erl, fun_atom: f_band },
+                        args: vec![ValId(0), ValId(8)],
+                        fail: None,
+                    },
+                    // -1 bsr 1 = -1
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(10)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsr, mod_atom: m_erl, fun_atom: f_bsr },
+                        args: vec![ValId(0), ValId(7)],
+                        fail: None,
+                    },
+                    // -1 bsl 1 = -2
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(11)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsl, mod_atom: m_erl, fun_atom: f_bsl },
+                        args: vec![ValId(0), ValId(7)],
+                        fail: None,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(12), val: -2 },
+                    // 16 bsl -2 = 4
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(13)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsl, mod_atom: m_erl, fun_atom: f_bsl },
+                        args: vec![ValId(1), ValId(12)],
+                        fail: None,
+                    },
+                    // 4 bsr -2 = 16
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(14)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsr, mod_atom: m_erl, fun_atom: f_bsr },
+                        args: vec![ValId(2), ValId(12)],
+                        fail: None,
+                    },
+                    SsaInstr::ConstSmall { dst: ValId(15), val: 64 },
+                    // -1 bsr 64 = -1
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(16)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsr, mod_atom: m_erl, fun_atom: f_bsr },
+                        args: vec![ValId(0), ValId(15)],
+                        fail: None,
+                    },
+                    // 12345 bsr 64 = 0
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(17)],
+                        op: PrimOp::Bif { bif: InlineBif::Bsr, mod_atom: m_erl, fun_atom: f_bsr },
+                        args: vec![ValId(3), ValId(15)],
+                        fail: None,
+                    },
+                    // bnot -1 = 0
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(18)],
+                        op: PrimOp::Bif { bif: InlineBif::Bnot, mod_atom: m_erl, fun_atom: f_bnot },
+                        args: vec![ValId(0)],
+                        fail: None,
+                    },
+                    // bnot 255 = -256
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(19)],
+                        op: PrimOp::Bif { bif: InlineBif::Bnot, mod_atom: m_erl, fun_atom: f_bnot },
+                        args: vec![ValId(9)],
+                        fail: None,
+                    },
+                    // 16 bor 4 = 20
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(20)],
+                        op: PrimOp::Bif { bif: InlineBif::Bor, mod_atom: m_erl, fun_atom: f_bor },
+                        args: vec![ValId(1), ValId(2)],
+                        fail: None,
+                    },
+                    SsaInstr::MakeTuple {
+                        dst: ValId(21),
+                        elems: vec![
+                            ValId(9), ValId(10), ValId(11), ValId(13), ValId(14),
+                            ValId(16), ValId(17), ValId(18), ValId(19), ValId(20),
+                        ],
+                        stack_alloc: false,
+                    },
+                    SsaInstr::Add { dst: ValId(22), lhs: ValId(6), rhs: ValId(7), overflow: None },
+                ],
+                term: SsaTerm::Jump {
+                    target: BlockId(1),
+                    args: vec![ValId(22), ValId(21)],
+                },
+            },
+            SsaBlock {
+                id: BlockId(3),
+                params: vec![],
+                instrs: vec![],
+                term: SsaTerm::Return(vec![ValId(23)]),
+            },
+        ],
+    };
+
+    // Func 0: main() -> calls work_loop, shl_loop, edges and displays results.
+    let f0 = SsaFunction {
+        id: FuncId(0),
+        mod_atom: m_mod,
+        fun_atom: f_main,
+        arity: 0,
+        conv: CallConv::Boxed,
+        param_types: vec![],
+        ret_types: vec![ValType::Term],
+        val_types: vec![ValType::Term; 16],
+        blocks: vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![],
+            instrs: vec![
+                SsaInstr::RedsCheck { cost: 1 },
+                SsaInstr::ConstSmall { dst: ValId(0), val: 0x9E37_79B9 },
+                SsaInstr::ConstSmall { dst: ValId(1), val: 0 },
+                SsaInstr::ConstSmall { dst: ValId(2), val: 1000 },
+                SsaInstr::CallDirect {
+                    dsts: vec![ValId(3)],
+                    callee: FuncId(1),
+                    args: vec![ValId(0), ValId(1), ValId(2)],
+                    exc: None,
+                },
+                SsaInstr::CallBif {
+                    dst: ValId(4),
+                    mod_atom: m_erl,
+                    fun_atom: f_disp,
+                    args: vec![ValId(3)],
+                    exc: None,
+                },
+                SsaInstr::ConstSmall { dst: ValId(5), val: 1 },
+                SsaInstr::ConstSmall { dst: ValId(6), val: 20 },
+                SsaInstr::CallDirect {
+                    dsts: vec![ValId(7)],
+                    callee: FuncId(2),
+                    args: vec![ValId(5), ValId(1), ValId(6)],
+                    exc: None,
+                },
+                SsaInstr::CallBif {
+                    dst: ValId(8),
+                    mod_atom: m_erl,
+                    fun_atom: f_disp,
+                    args: vec![ValId(7)],
+                    exc: None,
+                },
+                SsaInstr::ConstSmall { dst: ValId(9), val: -1 },
+                SsaInstr::ConstSmall { dst: ValId(10), val: 16 },
+                SsaInstr::ConstSmall { dst: ValId(11), val: 4 },
+                SsaInstr::ConstSmall { dst: ValId(12), val: 12345 },
+                SsaInstr::CallDirect {
+                    dsts: vec![ValId(13)],
+                    callee: FuncId(3),
+                    args: vec![ValId(9), ValId(10), ValId(11), ValId(12)],
+                    exc: None,
+                },
+                SsaInstr::CallBif {
+                    dst: ValId(14),
+                    mod_atom: m_erl,
+                    fun_atom: f_disp,
+                    args: vec![ValId(13)],
+                    exc: None,
+                },
+                SsaInstr::ConstAtom { dst: ValId(15), atom_id: a_ok },
+            ],
+            term: SsaTerm::Return(vec![ValId(15)]),
+        }],
+    };
+
+    let ssa = SsaProgram {
+        atom_table,
+        functions: vec![f0, f1, f2, f3],
+        exports: vec![(m_mod, f_main, 0, FuncId(0))],
+        ..Default::default()
+    };
+
+    let (opt_ssa, st) =
+        beamc_core::opt::optimize_program_with_stats(&ssa, &ProgramWitness::default()).unwrap();
+    assert!(!st.fell_back, "optimizer fell back");
+    assert!(
+        st.spec_loops >= 3,
+        "expected work_loop, shl_loop, and edges to specialize: {st:?}"
+    );
+    // Verify edges/4 specialized its loop body to unboxed IntBitOp variants (including negative
+    // shift `bsl -2 -> Sar(2)`, large shift `bsr 64 -> Sar(63)`, `Bnot`, `Bor`, `Band`) with
+    // zero residual dynamic bitwise BIFs.
+    let mut edge_ops = Vec::new();
+    let mut edge_bifs = 0usize;
+    let mut edge_ovf_muls = 0usize;
+    for blk in &opt_ssa.functions[3].blocks {
+        for ins in &blk.instrs {
+            match ins {
+                SsaInstr::Prim {
+                    op: PrimOp::IntBitOp(bop),
+                    ..
+                } => edge_ops.push(*bop),
+                SsaInstr::Prim {
+                    op: PrimOp::Bif { .. },
+                    ..
+                } => edge_bifs += 1,
+                SsaInstr::Mul {
+                    overflow: Some(_), ..
+                } => edge_ovf_muls += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(edge_bifs, 0, "edges/4 fast loop should have zero dynamic bitwise BIFs");
+    assert!(edge_ops.contains(&beamc_core::ssa::IntBitOp::Band), "missing Band: {edge_ops:?}");
+    assert!(edge_ops.contains(&beamc_core::ssa::IntBitOp::Bor), "missing Bor: {edge_ops:?}");
+    assert!(edge_ops.contains(&beamc_core::ssa::IntBitOp::Bnot), "missing Bnot: {edge_ops:?}");
+    assert!(edge_ops.contains(&beamc_core::ssa::IntBitOp::Sar(1)), "missing Sar(1): {edge_ops:?}");
+    assert!(edge_ops.contains(&beamc_core::ssa::IntBitOp::Sar(2)), "missing negative-shift Sar(2): {edge_ops:?}");
+    assert!(edge_ops.contains(&beamc_core::ssa::IntBitOp::Sar(63)), "missing large-shift Sar(63): {edge_ops:?}");
+    assert!(edge_ovf_muls >= 2, "expected checked overflow Mul for unproven Bsl(1) and Bsr(-2): {edge_ovf_muls}");
+
+    let target = host_target();
+    let mut witness = ProgramWitness::default();
+    for f in &opt_ssa.functions {
+        let (w, _) = beamc_oracle::regalloc::allocate_function(f, target);
+        witness.regalloc.push(w);
+    }
+    let mut prog = beamc_driver::compile_ssa(&opt_ssa, target, &witness).unwrap();
+    let entry = entry_xentry_symbol(&prog, "bit_e2e", "main", 0).unwrap();
+    append_entry_glue(&mut prog, &entry, 0).unwrap();
+    let dir = TempDir::new("e2e-int-bitwise");
+    let obj = dir.join("bit_e2e.o");
+    let exe = dir.join("bit_e2e");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    link_executable(target, obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
+    let out = run_exe(&exe, &[]);
+    let out_lines = lines(&out);
+
+    // Compute exact reference for work_loop(0x9E3779B9, 0, 1000).
+    let mut h: u64 = 0x9E37_79B9;
+    for i in 0u64..1000 {
+        let t = (h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)) & 0xFFFF_FFFF;
+        h = ((t ^ (h >> 13)) ^ (i & 0xFFFF_FFFF)) & 0xFFFF_FFFF;
+    }
+    assert_eq!(
+        out_lines,
+        vec![
+            h.to_string(),
+            String::from("1208925819614629174706176"),
+            String::from("{255,-1,-2,4,16,-1,0,0,-256,20}"),
+        ],
+        "unexpected bitwise e2e output: {out_lines:?}"
+    );
+}

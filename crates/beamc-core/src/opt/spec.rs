@@ -20,7 +20,10 @@
 //! loop's `RedsCheck`s, so soft real-time is preserved on both versions.
 
 use alloc::vec::Vec;
-use crate::ssa::{BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{
+    BlockId, CallConv, FuncId, InlineBif, IntBitOp, PrimOp, SsaBlock, SsaFunction, SsaInstr,
+    SsaProgram, SsaTerm, ValId, ValType,
+};
 use crate::witness::ValFact;
 use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
@@ -36,10 +39,27 @@ enum Kind {
     Box(ValId),
     Const(i64),
     Arith(u8, ValId, ValId),
+    BitBin(IntBitOp, ValId, ValId),
+    BitUn(IntBitOp, ValId),
     Param,
     /// A `Term` defined in the body by any other instruction (e.g. a `bs_get` integer) whose
     /// verified fact is a fixnum range: shadowed by `UnboxI64` right after its definition.
     Fix,
+}
+
+fn is_int_bit_bif(op: &PrimOp) -> bool {
+    matches!(
+        op,
+        PrimOp::Bif {
+            bif: InlineBif::Band
+                | InlineBif::Bor
+                | InlineBif::Bxor
+                | InlineBif::Bnot
+                | InlineBif::Bsl
+                | InlineBif::Bsr,
+            ..
+        }
+    )
 }
 
 fn singleton(value: ValId) -> Vec<ValId> {
@@ -65,7 +85,9 @@ fn replayable(i: &SsaInstr) -> bool {
         | SsaInstr::RecvPeek { .. }
         | SsaInstr::RecvWait { .. }
         | SsaInstr::RecvRemove => false,
-        SsaInstr::Prim { op, fail, .. } => fail.is_none() && ir::is_pure_prim(op),
+        SsaInstr::Prim { op, fail, .. } => {
+            fail.is_none() && (ir::is_pure_prim(op) || is_int_bit_bif(op))
+        }
         _ => true,
     }
 }
@@ -100,13 +122,42 @@ fn reach_from(g: &cfg::Cfg, h: usize, n: usize) -> BitSet {
     r
 }
 
-fn arith_kind(i: &SsaInstr, tys: &[ValType]) -> Kind {
+fn arith_kind(i: &SsaInstr, tys: &[ValType], fx: &Facts, fi: usize) -> Kind {
     match i {
         SsaInstr::Add { dst, lhs, rhs, overflow: None } if tys[dst.0 as usize] == ValType::Term => Kind::Arith(0, *lhs, *rhs),
         SsaInstr::Sub { dst, lhs, rhs, overflow: None } if tys[dst.0 as usize] == ValType::Term => Kind::Arith(1, *lhs, *rhs),
         SsaInstr::Mul { dst, lhs, rhs, overflow: None } if tys[dst.0 as usize] == ValType::Term => Kind::Arith(2, *lhs, *rhs),
         SsaInstr::BoxI64 { src, .. } => Kind::Box(*src),
         SsaInstr::ConstSmall { dst, val } if tys[dst.0 as usize] == ValType::Term => Kind::Const(*val),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Bif { bif, .. },
+            args,
+            fail: None,
+        } if dsts.len() == 1 && tys[dsts[0].0 as usize] == ValType::Term => match bif {
+            InlineBif::Band if args.len() == 2 => Kind::BitBin(IntBitOp::Band, args[0], args[1]),
+            InlineBif::Bor if args.len() == 2 => Kind::BitBin(IntBitOp::Bor, args[0], args[1]),
+            InlineBif::Bxor if args.len() == 2 => Kind::BitBin(IntBitOp::Bxor, args[0], args[1]),
+            InlineBif::Bnot if args.len() == 1 => Kind::BitUn(IntBitOp::Bnot, args[0]),
+            InlineBif::Bsl | InlineBif::Bsr if args.len() == 2 => {
+                let is_left = matches!(bif, InlineBif::Bsl);
+                match facts::int_range(fx.val(fi, args[1])) {
+                    Some((k, k2)) if k == k2 => {
+                        let sh = if is_left { k } else { -k };
+                        if sh <= 0 {
+                            let r = if -sh > 63 { 63u8 } else { (-sh) as u8 };
+                            Kind::BitUn(IntBitOp::Sar(r), args[0])
+                        } else if sh <= 58 {
+                            Kind::BitUn(IntBitOp::Shl(sh as u8), args[0])
+                        } else {
+                            Kind::No
+                        }
+                    }
+                    _ => Kind::No,
+                }
+            }
+            _ => Kind::No,
+        },
         _ => Kind::No,
     }
 }
@@ -231,7 +282,10 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         while v < nv {
             if s.contains(v) {
                 let keep = match kind[v] {
-                    Kind::Arith(_, l, r) => ok_operand(f, &defs, &body, &s, l) && ok_operand(f, &defs, &body, &s, r),
+                    Kind::Arith(_, l, r) | Kind::BitBin(_, l, r) => {
+                        ok_operand(f, &defs, &body, &s, l) && ok_operand(f, &defs, &body, &s, r)
+                    }
+                    Kind::BitUn(_, x) => ok_operand(f, &defs, &body, &s, x),
                     Kind::Param => {
                         let (blk, idx) = match &defs[v] {
                             DefSite::Param { block, idx } => (*block as usize, *idx as usize),
@@ -277,10 +331,23 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     v = 0;
     while v < nv {
         if s.contains(v) {
-            if let Kind::Arith(op, l, r) = kind[v] {
-                if !proven(fx, fi, op, l, r) {
-                    has_unproven = true;
+            match kind[v] {
+                Kind::Arith(op, l, r) => {
+                    if !proven(fx, fi, op, l, r) {
+                        has_unproven = true;
+                    }
                 }
+                Kind::BitBin(_, l, r) => {
+                    if !bit_bin_proven(fx, fi, l, r) {
+                        has_unproven = true;
+                    }
+                }
+                Kind::BitUn(bop, x) => {
+                    if !bit_un_proven(fx, fi, bop, x) {
+                        has_unproven = true;
+                    }
+                }
+                _ => {}
             }
         }
         v += 1;
@@ -296,9 +363,12 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     while v < nv {
         if s.contains(v) {
             match kind[v] {
-                Kind::Arith(_, l, r) => {
+                Kind::Arith(_, l, r) | Kind::BitBin(_, l, r) => {
                     mark_input(f, &defs, &body, &mut checked, l);
                     mark_input(f, &defs, &body, &mut checked, r);
+                }
+                Kind::BitUn(_, x) => {
+                    mark_input(f, &defs, &body, &mut checked, x);
                 }
                 Kind::Param => {
                     if let DefSite::Param { block, idx } = &defs[v] {
@@ -439,7 +509,7 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         } else if !s.contains(v) && def_block(&defs, ValId(v as u32)) != usize::MAX && !body.contains(def_block(&defs, ValId(v as u32))) {
             // Outside Box / Const operands used by speculated code.
             if let DefSite::Instr { block, idx } = &defs[v] {
-                match arith_kind(&f.blocks[*block as usize].instrs[*idx as usize], &f.val_types) {
+                match arith_kind(&f.blocks[*block as usize].instrs[*idx as usize], &f.val_types, fx, fi) {
                     Kind::Box(x) => shadow[v] = x,
                     Kind::Const(c) => {
                         if used_by_spec(&kind, &s, &defs, &edges, f, ValId(v as u32)) {
@@ -543,11 +613,63 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
                             out.push(SsaInstr::BoxI64 { dst: ds[0], src: shadow[d] });
                             handled = true;
                         }
+                        Kind::BitBin(bop, l, r) => {
+                            let (sl, sr) = (shadow[l.0 as usize], shadow[r.0 as usize]);
+                            out.push(SsaInstr::Prim {
+                                dsts: singleton(shadow[d]),
+                                op: PrimOp::IntBitOp(bop),
+                                args: pair(sl, sr),
+                                fail: None,
+                            });
+                            out.push(SsaInstr::BoxI64 { dst: ds[0], src: shadow[d] });
+                            handled = true;
+                        }
+                        Kind::BitUn(bop, x) => {
+                            let sx = shadow[x.0 as usize];
+                            let need_ovf_shift = match bop {
+                                IntBitOp::Shl(k) => k > 0 && !bit_un_proven(fx, fi, bop, x),
+                                _ => false,
+                            };
+                            if need_ovf_shift {
+                                let k = match bop {
+                                    IntBitOp::Shl(amt) => amt,
+                                    _ => 0,
+                                };
+                                let mult = 1i64 << (k as u32);
+                                let mc = rewrite::new_val(
+                                    f,
+                                    fx,
+                                    fi,
+                                    ValType::I64,
+                                    ValFact::SmallInt { lo: mult, hi: mult },
+                                );
+                                out.push(SsaInstr::ConstSmall { dst: mc, val: mult });
+                                out.push(SsaInstr::Mul {
+                                    dst: shadow[d],
+                                    lhs: sx,
+                                    rhs: mc,
+                                    overflow: Some(BlockId(d_blk)),
+                                });
+                            } else {
+                                out.push(SsaInstr::Prim {
+                                    dsts: singleton(shadow[d]),
+                                    op: PrimOp::IntBitOp(bop),
+                                    args: singleton(sx),
+                                    fail: None,
+                                });
+                            }
+                            out.push(SsaInstr::BoxI64 { dst: ds[0], src: shadow[d] });
+                            handled = true;
+                        }
                         _ => {}
                     }
                 }
                 if !handled {
-                    out.push(ins);
+                    if let Some(cmp_i64) = rewrite_spec_cmp(&old[i], &shadow) {
+                        out.push(cmp_i64);
+                    } else {
+                        out.push(ins);
+                    }
                 }
                 i += 1;
             }
@@ -629,6 +751,50 @@ fn comparison_operands(instr: &SsaInstr) -> (ValId, ValId) {
     }
 }
 
+fn rewrite_spec_cmp(instr: &SsaInstr, shadow: &[ValId]) -> Option<SsaInstr> {
+    let (dst, lhs, rhs, is_lt) = match instr {
+        SsaInstr::CmpLt { dst, lhs, rhs } => (*dst, *lhs, *rhs, true),
+        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, false),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Cmp(c),
+            args,
+            fail: None,
+        } if dsts.len() == 1
+            && args.len() == 2
+            && matches!(
+                c,
+                crate::ssa::CmpOp::Lt | crate::ssa::CmpOp::EqExact | crate::ssa::CmpOp::Eq
+            ) =>
+        {
+            (dsts[0], args[0], args[1], *c == crate::ssa::CmpOp::Lt)
+        }
+        _ => return None,
+    };
+    let li = lhs.0 as usize;
+    let ri = rhs.0 as usize;
+    if li < shadow.len() && ri < shadow.len() {
+        let sl = shadow[li];
+        let sr = shadow[ri];
+        if sl.0 != u32::MAX && sr.0 != u32::MAX {
+            return Some(if is_lt {
+                SsaInstr::CmpLt {
+                    dst,
+                    lhs: sl,
+                    rhs: sr,
+                }
+            } else {
+                SsaInstr::CmpEq {
+                    dst,
+                    lhs: sl,
+                    rhs: sr,
+                }
+            });
+        }
+    }
+    None
+}
+
 fn mark_comparison_inputs(
     f: &SsaFunction, defs: &[DefSite], body: &BitSet, speculated: &BitSet, checked: &mut BitSet,
     instr: &SsaInstr,
@@ -652,11 +818,11 @@ fn classify_spec_instr(
     if defs.len() == 1 {
         let dst = defs[0];
         let slot = dst.0 as usize;
-        let kind = arith_kind(instr, &f.val_types);
+        let kind = arith_kind(instr, &f.val_types, fx, fi);
         kinds[slot] = if kind == Kind::No
             && f.val_types[slot] == ValType::Term
             && facts::int_range(fx.val(fi, dst)).is_some()
-            && arith_operand_in_body(f, body, dst)
+            && arith_operand_in_body(f, fx, fi, body, dst)
         {
             Kind::Fix
         } else {
@@ -672,8 +838,8 @@ fn mark_param_kind(f: &SsaFunction, param: ValId, kind: &mut [Kind]) {
     }
 }
 
-/// Is `v` an operand of a primitive other than a comparison (e.g. a match context)? Such
-/// a param is not an integer worth carrying unboxed.
+/// Is `v` an operand of a primitive other than a comparison or integer bitwise op
+/// (e.g. a match context)? Such a param is not an integer worth carrying unboxed.
 fn used_as_prim_operand(f: &SsaFunction, v: ValId) -> bool {
     let mut hit = false;
     let mut b = 0;
@@ -681,11 +847,9 @@ fn used_as_prim_operand(f: &SsaFunction, v: ValId) -> bool {
         let mut i = 0;
         while i < f.blocks[b].instrs.len() {
             if let SsaInstr::Prim { op, args, .. } = &f.blocks[b].instrs[i] {
-                let cmp = match op {
-                    PrimOp::Cmp(_) => true,
-                    _ => false,
-                };
-                if !cmp {
+                let ok_prim = matches!(op, PrimOp::Cmp(_) | PrimOp::IntBitOp(_))
+                    || is_int_bit_bif(op);
+                if !ok_prim {
                     let mut k = 0;
                     while k < args.len() {
                         if args[k] == v {
@@ -888,18 +1052,32 @@ fn self_carried(f: &SsaFunction, edges: &[Vec<(u32, u32)>], body: &BitSet, h: us
     ok
 }
 
-/// Is `v` an operand of a `Term` `Add/Sub/Mul` in the loop body?
-fn arith_operand_in_body(f: &SsaFunction, body: &BitSet, v: ValId) -> bool {
+/// Is `v` an operand of a `Term` `Add/Sub/Mul` or bitwise op in the loop body?
+fn arith_operand_in_body(
+    f: &SsaFunction,
+    fx: &Facts,
+    fi: usize,
+    body: &BitSet,
+    v: ValId,
+) -> bool {
     let mut hit = false;
     let mut b = 0;
     while b < f.blocks.len() {
         if body.contains(b) {
             let mut i = 0;
             while i < f.blocks[b].instrs.len() {
-                if let Kind::Arith(_, l, r) = arith_kind(&f.blocks[b].instrs[i], &f.val_types) {
-                    if l == v || r == v {
-                        hit = true;
+                match arith_kind(&f.blocks[b].instrs[i], &f.val_types, fx, fi) {
+                    Kind::Arith(_, l, r) | Kind::BitBin(_, l, r) => {
+                        if l == v || r == v {
+                            hit = true;
+                        }
                     }
+                    Kind::BitUn(_, x) => {
+                        if x == v {
+                            hit = true;
+                        }
+                    }
+                    _ => {}
                 }
                 i += 1;
             }
@@ -913,7 +1091,8 @@ fn kind_uses_value(
     f: &SsaFunction, kind: &Kind, def: &DefSite, edges: &[Vec<(u32, u32)>], value: ValId,
 ) -> bool {
     match kind {
-        Kind::Arith(_, lhs, rhs) => *lhs == value || *rhs == value,
+        Kind::Arith(_, lhs, rhs) | Kind::BitBin(_, lhs, rhs) => *lhs == value || *rhs == value,
+        Kind::BitUn(_, x) => *x == value,
         Kind::Param => match def {
             DefSite::Param { block, idx } => param_receives(f, &edges[*block as usize], *idx as usize, value),
             _ => false,
@@ -968,6 +1147,28 @@ fn proven(fx: &Facts, fi: usize, op: u8, l: ValId, r: ValId) -> bool {
     }
 }
 
+fn bit_bin_proven(fx: &Facts, fi: usize, l: ValId, r: ValId) -> bool {
+    facts::int_range(fx.val(fi, l)).is_some() && facts::int_range(fx.val(fi, r)).is_some()
+}
+
+fn bit_un_proven(fx: &Facts, fi: usize, bop: IntBitOp, x: ValId) -> bool {
+    let xf = fx.val(fi, x);
+    match bop {
+        IntBitOp::Shl(k) => {
+            facts::int_range(facts::shift_fact(
+                xf,
+                ValFact::SmallInt {
+                    lo: k as i64,
+                    hi: k as i64,
+                },
+                true,
+            ))
+            .is_some()
+        }
+        _ => facts::int_range(xf).is_some(),
+    }
+}
+
 /// Speculated value, or a `Term` value defined outside the loop body.
 fn ok_operand(f: &SsaFunction, defs: &[DefSite], body: &BitSet, s: &BitSet, v: ValId) -> bool {
     let i = v.0 as usize;
@@ -996,7 +1197,11 @@ fn free_input(f: &SsaFunction, def: &DefSite) -> bool {
 }
 
 fn is_box_or_const(instr: &SsaInstr, types: &[ValType]) -> bool {
-    matches!(arith_kind(instr, types), Kind::Box(_) | Kind::Const(_))
+    match instr {
+        SsaInstr::BoxI64 { .. } => true,
+        SsaInstr::ConstSmall { dst, .. } => types[dst.0 as usize] == ValType::Term,
+        _ => false,
+    }
 }
 
 fn mark_outer(defs: &[DefSite], region: &BitSet, outer: &mut BitSet, uses: &[ValId]) {
@@ -1200,6 +1405,11 @@ fn unroll_instr_ok(f: &SsaFunction, i: &SsaInstr) -> bool {
         SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
             f.val_types[dst.0 as usize] == ValType::I64
         }
+        SsaInstr::Prim {
+            op: PrimOp::IntBitOp(_),
+            fail: None,
+            ..
+        } => true,
         _ => false,
     }
 }

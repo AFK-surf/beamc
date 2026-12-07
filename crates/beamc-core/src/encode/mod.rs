@@ -1705,7 +1705,8 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
         | PrimOp::FloatArithUnchecked(_)
         | PrimOp::Bif { .. }
         | PrimOp::FloatCmp(_)
-        | PrimOp::FloatTrunc { .. } => {
+        | PrimOp::FloatTrunc { .. }
+        | PrimOp::IntBitOp(_) => {
             PRIM_OP_CORE_ONLY
         }
         PrimOp::FloatArith(f) => {

@@ -867,6 +867,23 @@ fn put_prim(w: &mut W, p: &PrimOp) {
             w.u32(*mod_atom);
             w.u32(*fun_atom);
         }
+        PrimOp::IntBitOp(bop) => {
+            w.u8(52);
+            match bop {
+                beamc_core::ssa::IntBitOp::Band => w.u8(0),
+                beamc_core::ssa::IntBitOp::Bor => w.u8(1),
+                beamc_core::ssa::IntBitOp::Bxor => w.u8(2),
+                beamc_core::ssa::IntBitOp::Bnot => w.u8(3),
+                beamc_core::ssa::IntBitOp::Shl(k) => {
+                    w.u8(4);
+                    w.u8(*k);
+                }
+                beamc_core::ssa::IntBitOp::Sar(k) => {
+                    w.u8(5);
+                    w.u8(*k);
+                }
+            }
+        }
     }
 }
 
@@ -993,6 +1010,15 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
             mod_atom: r.u32()?,
             fun_atom: r.u32()?,
         },
+        52 => PrimOp::IntBitOp(match r.u8()? {
+            0 => beamc_core::ssa::IntBitOp::Band,
+            1 => beamc_core::ssa::IntBitOp::Bor,
+            2 => beamc_core::ssa::IntBitOp::Bxor,
+            3 => beamc_core::ssa::IntBitOp::Bnot,
+            4 => beamc_core::ssa::IntBitOp::Shl(r.u8()?),
+            5 => beamc_core::ssa::IntBitOp::Sar(r.u8()?),
+            _ => return None,
+        }),
         _ => return None,
     })
 }
