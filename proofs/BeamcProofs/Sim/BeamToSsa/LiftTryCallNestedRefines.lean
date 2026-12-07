@@ -1,6 +1,8 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSource
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSsa
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallRefines
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedSavedUnwind
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSaved
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 
@@ -32,28 +34,29 @@ private theorem raises (stage : Stage) (value : FullVal) (extra : Nat) :
   arithmetic_raise (op := .Add) (source_arithmetic value extra) (target_arithmetic stage value extra)
     rfl (target_read stage value extra) (fun _ _ => .inl (by intro impossible; cases impossible))
 
-theorem source_unwinds (stage : Stage) (value : FullVal) (extra : Nat) :
-    sourceStep runtime raw (source value extra 10) = .next [] (beamCaught value (extra + 1)) := by
-  let state := source value extra 10
-  obtain ⟨stacked, _, middleClear, _, callerHandler, _⟩ := fault_stacks stage value extra
-  have skipped : ∀ prior ∈ [sourceMiddle], prior.frame.handlers = [] := by
-    simpa only [List.forall_mem_singleton] using middleClear
-  rw [(raises stage value extra).1, State.raise, stacked]
-  exact LiftSsaExt.unwind_to_saved_handler state.process badarith state.frame [sourceMiddle] []
-    (sourceCaller value) sourceHandler [] rfl skipped callerHandler
+theorem source_unwinds (_stage : Stage) (value : FullVal) (extra : Nat) :
+    sourceStep runtime raw (source value extra 10) = .next [] (beamCaught value (extra + 1)) :=
+  source_steps value extra 10 (by decide)
 
 theorem target_unwinds (stage : Stage) (value : FullVal) (extra : Nat) :
     LiftSsaExt.step runtime (code stage) (target stage value extra (faultIndex stage)) =
       .next [] (ssaCaught stage value extra) := by
-  let state := target stage value extra (faultIndex stage)
-  have clear : state.frame.handlers = [] := by cases stage <;> rfl
-  obtain ⟨_, stacked, _, middleClear, _, callerHandler⟩ := fault_stacks stage value extra
-  have skipped : ∀ prior ∈ [targetMiddle stage], prior.frame.handlers = [] := by
+  let s := source value extra 10
+  let t := target stage value extra (faultIndex stage)
+  have clear : t.frame.handlers = [] := by cases stage <;> rfl
+  obtain ⟨sourceStack, targetStack, _, middleClear, _, callerHandler⟩ := fault_stacks stage value extra
+  have sourceRun := source_unwinds stage value extra
+  rw [(raises stage value extra).1, State.raise, sourceStack] at sourceRun
+  obtain ⟨arrived, _, run, _⟩ := unwind_paired_frames (fun agree => agree) (saved_protection stage value)
+    (rightProcess := t.process) (rightFrame := t.frame) rfl clear sourceRun
+  have skipped : ∀ caller ∈ [targetMiddle stage], caller.frame.handlers = [] := by
     simpa only [List.forall_mem_singleton] using middleClear
-  rw [(raises stage value extra).2, State.raise, stacked]
-  have unwind := LiftSsaExt.unwind_to_saved_handler state.process badarith state.frame [targetMiddle stage] []
+  have named := LiftSsaExt.unwind_to_saved_handler t.process badarith t.frame [targetMiddle stage] []
     (targetCaller stage value) stage.callEdge.handler [] clear skipped callerHandler
-  cases stage <;> exact unwind
+  have identified : arrived = ssaCaught stage value extra := by
+    cases stage <;> exact (TracedStep.next_deterministic run named).2
+  rw [(raises stage value extra).2, State.raise, targetStack, ← identified]
+  exact run
 
 /-- The raise skips g's unprotected continuation and restores f's saved Y0.
 The landing state agreement refers to the same core as the projected code. -/
