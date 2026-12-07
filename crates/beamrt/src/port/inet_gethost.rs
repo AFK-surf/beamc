@@ -199,6 +199,12 @@ fn lookup_name(unit: u8, name: &[u8]) -> Answer {
             names.push(unsafe { CStr::from_ptr(entry.ai_canonname) }.to_bytes().to_vec());
         }
     }
+    // Not every C library gives a canonical name (for a numeric name, say). The C program
+    // then sends no name and `inet_gethost_native` puts the name asked for in its place:
+    // sending that name gives the same host entry.
+    if names.is_empty() {
+        names.push(name.as_bytes().to_vec());
+    }
     Answer::Host { unit, addresses, names }
 }
 
@@ -282,6 +288,15 @@ pub(super) fn workers(args: &[String]) -> usize {
 
 type Resolve = dyn Fn(&Lookup) -> Answer + Send + Sync;
 type Reply = dyn Fn(Vec<u8>) + Send + Sync;
+/// Starts a thread running [`work`].
+type Spawn = dyn Fn(Arc<Shared>) -> std::io::Result<()> + Send;
+
+fn spawn_worker(shared: Arc<Shared>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("beamrt-inet-gethost".into())
+        .spawn(move || work(&shared))
+        .map(drop)
+}
 
 struct Shared {
     jobs: Mutex<Receiver<(u32, Lookup)>>,
@@ -303,15 +318,23 @@ pub(super) struct Resolver {
     shared: Arc<Shared>,
     workers: usize,
     started: usize,
+    spawn: Box<Spawn>,
 }
 
 impl Resolver {
-    /// `reply` is given each reply packet (without its length header), from a worker.
+    /// `reply` is given each reply packet (without its length header), from a worker
+    /// thread: never from within [`Resolver::command`], whose caller may hold what
+    /// `reply` needs.
     pub(super) fn new(workers: usize, reply: Box<Reply>) -> Self {
-        Self::with_resolver(workers, Box::new(resolve), reply)
+        Self::with(workers, Box::new(resolve), reply, Box::new(spawn_worker))
     }
 
-    fn with_resolver(workers: usize, resolve: Box<Resolve>, reply: Box<Reply>) -> Self {
+    fn with(
+        workers: usize,
+        resolve: Box<Resolve>,
+        reply: Box<Reply>,
+        spawn: Box<Spawn>,
+    ) -> Self {
         let (jobs, queue) = channel();
         Self {
             jobs,
@@ -325,11 +348,14 @@ impl Resolver {
             }),
             workers: workers.max(1),
             started: 0,
+            spawn,
         }
     }
 
-    /// One packet from the port's owner. Never blocks on a lookup.
-    pub(super) fn command(&mut self, packet: &[u8]) {
+    /// One packet from the port's owner. Never blocks on a lookup and never calls `reply`:
+    /// a reply there is to give at once is returned, for the caller to deliver.
+    #[must_use]
+    pub(super) fn command(&mut self, packet: &[u8]) -> Option<Vec<u8>> {
         match parse(packet) {
             Request::Ignored => {}
             Request::Cancel { serial } => {
@@ -345,23 +371,24 @@ impl Resolver {
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(serial, false);
                 if self.shared.idle.load(Ordering::Acquire) == 0 && self.started < self.workers {
-                    let shared = self.shared.clone();
-                    let spawned = std::thread::Builder::new()
-                        .name("beamrt-inet-gethost".into())
-                        .spawn(move || work(&shared));
                     // Without a thread to spare the request waits for a worker; without
                     // any worker it is answered now, as the resolver being unavailable.
-                    if spawned.is_ok() {
+                    if (self.spawn)(self.shared.clone()).is_ok() {
                         self.started += 1;
                     } else if self.started == 0 {
-                        self.shared.finish(serial, &Answer::Error(TRY_AGAIN));
-                        return;
+                        self.shared
+                            .pending
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&serial);
+                        return Some(encode(serial, &Answer::Error(TRY_AGAIN)));
                     }
                 }
                 // The queue's other end lives as long as `self.shared`.
                 let _ = self.jobs.send((serial, lookup));
             }
         }
+        None
     }
 }
 
@@ -567,7 +594,7 @@ mod tests {
         // Held by the resolver's closures: free again once every worker has ended.
         let alive = Arc::new(());
         let held = alive.clone();
-        let resolver = Resolver::with_resolver(
+        let resolver = Resolver::with(
             workers,
             Box::new(move |lookup| {
                 let _held = &held;
@@ -584,6 +611,7 @@ mod tests {
             Box::new(move |reply| {
                 let _ = replies.lock().unwrap().send(reply);
             }),
+            Box::new(spawn_worker),
         );
         (resolver, release, received, alive)
     }
@@ -596,9 +624,9 @@ mod tests {
     fn lookups_run_on_workers_and_reply_with_their_serial() {
         let (mut resolver, release, received, _alive) = gated(2);
         // Nothing is answered while the lookups are waiting: the caller is not blocked.
-        resolver.command(&by_name(1, PROTO_IPV4, "a"));
-        resolver.command(&by_name(2, PROTO_IPV6, "b"));
-        resolver.command(&request(3, &[OP_GETHOSTBYADDR, 7, 1, 2, 3, 4]));
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "a"));
+        let _ = resolver.command(&by_name(2, PROTO_IPV6, "b"));
+        let _ = resolver.command(&request(3, &[OP_GETHOSTBYADDR, 7, 1, 2, 3, 4]));
         assert_eq!(
             received.recv_timeout(Duration::from_millis(50)),
             Err(RecvTimeoutError::Timeout)
@@ -625,13 +653,13 @@ mod tests {
     #[test]
     fn a_cancelled_request_is_not_answered() {
         let (mut resolver, release, received, _alive) = gated(1);
-        resolver.command(&by_name(1, PROTO_IPV4, "running"));
-        resolver.command(&by_name(2, PROTO_IPV4, "queued"));
-        resolver.command(&by_name(3, PROTO_IPV4, "kept"));
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "running"));
+        let _ = resolver.command(&by_name(2, PROTO_IPV4, "queued"));
+        let _ = resolver.command(&by_name(3, PROTO_IPV4, "kept"));
         // One while its lookup runs, one before it started; an unknown serial is nothing.
-        resolver.command(&request(1, &[OP_CANCEL_REQUEST]));
-        resolver.command(&request(2, &[OP_CANCEL_REQUEST]));
-        resolver.command(&request(99, &[OP_CANCEL_REQUEST]));
+        let _ = resolver.command(&request(1, &[OP_CANCEL_REQUEST]));
+        let _ = resolver.command(&request(2, &[OP_CANCEL_REQUEST]));
+        let _ = resolver.command(&request(99, &[OP_CANCEL_REQUEST]));
         // The cancelled queued request does not reach the resolver: two lookups run.
         release.send(()).unwrap();
         release.send(()).unwrap();
@@ -643,23 +671,58 @@ mod tests {
         );
         assert!(resolver.shared.pending.lock().unwrap().is_empty());
         // The serial of a cancelled request can be used again.
-        resolver.command(&by_name(1, PROTO_IPV4, "again"));
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "again"));
         release.send(()).unwrap();
         assert_eq!(serial_of(&received.recv_timeout(Duration::from_secs(10)).unwrap()), 1);
+    }
+
+    /// The caller of `command` holds the port's lock, which `reply` takes: a request that
+    /// cannot be given to any worker is answered by `command`'s result, not by `reply`.
+    #[test]
+    fn without_any_worker_the_reply_is_returned_and_not_sent() {
+        let replied = Arc::new(AtomicBool::new(false));
+        let seen = replied.clone();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counted = attempts.clone();
+        let mut resolver = Resolver::with(
+            2,
+            Box::new(resolve),
+            Box::new(move |_| seen.store(true, Ordering::Release)),
+            Box::new(move |_| {
+                counted.fetch_add(1, Ordering::AcqRel);
+                Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+            }),
+        );
+        assert_eq!(
+            resolver.command(&by_name(7, PROTO_IPV4, "localhost")),
+            Some(encode(7, &Answer::Error(TRY_AGAIN)))
+        );
+        // Nothing is left of the request, and the next one tries for a worker again.
+        assert!(resolver.shared.pending.lock().unwrap().is_empty());
+        assert_eq!(
+            resolver.command(&by_name(8, PROTO_IPV6, "localhost")),
+            Some(encode(8, &Answer::Error(TRY_AGAIN)))
+        );
+        assert_eq!(attempts.load(Ordering::Acquire), 2);
+        assert_eq!(resolver.started, 0);
+        assert!(!replied.load(Ordering::Acquire));
+        // Requests that are never answered return nothing.
+        assert_eq!(resolver.command(&request(7, &[OP_CANCEL_REQUEST])), None);
+        assert_eq!(resolver.command(&request(u32::MAX, &[OP_CONTROL, 0, 0, 0, 0, 1])), None);
     }
 
     #[test]
     fn closing_the_port_ends_the_workers_without_a_reply() {
         let (mut resolver, release, received, alive) = gated(3);
-        resolver.command(&by_name(1, PROTO_IPV4, "running"));
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "running"));
         // Wait for the lookup to be running: the next requests start two more workers.
         while resolver.shared.idle.load(Ordering::Acquire) != 0
             || resolver.shared.pending.lock().unwrap().is_empty()
         {
             std::thread::yield_now();
         }
-        resolver.command(&by_name(2, PROTO_IPV4, "queued"));
-        resolver.command(&by_name(3, PROTO_IPV4, "queued"));
+        let _ = resolver.command(&by_name(2, PROTO_IPV4, "queued"));
+        let _ = resolver.command(&by_name(3, PROTO_IPV4, "queued"));
         assert!(resolver.started >= 2);
         drop(resolver);
         // The lookups in progress end, then every worker does: nothing is replied, and

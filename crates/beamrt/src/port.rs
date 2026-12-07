@@ -1271,7 +1271,13 @@ fn enqueue_command(
         // The port's packet framing is between it and the program: a request is one packet.
         port.bytes_out
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        resolver.command(&bytes);
+        // The workers' replies take this port's lock: one there is to give at once is
+        // delivered here, after the lock is released.
+        let immediate = resolver.command(&bytes);
+        drop(st);
+        if let Some(reply) = immediate {
+            deliver_data(port, owner, &reply);
+        }
         return Ok(true);
     }
     let framed = if port.opts.packet == 0 {
