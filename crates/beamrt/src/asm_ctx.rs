@@ -28,7 +28,7 @@ use crate::process::{
     ProcessCtx, OFF_CS_REGS, OFF_RESUME_ARGS, OFF_RESUME_FN, OFF_RET_VAL, OFF_SWITCH_SP,
     OFF_YIELD_REASON, Y_EXIT,
 };
-use crate::term::local_fun_layout;
+use crate::term::{export_fun_layout, local_fun_layout};
 use beamc_core::abi;
 use std::sync::Mutex;
 
@@ -3520,8 +3520,8 @@ macro_rules! compiled_thunks {
     (@callee $name:ident, exports::beamrt_apply_fun) => {
         compiled_thunks!(@os_body [] apply_fun_on_os, crate::exports::beamrt_apply_fun);
 
-        /// Resolve a local closure without leaving the process stack. Preserve the
-        /// resolver arguments and the caller's return address on every slow edge.
+        /// Resolve a local closure or external export fun without leaving the process stack.
+        /// Preserve the resolver arguments and the caller's return address on every slow edge.
         ///
         /// # Safety
         /// Requires the compiled BEAM ABI and a valid tagged term in the second
@@ -3531,6 +3531,9 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             // HDR_FUN is [header, FunEntry pointer, captures...]. The header's
             // arity includes the descriptor word. Only copy into inline x slots.
+            // HDR_EXPORT is [header(arity=3), module_atom, function_atom, arity_small];
+            // after verifying its arity matches `call_arity`, tail-jump into
+            // `beamrt_apply_mfa_thunk` to reuse the per-process fast MFA cache.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 "mov eax, esi",
@@ -3541,7 +3544,7 @@ macro_rules! compiled_thunks {
                 "mov eax, r10d",
                 "and eax, {subtag_mask}",
                 "cmp eax, {fun}",
-                "jne 4f",
+                "jne 5f",
                 "mov r11, [rsi + {entry}]",
                 "mov eax, [r11 + {arity}]",
                 "cmp rdx, rax",
@@ -3572,18 +3575,44 @@ macro_rules! compiled_thunks {
                 "ret",
                 "4:",
                 "jmp {slow}",
+                "5:",
+                "cmp eax, {export}",
+                "jne 4b",
+                "shr r10, {arity_shift}",
+                "cmp r10, {export_hdr_arity}",
+                "jne 4b",
+                "mov rcx, [rsi + {export_arity}]",
+                "mov eax, ecx",
+                "and eax, {small_mask}",
+                "cmp eax, {small_tag}",
+                "jne 4b",
+                "sar rcx, {small_shift}",
+                "cmp rcx, rdx",
+                "jne 4b",
+                "mov rdx, [rsi + {export_fun}]",
+                "mov rsi, [rsi + {export_mod}]",
+                "jmp {apply_mfa}",
                 primary_mask = const abi::TAG_PRIMARY_MASK,
                 boxed = const abi::TAG_PRIMARY_BOXED,
                 subtag_mask = const local_fun_layout::SUBTAG_MASK,
                 fun = const local_fun_layout::SUBTAG,
+                export = const export_fun_layout::SUBTAG,
+                export_hdr_arity = const export_fun_layout::ARITY,
                 arity_shift = const local_fun_layout::ARITY_SHIFT,
                 entry = const local_fun_layout::ENTRY,
                 arity = const core::mem::offset_of!(crate::term::FunEntry, arity),
                 code = const core::mem::offset_of!(crate::term::FunEntry, code),
                 free = const local_fun_layout::CAPTURES,
+                export_mod = const export_fun_layout::MODULE,
+                export_fun = const export_fun_layout::FUNCTION,
+                export_arity = const export_fun_layout::ARITY_TERM,
+                small_mask = const abi::TAG_SMALL_MASK,
+                small_tag = const abi::TAG_SMALL,
+                small_shift = const abi::SMALL_SHIFT,
                 xregs = const abi::CTX_OFF_X_REGS,
                 limit = const abi::CTX_X_REG_COUNT,
                 slow = sym apply_fun_on_os,
+                apply_mfa = sym beamrt_apply_mfa_thunk,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3593,7 +3622,7 @@ macro_rules! compiled_thunks {
                 "ldur x9, [x1, #-{boxed}]",
                 "and x10, x9, #{subtag_mask}",
                 "cmp x10, #{fun}",
-                "b.ne 4f",
+                "b.ne 5f",
                 "ldur x11, [x1, #{entry}]",
                 "ldr w10, [x11, #{arity}]",
                 "cmp x2, x10",
@@ -3621,18 +3650,44 @@ macro_rules! compiled_thunks {
                 "ret",
                 "4:",
                 "b {slow}",
+                "5:",
+                "cmp x10, #{export}",
+                "b.ne 4b",
+                "lsr x9, x9, #{arity_shift}",
+                "cmp x9, #{export_hdr_arity}",
+                "b.ne 4b",
+                "ldur x11, [x1, #{export_arity}]",
+                "and x10, x11, #{small_mask}",
+                "cmp x10, #{small_tag}",
+                "b.ne 4b",
+                "asr x11, x11, #{small_shift}",
+                "cmp x11, x2",
+                "b.ne 4b",
+                "mov x3, x2",
+                "ldur x2, [x1, #{export_fun}]",
+                "ldur x1, [x1, #{export_mod}]",
+                "b {apply_mfa}",
                 primary_mask = const abi::TAG_PRIMARY_MASK,
                 boxed = const abi::TAG_PRIMARY_BOXED,
                 subtag_mask = const local_fun_layout::SUBTAG_MASK,
                 fun = const local_fun_layout::SUBTAG,
+                export = const export_fun_layout::SUBTAG,
+                export_hdr_arity = const export_fun_layout::ARITY,
                 arity_shift = const local_fun_layout::ARITY_SHIFT,
                 entry = const local_fun_layout::ENTRY,
                 free = const local_fun_layout::CAPTURES,
                 arity = const core::mem::offset_of!(crate::term::FunEntry, arity),
                 code = const core::mem::offset_of!(crate::term::FunEntry, code),
+                export_mod = const export_fun_layout::MODULE,
+                export_fun = const export_fun_layout::FUNCTION,
+                export_arity = const export_fun_layout::ARITY_TERM,
+                small_mask = const abi::TAG_SMALL_MASK,
+                small_tag = const abi::TAG_SMALL,
+                small_shift = const abi::SMALL_SHIFT,
                 xregs = const abi::CTX_OFF_X_REGS,
                 limit = const abi::CTX_X_REG_COUNT,
                 slow = sym apply_fun_on_os,
+                apply_mfa = sym beamrt_apply_mfa_thunk,
             );
         }
     };
@@ -5563,5 +5618,80 @@ mod tests {
             Some(crate::atom::atom("killed"))
         );
         free_stack(stack);
+    }
+
+    #[test]
+    fn apply_fun_thunk_resolves_cached_export_inline_without_os_switch() {
+        use crate::exports::{fast_mfa, EXPORT_GENERATION};
+        use crate::heap;
+        use core::sync::atomic::Ordering;
+
+        let g = crate::scheduler::TestProcGuard::register(990_205);
+        let p = unsafe { g.cell.proc_mut() };
+        let m = crate::atom::atom("asm_ctx_export_fast_mod");
+        let fns = [
+            (crate::atom::atom("exp0"), 0u32, 0x1000usize),
+            (crate::atom::atom("exp1"), 1u32, 0x2000usize),
+            (crate::atom::atom("exp2"), 2u32, 0x3000usize),
+            (crate::atom::atom("exp3"), 3u32, 0x4000usize),
+        ];
+
+        let mut cache = Box::new(fast_mfa::Cache::new());
+        cache.generation = EXPORT_GENERATION.load(Ordering::Acquire);
+        for &(f, arity, xentry) in &fns {
+            let packed = m.0 | (f.0 << fast_mfa::ATOM_BITS) | ((arity as u64) << (2 * fast_mfa::ATOM_BITS));
+            let index = (packed.wrapping_mul(fast_mfa::HASH) >> fast_mfa::INDEX_SHIFT) as usize;
+            cache.entries[index] = fast_mfa::Entry { key: packed, xentry };
+        }
+        p.fast_mfa_cache = &mut *cache as *mut fast_mfa::Cache;
+        // Null sched_os_sp ensures any accidental slow-path OS-stack switch would crash.
+        p.ctx.sched_os_sp = core::ptr::null_mut();
+
+        for &(f, arity, expected) in &fns {
+            let export_fun = heap::make_export(p, m, f, arity);
+            p.ctx.saved_pc = 0;
+            let ctx_ptr = p.ctx_ptr();
+            let heap_top = p.ctx.heap_top;
+            let ret: u64;
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                core::arch::asm!(
+                    "push r15",
+                    "push r13",
+                    "mov r15, rdi",
+                    "mov r13, r8",
+                    "call {thunk}",
+                    "pop r13",
+                    "pop r15",
+                    in("rdi") ctx_ptr,
+                    in("rsi") export_fun.0,
+                    in("rdx") arity as u64,
+                    in("r8") heap_top,
+                    thunk = sym beamrt_apply_fun_thunk,
+                    lateout("rax") ret,
+                    clobber_abi("C"),
+                );
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                core::arch::asm!(
+                    "stp x26, x28, [sp, #-16]!",
+                    "mov x28, x0",
+                    "mov x26, x4",
+                    "bl {thunk}",
+                    "ldp x26, x28, [sp], #16",
+                    in("x0") ctx_ptr,
+                    in("x1") export_fun.0,
+                    in("x2") arity as u64,
+                    in("x4") heap_top,
+                    thunk = sym beamrt_apply_fun_thunk,
+                    lateout("x0") ret,
+                    clobber_abi("C"),
+                );
+            }
+            assert_eq!(ret as usize, expected, "cached export arity {arity}");
+            assert_eq!(p.ctx.saved_pc, 0, "cached export arity {arity} must stay on BEAM stack");
+        }
+        p.fast_mfa_cache = core::ptr::null_mut();
     }
 }

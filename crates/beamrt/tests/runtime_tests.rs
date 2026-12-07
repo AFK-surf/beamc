@@ -1028,9 +1028,22 @@ mod fake_compiled {
         });
     }
 
+    /// A boxed-ABI "compiled" export: `const_zero() -> 42`.
+    pub extern "C" fn const_zero(_ctx: *mut ProcessCtx) -> u64 {
+        Eterm::small(42).0
+    }
+
     /// A boxed-ABI "compiled" export: `add_one(X) -> X + 1`.
     pub extern "C" fn add_one(ctx: *mut ProcessCtx) -> u64 {
         unsafe { beamrt_bif_add(ctx, (*ctx).x_regs[0], Eterm::small(1).0) }
+    }
+
+    /// A boxed-ABI "compiled" export: `add_three(A, B, C) -> A + B + C`.
+    pub extern "C" fn add_three(ctx: *mut ProcessCtx) -> u64 {
+        unsafe {
+            let ab = beamrt_bif_add(ctx, (*ctx).x_regs[0], (*ctx).x_regs[1]);
+            beamrt_bif_add(ctx, ab, (*ctx).x_regs[2])
+        }
     }
 
     /// Closure body: `fun(X) -> X + Free end` (free variable in x1).
@@ -1227,6 +1240,120 @@ fn compiled_resolver_falls_back_for_missing_code_and_other_fun_shapes() {
         let fun = from_nif(decoded, p.process());
         assert_eq!(resolve(p, fun, 1), 0);
         assert_eq!(p.x(1), Eterm::small(67), "existing null-entry resolution copied captures");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn compiled_resolver_uses_fast_mfa_cache_for_export_funs() {
+    use beamc_core::abi;
+    use beamrt::asm_ctx::beamrt_call_xentry;
+    use beamrt::exports::{register_export, xret_addr};
+
+    let m = a("export_fast_path_mod");
+    let f0 = a("f0");
+    let f1 = a("f1");
+    let f2 = a("f2");
+    let f3 = a("f3");
+    let t0 = fake_compiled::const_zero as *const () as usize;
+    let t1 = fake_compiled::add_one as *const () as usize;
+    let t2 = fake_compiled::add_free as *const () as usize;
+    let t3 = fake_compiled::add_three as *const () as usize;
+    register_export(m, f0, 0, t0);
+    register_export(m, f1, 1, t1);
+    register_export(m, f2, 2, t2);
+    register_export(m, f3, 3, t3);
+
+    let r = run(move |p| {
+        let probe = fake_compiled::resolve_fun_probe as *const () as usize;
+
+        // Arity 0, 1, 2, 3 compiled exports: first call warms fast_mfa_cache;
+        // second call resolves inline on the process stack (saved_pc == 0).
+        for (fname, arity, expected_entry) in [(f0, 0u32, t0), (f1, 1, t1), (f2, 2, t2), (f3, 3, t3)]
+        {
+            let export_fun = heap::make_export(p.process(), m, fname, arity);
+            let root = p.push_root(export_fun);
+            p.gc(true);
+            let export_fun = p.root(root);
+
+            // Resolve export fun and invoke it as a higher-order function.
+            p.set_x(0, export_fun);
+            p.set_x(1, Eterm::small(arity as i64));
+            p.process().ctx.exc_class = abi::EXC_NONE;
+            p.process().ctx.saved_pc = 0;
+            let entry2 = unsafe { beamrt_call_xentry(p.process().ctx_ptr(), probe) } as usize;
+            assert_eq!(entry2, expected_entry, "export arity {arity}");
+
+            // Higher-order invocation through the resolved entry produces exact results.
+            match arity {
+                0 => {
+                    let res = unsafe { beamrt_call_xentry(p.process().ctx_ptr(), entry2) };
+                    assert_eq!(Eterm(res), Eterm::small(42));
+                }
+                1 => {
+                    p.set_x(0, Eterm::small(9));
+                    let res = unsafe { beamrt_call_xentry(p.process().ctx_ptr(), entry2) };
+                    assert_eq!(Eterm(res), Eterm::small(10));
+                }
+                2 => {
+                    p.set_x(0, Eterm::small(17));
+                    p.set_x(1, Eterm::small(25));
+                    let res = unsafe { beamrt_call_xentry(p.process().ctx_ptr(), entry2) };
+                    assert_eq!(Eterm(res), Eterm::small(42));
+                }
+                3 => {
+                    p.set_x(0, Eterm::small(10));
+                    p.set_x(1, Eterm::small(20));
+                    p.set_x(2, Eterm::small(12));
+                    let res = unsafe { beamrt_call_xentry(p.process().ctx_ptr(), entry2) };
+                    assert_eq!(Eterm(res), Eterm::small(42));
+                }
+                _ => unreachable!(),
+            }
+            let _ = p.pop_root();
+        }
+
+        // Wrong arity on HDR_EXPORT must fall back to apply_fun_on_os and raise badarity.
+        let exp2 = heap::make_export(p.process(), m, f2, 2);
+        for wrong_arity in [0i64, 1, 3] {
+            p.set_x(0, exp2);
+            p.set_x(1, Eterm::small(wrong_arity));
+            let ctx = &mut p.process().ctx;
+            ctx.exc_class = abi::EXC_NONE;
+            ctx.saved_pc = 0;
+            let entry = unsafe { beamrt_call_xentry(ctx, probe) };
+            assert_eq!(entry, 0, "wrong arity {wrong_arity} must fail");
+            assert_ne!(ctx.saved_pc, 0, "badarity must go through slow path");
+            assert!(
+                format!("{}", Eterm(ctx.exc_reason)).starts_with("{badarity,"),
+                "expected badarity, got {}",
+                Eterm(ctx.exc_reason)
+            );
+        }
+
+        // Undefined export with matching arity must fall back to apply_mfa_on_os and raise undef.
+        let missing = heap::make_export(p.process(), a("no_such_export_mod"), a("missing"), 2);
+        p.set_x(0, missing);
+        p.set_x(1, Eterm::small(2));
+        let ctx = &mut p.process().ctx;
+        ctx.exc_class = abi::EXC_NONE;
+        ctx.saved_pc = 0;
+        let entry = unsafe { beamrt_call_xentry(ctx, probe) };
+        assert_eq!(entry, 0, "undef export must fail");
+        assert_ne!(ctx.saved_pc, 0, "undef must go through slow path");
+        assert_eq!(format!("{}", Eterm(ctx.exc_reason)), "undef");
+
+        // Cached BIF export (erlang:is_atom/1) returns xret_addr and executes cleanly.
+        let bif_exp = heap::make_export(p.process(), a("erlang"), a("is_atom"), 1);
+        for _ in 0..2 {
+            p.set_x(0, bif_exp);
+            p.set_x(1, Eterm::small(1));
+            let ctx = &mut p.process().ctx;
+            ctx.exc_class = abi::EXC_NONE;
+            ctx.saved_pc = 0;
+            let entry = unsafe { beamrt_call_xentry(ctx, probe) } as usize;
+            assert_eq!(entry, xret_addr());
+        }
     });
     assert_eq!(r, "normal");
 }
