@@ -985,12 +985,41 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
     )
 }
 
+/// Explicit whitelist of BIF arguments proven never to escape via return values, messages
+/// (e.g. `erlang:monitor/2,3` `{'DOWN', ...}`), or enumeration APIs (`persistent_term:get/0`,
+/// `erlang:registered/0`, `erlang:get_keys/0`, `ets:all/0`, `application:get_all_env/1`).
+/// Used exclusively for interprocedural `defdelegate` trampoline propagation.
 fn is_sound_trampoline_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
-    is_non_module_bif_arg(m, f, arity, arg_idx)
-        && !matches!(
-            (m, f, arity, arg_idx),
-            ("persistent_term", "put", 2, 0) | ("erlang", "register", 2, 0)
-        )
+    matches!(
+        (m, f, arity, arg_idx),
+        ("erlang", "whereis" | "unregister" | "get" | "erase" | "display", 1, 0)
+            | ("persistent_term", "get", 1 | 2, 0)
+            | ("persistent_term", "erase", 1, 0)
+            | (
+                "ets",
+                "lookup"
+                    | "insert"
+                    | "insert_new"
+                    | "delete"
+                    | "delete_object"
+                    | "lookup_element"
+                    | "member"
+                    | "update_counter"
+                    | "update_element"
+                    | "whereis"
+                    | "tab2list"
+                    | "first"
+                    | "next"
+                    | "select"
+                    | "match"
+                    | "match_object",
+                _,
+                0
+            )
+            | ("application", "get_env" | "fetch_env" | "get_key" | "unset_env", _, 1)
+            | ("Elixir.Application", "get_env" | "fetch_env" | "fetch_env!" | "delete_env", _, 1)
+            | ("io_lib", "format", 2, 1)
+    )
 }
 
 fn is_app_start_call(m: &str, f: &str, arity: u32) -> bool {
@@ -1131,7 +1160,8 @@ fn find_const_app_args_before_call(
                                         Some(EtfNode::Cons { .. } | EtfNode::Nil) => {
                                             let mut cur = term.root;
                                             let mut steps = 0usize;
-                                            while steps < 1024 {
+                                            let max_steps = term.nodes.len();
+                                            while steps < max_steps {
                                                 steps += 1;
                                                 match term.nodes.get(cur as usize) {
                                                     Some(EtfNode::Cons { head, tail }) => {

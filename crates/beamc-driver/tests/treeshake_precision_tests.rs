@@ -927,6 +927,7 @@ fn bytecode_trampoline_unique_vs_duplicate_and_escaping_storage_keys() {
 main() ->
     _ = ts_ets_wrap:lookup(ts_ets_readonly_tab_mod, k),
     _ = ts_pt_put_wrap:put(ts_pt_wrap_plugin_mod, 1),
+    _ = ts_mon_wrap:mon(process, ts_mon_wrap_plugin_mod),
     _ = ets:new(ts_ets_named_mod, [named_table]),
     _ = erlang:put(ts_pdict_key_mod, 1),
     _ = application:set_env(my_app, ts_set_env_key_mod, 1),
@@ -942,12 +943,20 @@ main() ->
             "-module(ts_pt_put_wrap).\n-export([put/2]).\nput(K, V) -> persistent_term:put(K, V).\n",
         ),
         (
+            "ts_mon_wrap",
+            "-module(ts_mon_wrap).\n-export([mon/2]).\nmon(T, N) -> erlang:monitor(T, N).\n",
+        ),
+        (
             "ts_ets_readonly_tab_mod",
             "-module(ts_ets_readonly_tab_mod).\n-export([f/0]).\nf() -> ok.\n",
         ),
         (
             "ts_pt_wrap_plugin_mod",
             "-module(ts_pt_wrap_plugin_mod).\n-export([f/0]).\nf() -> ok.\n",
+        ),
+        (
+            "ts_mon_wrap_plugin_mod",
+            "-module(ts_mon_wrap_plugin_mod).\n-export([f/0]).\nf() -> ok.\n",
         ),
         (
             "ts_ets_named_mod",
@@ -989,6 +998,10 @@ main() ->
         kept_u.contains("ts_pt_wrap_plugin_mod"),
         "persistent_term:put/2 wrapper must not skip key via trampoline! kept={kept_u:?}"
     );
+    assert!(
+        kept_u.contains("ts_mon_wrap_plugin_mod"),
+        "erlang:monitor/2 wrapper must not skip target name via trampoline! kept={kept_u:?}"
+    );
     assert!(kept_u.contains("ts_ets_named_mod"), "kept={kept_u:?}");
     assert!(kept_u.contains("ts_pdict_key_mod"), "kept={kept_u:?}");
     assert!(kept_u.contains("ts_set_env_key_mod"), "kept={kept_u:?}");
@@ -1028,7 +1041,7 @@ main() ->
     _ = ts_as_specs:all(),
     _ = application:start(started_app),
     _ = application:ensure_all_started(started3_app, temporary, serial),
-    _ = application:ensure_all_started([started_list_app]),
+    _ = application:ensure_all_started([started_list_app, started_list_app2]),
     unused_app.
 "#,
         ),
@@ -1042,6 +1055,7 @@ all() ->
         {application, started_app, [{mod, {ts_as_started_cb, []}}]},
         {application, started3_app, [{mod, {ts_as_started3_cb, []}}]},
         {application, started_list_app, [{mod, {ts_as_started_list_cb, []}}]},
+        {application, started_list_app2, [{mod, {ts_as_started_list_cb2, []}}]},
         {application, unused_app, [{mod, {ts_as_unused_cb, []}}]},
         {application, ts_as_empty_mod, []}
     ].
@@ -1062,6 +1076,10 @@ all() ->
         (
             "ts_as_started_list_cb",
             "-module(ts_as_started_list_cb).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_started_list_cb2",
+            "-module(ts_as_started_list_cb2).\n-export([start/2]).\nstart(_, _) -> ok.\n",
         ),
         (
             "ts_as_unused_cb",
@@ -1106,7 +1124,11 @@ all() ->
     );
     assert!(
         kept_s.contains("ts_as_started_list_cb"),
-        "explicit application:ensure_all_started([started_list_app]) must activate started_list_app! kept={kept_s:?}"
+        "explicit application:ensure_all_started([started_list_app, ...]) must activate started_list_app! kept={kept_s:?}"
+    );
+    assert!(
+        kept_s.contains("ts_as_started_list_cb2"),
+        "explicit application:ensure_all_started([..., started_list_app2]) must activate started_list_app2! kept={kept_s:?}"
     );
     assert!(!kept_s.contains("ts_as_unused_cb"), "kept={kept_s:?}");
 
