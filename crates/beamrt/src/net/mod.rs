@@ -161,6 +161,21 @@ impl SocketFd {
         cv_int(unsafe { libc::connect(self.as_raw_fd(), raw.ptr(), raw.len) }).map(|_| ())
     }
 
+    /// Dissolve a datagram socket's association (`connect` to `AF_UNSPEC`), as ERTS's
+    /// `inet_drv` does; what the kernel answers is ignored there too (BSDs may report
+    /// `EAFNOSUPPORT` after dissolving it).
+    pub(crate) fn disassociate(&self) {
+        let mut sa: libc::sockaddr = unsafe { std::mem::zeroed() };
+        sa.sa_family = libc::AF_UNSPEC as libc::sa_family_t;
+        unsafe {
+            libc::connect(
+                self.as_raw_fd(),
+                &sa,
+                std::mem::size_of::<libc::sockaddr>() as libc::socklen_t,
+            )
+        };
+    }
+
     pub(crate) fn connect_result(&self) -> io::Result<()> {
         match self.get_int(libc::SOL_SOCKET, libc::SO_ERROR)? {
             0 => self.name(true).map(|_| ()),
