@@ -7,13 +7,19 @@
      `IntFactsInductive.ofFactsCheck`: zero-callback bridges from production `opt.facts.check`
      and `opt.facts.check_function` directly to `IntFactsInductive` (with `.BoxI64` range
      forwarding and `exec` + `refine_arm`/`edge_arg_fact` parameter narrowing).
-  3. `ProductionOptStage.ofUnboxIntsVerified` / `ProductionOptStage.ofUnboxIntsCheckFn` and
-     composed `ProductionOptStage.ofUnboxVerified` / `ProductionOptStage.ofUnboxCheckFn`.
+  3. `intArithOperandRangeSound_of_runtime_stack`: connects `FactStackRuntime.runtime_stack_sound`
+     (`FactRuntime.checked_runtime_history`) directly to `IntArithOperandRangeSound`, covering
+     nontrivial `.Branch` interval narrowing (`opt.facts.refine_edge`), dead-edge pruning, narrow
+     `.UnboxI64` forwarding, and all `.Term`/call/literal facts with zero `hbranchUnref` / `hi64*`
+     residual premises.
+  4. `ProductionOptStage.ofUnboxIntsVerified`, `ProductionOptStage.ofUnboxIntsCheckFn`, and
+     composed `ProductionOptStage.ofUnboxVerified`.
 -/
 import BeamcProofs.Opt.Extracted.UnboxIntsDriver
 import BeamcProofs.Opt.Extracted.UnboxFloatsVerifyBridge
 import BeamcProofs.Opt.Extracted.FactCheckSoundness
 import BeamcProofs.Opt.Extracted.FactLiveSoundness
+import BeamcProofs.Opt.Extracted.FactStackRuntime
 import BeamcProofs.Opt.FactsCheckSound
 import BeamcProofs.Opt.FullPassSound.Fold.Executable
 import BeamcProofs.Ssa.VerifyDom
@@ -1483,6 +1489,168 @@ theorem IntFactsInductive.ofFactsCheck {p : ssa.SsaProgram}
 
 end FactsCheckBridge
 
+/-! ### 2b. `FactRuntime` / `FactStackRuntime` → `IntArithOperandRangeSound` (Zero `hbranchUnref` / `hi64*`) -/
+
+section FactRuntimeBridge
+
+open BeamcProofs.Opt.FullPassSound.Fold (FoldExternalEntries InstalledCodePlacement fold_direct_code)
+
+private theorem arithRow_operand_mem_blockOperands {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {op : U8} {dst l r arg : ssa.ValId} {actual : Block}
+    (harg : arg = l ∨ arg = r)
+    (hlow : CoreToFullSsa.instr f base entry (arithmeticRow op dst l r) link = some actual) :
+    CoreToFullSsa.operand entry arg ∈ FullPassSound.Compaction.blockOperands actual := by
+  have hcheckPrim : ∀ (opB : Prim),
+      actual = Block.prim ⟨opB, [CoreToFullSsa.operand entry l, CoreToFullSsa.operand entry r],
+        [CoreToFullSsa.slot entry dst], none⟩ →
+      CoreToFullSsa.operand entry arg ∈ FullPassSound.Compaction.blockOperands actual := by
+    intro opB hEq
+    subst hEq
+    rcases harg with rfl | rfl <;> simp [FullPassSound.Compaction.blockOperands]
+  unfold arithmeticRow at hlow
+  split at hlow
+  · exact hcheckPrim _ (Option.some.inj hlow).symm
+  · split at hlow
+    · exact hcheckPrim _ (Option.some.inj hlow).symm
+    · exact hcheckPrim _ (Option.some.inj hlow).symm
+
+private theorem blockPc_add_lt_end {f : ssa.SsaFunction} {base b pos : Nat} {blk : ssa.SsaBlock}
+    (hblk : f.blocks.val[b]? = some blk)
+    (hpos : pos < blk.instrs.val.length) :
+    base ≤ CoreToFullSsa.blockPc f base b + pos ∧
+    CoreToFullSsa.blockPc f base b + pos < CoreToFullSsa.blockPc f base f.blocks.val.length := by
+  have hfold_ge : ∀ (xs : List ssa.SsaBlock) (acc : Nat),
+      acc ≤ xs.foldl (fun p b => p + b.instrs.val.length + 1) acc := by
+    intro xs
+    induction xs with
+    | nil => intro acc; exact Nat.le_refl acc
+    | cons x rest ih =>
+      intro acc
+      simp only [List.foldl_cons]
+      exact Nat.le_trans (by omega) (ih _)
+  have hbaseLe : base ≤ CoreToFullSsa.blockPc f base b := hfold_ge _ _
+  have hstep : CoreToFullSsa.blockPc f base b + blk.instrs.val.length + 1 =
+      CoreToFullSsa.blockPc f base (b + 1) := by
+    unfold CoreToFullSsa.blockPc
+    rw [List.take_add_one, hblk, Option.toList_some, List.foldl_append]; rfl
+  have hmono : CoreToFullSsa.blockPc f base (b + 1) ≤ CoreToFullSsa.blockPc f base f.blocks.val.length := by
+    unfold CoreToFullSsa.blockPc
+    have hsplit : f.blocks.val.take f.blocks.val.length =
+        f.blocks.val.take (b + 1) ++ f.blocks.val.drop (b + 1) := by
+      rw [List.take_length, List.take_append_drop]
+    rw [hsplit, List.foldl_append]
+    exact hfold_ge _ _
+  omega
+
+/-- **Direct bridge from `FactStackRuntime.runtime_stack_sound` (`FactRuntime.checked_runtime_history`)
+to `IntArithOperandRangeSound`**:
+Covers nontrivial `.Branch` interval narrowing (`opt.facts.refine_edge`), dead-edge pruning
+(`rf.feasible = false`), narrow `.UnboxI64` forwarding, and all `.Term`/call/literal facts
+with ZERO `hbranchUnref` / `hi64Entry` / `hi64Unbox` / `hi64Other` premises. -/
+theorem intArithOperandRangeSound_of_runtime_stack {World : Type}
+    {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness} {facts : opt.facts.Facts}
+    {external : Exports} {source : FullSsa.Program} {runtime : Runtime World}
+    {fi : Usize} {f : ssa.SsaFunction} {base : Nat} {eb : ssa.SsaBlock}
+    (bounds : FactReadScope.IndexBounds p)
+    (hwf : opt.wf.check_program p = ok (.Ok ()))
+    (hcheck : opt.facts.check p w = ok facts)
+    (hsrc : CoreToFullSsa.program p external = some source)
+    (hclosed : FoldExternalEntries p external)
+    (hchecks : FactSoundness.RuntimeReplayInputs p w facts runtime source)
+    (hf : p.functions.val[fi.val]? = some f)
+    (hentry : f.blocks.val.head? = some eb)
+    (hcal : (CoreToFullSsa.programLink p).callee f.id = some (f, base)) :
+    IntArithOperandRangeSound runtime source f base eb.params.val facts fi := by
+  have hindexed : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i :=
+    fun _ _ hg => FactSoundness.program_function_indices bounds hwf hg
+  obtain ⟨_, _, _, hplaced⟩ := fold_direct_code hsrc (fun hg => hindexed _ _ hg) hcal
+  obtain ⟨run, _, _, _, _, _, weak, stack⟩ :=
+    FactSoundness.runtime_stack_sound bounds hwf hcheck hsrc hclosed hchecks
+  intro s b pos blk op dst l r sReach hmodS hblk hins hpc arg harg z hread vf lo hi hvf hrg
+  obtain ⟨execution⟩ := stack sReach
+  let active := execution.active
+  have hposLt : pos < blk.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
+  have hselfPc : base ≤ s.frame.point.pc ∧
+      s.frame.point.pc < CoreToFullSsa.blockPc f base f.blocks.val.length := by
+    rw [hpc]; exact blockPc_add_lt_end hblk hposLt
+  have hactivePc : active.base ≤ s.frame.point.pc ∧
+      s.frame.point.pc < CoreToFullSsa.blockPc active.fn active.base active.fn.blocks.val.length := by
+    have hpc0 := active.history.run.functionRun.inFunction active.code.closed
+    change active.base ≤ s.frame.point.pc ∧ s.frame.point.pc < active.base + active.code.compiled.size at hpc0
+    rw [← active.code.end_pc] at hpc0
+    exact hpc0
+  have hmodEq : active.fn.mod_atom.val = f.mod_atom.val :=
+    active.history.run.functionRun.inModule.symm.trans hmodS
+  obtain ⟨hfnEq, hbaseEq⟩ := active.placed.unique_at_pc hplaced hmodEq hactivePc hselfPc
+  have hfiEq : active.fi.val = fi.val := by
+    have h1 := hindexed active.fi.val active.fn active.source
+    have h2 := hindexed fi.val f hf
+    rw [hfnEq] at h1
+    exact h1.symm.trans h2
+  have hblkA : active.fn.blocks.val[b]? = some blk := by rw [hfnEq]; exact hblk
+  obtain ⟨actual, _, hlow⟩ := active.code.instruction_at hblkA hins
+  have hmem : CoreToFullSsa.operand active.code.entry.params.val arg ∈ FullPassSound.Compaction.blockOperands actual :=
+    arithRow_operand_mem_blockOperands harg hlow
+  have hscope : FullPassSound.Gvn.ReferenceValueInScope active.code arg s.frame.point.pc := by
+    have hsc0 := active.code.instruction_reads_scope (hchecks.verified active.source)
+      (bounds.instructions active.fn (List.mem_of_getElem? active.source))
+      (hchecks.edges active.source) hblkA hins hlow hmem
+    have hpcA : s.frame.point.pc = CoreToFullSsa.blockPc active.fn active.base b + pos := by
+      rw [hpc, hfnEq, hbaseEq]
+    rw [hpcA]
+    exact hsc0
+  have hentryEq : active.code.entry = eb := by
+    have h1 : f.blocks.val.head? = some active.code.entry :=
+      (congrArg (fun g : ssa.SsaFunction => g.blocks.val.head?) hfnEq).symm.trans active.code.entryRead
+    exact Option.some.inj (h1.symm.trans hentry)
+  have hreadA : (CoreToFullSsa.operand active.code.entry.params.val arg).read s.frame.regs = some (.int z) := by
+    simpa only [CoreToFullSsa.operand, Operand.read, hentryEq] using hread
+  have hgamRun : BeamcCore.Opt.FactsProofs.gamma
+      (getP active.table.deref.val arg) (FullPassSound.Fold.factValue (.int z)) :=
+    active.known hscope hreadA
+  -- Transfer `gamma` through `WeakenedValues run.facts facts`
+  have hvfSmall : vf = .SmallInt lo hi := by
+    cases vf <;> simp [opt.facts.int_range] at hrg
+    obtain ⟨rfl, rfl⟩ := hrg; rfl
+  subst hvfSmall
+  -- Read `facts.vals[fi]` from `hvf : opt.facts.Facts.val facts fi arg = ok (.SmallInt lo hi)`
+  unfold opt.facts.Facts.val at hvf
+  obtain ⟨rowF, hrowIdx, hgetF⟩ := (bind_eq_ok _ _ _).mp hvf
+  have hrowAt : facts.vals.val[fi.val]? = some rowF := by
+    rw [alloc.vec.Vec.index_slice_index] at hrowIdx
+    by_cases hlt : fi.val < facts.vals.val.length
+    · have hspec := (BeamcProofs.Ssa.spec_iff_ok _ _).mp (alloc.vec.Vec.index_usize_spec facts.vals fi hlt)
+      obtain ⟨r, hr, hrEq⟩ := hspec
+      cases Result.ok_injective (hrowIdx.symm.trans hr)
+      rw [List.getElem?_eq_getElem hlt]
+      exact congrArg some hrEq.symm
+    · simp [alloc.vec.Vec.index_usize, hlt] at hrowIdx
+  rw [BeamcCore.Opt.FactsCheckProofs.get_eq] at hgetF
+  have hgetEq : getP rowF.val arg = .SmallInt lo hi := by
+    simpa only [BeamcProofs.Ssa.deref_val] using Result.ok_injective hgetF
+  have hargAtF : rowF.val[arg.val]? = some (.SmallInt lo hi) := by
+    unfold getP at hgetEq
+    rw [List.getD_eq_getElem?_getD] at hgetEq
+    cases h : rowF.val[arg.val]? with
+    | none => rw [h] at hgetEq; simp at hgetEq
+    | some x => rw [h] at hgetEq; simp at hgetEq; rw [hgetEq]
+  have hclaimF : FactValidation.valueClaim facts.vals fi.val arg.val = some (.SmallInt lo hi) := by
+    simp only [FactValidation.valueClaim, hrowAt, Option.bind_some, hargAtF]
+  rcases weak.2 fi.val arg.val with hsame | hany
+  · rw [hclaimF] at hsame
+    unfold FactValidation.valueClaim at hsame
+    have hstoredFi : run.facts.vals.val[fi.val]? = some active.table := by
+      rw [← hfiEq]; exact active.stored
+    rw [hstoredFi, Option.bind_some] at hsame
+    have hgam' : BeamcCore.Opt.FactsProofs.gamma (.SmallInt lo hi) (.int z) := by
+      simpa only [getP, BeamcProofs.Ssa.deref_val, List.getD_eq_getElem?_getD, hsame.symm,
+        Option.getD_some, FullPassSound.Fold.factValue] using hgamRun
+    exact hgam'
+  · rw [hclaimF] at hany; cases hany
+
+end FactRuntimeBridge
+
 end BeamcProofs.Opt.Extracted.UnboxScalar
 
 /-! ### 3. `ProductionOptStage.ofUnboxIntsVerified` & `ProductionOptStage.ofUnboxVerified` -/
@@ -1498,9 +1666,11 @@ open BeamcProofs.Opt.FullPassSound.Gvn (verifierBlockDefinitions verifierDestina
 open BeamcCore.Opt.InterfProofs (bmem)
 open BeamcProofs.Opt.FullPassSound.Fold (ExecutableEdge ExecutableRun FactLive)
 
-/-- **Verified-Entry `opt.unbox.unbox_ints` Production Stage (from `verify_code` + `opt.facts.check`):**
-Direct zero-callback lift from `opt.unbox.unbox_ints`, `CoreToFullSsa.program`,
-`ssa.verify.verify_code f = ok 0#u8`, and production `opt.wf.check_program` + `opt.facts.check`. -/
+/-- **Verified-Entry `opt.unbox.unbox_ints` Production Stage (from `verify_code` + `opt.facts.check`
+via `FactStackRuntime.runtime_stack_sound` / `FactRuntime.checked_runtime_history`):**
+Directly covers nontrivial `.Branch` interval narrowing (`opt.facts.refine_edge`), dead-edge pruning,
+narrow `.UnboxI64` forwarding, and all `.Term`/call/literal facts — with ZERO `hbranchUnref`,
+ZERO `hi64Entry`, ZERO `hi64Unbox`, and ZERO `hi64Other` residual premises. -/
 theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {w : Slice witness.FuncFactsWitness}
     {facts updated : opt.facts.Facts} {count : U32}
@@ -1508,7 +1678,6 @@ theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
     (run : opt.unbox.unbox_ints p fi facts = ok (count, q, updated))
     (hsrc : BeamcProofs.Opt.Extracted.CoreToFullSsa.program p external = some source)
     (htgt : BeamcProofs.Opt.Extracted.CoreToFullSsa.program q external = some target)
-    (idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i)
     (entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
       f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length)
     (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
@@ -1531,56 +1700,13 @@ theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
     (bounds : BeamcProofs.Opt.Extracted.FactReadScope.IndexBounds p)
     (hwf : opt.wf.check_program p = ok (.Ok ()))
     (hcheck : opt.facts.check p w = ok facts)
-    (hlive : FactLive p facts fi.val)
-    (hacc : bmem facts.accepted fi.val = true)
-    (hfailInBounds : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock) (pos : Nat) ins fb, f.blocks.val[b]? = some blk →
-        blk.instrs.val[pos]? = some ins → BeamcProofs.Opt.Extracted.Bsm.InstrFailBlock ins fb →
-        fb.val < f.blocks.val.length)
-    (hi64Entry : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ eb pV, f.blocks.val[0]? = some eb → pV ∈ eb.params.val →
-        ∀ vf lo hi, opt.facts.Facts.val facts fi pV = ok vf →
-          opt.facts.int_range vf = ok (some (lo, hi)) → False)
-    (hi64Unbox : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
-        ∀ dst src fail, .UnboxI64 dst src fail ∈ blk.instrs.val →
-        ∀ vf lo hi, opt.facts.Facts.val facts fi dst = ok vf →
-          opt.facts.int_range vf = ok (some (lo, hi)) →
-          lo.val ≤ -(2 ^ 59 : Int) ∧ (2 ^ 59 - 1 : Int) ≤ hi.val)
-    (hi64Other : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr),
-        f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val →
-        (∀ d n, ins ≠ .ConstSmall d n) →
-        (∀ d s fl, ins ≠ .UnboxI64 d s fl) →
-        (∀ d s, ins ≠ .BoxI64 d s) →
-        (∀ op d l r, ins = arithmeticRow op d l r → f.val_types.val[d.val]? ≠ some .Term) →
-        ∀ d ∈ verifierDestinations ins,
-          ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
-            opt.facts.int_range vf = ok (some (lo, hi)) → False)
-    (hbranchUnref : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock) (c : ssa.ValId)
-        (t1 : ssa.BlockId) (a1 : Specret.Values) (t2 : ssa.BlockId) (a2 : Specret.Values)
-        (arm : U32) (target : ssa.BlockId) (args : Specret.Values)
-        (defs : alloc.vec.Vec opt.cfg.DefSite) (vals : alloc.vec.Vec witness.ValFact)
-        (rf : opt.facts.EdgeRefine),
-        opt.cfg.def_sites f = ok defs →
-        facts.vals.val[fi.val]? = some vals →
-        f.blocks.val[b]? = some blk →
-        blk.term = .Branch c t1 a1 t2 a2 →
-        ((target = t1 ∧ args = a1 ∧ arm = opt.ir.ARM_THEN) ∨
-         (target = t2 ∧ args = a2 ∧ arm = opt.ir.ARM_ELSE)) →
-        opt.facts.refine_arm f defs.deref vals.deref blk.term arm = ok rf →
-        rf.feasible = true ∧
-        ∀ arg ∈ args.val, ∀ af loR hiR,
-          opt.facts.edge_arg_fact rf vals.deref arg = ok af →
-          opt.facts.int_range af = ok (some (loR, hiR)) →
-          ∃ vfA loA hiA,
-            opt.facts.Facts.val facts fi arg = ok vfA ∧
-            opt.facts.int_range vfA = ok (some (loA, hiA)) ∧
-            loR.val ≤ loA.val ∧ hiA.val ≤ hiR.val) :
+    (hclosed : Fold.FoldExternalEntries p external)
+    (hchecks : ∀ {World : Type} (runtime : Runtime World), contract runtime →
+      FactSoundness.RuntimeReplayInputs p w facts runtime source) :
     ProductionOptStage contract source target :=
-  ProductionOptStage.ofUnboxIntsConcrete run hsrc htgt {
-    idMatchesIndex, entryParamLenEq, exportArityFi, externalNoMod,
+  ProductionOptStage.ofUnboxIntsRuntime run hsrc htgt {
+    idMatchesIndex := fun _ _ hf => FactSoundness.program_function_indices bounds hwf hf,
+    entryParamLenEq, exportArityFi, externalNoMod,
     blocksBound := fun f hf => BeamcProofs.Ssa.verify_code_blocks_bound (hverify f hf),
     instrsBound := fun f hf _b hb =>
       Nat.lt_of_le_of_lt
@@ -1588,11 +1714,20 @@ theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
         (hinstrSumBound f hf),
     valTypesBound, defsUnique, defsInBounds, usesInBounds,
     boxReuseDom := fun f hf =>
-      ⟨IntBoxReuseDom.ofVerifyCode (hverify f hf) (hinstrSumBound f hf) (defsUnique f hf)⟩,
-    factsInductive := fun f hf =>
-      IntFactsInductive.ofFactsCheck bounds hwf hcheck hf hlive hacc
-        (hfailInBounds f hf) (hi64Entry f hf) (hi64Unbox f hf) (hi64Other f hf) (hbranchUnref f hf)
-  }
+      ⟨IntBoxReuseDom.ofVerifyCode (hverify f hf) (hinstrSumBound f hf) (defsUnique f hf)⟩
+  } (fun runtime hc edit env => by
+    have hfid : edit.analysis.original.id.val = fi.val :=
+      FactSoundness.program_function_indices bounds hwf edit.analysis.originalAt
+    obtain ⟨pc, hcal⟩ := CoreToFullSsa.programLink_callee_of_function
+      (id := edit.analysis.original.id) (by rw [hfid]; exact edit.analysis.originalAt) rfl
+    have hpcEq : pc = env.base := by
+      rcases env.info.calleeRel edit.analysis.original.id edit.analysis.original pc hcal with
+        ⟨_, _, hpc, _⟩ | ⟨hne, _, _⟩
+      · exact hpc
+      · exact absurd hfid hne
+    subst hpcEq
+    exact intArithOperandRangeSound_of_runtime_stack bounds hwf hcheck hsrc hclosed
+      (hchecks runtime hc) edit.analysis.originalAt env.entryS hcal)
 
 /-- **Verified-Entry `opt.unbox.unbox_ints` Production Stage (from `verify_code` + `opt.facts.check_function`):**
 Single-function verified-entry lift from `ssa.verify.verify_code` and `opt.facts.check_function`
@@ -1700,7 +1835,8 @@ theorem ProductionOptStage.ofUnboxIntsCheckFn {contract : ProgramPassContract}
   }
 
 /-- **Verified-Entry Full `opt.unbox.unbox` Production Stage (`ProductionOptStage.ofUnboxVerified`):**
-Composes `ProductionOptStage.ofUnboxIntsVerified` (`verify_code` + `opt.facts.check`) with
+Composes `ProductionOptStage.ofUnboxIntsVerified` (`verify_code` + `opt.facts.check` via
+`FactStackRuntime.runtime_stack_sound` — zero `hbranchUnref` / `hi64*` premises) with
 `ProductionOptStage.ofUnboxFloatsVerified` (`verify_code` on the post-`unbox_ints` program). -/
 theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {w : Slice witness.FuncFactsWitness}
@@ -1709,7 +1845,6 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
     (sourceLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program p external = some source)
     (targetLink : BeamcProofs.Opt.Extracted.CoreToFullSsa.program q external = some target)
-    (idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i)
     (entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
       f.blocks.val[0]? = some eb → f.param_types.val.length = eb.params.val.length)
     (exportArityFi : ∀ m n a id, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id →
@@ -1731,53 +1866,9 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     (bounds : BeamcProofs.Opt.Extracted.FactReadScope.IndexBounds p)
     (hwf : opt.wf.check_program p = ok (.Ok ()))
     (hcheck : opt.facts.check p w = ok facts)
-    (hlive : FactLive p facts fi.val)
-    (hacc : bmem facts.accepted fi.val = true)
-    (hfailInBounds : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock) (pos : Nat) ins fb, f.blocks.val[b]? = some blk →
-        blk.instrs.val[pos]? = some ins → BeamcProofs.Opt.Extracted.Bsm.InstrFailBlock ins fb →
-        fb.val < f.blocks.val.length)
-    (hi64Entry : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ eb pV, f.blocks.val[0]? = some eb → pV ∈ eb.params.val →
-        ∀ vf lo hi, opt.facts.Facts.val facts fi pV = ok vf →
-          opt.facts.int_range vf = ok (some (lo, hi)) → False)
-    (hi64Unbox : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
-        ∀ dst src fail, .UnboxI64 dst src fail ∈ blk.instrs.val →
-        ∀ vf lo hi, opt.facts.Facts.val facts fi dst = ok vf →
-          opt.facts.int_range vf = ok (some (lo, hi)) →
-          lo.val ≤ -(2 ^ 59 : Int) ∧ (2 ^ 59 - 1 : Int) ≤ hi.val)
-    (hi64Other : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr),
-        f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val →
-        (∀ d n, ins ≠ .ConstSmall d n) →
-        (∀ d s fl, ins ≠ .UnboxI64 d s fl) →
-        (∀ d s, ins ≠ .BoxI64 d s) →
-        (∀ op d l r, ins = arithmeticRow op d l r → f.val_types.val[d.val]? ≠ some .Term) →
-        ∀ d ∈ verifierDestinations ins,
-          ∀ vf lo hi, opt.facts.Facts.val facts fi d = ok vf →
-            opt.facts.int_range vf = ok (some (lo, hi)) → False)
-    (hbranchUnref : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ (b : Nat) (blk : ssa.SsaBlock) (c : ssa.ValId)
-        (t1 : ssa.BlockId) (a1 : Specret.Values) (t2 : ssa.BlockId) (a2 : Specret.Values)
-        (arm : U32) (target : ssa.BlockId) (args : Specret.Values)
-        (defs : alloc.vec.Vec opt.cfg.DefSite) (vals : alloc.vec.Vec witness.ValFact)
-        (rf : opt.facts.EdgeRefine),
-        opt.cfg.def_sites f = ok defs →
-        facts.vals.val[fi.val]? = some vals →
-        f.blocks.val[b]? = some blk →
-        blk.term = .Branch c t1 a1 t2 a2 →
-        ((target = t1 ∧ args = a1 ∧ arm = opt.ir.ARM_THEN) ∨
-         (target = t2 ∧ args = a2 ∧ arm = opt.ir.ARM_ELSE)) →
-        opt.facts.refine_arm f defs.deref vals.deref blk.term arm = ok rf →
-        rf.feasible = true ∧
-        ∀ arg ∈ args.val, ∀ af loR hiR,
-          opt.facts.edge_arg_fact rf vals.deref arg = ok af →
-          opt.facts.int_range af = ok (some (loR, hiR)) →
-          ∃ vfA loA hiA,
-            opt.facts.Facts.val facts fi arg = ok vfA ∧
-            opt.facts.int_range vfA = ok (some (loA, hiA)) ∧
-            loR.val ≤ loA.val ∧ hiA.val ≤ hiR.val)
+    (hclosed : Fold.FoldExternalEntries p external)
+    (hchecks : ∀ {World : Type} (runtime : Runtime World), contract runtime →
+      FactSoundness.RuntimeReplayInputs p w facts runtime source)
     (hmid : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       ∃ mid : FullSsa.Program,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.program stages.ints external = some mid ∧
@@ -1817,9 +1908,9 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
   have heq : stages.compared = stages.ints := h4.trans (h3.trans (h2.trans h1))
   have s1 : ProductionOptStage contract source mid :=
     .ofUnboxIntsVerified stages.intRun sourceLink hmidLink
-      idMatchesIndex entryParamLenEq exportArityFi externalNoMod
+      entryParamLenEq exportArityFi externalNoMod
       valTypesBound defsUnique defsInBounds usesInBounds hverify hinstrSumBound
-      bounds hwf hcheck hlive hacc hfailInBounds hi64Entry hi64Unbox hi64Other hbranchUnref
+      bounds hwf hcheck hclosed hchecks
   have s2 : ProductionOptStage contract mid target :=
     .ofUnboxFloatsVerified stages.floatRun (by rw [heq]; exact hmidLink) targetLink
       (by rw [heq]; exact midId) (by rw [heq]; exact midEntry)

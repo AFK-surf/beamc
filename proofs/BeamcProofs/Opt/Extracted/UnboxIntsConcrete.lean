@@ -321,8 +321,10 @@ def IntFactsInductive.ofNoRanges {f : ssa.SsaFunction} {facts : opt.facts.Facts}
   branchEdgeUnrefined _ blk c t1 a1 t2 a2 _ _ _ _ hblk _ hbr _ _ :=
     False.elim (hnoBranch blk (List.mem_of_getElem? hblk) c t1 a1 t2 a2 hbr)
 
-/-- Purely static program-level well-formedness for `opt.unbox.unbox_ints` on `p`, `fi`, `facts`. -/
-structure UnboxIntsProgramWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts)
+/-- Purely static structural well-formedness for `opt.unbox.unbox_ints` on `p`, `fi`, `facts`
+(without `IntFactsInductive`; usable with both static `IntFactsInductive` and runtime
+`FactSoundness.runtime_stack_sound` / `FactRuntime.checked_runtime_history`). -/
+structure UnboxIntsProgramCoreWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts)
     (external : Exports) : Prop where
   idMatchesIndex : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → f.id.val = i
   entryParamLenEq : ∀ f eb, p.functions.val[fi.val]? = some f →
@@ -345,7 +347,32 @@ structure UnboxIntsProgramWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.fact
       (∀ ins ∈ b.instrs.val, ∀ u ∈ allInstrOperands ins, u.val < f.val_types.val.length) ∧
       (∀ u ∈ allTermOperands b.term, u.val < f.val_types.val.length)
   boxReuseDom : ∀ f, p.functions.val[fi.val]? = some f → Nonempty (IntBoxReuseDom f)
+
+/-- Purely static program-level well-formedness for `opt.unbox.unbox_ints` on `p`, `fi`, `facts`
+with static `IntFactsInductive`. -/
+structure UnboxIntsProgramWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts)
+    (external : Exports) : Prop extends UnboxIntsProgramCoreWf p fi facts external where
   factsInductive : ∀ f, p.functions.val[fi.val]? = some f → Nonempty (IntFactsInductive f facts fi)
+
+/-- Runtime range soundness at every reachable `arithmeticRow` site of function `fi` in `source`:
+whenever `source` reaches `(b, pos)` executing `arithmeticRow op dst l r` and operand `arg ∈ {l, r}`
+holds `FullVal.int z`, any `SmallInt lo hi` recorded for `arg` in `facts` bounds `z`.
+Discharged directly from `FactSoundness.runtime_stack_sound` / `FactRuntime.checked_runtime_history`
+with zero `hbranchUnref` / `hi64Entry` / `hi64Unbox` / `hi64Other` premises. -/
+def IntArithOperandRangeSound {World : Type} (runtime : Runtime World) (source : Program)
+    (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (facts : opt.facts.Facts) (fi : Usize) : Prop :=
+  ∀ (s : State World) (b pos : Nat) (blk : ssa.SsaBlock) (op : U8) (dst l r : ssa.ValId),
+    ProgramReachable runtime source s →
+    s.frame.point.modAtom = f.mod_atom.val →
+    f.blocks.val[b]? = some blk →
+    blk.instrs.val[pos]? = some (arithmeticRow op dst l r) →
+    s.frame.point.pc = CoreToFullSsa.blockPc f base b + pos →
+    ∀ arg, (arg = l ∨ arg = r) →
+      ∀ (z : Int), s.frame.regs (CoreToFullSsa.slot entry arg) = some (.int z) →
+      ∀ vf lo hi, opt.facts.Facts.val facts fi arg = ok vf →
+        opt.facts.int_range vf = ok (some (lo, hi)) →
+        lo.val ≤ z ∧ z ≤ hi.val
 
 /-! ### 2. `unbox_ints_loop0`: exact classification invariants -/
 
@@ -1590,7 +1617,7 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
 theorem int_blocks_rewrite {p q : ssa.SsaProgram} {fi : Usize}
     {facts updated : opt.facts.Facts} {count : U32} {external : Exports}
     (edit : IntRewrite p q fi facts updated count)
-    (hpwf : UnboxIntsProgramWf p fi facts external) :
+    (hpwf : UnboxIntsProgramCoreWf p fi facts external) :
     edit.rewritten.val.length = edit.analysis.original.blocks.val.length ∧
     ∀ (b : Nat) oldBlk newBlk,
       edit.analysis.original.blocks.val[b]? = some oldBlk →
