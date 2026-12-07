@@ -5767,4 +5767,73 @@ mod tests {
         assert!(driver.state().armed[Interest::Read as usize].is_none());
         driver.close();
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ready_persistent_keeps_watch_armed_when_passive_fd_is_already_drained() {
+        use std::io::Write as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_340);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
+
+        let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+        let dup_fd = fd.as_raw_fd();
+        let poller = io_poller::for_fd(dup_fd).unwrap();
+        let port = Eterm::from_port(990_340);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            let mut wr = driver.wr();
+            let fd = Arc::new(fd);
+            st.fd = Some(Arc::clone(&fd));
+            wr.fd = Some(fd);
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+        }
+
+        let reply = driver.control_with_proc(
+            owner.pid(),
+            None,
+            CONTROL_MAGIC + SETOPTS,
+            &[ACTIVE, 0, 0, 0, 2],
+        );
+        assert_eq!(reply[0], 1);
+        let watch_id = driver.state().armed[Interest::Read as usize].unwrap();
+
+        // Deliver a frame so the socket becomes passive with an empty kernel receive buffer.
+        peer.write_all(b"ok").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let p = unsafe { owner.cell.proc_mut() };
+            scheduler::fetch_signals(p);
+            if p.mbox.peek().is_some() {
+                let _ = p.mbox.remove();
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for frame");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(driver.state().opts.active == Active::No);
+        assert_eq!(driver.state().armed[Interest::Read as usize], Some(watch_id));
+        assert!(poller.has_entry(dup_fd));
+
+        // Simulate a stale duplicate LT notification arriving after the frame was drained:
+        // poll(0) sees rc == 0 so the persistent watch must stay armed.
+        driver.ready_persistent(Interest::Read, watch_id);
+        assert_eq!(
+            driver.state().armed[Interest::Read as usize],
+            Some(watch_id),
+            "stale duplicate LT notification on drained passive fd must keep watch armed"
+        );
+        assert!(
+            poller.has_entry(dup_fd),
+            "stale duplicate LT notification must not remove epoll entry"
+        );
+        driver.close();
+    }
 }
