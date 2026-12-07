@@ -1,0 +1,108 @@
+%% Shared runtime for the generated `beamc_crater_entry` closed-world test entry.
+%% Runs the same deterministic test list on stock OTP and in a beamc executable and
+%% prints exactly one `CRATER_RESULT {json}` line followed by `CRATER_DONE`.
+%% Also hosts `index/1`, used on the host to discover test modules from .beam exports.
+-module(beamc_crater_rt).
+-export([run/1, index/1]).
+
+run(#{kind := Kind} = Cfg) ->
+    register(beamc_crater_main, self()),
+    Apps = maps:get(apps, Cfg, []),
+    Started = [{App, start_app(App)} || App <- Apps],
+    Result = try run_kind(Kind, Cfg)
+             catch C:R:S -> #{crash => fmt({C, R, lists:sublist(S, 6)})}
+             end,
+    emit(Result#{kind => Kind, apps => [{A, ok_or(S)} || {A, S} <- Started]}),
+    erlang:halt(0).
+
+start_app(App) ->
+    try application:ensure_all_started(App) of
+        {ok, _} -> ok;
+        Other -> Other
+    catch C:R -> {C, R}
+    end.
+
+ok_or(ok) -> ok;
+ok_or(Other) -> fmt(Other).
+
+run_kind(eunit, #{modules := Mods}) ->
+    Opts = [no_tty, {report, {beamc_crater_eunit_listener, []}}],
+    Ret = try eunit:test(Mods, Opts)
+          catch C:R -> {C, R}
+          end,
+    receive
+        {beamc_crater_eunit, Counts} ->
+            Counts#{eunit_return => fmt(Ret)}
+    after 5000 ->
+        #{crash => fmt({no_listener_result, Ret})}
+    end;
+run_kind(exunit, #{modules := Mods} = Cfg) ->
+    Config = [{autorun, false}, {seed, 0},
+              {formatters, ['Elixir.BeamcCraterExUnitFormatter']}
+              | maps:get(exunit_config, Cfg, [])],
+    'Elixir.ExUnit':start(Config),
+    Ret = 'Elixir.ExUnit':run(Mods),
+    receive
+        {beamc_crater_exunit, Counts} -> Counts#{exunit_return => Ret}
+    after 10000 ->
+        #{crash => fmt({no_formatter_result, Ret})}
+    end.
+
+emit(Map) ->
+    io:put_chars(["CRATER_RESULT ", json(Map), "\n", "CRATER_DONE\n"]).
+
+fmt(T) -> unicode:characters_to_binary(io_lib:format("~0P", [T, 20])).
+
+%% Minimal JSON encoder (keeps the entry independent of the OTP `json` module).
+json(M) when is_map(M) ->
+    Pairs = [[json(key(K)), ":", json(V)] || {K, V} <- lists:sort(maps:to_list(M))],
+    ["{", join(Pairs), "}"];
+json(L) when is_list(L) ->
+    case io_lib:printable_unicode_list(L) andalso L =/= [] of
+        true -> json(unicode:characters_to_binary(L));
+        false -> ["[", join([json(E) || E <- L]), "]"]
+    end;
+json({K, V}) -> json(#{K => V});
+json(true) -> "true";
+json(false) -> "false";
+json(nil) -> "null";
+json(undefined) -> "null";
+json(I) when is_integer(I) -> integer_to_list(I);
+json(A) when is_atom(A) -> json(atom_to_binary(A));
+json(B) when is_binary(B) -> [$", escape(B), $"];
+json(T) -> json(fmt(T)).
+
+key(K) when is_atom(K) -> atom_to_binary(K);
+key(K) when is_binary(K) -> K;
+key(K) -> fmt(K).
+
+join([]) -> [];
+join([H | T]) -> [H | [[",", E] || E <- T]].
+
+escape(B) ->
+    [case C of
+         $" -> "\\\"";
+         $\\ -> "\\\\";
+         C when C < 32 -> io_lib:format("\\u~4.16.0b", [C]);
+         C -> <<C/utf8>>
+     end || <<C/utf8>> <= B].
+
+%% Host-only: index([Beam paths...]) prints `M\tF1,F2` for every module exporting
+%% EUnit test functions (`*_test/0` or `*_test_/0`).
+index(Paths) ->
+    lists:foreach(
+      fun(P) ->
+              case beam_lib:chunks(P, [exports]) of
+                  {ok, {M, [{exports, Ex}]}} ->
+                      Tests = [atom_to_list(F) || {F, 0} <- Ex, is_test(atom_to_list(F))],
+                      case Tests of
+                          [] -> ok;
+                          _ -> io:format("~s\t~s~n", [M, lists:join(",", Tests)])
+                      end;
+                  _ -> ok
+              end
+      end, Paths),
+    io:format("CRATER_INDEX_DONE~n").
+
+is_test(Name) ->
+    lists:suffix("_test", Name) orelse lists:suffix("_test_", Name).

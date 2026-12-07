@@ -1,0 +1,856 @@
+#!/usr/bin/env python3
+"""beamc crater: run real Erlang / Elixir / Gleam ecosystem test suites through beamc.
+
+Every package is fetched at a pinned commit and pre-compiled once on the host OTP. The
+same .beam inputs and the same generated closed-world entry (`beamc_crater_entry`) are
+then run twice:
+
+1. on stock OTP 29 (the truth baseline: the adapter must report >= expected_min_tests
+   passing tests and zero failures, otherwise the package is `adapter_fail` or
+   `upstream_fail` and not comparable), and
+2. as a beamc `--emit exe --tree-shake` executable (and for `ab-compare` also with the
+   baseline beamc), classified as pass / beamc_compile_error / link_error / undef /
+   nif_error / runtime_crash / test_fail / zero_tests / missing_marker / timeout.
+
+Subcommands:
+  validate  check crater/manifest.json
+  plan      select packages and write an LPT-balanced plan.json
+  run       run one shard of a plan, writing shard JSON atomically after each package
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SUPPORT = HERE / "support"
+MANIFEST = HERE / "manifest.json"
+
+ECOSYSTEMS = ("erlang", "elixir", "gleam")
+TIERS = ("smoke", "full")
+RUNNERS = {"erlang": "eunit", "elixir": "exunit", "gleam": "gleeunit"}
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+REF_RE = re.compile(r"^(?!.*\.\.)(?!-)[A-Za-z0-9._/-]{1,128}$")
+REQUIRED = ("id", "ecosystem", "tier", "repo", "rev", "runner", "weight", "expected_min_tests",
+            "has_nif")
+OPTIONAL = ("subdir", "keep_apps", "keep_modules", "extra_env", "skip_tests", "notes")
+CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
+              "runtime_crash", "test_fail", "zero_tests", "missing_marker", "timeout",
+              "adapter_fail", "upstream_fail")
+
+# OTP applications offered to beamc as closed-world inputs; --tree-shake prunes them.
+# crypto (and ssl/public_key on top of it) is only offered when a package lists it in
+# keep_apps: its -on_load NIF init needs code:priv_dir/1, which closed-world beamc lacks.
+OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "asn1", "inets", "syntax_tools", "xmerl",
+            "runtime_tools", "sasl", "tools", "os_mon")
+OPTIONAL_OTP_APPS = ("crypto", "public_key", "ssl")
+ELIXIR_APPS = ("elixir", "logger", "ex_unit", "eex")
+# OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
+# ship (same omission as tools/otp_suites/beamc_ct_inventory.erl).
+OTP_OMIT = {"zstd.beam"}
+# beamc executables have no OTP boot (application_controller, code server, kernel
+# supervisor). Like tools/otp_suites (beamc_ct_inventory.erl), the beamc build swaps these
+# OTP modules for the repo's closed-world adapters; the OTP truth run uses stock OTP.
+NATIVE_ADAPTERS = HERE.parent / "tools" / "otp_suites" / "native_adapters"
+BEAMC_OMIT = {f"{m}.beam" for m in (
+    "application", "application_controller", "application_master", "code", "error_logger",
+    "kernel", "logger", "peer", "user", "user_drv", "zstd")}
+
+# Variables that must never reach third-party build hooks or generated executables.
+SCRUB_ENV_PREFIXES = ("ACTIONS_", "GITHUB_", "RUNNER_TOKEN", "INPUT_")
+SCRUB_ENV = {"GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN", "HEX_API_KEY", "CARGO_REGISTRY_TOKEN"}
+
+# Stage deadlines in seconds.
+DEADLINES = {"fetch": 180, "host_build": 600, "otp_run": 300, "native_run": 600,
+             "beamc_compile": 900, "beamc_run": 300}
+
+
+# --------------------------------------------------------------------------- manifest
+
+class ManifestError(ValueError):
+    pass
+
+
+def load_manifest(path: Path = MANIFEST) -> list[dict]:
+    data = json.loads(path.read_text())
+    pkgs = data["packages"] if isinstance(data, dict) else data
+    validate_manifest(pkgs)
+    return pkgs
+
+
+def validate_manifest(pkgs: list[dict]) -> None:
+    seen = set()
+    errors = []
+    for i, p in enumerate(pkgs):
+        where = f"package #{i} ({p.get('id', '?')})"
+        for k in REQUIRED:
+            if k not in p:
+                errors.append(f"{where}: missing {k}")
+        for k in p:
+            if k not in REQUIRED and k not in OPTIONAL:
+                errors.append(f"{where}: unknown field {k}")
+        pid = p.get("id", "")
+        if not ID_RE.match(str(pid)):
+            errors.append(f"{where}: bad id")
+        if pid in seen:
+            errors.append(f"{where}: duplicate id")
+        seen.add(pid)
+        if p.get("ecosystem") not in ECOSYSTEMS:
+            errors.append(f"{where}: bad ecosystem")
+        if p.get("tier") not in TIERS:
+            errors.append(f"{where}: bad tier")
+        if p.get("ecosystem") in RUNNERS and p.get("runner") != RUNNERS[p["ecosystem"]]:
+            errors.append(f"{where}: runner must be {RUNNERS.get(p.get('ecosystem'))}")
+        if not SHA_RE.match(str(p.get("rev", ""))):
+            errors.append(f"{where}: rev must be a 40-hex commit SHA")
+        if not str(p.get("repo", "")).startswith("https://"):
+            errors.append(f"{where}: repo must be an https URL")
+        emt = p.get("expected_min_tests")
+        if not isinstance(emt, int) or isinstance(emt, bool) or emt < 1:
+            errors.append(f"{where}: expected_min_tests must be an integer >= 1")
+        w = p.get("weight")
+        if not isinstance(w, (int, float)) or isinstance(w, bool) or w <= 0:
+            errors.append(f"{where}: weight must be > 0")
+        if not isinstance(p.get("has_nif"), bool):
+            errors.append(f"{where}: has_nif must be a bool")
+        sub = p.get("subdir")
+        if sub is not None and (not isinstance(sub, str) or sub.startswith("/") or ".." in sub):
+            errors.append(f"{where}: bad subdir")
+        for k in ("keep_apps", "keep_modules"):
+            v = p.get(k, [])
+            if not isinstance(v, list) or not all(isinstance(x, str) and ID_RE.match(x) or
+                                                  (isinstance(x, str) and re.match(r"^[A-Za-z0-9_.@]+$", x))
+                                                  for x in v):
+                errors.append(f"{where}: bad {k}")
+        env = p.get("extra_env", {})
+        if not isinstance(env, dict) or not all(re.match(r"^[A-Z][A-Z0-9_]*$", k) and isinstance(v, str)
+                                                for k, v in env.items()):
+            errors.append(f"{where}: bad extra_env")
+        skips = p.get("skip_tests", [])
+        if not isinstance(skips, list) or not all(isinstance(s, dict) and s.get("test") and s.get("reason")
+                                                  for s in skips):
+            errors.append(f"{where}: skip_tests entries need test and reason")
+    if errors:
+        raise ManifestError("\n".join(errors))
+
+
+# --------------------------------------------------------------------------- inputs
+
+def parse_packages_arg(raw: str | None, known: set[str]) -> list[str] | None:
+    """Comma-separated package allowlist; rejects anything not in the manifest."""
+    if raw is None or raw.strip() == "":
+        return None
+    ids = [x.strip() for x in raw.split(",") if x.strip()]
+    for x in ids:
+        if not ID_RE.match(x):
+            raise ValueError(f"invalid package id: {x!r}")
+        if x not in known:
+            raise ValueError(f"unknown package id: {x!r}")
+    return ids
+
+
+def validate_ref(ref: str, allow_empty: bool = False) -> str:
+    if ref == "" and allow_empty:
+        return ref
+    if not REF_RE.match(ref) or ref.endswith(".lock") or "@{" in ref or "//" in ref:
+        raise ValueError(f"invalid git ref: {ref!r}")
+    return ref
+
+
+# --------------------------------------------------------------------------- plan
+
+def select(pkgs: list[dict], ecosystem: str, tier: str, only: list[str] | None) -> list[dict]:
+    out = []
+    for p in pkgs:
+        if ecosystem != "all" and p["ecosystem"] != ecosystem:
+            continue
+        if tier == "smoke" and p["tier"] != "smoke":
+            continue
+        if only is not None and p["id"] not in only:
+            continue
+        out.append(p)
+    return out
+
+
+def lpt_shards(pkgs: list[dict], n: int) -> list[list[str]]:
+    """Longest-processing-time-first: heaviest package into the currently lightest shard."""
+    if n < 1:
+        raise ValueError("shards must be >= 1")
+    shards: list[list[str]] = [[] for _ in range(n)]
+    loads = [0.0] * n
+    for p in sorted(pkgs, key=lambda p: (-float(p["weight"]), p["id"])):
+        i = min(range(n), key=lambda k: (loads[k], k))
+        shards[i].append(p["id"])
+        loads[i] += float(p["weight"])
+    return shards
+
+
+def make_plan(pkgs, ecosystem, tier, only, shards, mode) -> dict:
+    chosen = select(pkgs, ecosystem, tier, only)
+    if not chosen:
+        raise ValueError("no packages selected")
+    n = max(1, min(shards, len(chosen)))
+    parts = lpt_shards(chosen, n)
+    return {
+        "version": 1,
+        "mode": mode,
+        "ecosystem": ecosystem,
+        "tier": tier,
+        "packages": sorted(p["id"] for p in chosen),
+        "shards": [{"index": i, "packages": s,
+                    "weight": sum(float(p["weight"]) for p in chosen if p["id"] in s)}
+                   for i, s in enumerate(parts)],
+    }
+
+
+# --------------------------------------------------------------------------- processes
+
+def scrubbed_env(extra: dict | None = None) -> dict:
+    env = {k: v for k, v in os.environ.items()
+           if k not in SCRUB_ENV and not k.startswith(SCRUB_ENV_PREFIXES)}
+    env.update(extra or {})
+    return env
+
+
+def run(cmd, cwd, log: Path, deadline: int, env=None) -> dict:
+    """Run cmd in its own process group; kill the whole group on timeout."""
+    t0 = time.monotonic()
+    with open(log, "ab") as out:
+        out.write(f"$ {' '.join(map(str, cmd))}\n".encode())
+        out.flush()
+        proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, env=env if env is not None else scrubbed_env(),
+                                start_new_session=True)
+        timed_out = False
+        rusage = None
+        status = None
+        end = t0 + deadline
+        while True:
+            pid, st, ru = os.wait4(proc.pid, os.WNOHANG)
+            if pid:
+                status, rusage = st, ru
+                break
+            if time.monotonic() > end:
+                timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                _, status, rusage = os.wait4(proc.pid, 0)
+                break
+            time.sleep(0.05)
+        # Reap anything the command left behind in its group.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.returncode = os.waitstatus_to_exitcode(status)
+    return {"rc": proc.returncode, "timeout": timed_out,
+            "ms": int((time.monotonic() - t0) * 1000),
+            "peak_rss_kb": int(rusage.ru_maxrss) if rusage else None}
+
+
+def tail(path: Path, n: int = 4000) -> str:
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return ""
+    return data[-n:].decode("utf-8", "replace")
+
+
+RESULT_RE = re.compile(r"^CRATER_RESULT (\{.*\})\s*$", re.M)
+
+
+def parse_result(text: str) -> dict | None:
+    if "CRATER_DONE" not in text:
+        return None
+    m = RESULT_RE.findall(text)
+    if not m:
+        return None
+    try:
+        return json.loads(m[-1])
+    except json.JSONDecodeError:
+        return None
+
+
+def counts(res: dict) -> dict:
+    """Normalise an adapter result into passed/failed/skipped (+ total)."""
+    if res.get("kind") == "exunit":
+        passed = int(res.get("passed", 0))
+        failed = int(res.get("failed", 0)) + int(res.get("invalid", 0))
+        skipped = int(res.get("skipped", 0))
+        excluded = int(res.get("excluded", 0))
+    else:
+        passed = int(res.get("passed", 0))
+        failed = int(res.get("failed", 0)) + int(res.get("cancelled", 0))
+        skipped = int(res.get("skipped", 0))
+        excluded = 0
+    if "crash" in res:
+        failed = max(failed, 1)
+    return {"tests_passed": passed, "tests_failed": failed, "tests_skipped": skipped,
+            "tests_excluded": excluded, "tests_total": passed + failed + skipped + excluded}
+
+
+def classify_run(out: dict, text: str, expected_min: int) -> tuple[str, dict]:
+    """Classify one execution of the generated entry (OTP or beamc)."""
+    if out["timeout"]:
+        return "timeout", {}
+    res = parse_result(text)
+    if res is None:
+        if re.search(r"\bundef\b", text):
+            return "undef", {}
+        if re.search(r"nif|load_nif|on_load", text, re.I):
+            return "nif_error", {}
+        if out["rc"] is not None and out["rc"] < 0:
+            return "runtime_crash", {}
+        if out["rc"] not in (0, None):
+            return "runtime_crash", {}
+        return "missing_marker", {}
+    c = counts(res)
+    c["failures"] = res.get("failures", [])[:8]
+    if "crash" in res:
+        c["crash"] = res["crash"]
+        crash = str(res["crash"])
+        if "undef" in crash:
+            return "undef", c
+        if "nif" in crash.lower():
+            return "nif_error", c
+        return "runtime_crash", c
+    if c["tests_failed"] > 0:
+        fl = " ".join(c["failures"])
+        if "undef" in fl:
+            return "undef" if c["tests_passed"] == 0 else "test_fail", c
+        return "test_fail", c
+    if c["tests_passed"] == 0 or c["tests_passed"] < expected_min:
+        return "zero_tests", c
+    return "pass", c
+
+
+def classify_compile(out: dict, text: str) -> str:
+    if out["timeout"]:
+        return "timeout"
+    if re.search(r"\blink(er|ing)?\b|undefined reference|ld(\.lld)?:", text, re.I):
+        return "link_error"
+    return "beamc_compile_error"
+
+
+NORMALISE = [(re.compile(r"0x[0-9a-f]+"), "0x_"), (re.compile(r"<\d+\.\d+\.\d+>"), "<pid>"),
+             (re.compile(r"#Ref<[\d.]+>"), "#Ref"), (re.compile(r"\d+"), "N"),
+             (re.compile(r"/[^\s:'\"]+"), "/PATH")]
+
+
+def signature(category: str, text: str) -> str:
+    """Normalised one-line failure signature used to cluster root causes."""
+    line = text.strip() if "\n" not in text.strip() else ""
+    for pat in () if line else (r"beamc: .*", r"\{undef,\s*\[\{[^,]+,[^,]+,", r"error.*", r"panicked.*", r".*crash.*"):
+        m = re.search(pat, text)
+        if m:
+            line = m.group(0)
+            break
+    if not line:
+        lines = [x for x in text.strip().splitlines() if x.strip()]
+        line = lines[-1] if lines else ""
+    for rx, rep in NORMALISE:
+        line = rx.sub(rep, line)
+    return f"{category}: {line[:160]}"
+
+
+# --------------------------------------------------------------------------- package prep
+
+def sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def input_digest(beams: list[Path], entry: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(beams, key=lambda p: (p.name, str(p))):
+        h.update(p.name.encode() + b"\0" + sha256_file(p).encode() + b"\n")
+    h.update(entry.read_bytes())
+    return h.hexdigest()
+
+
+class Tools:
+    def __init__(self, args):
+        self.erl = shutil.which("erl")
+        self.erlc = shutil.which("erlc")
+        self.rebar3 = shutil.which("rebar3")
+        self.mix = shutil.which("mix")
+        self.elixir = shutil.which("elixir")
+        self.gleam = shutil.which("gleam")
+        self.strip = shutil.which("strip")
+        self.otp_root = subprocess.run(
+            [self.erl, "-noshell", "-eval", "io:format(\"~s\", [code:root_dir()]), halt()."],
+            capture_output=True, text=True, check=True).stdout.strip() if self.erl else None
+
+    def lib_ebins(self, apps) -> list[Path]:
+        out = []
+        roots = [Path(self.otp_root) / "lib"] if self.otp_root else []
+        if self.elixir:
+            roots.append(Path(os.path.realpath(self.elixir)).parent.parent / "lib")
+        for app in apps:
+            found = None
+            for r in roots:
+                cands = sorted(r.glob(f"{app}-*/ebin")) + sorted(r.glob(f"{app}/ebin"))
+                if cands:
+                    found = cands[-1]
+                    break
+            if found:
+                out.append(found)
+        return out
+
+
+def module_of(beam: Path) -> str:
+    return beam.name[:-5]
+
+
+def write_entry(work: Path, kind: str, cfg_term: str) -> Path:
+    src = work / "beamc_crater_entry.erl"
+    src.write_text(
+        "%% Generated by crater/run_crater.py: deterministic closed-world test entry.\n"
+        "-module(beamc_crater_entry).\n-export([main/1]).\n"
+        f"main(_Argv) ->\n    beamc_crater_rt:run({cfg_term}).\n")
+    return src
+
+
+def erl_atom(a: str) -> str:
+    return "'" + a.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def eunit_test_modules(index_lines: list[str], allowed: set[str] | None) -> list[str]:
+    """Modules with EUnit tests; drop `X_tests` when `X` is listed (EUnit runs it via X)."""
+    mods = set()
+    for line in index_lines:
+        if "\t" in line:
+            m = line.split("\t", 1)[0]
+            if allowed is None or m in allowed:
+                mods.add(m)
+    return sorted(m for m in mods if not (m.endswith("_tests") and m[:-6] in mods))
+
+
+def gleam_module_names(test_dir: Path) -> set[str]:
+    names = set()
+    for p in test_dir.rglob("*.gleam"):
+        rel = p.relative_to(test_dir).with_suffix("")
+        names.add("@".join(rel.parts))
+    for p in test_dir.rglob("*.erl"):
+        names.add(p.stem)
+    return names
+
+
+def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | None = None) -> dict:
+    """Fetch + host-compile once; returns the shared input description.
+
+    `local_src` (tests only) copies a local fixture instead of fetching `repo@rev`."""
+    src = work / "src"
+    if src.exists():
+        shutil.rmtree(src)
+    if local_src is not None:
+        shutil.copytree(local_src, src)
+    else:
+        src.mkdir(parents=True)
+        env = scrubbed_env({"GIT_TERMINAL_PROMPT": "0"})
+        for cmd in (["git", "init", "-q"],
+                    ["git", "fetch", "-q", "--depth", "1", pkg["repo"], pkg["rev"]],
+                    ["git", "checkout", "-q", "--detach", "FETCH_HEAD"]):
+            r = run(cmd, src, log, DEADLINES["fetch"], env)
+            if r["rc"] != 0:
+                return {"error": "fetch", "timeout": r["timeout"]}
+    pdir = src / pkg["subdir"] if pkg.get("subdir") else src
+    benv = scrubbed_env(dict(pkg.get("extra_env", {})))
+    eco = pkg["ecosystem"]
+    t0 = time.monotonic()
+    beams: list[Path] = []
+    app_dirs: list[Path] = []
+    if eco == "erlang":
+        r = run([tools.rebar3, "as", "test", "compile"], pdir, log, DEADLINES["host_build"], benv)
+        if r["rc"] != 0:
+            return {"error": "host_build", "timeout": r["timeout"]}
+        # rebar3's eunit provider adds {d,'TEST'} and compiles test/: do the same explicitly.
+        app = app_name_erlang(pdir)
+        lib = pdir / "_build" / "test" / "lib"
+        app_dirs = sorted(d / "ebin" for d in lib.iterdir() if (d / "ebin").is_dir())
+        test_out = work / "test_ebin"
+        test_out.mkdir(exist_ok=True)
+        own_src = list((pdir / "src").rglob("*.erl"))
+        tests = sorted((pdir / "test").rglob("*.erl")) if (pdir / "test").is_dir() else []
+        incs = ["-I", pdir / "include", "-I", pdir / "src", "-I", pdir / "test", "-I", lib,
+                "-pa", lib / app / "ebin"]
+        # Recompile the package's own src with TEST so inline -ifdef(TEST) tests exist.
+        own_out = work / "own_ebin"
+        own_out.mkdir(exist_ok=True)
+        if own_src or tests:
+            pa = [x for d in app_dirs for x in ("-pa", d)]
+            r = run([tools.erlc, "-DTEST", "-DEUNIT", *incs, *pa, "-o", own_out, *own_src],
+                    pdir, log, DEADLINES["host_build"], benv) if own_src else {"rc": 0}
+            if r["rc"] != 0:
+                return {"error": "host_build"}
+            if tests:
+                r = run([tools.erlc, "-DTEST", "-DEUNIT", *incs, *pa, "-pa", own_out, "-o", test_out,
+                         *[t for t in tests if not t.name.endswith("_SUITE.erl")]],
+                        pdir, log, DEADLINES["host_build"], benv)
+                if r["rc"] != 0:
+                    return {"error": "host_build"}
+        own = {module_of(b): b for b in own_out.glob("*.beam")}
+        own.update({module_of(b): b for b in test_out.glob("*.beam")})
+        deps = [b for d in app_dirs if d.parent.name != app for b in d.glob("*.beam")]
+        beams = deps + sorted(own.values())
+        # Ship the app resource file next to the TEST build so --keep-app resolves.
+        for f in (lib / app / "ebin").glob("*.app"):
+            shutil.copy(f, own_out / f.name)
+        app_dirs = [d for d in app_dirs if d.parent.name != app] + [own_out, test_out]
+        candidates = set(own)
+        apps = [app]
+        runner_kind = "eunit"
+    elif eco == "elixir":
+        menv = dict(benv, MIX_ENV="test")
+        for cmd in ([tools.mix, "deps.get"], [tools.mix, "compile"]):
+            r = run(cmd, pdir, log, DEADLINES["host_build"], menv)
+            if r["rc"] != 0:
+                return {"error": "host_build", "timeout": r["timeout"]}
+        test_out = work / "test_ebin"
+        term_file = work / "prep.term"
+        r = run([tools.mix, "run", "--no-start", SUPPORT / "prep_exunit.exs", test_out, term_file],
+                pdir, log, DEADLINES["host_build"], menv)
+        if r["rc"] != 0 or not term_file.is_file():
+            return {"error": "adapter_prep", "timeout": r["timeout"]}
+        lib = pdir / "_build" / "test" / "lib"
+        app_dirs = sorted(d / "ebin" for d in lib.iterdir() if (d / "ebin").is_dir()) + [test_out]
+        beams = [b for d in app_dirs for b in d.glob("*.beam")]
+        prep_term = term_file.read_text().strip().rstrip(".")
+        app = re.search(r"app\s*=>\s*'?([a-z0-9_]+)", prep_term).group(1)
+        apps = [app]
+        runner_kind = "exunit"
+        candidates = None
+    else:  # gleam
+        r = run([tools.gleam, "build", "--target", "erlang"], pdir, log, DEADLINES["host_build"], benv)
+        if r["rc"] != 0:
+            return {"error": "host_build", "timeout": r["timeout"]}
+        bdir = pdir / "build" / "dev" / "erlang"
+        app_dirs = sorted(d / "ebin" for d in bdir.iterdir() if (d / "ebin").is_dir())
+        beams = [b for d in app_dirs for b in d.glob("*.beam")]
+        candidates = gleam_module_names(pdir / "test") if (pdir / "test").is_dir() else set()
+        apps = []
+        runner_kind = "eunit"
+        app = pdir.name
+    host_ms = int((time.monotonic() - t0) * 1000)
+
+    # Copy crater support modules into the shared input set.
+    sup_out = work / "support_ebin"
+    sup_out.mkdir(exist_ok=True)
+    sup_src = [SUPPORT / "beamc_crater_rt.erl", SUPPORT / "beamc_crater_eunit_listener.erl"]
+    if runner_kind == "exunit":
+        sup_src.append(SUPPORT / "Elixir.BeamcCraterExUnitFormatter.erl")
+    r = run([tools.erlc, "-o", sup_out, *sup_src], work, log, 120)
+    if r["rc"] != 0:
+        return {"error": "adapter_prep"}
+
+    if runner_kind == "eunit":
+        idx_log = work / "index.txt"
+        if idx_log.exists():
+            idx_log.unlink()
+        r = run([tools.erl, "-noshell", "-pa", sup_out, "-eval",
+                 "beamc_crater_rt:index(init:get_plain_arguments()), halt().",
+                 "-extra", *[str(b) for b in beams]], work, idx_log, 120)
+        lines = idx_log.read_text().splitlines()
+        if "CRATER_INDEX_DONE" not in lines:
+            return {"error": "adapter_prep"}
+        modules = eunit_test_modules(lines, candidates)
+        skip_mods = {s["test"] for s in pkg.get("skip_tests", []) if ":" not in s["test"]}
+        modules = [m for m in modules if m not in skip_mods]
+        cfg = ("#{kind => eunit, apps => [" + ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", []))
+               + "], modules => [" + ",".join(erl_atom(m) for m in modules) + "]}")
+    else:
+        prep_term = (work / "prep.term").read_text().strip()
+        assert prep_term.endswith(".")
+        modules = re.findall(r"'(Elixir\.[^']+)'|\b(Elixir\.[A-Za-z0-9_.]+)\b",
+                             prep_term.split("modules =>", 1)[1].split("]", 1)[0])
+        modules = sorted({a or b for a, b in modules})
+        cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, apps => [" +
+               ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", [])) + "]})")
+    entry_src = write_entry(work, runner_kind, cfg)
+    r = run([tools.erlc, "-o", sup_out, entry_src], work, log, 120)
+    if r["rc"] != 0:
+        return {"error": "adapter_prep"}
+    support_beams = sorted(sup_out.glob("*.beam"))
+    beams = beams + support_beams
+    return {
+        "pdir": pdir, "beams": beams, "app_dirs": app_dirs + [sup_out], "apps": apps,
+        "modules": modules, "kind": runner_kind, "host_build_ms": host_ms,
+        "input_sha256": input_digest(beams, entry_src),
+    }
+
+
+def app_name_erlang(pdir: Path) -> str:
+    srcs = list((pdir / "src").glob("*.app.src"))
+    if srcs:
+        return srcs[0].name[: -len(".app.src")]
+    return pdir.name
+
+
+def native_run(pkg, pdir, tools, log) -> dict:
+    eco = pkg["ecosystem"]
+    env = scrubbed_env(dict(pkg.get("extra_env", {})))
+    if eco == "erlang":
+        cmd = [tools.rebar3, "eunit"]
+    elif eco == "elixir":
+        env["MIX_ENV"] = "test"
+        cmd = [tools.mix, "test", "--seed", "0"]
+    else:
+        cmd = [tools.gleam, "test", "--target", "erlang"]
+    return run(cmd, pdir, log, DEADLINES["native_run"], env)
+
+
+def otp_run(prep, tools, log) -> tuple[str, dict, dict]:
+    pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
+    if prep["kind"] == "exunit":
+        pa += [x for d in tools.lib_ebins(ELIXIR_APPS) for x in ("-pa", d)]
+    if log.exists():
+        log.unlink()
+    out = run([tools.erl, "-noshell", *pa, "-eval", "beamc_crater_entry:main([]), halt(3)."],
+              prep["pdir"], log, DEADLINES["otp_run"])
+    return out, tail(log, 200000)
+
+
+def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path, label: str,
+                        tree_shake: bool = True) -> dict:
+    bdir = work / (f"beamc-{label}" + ("" if tree_shake else "-noshake"))
+    if bdir.exists():
+        shutil.rmtree(bdir)
+    bdir.mkdir(parents=True)
+    exe = bdir / "crater_exe"
+    clog = bdir / "compile.log"
+    adapters = native_adapters(tools, work.parent)
+    otp_apps = OTP_APPS + tuple(a for a in OPTIONAL_OTP_APPS if a in pkg.get("keep_apps", []))
+    otp_beams = adapters + [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
+                            if b.name not in BEAMC_OMIT]
+    extra_dirs = []
+    if prep["kind"] == "exunit":
+        ex = tools.lib_ebins(ELIXIR_APPS)
+        extra_dirs = ex
+        otp_beams += [b for d in ex for b in sorted(d.glob("*.beam"))]
+    # Package inputs shadow OTP modules of the same name (first occurrence wins).
+    seen, inputs = set(), []
+    for b in prep["beams"] + otp_beams:
+        if b.name not in seen:
+            seen.add(b.name)
+            inputs.append(b)
+    keep_mods = sorted(set(prep["modules"]) | set(pkg.get("keep_modules", [])) |
+                       {"beamc_crater_entry", "beamc_crater_rt", "beamc_crater_eunit_listener"} |
+                       ({"Elixir.BeamcCraterExUnitFormatter"} if prep["kind"] == "exunit" else set()))
+    cmd = [beamc, "--emit", "exe", "--entry", "beamc_crater_entry:main/1", "--runtime", runtime,
+           "--cache-dir", bdir / "cas", "-o", exe,
+           "--tree-shake" if tree_shake else "--no-tree-shake",
+           "--keep-module", ",".join(keep_mods)]
+    keep_apps = list(prep["apps"]) + list(pkg.get("keep_apps", []))
+    if keep_apps:
+        cmd += ["--keep-app", ",".join(keep_apps)]
+    for d in list(prep["app_dirs"]) + list(tools.lib_ebins(otp_apps)) + extra_dirs:
+        cmd += ["--app-dir", d]
+    cmd += inputs
+    c = run(cmd, work, clog, DEADLINES["beamc_compile"])
+    rec = {"compile_ok": c["rc"] == 0 and exe.is_file(), "compile_ms": c["ms"],
+           "compile_peak_rss_kb": c["peak_rss_kb"], "inputs": len(inputs)}
+    if not rec["compile_ok"]:
+        text = tail(clog)
+        cat = classify_compile(c, text)
+        rec.update({"status": cat, "signature": signature(cat, text), "log_tail": text[-1500:]})
+        return rec
+    size_path = exe
+    if tools.strip:
+        stripped = bdir / "crater_exe.stripped"
+        if subprocess.run([tools.strip, "-o", stripped, exe], capture_output=True).returncode == 0:
+            size_path = stripped
+    rec["stripped_elf_bytes"] = size_path.stat().st_size
+    rlog = bdir / "run.log"
+    r = run([exe], prep["pdir"], rlog, DEADLINES["beamc_run"],
+            scrubbed_env(dict(pkg.get("extra_env", {}))))
+    text = tail(rlog, 200000)
+    cat, cnt = classify_run(r, text, pkg["expected_min_tests"])
+    rec.update({"run_ok": cat == "pass", "run_ms": r["ms"], "peak_rss_kb": r["peak_rss_kb"],
+                "exit": r["rc"], "status": cat, **cnt})
+    if cat != "pass":
+        detail = cnt.get("crash") or (cnt.get("failures") or [None])[0] or text
+        rec["signature"] = signature(cat, str(detail))
+        rec["log_tail"] = text[-1500:]
+    return rec
+
+
+def native_adapters(tools, root: Path) -> list[Path]:
+    out = root / "native_adapters_ebin"
+    if not out.is_dir() or not any(out.glob("*.beam")):
+        out.mkdir(parents=True, exist_ok=True)
+        srcs = sorted(NATIVE_ADAPTERS.glob("*.erl"))
+        r = run([tools.erlc, "-o", out, *srcs], root, root / "native_adapters.log", 300)
+        if r["rc"] != 0:
+            raise RuntimeError("native adapters failed to compile")
+    return sorted(out.glob("*.beam"))
+
+
+def run_package(pkg, args, tools, out_dir: Path) -> dict:
+    work = Path(args.work) / pkg["id"]
+    work.mkdir(parents=True, exist_ok=True)
+    log = work / "prep.log"
+    if log.exists():
+        log.unlink()
+    rec = {"id": pkg["id"], "ecosystem": pkg["ecosystem"], "tier": pkg["tier"], "rev": pkg["rev"],
+           "repo": pkg["repo"], "expected_min_tests": pkg["expected_min_tests"],
+           "has_nif": pkg["has_nif"]}
+    t0 = time.monotonic()
+    prep = prepare(pkg, work, tools, log)
+    if "error" in prep:
+        stage = prep["error"]
+        text = tail(log)
+        rec.update({"status": "upstream_fail" if stage in ("fetch", "host_build") else "adapter_fail",
+                    "stage": stage, "signature": signature(stage, text), "log_tail": text[-1500:]})
+        return rec
+    rec.update({"input_sha256": prep["input_sha256"], "host_build_ms": prep["host_build_ms"],
+                "test_modules": len(prep["modules"])})
+    olog = work / "otp.log"
+    out, text = otp_run(prep, tools, olog)
+    ocat, ocnt = classify_run(out, text, pkg["expected_min_tests"])
+    rec["otp"] = {"status": ocat, "run_ms": out["ms"], "peak_rss_kb": out["peak_rss_kb"], **ocnt}
+    if ocat != "pass":
+        rec["otp"]["signature"] = signature(
+            ocat, str(ocnt.get("crash") or (ocnt.get("failures") or [None])[0] or text))
+        rec["otp"]["log_tail"] = text[-1500:]
+        n = native_run(pkg, prep["pdir"], tools, work / "native.log")
+        rec["native"] = {"rc": n["rc"], "timeout": n["timeout"], "run_ms": n["ms"]}
+        rec["status"] = "adapter_fail" if n["rc"] == 0 else "upstream_fail"
+        rec["signature"] = rec["otp"]["signature"].replace(ocat, rec["status"], 1)
+        return rec
+    rec["comparable"] = True
+    builds = [("target", Path(args.beamc), Path(args.runtime))]
+    if args.baseline_beamc:
+        builds.append(("baseline", Path(args.baseline_beamc), Path(args.baseline_runtime)))
+    for label, beamc, runtime in builds:
+        res = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label)
+        if res["status"] in ("undef", "beamc_compile_error") and args.treeshake_diagnose:
+            diag = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label, tree_shake=False)
+            res["treeshake_suspect"] = diag["status"] == "pass"
+        res.pop("log_tail", None) if res["status"] == "pass" else None
+        rec[label] = res
+    rec["status"] = rec["target"]["status"]
+    rec["wall_ms"] = int((time.monotonic() - t0) * 1000)
+    if not args.keep_work:
+        for sub in ("src",):
+            shutil.rmtree(work / sub, ignore_errors=True)
+    return rec
+
+
+def atomic_write(path: Path, data) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
+    os.replace(tmp, path)
+
+
+# --------------------------------------------------------------------------- CLI
+
+def cmd_validate(args) -> int:
+    pkgs = load_manifest(Path(args.manifest))
+    by = {}
+    for p in pkgs:
+        by.setdefault((p["ecosystem"], p["tier"]), 0)
+        by[(p["ecosystem"], p["tier"])] += 1
+    print(json.dumps({f"{e}/{t}": n for (e, t), n in sorted(by.items())}, indent=1))
+    return 0
+
+
+def cmd_plan(args) -> int:
+    pkgs = load_manifest(Path(args.manifest))
+    only = parse_packages_arg(args.packages, {p["id"] for p in pkgs})
+    if args.mode not in ("check-only", "ab-compare"):
+        raise ValueError("mode must be check-only or ab-compare")
+    for r, empty in ((args.target_ref, False), (args.baseline_ref, True)):
+        if r is not None:
+            validate_ref(r, allow_empty=empty)
+    if args.mode == "ab-compare" and not args.baseline_ref:
+        raise ValueError("ab-compare requires baseline_ref")
+    plan = make_plan(pkgs, args.ecosystem, args.tier, only, args.shards, args.mode)
+    plan["target_ref"] = args.target_ref
+    plan["baseline_ref"] = args.baseline_ref or None
+    atomic_write(Path(args.output), plan)
+    if args.matrix_output:
+        Path(args.matrix_output).write_text(json.dumps([s["index"] for s in plan["shards"]]))
+    print(json.dumps({"packages": len(plan["packages"]), "shards": len(plan["shards"])}))
+    return 0
+
+
+def cmd_run(args) -> int:
+    pkgs = {p["id"]: p for p in load_manifest(Path(args.manifest))}
+    plan = json.loads(Path(args.plan).read_text())
+    shard = next(s for s in plan["shards"] if s["index"] == args.shard)
+    tools = Tools(args)
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc = {"shard": args.shard, "mode": plan["mode"], "results": [], "otp_release": None,
+           "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    doc["otp_release"] = subprocess.run(
+        [tools.erl, "-noshell", "-eval", "io:format(\"~s\", [erlang:system_info(otp_release)]), halt()."],
+        capture_output=True, text=True).stdout.strip()
+    atomic_write(out, doc)
+    for pid in shard["packages"]:
+        print(f"[crater] {pid} ...", flush=True)
+        try:
+            rec = run_package(pkgs[pid], args, tools, out.parent)
+        except Exception as e:  # never lose the rest of the shard
+            rec = {"id": pid, "ecosystem": pkgs[pid]["ecosystem"], "status": "adapter_fail",
+                   "signature": f"adapter_fail: runner exception {type(e).__name__}: {e}"[:200]}
+        doc["results"].append(rec)
+        atomic_write(out, doc)
+        print(f"[crater] {pid}: {rec['status']}", flush=True)
+    doc["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    atomic_write(out, doc)
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--manifest", default=str(MANIFEST))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("validate")
+    p = sub.add_parser("plan")
+    p.add_argument("--mode", default="check-only")
+    p.add_argument("--ecosystem", default="all", choices=("all", *ECOSYSTEMS))
+    p.add_argument("--tier", default="smoke", choices=TIERS)
+    p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--packages", default=None)
+    p.add_argument("--target-ref", default=None)
+    p.add_argument("--baseline-ref", default=None)
+    p.add_argument("--output", required=True)
+    p.add_argument("--matrix-output", default=None)
+    r = sub.add_parser("run")
+    r.add_argument("--plan", required=True)
+    r.add_argument("--shard", type=int, default=0)
+    r.add_argument("--beamc", required=True)
+    r.add_argument("--runtime", required=True)
+    r.add_argument("--baseline-beamc", default=None)
+    r.add_argument("--baseline-runtime", default=None)
+    r.add_argument("--work", required=True)
+    r.add_argument("--output", required=True)
+    r.add_argument("--treeshake-diagnose", action="store_true")
+    r.add_argument("--keep-work", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run}[args.cmd](args)
+    except (ManifestError, ValueError) as e:
+        print(f"crater: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
