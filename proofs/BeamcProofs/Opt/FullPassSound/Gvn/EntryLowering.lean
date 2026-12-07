@@ -236,6 +236,35 @@ theorem lowered_entry_readable (lowered : Extracted.CoreToFullSsa.program core e
   have defined := filled.1 rfl args.length (by omega)
   simp [State.initial] at defined
 
+/-- **`ExportArity` from the tables.** The export rows that name the
+function's index carry its parameter count, and the external resolver places
+no function in its module. -/
+theorem export_arity_of_table (lowered : Extracted.CoreToFullSsa.program core external = some program)
+    (ids : FunctionIds core) {fi : Usize} (sourceAt : core.functions.val[fi.val]? = some f)
+    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (tableArity : ∀ m n a id, (Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
+      id.val = fi.val → ∀ g, core.functions.val[fi.val]? = some g → a = g.param_types.val.length)
+    (externalNone : ∀ n a pc, external f.mod_atom.val n a = .function pc → False) :
+    ExportArity core program f := by
+  intro base located m n count pc found at_
+  obtain ⟨sameModule, atBase⟩ := Point.mk.inj at_
+  subst sameModule atBase
+  rw [reference_export_table lowered] at found
+  simp only at found
+  split at found
+  · rename_i id named
+    cases address : findEntry (moduleLayout core f.mod_atom.val) id with
+    | none => simp [address] at found
+    | some loc =>
+      have same : loc = pc := Export.function.inj (by simpa [address] using found)
+      subst same
+      obtain ⟨h, placed, sameId⟩ := Extracted.CoreToFullSsa.findEntry_some_mem address
+      cases layout_same_base lowered placed located
+      have counted := tableArity _ _ _ id named (sameId.symm.trans (ids fi.val f sourceAt)) f sourceAt
+      rw [verified_entry_arity accepted]
+      omega
+  · exact (externalNone _ _ _ found).elim
+
 end Fills
 
 end BeamcProofs.Opt.FullPassSound.Gvn
