@@ -1,0 +1,68 @@
+# beamc crater
+
+Runs real Erlang / Elixir / Gleam package test suites through beamc, with stock OTP 29 as
+the truth baseline — the BEAM counterpart of `rust-lang/crater`.
+
+```sh
+python3 crater/run_crater.py validate
+python3 crater/run_crater.py plan --tier smoke --shards 2 --output out/plan.json
+python3 crater/run_crater.py run --plan out/plan.json --shard 0 \
+  --beamc target/release/beamc --runtime target/release/libbeamrt.a \
+  --work /tmp/crater-work --output out/shard-0.json [--baseline-beamc B --baseline-runtime R]
+python3 crater/report.py --plan out/plan.json --shard-dir out   # exit 3 = INCOMPLETE
+#   --fail-on-regression (off by default): exit 4 when ab-compare has a regressed package
+#   --target-rev/--baseline-rev SHA|file: printed in the report header
+python3 -m unittest discover -s crater/tests -v
+```
+
+Needs `erl`/`erlc` (OTP 29), `rebar3`, `mix`/`elixir` and `gleam` on `PATH`. CI:
+`.github/workflows/crater.yml`, manual `workflow_dispatch` only.
+
+## How a package is judged
+
+1. Fetch `repo@rev` (exact 40-hex SHA from `manifest.json`), host-compile once:
+   - Erlang: `rebar3 as test compile` for deps, then the package's `src/` and `test/`
+     recompiled with `-DTEST -DEUNIT` (what `rebar3 eunit` does), so inline tests exist.
+   - Elixir: `MIX_ENV=test mix deps.get && mix compile`, then `support/prep_exunit.exs`
+     evaluates `test/test_helper.exs` once (captures its ExUnit config and any files it
+     `Code.require_file`s) and compiles every `test/**/*_test.exs` to `.beam`.
+   - Gleam: `gleam build --target erlang`; test modules are every module under `test/`
+     (Gleeunit semantics: any public `*_test/0` in a `test/` module, not only `*_test`
+     files).
+2. Generate `beamc_crater_entry:main/1` with the literal module list; it runs EUnit with
+   `beamc_crater_eunit_listener` or ExUnit with `Elixir.BeamcCraterExUnitFormatter` and
+   prints one `CRATER_RESULT {json}` line plus `CRATER_DONE`. `input_sha256` covers every
+   input `.beam` and the entry.
+3. Run the entry on stock OTP. It must print the marker, have zero failures/cancellations
+   and at least `expected_min_tests` passes. Otherwise the native runner (`rebar3 eunit`,
+   `mix test`, `gleam test`) decides between `adapter_fail` (native passes) and
+   `upstream_fail`; neither is comparable.
+4. Compile the same inputs with `beamc --emit exe --tree-shake` (+ `--keep-module` test
+   modules, `--keep-app` the package app) and run the executable from the package
+   directory. Status: `pass`, `beamc_compile_error`, `link_error`, `undef`, `nif_error`,
+   `runtime_crash`, `test_fail`, `zero_tests`, `missing_marker`, `timeout`.
+   `--treeshake-diagnose` rebuilds `undef`/compile failures with `--no-tree-shake` and
+   records `treeshake_suspect`; the main result stays the tree-shaken one. A beamc run
+   that is otherwise green but whose passed/total counts differ from the OTP run (or
+   that skips more tests) is `count_mismatch`, never `pass`.
+
+Closed-world platform layer for the beamc build only: OTP's `application`, `logger`,
+`error_logger` are replaced by `tools/otp_suites/native_adapters` and boot-only modules
+(`application_controller`, `code`, `kernel`, `zstd`, ...) are not offered, exactly as
+`tools/otp_suites` does. `crypto`/`ssl`/`public_key` are offered only for packages that
+list them in `keep_apps`.
+
+Each stage has its own deadline; on timeout the whole process group is killed. Package
+build hooks and generated executables run without `GITHUB_*` / `ACTIONS_*` / token
+variables. Shard JSON is rewritten atomically after every package.
+
+## Manifest fields
+
+`id`, `ecosystem` (`erlang|elixir|gleam`), `tier` (`smoke|full`), `repo`, `rev` (40-hex),
+`runner` (`eunit|exunit|gleeunit`), `weight` (LPT sharding), `expected_min_tests` (>= 1;
+smoke packages carry the exact OTP 29 pass count), `has_nif`, optional `subdir`,
+`keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`; whole EUnit
+modules only, not supported for ExUnit yet), `notes`.
+
+`run --shard-budget-sec N` bounds a shard's wall time: packages that cannot start with
+`--min-package-sec` (default 600) left are recorded as `timeout` (`shard_budget_exhausted`).

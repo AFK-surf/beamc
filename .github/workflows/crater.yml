@@ -1,0 +1,256 @@
+name: Crater
+
+# Manually triggered BEAM ecosystem crater run (Erlang / Elixir / Gleam real test suites
+# compiled by beamc and checked against OTP 29). Never runs Lean.
+#
+# Trust boundary: crater scripts and the package manifest ALWAYS come from the workflow's
+# own revision (`github.sha`, checked out into ./harness). `target_ref` / `baseline_ref`
+# are only built with cargo (beamc + libbeamrt.a); no script from those refs is executed
+# by crater. Every input reaches shell steps through `env:` and is validated by
+# crater/run_crater.py before use. Third-party package build hooks and generated
+# executables run with GITHUB_* / ACTIONS_* variables scrubbed and no persisted token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check-only or ab-compare"
+        type: choice
+        options: [check-only, ab-compare]
+        default: check-only
+      target_ref:
+        description: "beamc ref to test"
+        type: string
+        default: main
+      baseline_ref:
+        description: "baseline beamc ref (ab-compare only)"
+        type: string
+        default: ""
+      ecosystem:
+        type: choice
+        options: [all, erlang, elixir, gleam]
+        default: all
+      tier:
+        type: choice
+        options: [smoke, full]
+        default: smoke
+      shards:
+        type: choice
+        options: ["4", "8", "1", "2"]
+        default: "4"
+      packages:
+        description: "optional comma-separated package ids (must exist in crater/manifest.json)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crater-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  OTP_VERSION: "29.1.2"
+  ELIXIR_VERSION: "1.20.5"
+  GLEAM_VERSION: "1.19.2"
+  REBAR3_VERSION: "3.27.0"
+
+jobs:
+  plan-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out crater harness (workflow revision)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - name: Validate inputs and write plan.json
+        id: plan
+        env:
+          MODE: ${{ inputs.mode }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          BASELINE_REF: ${{ inputs.baseline_ref }}
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+          TIER: ${{ inputs.tier }}
+          SHARDS: ${{ inputs.shards }}
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -euo pipefail
+          mkdir -p plan
+          python3 harness/crater/run_crater.py validate
+          python3 harness/crater/run_crater.py plan \
+            --mode "$MODE" --target-ref "$TARGET_REF" --baseline-ref "$BASELINE_REF" \
+            --ecosystem "$ECOSYSTEM" --tier "$TIER" --shards "$SHARDS" --packages "$PACKAGES" \
+            --output plan/plan.json --matrix-output plan/matrix.json
+          echo "matrix=$(cat plan/matrix.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out target beamc
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+          path: target-src
+          persist-credentials: false
+
+      - name: Check out baseline beamc
+        if: inputs.mode == 'ab-compare'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: baseline-src
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build beamc + libbeamrt.a
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          build() {
+            (cd "$1" && cargo build --locked --release --bin beamc && cargo build --locked --release --lib -p beamrt)
+            mkdir -p "toolchain/$2"
+            cp "$1/target/release/beamc" "$1/target/release/libbeamrt.a" "toolchain/$2/"
+            git -C "$1" rev-parse HEAD > "toolchain/$2/REV"
+          }
+          build target-src target
+          if [ "$MODE" = "ab-compare" ]; then build baseline-src baseline; fi
+          # tar keeps the executable bit across the artifact round trip.
+          tar -czf toolchain.tgz toolchain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crater-toolchain
+          path: |
+            toolchain.tgz
+            plan/plan.json
+          retention-days: 3
+
+  run-shard:
+    needs: plan-and-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan-and-build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          gleam-version: ${{ env.GLEAM_VERSION }}
+          rebar3-version: ${{ env.REBAR3_VERSION }}
+          version-type: strict
+
+      - name: Cache Hex / rebar3 / Gleam packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.hex
+            ~/.mix
+            ~/.cache/rebar3
+            ~/.cache/gleam
+          key: crater-deps-${{ env.OTP_VERSION }}-${{ hashFiles('harness/crater/manifest.json') }}
+          restore-keys: crater-deps-${{ env.OTP_VERSION }}-
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: crater-toolchain
+
+      - name: Crater self-tests (incl. rebar3/mix/gleam anti-false-green fixtures)
+        if: matrix.shard == 0
+        run: |
+          mix local.hex --force && mix local.rebar --force
+          python3 -m unittest discover -s harness/crater/tests -v
+
+      - name: Run shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          tar -xzf toolchain.tgz
+          mix local.hex --force && mix local.rebar --force
+          TC="$GITHUB_WORKSPACE/toolchain"
+          # 6000 s shard budget leaves room in the 120 min job for setup and upload;
+          # packages that cannot start in time are recorded as timeout, not lost.
+          args=(--plan "$GITHUB_WORKSPACE/plan/plan.json" --shard "$SHARD"
+                --beamc "$TC/target/beamc" --runtime "$TC/target/libbeamrt.a"
+                --work "$RUNNER_TEMP/crater-work" --output "$GITHUB_WORKSPACE/results/shard-$SHARD.json"
+                --treeshake-diagnose --shard-budget-sec 6000)
+          if [ -d "$TC/baseline" ]; then
+            args+=(--baseline-beamc "$TC/baseline/beamc" --baseline-runtime "$TC/baseline/libbeamrt.a")
+          fi
+          python3 harness/crater/run_crater.py run "${args[@]}"
+
+      - name: Collect failure logs
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p "logs/shard-$SHARD"
+          if [ -d "$RUNNER_TEMP/crater-work" ]; then
+            (cd "$RUNNER_TEMP/crater-work" && find . -name '*.log' -size -4M -print0 | \
+              xargs -0 -r tar -czf "$GITHUB_WORKSPACE/logs/shard-$SHARD/logs.tgz")
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crater-shard-${{ matrix.shard }}
+          path: |
+            results/
+            logs/
+          retention-days: 14
+
+  aggregate-report:
+    needs: [plan-and-build, run-shard]
+    if: always() && needs.plan-and-build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: crater-toolchain
+          path: toolchain-artifact
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: crater-shard-*
+          path: shards
+
+      - name: Aggregate (INCOMPLETE fails the job)
+        run: |
+          tar -xzf toolchain-artifact/toolchain.tgz -C toolchain-artifact
+          rev_args=(--target-rev toolchain-artifact/toolchain/target/REV)
+          if [ -f toolchain-artifact/toolchain/baseline/REV ]; then
+            rev_args+=(--baseline-rev toolchain-artifact/toolchain/baseline/REV)
+          fi
+          python3 harness/crater/report.py --plan toolchain-artifact/plan/plan.json \
+            --shard-dir shards --markdown crater-report.md --json crater-report.json "${rev_args[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crater-report
+          path: |
+            crater-report.md
+            crater-report.json
+          retention-days: 30
