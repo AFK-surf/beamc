@@ -4678,22 +4678,25 @@ fn t11a_review_boundary_guards() {
         let big_dt = p.tuple(&[big_d, zero_t]);
         assert!(bif(p, "erlang", "universaltime_to_localtime", &[big_dt]).is_err());
         assert!(bif(p, "erlang", "localtime_to_universaltime", &[big_dt]).is_err());
-        // 4. decode_packet rejects empty HTTP header name and overflows cleanly without tag corruption.
+        // 4. decode_packet rejects an empty HTTP header name, and reads a number past INT_MAX
+        //    into a wrapping C int as ERTS does (the terms are OTP 29's), without tag corruption.
         let dp = |p: &mut Proc, ty: Eterm, data: &[u8]| {
             let b = p.binary(data);
             let o = p.list(&[]);
             bif(p, "erlang", "decode_packet", &[ty, b, o]).unwrap()
         };
         assert!(dp(p, a("httph"), b": val\r\nX").starts_with("{ok,{http_error,"));
-        assert!(dp(p, a("http"), b"HTTP/99999999999999999999.1 200 OK\r\n")
-            .starts_with("{ok,{http_error,"));
+        assert_eq!(
+            dp(p, a("http"), b"HTTP/99999999999999999999.1 200 OK\r\n"),
+            "{ok,{http_response,{1661992959,1},200,\"OK\"},<<>>}"
+        );
         assert_eq!(
             dp(
                 p,
                 a("http"),
                 b"GET http://h:99999999999999999999/p HTTP/1.1\r\n"
             ),
-            "{ok,{http_request,'GET',{absoluteURI,http,\"h\",undefined,\"/p\"},{1,1}},<<>>}"
+            "{ok,{http_request,'GET',{absoluteURI,http,\"h\",1661992959,\"/p\"},{1,1}},<<>>}"
         );
     });
     assert_eq!(r, "normal");

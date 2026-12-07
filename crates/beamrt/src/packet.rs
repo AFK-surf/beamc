@@ -574,7 +574,8 @@ fn http_uri(p: &mut impl TermAlloc, u: &[u8], bin: bool) -> Eterm {
 }
 
 /// `host[:port]` / `[v6]:port` of an absolute URI (`http_parse_absoluteURI`); port 0 =
-/// undefined.
+/// undefined. The port is read as ERTS reads it (see [`digits`]), so one past `INT_MAX`
+/// wraps and may come out negative, as in OTP.
 fn absolute_host(hp: &[u8]) -> (&[u8], i64) {
     let Some(colon) = hp.iter().position(|&c| c == b':') else {
         return (hp, 0);
