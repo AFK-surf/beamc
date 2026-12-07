@@ -1,0 +1,213 @@
+import BeamcProofs.Sim.BeamToSsa.LiftStackFieldsData
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftStackFields
+
+set_option maxRecDepth 2048
+set_option maxHeartbeats 3000000
+
+open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
+open BeamcCore.Lift
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
+open BeamcProofs.Ssa (bind_eq_ok)
+
+namespace Worker
+
+theorem lift_get_map_elements (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (idx : Usize) :
+    Preserves (FnLift.lift_get_map_elements self input a idx) (fun out => effectTable out.2) (effectTable
+      self) := by
+  unfold FnLift.lift_get_map_elements
+  emission_effects
+
+theorem read_record_keys_loop.body (s : Slice String) (a : Array U32 7#usize) (bm : beam.BeamModule) (mc
+    : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (entries : Slice beam.BeamArg) (idx : Usize) (self :
+    FnLift) (keys : alloc.vec.Vec U32) (dsts : alloc.vec.Vec ssa.ValId) (k : Usize) :
+    Preserves (FnLift.read_record_keys_loop.body s a bm mc s1 entries idx self keys dsts k) (flowTable
+      (fun cursor => effectTable cursor.1) (fun out => effectTable out.2.1)) (effectTable self) := by
+  unfold FnLift.read_record_keys_loop.body
+  emission_effects
+
+theorem read_record_keys_loop (self : FnLift) (s : Slice String) (a : Array U32 7#usize) (bm :
+    beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (entries : Slice beam.BeamArg)
+    (keys : alloc.vec.Vec U32) (dsts : alloc.vec.Vec ssa.ValId) (idx : Usize) (k : Usize) :
+    Preserves (FnLift.read_record_keys_loop self s a bm mc s1 entries keys dsts idx k) (fun out =>
+      effectTable out.2.1) (effectTable self) := by
+  unfold FnLift.read_record_keys_loop
+  apply preserves_loop (cursor := fun (cursor : FnLift × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.ValId)
+    × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1, x2, x3⟩
+  apply read_record_keys_loop.body
+
+theorem read_record_keys (self : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (keys :
+    alloc.vec.Vec U32) (dsts : alloc.vec.Vec ssa.ValId) (idx : Usize) :
+    Preserves (FnLift.read_record_keys self input entries keys dsts idx) (fun out => effectTable out.2.1)
+      (effectTable self) := by
+  unfold FnLift.read_record_keys
+  emission_effects
+
+theorem lift_get_record_elements (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (idx : Usize) :
+    Preserves (FnLift.lift_get_record_elements self input a idx) (fun out => effectTable out.2)
+      (effectTable self) := by
+  unfold FnLift.lift_get_record_elements
+  emission_effects
+
+theorem read_record_fields_loop.body (s : Slice String) (a : Array U32 7#usize) (bm : beam.BeamModule)
+    (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (entries : Slice beam.BeamArg) (size : Option U32)
+    (idx : Usize) (self : FnLift) (args : alloc.vec.Vec ssa.ValId) (keys : alloc.vec.Vec U32) (k : Usize)
+    :
+    Preserves (FnLift.read_record_fields_loop.body s a bm mc s1 entries size idx self args keys k)
+      (flowTable (fun cursor => effectTable cursor.1) (fun out => effectTable out.2.1)) (effectTable
+      self) := by
+  unfold FnLift.read_record_fields_loop.body
+  emission_effects
+
+theorem read_record_fields_loop (self : FnLift) (s : Slice String) (a : Array U32 7#usize) (bm :
+    beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (entries : Slice beam.BeamArg)
+    (size : Option U32) (args : alloc.vec.Vec ssa.ValId) (idx : Usize) (keys : alloc.vec.Vec U32) (k :
+    Usize) :
+    Preserves (FnLift.read_record_fields_loop self s a bm mc s1 entries size args idx keys k) (fun out =>
+      effectTable out.2.1) (effectTable self) := by
+  unfold FnLift.read_record_fields_loop
+  apply preserves_loop (cursor := fun (cursor : FnLift × (alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec U32)
+    × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1, x2, x3⟩
+  apply read_record_fields_loop.body
+
+theorem read_record_fields (self : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (size :
+    Option U32) (args : alloc.vec.Vec ssa.ValId) (idx : Usize) :
+    Preserves (FnLift.read_record_fields self input entries size args idx) (fun out => effectTable
+      out.2.1) (effectTable self) := by
+  unfold FnLift.read_record_fields
+  emission_effects
+
+theorem lift_put_record (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (idx : Usize) :
+    Preserves (FnLift.lift_put_record self input a idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_put_record
+  emission_effects
+
+theorem lift_update_record (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (idx : Usize) :
+    Preserves (FnLift.lift_update_record self input a idx) (fun out => effectTable out.2) (effectTable
+      self) := by
+  unfold FnLift.lift_update_record
+  emission_effects
+
+theorem lift_map_or_record (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx :
+    Usize) :
+    Preserves (FnLift.lift_map_or_record self input a op idx) (fun out => effectTable out.2) (effectTable
+      self) := by
+  unfold FnLift.lift_map_or_record
+  emission_effects
+
+theorem lift_nif_start (self : FnLift) (input : LiftInput) (idx : Usize) :
+    Preserves (FnLift.lift_nif_start self input idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_nif_start
+  emission_effects
+
+theorem lift_metadata (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize) :
+    Preserves (FnLift.lift_metadata self input a op idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_metadata
+  emission_effects
+
+theorem call_target (self : FnLift) (callee : ssa.program.Callee) :
+    Preserves (FnLift.call_target self callee) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.call_target
+  emission_effects
+
+theorem lift_bif (self : FnLift) (input : LiftInput) (fail1 : beam.BeamArg) («bif» : beam.BeamArg)
+    (args_a : Slice beam.BeamArg) (dst : beam.BeamArg) («at» : Usize) :
+    Preserves (FnLift.lift_bif self input fail1 «bif» args_a dst «at») (fun out => effectTable out.2)
+      (effectTable self) := by
+  unfold FnLift.lift_bif
+  emission_effects
+
+theorem lift_named_call (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize) :
+    Preserves (FnLift.lift_named_call self input a op idx) (fun out => effectTable out.2) (effectTable
+      self) := by
+  unfold FnLift.lift_named_call
+  emission_effects
+
+theorem lift_receive (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize) :
+    Preserves (FnLift.lift_receive self input a op idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_receive
+  emission_effects
+
+theorem lift_runtime (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize) :
+    Preserves (FnLift.lift_runtime self input a op idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_runtime
+  emission_effects
+
+theorem init_y_nil_loop.body (n : U32) (self : FnLift) (y : U32) :
+    Preserves (FnLift.init_y_nil_loop.body n self y) (flowTable (fun cursor => effectTable cursor.1)
+      effectTable) (effectTable self) := by
+  unfold FnLift.init_y_nil_loop.body
+  emission_effects
+
+theorem init_y_nil_loop (self : FnLift) (n : U32) (y : U32) :
+    Preserves (FnLift.init_y_nil_loop self n y) effectTable (effectTable self) := by
+  unfold FnLift.init_y_nil_loop
+  apply preserves_loop (cursor := fun (cursor : FnLift × U32) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply init_y_nil_loop.body
+
+theorem init_y_nil (self : FnLift) (n : U32) :
+    Preserves (FnLift.init_y_nil self n) effectTable (effectTable self) := by
+  unfold FnLift.init_y_nil
+  emission_effects
+
+theorem kill_y_loop.body (self : FnLift) (y : U32) :
+    Preserves (FnLift.kill_y_loop.body self y) (flowTable (fun cursor => effectTable cursor.1)
+      stackLoopFields) (effectTable self) := by
+  unfold FnLift.kill_y_loop.body
+  emission_effects
+
+theorem kill_y_loop (self : FnLift) (y : U32) :
+    Preserves (FnLift.kill_y_loop self y) stackLoopFields (effectTable self) := by
+  unfold FnLift.kill_y_loop
+  apply preserves_loop (cursor := fun (cursor : FnLift × U32) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply kill_y_loop.body
+
+theorem kill_y (self : FnLift) :
+    Preserves (FnLift.kill_y self) effectTable (effectTable self) := by
+  unfold FnLift.kill_y
+  emission_effects
+
+theorem lift_init_yregs_loop.body (s : Slice String) (a : Array U32 7#usize) (bm : beam.BeamModule) (mc :
+    ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (idx : Usize) (l : Slice beam.BeamArg) (self : FnLift)
+    (k : Usize) :
+    Preserves (FnLift.lift_init_yregs_loop.body s a bm mc s1 idx l self k) (flowTable (fun cursor =>
+      effectTable cursor.1) (fun out => effectTable out.2)) (effectTable self) := by
+  unfold FnLift.lift_init_yregs_loop.body
+  emission_effects
+
+theorem lift_init_yregs_loop (self : FnLift) (s : Slice String) (a : Array U32 7#usize) (bm :
+    beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (idx : Usize) (l : Slice
+    beam.BeamArg) (k : Usize) :
+    Preserves (FnLift.lift_init_yregs_loop self s a bm mc s1 idx l k) (fun out => effectTable out.2)
+      (effectTable self) := by
+  unfold FnLift.lift_init_yregs_loop
+  apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply lift_init_yregs_loop.body
+
+theorem lift_init_yregs (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (idx : Usize) :
+    Preserves (FnLift.lift_init_yregs self input a idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_init_yregs
+  emission_effects
+
+theorem lift_stack (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize)
+    (other : LiftEffectFields.handlerOpcode op = false) :
+    Preserves (FnLift.lift_stack self input a op idx) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_stack
+  emission_effects
+
+theorem lift_instr (self : FnLift) (input : LiftInput) (idx : Usize) (b : Usize)
+    (other : ∀ ins, alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr) input.m.code idx = ok ins →
+      LiftEffectFields.handlerOpcode ins.opcode = false) :
+    Preserves (FnLift.lift_instr self input idx b) (fun out => effectTable out.2) (effectTable self) := by
+  delta FnLift.lift_instr
+  emission_effects
+
+end Worker
+
+
+end BeamcProofs.Sim.BeamToSsa.LiftStackFields
