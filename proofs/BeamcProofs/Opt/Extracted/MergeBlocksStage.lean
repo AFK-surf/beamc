@@ -100,17 +100,23 @@ theorem merge_blocks_sound {World : Type} (runtime : Runtime World) {input : ssa
   cases Option.some.inj (motionLowered.symm.trans after)
   exact absorbedSound.trans (motion_pipeline_sound runtime after program)
 
-/-- `merge_blocks` keeps the function header, so the function keeps its id. -/
-theorem merge_blocks_keeps_id {f output : ssa.SsaFunction} {count : U32}
+/-- `merge_blocks` keeps the function header. -/
+theorem merge_blocks_header {f output : ssa.SsaFunction} {count : U32}
     (run : opt.rewrite.merge_blocks f = ok (count, output))
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32) :
-    output.id = f.id := by
+    output = { f with blocks := output.blocks } := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
   by_cases merged : 0#u32 < count
   · obtain ⟨chains, held, _⟩ := MergeBlocks.Output.spliced_bindings plan accepted fits
     obtain ⟨_, _, applied, _⟩ := merge_substituted_source_of plan merged held
-    rw [(RewriteSubst.apply_subst_rows applied).2.1]
+    exact (RewriteSubst.apply_subst_rows applied).2.1
   · rw [MergeBlocks.Output.unchanged plan merged]
+
+theorem merge_blocks_keeps_id {f output : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.merge_blocks f = ok (count, output))
+    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32) :
+    output.id = f.id := by
+  rw [merge_blocks_header run accepted fits]
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry
 

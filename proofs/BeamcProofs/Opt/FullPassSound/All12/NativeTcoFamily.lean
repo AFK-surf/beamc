@@ -4,9 +4,9 @@ import BeamcProofs.Opt.Extracted.TcoDriver
   The full family with `opt.tco.tco` as a sixth zero-callback stage.
 
   The verified TCO stage takes its entry-parameter distinctness from the SSA
-  verifier, and the function table of its input keeps each function at its
-  own id because `remove_unreachable` and `merge_blocks` keep the headers of
-  the functions they replace.
+  verifier. Its input keeps the headers of the program before
+  `remove_unreachable` (`family_headers`), so the id, export and external
+  tables stated once there also hold for it.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -125,8 +125,7 @@ theorem beam_bytes_after_six_family_extracted_pipeline_to_native
     (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
     (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₃ = some mid₄)
     (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
-    (ruIds : Gvn.FunctionIds p₃)
-    (ruExternal : ∀ n a pc, ext₃ ruIn.mod_atom.val n a = .function pc → False)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (outside : ExternalOutside p₃ ext₃)
     (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
       ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
         (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
@@ -142,9 +141,6 @@ theorem beam_bytes_after_six_family_extracted_pipeline_to_native
     (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
     (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
       graph.slist.val.length < 2 ^ 32)
-    (mbExportArity : ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink p₄).exportId m n a = some id →
-      id.val = mbIdx.val → ∀ g, p₄.functions.val[mbIdx.val]? = some g → a = g.param_types.val.length)
-    (mbExternal : ∀ n a pc, ext₃ mbIn.mod_atom.val n a = .function pc → False)
     {tcoIdx : Usize} {tcoBefore tcoAfter : BeamcCore.Opt.opt.facts.Facts} {tcoCount : U32}
     (tcoRun : BeamcCore.Opt.opt.tco.tco p₅ tcoIdx tcoBefore = ok (tcoCount, p₆, tcoAfter))
     (lower₆ : Opt.Extracted.CoreToFullSsa.program p₆ ext₃ = some final)
@@ -152,10 +148,6 @@ theorem beam_bytes_after_six_family_extracted_pipeline_to_native
       BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (tcoFits : ∀ f, p₅.functions.val[tcoIdx.val]? = some f →
       (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)
-    (tcoExportArity : ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink p₅).exportId m n a = some id →
-      id.val = tcoIdx.val → ∀ f, p₅.functions.val[tcoIdx.val]? = some f → a = f.param_types.val.length)
-    (tcoExternal : ∀ f, p₅.functions.val[tcoIdx.val]? = some f →
-      ∀ n a pc, ext₃ f.mod_atom.val n a = .function pc → False)
     (tcoValTypes : ∀ f eb, p₅.functions.val[tcoIdx.val]? = some f →
       f.blocks.val[0]? = some eb → f.val_types.val.length + eb.params.val.length ≤ U32.max)
     (tcoBoxed : ∀ f, p₅.functions.val[tcoIdx.val]? = some f → f.conv = .Boxed)
@@ -189,19 +181,17 @@ theorem beam_bytes_after_six_family_extracted_pipeline_to_native
         Mach.ReductionCertificate (reds.machine costs) R →
         ∀ n before trace after, EventReductionRun reds costs n before trace after →
         Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
-  have p₄Ids := remove_unreachable_ids ruRun ruOriginal ruReplace ruIds
-  have p₅Ids : Gvn.FunctionIds p₅ := by
-    rw [mbReplace]
-    exact Gvn.FunctionIds.set p₄Ids mbOriginal
-      (Opt.Extracted.MergeBlocksEntry.merge_blocks_keeps_id mbRun mbVerified mbFits)
+  have headers := (family_headers ruRun ruOriginal ruReplace mbRun mbOriginal mbReplace mbVerified mbFits).2
   let tco : ProductionOptStage contract target final :=
-    .ofNativeTcoVerifiedEntry tcoRun lower₅ lower₆ tcoVerified tcoFits p₅Ids tcoExportArity tcoExternal
+    .ofNativeTcoVerifiedEntry tcoRun lower₅ lower₆ tcoVerified tcoFits (headers.ids ruIds)
+      ((headers.exportRows tables).at tcoIdx) (fun _ row => (headers.external outside).at row)
       tcoValTypes tcoBoxed
-  have family := full_family_extracted_pipeline (contract := contract) sroaProg sinkProg escapeRun lower₀ lower₁ hSroaP hSroaQ sroaRun
+  have family := full_family_extracted_pipeline (contract := contract) sroaProg sinkProg escapeRun
+      lower₀ lower₁ hSroaP hSroaQ sroaRun
       lower₂ sroaAtoms sroaSigs sroaExports sroaLinks hSinkBefore hSinkAfter sinkRun lower₃
       sinkAtoms sinkSigs sinkExports sinkLinks ruRun ruOriginal ruReplace lower₄ ruVerified
-      ruIds ruExternal ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbEntries mbVerified mbFits
-      mbEdgesFit mbExportArity mbExternal
+      ruIds tables outside ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbEntries mbVerified mbFits
+      mbEdgesFit
   exact beam_bytes_after_production_pipeline_to_native
     (family.append (.cons tco (.nil final)))
     passes link bytes runtime validRuntime
