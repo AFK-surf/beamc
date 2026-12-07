@@ -2,15 +2,15 @@
 
 use super::*;
 use super::hot_path::{
-    boxed_word_offset, call_scratch, check_heap, finish_sub_binary, write_sub_binary,
+    boxed_word_offset, call_scratch, check_heap, write_sub_binary,
 };
-use super::inline_bif::check_nif_override;
+use super::inline_bif::{ResultDest, check_nif_override, finish_result};
 use crate::abi::{SMALL_SHIFT, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK};
 use crate::abi_names::term_layout::{
     MATCH_CTX_FLAG, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE, SUB_BIN_WORDS,
 };
 
-pub(super) fn select(s: &mut Sel, dst: ValId, args: &[ValId], module: u32, slow: u32) -> Result<(), CompileError> {
+pub(super) fn select(s: &mut Sel, dest: ResultDest, args: &[ValId], module: u32, slow: u32) -> Result<(), CompileError> {
     let temp = s.ri.s0;
     let count = call_scratch(s, args, &[])?;
     let pos = call_scratch(s, args, &[count])?;
@@ -101,7 +101,10 @@ pub(super) fn select(s: &mut Sel, dst: ValId, args: &[ValId], module: u32, slow:
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: count, amt: 3 });
     write_sub_binary(s, temp, end, pos, count);
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
-    finish_sub_binary(s, temp, dst)
+    let heap = s.ri.heap;
+    emit(s, MachOp::Lea { dst: temp, base: heap, off: TAG_PRIMARY_BOXED as i32 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: (SUB_BIN_WORDS * 8) as i32 });
+    finish_result(s, dest, temp)
 }
 
 #[cfg(test)]
@@ -198,6 +201,48 @@ mod tests {
             assert!(ops[subtag..].iter().any(|op| {
                 matches!(op, MachOp::Jcc { cond: Cond::Ugt, label } if *label == fallback)
             }));
+        }
+    }
+
+    #[test]
+    fn tail_binary_part_inlines_sub_binary_fast_path() {
+        let args = vec![ValId(0), ValId(1), ValId(2)];
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 2,
+            fun_atom: 3,
+            arity: 3,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term; 3],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 3],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: args.clone(),
+                instrs: vec![SsaInstr::RedsCheck { cost: 1 }],
+                term: SsaTerm::TailCallBif { mod_atom: 0, fun_atom: 1, args },
+            }],
+        };
+        verify_function(&f).expect("valid SSA for tail binary_part/3");
+        let prog = LowProgram {
+            atom_table: ["binary", "part", "slice", "tail_run"]
+                .iter().map(|name| (*name).into()).collect(),
+            functions: vec![lower_function(&f).expect("lower tail binary_part/3")],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            let ops = select_function(&prog, 0, target, &[], &[false], false)
+                .expect("select tail binary_part/3")
+                .ops;
+            assert!(
+                ops.iter().any(|op| matches!(op, MachOp::CmpRI { imm, .. } if *imm == HDR_SUB_BIN as i32)),
+                "tail binary:part/3 should emit inline sub-binary fast path on {target:?}"
+            );
+            let ret_count = ops.iter().filter(|op| matches!(op, MachOp::Ret)).count();
+            assert_eq!(ret_count, 2, "expected fast + slow Ret for tail binary:part/3 on {target:?}");
         }
     }
 }

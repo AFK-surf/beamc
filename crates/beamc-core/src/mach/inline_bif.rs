@@ -38,7 +38,7 @@ enum InlineCall {
 }
 
 #[derive(Clone, Copy)]
-enum ResultDest {
+pub(super) enum ResultDest {
     Val(ValId),
     Tail,
 }
@@ -56,7 +56,7 @@ fn dest_reg(s: &Sel, dest: ResultDest, fallback: u8) -> Result<u8, CompileError>
     }
 }
 
-fn finish_result(s: &mut Sel, dest: ResultDest, reg: u8) -> Result<(), CompileError> {
+pub(super) fn finish_result(s: &mut Sel, dest: ResultDest, reg: u8) -> Result<(), CompileError> {
     match dest {
         ResultDest::Val(dst) => put(s, dst, reg),
         ResultDest::Tail => {
@@ -149,7 +149,7 @@ pub(super) fn sel_call_bif(
         InlineCall::Tl => sel_hd_tl(s, dest, args[0], module, slow, true)?,
         InlineCall::Not => sel_not(s, dest, args[0], module, slow)?,
         InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
-        InlineCall::BinaryPart => super::binary_part::select(s, dst, args, module, slow)?,
+        InlineCall::BinaryPart => super::binary_part::select(s, dest, args, module, slow)?,
         InlineCall::Element => sel_element(s, dest, args, module, slow)?,
         InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
         InlineCall::Min => sel_min_max(s, dest, args, module, slow, false)?,
@@ -235,7 +235,7 @@ pub(super) fn sel_tail_bif(
     if let Some(key) = direct_key(s, module, function, args.len()) {
         require(s.f.ret_types.len() == 1, "BIF tail call from non-Term function")?;
         require(first_return_is_term(&s.f.ret_types), "BIF tail call from non-Term function")?;
-        if let Some(bif) = tail_inline_call(s, module, function, args.len()) {
+        if let Some(bif) = inline_call(s, module, function, args.len()) {
             return sel_inline_tail_bif(s, bif, module, key, args);
         }
         call_direct(s, key, args)?;
@@ -256,13 +256,6 @@ pub(super) fn sel_tail_bif(
         ],
         args,
     )
-}
-
-fn tail_inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
-    match inline_call(s, module, function, arity) {
-        Some(InlineCall::BinaryPart) => None,
-        other => other,
-    }
 }
 
 fn sel_inline_tail_bif(
@@ -291,6 +284,7 @@ fn sel_inline_tail_bif(
         InlineCall::Tl => sel_hd_tl(s, dest, args[0], module, slow, true)?,
         InlineCall::Not => sel_not(s, dest, args[0], module, slow)?,
         InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
+        InlineCall::BinaryPart => super::binary_part::select(s, dest, args, module, slow)?,
         InlineCall::Element => sel_element(s, dest, args, module, slow)?,
         InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
         InlineCall::Min => sel_min_max(s, dest, args, module, slow, false)?,
@@ -298,8 +292,7 @@ fn sel_inline_tail_bif(
         InlineCall::Abs => sel_abs(s, dest, args[0], module, slow)?,
         InlineCall::IsInteger3 => sel_is_integer3(s, dest, args, module, slow)?,
         InlineCall::SmallCmp(cond) => sel_small_cmp(s, dest, args, module, slow, cond)?,
-        InlineCall::BinaryPart
-        | InlineCall::IsMapKey
+        InlineCall::IsMapKey
         | InlineCall::MapFind
         | InlineCall::MapGet2
         | InlineCall::MapGet3

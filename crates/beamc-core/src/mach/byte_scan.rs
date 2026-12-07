@@ -383,6 +383,10 @@ fn emit_scan(s: &mut Sel, block: u32, scan: Scan, scratch: ScanScratch) -> Resul
     // With fewer reductions, let the scalar path yield at the exact iteration.
     emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions / BATCH });
     emit(s, MachOp::Jcc { cond: Cond::Le, label: scalar });
+    // Verify the counter is a small integer once before entering the batch loop;
+    // every batch/partial increment preserves TAG_SMALL on non-overflow.
+    let counter_reg = get(s, scan.counter, data)?;
+    tag_check(s, counter_reg, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
     match_read::remember_heap_context(s, scan.source, false);
     let ctx = heap_bs_aligned_position(s, scan.source, temp, word, scalar)?;
     let position = boxed_word_offset(SUB_BIN_OFFSET);
@@ -424,7 +428,6 @@ fn emit_scan(s: &mut Sel, block: u32, scan: Scan, scratch: ScanScratch) -> Resul
         }
 
         get_into(s, scan.counter, data)?;
-        tag_check(s, data, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
         emit(s, MachOp::AluRI { op: AluOp::Add, dst: data, imm: BATCH << SMALL_SHIFT });
         emit(s, MachOp::Jcc { cond: Cond::Ovf, label: scalar });
         put(s, scan.counter, data)?;
@@ -444,9 +447,16 @@ fn emit_scan(s: &mut Sel, block: u32, scan: Scan, scratch: ScanScratch) -> Resul
             // Every string exits through the partial-prefix path once; keep it
             // inline right before `scalar` so it falls through with no cold jump.
             emit(s, MachOp::Label(prefix_label));
+            // `data` is non-zero with bit 7 set in each rejected lane; lane 0
+            // rejected (`count == 0`) iff `(data & 0x80) != 0`. Bail before the
+            // SWAR prefix multiply when zero bytes can advance.
+            emit(s, MachOp::MovRR { dst: temp, src: data });
+            emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 0x80 });
+            emit(s, MachOp::CmpRI { a: temp, imm: 0 });
+            emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
             let ops = if s.in_cold { &mut s.cold } else { &mut s.ops };
             write_mask_prefix(ops, data, temp);
-            emit_advance(s, &scan, ctx, data, temp, advance, scalar, None, true)?;
+            emit_advance(s, &scan, ctx, data, temp, advance, scalar, None, true, false)?;
         }
     }
     emit(s, MachOp::Label(scalar));
@@ -601,7 +611,7 @@ fn emit_partial_word(
         emit_mach_op(&mut output, MachOp::Jmp { label: scalar });
     }
     restore_emission(s, output);
-    emit_advance(s, scan, ctx, count, temp, advance, scalar, full_batch, false)
+    emit_advance(s, scan, ctx, count, temp, advance, scalar, full_batch, false, needs_prefix)
 }
 
 fn emit_partial_lanes(
@@ -649,14 +659,13 @@ fn emit_advance(
     scalar: u32,
     full_batch: Option<u32>,
     fallthrough_scalar: bool,
+    check_empty: bool,
 ) -> Result<(), CompileError> {
     let word = s.ri.s0;
     let reds = s.ri.reds;
-    let needs_prefix = scan.class.padding().is_some();
     emit(s, MachOp::Label(advance));
-    check_empty_prefix(s, needs_prefix, count, scalar);
+    check_empty_prefix(s, check_empty, count, scalar);
     get_into(s, scan.counter, temp)?;
-    tag_check(s, temp, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
     emit(s, MachOp::MovRR { dst: word, src: count });
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: word, amt: SMALL_SHIFT as u8 });
     emit(s, MachOp::AluRR { op: AluOp::Add, dst: temp, src: word });
@@ -1245,8 +1254,9 @@ mod tests {
                 .filter(|op| matches!(op, MachOp::MovRI { dst, imm } if *dst == ri.s1 && *imm == HIGH_BITS))
                 .count();
             assert_eq!(hb_loads, 2, "expected 2 hoisted HIGH_BITS loads on {target:?}, got {hb_loads}");
-            // The hot mask check branches directly to `partial_prefix` (whose next
-            // step is the branchless `Shr 56` prefix count), bypassing the cold mask recompute.
+            // The hot mask check branches directly to `partial_prefix`, which
+            // fast-exits on lane-0 rejection (`& 0x80 != 0`) before the
+            // branchless `Shr 56` prefix count, bypassing the cold mask recompute.
             let has_direct_prefix_branch = ops.windows(2).any(|w| {
                 let target_lbl = match w {
                     [MachOp::AluRR { op: AluOp::And, src, .. }, MachOp::Jcc { cond: Cond::Ne, label }]
@@ -1255,15 +1265,35 @@ mod tests {
                     _ => None,
                 };
                 target_lbl.is_some_and(|lbl| {
-                    ops.windows(10).any(|win| {
+                    ops.windows(16).any(|win| {
                         matches!(win[0], MachOp::Label(l) if l == lbl)
+                            && win[1..6].iter().any(|op| matches!(op, MachOp::AluRI { op: AluOp::And, imm: 0x80, .. }))
                             && win[1..].iter().any(|op| matches!(op, MachOp::Shift { op: ShiftOp::Shr, amt: 56, .. }))
                     })
                 })
             });
             assert!(
                 has_direct_prefix_branch,
-                "hot ASCII mask check must branch straight to emit_mask_prefix on {target:?}"
+                "hot ASCII mask check must branch straight to lane-0 fast-exit + emit_mask_prefix on {target:?}"
+            );
+            // `scan.counter` TAG_SMALL check is hoisted once before the batch loop
+            // (not repeated in the 8-byte loop or in `emit_advance`), so the whole
+            // function has only 2 checks: 1 hoisted at scan entry + 1 in scalar Add.
+            let small_tag_checks = ops
+                .windows(2)
+                .filter(|w| {
+                    matches!(
+                        w,
+                        [
+                            MachOp::AluRI { op: AluOp::And, imm: m, .. },
+                            MachOp::CmpRI { imm: t, .. },
+                        ] if *m == TAG_SMALL_MASK as i32 && *t == TAG_SMALL as i32
+                    )
+                })
+                .count();
+            assert_eq!(
+                small_tag_checks, 2,
+                "expected 2 TAG_SMALL checks (1 hoisted byte_scan entry + 1 scalar Add) on {target:?}, got {small_tag_checks}"
             );
         }
     }
