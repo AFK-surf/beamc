@@ -138,7 +138,7 @@ theorem remapped_instruction_rows {ids : Ids} {source target : alloc.vec.Vec ssa
     target.val.length = source.val.length ∧
     ∀ (i : Nat) instruction, source.val[i]? = some instruction →
       ∃ updated, target.val[i]? = some updated ∧
-        LiftEdges.RemappedInstruction ids.deref instruction updated := by
+        opt.ir.instr_remap_blocks instruction ids.deref = ok updated := by
   have same : opt.rewrite.remove_unreachable_loop1_loop0 ids source 0#usize =
       ssa.verify.compact_and_mark_loops_core_loop1_loop0 ids source 0#usize := by
     unfold opt.rewrite.remove_unreachable_loop1_loop0 ssa.verify.compact_and_mark_loops_core_loop1_loop0
@@ -148,7 +148,10 @@ theorem remapped_instruction_rows {ids : Ids} {source target : alloc.vec.Vec ssa
     simp only [opt.rewrite.remove_unreachable_loop1_loop0.body,
       ssa.verify.compact_and_mark_loops_core_loop1_loop0.body, optimizer_remap_instruction]
   rw [same] at run
-  exact LiftEdges.remap_instructions run
+  obtain ⟨width, rows⟩ := LiftEdges.remap_instruction_runs run
+  exact ⟨width, fun i instr atRow =>
+    let ⟨updated, placed, step⟩ := rows i instr atRow
+    ⟨updated, placed, by rwa [optimizer_remap_instruction]⟩⟩
 
 /-- The exact retained rows of a successful production deletion. Mapping
 entries are indexed by the old numeric block ids. -/
@@ -258,7 +261,7 @@ theorem Layout.origin {source target : ssa.SsaFunction} (layout : Layout source 
   exact ⟨i, original, sourceAt, (layout.reach i).mp member.2,
     (congrArg UScalar.val same).trans rank, params⟩
 
-private theorem retained_order (live : opt.util.BitSet) (n : Nat)
+theorem retained_order (live : opt.util.BitSet) (n : Nat)
     {old other i j : Nat}
     (atOld : (liveIndices live n)[i]? = some old)
     (atOther : (liveIndices live n)[j]? = some other) : j ≤ i ↔ other ≤ old := by

@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.FullPassSound.All12.Native
+import BeamcProofs.Opt.FullPassSound.All12.NativeRefinement
 import BeamcProofs.Sim.EndToEnd.A64
 import BeamcProofs.Sim.EndToEnd.X86
 

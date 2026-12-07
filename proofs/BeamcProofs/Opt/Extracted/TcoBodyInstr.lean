@@ -5,6 +5,7 @@
   In-function instruction lockstep handler `tco_body_instr_step` for `pos < origBlk.instrs.val.length`,
   using `CoreToFullSsa.instr_remap_body_info`.
 -/
+import BeamcProofs.Opt.Extracted.CoreToFullSsaBodyRemap
 import BeamcProofs.Opt.Extracted.TcoExtStep
 
 namespace BeamcProofs.Opt.Extracted.TcoConcrete

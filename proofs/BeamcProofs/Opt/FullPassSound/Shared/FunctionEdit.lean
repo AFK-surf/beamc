@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Extracted.CoreToFullSsaModuleLayout
 import BeamcProofs.Opt.FullPassSound.Shared.ReferenceTables
 import BeamcProofs.Opt.FullPassSound.Shared.RowCompaction
 

@@ -1,3 +1,5 @@
+import BeamcProofs.Opt.Extracted.CoreToFullSsaModuleLayout
+import BeamcProofs.Opt.Extracted.CoreToFullSsaReplacement
 /-
   Front A-26: Zero-Callback Concrete Bridge for `opt.tco.tco` on `CoreToFullSsa.program`
 
@@ -84,9 +86,6 @@ structure TcoProgramWf (p : ssa.SsaProgram) (fi : Usize) (external : Exports) : 
     ∀ b ∈ f.blocks.val,
       (∀ ins ∈ b.instrs.val, ∀ u ∈ tcoInstrOperands ins, u.val < f.val_types.val.length) ∧
       (∀ u ∈ tcoTermOperands b.term, u.val < f.val_types.val.length)
-  entryMakeFunOrder : ∀ f b0 rest, p.functions.val[fi.val]? = some f →
-    f.blocks.val = b0 :: rest →
-    blockMakeFuns b0 = [] ∨ rest.flatMap blockMakeFuns = []
   convBoxed : ∀ f, p.functions.val[fi.val]? = some f → f.conv = .Boxed
 
 /-! ### 2. `MakeFun` preservation, `ProgramReplaceInfo`, and `StageBoundary` -/
@@ -133,10 +132,16 @@ theorem TcoConcreteEdit.trampoline_rewritten {p q : ssa.SsaProgram} {fi : Usize}
   obtain ⟨_, rfl⟩ := htr
   exact hrew0
 
-theorem TcoConcreteEdit.makeFun_eq {p q : ssa.SsaProgram} {fi : Usize} {external : Exports}
-    (edit : TcoConcreteEdit p q fi) (hpwf : TcoProgramWf p fi external) :
-    edit.rewritten.blocks.val.flatMap blockMakeFuns =
-    edit.original.blocks.val.flatMap blockMakeFuns := by
+theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α]
+    {l : List (α × β)} {k : α} {v : β} (h : l.lookup k = some v) : (k, v) ∈ l := by
+  obtain ⟨before, after, rfl, _⟩ := List.lookup_eq_some_iff.mp h
+  exact List.mem_append_right _ (List.mem_cons_self ..)
+
+theorem TcoConcreteEdit.makeFun_lookup_eq {p q : ssa.SsaProgram} {fi : Usize} {external : Exports}
+    {source : Program} (edit : TcoConcreteEdit p q fi)
+    (hsrc : CoreToFullSsa.program p external = some source) (idx : Nat) :
+    (edit.rewritten.blocks.val.flatMap blockMakeFuns).lookup idx =
+    (edit.original.blocks.val.flatMap blockMakeFuns).lookup idx := by
   have hblkMF : ∀ b origBlk, edit.original.blocks.val[b]? = some origBlk →
       ∃ rewBlk, edit.rewritten.blocks.val[if b = 0 then edit.original.blocks.val.length else b]? = some rewBlk ∧
         blockMakeFuns rewBlk = blockMakeFuns origBlk := by
@@ -211,10 +216,35 @@ theorem TcoConcreteEdit.makeFun_eq {p q : ssa.SsaProgram} {fi : Usize} {external
     rw [hrewDecomp]
     simp only [List.flatMap_cons, List.flatMap_append, List.flatMap_nil, htrampMF,
       List.nil_append, List.append_nil]
-    rw [hmidMF, hrew0MF]
-    rcases hpwf.entryMakeFunOrder edit.original b0 rest edit.sourceFn horig with hb0 | hrest
-    · simp [hb0]
-    · simp [hrest]
+    rw [hmidMF, hrew0MF, List.lookup_append, List.lookup_append]
+    cases h1 : (rest.flatMap blockMakeFuns).lookup idx with
+    | none =>
+      cases (blockMakeFuns b0).lookup idx <;> rfl
+    | some n1 =>
+      cases h2 : (blockMakeFuns b0).lookup idx with
+      | none => simp [Option.or]
+      | some n2 =>
+        simp only [Option.or, Option.some.injEq]
+        have hmem1 := mem_of_lookup_eq_some h1
+        have hmem2 := mem_of_lookup_eq_some h2
+        rw [List.mem_flatMap] at hmem1
+        obtain ⟨b1, hb1Rest, hmf1⟩ := hmem1
+        unfold blockMakeFuns at hmf1 hmem2
+        rw [List.mem_filterMap] at hmf1 hmem2
+        obtain ⟨ins1, hins1, hfn1⟩ := hmf1
+        obtain ⟨ins2, hins2, hfn2⟩ := hmem2
+        cases ins1 <;> simp [instrMakeFun] at hfn1
+        rename_i d1 id1 free1
+        cases ins2 <;> simp [instrMakeFun] at hfn2
+        rename_i d2 id2 free2
+        rcases hfn1 with ⟨hid1, hlen1⟩
+        rcases hfn2 with ⟨hid2, hlen2⟩
+        have hidEq : id1 = id2 := UScalar.eq_of_val_eq (hid1.trans hid2.symm)
+        subst hidEq
+        have hcons := CoreToFullSsa.program_makeFun_consistent hsrc
+          (List.mem_of_getElem? edit.sourceFn) (by rw [horig]; exact List.mem_cons_of_mem _ hb1Rest) hins1
+          (List.mem_of_getElem? edit.sourceFn) (by rw [horig]; exact List.mem_cons_self ..) hins2
+        omega
 
 theorem TcoConcreteEdit.replaceInfo {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program}
@@ -224,7 +254,8 @@ theorem TcoConcreteEdit.replaceInfo {p q : ssa.SsaProgram} {fi : Usize}
     Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi edit.original edit.rewritten external source target) :=
   CoreToFullSsa.program_replaceFunction_info edit.sourceFn edit.qEq
     edit.metaId edit.metaMod edit.metaConv edit.metaParamTypes
-    (edit.makeFun_eq hpwf) hpwf.idMatchesIndex hsrc htgt
+    (CoreToFullSsa.captureCounts_set_lookup_eq edit.sourceFn edit.qEq (edit.makeFun_lookup_eq hsrc))
+    hpwf.idMatchesIndex hsrc htgt
 
 /-- **Zero-Callback `StageBoundary` for `opt.tco.tco`**. -/
 theorem tco_stageBoundary {p q : ssa.SsaProgram} {fi : Usize}

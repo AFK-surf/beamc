@@ -1,3 +1,5 @@
+import BeamcProofs.Opt.Extracted.CoreToFullSsaInstructionRelocation
+import BeamcProofs.Opt.Extracted.CoreToFullSsaReplacement
 import BeamcProofs.Opt.Extracted.BsmReachableInvariants
 import BeamcProofs.Opt.Extracted.PipelineFunction
 
@@ -478,7 +480,9 @@ noncomputable def hoistProgram_layout_and_link {p : ssa.SsaProgram} {fi h : Usiz
   obtain ⟨hid, hmod, hfun, har, hconv, hpt, hrt, _, hvtMono, _, hblksEq, hhdrEq⟩ := hoist_struct edit
   have hcapFn := hoist_makeFun_captures_eq edit
   have hrepNonempty : Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi before after external source target) :=
-    CoreToFullSsa.program_replaceFunction_info hpAt rfl hid hmod hconv hpt hcapFn hpwf.idMatchesIndex hsrc htgt
+    CoreToFullSsa.program_replaceFunction_info hpAt rfl hid hmod hconv hpt
+      (CoreToFullSsa.captureCounts_set_lookup_eq hpAt rfl
+        (fun idx => congrArg (List.lookup idx) hcapFn)) hpwf.idMatchesIndex hsrc htgt
   let rep := Classical.choice hrepNonempty
   have hqAt : q.functions.val[fi.val]? = some after := by
     simp only [q, Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]

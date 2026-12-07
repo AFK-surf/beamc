@@ -6,6 +6,7 @@
   function `fi` via `env.info.extBlockAt` and `CoreToFullSsa.instr_relocate_info` /
   `CoreToFullSsa.directCall_relocate_info`.
 -/
+import BeamcProofs.Opt.Extracted.CoreToFullSsaInstructionRelocation
 import BeamcProofs.Opt.Extracted.TcoCallReturn
 
 namespace BeamcProofs.Opt.Extracted.TcoConcrete

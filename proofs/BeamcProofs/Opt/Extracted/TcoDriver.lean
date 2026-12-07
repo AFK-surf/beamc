@@ -161,9 +161,6 @@ theorem ProductionOptStage.ofNativeTcoVerified {contract : ProgramPassContract}
       ∀ b ∈ f.blocks.val,
         (∀ ins ∈ b.instrs.val, ∀ u ∈ tcoInstrOperands ins, u.val < f.val_types.val.length) ∧
         (∀ u ∈ tcoTermOperands b.term, u.val < f.val_types.val.length))
-    (entryMakeFunOrder : ∀ f b0 rest, p.functions.val[fi.val]? = some f →
-      f.blocks.val = b0 :: rest →
-      blockMakeFuns b0 = [] ∨ rest.flatMap blockMakeFuns = [])
     (convBoxed : ∀ f, p.functions.val[fi.val]? = some f → f.conv = .Boxed) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofNativeTcoConcrete run sourceLink targetLink
@@ -176,7 +173,7 @@ theorem ProductionOptStage.ofNativeTcoVerified {contract : ProgramPassContract}
       blocksBound := fun f hf => by
         have := BeamcProofs.Ssa.verify_code_blocks_bound (hverify f hf)
         scalar_tac,
-      valTypesBound, entryParamsNodup, defsInBounds, usesInBounds, entryMakeFunOrder, convBoxed }
+      valTypesBound, entryParamsNodup, defsInBounds, usesInBounds, convBoxed }
     (fun f hf => TcoDefBeforeUse.ofVerifyCode (hverify f hf) (hinstrSumBound f hf))
 
 end BeamcProofs.Opt.FullPassSound

@@ -269,24 +269,6 @@ theorem tco_tail_step {World : Type} (runtime : Runtime World)
 
 /-! ### 3. Offset decomposition & `blockPc` helpers for external functions -/
 
-theorem block_len_eq {g : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : CoreToFullSsa.Link} {b : ssa.SsaBlock} {ys : List Block}
-    (h : CoreToFullSsa.block g base entry (fun _ => none) b link = some ys) :
-    ys.length = b.instrs.val.length + 1 := by
-  unfold CoreToFullSsa.block at h
-  simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨body, hbody, _, _, hyeq⟩ := h
-  cases hyeq
-  have hml : ∀ {α β : Type} {f : α → Option β} {xs : List α} {zs : List β},
-      xs.mapM f = some zs → zs.length = xs.length := by
-    intro α β f xs; induction xs with
-    | nil => intro zs hz; simp at hz; cases hz; rfl
-    | cons x rest ih =>
-      intro zs hz
-      simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at hz
-      obtain ⟨_, _, ws, hws, hzeq⟩ := hz; cases hzeq; simp [ih hws]
-  simp [hml hbody]
-
 theorem function_off_cases {g : ssa.SsaFunction} {baseS baseT off : Nat}
     {arrS arrT : Array Block} {linkS linkT : CoreToFullSsa.Link}
     (hfS : CoreToFullSsa.function g baseS (fun _ => none) linkS = some arrS)

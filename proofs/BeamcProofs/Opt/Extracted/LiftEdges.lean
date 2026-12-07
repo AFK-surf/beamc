@@ -133,13 +133,13 @@ theorem remap_instruction {ids : Slice U32} {before after : ssa.SsaInstr}
 private abbrev Instructions := alloc.vec.Vec ssa.SsaInstr
 
 /-- The production block walk rewrites each instruction at its original index. -/
-theorem remap_instructions {ids : alloc.vec.Vec U32} {source output : Instructions}
+theorem remap_instruction_runs {ids : alloc.vec.Vec U32} {source output : Instructions}
     (run : ssa.verify.compact_and_mark_loops_core_loop1_loop0 ids source 0#usize = ok output) :
     output.val.length = source.val.length ∧
       ∀ (i : Nat) instr, source.val[i]? = some instr →
         ∃ updated, output.val[i]? = some updated ∧
-          RemappedInstruction (alloc.vec.Vec.deref ids) instr updated := by
-  let rel := RemappedInstruction (alloc.vec.Vec.deref ids)
+          ssa.verify.set_instr_edge instr ids.deref = ok updated := by
+  let rel := fun instr updated => ssa.verify.set_instr_edge instr ids.deref = ok updated
   unfold ssa.verify.compact_and_mark_loops_core_loop1_loop0 at run
   suffices complete : PrefixRel rel source.val output.val source.val.length by
     exact ⟨complete.2.1, fun i instr read =>
@@ -160,7 +160,7 @@ theorem remap_instructions {ids : alloc.vec.Vec U32} {source output : Instructio
       have readSome : items.val[i.val]? = some current := by
         simp [List.getElem?_eq_getElem inside, atCursor]
       simpa only [alloc.vec.Vec.set_val_eq, add1_ok _ _ advance] using
-        prefix_set inv inside readSome (remap_instruction mapping)
+        prefix_set inv inside readSome mapping
     · simp at step
   · rintro ⟨items, i⟩ result inv step
     simp only [ssa.verify.compact_and_mark_loops_core_loop1_loop0.body] at step
@@ -175,6 +175,16 @@ theorem remap_instructions {ids : alloc.vec.Vec U32} {source output : Instructio
       have same : items = result := by simpa using step
       subst result
       exact doneAt ▸ inv
+
+theorem remap_instructions {ids : alloc.vec.Vec U32} {source output : Instructions}
+    (run : ssa.verify.compact_and_mark_loops_core_loop1_loop0 ids source 0#usize = ok output) :
+    output.val.length = source.val.length ∧
+      ∀ (i : Nat) instr, source.val[i]? = some instr →
+        ∃ updated, output.val[i]? = some updated ∧ RemappedInstruction ids.deref instr updated := by
+  obtain ⟨width, rows⟩ := remap_instruction_runs run
+  exact ⟨width, fun i instr atRow =>
+    let ⟨updated, placed, step⟩ := rows i instr atRow
+    ⟨updated, placed, remap_instruction step⟩⟩
 
 /-- Preserving a destination block's parameters preserves every reference
 edge binding, with only the function-relative program point recomputed. -/
