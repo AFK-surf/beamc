@@ -113,7 +113,7 @@ pub(crate) fn clear_all() -> usize {
     cleared.iter().map(|p| count(p.module, p.function, p.arity)).sum()
 }
 
-fn count(module: u32, function: Option<u32>, arity: Option<u32>) -> usize {
+pub(crate) fn count(module: u32, function: Option<u32>, arity: Option<u32>) -> usize {
     let (m, matches) = (Eterm::from_atom(module), |f: u32, a: u32| {
         function.is_none_or(|x| x == f) && arity.is_none_or(|x| x == a)
     });

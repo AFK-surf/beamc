@@ -520,10 +520,12 @@ pub(crate) mod fast_mfa {
             if (m.0 | f.0) >> ATOM_BITS != 0 || !READY.load(Ordering::Acquire) {
                 return;
             }
+            // Read the generation first: a pattern set after it bumps the generation and
+            // drops this entry, one set before it is seen by `is_traced`.
+            let generation = EXPORT_GENERATION.load(Ordering::Acquire);
             if crate::trace::calls::is_traced(m.atom_id(), f.atom_id(), arity as u32) {
                 return;
             }
-            let generation = EXPORT_GENERATION.load(Ordering::Acquire);
             let packed = m.0 | (f.0 << ATOM_BITS) | (arity << (2 * ATOM_BITS));
             let index = (packed.wrapping_mul(HASH) >> INDEX_SHIFT) as usize;
             if self.generation != generation {
@@ -1280,7 +1282,10 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         if !m.is_atom() || !f.is_atom() {
             return undef(p, m, f, arity);
         }
-        if crate::trace::calls::active() && !resumed {
+        if crate::trace::calls::active()
+            && !resumed
+            && p.shared().trace.flags() & crate::trace::procs::CALL != 0
+        {
             let args: Vec<Eterm> = (0..arity as usize).map(|i| p.x(i)).collect();
             crate::trace::calls::on_call(p, m, f, &args);
         }

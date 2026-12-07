@@ -620,6 +620,19 @@ fn trace_requests_without_events_here_are_notsup() {
             let got = result(p, call);
             assert!(term::eq_exact(got, notsup), "{function}: {got}");
         }
+        // A session never holds flags or patterns: clearing through one answers.
+        let session = bif(p, "erts_internal", "trace_session_create", &[atom("clear_test"), pid, E::NIL]);
+        let root = p.push_root(session);
+        let session = p.root(root);
+        let call = p.call_bif("erts_internal", "trace", &[session, pid, E::FALSE, procs]);
+        assert_eq!(result(p, call), E::small(1));
+        let session = p.root(root);
+        let call = p.call_bif("erts_internal", "trace_pattern", &[session, mfa, E::FALSE, E::NIL]);
+        assert_eq!(result(p, call), E::small(1));
+        let session = p.root(root);
+        let call = p.call_bif("erts_internal", "trace", &[session, pid, E::TRUE, procs]);
+        let got = result(p, call);
+        assert!(term::eq_exact(got, notsup), "session enable: {got}");
         // Clearing every pattern (`recon_trace:clear/0`) answers.
         let flags = p.list(&[atom("local"), atom("meta"), atom("call_count"), atom("call_time")]);
         let call = p.call_bif("erts_internal", "trace_pattern", &[wild, E::FALSE, flags]);

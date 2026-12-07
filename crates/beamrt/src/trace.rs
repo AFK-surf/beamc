@@ -795,9 +795,10 @@ fn apply_flags(state: &procs::TraceState, enable: bool, flags: &TraceFlags, trac
 
 pub(crate) fn trace(p: &mut Process, args: &[Eterm]) -> BifResult {
     if args.len() == 4 {
-        // Trace sessions keep their own tracers: not implemented.
+        // Trace sessions keep their own tracers: not implemented. Nothing is ever set in
+        // one, so clearing answers as before.
         session_handle(args[0], false)?;
-        return super::closed_world_bifs::notsup(p, &args[1..]);
+        return session_trace(p, &args[1..]);
     }
     let (target, enable, flags) = (args[0], args[1], args[2]);
     if !enable.is_boolean() {
@@ -850,6 +851,37 @@ pub(crate) fn trace(p: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(Eterm::small(count))
 }
 
+/// `trace/4` on a session: only requests that set nothing (no flags, or clearing a
+/// process or the `all`/`new` specs) answer, as before trace sessions were rejected.
+fn session_trace(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let (target, enable, flags) = (args[0], args[1], args[2]);
+    if !enable.is_boolean() || trace_flags(flags).is_none() {
+        return Err(Exc::badarg());
+    }
+    let count = if live_pid(target) {
+        1
+    } else if matches!(
+        atom_name(target),
+        "all"
+            | "existing"
+            | "new"
+            | "processes"
+            | "existing_processes"
+            | "new_processes"
+            | "ports"
+            | "existing_ports"
+            | "new_ports"
+    ) {
+        0
+    } else {
+        return Err(Exc::badarg());
+    };
+    if flags.is_nil() || enable == Eterm::FALSE {
+        return Ok(Eterm::small(count));
+    }
+    super::closed_world_bifs::notsup(p, args)
+}
+
 /// `{M, F, A}` of `trace_pattern/3`, `'_'` as `None`. `M` must be named.
 fn pattern_mfa(term: Eterm) -> Option<(u32, Option<u32>, Option<u32>)> {
     if !term.is_tuple() {
@@ -894,9 +926,10 @@ pub(crate) fn trace_pattern(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(Eterm::small(0));
     }
     let Some((module, function, arity)) = pattern_mfa(target) else {
-        if pattern == Eterm::FALSE && handle.is_none() && target.is_tuple() && target.tuple_elems() == [atom("_"); 3] {
+        if pattern == Eterm::FALSE && target.is_tuple() && target.tuple_elems() == [atom("_"); 3] {
             // Clearing every pattern (`recon_trace:clear/0`): nothing is left to trace.
-            return Ok(Eterm::small(calls::clear_all() as i64));
+            let count = if handle.is_some() { 0 } else { calls::clear_all() };
+            return Ok(Eterm::small(count as i64));
         }
         if mfa(target).is_some() || target.is_tuple() {
             // `{'_', '_', '_'}` and other module wildcards: not supported.
@@ -906,9 +939,15 @@ pub(crate) fn trace_pattern(p: &mut Process, args: &[Eterm]) -> BifResult {
     };
     let global = flags.list_iter().all(|flag| flag == atom("global"));
     if handle.is_some() || !global {
-        // Local, meta and counting breakpoints need compiled-code support.
-        if pattern == Eterm::FALSE && handle.is_none() {
-            return Ok(Eterm::small(calls::set(module, function, arity, false, None, None) as i64));
+        // Session, local, meta and counting breakpoints are not implemented. Clearing
+        // answers: a session never holds a pattern; the others clear the global one.
+        if pattern == Eterm::FALSE {
+            let count = if handle.is_some() {
+                calls::count(module, function, arity)
+            } else {
+                calls::set(module, function, arity, false, None, None)
+            };
+            return Ok(Eterm::small(count as i64));
         }
         return super::closed_world_bifs::notsup(p, args);
     }
