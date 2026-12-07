@@ -1,6 +1,6 @@
 //! Local machine selection of BIFs whose operands admit an exact inline path.
 
-use super::hot_path::{boxed_word_offset, call_scratch};
+use super::hot_path::{boxed_word_offset, call_scratch, check_heap, heap_bs_direct_data};
 use super::*;
 use crate::abi::{
     ATOM_ERROR, ATOM_FALSE, ATOM_OK, ATOM_TRUE, CTX_OFF_PID, CTX_OFF_X_REGS, SMALL_SHIFT,
@@ -12,7 +12,8 @@ use crate::abi_names::{
 };
 use crate::abi_names::nif::{module_bit, NIF_MODULES_PTR};
 use crate::abi_names::term_layout::{
-    MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
+    HEAP_BIN_DATA, MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META,
+    MAP_ROOT_SIZE, MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_SIZE,
 };
 
 #[derive(Clone, Copy)]
@@ -23,6 +24,8 @@ enum InlineCall {
     Not,
     MapSize,
     BinaryPart,
+    IntegerToBinary1,
+    BinaryToInteger1,
     Element,
     TupleSize,
     IsMapKey,
@@ -81,6 +84,8 @@ fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<Inli
         ("erlang", "not", 1) => Some(InlineCall::Not),
         ("erlang", "map_size", 1) | ("maps", "size", 1) => Some(InlineCall::MapSize),
         ("erlang", "binary_part", 3) | ("binary", "part", 3) => Some(InlineCall::BinaryPart),
+        ("erlang", "integer_to_binary", 1) => Some(InlineCall::IntegerToBinary1),
+        ("erlang", "binary_to_integer", 1) => Some(InlineCall::BinaryToInteger1),
         ("erlang", "element", 2) => Some(InlineCall::Element),
         ("erlang", "tuple_size", 1) => Some(InlineCall::TupleSize),
         ("erlang", "is_map_key", 2) | ("maps", "is_key", 2) => Some(InlineCall::IsMapKey),
@@ -150,6 +155,8 @@ pub(super) fn sel_call_bif(
         InlineCall::Not => sel_not(s, dest, args[0], module, slow)?,
         InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
         InlineCall::BinaryPart => super::binary_part::select(s, dest, args, module, slow)?,
+        InlineCall::IntegerToBinary1 => sel_integer_to_binary(s, dest, args[0], module, slow)?,
+        InlineCall::BinaryToInteger1 => sel_binary_to_integer(s, dest, args[0], module, slow)?,
         InlineCall::Element => sel_element(s, dest, args, module, slow)?,
         InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
         InlineCall::Min => sel_min_max(s, dest, args, module, slow, false)?,
@@ -285,6 +292,8 @@ fn sel_inline_tail_bif(
         InlineCall::Not => sel_not(s, dest, args[0], module, slow)?,
         InlineCall::MapSize => sel_map_size(s, dest, args[0], module, slow)?,
         InlineCall::BinaryPart => super::binary_part::select(s, dest, args, module, slow)?,
+        InlineCall::IntegerToBinary1 => sel_integer_to_binary(s, dest, args[0], module, slow)?,
+        InlineCall::BinaryToInteger1 => sel_binary_to_integer(s, dest, args[0], module, slow)?,
         InlineCall::Element => sel_element(s, dest, args, module, slow)?,
         InlineCall::TupleSize => sel_tuple_size(s, dest, args[0], module, slow)?,
         InlineCall::Min => sel_min_max(s, dest, args, module, slow, false)?,
@@ -480,6 +489,99 @@ fn sel_map_size(
     // Preserve the one reduction charged by the ordinary BIF invocation.
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
     finish_result(s, dest, t)
+}
+
+/// Fast path for `erlang:integer_to_binary/1` on single-digit small integers `0..=9`:
+/// allocates a canonical 3-word 1-byte `HDR_HEAP_BIN` inline without a runtime call.
+fn sel_integer_to_binary(
+    s: &mut Sel,
+    dest: ResultDest,
+    arg: ValId,
+    module: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let t = call_scratch(s, &[arg], &[])?;
+    check_nif_override(s, module, s0, slow);
+    check_heap(s, s0, t, 3, slow);
+    get_into(s, arg, t)?;
+    tag_check(s, t, s0, TAG_SMALL_MASK as i32, TAG_SMALL as i32, slow);
+    // Logical right shift maps negative smalls to >= 2^59, so a single unsigned
+    // `<= 9` check rejects both negative and multi-digit integers.
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: SMALL_SHIFT as u8 });
+    emit(s, MachOp::CmpRI { a: t, imm: 9 });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: t, imm: i32::from(b'0') });
+    let heap = s.ri.heap;
+    emit(s, MachOp::MovRI { dst: s0, imm: make_header(HDR_HEAP_BIN, 2) });
+    emit(s, MachOp::Store { src: s0, base: heap, off: 0 });
+    emit(s, MachOp::MovRI { dst: s0, imm: 8 });
+    emit(s, MachOp::Store { src: s0, base: heap, off: 8 });
+    emit(s, MachOp::Store { src: t, base: heap, off: 16 });
+    emit(s, MachOp::Lea { dst: s0, base: heap, off: TAG_PRIMARY_BOXED as i32 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: 24 });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    finish_result(s, dest, s0)
+}
+
+/// Fast path for `erlang:binary_to_integer/1` on 1-byte ASCII digit (`'0'..='9'`)
+/// heap binaries and byte-aligned sub-binaries.
+fn sel_binary_to_integer(
+    s: &mut Sel,
+    dest: ResultDest,
+    arg: ValId,
+    module: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let base = call_scratch(s, &[arg], &[])?;
+    let idx = call_scratch(s, &[arg], &[base])?;
+    let bin = get(s, arg, s.ri.s1)?;
+    // Keep the runtime safepoint reachable in loops without inline allocations.
+    emit(s, MachOp::Load { dst: s0, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: s0, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    check_nif_override(s, module, s0, slow);
+    tag_check(s, bin, s0, TAG_PRIMARY_MASK as i32, TAG_PRIMARY_BOXED as i32, slow);
+    emit(s, MachOp::Load { dst: s0, base: bin, off: boxed_word_offset(0) });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: HDR_SUBTAG_MASK as i32 });
+
+    let sub_bin = new_label(s);
+    let parse_byte = new_label(s);
+    emit(s, MachOp::CmpRI { a: s0, imm: HDR_HEAP_BIN as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: sub_bin });
+    emit(s, MachOp::Load { dst: s0, base: bin, off: boxed_word_offset(1) });
+    emit(s, MachOp::CmpRI { a: s0, imm: 8 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    emit(s, MachOp::Lea { dst: base, base: bin, off: boxed_word_offset(HEAP_BIN_DATA) });
+    emit(s, MachOp::MovRI { dst: idx, imm: 0 });
+    emit(s, MachOp::Jmp { label: parse_byte });
+
+    emit(s, MachOp::Label(sub_bin));
+    emit(s, MachOp::CmpRI { a: s0, imm: HDR_SUB_BIN as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    emit(s, MachOp::Load { dst: s0, base: bin, off: boxed_word_offset(SUB_BIN_SIZE) });
+    emit(s, MachOp::CmpRI { a: s0, imm: 8 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    emit(s, MachOp::Load { dst: idx, base: bin, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    emit(s, MachOp::MovRR { dst: s0, src: idx });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 7 });
+    emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    let clear = 64 - MATCH_CTX_FLAG_BIT;
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: idx, amt: clear });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: idx, amt: clear + 3 });
+    heap_bs_direct_data(s, bin, base, s0, slow);
+
+    emit(s, MachOp::Label(parse_byte));
+    emit(s, MachOp::LoadIdx { dst: s0, base, index: idx, size: 1 });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: i32::from(b'0') });
+    emit(s, MachOp::CmpRI { a: s0, imm: 9 });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: SMALL_SHIFT as u8 });
+    emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: TAG_SMALL as i32 });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    finish_result(s, dest, s0)
 }
 
 fn element_index_scratch(s: &Sel, args: &[ValId], tuple: u8, scratch: u8) -> Result<u8, CompileError> {
@@ -1185,6 +1287,43 @@ mod tests {
                     "maps:find/2 must inline FlatMapGet1 + {{ok, V}} / error on {target:?} tail={tail}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn inline_single_digit_integer_binary_bifs_on_all_targets() {
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            for tail in [false, true] {
+                let ops_i2b = select_bif(target, "erlang", "integer_to_binary", 1, tail, false);
+                let has_heap_bin_hdr = ops_i2b.iter().any(|op| {
+                    matches!(*op, MachOp::MovRI { imm, .. } if imm == make_header(HDR_HEAP_BIN, 2))
+                });
+                let has_ascii_zero = ops_i2b.iter().any(|op| {
+                    matches!(*op, MachOp::AluRI { op: AluOp::Add, imm, .. } if imm == i32::from(b'0'))
+                });
+                assert!(
+                    has_heap_bin_hdr && has_ascii_zero,
+                    "erlang:integer_to_binary/1 must inline 1-byte HDR_HEAP_BIN on {target:?} tail={tail}"
+                );
+
+                let ops_b2i = select_bif(target, "erlang", "binary_to_integer", 1, tail, false);
+                let has_byte_load = ops_b2i.iter().any(|op| {
+                    matches!(*op, MachOp::LoadIdx { size: 1, .. })
+                });
+                let has_sub_zero = ops_b2i.iter().any(|op| {
+                    matches!(*op, MachOp::AluRI { op: AluOp::Sub, imm, .. } if imm == i32::from(b'0'))
+                });
+                assert!(
+                    has_byte_load && has_sub_zero,
+                    "erlang:binary_to_integer/1 must inline 1-byte ASCII digit parse on {target:?} tail={tail}"
+                );
+            }
+            // compact_cold functions stay on direct BIF call without inlining.
+            let cold_i2b = select_bif(target, "erlang", "integer_to_binary", 1, false, true);
+            assert!(
+                !cold_i2b.iter().any(|op| matches!(*op, MachOp::MovRI { imm, .. } if imm == make_header(HDR_HEAP_BIN, 2))),
+                "compact_cold integer_to_binary/1 must not inline on {target:?}"
+            );
         }
     }
 }

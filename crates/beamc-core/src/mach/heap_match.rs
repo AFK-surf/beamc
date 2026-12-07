@@ -21,6 +21,7 @@ pub(super) fn start(
     slow: u32,
     done: u32,
 ) -> Result<(), CompileError> {
+    debug_assert!(!s.in_cold);
     let bin = get(s, args[0], s.ri.s1)?;
     let temp = s.ri.s0;
     let size = call_scratch(s, args, &[])?;
@@ -364,6 +365,10 @@ mod tests {
                     .iter()
                     .any(|op| matches!(op, MachOp::CmpRI { imm, .. } if *imm == HDR_SUB_BIN as i32)),
                 "hot path must check HDR_SUB_BIN on {target:?}"
+            );
+            assert!(
+                !ops[..ret_pos].iter().any(|op| matches!(op, MachOp::Jmp { .. })),
+                "hot BsStartMatch reuse path must fall through with no unconditional Jmp on {target:?}"
             );
             assert!(
                 !ops[..ret_pos].iter().any(|op| {
