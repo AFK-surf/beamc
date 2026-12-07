@@ -2339,11 +2339,10 @@ pub(crate) fn wake_for_netpoll() {
 }
 
 fn wake_process(c: &ProcRef) {
-    if c.sh.state.load(Ordering::SeqCst) == ST_WAITING
-        && c.sh
-            .state
-            .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
+    if c.sh
+        .state
+        .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
     {
         enqueue(c.clone());
     }
@@ -2885,11 +2884,11 @@ fn deliver_to_pid(id: u64, sig: Signal, priority: bool) {
     if priority {
         c.sh.prio_hint.store(1, Ordering::SeqCst);
     }
-    let to_wake = if c.sh.state.load(Ordering::SeqCst) == ST_WAITING
-        && c.sh
-            .state
-            .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
+    let to_wake = if c
+        .sh
+        .state
+        .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
     {
         Some(c.clone())
     } else {
@@ -2925,11 +2924,11 @@ fn deliver_local_term(
         if priority {
             c.sh.prio_hint.store(1, Ordering::SeqCst);
         }
-        let to_wake = if c.sh.state.load(Ordering::SeqCst) == ST_WAITING
-            && c.sh
-                .state
-                .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
+        let to_wake = if c
+            .sh
+            .state
+            .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
         {
             Some(c.clone())
         } else {
