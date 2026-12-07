@@ -347,6 +347,20 @@ theorem armTargets_jump (target : ssa.BlockId) (args : alloc.vec.Vec ssa.ValId) 
   rw [armTargets_eq run, pushVal]
   simp
 
+/-- A `Branch` terminator has its two targets as arms. -/
+theorem armTargets_branch (cond : ssa.ValId) (yes : ssa.BlockId) (ys : alloc.vec.Vec ssa.ValId)
+    (no : ssa.BlockId) (ns : alloc.vec.Vec ssa.ValId) :
+    armTargets (.Branch cond yes ys no ns) = [yes.val, no.val] := by
+  obtain ⟨first, firstRun, firstVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_THEN, yes)
+      (by simp [alloc.vec.Vec.new]; scalar_tac))
+  obtain ⟨second, secondRun, secondVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+    (alloc.vec.Vec.push_spec first (opt.ir.ARM_ELSE, no) (by simp [firstVal]; scalar_tac))
+  have run : opt.ir.term_arms (.Branch cond yes ys no ns) (alloc.vec.Vec.new _) = ok second := by
+    simp only [opt.ir.term_arms, firstRun, bind_ok]; exact secondRun
+  rw [armTargets_eq run, secondVal, firstVal]
+  simp
+
 /-! ### 4. The production merge plan -/
 
 /-- **Merge call site.** For the production `merge_blocks` plan, every block

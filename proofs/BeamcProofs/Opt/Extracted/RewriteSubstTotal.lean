@@ -44,6 +44,11 @@ theorem loop_total {State Output : Type}
     · exact .inr continued) state valid
   exact ⟨out, run⟩
 
+private theorem next_usize (k : Usize) (room : k.val + 1 ≤ Usize.max) :
+    ∃ next : Usize, k + 1#usize = ok next ∧ next.val = k.val + 1 := by
+  have := UScalar.add_equiv k 1#usize
+  cases h : k + 1#usize <;> simp_all; scalar_tac
+
 theorem r_total (v : ssa.ValId) (table : Slice ssa.ValId) : ∃ w, opt.ir.r v table = ok w := by
   unfold opt.ir.r
   simp only [lift, bind_ok]
@@ -65,10 +70,7 @@ theorem r_all_total (values table : Slice ssa.ValId) : ∃ out, opt.ir.r_all val
     right
     have bound : k.val < current.val.length := by scalar_tac
     obtain ⟨w, rewrite⟩ := r_total (current.val[k.val]'bound) table
-    have room : k.val + 1 ≤ Usize.max := by scalar_tac
-    obtain ⟨next, incremented, nextVal⟩ : ∃ next : Usize, k + 1#usize = ok next ∧ next.val = k.val + 1 := by
-      have := UScalar.add_equiv k 1#usize
-      cases h : k + 1#usize <;> simp_all; scalar_tac
+    obtain ⟨next, incremented, nextVal⟩ := next_usize k (by scalar_tac)
     refine ⟨(current.set k w, next), ?_, ?_, ?_⟩
     · simp [Slice.index_mut_usize, Slice.index_usize, Slice.getElem?_Usize_eq,
         List.getElem?_eq_getElem bound, rewrite, incremented]
@@ -114,10 +116,7 @@ theorem term_subst_total (t : ssa.SsaTerm) (table : Slice ssa.ValId) :
     · rename_i inside
       right
       have bound : k.val < current.val.length := by scalar_tac
-      have room : k.val + 1 ≤ Usize.max := by scalar_tac
-      obtain ⟨next, incremented, nextVal⟩ : ∃ next : Usize, k + 1#usize = ok next ∧ next.val = k.val + 1 := by
-        have := UScalar.add_equiv k 1#usize
-        cases h : k + 1#usize <;> simp_all; scalar_tac
+      obtain ⟨next, incremented, nextVal⟩ := next_usize k (by scalar_tac)
       refine ⟨(current.set k { current.val[k.val] with args := { slice := rAll (current.val[k.val]).args.slice table } }, next), ?_, ?_, ?_⟩
       · simp [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize, alloc.vec.Vec.index_usize,
           List.getElem?_eq_getElem bound, r_all_eq, incremented, lift, alloc.vec.Vec.deref_mut]
@@ -127,11 +126,6 @@ theorem term_subst_total (t : ssa.SsaTerm) (table : Slice ssa.ValId) :
       exact ⟨_, rfl⟩
   exact ⟨.Switch (rv value table) kind out fallback { slice := rAll defaults.slice table }, by
     simp only [run, bind_ok]; rfl⟩
-
-private theorem next_usize (k : Usize) (room : k.val + 1 ≤ Usize.max) :
-    ∃ next : Usize, k + 1#usize = ok next ∧ next.val = k.val + 1 := by
-  have := UScalar.add_equiv k 1#usize
-  cases h : k + 1#usize <;> simp_all; scalar_tac
 
 private theorem slice_read {current : Slice ssa.ValId} {i : Usize} (inside : i.val < current.val.length) :
     Slice.index_usize current i = ok (current.val[i.val]'inside) := by

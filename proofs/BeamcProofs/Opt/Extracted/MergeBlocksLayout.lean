@@ -70,7 +70,7 @@ theorem Spliced.initial (f : ssa.SsaFunction) (preds : alloc.vec.Vec U32) :
 /-! ### Splices keep the chain shape -/
 
 /-- A non-head member of a chain has a predecessor in it. -/
-private theorem predecessor_in_chain {R : Nat → Nat → Prop} {head c : Nat} {rest : List Nat}
+theorem predecessor_in_chain {R : Nat → Nat → Prop} {head c : Nat} {rest : List Nat}
     (chain : List.IsChain R (head :: rest)) (member : c ∈ rest) :
     ∃ (l₁ : List Nat) (p : Nat) (l₂ : List Nat), head :: rest = l₁ ++ p :: c :: l₂ ∧ R p c := by
   obtain ⟨s, t, rfl⟩ := List.append_of_mem member
