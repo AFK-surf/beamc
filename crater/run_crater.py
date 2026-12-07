@@ -516,6 +516,15 @@ class Tools:
         self.make = shutil.which("make")
         self.otp_root = erl_value(self.erl, "code:root_dir()") if self.erl else None
 
+    def need(self, name: str) -> str:
+        """The tool's path, or an error that names the missing tool (instead of the
+        TypeError a `None` in a command line would raise deep in subprocess)."""
+        path = getattr(self, name)
+        if not path:
+            raise RuntimeError(f"`{name}` is not on PATH; this package cannot be built or run "
+                               "natively without it")
+        return path
+
     def lib_ebins(self, apps) -> list[Path]:
         out = []
         roots = [Path(self.otp_root) / "lib"] if self.otp_root else []
@@ -621,7 +630,8 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         emk = is_erlang_mk(pdir)
         # erlang.mk projects (cowboy, gun, ranch) build their deps and test deps
         # (ct_helper, ...) with `make test-build`; rebar3 projects with `as test compile`.
-        build = [tools.make, "test-build"] if emk else [tools.rebar3, "as", "test", "compile"]
+        build = [tools.need("make"), "test-build"] if emk else \
+            [tools.need("rebar3"), "as", "test", "compile"]
         r = run(build, pdir, log, DEADLINES["host_build"], benv)
         if r["rc"] != 0:
             return {"error": "host_build", "timeout": r["timeout"]}
@@ -676,7 +686,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         runner_kind = "ct" if pkg["runner"] == "ct" else "eunit"
     elif eco == "elixir":
         menv = dict(benv, MIX_ENV="test")
-        for cmd in ([tools.mix, "deps.get"], [tools.mix, "compile"]):
+        for cmd in ([tools.need("mix"), "deps.get"], [tools.mix, "compile"]):
             r = run(cmd, pdir, log, DEADLINES["host_build"], menv)
             if r["rc"] != 0:
                 return {"error": "host_build", "timeout": r["timeout"]}
@@ -696,7 +706,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         runner_kind = "exunit"
         candidates = None
     else:  # gleam
-        r = run([tools.gleam, "build", "--target", "erlang"], pdir, log, DEADLINES["host_build"], benv)
+        r = run([tools.need("gleam"), "build", "--target", "erlang"], pdir, log, DEADLINES["host_build"], benv)
         if r["rc"] != 0:
             return {"error": "host_build", "timeout": r["timeout"]}
         bdir = pdir / "build" / "dev" / "erlang"
@@ -832,18 +842,39 @@ def app_name_erlang(pdir: Path) -> str:
     return pdir.name
 
 
-def native_run(pkg, pdir, tools, log) -> dict:
+def native_ct_suites(pkg, pdir: Path) -> list[str] | None:
+    """erlang.mk `CT_SUITES` names (suite modules without `_SUITE`) for the native run of
+    a package whose manifest skips whole suites, so the native verdict is about the same
+    suites the generated entry ran. None when nothing is skipped: erlang.mk's own default
+    (every `test/*_SUITE.erl`) then applies."""
+    skip = {s["test"] for s in pkg.get("skip_tests", []) if ":" not in s["test"]}
+    if not skip:
+        return None
+    return sorted(f.name[: -len("_SUITE.erl")] for f in (pdir / "test").glob("*_SUITE.erl")
+                  if f.name[:-4] not in skip)
+
+
+def native_cmd(pkg, pdir: Path, tools) -> list:
     eco = pkg["ecosystem"]
-    env = scrubbed_env(dict(pkg.get("extra_env", {})))
     if eco == "erlang":
         kind = "ct" if pkg["runner"] == "ct" else "eunit"
-        cmd = [tools.make, kind] if is_erlang_mk(pdir) else [tools.rebar3, kind]
-    elif eco == "elixir":
+        if not is_erlang_mk(pdir):
+            return [tools.need("rebar3"), kind]
+        cmd = [tools.need("make"), kind]
+        suites = native_ct_suites(pkg, pdir) if kind == "ct" else None
+        if suites is not None:
+            cmd.append("CT_SUITES=" + " ".join(suites))
+        return cmd
+    if eco == "elixir":
+        return [tools.need("mix"), "test", "--seed", "0"]
+    return [tools.need("gleam"), "test", "--target", "erlang"]
+
+
+def native_run(pkg, pdir, tools, log) -> dict:
+    env = scrubbed_env(dict(pkg.get("extra_env", {})))
+    if pkg["ecosystem"] == "elixir":
         env["MIX_ENV"] = "test"
-        cmd = [tools.mix, "test", "--seed", "0"]
-    else:
-        cmd = [tools.gleam, "test", "--target", "erlang"]
-    return run(cmd, pdir, log, DEADLINES["native_run"], env)
+    return run(native_cmd(pkg, pdir, tools), pdir, log, DEADLINES["native_run"], env)
 
 
 def otp_run(prep, tools, log) -> tuple[dict, str]:
@@ -925,7 +956,12 @@ def ct_run_all(prep, log: Path, base_cmd, env, label: str,
                 if len(failures) < 5000:
                     failures.append(f"{suite}:{key}: {status} {detail}"[:1000])
         for key in dict.fromkeys(CT_START.findall(events)):
-            if key not in reported:
+            if key in reported:
+                continue
+            if f"{suite}:{key}" in prep.get("ct_skip", ()):
+                # A manifest-skipped case is a skip however it ended, as above.
+                skipped += 1
+            else:
                 failed += 1
                 failures.append(f"{suite}:{key}: started without a result")
         for detail in CT_CLEANUP.findall(events):

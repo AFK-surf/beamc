@@ -677,6 +677,51 @@ class CommonTestTests(unittest.TestCase):
             out, text = rc.ct_run_all(prep, d2 / "w" / "ct.log", lambda: [fake2], None, "otp")
             _, cnt2 = rc.classify_run(out, text, 1)
         self.assertEqual((cnt2["tests_passed"], cnt2["tests_skipped"]), (0, 1))
+        # ... also when the skipped case started and never reported a result.
+        with tempfile.TemporaryDirectory() as d3:
+            d3 = Path(d3)
+            (d3 / "w").mkdir()
+            (d3 / "pkg" / "test" / "a_SUITE_data").mkdir(parents=True)
+            (d3 / "pkg" / "test" / "a_SUITE.erl").write_text("")
+            (d3 / "pkg" / "test" / "a_SUITE_data" / "fixture.txt").write_text("x")
+            prep = {"pdir": d3 / "pkg", "modules": ["a_SUITE"], "ct_skip": {"a_SUITE:lost"}}
+            out, text = rc.ct_run_all(prep, d3 / "w" / "ct.log", lambda: [fake2], None, "otp")
+            _, cnt3 = rc.classify_run(out, text, 1)
+        self.assertFalse([f for f in cnt3["failures"] if "lost" in f])
+        # "three" reports a skip itself; "lost" is the manifest skip.
+        self.assertEqual(cnt3["tests_skipped"], 2)
+
+    def test_native_ct_run_leaves_out_skipped_suites(self):
+        class T:
+            make, rebar3 = "/usr/bin/make", "/usr/bin/rebar3"
+            need = rc.Tools.need
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "erlang.mk").write_text("")
+            (d / "Makefile").write_text("PROJECT = x\ninclude erlang.mk\n")
+            (d / "test").mkdir()
+            for s in ("a", "b", "upgrade"):
+                (d / "test" / f"{s}_SUITE.erl").write_text("")
+            p = pkg("x", runner="ct")
+            self.assertEqual(rc.native_cmd(p, d, T()), ["/usr/bin/make", "ct"])
+            # Per-case skips cannot be expressed to `make ct`; whole suites can.
+            p["skip_tests"] = [{"test": "a_SUITE:one", "reason": "r"}]
+            self.assertEqual(rc.native_cmd(p, d, T()), ["/usr/bin/make", "ct"])
+            p["skip_tests"].append({"test": "upgrade_SUITE", "reason": "r"})
+            self.assertEqual(rc.native_cmd(p, d, T()), ["/usr/bin/make", "ct", "CT_SUITES=a b"])
+            p["runner"] = "eunit"
+            self.assertEqual(rc.native_cmd(p, d, T()), ["/usr/bin/make", "eunit"])
+
+    def test_missing_tool_is_named(self):
+        class T:
+            make = rebar3 = None
+            need = rc.Tools.need
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "erlang.mk").write_text("")
+            (d / "Makefile").write_text("include erlang.mk\n")
+            with self.assertRaisesRegex(RuntimeError, "`make` is not on PATH"):
+                rc.native_cmd(pkg("x", runner="ct"), d, T())
 
     def test_erlang_mk_detection(self):
         with tempfile.TemporaryDirectory() as d:
