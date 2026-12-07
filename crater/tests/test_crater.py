@@ -316,6 +316,54 @@ class ShardBudgetTests(unittest.TestCase):
                                 for r in doc["results"]))
 
 
+class KernelTests(unittest.TestCase):
+    """How the beamc executable gets its kernel."""
+
+    def test_default_is_stock_otp(self):
+        ap_args = ["run", "--plan", "p", "--beamc", "b", "--runtime", "r", "--work", "w",
+                   "--output", "o"]
+        seen = {}
+        original = rc.cmd_run
+        rc.cmd_run = lambda args: seen.update(kernel=args.kernel) or 0
+        try:
+            self.assertEqual(rc.main(ap_args), 0)
+            self.assertEqual(seen["kernel"], "otp")
+            self.assertEqual(rc.main(ap_args + ["--kernel", "adapters"]), 0)
+            self.assertEqual(seen["kernel"], "adapters")
+            with self.assertRaises(SystemExit):
+                rc.main(ap_args + ["--kernel", "shadow"])
+        finally:
+            rc.cmd_run = original
+
+    def test_otp_kernel_boots_init_and_evaluates_what_the_truth_run_does(self):
+        self.assertEqual(rc.kernel_entry("otp"), "init:boot/1")
+        argv = rc.run_argv("exe", "otp")
+        # The script the executable carries, then the same -eval as `erl -noshell -eval`.
+        self.assertEqual(argv[:3], ["exe", "-boot", "/__beamrt__/bin/start"])
+        self.assertEqual(argv[3:], ["-noshell", "-eval", rc.ENTRY_EVAL])
+        self.assertIn("beamc_crater_entry:main([])", rc.ENTRY_EVAL)
+
+    def test_adapters_kernel_enters_the_test_entry_directly(self):
+        self.assertEqual(rc.kernel_entry("adapters"), "beamc_crater_entry:main/1")
+        self.assertEqual(rc.run_argv("exe", "adapters"), ["exe"])
+        # The stand-ins replace these OTP modules; the real kernel needs every one of them.
+        for module in ("application", "application_controller", "code", "kernel", "logger"):
+            self.assertIn(f"{module}.beam", rc.ADAPTERS_OMIT)
+            self.assertNotIn(f"{module}.beam", rc.OTP_OMIT)
+
+    def test_boot_script_is_the_host_installation_s(self):
+        class Tools:
+            pass
+        with tempfile.TemporaryDirectory() as root:
+            tools = Tools()
+            tools.otp_root = root
+            with self.assertRaises(RuntimeError):
+                rc.boot_script(tools)
+            (Path(root) / "bin").mkdir()
+            (Path(root) / "bin" / rc.BOOT_SCRIPT).write_bytes(b"boot")
+            self.assertEqual(rc.boot_script(tools), Path(root) / "bin" / rc.BOOT_SCRIPT)
+
+
 class AdapterUnitTests(unittest.TestCase):
     def test_eunit_dedup(self):
         lines = ["foo\tx_test", "foo_tests\ty_test", "bar_tests\tz_test", "CRATER_INDEX_DONE"]

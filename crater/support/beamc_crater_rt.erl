@@ -8,8 +8,9 @@
 run(#{kind := Kind} = Cfg) ->
     register(beamc_crater_main, self()),
     %% Same resource specs on both engines: stock OTP already knows them from the code
-    %% path (already_loaded is fine); the closed-world application adapter needs them to
-    %% start applications the OTP way.
+    %% path (already_loaded is fine); a beamc executable has the applications' modules
+    %% but no code path to find the resource files on, so the application controller
+    %% (OTP's own, or the adapters' stand-in) is given them here.
     kernel_services(),
     [application:load(Spec) || Spec <- maps:get(app_specs, Cfg, [])],
     Apps = maps:get(apps, Cfg, []),
@@ -20,9 +21,10 @@ run(#{kind := Kind} = Cfg) ->
     emit(Result#{kind => Kind, apps => [{A, ok_or(S)} || {A, S} <- Started]}),
     erlang:halt(0).
 
-%% beamc executables do not boot kernel's supervision tree; start the kernel services
-%% that ordinary library code reaches through registered names (as
-%% tools/otp_suites/beamc_ct_runner.erl does). On stock OTP they already run: no-op.
+%% Under `run --kernel adapters` the beamc executable does not boot kernel's supervision
+%% tree: start the kernel services that ordinary library code reaches through registered
+%% names (as tools/otp_suites/beamc_ct_runner.erl does). On stock OTP, and in a beamc
+%% executable that boots OTP (the default), they already run: no-op.
 kernel_services() ->
     case persistent_term:get(kernel_os_cmd_shell, undefined) of
         undefined -> quiet(fun() -> os:internal_init_cmd_shell() end);
@@ -52,8 +54,8 @@ start_service(erl_signal_server) ->
     end;
 start_service(standard_error) ->
     %% ExUnit.CaptureIO and io:put_chars(standard_error, ...) need a registered
-    %% `standard_error` IO device; beamc executables do not boot kernel's. A minimal IO
-    %% server forwards every io_request to this process's group leader (OTP: no-op).
+    %% `standard_error` IO device, which kernel starts. Without kernel's (the adapters),
+    %% a minimal IO server forwards every io_request to this process's group leader.
     case whereis(standard_error) of
         undefined ->
             GL = group_leader(),
