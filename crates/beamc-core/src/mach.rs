@@ -1806,8 +1806,9 @@ fn count_plan_uses(
                 if let Some(c) = folded_const_side(ins, other) {
                     folded[c.0 as usize] += 1;
                 }
-            }
-            if let Some(lit_val) = folded_const_tuple_lit(f, literals, lit_idx, compact_cold, ins) {
+            } else if let Some(lit_val) =
+                folded_const_tuple_lit(f, consts, literals, lit_idx, compact_cold, ins)
+            {
                 folded[lit_val.0 as usize] += 1;
             }
             count_instruction_imm_moves(consts, ins, &mut folded);
@@ -4173,11 +4174,18 @@ fn const_immed_tuple_eq_in(
 
 fn folded_const_tuple_lit(
     f: &SsaFunction,
+    consts: &[Option<u64>],
     literals: &[LitNode],
     lit_idx: &[Option<u32>],
     compact_cold: bool,
     ins: &SsaInstr,
 ) -> Option<ValId> {
+    // If the other operand is an immediate constant folded by `folded_operand`,
+    // selection lowers this compare via the pure immediate word-compare path and
+    // still reads the `ConstLiteral` operand — never skip its definition.
+    if folded_operand(f, consts, ins).is_some() {
+        return None;
+    }
     let (mode, lhs, rhs) = match ins {
         SsaInstr::CmpEq { lhs, rhs, .. } => {
             if f.val_types[lhs.0 as usize] == ValType::Term {
@@ -12865,6 +12873,94 @@ mod sls_cold_tests {
                 m_arith.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(_), .. })),
                 "{target:?}: small-tuple Arith Eq must keep ConstLiteral load for BifCmp"
             );
+
+            // Regression: comparing ConstLiteral({:plug_conn, :sent}) against an immediate
+            // ConstAtom takes the pure immediate word-compare path, so the ConstLiteral must
+            // NOT be marked skip_def / phantom (both fused Bool and non-fused Term results).
+            for cmp in [CmpOp::EqExact, CmpOp::Eq] {
+                for fused in [true, false] {
+                    let instrs = alloc::vec![
+                        SsaInstr::ConstLiteral { dst: ValId(0), lit: 3 },
+                        SsaInstr::ConstAtom { dst: ValId(1), atom_id: 2 },
+                        SsaInstr::Prim {
+                            dsts: alloc::vec![ValId(2)],
+                            op: PrimOp::Cmp(cmp),
+                            args: alloc::vec![ValId(0), ValId(1)],
+                            fail: None,
+                        },
+                    ];
+                    let (val_types, blocks) = if fused {
+                        (
+                            alloc::vec![ValType::Term, ValType::Term, ValType::Bool, ValType::Term, ValType::Term],
+                            alloc::vec![
+                                SsaBlock {
+                                    id: BlockId(0),
+                                    params: alloc::vec![],
+                                    instrs,
+                                    term: SsaTerm::Branch {
+                                        cond: ValId(2),
+                                        then_bb: BlockId(1),
+                                        then_args: alloc::vec![],
+                                        else_bb: BlockId(2),
+                                        else_args: alloc::vec![],
+                                    },
+                                },
+                                SsaBlock {
+                                    id: BlockId(1),
+                                    params: alloc::vec![],
+                                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 1 }],
+                                    term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                                },
+                                SsaBlock {
+                                    id: BlockId(2),
+                                    params: alloc::vec![],
+                                    instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(4), atom_id: 0 }],
+                                    term: SsaTerm::Return(alloc::vec![ValId(4)]),
+                                },
+                            ],
+                        )
+                    } else {
+                        (
+                            alloc::vec![ValType::Term, ValType::Term, ValType::Term],
+                            alloc::vec![SsaBlock {
+                                id: BlockId(0),
+                                params: alloc::vec![],
+                                instrs,
+                                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+                            }],
+                        )
+                    };
+                    let f_lit_atom = SsaFunction {
+                        id: FuncId(0),
+                        mod_atom: 0,
+                        fun_atom: 1,
+                        arity: 0,
+                        conv: CallConv::Boxed,
+                        param_types: alloc::vec![],
+                        ret_types: alloc::vec![ValType::Term],
+                        val_types,
+                        blocks,
+                    };
+                    let prog = LowProgram {
+                        atom_table: alloc::vec![
+                            alloc::string::String::from("false"),
+                            alloc::string::String::from("true"),
+                            alloc::string::String::from("plug_conn"),
+                            alloc::string::String::from("sent"),
+                        ],
+                        functions: alloc::vec![lower_function(&f_lit_atom).unwrap()],
+                        exports: alloc::vec![],
+                        literals: literals.clone(),
+                        on_load: alloc::vec![],
+                        records: alloc::vec![],
+                    };
+                    let m_la = select_function(&prog, 0, target, &[], &[false], false).unwrap();
+                    assert!(
+                        m_la.ops.iter().any(|op| matches!(op, MachOp::LeaSym { sym: SymRef::Literal(3), .. })),
+                        "{target:?} {cmp:?} fused={fused}: ConstLiteral vs ConstAtom must keep LeaSym(Literal(3))"
+                    );
+                }
+            }
         }
     }
 }
