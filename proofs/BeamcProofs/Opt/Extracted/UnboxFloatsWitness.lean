@@ -1668,7 +1668,6 @@ theorem floatBoxReuse_productionOptStage_verified (contract : ProgramPassContrac
     floatBoxReuse_wf.idMatchesIndex floatBoxReuse_wf.entryParamLenEq
     floatBoxReuse_wf.exportArityFi floatBoxReuse_wf.externalNoMod
     floatBoxReuse_wf.valTypesBound floatBoxReuse_wf.defsUnique
-    floatBoxReuse_wf.defsInBounds floatBoxReuse_wf.usesInBounds
     (fun f hf => by simp [floatBoxReuseProg] at hf; subst hf; exact hverify)
     (fun f hf => by simp [floatBoxReuseProg] at hf; subst hf; decide)
 

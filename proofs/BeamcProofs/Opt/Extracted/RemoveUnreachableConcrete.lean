@@ -74,6 +74,16 @@ private theorem list_filterMap_eq_of_pointwise {α β : Type} (f g : α → Opti
         exact ⟨a, b, by simpa using ha, by simpa using hb, heq⟩)
       simp only [List.filterMap_cons, hfg, htail]
 
+/-- Remapping the block targets of a block body keeps its `MakeFun` rows. -/
+theorem blockMakeFuns_of_remap_body {ids : alloc.vec.Vec U32} {orig out : ssa.SsaBlock}
+    (hbody : opt.rewrite.remove_unreachable_loop1_loop0 ids orig.instrs 0#usize = ok out.instrs) :
+    blockMakeFuns out = blockMakeFuns orig := by
+  have hrows := RemoveUnreachable.remapped_instruction_rows hbody
+  unfold blockMakeFuns
+  exact (list_filterMap_eq_of_pointwise _ _ orig.instrs.val out.instrs.val hrows.1.symm (fun k hk => by
+    obtain ⟨ins', hins', hrm⟩ := hrows.2 k orig.instrs.val[k] (List.getElem?_eq_getElem hk)
+    refine ⟨orig.instrs.val[k], ins', List.getElem?_eq_getElem hk, hins', remapped_instr_makeFun (LiftEdges.remap_instruction (by rwa [← RemoveUnreachable.optimizer_remap_instruction]))⟩)).symm
+
 /-- Every retained block in `Layout f f'` has the exact same `blockMakeFuns` list as its
 original block in `f`. -/
 theorem layout_retained_makeFuns {f f' : ssa.SsaFunction} (layout : Layout f f')
@@ -86,11 +96,7 @@ theorem layout_retained_makeFuns {f f' : ssa.SsaFunction} (layout : Layout f f')
   obtain ⟨dest', out', _, hmap', hout', _, _, hbody, _⟩ := layout.retained horig hreach
   cases Option.some.inj (hmap'.symm.trans hmap)
   cases Option.some.inj (hout'.symm.trans hout)
-  have hrows := RemoveUnreachable.remapped_instruction_rows hbody
-  unfold blockMakeFuns
-  exact (list_filterMap_eq_of_pointwise _ _ orig.instrs.val out.instrs.val hrows.1.symm (fun k hk => by
-    obtain ⟨ins', hins', hrm⟩ := hrows.2 k orig.instrs.val[k] (List.getElem?_eq_getElem hk)
-    refine ⟨orig.instrs.val[k], ins', List.getElem?_eq_getElem hk, hins', remapped_instr_makeFun (LiftEdges.remap_instruction (by rwa [← RemoveUnreachable.optimizer_remap_instruction]))⟩)).symm
+  exact blockMakeFuns_of_remap_body hbody
 
 /-- Every capture row of `f'` is a capture row of `f`. -/
 theorem layout_makeFuns_sub {f f' : ssa.SsaFunction} (layout : Layout f f') :
@@ -106,12 +112,7 @@ theorem layout_makeFuns_sub {f f' : ssa.SsaFunction} (layout : Layout f f') :
       (liveIndices layout.live f.blocks.val.length)[j] out := by
     simpa only [List.get_eq_getElem, hjEq] using layout.rows.get hjLive hjlt
   obtain ⟨orig, horigAt, _, _, hbody, _⟩ := hcb
-  have hrows := RemoveUnreachable.remapped_instruction_rows hbody
-  have hmfEq : blockMakeFuns out = blockMakeFuns orig := by
-    unfold blockMakeFuns
-    exact (list_filterMap_eq_of_pointwise _ _ orig.instrs.val out.instrs.val hrows.1.symm (fun k' hk' => by
-      obtain ⟨ins', hins', hrm⟩ := hrows.2 k' orig.instrs.val[k'] (List.getElem?_eq_getElem hk')
-      refine ⟨orig.instrs.val[k'], ins', List.getElem?_eq_getElem hk', hins', remapped_instr_makeFun (LiftEdges.remap_instruction (by rwa [← RemoveUnreachable.optimizer_remap_instruction]))⟩)).symm
+  have hmfEq : blockMakeFuns out = blockMakeFuns orig := blockMakeFuns_of_remap_body hbody
   exact ⟨orig, List.mem_of_getElem? horigAt, hmfEq ▸ hmf⟩
 
 /-- Each closure index of `f` keeps a capture row in `f'` or in another function. -/
