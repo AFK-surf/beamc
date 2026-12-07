@@ -425,7 +425,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 .collect();
             heap::make_list(out, &watchers)
         }
-        "error_handler" => atom("error_handler"),
+        "error_handler" => process.error_handler,
         "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
         "group_leader" => group_leader_in(process, out),
         "memory" => heap::make_uint(out, process.memory_bytes() as u64),

@@ -66,7 +66,18 @@ observe() ->
     erlang:display({memory_is_positive, is_integer(Mem) andalso Mem > 0}),
     {current_location, {M, F, A, Loc}} = process_info(self(), current_location),
     erlang:display({current_location, M, F, A, is_list(Loc)}),
-    erlang:display({big_kept, byte_size(Big)}).
+    erlang:display({big_kept, byte_size(Big)}),
+    error_handler_flag().
+
+%% process_flag(error_handler, M) (Elixir's compiler sets it in every process it spawns).
+error_handler_flag() ->
+    Old = process_flag(error_handler, otp29_handler),
+    Now = process_info(self(), error_handler),
+    Back = process_flag(error_handler, Old),
+    Bad = try process_flag(error_handler, "x") catch error:R -> R end,
+    {Pid, Ref} = spawn_monitor(fun() -> exit(process_flag(error_handler, Old)) end),
+    Child = receive {'DOWN', Ref, process, Pid, Why} -> Why after 5000 -> timeout end,
+    erlang:display({error_handler, Old, Now, Back, Bad, Child}).
 
 child(Parent) ->
     put({label, 1}, <<"conn">>),

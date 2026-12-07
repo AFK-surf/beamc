@@ -1402,11 +1402,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
 
 #[cold]
 fn resolve_unloaded_export(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
-    let handler = lookup_export(
-        crate::atom!("error_handler"),
-        crate::atom!("undefined_function"),
-        3,
-    );
+    let handler = lookup_export(p.error_handler, crate::atom!("undefined_function"), 3);
     let Some(handler) = handler else {
         return undef(p, m, f, arity);
     };
