@@ -147,6 +147,40 @@ theorem callers_keep_wrapper {p q : ssa.SsaProgram} {facts updated : opt.facts.F
         exact prior
     · cases Result.ok_injective advance
 
+/-- The caller loop changes only the function table. -/
+theorem callers_metadata {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {fi wid i : Usize} {arity count total : U32} {callers : Slice U32}
+    (run : opt.sroa.apply_one_loop5 p facts fi arity wid count callers i = ok (q, updated, total)) :
+    q = { p with functions := q.functions } := by
+  unfold opt.sroa.apply_one_loop5 at run
+  refine loop_partial _ (fun (cur, _, _, _) => cur = { p with functions := cur.functions })
+    (fun (cur, _, _) => cur = { p with functions := cur.functions }) ?_ _ rfl _ run
+  rintro ⟨cur, fx, n, j⟩ prior
+  constructor
+  · intro out stop
+    simp only [opt.sroa.apply_one_loop5.body] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact prior
+  · rintro ⟨cur', fx', n', j'⟩ advance
+    simp only [opt.sroa.apply_one_loop5.body] at advance
+    split at advance
+    · obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨gi, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨⟨next, _, _⟩, edited, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      cases Result.ok_injective advance
+      split at edited
+      · obtain ⟨⟨_, changed, _⟩, sitePass, edited⟩ := (bind_eq_ok _ _ _).mp edited
+        obtain ⟨_, _, edited⟩ := (bind_eq_ok _ _ _).mp edited
+        cases Result.ok_injective edited
+        rw [rewrite_calls_metadata sitePass]
+        conv => lhs; rw [prior]
+      · cases Result.ok_injective edited
+        exact prior
+    · cases Result.ok_injective advance
+
 /-- **The caller loop is a chain of single-call edits.** The production
 guard skips the wrapper itself. -/
 theorem callers_chain {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
@@ -227,6 +261,7 @@ structure AppliedOne (p q : ssa.SsaProgram) (fi : Usize) (arity : U32) where
   installed : Functions
   installedShape : installed = beforeCalls.set fi wrapper
   calls : CallChain fi p.functions.len arity installed q.functions
+  metadata : q = { p with functions := q.functions }
 
 set_option maxHeartbeats 3500000 in
 set_option maxRecDepth 4000 in
@@ -309,6 +344,25 @@ theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.F
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     cases Result.ok_injective run
     exact (rewrite_calls_other (Nat.ne_of_lt fiBound) sites).trans kept
+  have tailMeta : q = { callerEdits with functions := q.functions } := by
+    have fiBound : fi.val < p.functions.len.val := index
+    have distinct : p.functions.len ≠ fi := by
+      intro eq
+      have values := congrArg UScalar.val eq
+      omega
+    have active : (p.functions.len != fi) = true := by simpa using distinct
+    change (if p.functions.len != fi then
+        (do
+          let (changed, result, resultFacts) ← opt.sroa.rewrite_calls callerEdits callerFacts
+            p.functions.len fi p.functions.len arity
+          let total ← callerCount + changed
+          ok (total, result, resultFacts))
+      else ok (callerCount, callerEdits, callerFacts)) = ok (count, q, final) at run
+    rw [ite_eq_left active] at run
+    obtain ⟨⟨_, _, _⟩, sites, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+    exact rewrite_calls_metadata sites
   have tailChain : CallChain fi p.functions.len arity callerEdits.functions q.functions := by
     have fiBound : fi.val < p.functions.len.val := index
     have distinct : p.functions.len ≠ fi := by
@@ -377,6 +431,9 @@ theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.F
     installed := putWrapper wrapper
     installedShape := by rw [(open_row openWrapper).2]
     calls := (callers_chain callerPass).trans tailChain
+    metadata := by
+      rw [tailMeta]
+      conv => lhs; rw [callers_metadata callerPass]
   }⟩
   have spec := alloc.vec.Vec.resize_spec ssa.ValId.Insts.CoreCloneClone
     (alloc.vec.Vec.with_capacity _ 1#usize) 1#usize boxed rfl
