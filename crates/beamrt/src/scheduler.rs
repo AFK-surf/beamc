@@ -2424,6 +2424,11 @@ fn current_scheduler(p: &Process) -> &'static Scheduler {
     &rt.schedulers[p.shared().home.load(Ordering::Relaxed) % rt.schedulers.len()]
 }
 
+/// `erlang:system_info(scheduler_id)`: the 1-based id of the normal scheduler running `p`.
+pub(crate) fn scheduler_id(p: &Process) -> usize {
+    current_scheduler(p).id + 1
+}
+
 pub(crate) fn on_normal_scheduler() -> bool {
     SCHED_ID
         .try_with(|id| id.get() != usize::MAX)
