@@ -31,6 +31,60 @@ theorem paired_unwind_prefix {left right : Frame} {leftProcess rightProcess : Pr
     LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ rightClear clear.2 ssaHandler,
     ⟨beam, ssa, exc, rfl, rfl, kind, rfl, rfl, rfl⟩, tail⟩
 
+/-- Both executions restore the selected caller's frame without changing the
+process. The saved stack below that caller remains paired. -/
+structure UnwindLanding (Agree : Continuation → Continuation → Prop) (left right : List Continuation)
+    (leftProcess rightProcess : Process World) (exc : Exception) (trace : Trace)
+    (index : Nat) (arrived targetArrival : State World) : Prop where
+  silent : trace = []
+  sourceProcess : arrived.process = leftProcess
+  targetProcess : targetArrival.process = rightProcess
+  pending : PendingLanding arrived.frame targetArrival.frame
+  suffix : List.Forall₂ Agree arrived.stack targetArrival.stack
+  sourceRest : left.drop (index + 1) = arrived.stack
+  targetRest : right.drop (index + 1) = targetArrival.stack
+  chosen : ∃ (source target : Continuation) (beam ssa : Handler) (outer : List Handler),
+    left[index]? = some source ∧ right[index]? = some target ∧ Agree source target ∧
+    source.frame.handlers = beam :: outer ∧ target.frame.handlers = [ssa] ∧
+    arrived.frame = LiftSsaExt.handlerLanding source.frame beam outer exc ∧
+    targetArrival.frame = LiftSsaExt.handlerLanding target.frame ssa [] exc
+
+theorem UnwindLanding.registers {Agree : Continuation → Continuation → Prop} {left right : List Continuation}
+    {leftProcess rightProcess : Process World} {exc : Exception} {trace : Trace} {index : Nat}
+    {arrived targetArrival : State World}
+    (landing : UnwindLanding Agree left right leftProcess rightProcess exc trace index arrived targetArrival) :
+    ∃ source target, left[index]? = some source ∧ right[index]? = some target ∧
+      arrived.frame.regs = source.frame.regs ∧ targetArrival.frame.regs = target.frame.regs := by
+  obtain ⟨source, target, _, _, _, sourceAt, targetAt, _, _, _, sourceFrame, targetFrame⟩ := landing.chosen
+  exact ⟨source, target, sourceAt, targetAt, by rw [sourceFrame]; rfl, by rw [targetFrame]; rfl⟩
+
+theorem UnwindLanding.depth {Agree : Continuation → Continuation → Prop} {left right : List Continuation}
+    {leftProcess rightProcess : Process World} {exc : Exception} {trace : Trace} {index : Nat}
+    {arrived targetArrival : State World}
+    (landing : UnwindLanding Agree left right leftProcess rightProcess exc trace index arrived targetArrival) :
+    index + 1 + arrived.stack.length = left.length := by
+  obtain ⟨_, _, sourceAt, _, _, _⟩ := landing.registers
+  have within := (List.getElem?_eq_some_iff.mp sourceAt).1
+  have suffix := congrArg List.length landing.sourceRest
+  rw [List.length_drop] at suffix
+  omega
+
+/-- Naming the selected frame identifies the landing without running the
+unwinder again. The surviving stack and process are the recorded ones. -/
+theorem UnwindLanding.target_state {Agree : Continuation → Continuation → Prop}
+    {left right : List Continuation} {leftProcess rightProcess : Process World}
+    {exc : Exception} {trace : Trace} {index : Nat} {arrived targetArrival : State World}
+    (landing : UnwindLanding Agree left right leftProcess rightProcess exc trace index arrived targetArrival)
+    {caller : Continuation} {handler : Handler} (selected : right[index]? = some caller)
+    (registered : caller.frame.handlers = [handler]) :
+    targetArrival = ⟨LiftSsaExt.handlerLanding caller.frame handler [] exc, right.drop (index + 1), rightProcess⟩ := by
+  obtain ⟨_, target, _, ssa, _, _, row, _, _, handlers, _, frame⟩ := landing.chosen
+  obtain rfl := Option.some.inj (selected.symm.trans row)
+  have same : ssa = handler := by simpa only [List.cons.injEq, and_true] using handlers.symm.trans registered
+  subst ssa
+  cases targetArrival
+  exact State.mk.injEq _ _ _ _ _ _ |>.mpr ⟨frame, landing.targetRest.symm, landing.targetProcess⟩
+
 /-- An actual source unwind selects the same depth in any stack relation
 that preserves handler selection. Every surviving pair keeps that relation. -/
 theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
@@ -40,11 +94,9 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
     (leftClear : leftFrame.handlers = []) (rightClear : rightFrame.handlers = [])
     {trace : Trace} {arrived : State World}
     (ran : FullMachine.unwind leftProcess exc leftFrame left = .next trace arrived) :
-    ∃ targetArrival popped,
+    ∃ targetArrival index,
       FullMachine.unwind rightProcess exc rightFrame right = .next trace targetArrival ∧
-      PendingLanding arrived.frame targetArrival.frame ∧
-      List.Forall₂ Agree arrived.stack targetArrival.stack ∧
-      0 < popped ∧ left.drop popped = arrived.stack ∧ right.drop popped = targetArrival.stack := by
+      UnwindLanding Agree left right leftProcess rightProcess exc trace index arrived targetArrival := by
   induction saved generalizing leftFrame rightFrame with
   | nil =>
     rw [FullMachine.unwind.eq_def] at ran
@@ -54,8 +106,9 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
     | unprotected sourceClear targetClear =>
       rw [FullMachine.unwind.eq_def] at ran
       simp only [leftClear] at ran
-      obtain ⟨next, popped, step, landing, tail, _, leftRest, rightRest⟩ := ih sourceClear targetClear ran
-      refine ⟨next, popped + 1, ?_, landing, tail, Nat.succ_pos popped, leftRest, rightRest⟩
+      obtain ⟨next, index, step, landing⟩ := ih sourceClear targetClear ran
+      refine ⟨next, index + 1, ?_, ⟨landing.silent, landing.sourceProcess, landing.targetProcess,
+        landing.pending, landing.suffix, landing.sourceRest, landing.targetRest, landing.chosen⟩⟩
       rw [FullMachine.unwind.eq_def]
       simpa only [rightClear] using step
     | guarded beam ssa outer sourceHandler targetHandler kind =>
@@ -63,40 +116,42 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
         (leftProcess := leftProcess) (rightProcess := rightProcess) (exc := exc)
         leftClear rightClear .nil sourceHandler targetHandler kind rest
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran leftStep
-      exact ⟨_, 1, rightStep, landed, tail, by decide, rfl, rfl⟩
+      exact ⟨_, 0, rightStep, ⟨rfl, rfl, rfl, landed, tail, rfl, rfl,
+        ⟨source, target, beam, ssa, outer, rfl, rfl, head, sourceHandler, targetHandler, rfl, rfl⟩⟩⟩
 
-/-- The suffix keeps its complete return and handler certificates for later calls. -/
-theorem SavedFramesAcross.unwind {core : ssa.SsaProgram} {original program : LiftSsaExt.Program}
-    {left right : List Continuation} (saved : List.Forall₂ (SavedFramesAcross core original program) left right)
+/-- The suffix keeps the original frame evidence and each relocation for later calls. -/
+theorem SavedFramesAcross.unwind {Origin : Continuation → Continuation → Prop}
+    {original program : LiftSsaExt.Program}
+    (initial : ∀ {source target}, Origin source target → SavedCallProtection source target)
+    {left right : List Continuation} (saved : List.Forall₂ (SavedFramesAcross Origin original program) left right)
     {leftProcess rightProcess : Process World} {exc : Exception} {leftFrame rightFrame : Frame}
     (leftClear : leftFrame.handlers = []) (rightClear : rightFrame.handlers = [])
     {trace : Trace} {arrived : State World}
     (ran : FullMachine.unwind leftProcess exc leftFrame left = .next trace arrived) :
-    ∃ targetArrival popped,
+    ∃ targetArrival index,
       FullMachine.unwind rightProcess exc rightFrame right = .next trace targetArrival ∧
-      PendingLanding arrived.frame targetArrival.frame ∧
-      List.Forall₂ (SavedFramesAcross core original program) arrived.stack targetArrival.stack ∧
-      0 < popped ∧ left.drop popped = arrived.stack ∧ right.drop popped = targetArrival.stack :=
-  unwind_paired_frames (fun agree => agree.protection) saved leftClear rightClear ran
+      UnwindLanding (SavedFramesAcross Origin original program)
+        left right leftProcess rightProcess exc trace index arrived targetArrival :=
+  unwind_paired_frames (fun agree => agree.protection initial) saved leftClear rightClear ran
 
 /-- After both optimizer layouts are applied, an actual source exception
 still finds its matched landing and keeps every surviving caller paired. -/
-theorem unwind_merged_compacted {core : ssa.SsaProgram}
+theorem unwind_merged_compacted {Origin : Continuation → Continuation → Prop}
     {lifted merged compacted : LiftSsaExt.Program} {merge compact : Relocation}
+    (initial : ∀ {source target}, Origin source target → SavedCallProtection source target)
     {source before middle after : List Continuation}
-    (saved : List.Forall₂ (SavedFramesAgree core lifted) source before)
+    (saved : List.Forall₂ Origin source before)
     (mergedStack : List.Forall₂ (SavedContinuationRelocation merge lifted merged) before middle)
     (compactedStack : List.Forall₂ (SavedContinuationRelocation compact merged compacted) middle after)
     {sProc tProc : Process World} {sFrame tFrame : Frame} {exception : Exception}
     (sourceClear : sFrame.handlers = []) (targetClear : tFrame.handlers = [])
     {trace : Trace} {arrived : State World}
     (sourceRun : FullMachine.unwind sProc exception sFrame source = .next trace arrived) :
-    ∃ targetArrival popped,
+    ∃ targetArrival index,
       FullMachine.unwind tProc exception tFrame after = .next trace targetArrival ∧
-      PendingLanding arrived.frame targetArrival.frame ∧
-      List.Forall₂ (SavedFramesAcross core lifted compacted) arrived.stack targetArrival.stack ∧
-      0 < popped ∧ source.drop popped = arrived.stack ∧ after.drop popped = targetArrival.stack :=
-  SavedFramesAcross.unwind (SavedFramesAcross.relocate_merged_compacted saved mergedStack compactedStack)
+      UnwindLanding (SavedFramesAcross Origin lifted compacted)
+        source after sProc tProc exception trace index arrived targetArrival :=
+  SavedFramesAcross.unwind initial (SavedFramesAcross.relocate_merged_compacted saved mergedStack compactedStack)
     sourceClear targetClear sourceRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
