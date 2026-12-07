@@ -132,7 +132,7 @@ theorem cover_along (runtime : Runtime World) (readable : BoxReadable runtime so
       SinkLock.Related Rel Live s t → ProgramReachable runtime source s →
       s.frame.point = ⟨g.mod_atom.val, blockPc g β r + k⟩ →
       t.frame.point = ⟨g.mod_atom.val, blockPc g' β r + (prefixLen sweep r + Compaction.position (sweep.keepOf r) k)⟩ →
-      SinkLock.SinkSite Rel Live runtime source target s t := by
+      SinkLock.SinkSite Rel Live (prefixRank sweep β) runtime source target s t := by
   have zero : ∃ blk, g.blocks.val[0]? = some blk := by
     have head := codeS.entryRead
     rw [List.head?_eq_getElem?] at head
@@ -165,7 +165,7 @@ second run, a removed box silently in the first, and kept code in lockstep. -/
 theorem sweep_cover (runtime : Runtime World)
     (readable : BoxReadable runtime source g β codeS.entry.params.val codeS.link) {s t : State World}
     (related : SinkLock.Related Rel Live s t) (reached : ProgramReachable runtime source s) :
-    SinkLock.SinkSite Rel Live runtime source target s t := by
+    SinkLock.SinkSite Rel Live (prefixRank sweep β) runtime source target s t := by
   have zero : ∃ blk, g.blocks.val[0]? = some blk := by
     have head := codeS.entryRead
     rw [List.head?_eq_getElem?] at head
@@ -178,9 +178,9 @@ theorem sweep_cover (runtime : Runtime World)
     have tAt : t.frame.point = ⟨g.mod_atom.val, blockPc g' β r + i⟩ := by
       rw [← inRange.1, ← tPc, ← sameModule]
     rcases rowRel with ⟨rfl, small⟩ | iIs
-    · obtain ⟨t', silent, related'⟩ := cover_inserted codeS codeT lowered linkS linkT entries resolveS unique inScope
+    · obtain ⟨t', silent, related', drop⟩ := cover_inserted codeS codeT lowered linkS linkT entries resolveS unique inScope
         runtime related reached rowAt (by rw [sAt]; rfl) tAt small
-      exact .inserted silent related'
+      exact .inserted silent related' drop
     · subst iIs
       exact cover_along sourceAt sweep lowered after entries codeS codeT resolveS resolveT linkS linkT bound runtime
         readable rowAt _ k s rfl within related reached sAt tAt
