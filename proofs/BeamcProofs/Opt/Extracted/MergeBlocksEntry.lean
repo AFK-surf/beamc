@@ -6,11 +6,9 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceValues
   In the reference control-flow graph of a lowered function, an edge into
   the first PC of block `b` comes from a side exit or a terminator arm naming
   `b`. With the production `pred_counts` table recording a single incoming
-  edge, the only such source is the predecessor's `Jump`.
-
-  `StrongTransfer` strengthens `Gvn.ReferenceTransfer`: at a lowered branch it
-  is the actual local step. `Gvn.FunctionTransfer.resumed` alone admits a
-  resumed callee frame at any PC; the strengthening excludes that at jumps.
+  edge, the only such source is the predecessor's `Jump`. A
+  `Gvn.ReferenceTransfer` along that edge is the actual jump step, because a
+  lowered branch is a local block (`ReferenceTransfer.localStepAt`).
 -/
 
 namespace BeamcProofs.Opt.Extracted.MergeBlocksEntry
@@ -164,20 +162,12 @@ theorem cfg_entry_edge {program : Program} {f : ssa.SsaFunction} {base pc b : Na
     have same := blockPc_injective targetInside bInside jump.symm
     exact .inl ⟨pcAt, same ▸ lowered_target_arm translated member, term, loaded, translated⟩
 
-/-! ### 3. Strong transfers into a spliced block -/
-
-/-- A reference transfer that, at a lowered branch, is the actual local step. -/
-def StrongTransfer (runtime : Runtime World) (program : Program) (before after : State World)
-    (writes : List Nat) : Prop :=
-  ReferenceTransfer runtime program before after writes ∧
-    ∀ cond yes no, (program.blocks before.currentModule)[before.frame.point.pc]? =
-      some (.control (.condBr cond yes no)) →
-      ∃ trace, ssaLocalStep runtime program before = .next trace after
+/-! ### 3. Transfers into a spliced block -/
 
 /-- **Single entry of a spliced block.** For a successor `b` of the production
 `merge_blocks` plan entered only from block `a`'s `Jump`, every reference edge
-into `b`'s entry leaves `a`'s terminator, and a strong transfer along it is the
-actual jump step. -/
+into `b`'s entry leaves `a`'s terminator, and a reference transfer along it is
+the actual jump step. -/
 theorem MergeBlocks.Output.entry_transfer {program : Program} {f output : ssa.SsaFunction}
     {count : U32} {base : Nat} (code : ReferenceFunctionCode program f base)
     (plan : MergeBlocks.Output f output count) {b : Nat} (hb : b < plan.preds.val.length)
@@ -190,7 +180,7 @@ theorem MergeBlocks.Output.entry_transfer {program : Program} {f output : ssa.Ss
     (inside : code.cfg.contains before.frame.point.pc)
     (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc writes)
     (arrives : after.frame.point.pc = blockPc f base b)
-    (transfer : StrongTransfer runtime program before after writes) :
+    (transfer : ReferenceTransfer runtime program before after writes) :
     before.frame.point.pc = blockPc f base a + blkA.instrs.val.length ∧
       ∃ trace, ssaLocalStep runtime program before = .next trace after := by
   have bInside : b < f.blocks.val.length := by
@@ -210,7 +200,8 @@ theorem MergeBlocks.Output.entry_transfer {program : Program} {f output : ssa.Ss
     obtain ⟨destination, _, built⟩ := Option.bind_eq_some_iff.mp translated
     have shape := Option.some.inj built
     subst shape
-    exact transfer.2 _ _ _ (by rw [local_]; exact loaded)
+    obtain ⟨trace, _, stepped⟩ := transfer.localStepAt (by rw [local_]; exact loaded) rfl
+    exact ⟨trace, stepped⟩
   · exfalso
     simp only [List.all_eq_true, decide_eq_true_eq] at noExit
     exact noExit ins (List.mem_of_getElem? insAt) exit
@@ -230,7 +221,7 @@ theorem merge_blocks_entry_transfer {program : Program} {f output : ssa.SsaFunct
     (inside : code.cfg.contains before.frame.point.pc)
     (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc writes)
     (arrives : after.frame.point.pc = blockPc f base b)
-    (transfer : StrongTransfer runtime program before after writes) :
+    (transfer : ReferenceTransfer runtime program before after writes) :
     before.frame.point.pc = blockPc f base a + blkA.instrs.val.length ∧
       ∃ trace, ssaLocalStep runtime program before = .next trace after := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
