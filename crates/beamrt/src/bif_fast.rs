@@ -189,7 +189,8 @@ fn dispatch_direct(
     let args = args.map(crate::term::Eterm);
     let args = &args[..usize::from(entry.arity)];
     let p = unsafe { from_ctx(ctx) };
-    if crate::nif::module_may_override(module) || p.gc_wanted() {
+    // While calls are traced, the resolver sees each direct BIF call.
+    if crate::nif::module_may_override(module) || p.gc_wanted() || crate::trace::calls::active() {
         return static_bif_slow(ctx, module, entry, args, false);
     }
     match crate::bif::call_entry(p, entry, args) {

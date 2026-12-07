@@ -572,16 +572,21 @@ pub fn register_name(name: Eterm, who: Eterm) -> bool {
         }
     }
     n.insert(name.atom_id(), who);
+    drop(n);
+    crate::trace::procs::procs_of(who, "register", name);
     true
 }
 
 pub fn unregister_name(name: Eterm) -> bool {
-    runtime()
+    let who = runtime()
         .names
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .remove(&name.atom_id())
-        .is_some()
+        .remove(&name.atom_id());
+    if let Some(who) = who {
+        crate::trace::procs::procs_of(who, "unregister", name);
+    }
+    who.is_some()
 }
 
 /// Unregisters `name` if it is registered to `who`.
@@ -589,6 +594,8 @@ pub fn unregister_name_of(name: Eterm, who: Eterm) -> bool {
     let mut n = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
     if n.get(&name.atom_id()) == Some(&who) {
         n.remove(&name.atom_id());
+        drop(n);
+        crate::trace::procs::procs_of(who, "unregister", name);
         return true;
     }
     false
@@ -2681,6 +2688,7 @@ fn make_process(
             system: AtomicBool::new(opts.system),
             literal_generation: AtomicU64::new(pterm::NO_BORROW),
             group_leader: Mutex::new(None),
+            trace: Default::default(),
         },
     });
     let p = unsafe { cell.proc_mut() };
@@ -2700,6 +2708,7 @@ fn make_process(
     if let Some(max_heap_raw) = opts.max_heap_raw {
         p.max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
     }
+    crate::trace::procs::inherit(parent.as_deref().map(|parent| parent.shared()), &cell.sh);
     let mut mon = None;
     if let Some(parent) = parent {
         p.spawned_by = parent.pid();
@@ -2814,6 +2823,18 @@ fn start_compiled(
         pid: cell.pid(),
         monitor,
     };
+    let parent_sh = parent.as_deref().map(|parent| parent.shared());
+    if crate::trace::procs::spawn_traced(parent_sh, &cell.sh) {
+        let parent_pid = parent.as_deref().map_or(Eterm::UNDEFINED, |parent| parent.pid());
+        let child = unsafe { cell.proc_mut() };
+        crate::trace::procs::spawned(parent_sh, parent_pid, &cell.sh, spawned.pid, child.initial_call, args);
+        if opts.link {
+            if let Some(parent_sh) = parent_sh {
+                crate::trace::procs::procs(parent_sh, parent_pid, "link", spawned.pid);
+            }
+            crate::trace::procs::procs(&cell.sh, spawned.pid, "getting_linked", parent_pid);
+        }
+    }
     before_enqueue(parent, &spawned);
     enqueue(cell);
     spawned
@@ -2869,6 +2890,35 @@ pub struct BadDest;
 
 /// `erlang:send/2,3`. `from` is the sending process (None for runtime/external threads).
 pub fn send(
+    from: Option<&mut Process>,
+    dest: Eterm,
+    msg: Eterm,
+    priority: bool,
+) -> Result<(), BadDest> {
+    if let Some(p) = from.as_deref() {
+        if p.shared().trace.flags() & crate::trace::procs::SEND != 0 {
+            trace_send(p, dest, msg)?;
+        }
+    }
+    send_untraced(from, dest, msg, priority)
+}
+
+/// The `send` trace event of a send that will not fail with `badarg`.
+#[cold]
+fn trace_send(p: &Process, dest: Eterm, msg: Eterm) -> Result<(), BadDest> {
+    let exists = if dest.is_atom() {
+        whereis(dest).ok_or(BadDest)?;
+        true
+    } else if dest.is_local_pid() {
+        lookup(dest.pid_id()).is_some()
+    } else {
+        true
+    };
+    crate::trace::procs::send(p, msg, dest, exists);
+    Ok(())
+}
+
+fn send_untraced(
     from: Option<&mut Process>,
     dest: Eterm,
     msg: Eterm,
@@ -3051,7 +3101,7 @@ pub(crate) fn try_deliver_self_direct(
         return false;
     }
     let msg = build(p);
-    p.mbox.push(OwnedTerm::on_receiver_heap(msg), false);
+    p.enqueue_msg(OwnedTerm::on_receiver_heap(msg), false);
     crate::trace::system::message_queue_changed(p);
     true
 }
@@ -3105,6 +3155,7 @@ impl TestProcGuard {
                 system: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
+                trace: Default::default(),
             },
         });
         runtime()
@@ -3343,7 +3394,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::RequestComplete => {}
         Signal::Msg(m) => {
             if p.pending_exit.is_none() {
-                p.mbox.push(m, false)
+                p.enqueue_msg(m, false)
             }
         }
         Signal::MsgBatch { frag, terms } => {
@@ -3351,18 +3402,18 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
                     p.attach_frag(frag);
                     for term in terms {
-                        p.mbox.push(OwnedTerm::on_receiver_heap(term), false);
+                        p.enqueue_msg(OwnedTerm::on_receiver_heap(term), false);
                     }
                 } else {
                     for term in terms {
-                        p.mbox.push(OwnedTerm::copy_of(term), false);
+                        p.enqueue_msg(OwnedTerm::copy_of(term), false);
                     }
                 }
             }
         }
         Signal::AliasMsg { alias, msg } => {
             if p.aliases.iter().any(|a| a.0 == alias) {
-                p.mbox.push(msg, false);
+                p.enqueue_msg(msg, false);
                 // `reply_demonitor`: the first reply through the alias ends alias and monitor.
                 if p.monitor_aliases
                     .contains(&(alias, AliasMode::ReplyDemonitor))
@@ -3373,7 +3424,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
         }
         Signal::PrioMsg { alias, msg } => {
             if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias) {
-                p.mbox.push(msg, alias_priority);
+                p.enqueue_msg(msg, alias_priority);
                 if p.monitor_aliases
                     .contains(&(alias, AliasMode::ReplyDemonitor))
                 {
@@ -3404,7 +3455,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             if !linked && r == Eterm::KILL {
                 kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
             } else if p.trap_exit || (linked && from.is_port() && r == Eterm::NORMAL) {
-                p.mbox.push(exit_msg(from, r), priority);
+                p.enqueue_msg(exit_msg(from, r), priority);
             } else if r != Eterm::NORMAL || kill_self_on_normal {
                 kill_with(p, reason);
             }
@@ -3413,10 +3464,14 @@ fn handle_signal(p: &mut Process, s: Signal) {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
             }
-            p.add_link(from, None);
+            if p.add_link(from, None) {
+                crate::trace::procs::procs(p.shared(), p.pid(), "getting_linked", from);
+            }
         }
         Signal::Unlink { from } => {
-            p.remove_link(from);
+            if p.remove_link(from).is_some() {
+                crate::trace::procs::procs(p.shared(), p.pid(), "getting_unlinked", from);
+            }
         }
         Signal::Monitor {
             from,
@@ -3439,7 +3494,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }) = remove_monitor(p, ref_id)
             {
                 let msg = down_msg(ref_id, p.id, target, registered_name, reason.term);
-                p.mbox.push(msg, priority);
+                p.enqueue_msg(msg, priority);
             }
         }
         Signal::Demonitor { ref_id, .. } => p
@@ -3476,6 +3531,7 @@ pub(crate) fn link_with_priority(p: &mut Process, target: Eterm, priority: bool)
     if target == p.pid() || !p.add_link(target, Some(priority)) {
         return;
     }
+    crate::trace::procs::procs(p.shared(), p.pid(), "link", target);
     if target.is_local_pid() {
         match lookup(target.pid_id()) {
             Some(c) => push_signal(&c, Signal::Link { from: p.pid() }, false),
@@ -3491,7 +3547,9 @@ pub(crate) fn link_with_priority(p: &mut Process, target: Eterm, priority: bool)
 }
 
 pub fn unlink(p: &mut Process, target: Eterm) {
-    p.remove_link(target);
+    if p.remove_link(target).is_some() {
+        crate::trace::procs::procs(p.shared(), p.pid(), "unlink", target);
+    }
     if target.is_local_pid() {
         if let Some(c) = lookup(target.pid_id()) {
             push_signal(&c, Signal::Unlink { from: p.pid() }, false);
@@ -3567,7 +3625,7 @@ pub fn monitor_tagged(
     if !alive {
         p.monitors.pop();
         let m = down_msg(rid, p.id, resolved, registered_name, crate::atom!("noproc"));
-        p.mbox.push(m, priority);
+        p.enqueue_msg(m, priority);
     }
     mref
 }
@@ -3821,6 +3879,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
+    crate::trace::procs::procs(&pr.sh, me, "exit", reason.term);
     if p.literal_borrower {
         // Death notifications read these terms after removing this
         // process from the registry and hence from the slab sweep.
@@ -5272,6 +5331,7 @@ mod tests {
                     system: AtomicBool::new(false),
                     literal_generation: AtomicU64::new(pterm::NO_BORROW),
                     group_leader: Mutex::new(None),
+                    trace: Default::default(),
                 },
             })
         };
@@ -5485,6 +5545,7 @@ mod tests {
                 system: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
+                trace: Default::default(),
             },
         });
         let p = unsafe { cell.proc_mut() };
@@ -5545,6 +5606,7 @@ mod tests {
                 system: AtomicBool::new(false),
                 literal_generation: AtomicU64::new(pterm::NO_BORROW),
                 group_leader: Mutex::new(None),
+                trace: Default::default(),
             },
         });
         let p = unsafe { cell.proc_mut() };

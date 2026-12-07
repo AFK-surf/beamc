@@ -160,7 +160,8 @@ pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
 fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
     const DEPTH: usize = 64;
     let pcs = crate::gc::capture_trace(process, DEPTH);
-    let name = |id: u32| crate::atom::name(id).unwrap_or("?");
+    // Quoted as ERTS prints them: tools parse these names back (gproc's `info/2`).
+    let name = crate::term::format_atom;
     let text = format_backtrace(&pcs, |pc| {
         crate::gc::symbolize(&[pc])
             .iter()

@@ -3085,7 +3085,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                         let info = heap::make_list(f, &entries);
                         heap::make_tuple(f, &[ref_copy, Eterm::small(id as i64), info])
                     });
-                    p.mbox.push(msg, false);
+                    p.enqueue_msg(msg, false);
                 }
                 return Ok(Eterm::TRUE);
             }

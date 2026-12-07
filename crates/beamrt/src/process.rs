@@ -599,6 +599,8 @@ pub struct Shared {
     pub(crate) literal_generation: AtomicU64,
     /// Owned group leader pid, including boxed external pids. Unset means `user`.
     pub group_leader: Mutex<Option<OwnedTerm>>,
+    /// `erlang:trace/3` flags and tracer.
+    pub(crate) trace: crate::trace::procs::TraceState,
 }
 
 /// Heap-allocated process: `Process` at offset 0, shared state after it.
@@ -764,6 +766,14 @@ impl Process {
     pub fn ctx_ptr(&mut self) -> *mut ProcessCtx {
         &mut self.ctx as *mut ProcessCtx
     }
+    /// Places `msg` in the message queue (`'receive'` trace event included).
+    #[inline]
+    pub(crate) fn enqueue_msg(&mut self, msg: OwnedTerm, priority: bool) {
+        let term = msg.term;
+        self.mbox.push(msg, priority);
+        crate::trace::procs::received(self, term);
+    }
+
     /// The shared half of this process. It lives outside the `UnsafeCell<Process>`, so the
     /// reference does not alias `&mut Process` and stays valid while the process exists.
     #[inline]
