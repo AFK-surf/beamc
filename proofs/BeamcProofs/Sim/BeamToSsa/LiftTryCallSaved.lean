@@ -85,11 +85,14 @@ private theorem visited_rows (i : Nat) :
 private def context : Frontend.Context :=
   (Frontend.moduleContext linkage beamModule []).get (by with_unfolding_all rfl)
 
-private def sourceResume : Frame := { sourceCaller.frame with regs := sourceCaller.frame.regs.write 0 .nil }
-private def targetResume : Frame :=
-  { ssaBeforeCall.advance.frame with regs := ssaBeforeCall.frame.regs.write 6 .nil }
+private def sourceResume (value : FullVal) : Frame :=
+  { (sourceCaller value).frame with regs := (sourceCaller value).frame.regs.write 0 .nil }
+private def targetResume (value : FullVal) : Frame :=
+  let before := ssaBeforeCall .lifted value 0
+  { before.advance.frame with regs := before.frame.regs.write 6 .nil }
 
-private def placement : FramePlacement (core atomVector) sourceResume targetResume where
+private def placement (value : FullVal) :
+    FramePlacement (core atomVector) (sourceResume value) (targetResume value) where
   fn := caller
   lifted := linked
   context := context
@@ -163,12 +166,10 @@ private theorem slots : ReturnSlots resumeCursor caller.blocks.val[0].params.val
     · cases bound
     · omega
 
-theorem saved_frames (stage : Stage) :
-    SavedFramesAgree (core atomVector) stage.code sourceCaller targetCaller := by
-  cases stage
-  all_goals
-    with_unfolding_all
-      exact saved_frame_of_resume rfl rfl rfl (.guarded sourceHandler callEdge.handler [] rfl rfl rfl)
-        placement slots
+theorem saved_frames (value : FullVal) :
+    SavedFramesAgree (core atomVector) Stage.lifted.code (sourceCaller value) (targetCaller .lifted value) := by
+  with_unfolding_all
+    exact saved_frame_of_resume rfl rfl rfl (.guarded sourceHandler Stage.lifted.callEdge.handler [] rfl rfl rfl)
+      (placement value) slots
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall

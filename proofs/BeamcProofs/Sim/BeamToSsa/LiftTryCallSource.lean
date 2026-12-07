@@ -5,9 +5,8 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 
 open Aeneas.Std BeamcCore.Opt Spec FullMachine LiftGuard
 open BeamcProofs.Opt.Extracted
-set_option maxHeartbeats 3000000
-
-def value : FullVal := .int 42
+set_option maxHeartbeats 300000
+set_option pp.maxSteps 500
 
 def runtime : Runtime Unit where
   atoms := ⟨25, 34⟩
@@ -20,7 +19,15 @@ def runtime : Runtime Unit where
   send := fun w _ _ m => (.returned m, w)
   wait := fun w _ _ => (.blocked, w)
 
-def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
+def process (reds : Nat) : Process Unit := ⟨⟨0, 0, 1, 0⟩, reds, #[], {}, ()⟩
+
+private theorem charge_one (reds : Nat) : Spec.charge runtime.sliceReds (reds + 1) 1 = ([], reds) := by
+  have enough : ¬ reds + 1 < 1 := by omega
+  simp [Spec.charge, enough]
+
+theorem charge_state (s : State Unit) (reds : Nat) (available : s.process.reds = reds + 1) :
+    s.charge runtime 1 = ([], { s with process := { s.process with reds } }) := by
+  simp only [State.charge, available, charge_one]
 
 def badarith : Exception := ⟨.error, .atom atomBadarith, .nil⟩
 
@@ -45,46 +52,36 @@ theorem raw_export : raw.tables.exports 31 32 1 = .function 2 := by with_unfoldi
 
 def initialRegs (arg : FullVal) : RegFile := fun i => [arg][i]?
 
-def beamSavedRegs : RegFile := (initialRegs value).write 1024 value
+def beamSavedRegs (value : FullVal) : RegFile := (initialRegs value).write 1024 value
 
-def beamCallRegs : RegFile := beamSavedRegs.write 0 .nil
+def beamCallRegs (value : FullVal) : RegFile := (beamSavedRegs value).write 0 .nil
 
 def sourceHandler : Handler := ⟨1025, 11, .tryHandler⟩
 
-def sourceCaller : Continuation := ⟨⟨⟨31, 8⟩, beamCallRegs, [sourceHandler], none⟩, 0, none⟩
+def sourceCaller (value : FullVal) : Continuation := ⟨⟨⟨31, 8⟩, beamCallRegs value, [sourceHandler], none⟩, 0, none⟩
 
-def charged : Process Unit := { process with reds := 9 }
+def beamCaught (value : FullVal) (extra : Nat) : State Unit :=
+  ⟨LiftSsaExt.handlerLanding (sourceCaller value).frame sourceHandler [] badarith, [], process (extra + 3)⟩
 
-def beamCaught : State Unit :=
-  ⟨LiftSsaExt.handlerLanding sourceCaller.frame sourceHandler [] badarith, [], charged⟩
-
-private def afterCase : RegFile :=
-  ((beamCallRegs.write 0 (.atom (Beam.classAtom badarith.cls))).write 1 badarith.reason).write 2
+private def afterCase (value : FullVal) : RegFile :=
+  (((beamCallRegs value).write 0 (.atom (Beam.classAtom badarith.cls))).write 1 badarith.reason).write 2
     (.rawStacktrace badarith.cls badarith.stacktrace)
 
-def sourceState : Nat → State Unit
-  | 0 => State.initial ⟨31, 2⟩ process [value]
-  | 1 => State.initial ⟨31, 3⟩ process [value]
-  | 2 => State.initial ⟨31, 4⟩ process [value]
-  | 3 => ⟨⟨⟨31, 5⟩, beamSavedRegs, [], none⟩, [], process⟩
-  | 4 => ⟨⟨⟨31, 6⟩, beamSavedRegs, [sourceHandler], none⟩, [], process⟩
-  | 5 => ⟨⟨⟨31, 7⟩, beamCallRegs, [sourceHandler], none⟩, [], process⟩
-  | 6 => ⟨⟨⟨31, 18⟩, initialRegs .nil, [], none⟩, [sourceCaller], charged⟩
-  | 7 => ⟨⟨⟨31, 19⟩, initialRegs .nil, [], none⟩, [sourceCaller], charged⟩
-  | 8 => beamCaught
-  | 9 => beamCaught.advance
-  | 10 => ⟨⟨⟨31, 13⟩, afterCase, [], none⟩, [], charged⟩
-  | 11 => ⟨⟨⟨31, 14⟩, afterCase.write 0 value, [], none⟩, [], charged⟩
-  | _ => ⟨⟨⟨31, 15⟩, afterCase.write 0 value, [], none⟩, [], charged⟩
-
-theorem source_call : raw.fetch (sourceState 5).frame.point =
-    some (.reference (.callLocal 18 [.reg 0] (.keep 0))) := by with_unfolding_all rfl
-
-theorem source_arithmetic : raw.fetch (sourceState 7).frame.point =
-    some (.reference (.exec .add [.reg 0, .lit (.int 1)] [0])) := by with_unfolding_all rfl
-
-theorem source_case : raw.fetch (sourceState 9).frame.point =
-    some (.reference (.tryCase 1025)) := by with_unfolding_all rfl
+/-- The entry has four reductions available in addition to the caller's spare budget. -/
+def sourceState (value : FullVal) (extra : Nat) : Nat → State Unit
+  | 0 => State.initial ⟨31, 2⟩ (process (extra + 4)) [value]
+  | 1 => State.initial ⟨31, 3⟩ (process (extra + 4)) [value]
+  | 2 => State.initial ⟨31, 4⟩ (process (extra + 4)) [value]
+  | 3 => ⟨⟨⟨31, 5⟩, beamSavedRegs value, [], none⟩, [], process (extra + 4)⟩
+  | 4 => ⟨⟨⟨31, 6⟩, beamSavedRegs value, [sourceHandler], none⟩, [], process (extra + 4)⟩
+  | 5 => ⟨⟨⟨31, 7⟩, beamCallRegs value, [sourceHandler], none⟩, [], process (extra + 4)⟩
+  | 6 => ⟨⟨⟨31, 18⟩, initialRegs .nil, [], none⟩, [sourceCaller value], process (extra + 3)⟩
+  | 7 => ⟨⟨⟨31, 19⟩, initialRegs .nil, [], none⟩, [sourceCaller value], process (extra + 3)⟩
+  | 8 => beamCaught value extra
+  | 9 => (beamCaught value extra).advance
+  | 10 => ⟨⟨⟨31, 13⟩, afterCase value, [], none⟩, [], process (extra + 3)⟩
+  | 11 => ⟨⟨⟨31, 14⟩, (afterCase value).write 0 value, [], none⟩, [], process (extra + 3)⟩
+  | _ => ⟨⟨⟨31, 15⟩, (afterCase value).write 0 value, [], none⟩, [], process (extra + 3)⟩
 
 private def sourceRow : Nat → FullBeam.Instr
   | 0 => .jump 3
@@ -101,21 +98,63 @@ private def sourceRow : Nat → FullBeam.Instr
   | 11 => .jump 15
   | _ => .ret (.reg 0)
 
-private theorem fetched (i : Nat) (inside : i ≤ 12) :
-    raw.fetch (sourceState i).frame.point = some (.reference (sourceRow i)) := by
+private def sourcePc : Nat → Nat
+  | 0 => 2
+  | 1 => 3
+  | 2 => 4
+  | 3 => 5
+  | 4 => 6
+  | 5 => 7
+  | 6 => 18
+  | 7 => 19
+  | 8 => 11
+  | 9 => 12
+  | 10 => 13
+  | 11 => 14
+  | _ => 15
+
+private theorem source_point (value : FullVal) (extra i : Nat) :
+    (sourceState value extra i).frame.point = ⟨31, sourcePc i⟩ := by
+  rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i <;> rfl
+
+private theorem fetched_at_pc (i : Nat) (inside : i ≤ 12) :
+    raw.fetch ⟨31, sourcePc i⟩ = some (.reference (sourceRow i)) := by
   rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i
   all_goals first | omega | with_unfolding_all rfl
 
-theorem source_steps : ∀ i < 12, sourceStep runtime raw (sourceState i) =
-    .next [] (sourceState (i + 1)) := by
-  intro i inside
-  rw [source_fetch_reference runtime raw _ (fetched i (by omega))]
-  rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i
-  all_goals first | omega | with_unfolding_all rfl
+private theorem fetched (value : FullVal) (extra i : Nat) (inside : i ≤ 12) :
+    raw.fetch (sourceState value extra i).frame.point = some (.reference (sourceRow i)) := by
+  rw [source_point]
+  exact fetched_at_pc i inside
 
-theorem source_done : sourceStep runtime raw (sourceState 12) =
+theorem source_call (value : FullVal) (extra : Nat) : raw.fetch (sourceState value extra 5).frame.point =
+    some (.reference (.callLocal 18 [.reg 0] (.keep 0))) :=
+  fetched value extra 5 (by decide)
+
+theorem source_arithmetic (value : FullVal) (extra : Nat) : raw.fetch (sourceState value extra 7).frame.point =
+    some (.reference (.exec .add [.reg 0, .lit (.int 1)] [0])) :=
+  fetched value extra 7 (by decide)
+
+theorem source_case (value : FullVal) (extra : Nat) : raw.fetch (sourceState value extra 9).frame.point =
+    some (.reference (.tryCase 1025)) :=
+  fetched value extra 9 (by decide)
+
+theorem source_steps (value : FullVal) (extra : Nat) : ∀ i < 12, sourceStep runtime raw (sourceState value extra i) =
+    .next [] (sourceState value extra (i + 1)) := by
+  intro i inside
+  by_cases callSite : i = 5
+  · subst i
+    rw [source_fetch_reference runtime raw _ (source_call value extra)]
+    change FullMachine.callLocal runtime (sourceState value extra 5) 18 [.nil] (.keep 0) = _
+    rw [FullMachine.callLocal, charge_state _ (extra + 3) rfl]
+    with_unfolding_all rfl
+  · rw [source_fetch_reference runtime raw _ (fetched value extra i (by omega))]
+    rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i
+    all_goals first | omega | with_unfolding_all rfl
+
+theorem source_done (value : FullVal) (extra : Nat) : sourceStep runtime raw (sourceState value extra 12) =
     .done [.evReturn value] (.returned value) := by
-  rw [source_fetch_reference runtime raw _ (fetched 12 (by decide))]
+  rw [source_fetch_reference runtime raw _ (fetched value extra 12 (by decide))]
   with_unfolding_all rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall

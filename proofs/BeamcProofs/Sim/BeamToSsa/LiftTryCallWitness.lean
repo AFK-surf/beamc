@@ -10,9 +10,9 @@ open BeamcCore.Lift.ssa.program
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (PairedReachable)
 
-/-- The two stages run on the callee. The protected caller keeps its rows
-and exception edge, and all three whole-program projections link both
-functions at their actual positions. -/
+/-- Both functions pass through the production optimizer. The caller's
+exception edge follows the landing instruction through merging and
+compaction, and each program is projected independently. -/
 structure ProductionUnwind : Prop where
   prepared : lift_prepare beamProgram = ok (.Ok plan)
   callerCompiled : lift_planned plan 0#usize = ok (.Ok (caller, vec []))
@@ -21,23 +21,38 @@ structure ProductionUnwind : Prop where
   sequential : lift_program beamProgram = ok (.Ok Stage.lifted.core)
   merged : opt.rewrite.merge_blocks callee = ok (1#u32, mergedCallee)
   compacted : opt.rewrite.remove_unreachable mergedCallee = ok compactedCallee
+  callerMerged : opt.rewrite.merge_blocks caller = ok (2#u32, mergedCaller)
+  callerCompacted : opt.rewrite.remove_unreachable mergedCaller = ok compactedCaller
   changed : Stage.compacted.core ≠ Stage.lifted.core
   projected : ∀ stage : Stage, LiftSsaExt.program stage.core external = some stage.code
   sourceProjected : LiftSourceNames.projectModules linkage plan (fun _ => []) = some (raw, names)
   sourceExport : raw.tables.exports 31 32 1 = .function 2
   targetExport : ∀ stage : Stage, stage.code.tables.exports 31 32 1 = .function 0
-  unwinds : ∀ stage : Stage,
-    LiftMixed.StatesAgree Stage.lifted.core stage.code beamCaught ssaCaught ∧
-    beamCaught.frame.regs 1024 = some value ∧ ssaCaught.frame.regs 2 = some value
-  returns : ∀ stage : Stage,
+  exceptionEdge : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
+    stage.code.fetch (ssaBeforeCall stage value extra).frame.point =
+      some (.caughtCall (.callDirect stage.entryPc [.param 6] (.keepMany [6])) stage.callEdge)
+  landing : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
+    stage.code.fetch (ssaLanding stage value extra).frame.point = some (.landing .tryHandler [7, 8, 9])
+  unwinds : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
+    LiftMixed.StatesAgree Stage.lifted.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    (beamCaught value extra).frame.regs 1024 = some value ∧
+    (ssaCaught stage value extra).frame.regs stage.savedSlot = some value
+  returns : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
     PairedReachable (LiftGuard.sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
-      (sourceState 0) (ssaPrefix stage 0) (sourceState 12) ssaReturning
-  sourceReturn : LiftGuard.sourceStep runtime raw (sourceState 12) =
-    .done [.evReturn value] (.returned value)
-  targetReturn : ∀ stage : Stage, LiftSsaExt.step runtime stage.code ssaReturning =
-    .done [.evReturn value] (.returned value)
-  traces : ∀ stage : Stage, Traces (LiftSsaExt.step runtime stage.code) (ssaPrefix stage 0) =
-    Traces (LiftGuard.sourceStep runtime raw) (sourceState 0)
+      (sourceState value extra 0) (ssaPrefix stage value extra 0)
+      (sourceState value extra 12) (ssaReturning stage value extra)
+  sourceReturn : ∀ (value : FullVal) (extra : Nat),
+    LiftGuard.sourceStep runtime raw (sourceState value extra 12) = .done [.evReturn value] (.returned value)
+  targetReturn : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
+    LiftSsaExt.step runtime stage.code (ssaReturning stage value extra) = .done [.evReturn value] (.returned value)
+  traces : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
+    Traces (LiftSsaExt.step runtime stage.code) (ssaPrefix stage value extra 0) =
+      Traces (LiftGuard.sourceStep runtime raw) (sourceState value extra 0)
+  renamedTraces : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
+    LiftRename.RenamedObservableRefines names
+      (Traces (LiftSsaExt.step runtime stage.code)
+        (ssaPrefix stage (LiftRename.value (LiftRename.forward names) value) extra 0))
+      (Traces (LiftGuard.sourceStep runtime raw) (sourceState value extra 0))
 
 /-- A production BEAM program reaches the same protected caller and returns
 its saved Y0 through the independently compiled and optimized SSA paths. -/
@@ -49,15 +64,20 @@ theorem production_try_call_restores_y : ProductionUnwind where
   sequential := TryCall.sequential (System.Platform.numBits_eq.elim prepare32 prepare64)
   merged := merge_callee
   compacted := compact_callee
+  callerMerged := merge_caller
+  callerCompacted := compact_caller
   changed := optimized_differs
   projected := code_projected
   sourceProjected := raw_projected
   sourceExport := raw_export
   targetExport := code_export
-  unwinds := fun stage => (caught_restores_y stage).2
+  exceptionEdge := target_call
+  landing := target_landing
+  unwinds := fun stage value extra => (caught_restores_y stage value extra).2
   returns := reached_return
   sourceReturn := source_done
   targetReturn := target_done
   traces := stage_traces
+  renamedTraces := exception_renamed_refines
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall

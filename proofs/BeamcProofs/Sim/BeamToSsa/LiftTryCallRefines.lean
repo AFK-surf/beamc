@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftRenameTrace
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallSaved
 import BeamcProofs.Sim.BeamToSsa.LiftReachableUnwind
 
@@ -6,7 +7,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 open BeamcCore.Opt Spec FullMachine LiftGuard LiftReachableFrames
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps PairedReachable)
-open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines)
+open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseRuntimeEvents)
 
 private theorem silent_path {step : State World → TracedStep (State World)}
     {states : Nat → State World} {bound : Nat}
@@ -19,21 +20,22 @@ private theorem silent_path {step : State World → TracedStep (State World)}
     intro inside
     exact (ih (by omega)).append (.next (next i (by omega)) (.refl _))
 
-theorem reached_fault (stage : Stage) :
+theorem reached_fault (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
-      (sourceState 0) (ssaPrefix stage 0) (sourceState 7) (ssaFault stage) :=
-  ⟨[], [], silent_path source_steps 7 (by decide),
-    silent_path (target_prefix stage) stage.faultIndex (Nat.le_refl _), rfl⟩
+      (sourceState value extra 0) (ssaPrefix stage value extra 0)
+      (sourceState value extra 7) (ssaFault stage value extra) :=
+  ⟨[], [], silent_path (source_steps value extra) 7 (by decide),
+    silent_path (target_prefix stage value extra) stage.faultIndex (Nat.le_refl _), rfl⟩
 
-theorem raises_badarith (stage : Stage) :
-    sourceStep runtime raw (sourceState 7) = (sourceState 7).raise badarith ∧
-    LiftSsaExt.step runtime stage.code (ssaFault stage) = (ssaFault stage).raise badarith :=
-  arithmetic_raise (op := .Add) source_arithmetic (target_arithmetic stage) rfl (target_read stage)
-    (fun _ _ => .inl (by intro impossible; cases impossible))
+theorem raises_badarith (stage : Stage) (value : FullVal) (extra : Nat) :
+    sourceStep runtime raw (sourceState value extra 7) = (sourceState value extra 7).raise badarith ∧
+    LiftSsaExt.step runtime stage.code (ssaFault stage value extra) = (ssaFault stage value extra).raise badarith :=
+  arithmetic_raise (op := .Add) (source_arithmetic value extra) (target_arithmetic stage value extra)
+    rfl (target_read stage value extra) (fun _ _ => .inl (by intro impossible; cases impossible))
 
-theorem target_unwinds (stage : Stage) :
-    LiftSsaExt.step runtime stage.code (ssaFault stage) = .next [] ssaCaught :=
-  (raises_badarith stage).2.trans (by cases stage <;> with_unfolding_all rfl)
+theorem target_unwinds (stage : Stage) (value : FullVal) (extra : Nat) :
+    LiftSsaExt.step runtime stage.code (ssaFault stage value extra) = .next [] (ssaCaught stage value extra) :=
+  (raises_badarith stage value extra).2.trans (by cases stage <;> with_unfolding_all rfl)
 
 private theorem selected_singleton {α : Type} {expected selected : α} {skipped rest : List α}
     (shape : [expected] = skipped ++ selected :: rest) : selected = expected := by
@@ -44,52 +46,72 @@ private theorem selected_singleton {α : Type} {expected selected : α} {skipped
     simp only [List.cons_append, List.length_cons, List.length_nil, List.length_append] at lengths
     omega
 
-/-- The real arithmetic failure walks the saved caller on both sides.
-The pair lands with the same exception and the original saved Y0 value. -/
-theorem caught_restores_y (stage : Stage) :
-    PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
-      (sourceState 0) (ssaPrefix stage 0) beamCaught ssaCaught ∧
-    LiftMixed.StatesAgree (core atomVector) stage.code beamCaught ssaCaught ∧
-    beamCaught.frame.regs 1024 = some value ∧ ssaCaught.frame.regs 2 = some value := by
-  have saved : List.Forall₂ (LiftMixed.SavedFramesAgree (core atomVector) stage.code)
-      (sourceState 7).stack (ssaFault stage).stack := by
-    cases stage <;> exact .cons (saved_frames _) .nil
-  have sameProcess : { (sourceState 7).process with reds := 0 } =
-      { (ssaFault stage).process with reds := 0 } := by
-    cases stage <;> rfl
-  have targetClear : (ssaFault stage).frame.handlers = [] := by cases stage <;> rfl
+private theorem lifted_catches (value : FullVal) (extra : Nat) :
+    PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime Stage.lifted.code)
+      (sourceState value extra 0) (ssaPrefix .lifted value extra 0)
+      (beamCaught value extra) (ssaCaught .lifted value extra) ∧
+    LiftMixed.StatesAgree (core atomVector) Stage.lifted.code (beamCaught value extra) (ssaCaught .lifted value extra) ∧
+    (beamCaught value extra).frame.regs 1024 = some value ∧
+    (ssaCaught .lifted value extra).frame.regs 2 = some value := by
+  have saved : List.Forall₂ (LiftMixed.SavedFramesAgree (core atomVector) Stage.lifted.code)
+      (sourceState value extra 7).stack (ssaFault .lifted value extra).stack :=
+    .cons (saved_frames value) .nil
+  have raised := raises_badarith .lifted value extra
   obtain ⟨site, _, reached, agreement, sourceRegs, targetRegs⟩ := reachable_saved_unwind
-    (reached_fault stage) saved sameProcess (raises_badarith stage).1
-    (LiftBranchTrace.Prefix.refl runtime stage.code _) (raises_badarith stage).2 rfl targetClear
-    (source_steps 7 (by decide))
-  have targetRun := (raises_badarith stage).2.trans
-    (site.target_step (ssaFault stage).process badarith (ssaFault stage).frame targetClear)
-  obtain ⟨_, arrival⟩ := TracedStep.next_deterministic targetRun (target_unwinds stage)
+    (reached_fault .lifted value extra) saved rfl raised.1
+    (LiftBranchTrace.Prefix.refl runtime Stage.lifted.code _) raised.2 rfl rfl
+    (source_steps value extra 7 (by decide))
+  have targetRun := raised.2.trans
+    (site.target_step (ssaFault .lifted value extra).process badarith (ssaFault .lifted value extra).frame rfl)
+  obtain ⟨_, arrival⟩ := TracedStep.next_deterministic targetRun (target_unwinds .lifted value extra)
   rw [arrival] at reached agreement targetRegs
-  have exactSource : site.sourceCaller = sourceCaller := selected_singleton site.sourceShape
-  have exactTarget : site.targetCaller = targetCaller := by
-    apply selected_singleton (skipped := site.targetSkipped) (rest := site.targetRest)
-    cases stage <;> exact site.targetShape
-  rw [exactSource] at sourceRegs
-  rw [exactTarget] at targetRegs
+  rw [show site.sourceCaller = sourceCaller value from selected_singleton site.sourceShape] at sourceRegs
+  rw [show site.targetCaller = targetCaller .lifted value from selected_singleton site.targetShape] at targetRegs
   exact ⟨reached, agreement, (congrFun sourceRegs 1024).trans rfl, (congrFun targetRegs 2).trans rfl⟩
 
-private theorem source_after_catch :
-    Steps (sourceStep runtime raw) beamCaught [] (sourceState 12) :=
-  .next (source_steps 8 (by decide)) (.next (source_steps 9 (by decide))
-    (.next (source_steps 10 (by decide)) (.next (source_steps 11 (by decide)) (.refl _))))
-
-theorem reached_return (stage : Stage) :
+/-- The original emission uses a catch trampoline. The optimized programs
+unwind to the relocated landing instruction and retain the entry parameter
+in the saved caller. -/
+theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
-      (sourceState 0) (ssaPrefix stage 0) (sourceState 12) ssaReturning :=
-  (caught_restores_y stage).1.extend source_after_catch
-    (.next (target_trampoline stage) (.next (target_case stage) (.refl _))) rfl
+      (sourceState value extra 0) (ssaPrefix stage value extra 0)
+      (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LiftMixed.StatesAgree (core atomVector) stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    (beamCaught value extra).frame.regs 1024 = some value ∧
+    (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
+  cases stage
+  · exact lifted_catches value extra
+  all_goals
+    refine ⟨(reached_fault _ value extra).extend
+      (.next (source_steps value extra 7 (by decide)) (.refl _))
+      (.next (target_unwinds _ value extra) (.refl _)) rfl, ?_, rfl, rfl⟩
+    exact ⟨.inr (.inl ⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, rfl, rfl, rfl⟩),
+      .nil, rfl⟩
+
+private theorem source_after_catch (value : FullVal) (extra : Nat) :
+    Steps (sourceStep runtime raw) (beamCaught value extra) [] (sourceState value extra 12) :=
+  .next (source_steps value extra 8 (by decide)) (.next (source_steps value extra 9 (by decide))
+    (.next (source_steps value extra 10 (by decide)) (.next (source_steps value extra 11 (by decide)) (.refl _))))
+
+private theorem target_after_catch (stage : Stage) (value : FullVal) (extra : Nat) :
+    Steps (LiftSsaExt.step runtime stage.code) (ssaCaught stage value extra) [] (ssaReturning stage value extra) := by
+  cases stage
+  · exact .next (target_trampoline value extra) (.next (target_case .lifted value extra) (.refl _))
+  · exact .next (target_case .merged value extra) (.refl _)
+  · exact .next (target_case .compacted value extra) (.refl _)
+
+theorem reached_return (stage : Stage) (value : FullVal) (extra : Nat) :
+    PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
+      (sourceState value extra 0) (ssaPrefix stage value extra 0)
+      (sourceState value extra 12) (ssaReturning stage value extra) :=
+  (caught_restores_y stage value extra).1.extend (source_after_catch value extra)
+    (target_after_catch stage value extra) rfl
 
 def Traces (step : State Unit → TracedStep (State Unit)) (entry : State Unit) : Trace → Prop :=
   fun trace => ∃ fuel, (TracedStep.run step fuel entry).1 = trace
 
 private theorem trace_cases {step : State Unit → TracedStep (State Unit)}
-    {entry finish : State Unit} {events : Trace}
+    {entry finish : State Unit} {events : Trace} {value : FullVal}
     (path : Steps step entry events finish) (silent : events = [])
     (done : step finish = .done [.evReturn value] (.returned value)) :
     ∀ fuel, (TracedStep.run step fuel entry).1 = [] ∨
@@ -107,7 +129,7 @@ private theorem trace_cases {step : State Unit → TracedStep (State Unit)}
     | zero => exact .inl rfl
     | succ fuel => simpa [TracedStep.run, ran] using ih rfl done fuel
 
-private theorem traces_of_return {step : State Unit → TracedStep (State Unit)} {entry finish : State Unit}
+private theorem traces_of_return {step : State Unit → TracedStep (State Unit)} {entry finish : State Unit} {value : FullVal}
     (silent : Steps step entry [] finish)
     (done : step finish = .done [.evReturn value] (.returned value)) (trace : Trace) :
     Traces step entry trace ↔ trace = [] ∨ trace = [.evReturn value] := by
@@ -119,28 +141,44 @@ private theorem traces_of_return {step : State Unit → TracedStep (State Unit)}
     · obtain ⟨fuel, ran⟩ := silent.run_before 1
       exact ⟨fuel, by simpa [TracedStep.run, done] using ran⟩
 
-private theorem source_silent :
-    Steps (sourceStep runtime raw) (sourceState 0) [] (sourceState 12) :=
-  silent_path source_steps 12 (Nat.le_refl 12)
+private theorem source_silent (value : FullVal) (extra : Nat) :
+    Steps (sourceStep runtime raw) (sourceState value extra 0) [] (sourceState value extra 12) :=
+  silent_path (source_steps value extra) 12 (Nat.le_refl 12)
 
-private theorem target_silent (stage : Stage) :
-    Steps (LiftSsaExt.step runtime stage.code) (ssaPrefix stage 0) [] ssaReturning :=
-  (silent_path (target_prefix stage) stage.faultIndex (Nat.le_refl _)).append
-    (.next (target_unwinds stage) (.next (target_trampoline stage) (.next (target_case stage) (.refl _))))
+private theorem target_silent (stage : Stage) (value : FullVal) (extra : Nat) :
+    Steps (LiftSsaExt.step runtime stage.code) (ssaPrefix stage value extra 0) [] (ssaReturning stage value extra) :=
+  (silent_path (target_prefix stage value extra) stage.faultIndex (Nat.le_refl _)).append
+    (.next (target_unwinds stage value extra) (target_after_catch stage value extra))
 
 /-- The finite traces of the raw BEAM export and each independently
 projected SSA stage coincide, including the return from its handler. -/
-theorem stage_traces (stage : Stage) :
-    Traces (LiftSsaExt.step runtime stage.code) (ssaPrefix stage 0) =
-    Traces (sourceStep runtime raw) (sourceState 0) := by
+theorem stage_traces (stage : Stage) (value : FullVal) (extra : Nat) :
+    Traces (LiftSsaExt.step runtime stage.code) (ssaPrefix stage value extra 0) =
+    Traces (sourceStep runtime raw) (sourceState value extra 0) := by
   funext trace
-  exact propext ((traces_of_return (target_silent stage) (target_done stage) trace).trans
-    (traces_of_return source_silent source_done trace).symm)
+  exact propext ((traces_of_return (target_silent stage value extra) (target_done stage value extra) trace).trans
+    (traces_of_return (source_silent value extra) (source_done value extra) trace).symm)
 
-theorem exception_refines (stage : Stage) :
-    ObservableTraceRefines (Traces (LiftSsaExt.step runtime stage.code) (ssaPrefix stage 0))
-      (Traces (sourceStep runtime raw) (sourceState 0)) := by
+theorem exception_refines (stage : Stage) (value : FullVal) (extra : Nat) :
+    ObservableTraceRefines (Traces (LiftSsaExt.step runtime stage.code) (ssaPrefix stage value extra 0))
+      (Traces (sourceStep runtime raw) (sourceState value extra 0)) := by
   rw [stage_traces]
   exact fun _ observed => observed
+
+/-- Encoding the input's local closure IDs also encodes exactly the value
+in the return observation. The fixture never invokes the saved value. -/
+theorem exception_renamed_refines (stage : Stage) (value : FullVal) (extra : Nat) :
+    LiftRename.RenamedObservableRefines names
+      (Traces (LiftSsaExt.step runtime stage.code)
+        (ssaPrefix stage (LiftRename.value (LiftRename.forward names) value) extra 0))
+      (Traces (sourceStep runtime raw) (sourceState value extra 0)) := by
+  let canonical := LiftRename.value (LiftRename.forward names) value
+  rintro seen ⟨events, executed, rfl⟩
+  have possible := (traces_of_return (target_silent stage canonical extra)
+    (target_done stage canonical extra) events).mp executed
+  have sourceTraces := traces_of_return (source_silent value extra) (source_done value extra)
+  rcases possible with rfl | rfl
+  · exact ⟨[], ⟨[], (sourceTraces []).mpr (.inl rfl), rfl⟩, rfl⟩
+  · exact ⟨[.evReturn value], ⟨[.evReturn value], (sourceTraces _).mpr (.inr rfl), rfl⟩, rfl⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
