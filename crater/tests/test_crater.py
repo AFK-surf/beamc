@@ -62,12 +62,12 @@ class ManifestTests(unittest.TestCase):
             [pkg("a", skip_tests=[{"test": "x"}])],
             [pkg("A-b")],
             [pkg("a", skip_tests=[{"test": "m:f", "reason": "db"}])],
-            [pkg("a", eco="elixir", skip_tests=[{"test": "FooTest", "reason": "db"}])],
         ]
         for case in bad:
             with self.assertRaises(rc.ManifestError, msg=case):
                 rc.validate_manifest(case)
-        rc.validate_manifest([pkg("a"), pkg("b", eco="gleam", skip_tests=[{"test": "m", "reason": "db"}])])
+        rc.validate_manifest([pkg("a"), pkg("b", eco="gleam", skip_tests=[{"test": "m", "reason": "db"}]),
+                              pkg("c", eco="elixir", skip_tests=[{"test": "test x: y", "reason": "db"}])])
 
 
 class InputTests(unittest.TestCase):

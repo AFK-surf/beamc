@@ -28,7 +28,7 @@ kernel_services() ->
         undefined -> quiet(fun() -> os:internal_init_cmd_shell() end);
         _ -> ok
     end,
-    [start_service(Name) || Name <- [file_server_2, inet_db, erl_signal_server]],
+    [start_service(Name) || Name <- [file_server_2, inet_db, erl_signal_server, standard_error]],
     ok.
 
 start_service(file_server_2) ->
@@ -42,15 +42,44 @@ start_service(erl_signal_server) ->
     case whereis(erl_signal_server) of
         undefined ->
             quiet(fun() ->
-                          {ok, _} = gen_event:start({local, erl_signal_server}),
+                          case gen_event:start({local, erl_signal_server}) of
+                              {ok, _} -> ok;
+                              {error, {already_started, _}} -> ok
+                          end,
                           gen_event:add_handler(erl_signal_server, erl_signal_handler, [])
                   end);
+        _ -> ok
+    end;
+start_service(standard_error) ->
+    %% ExUnit.CaptureIO and io:put_chars(standard_error, ...) need a registered
+    %% `standard_error` IO device; beamc executables do not boot kernel's. A minimal IO
+    %% server forwards every io_request to this process's group leader (OTP: no-op).
+    case whereis(standard_error) of
+        undefined ->
+            GL = group_leader(),
+            Pid = spawn(fun() -> stderr_loop(GL) end),
+            try register(standard_error, Pid) of
+                true -> ok
+            catch error:badarg -> exit(Pid, kill), ok
+            end;
         _ -> ok
     end;
 start_service(inet_db) ->
     case whereis(inet_db) of
         undefined -> quiet(fun() -> inet_db:start() end);
         _ -> ok
+    end.
+
+stderr_loop(GL) ->
+    receive
+        {io_request, From, ReplyAs, Request} ->
+            Reply = try io:request(GL, Request)
+                    catch C:R -> {error, {C, R}}
+                    end,
+            From ! {io_reply, ReplyAs, Reply},
+            stderr_loop(GL);
+        _ ->
+            stderr_loop(GL)
     end.
 
 quiet(F) ->
@@ -80,9 +109,14 @@ run_kind(eunit, #{modules := Mods} = Cfg) ->
         #{crash => fmt({no_listener_result, Ret})}
     end;
 run_kind(exunit, #{modules := Mods} = Cfg) ->
+    Base = maps:get(exunit_config, Cfg, []),
+    %% Manifest skip_tests for ExUnit: exclude tests by full name on both engines.
+    Skip = [{test, binary_to_atom(T)} || T <- maps:get(skip_tests, Cfg, [])],
+    Exclude = proplists:get_value(exclude, Base, []) ++ Skip,
     Config = [{autorun, false}, {seed, 0},
-              {formatters, ['Elixir.BeamcCraterExUnitFormatter']}
-              | maps:get(exunit_config, Cfg, [])],
+              {formatters, ['Elixir.BeamcCraterExUnitFormatter']},
+              {exclude, Exclude}
+              | proplists:delete(exclude, Base)],
     'Elixir.ExUnit':start(Config),
     Ret = 'Elixir.ExUnit':run(Mods),
     receive

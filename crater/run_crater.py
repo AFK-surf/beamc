@@ -61,6 +61,8 @@ OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "superviso
                       "supervisor_bridge", "proc_lib", "file_server", "inet_db",
                       "erl_signal_handler"}
 ELIXIR_APPS = ("elixir", "logger", "ex_unit", "eex")
+ERTS_PRELOADED = ("prim_file", "prim_buffer", "zlib", "prim_net", "prim_socket", "prim_inet",
+                  "socket_registry", "prim_zip")
 ELIXIR_PROTOCOLS = ("Enumerable", "Collectable", "Inspect", "String.Chars", "List.Chars",
                     "JSON.Encoder")
 # OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
@@ -148,9 +150,7 @@ def validate_manifest(pkgs: list[dict]) -> None:
         if not isinstance(skips, list) or not all(isinstance(s, dict) and s.get("test") and s.get("reason")
                                                   for s in skips):
             errors.append(f"{where}: skip_tests entries need test and reason")
-        elif skips and p.get("ecosystem") == "elixir":
-            errors.append(f"{where}: skip_tests is not supported for ExUnit packages yet")
-        elif any(":" in str(s["test"]) for s in skips):
+        elif p.get("ecosystem") != "elixir" and any(":" in str(s["test"]) for s in skips):
             errors.append(f"{where}: skip_tests supports whole modules only (no mod:fun entries)")
     if errors:
         raise ManifestError("\n".join(errors))
@@ -451,6 +451,10 @@ def write_entry(work: Path, kind: str, cfg_term: str) -> Path:
     return src
 
 
+def erl_binary(text: str) -> str:
+    return '<<"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"/utf8>>'
+
+
 def erl_atom(a: str) -> str:
     return "'" + a.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
@@ -606,7 +610,9 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         modules = re.findall(r"'(Elixir\.[^']+)'|\b(Elixir\.[A-Za-z0-9_.]+)\b",
                              prep_term.split("modules =>", 1)[1].split("]", 1)[0])
         modules = sorted({a or b for a, b in modules})
-        cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, apps => [" +
+        skip_names = ",".join(erl_binary(s["test"]) for s in pkg.get("skip_tests", []))
+        cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, skip_tests => [" + skip_names
+               + "], apps => [" +
                ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", [])) + "]})")
     cfg = "maps:put(app_specs, [" + ",\n".join(app_spec_terms(
         list(app_dirs) + (tools.lib_ebins(ELIXIR_APPS) if runner_kind == "exunit" else [])
@@ -686,6 +692,10 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     otp_apps = OTP_APPS + tuple(a for a in OPTIONAL_OTP_APPS if a in pkg.get("keep_apps", []))
     otp_beams = adapters + [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
                             if b.name not in BEAMC_OMIT]
+    # Preloaded erts modules backed by beamrt NIFs/entries (prim_file behind
+    # file_server/file:read_file, os:cmd's shell init, ...), as beamc_ct_inventory does.
+    otp_beams += [d / f"{m}.beam" for d in tools.lib_ebins(("erts",)) for m in ERTS_PRELOADED
+                  if (d / f"{m}.beam").is_file()]
     extra_dirs = []
     if prep["kind"] == "exunit":
         ex = tools.lib_ebins(ELIXIR_APPS)

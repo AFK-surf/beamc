@@ -258,6 +258,7 @@ start_registered(App, Props, _Type) ->
 master(Parent, Ref, App, Mod, Args) ->
     process_flag(trap_exit, true),
     persistent_term:put(?MASTER(self()), App),
+    PRef = erlang:monitor(process, Parent),
     Result = try Mod:start(normal, Args) of
                  {ok, Pid} when is_pid(Pid) -> {ok, Pid};
                  {ok, Pid, _State} when is_pid(Pid) -> {ok, Pid};
@@ -266,7 +267,15 @@ master(Parent, Ref, App, Mod, Args) ->
              catch
                  Class:Reason:Stack -> {error, {Class, Reason, Stack}}
              end,
+    %% A starter that died while Mod:start ran will never record this application:
+    %% tear the tree down instead of leaving an orphan master.
+    StarterDead = receive {'DOWN', PRef, process, Parent, _} -> true after 0 -> false end,
+    erlang:demonitor(PRef, [flush]),
     case Result of
+        {ok, Top} when StarterDead ->
+            exit(Top, shutdown),
+            receive {'EXIT', Top, _} -> ok after ?STOP_TIMEOUT -> exit(Top, kill) end,
+            persistent_term:erase(?MASTER(self()));
         {ok, Top} ->
             Parent ! {Ref, ok},
             master_loop(Top);

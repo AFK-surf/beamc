@@ -70,8 +70,9 @@ variables. Shard JSON is rewritten atomically after every package.
 `id`, `ecosystem` (`erlang|elixir|gleam`), `tier` (`smoke|full`), `repo`, `rev` (40-hex),
 `runner` (`eunit|exunit|gleeunit`), `weight` (LPT sharding), `expected_min_tests` (>= 1;
 smoke packages carry the exact OTP 29 pass count), `has_nif`, optional `subdir`,
-`keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`; whole EUnit
-modules only, not supported for ExUnit yet), `notes`.
+`keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`: a whole EUnit
+module, or an ExUnit test's full name excluded via `exclude: [test: Name]`; applied to
+the OTP run and the beamc run alike), `notes`.
 
 `run --shard-budget-sec N` bounds a shard's wall time: packages that cannot start with
 `--min-package-sec` (default 600) left are recorded as `timeout` (`shard_budget_exhausted`).
