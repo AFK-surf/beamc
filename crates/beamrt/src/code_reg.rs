@@ -259,23 +259,29 @@ pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>)
             .as_deref()
             .and_then(release_info)
             .unwrap_or_default();
-        let apps = root
+        let release_apps = root
             .as_deref()
             .map_or_else(BTreeMap::new, |root| discover_apps(&root.join("lib")));
+        // The applications of each `ERL_LIBS` directory, in the order given.
+        let library_apps: Vec<BTreeMap<String, PathBuf>> = std::env::var_os("ERL_LIBS")
+            .into_iter()
+            .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+            .map(|lib| discover_apps(&lib))
+            .collect();
         let path = std::env::var_os("BEAMRT_CODE_PATH")
             .into_iter()
             .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
             .chain(std::iter::once(PathBuf::from(".")))
             .chain(
-                std::env::var_os("ERL_LIBS")
-                    .into_iter()
-                    .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
-                    .flat_map(|lib| discover_apps(&lib).into_values())
-                    .chain(apps.values().cloned())
+                library_apps
+                    .iter()
+                    .flat_map(|apps| apps.values().cloned())
+                    .chain(release_apps.values().cloned())
                     .map(|app| app.join("ebin"))
                     .filter(|dir| dir.is_dir()),
             )
             .collect();
+        let apps = applications(release_apps, library_apps);
         Release {
             executable,
             root,
@@ -287,6 +293,20 @@ pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>)
             path,
         }
     });
+}
+
+/// Where each application on disk is, as OTP's code server answers `code:lib_dir/1`: from
+/// the first directory of its code path that is the application's. The `ERL_LIBS`
+/// directories come before the release's own `lib`, the first of them first.
+fn applications(
+    release: BTreeMap<String, PathBuf>,
+    libraries: Vec<BTreeMap<String, PathBuf>>,
+) -> BTreeMap<String, PathBuf> {
+    let mut apps = release;
+    for library in libraries.into_iter().rev() {
+        apps.extend(library);
+    }
+    apps
 }
 
 /// `code:root_dir/0`: the release on disk when `BEAMRT_RELEASE_ROOT` names one, else the
@@ -621,7 +641,31 @@ pub(crate) fn beamfile_module_md5(p: &mut Process, args: &[Eterm]) -> BifResult 
 
 #[cfg(test)]
 mod tests {
-    use super::{embedded_dir, list_in, lookup_in, relative_to_root, Embedded};
+    use super::{applications, embedded_dir, list_in, lookup_in, relative_to_root, Embedded};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    #[test]
+    fn erl_libs_applications_come_before_the_release_s_and_the_first_directory_wins() {
+        let apps = |list: &[(&str, &str)]| -> BTreeMap<String, PathBuf> {
+            list.iter()
+                .map(|(app, dir)| (app.to_string(), PathBuf::from(dir)))
+                .collect()
+        };
+        let release = apps(&[("kernel", "/otp/lib/kernel-11"), ("plug", "/otp/lib/plug-1")]);
+        let first = apps(&[("plug", "/build/lib/plug"), ("mime", "/build/lib/mime")]);
+        let second = apps(&[("mime", "/deps/lib/mime"), ("jason", "/deps/lib/jason")]);
+        assert_eq!(
+            applications(release.clone(), vec![first, second]),
+            apps(&[
+                ("jason", "/deps/lib/jason"),
+                ("kernel", "/otp/lib/kernel-11"),
+                ("mime", "/build/lib/mime"),
+                ("plug", "/build/lib/plug"),
+            ])
+        );
+        assert_eq!(applications(release.clone(), Vec::new()), release);
+    }
 
     #[test]
     fn embedded_tree_resolves_files_and_implicit_directories() {
