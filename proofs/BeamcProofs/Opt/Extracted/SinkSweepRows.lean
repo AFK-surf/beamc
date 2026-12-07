@@ -202,10 +202,10 @@ theorem target_terminator (resolveS : codeS.resolve = fun _ => none) (resolveT :
   rw [entry_same codeS codeT, resolveS, resolveT]
   exact sweep.sameRows.terminator moved _ _ term
 
-/-- **An inserted box steps silently.** At an inserted box, the second run
-computes the value the first run already holds, which the K-2c2a window
-supplies, and the states stay related. -/
-theorem cover_inserted (entries : ReferenceExternalEntries core external)
+/-- **An inserted box reads what the first run read.** At an inserted box,
+the second run reads the operands the box read at its original position,
+which are correctly typed, and the first run holds the box's value. -/
+theorem inserted_reads (entries : ReferenceExternalEntries core external)
     (resolveS : codeS.resolve = fun _ => none) (unique : UniqueDefs g) (inScope : Scoped g)
     (runtime : Runtime World) {s t : State World}
     (related : SinkLock.Related (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase)
@@ -215,9 +215,14 @@ theorem cover_inserted (entries : ReferenceExternalEntries core external)
     (sAt : s.frame.point = ⟨g.mod_atom.val, blockPc g (sweepReplacement sourceAt sweep).referenceBase r⟩)
     {i : Nat} (tAt : t.frame.point = ⟨g.mod_atom.val, blockPc g' (sweepReplacement sourceAt sweep).referenceBase r + i⟩)
     (small : i < prefixLen sweep r) :
-    ∃ t', FullSsa.step runtime target t = .next [] t' ∧
-      SinkLock.Related (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase)
-        (SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase codeS.entry.params.val) s t' := by
+    ∃ (y : ssa.SsaInstr) (dst : ssa.ValId) (op : Prim) (inputs : List FullVal) (value : FullVal),
+      Inserted sweep r i y ∧ Movable y dst ∧
+      CoreToFullSsa.codeAt target t = some (.prim ⟨op, (movedOperands y).map
+        (CoreToFullSsa.operand codeS.entry.params.val), [CoreToFullSsa.slot codeS.entry.params.val dst], none⟩) ∧
+      ((movedOperands y).map (CoreToFullSsa.operand codeS.entry.params.val)).mapM (Operand.read t.frame.regs) =
+        some inputs ∧
+      SinkSimulation.ReadValue t.process op inputs value ∧
+      s.frame.regs (CoreToFullSsa.slot codeS.entry.params.val dst) = some value := by
   obtain ⟨prefixRow, installed, bucket, installedAt, _, _, instrs, lengthIs⟩ := sweep.row rowAt
   obtain ⟨y, yAt⟩ : ∃ y, prefixRow.val[i]? = some y :=
     ⟨_, List.getElem?_eq_getElem (by rw [← lengthIs]; exact small)⟩
@@ -274,7 +279,34 @@ theorem cover_inserted (entries : ReferenceExternalEntries core external)
     readValue.replay fun address ctx member live => by
       obtain ⟨later, found, same⟩ := cursor address ctx member live
       exact ⟨later, by rw [sameHeap]; exact found, same⟩
-  refine ⟨_, SinkSimulation.eval_step runtime target t readT readValueT (codeAtT.trans (by rw [actualIs])), ?_⟩
+  exact ⟨y, dst, op, inputs, value, inserted, site.movable, codeAtT.trans (by rw [actualIs]), readT, readValueT,
+    resultS⟩
+
+/-- **An inserted box steps silently.** At an inserted box, the second run
+computes the value the first run already holds, which the K-2c2a window
+supplies, and the states stay related. -/
+theorem cover_inserted (entries : ReferenceExternalEntries core external)
+    (resolveS : codeS.resolve = fun _ => none) (unique : UniqueDefs g) (inScope : Scoped g)
+    (runtime : Runtime World) {s t : State World}
+    (related : SinkLock.Related (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase)
+      (SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase codeS.entry.params.val) s t)
+    (reached : ProgramReachable runtime source s)
+    {r : Nat} {blk : ssa.SsaBlock} (rowAt : g.blocks.val[r]? = some blk)
+    (sAt : s.frame.point = ⟨g.mod_atom.val, blockPc g (sweepReplacement sourceAt sweep).referenceBase r⟩)
+    {i : Nat} (tAt : t.frame.point = ⟨g.mod_atom.val, blockPc g' (sweepReplacement sourceAt sweep).referenceBase r + i⟩)
+    (small : i < prefixLen sweep r) :
+    ∃ t', FullSsa.step runtime target t = .next [] t' ∧
+      SinkLock.Related (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase)
+        (SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase codeS.entry.params.val) s t' := by
+  obtain ⟨y, dst, op, inputs, value, inserted, movable, codeAtT, readT, readValueT, resultS⟩ :=
+    inserted_reads codeS codeT lowered linkS linkT entries resolveS unique inScope runtime related reached rowAt sAt
+      tAt small
+  obtain ⟨prefixRow, installed, bucket, installedAt, _, _, instrs, lengthIs⟩ := sweep.row rowAt
+  have yInstalled : installed.instrs.val[i]? = some y := by
+    obtain ⟨row, bucket', yAt⟩ := inserted
+    cases Option.some.inj (bucket.symm.trans bucket')
+    rw [instrs, List.getElem?_append_left (by rw [← lengthIs]; exact small), yAt]
+  refine ⟨_, SinkSimulation.eval_step runtime target t readT readValueT codeAtT, ?_⟩
   -- The states stay related, with the box's result now live.
   refine ⟨⟨?_, ?_, ?_, related.frame.handlers, related.frame.caught⟩, related.stack, related.process,
     related.handlers, related.saved⟩
@@ -302,7 +334,7 @@ theorem cover_inserted (entries : ReferenceExternalEntries core external)
       have later := isLive r installed (i + 1) v (by simp [State.advance, State.atPc, State.withRegs, tAt])
         installedAt (by rw [instrs, List.length_append, ← lengthIs]; omega)
         (by simp [State.advance, State.atPc, State.withRegs, tAt]; omega) slotEq
-      exact later.step sweep inserted site.movable (fun same => notWritten (by rw [← same]; exact slotEq))
+      exact later.step sweep inserted movable (fun same => notWritten (by rw [← same]; exact slotEq))
 
 end Cover
 
