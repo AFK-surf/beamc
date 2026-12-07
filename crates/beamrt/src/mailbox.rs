@@ -541,7 +541,9 @@ pub struct MsgQueue {
     nodes: Vec<ScanNode>,
     /// Cold heap fragments indexed in lockstep with `nodes` (`frags.len() == nodes.len()`).
     frags: Vec<HeapFrag>,
-    free: Vec<u32>,
+    /// Intrusive freelist head threaded through unlinked `ScanNode.next` (`NIL` when empty),
+    /// avoiding a separate heap-allocated `Vec<u32>` per process mailbox.
+    free_head: u32,
     prio_tail: u32,
     ord_tail: u32,
     attached_prio: u32,
@@ -610,7 +612,7 @@ impl MsgQueue {
             peeked: Peeked::None,
             nodes,
             frags,
-            free: Vec::new(),
+            free_head: NIL,
             prio_tail: PRIO_HEAD,
             ord_tail: ORD_HEAD,
             attached_prio: PRIO_HEAD,
@@ -636,7 +638,6 @@ impl MsgQueue {
         message_bytes
             + self.nodes.capacity() * core::mem::size_of::<ScanNode>()
             + self.frags.capacity() * core::mem::size_of::<HeapFrag>()
-            + self.free.capacity() * core::mem::size_of::<u32>()
             + self.markers.capacity() * core::mem::size_of::<MarkerSlot>()
     }
 
@@ -742,8 +743,10 @@ impl MsgQueue {
 
     fn alloc(&mut self, msg: OwnedTerm) -> u32 {
         let node = ScanNode::new(msg.term);
-        if let Some(i) = self.free.pop() {
+        if self.free_head != NIL {
+            let i = self.free_head;
             let idx = i as usize;
+            self.free_head = self.nodes[idx].next;
             self.nodes[idx] = node;
             self.frags[idx] = msg.frag;
             i
@@ -807,9 +810,14 @@ impl MsgQueue {
         if self.old_ord == idx {
             self.old_ord = prev;
         }
-        let node = std::mem::replace(&mut self.nodes[idx as usize], ScanNode::empty());
+        let freed = ScanNode {
+            term: Eterm::THE_NON_VALUE,
+            next: self.free_head,
+            prev: NIL,
+        };
+        let node = std::mem::replace(&mut self.nodes[idx as usize], freed);
         let frag = std::mem::take(&mut self.frags[idx as usize]);
-        self.free.push(idx);
+        self.free_head = idx;
         OwnedTerm {
             term: node.term,
             frag,
@@ -991,7 +999,7 @@ impl MsgQueue {
         self.frags[0] = HeapFrag::default();
         self.frags[1] = HeapFrag::default();
         self.scan_nodes = self.nodes.as_mut_ptr();
-        self.free.clear();
+        self.free_head = NIL;
         self.prio_tail = PRIO_HEAD;
         self.ord_tail = ORD_HEAD;
         self.attached_prio = PRIO_HEAD;
