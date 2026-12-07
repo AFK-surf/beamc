@@ -289,7 +289,7 @@ private def linked (isCaller : Bool) (prep : Prepared) :
     ⟨functionInfo isCaller, analysis isCaller prep⟩, emitAll isCaller prep, compact isCaller,
     scheduled isCaller (input prep), rfl, 2#usize,
     .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl,
-    echoScheduledRowsNamed⟩
+    echoScheduledRowsNamed, slotsDistinct _ rfl twoRowsDistinct⟩
 
 /-- The caller's function entry state, its entry edge into the body block, and
 that block's initial cursor. -/
@@ -301,6 +301,10 @@ theorem caller_entry_edge (prep : Prepared) :
   all_goals
     conv_lhs => cbv
     with_unfolding_all rfl
+
+theorem caller_info_schedule (prep : Prepared) :
+    LiftCfgSim.FunctionEmissionSteps (input prep) (callerEntry (input prep), 0#usize) (afterInfo true (input prep), 1#usize) :=
+  infoSchedule true prep
 
 theorem caller_body_started (prep : Prepared) :
     LiftLiteral.BlockStarts (afterInfo true (input prep)) 1#usize (CallerSite.allocate.cursor (input prep), 3#usize) :=

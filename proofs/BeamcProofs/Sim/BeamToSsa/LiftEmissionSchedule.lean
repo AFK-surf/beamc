@@ -15,24 +15,27 @@ structure Grows (before after : FnLift) : Prop where
   values : count before ≤ count after
   rows : RowsGrow before.blocks.val after.blocks.val
   names : ∀ floor, Names floor (count before) before.regs.val → Names floor (count after) after.regs.val
+  params : after.param_regs = before.param_regs
+  numbers : after.ssa_of = before.ssa_of
 
-theorem Grows.refl (state : FnLift) : Grows state state := ⟨rfl, le_refl _, .refl _, fun _ held => held⟩
+theorem Grows.refl (state : FnLift) : Grows state state := ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl⟩
 
 theorem Grows.trans {first second third : FnLift} (left : Grows first second) (right : Grows second third) :
     Grows first third :=
   ⟨right.lay.trans left.lay, left.values.trans right.values, left.rows.trans right.rows,
-    fun floor held => right.names floor (left.names floor held)⟩
+    fun floor held => right.names floor (left.names floor held), right.params.trans left.params,
+    right.numbers.trans left.numbers⟩
 
 private theorem grows_of_keeps {before after : FnLift}
     (kept : ∀ floor, Keeps floor before before → Keeps floor before after) : Grows before after := by
   have start (floor : Nat) (names : Names floor (count before) before.regs.val) : Keeps floor before before :=
-    ⟨rfl, le_refl _, .refl _, names⟩
+    ⟨rfl, le_refl _, .refl _, names, rfl, rfl⟩
   have wide : Names (2 ^ 32) (count before) before.regs.val := by
     intro _ id _
     have : id.val < 2 ^ 32 := by scalar_tac
     omega
-  obtain ⟨lay, values, rows, _⟩ := kept _ (start _ wide)
-  exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names⟩
+  obtain ⟨lay, values, rows, _, params, numbers⟩ := kept _ (start _ wide)
+  exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names, params, numbers⟩
 
 /-- The complete production dispatcher only extends the emitter state. This
 covers all opcodes, including their error results. -/
@@ -139,6 +142,38 @@ theorem block_start_fields {state : FnLift} {block : Usize} {start : FnLift × U
   · obtain rfl := Option.some.inj fresh
     exact List.getElem_mem member
   · exact named i other old
+
+/-- Block setup keeps the block parameter registers and block numbers. -/
+theorem block_start_frame {state : FnLift} {block : Usize} {start : FnLift × Usize}
+    (started : LiftLiteral.BlockStarts state block start) :
+    start.1.param_regs = state.param_regs ∧ start.1.ssa_of = state.ssa_of := by
+  obtain ⟨cleared, _, setup⟩ := started
+  change Std.bind (alloc.vec.Vec.index _ state.ssa_of block) _ = _ at setup
+  obtain ⟨number, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  simp only [lift, bind_ok] at setup
+  obtain ⟨row, atRow, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  rw [clone_names, bind_ok] at setup
+  obtain ⟨regs, bound, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain rfl := Result.ok_injective setup
+  exact ⟨rfl, rfl⟩
+
+/-- The whole schedule keeps the block parameter registers and block numbers. -/
+theorem function_steps_frame {input : LiftInput} {start finish : FnLift × Usize}
+    (steps : LiftCfgSim.FunctionEmissionSteps input start finish) :
+    finish.1.param_regs = start.1.param_regs ∧ finish.1.ssa_of = start.1.ssa_of := by
+  induction steps with
+  | refl => exact ⟨rfl, rfl⟩
+  | skip _ _ _ ih => exact ih
+  | emit _ _ run _ ih =>
+    obtain ⟨first, last, setup, walked, stop⟩ := LiftLiteral.block_start_emission run
+    obtain ⟨params, numbers⟩ := block_start_frame setup
+    have grown := (emission_steps_grow walked).trans (block_finish_grows stop)
+    exact ⟨grown.params.trans (params.trans ih.1), grown.numbers.trans (numbers.trans ih.2)⟩
 
 /-- The remaining schedule keeps every row and allocation of a cursor. Register
 names are reset at each block and need no cross-block relation. -/

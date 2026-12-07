@@ -178,6 +178,62 @@ theorem live_parameters {state after : FnLift} {total : U32} {b : Usize}
   · obtain rfl := Result.ok_injective stepped
     exact ⟨named, below, blocks⟩
 
+/-- The live-in parameter registers of a block are listed in increasing order,
+and allocating their names keeps the earlier blocks' registers. -/
+theorem live_slots {state after : FnLift} {total : U32} {b : Usize}
+    {pr pr' : alloc.vec.Vec U32} {ps ps' : alloc.vec.Vec ssa.ValId} {r : U32}
+    (sorted : pr.val.Pairwise (fun x y => x.val < y.val)) (below : ∀ x ∈ pr.val, x.val < r.val)
+    (run : FnLift.lift_all_loop1_loop0 state total b pr ps r = ok (after, pr', ps')) :
+    pr'.val.Pairwise (fun x y => x.val < y.val) ∧ after.param_regs = state.param_regs := by
+  unfold FnLift.lift_all_loop1_loop0 at run
+  refine post_loop
+    (body := fun cursor => FnLift.lift_all_loop1_loop0.body total b cursor.1 cursor.2.1 cursor.2.2.1 cursor.2.2.2)
+    (invariant := fun (cursor : FnLift × alloc.vec.Vec U32 × alloc.vec.Vec ssa.ValId × U32) =>
+      cursor.2.1.val.Pairwise (fun x y => x.val < y.val) ∧ (∀ x ∈ cursor.2.1.val, x.val < cursor.2.2.2.val) ∧
+        cursor.1.param_regs = state.param_regs)
+    (property := fun out => out.2.1.val.Pairwise (fun x y => x.val < y.val) ∧ out.1.param_regs = state.param_regs)
+    ⟨sorted, below, rfl⟩ ?_ _ run
+  rintro ⟨current, regs, names, register⟩ ⟨ordered, bounded, same⟩ step stepped
+  dsimp only at stepped ordered bounded same
+  unfold FnLift.lift_all_loop1_loop0.body at stepped
+  split at stepped
+  · obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨bit, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨next, nextRegs, nextNames⟩, chosen, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨following, increment, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain rfl := Result.ok_injective stepped
+    have advanced : following.val = register.val + 1 := by
+      have shape := UScalar.add_equiv register 1#u32
+      rw [increment] at shape
+      exact shape.2.1
+    split at chosen
+    · obtain ⟨pushed, pushedAt, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨⟨id, allocated⟩, fresh, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective chosen) |>.imp_right Prod.mk.inj
+      obtain ⟨shape, _, _⟩ := new_val_shape fresh
+      have pushedVal := BeamcProofs.Ssa.push_ok _ _ _ pushedAt
+      refine ⟨?_, ?_, by rw [shape]; exact same⟩
+      · change pushed.val.Pairwise _
+        rw [pushedVal, List.pairwise_append]
+        exact ⟨ordered, List.pairwise_singleton _ _, fun x member y other => by
+          rw [List.mem_singleton] at other
+          subst y
+          exact bounded x member⟩
+      · intro x member
+        change x.val < following.val
+        rw [pushedVal, List.mem_append, List.mem_singleton] at member
+        rcases member with old | rfl
+        · have := bounded x old
+          omega
+        · omega
+    · obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective chosen) |>.imp_right Prod.mk.inj
+      exact ⟨ordered, fun x member => by have := bounded x member; change x.val < following.val; omega, same⟩
+  · obtain rfl := Result.ok_injective stepped
+    exact ⟨ordered, same⟩
+
 /-- Parameter names stay allocated while the emitter only appends rows
 without parameters and allocates further values. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftLiteral.ParamsBelow.grow {before after : FnLift} (held : ParamsBelow before)
@@ -272,6 +328,71 @@ theorem entry_schedule {before scheduled : FnLift} {nb : Usize} {total : U32} {b
   · obtain rfl := Result.ok_injective stepped
     exact named
 
+/-- The register names of any state are 32-bit, so every state keeps its own
+growth relation with the widest floor. -/
+private theorem keeps_start (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
+  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl⟩
+  have : id.val < 2 ^ 32 := by scalar_tac
+  exact lt_max_of_lt_left this
+
+/-- Every block's parameter registers are listed without repetition. -/
+def SlotsDistinct (state : FnLift) : Prop := ∀ row ∈ state.param_regs.val, row.val.Nodup
+
+/-- The block schedule lists each block's live-in registers in increasing
+order, and unreachable blocks get no parameters. -/
+theorem schedule_slots {before scheduled : FnLift} {nb : Usize} {total : U32} {b : Usize}
+    (held : SlotsDistinct before)
+    (run : LiftLiteral.entrySchedule before nb total b = ok (LiftLiteral.entryScheduleFields scheduled)) :
+    SlotsDistinct scheduled := by
+  change loop (LiftLiteral.entryScheduleBody nb total) (LiftLiteral.entryScheduleCursor before b) = _ at run
+  refine post_loop (body := LiftLiteral.entryScheduleBody nb total)
+    (invariant := fun c => ∀ row ∈ c.2.2.2.2.2.2.2.2.2.2.2.2.2.1.val, row.val.Nodup)
+    (property := fun c => ∀ row ∈ c.2.2.2.2.2.2.2.2.2.2.2.2.2.1.val, row.val.Nodup)
+    (start := LiftLiteral.entryScheduleCursor before b) (by exact held) ?_ _ run
+  rintro ⟨v, i, fi, l, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o, v12, index⟩ distinct step stepped
+  change ∀ row ∈ v10.val, row.val.Nodup at distinct
+  dsimp only [LiftLiteral.entryScheduleBody] at stepped
+  unfold FnLift.lift_all_loop1.body at stepped
+  split at stepped
+  · obtain ⟨slot, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    by_cases reachable : core.option.Option.is_some slot = true
+    · simp only [ite_eq_left reachable, lift, bind_ok] at stepped
+      obtain ⟨⟨id, made⟩, newBlock, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨_, numbered⟩, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨live, regs, params⟩, allocated, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨row, put⟩, opened, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨pushed, pushedAt, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have madeFrame := (LiftEmissionGrowth.Worker.new_block _ (keeps_start _) _ newBlock).1.frame.1
+      obtain ⟨sorted, liveFrame⟩ := live_slots (List.Pairwise.nil) (fun _ member => by
+        simp [alloc.vec.Vec.new] at member) allocated
+      change ∀ next ∈ pushed.val, next.val.Nodup
+      rw [BeamcProofs.Ssa.push_ok _ _ _ pushedAt]
+      intro next member
+      rw [List.mem_append, List.mem_singleton] at member
+      rcases member with old | rfl
+      · have sameRows : made.param_regs = v10 := madeFrame
+        change next ∈ live.param_regs.val at old
+        rw [liveFrame] at old
+        change next ∈ made.param_regs.val at old
+        rw [sameRows] at old
+        exact distinct next old
+      · exact sorted.imp (fun less => Nat.ne_of_lt less |> fun ne same => ne (congrArg UScalar.val same))
+    · simp only [ite_eq_right reachable] at stepped
+      obtain ⟨pushed, pushedAt, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      change ∀ next ∈ pushed.val, next.val.Nodup
+      rw [BeamcProofs.Ssa.push_ok _ _ _ pushedAt]
+      intro next member
+      rw [List.mem_append, List.mem_singleton] at member
+      rcases member with old | rfl
+      · exact distinct next old
+      · simp [alloc.vec.Vec.new]
+  · obtain rfl := Result.ok_injective stepped
+    exact distinct
+
 /-- The entry jump only appends a reduction check and a terminator. -/
 theorem entry_jump {input : LiftInput} {entry : U32} {args : alloc.vec.Vec ssa.ValId} {scheduled start : FnLift}
     (held : ParamsBelow scheduled) (jump : LiftLiteral.EntryJump input entry args scheduled start) :
@@ -310,11 +431,88 @@ theorem entry_jump {input : LiftInput} {entry : U32} {args : alloc.vec.Vec ssa.V
   have grown := LiftEmissionGrowth.Finish.terminate_block _ _ _ _ ended
   exact entered.grow grown (le_refl _)
 
+/-- The synthetic entry block, its formal parameters and their installation
+keep the block parameter registers. -/
+theorem entry_frame {state initialized params before : FnLift} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+    {nb : Usize}
+    (allocated : LiftLiteral.allocateEntryBlock state = ok (entry, initialized))
+    (arguments : FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+      (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args))
+    (installed : LiftLiteral.installEntryParams params entry args nb = ok before) :
+    before.param_regs = state.param_regs := by
+  have first : initialized.param_regs = state.param_regs := by
+    unfold LiftLiteral.allocateEntryBlock at allocated
+    obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+    obtain ⟨regs, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+    exact (LiftEmissionGrowth.Worker.new_block _ (keeps_start _) _ allocated).1.frame.1
+  have second : params.param_regs = initialized.param_regs := by
+    unfold FnLift.lift_all_loop0 at arguments
+    refine post_loop (body := fun cursor => FnLift.lift_all_loop0.body cursor.1 cursor.2.1 cursor.2.2)
+      (invariant := fun (cursor : FnLift × alloc.vec.Vec ssa.ValId × U32) =>
+        cursor.1.param_regs = initialized.param_regs)
+      (property := fun out => ∀ first args, out = LiftLiteral.entryParameters first args →
+        first.param_regs = initialized.param_regs)
+      rfl ?_ _ arguments params args rfl
+    rintro ⟨current, names, i⟩ same step stepped
+    change current.param_regs = initialized.param_regs at same
+    dsimp only at stepped
+    unfold FnLift.lift_all_loop0.body at stepped
+    split at stepped
+    · obtain ⟨⟨id, after⟩, fresh, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      obtain ⟨shape, _, _⟩ := new_val_shape fresh
+      change after.param_regs = _
+      rw [shape]
+      exact same
+    · obtain rfl := Result.ok_injective stepped
+      intro first args equal
+      simp only [LiftLiteral.entryParameters, Prod.mk.injEq] at equal
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, rows, -⟩ := equal
+      exact rows.symm.trans same
+  unfold LiftLiteral.installEntryParams at installed
+  obtain ⟨_, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
+  obtain ⟨_, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
+  obtain ⟨_, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
+  obtain rfl := Result.ok_injective installed
+  exact second.trans first
+
+/-- The entry jump keeps the block parameter registers. -/
+theorem entry_jump_frame {input : LiftInput} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+    {scheduled start : FnLift} (jump : LiftLiteral.EntryJump input entry args scheduled start) :
+    start.param_regs = scheduled.param_regs := by
+  obtain ⟨blocks, regs, cur, _, _, _, _, _, _, finished⟩ := jump
+  simp only [FnLift.terminate, lift, bind_ok] at finished
+  obtain ⟨⟨rows, current⟩, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+  obtain rfl := Result.ok_injective finished
+  rfl
+
+/-- The six analysis phases leave the block parameter registers empty. -/
+theorem prepared_slots {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
+    (prepared : LiftFunction.Prepared input info ready) : ready.param_regs.val = [] := by
+  obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, prunedRun,
+    handlerRun, liveRun⟩ := prepared
+  let initial := LiftFunction.initialState input info labels
+  have splitRows := (LiftEmissionGrowth.Worker.split_blocks initial input (keeps_start initial) _ splitRun).1.frame.1
+  have layoutRows : layout.param_regs = split.param_regs := by
+    rw [LiftEmissionGrowth.Worker.compute_layout_shape split input _ layoutRun]
+  have effectsRows :=
+    (LiftEmissionGrowth.Worker.compute_effects layout input (keeps_start layout) _ effectsRun).1.frame.1
+  have prunedRows :=
+    (LiftEmissionGrowth.Worker.prune_guard_failures effects input (keeps_start effects) _ prunedRun).1.frame.1
+  have handlerRows :=
+    (LiftEmissionGrowth.Worker.handler_analysis pruned input (keeps_start pruned) _ handlerRun).1.frame.1
+  have liveRows := (LiftEmissionGrowth.Worker.liveness handlers (keeps_start handlers) _ liveRun).1.frame.1
+  rw [liveRows, handlerRows, prunedRows, effectsRows, layoutRows, splitRows]
+  rfl
+
 /-- The production `lift_all` prefix names every block parameter with an
 allocated value. -/
 theorem lift_all_start_named {state emitted : FnLift} {input : LiftInput}
-    (run : FnLift.lift_all state input = ok (.Ok (), emitted)) (ready : ParamsBelow state) :
-    ∃ start, ParamsBelow start ∧ LiftLiteral.HandlerEffects start = LiftLiteral.HandlerEffects state ∧
+    (run : FnLift.lift_all state input = ok (.Ok (), emitted)) (ready : ParamsBelow state)
+    (empty : state.param_regs.val = []) :
+    ∃ start, ParamsBelow start ∧ SlotsDistinct start ∧ LiftLiteral.HandlerEffects start = LiftLiteral.HandlerEffects state ∧
       LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, alloc.vec.Vec.len state.bstart) := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, effects, walk⟩ := LiftLiteral.lift_all_start_run run
@@ -324,14 +522,15 @@ theorem lift_all_start_named {state emitted : FnLift} {input : LiftInput}
     obtain ⟨regs, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
     exact new_block_named (ParamsBelow.of_fields (other := { state with regs }) ready rfl rfl) allocated
   obtain ⟨formal, fresh⟩ := entry_parameters initial arguments
-  exact ⟨start, entry_jump (entry_schedule (install_entry formal fresh installed) planned) jump, effects, walk⟩
-
-/-- The register names of any state are 32-bit, so every state keeps its own
-growth relation with the widest floor. -/
-private theorem keeps_start (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_⟩
-  have : id.val < 2 ^ 32 := by scalar_tac
-  exact lt_max_of_lt_left this
+  have slots : SlotsDistinct before := by
+    intro row member
+    rw [entry_frame allocated arguments installed, empty] at member
+    cases member
+  have scheduledSlots := schedule_slots slots planned
+  refine ⟨start, entry_jump (entry_schedule (install_entry formal fresh installed) planned) jump, ?_, effects, walk⟩
+  intro row member
+  rw [entry_jump_frame jump] at member
+  exact scheduledSlots row member
 
 private theorem named_of_keeps {floor : Nat} {origin state : FnLift} (start : ParamsBelow origin)
     (kept : LiftEmissionGrowth.Keeps floor origin state) : ParamsBelow state :=
@@ -367,10 +566,10 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
   obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨start, named, effects, schedule⟩ :=
-    lift_all_start_named all (prepared_named prepared)
+  obtain ⟨start, named, slots, effects, schedule⟩ :=
+    lift_all_start_named all (prepared_named prepared) (prepared_slots prepared)
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule, named⟩⟩
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

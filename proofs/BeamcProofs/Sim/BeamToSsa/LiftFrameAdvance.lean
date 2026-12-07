@@ -221,6 +221,34 @@ theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize}
     rw [moved]
     exact current.2 i inside argument before
 
+/-- Within a production lift, the block parameter registers are those of the
+schedule start, which lists each block's registers without repetition. So the
+entry relation needs only the jump state, the edge and the destination start. -/
+theorem LinkedLift.entry_registers {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {state blockIn : FnLift} {start : FnLift × Usize}
+    {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId} {entry : List ssa.ValId}
+    {source target written : RegFile} {id : U32} {row : ssa.SsaBlock}
+    (current : LiftFrame.RegistersAgree state entry source target)
+    (stateRows : state.param_regs = lifted.start.param_regs)
+    (edge : FnLift.edge_args state lifted.input dest none index = ok (.Ok arguments))
+    (path : LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, dest))
+    (started : LiftLiteral.BlockStarts blockIn dest start)
+    (numbered : blockIn.ssa_of.val[dest.val]? = some id) (atRow : blockIn.blocks.val[id.val]? = some row)
+    (sameLayout : blockIn.lay = state.lay)
+    (writes : ∀ (k : Nat) parameter argument, row.params.val[k]? = some parameter →
+      arguments.val[k]? = some argument →
+      written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument)) :
+    LiftFrame.RegistersAgree start.1 entry source written := by
+  obtain ⟨slots, recorded, _, _⟩ := LiftCfgSim.lifted_edge_arguments edge
+  have blockRows := (LiftEmissionGrowth.function_steps_frame path).1
+  have atSlots : blockIn.param_regs.val[dest.val]? = some slots := by
+    rw [show blockIn.param_regs = state.param_regs from blockRows.trans stateRows.symm]
+    exact recorded
+  have distinct : slots.val.Nodup := by
+    rw [stateRows] at recorded
+    exact lifted.startSlots slots (List.mem_of_getElem? recorded)
+  exact block_entry_registers current edge started numbered atRow atSlots distinct recorded sameLayout writes
+
 private theorem foldl_write_other {pairs : List (Nat × FullVal)} {regs : RegFile} {slot : Nat}
     (absent : slot ∉ pairs.map Prod.fst) :
     pairs.foldl (fun rs (slot, value) => rs.write slot value) regs slot = regs slot := by
@@ -279,7 +307,7 @@ private theorem edge_reads {edges : List (Nat × FullSsa.Operand)} {regs : RegFi
 /-- The target of a linked edge writes each destination parameter slot with
 the value its argument had before the edge. -/
 theorem edge_entry_writes {entry params args : List ssa.ValId} {regs : RegFile} {values : List (Nat × FullVal)}
-    (distinct : (params.map (CoreToFullSsa.slot entry)).Nodup) (length : params.length = args.length)
+    (distinct : params.Nodup) (length : params.length = args.length)
     (read : ((params.zip args).map fun (dst, arg) => (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)).mapM
       (fun (slot, value) => (value.read regs).map (slot, ·)) = some values) :
     ∀ (k : Nat) parameter argument, params[k]? = some parameter → args[k]? = some argument →
@@ -300,7 +328,8 @@ theorem edge_entry_writes {entry params args : List ssa.ValId} {regs : RegFile} 
       rw [show (Prod.fst ∘ fun (x : ssa.ValId × ssa.ValId) =>
           (CoreToFullSsa.slot entry x.1, CoreToFullSsa.operand entry x.2)) =
           CoreToFullSsa.slot entry ∘ Prod.fst from rfl, ← List.map_map, List.map_fst_zip (by omega)]
-    rwa [zipped]
+    rw [zipped]
+    exact List.Nodup.map (fun _ _ same => CoreToFullSsa.slot_injective entry same) distinct
   rw [foldl_write_at unique valueAt]
   simpa [CoreToFullSsa.operand, FullSsa.Operand.read] using operandRead.symm
 
