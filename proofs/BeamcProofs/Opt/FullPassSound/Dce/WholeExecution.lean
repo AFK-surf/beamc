@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Dce.EdgeExecution
 import BeamcProofs.Opt.FullPassSound.Dce.OmittedExecution
+import BeamcProofs.Opt.FullPassSound.Gvn.EntryLowering
 
 namespace BeamcProofs.Opt.FullPassSound.Dce
 
@@ -18,9 +19,12 @@ variable {input optimized : ssa.SsaProgram} {index : Usize}
   {run : DceExecution input optimized index} {source target : Program}
 
 /-- The extra semantic obligations apply to source states reachable from a
-legal export. They cover successful omitted primitives and the arity of the
-reachable entries of the edited function; the reads made by the source-only
-arguments of the selected normal edge follow (`normal_terminator_readable`). -/
+legal export. They cover successful omitted primitives. The reads made by the
+source-only arguments of the selected normal edge follow
+(`normal_terminator_readable`), since every reachable entry of the edited
+function receives its arguments (`lowered_entry_readable`); for that the
+function table keeps each function at its own id and the exports that enter
+the function take its arity. -/
 structure DceInputDomain (run : DceExecution input optimized index) (source : Program) : Prop where
   verified : ssa.verify.verify_code run.original = .ok 0#u8
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
@@ -32,7 +36,8 @@ structure DceInputDomain (run : DceExecution input optimized index) (source : Pr
     (source.blocks state.currentModule)[state.frame.point.pc]? = some (.prim body) →
     SilentPrimitive runtime state body
   segmentsFit : ∀ graph, ssa.verify.build_segments run.original = .ok graph → graph.slist.val.length < 2 ^ 32
-  entered : Gvn.FunctionEntryReadable input source run.original
+  ids : Gvn.FunctionIds input
+  exported : Gvn.ExportArity input source run.original
 
 noncomputable def omittedSlots (run : DceExecution input optimized index) (point : Point) : Nat → Bool :=
   if point = ⟨run.original.mod_atom.val, run.edit.referenceBase⟩ then
@@ -189,7 +194,8 @@ private theorem kept_step (code : ReferenceEditCode run.edit source target)
           code.originalResolve code.originalLink selected
         have filled : code.original.entry.params.val.length ≤ actuals.length := by
           rw [code.original.entry_arity]
-          exact history.filled reachable (domain.entered _ run.edit.selected_locations.1)
+          exact history.filled reachable (Gvn.lowered_entry_readable before domain.verified domain.instructionsFit
+            domain.ids domain.exported _ run.edit.selected_locations.1)
         have readable := normal_terminator_readable code.original code.originalResolve domain.verified
           domain.instructionsFit domain.segmentsFit atRow exit (supported _ (List.mem_of_getElem? atRow))
           lowered
