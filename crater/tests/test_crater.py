@@ -623,9 +623,15 @@ class CommonTestTests(unittest.TestCase):
                 #!/bin/sh
                 case "$2" in
                 a_SUITE)
+                  test -f "$3/fixture.txt" || exit 7
+                  echo x > "$3/written"
+                  printf 'case output without a newline'
+                  echo '{beamc_ct,{start,"one"}}' >&2
                   echo '{beamc_ct,{result,"one",pass,ok}}' >&2
                   echo '{beamc_ct,{result,"grp/two",fail,{testcase,error,boom}}}' >&2
                   echo '{beamc_ct,{result,"three",skip,why}}' >&2
+                  echo '{beamc_ct,{start,"lost"}}' >&2
+                  echo '{beamc_ct,{cleanup_fail,end_per_suite,[],error,x,[]}}' >&2
                   echo '{beamc_ct,done}' >&2;;
                 b_SUITE)
                   echo '{beamc_ct,{result,"four",pass,ok}}' >&2
@@ -633,15 +639,24 @@ class CommonTestTests(unittest.TestCase):
                 esac
                 """))
             fake.chmod(0o755)
-            (d / "pkg" / "test").mkdir(parents=True)
+            sub = d / "pkg" / "test" / "sub"
+            (sub / "a_SUITE_data").mkdir(parents=True)
+            (sub / "a_SUITE.erl").write_text("")
+            (sub / "a_SUITE_data" / "fixture.txt").write_text("x")
+            (d / "w").mkdir()
             prep = {"pdir": d / "pkg", "modules": ["a_SUITE", "b_SUITE"]}
             out, text = rc.ct_run_all(prep, d / "w" / "ct.log", lambda: [fake], None, "otp")
             cat, cnt = rc.classify_run(out, text, 1)
+            # Each run writes into its own copy of the data dir.
+            self.assertFalse((sub / "a_SUITE_data" / "written").exists())
         self.assertEqual(cat, "test_fail")
         self.assertEqual((cnt["tests_passed"], cnt["tests_failed"], cnt["tests_skipped"]),
-                         (2, 2, 1))
+                         (2, 3, 1))
         self.assertTrue(cnt["failures"][0].startswith("a_SUITE:grp/two: fail"))
-        self.assertIn("b_SUITE: suite did not finish (exit 1)", cnt["failures"][1])
+        self.assertEqual(cnt["failures"][1], "a_SUITE:lost: started without a result")
+        self.assertIn("b_SUITE: suite did not finish cleanly (exit 1)", cnt["failures"][2])
+        self.assertEqual(len(cnt["cleanup_failures"]), 1)
+        self.assertEqual(rc.caveats({"otp": cnt}), ["ct_cleanup_failed:otp"])
 
     def test_manifest_accepts_ct_only_for_erlang(self):
         rc.validate_manifest([pkg("a", runner="ct")])

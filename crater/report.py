@@ -225,7 +225,8 @@ def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
                   "retried, so a timing-sensitive failure there may not be a regression); "
                   "`test_helper_not_replayed` = test_helper.exs side effects could not be "
                   "compiled and ran on neither engine; `test_helper_failed:<engine>` = they "
-                  "raised on that engine."]
+                  "raised on that engine; `ct_cleanup_failed:<engine>` = a Common Test "
+                  "end_per_* callback failed on that engine."]
     return "\n".join(lines) + "\n", report
 
 

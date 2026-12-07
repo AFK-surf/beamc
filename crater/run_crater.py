@@ -99,6 +99,8 @@ CT_EVAL = ("Args = init:get_plain_arguments(), "
 CT_RESULT = re.compile(
     r'^\{beamc_ct,\{result,"([^"]+)",(pass|fail|skip|skip_closed_world|timeout),(.*)\}\}\s*$', re.M)
 CT_DONE = "{beamc_ct,done}"
+CT_START = re.compile(r'^\{beamc_ct,\{start,"([^"]+)"\}\}\s*$', re.M)
+CT_CLEANUP = re.compile(r'^\{beamc_ct,\{cleanup_fail,(.*)\}\}\s*$', re.M)
 ADAPTERS_OMIT = {f"{m}.beam" for m in (
     "application", "application_controller", "application_master", "code", "error_logger",
     "kernel", "logger", "peer", "user", "user_drv", "zstd")}
@@ -268,13 +270,15 @@ def scrubbed_env(extra: dict | None = None) -> dict:
     return env
 
 
-def run(cmd, cwd, log: Path, deadline: int, env=None) -> dict:
-    """Run cmd in its own process group; kill the whole group on timeout."""
+def run(cmd, cwd, log: Path, deadline: int, env=None, err: Path | None = None) -> dict:
+    """Run cmd in its own process group; kill the whole group on timeout. With `err`,
+    stderr goes there instead of into `log`."""
     t0 = time.monotonic()
-    with open(log, "ab") as out:
+    with open(log, "ab") as out, open(err if err else os.devnull, "ab") as errf:
         out.write(f"$ {' '.join(map(str, cmd))}\n".encode())
         out.flush()
-        proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=out,
+                                stderr=errf if err else subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, env=env if env is not None else scrubbed_env(),
                                 start_new_session=True)
         timed_out = False
@@ -369,8 +373,9 @@ def classify_run(out: dict, text: str, expected_min: int) -> tuple[str, dict]:
         return "missing_marker", {}
     c = counts(res)
     c["failures"] = res.get("failures", [])
-    if "test_helper" in res:
-        c["test_helper"] = res["test_helper"]
+    for k in ("test_helper", "cleanup_failures"):
+        if k in res:
+            c[k] = res[k]
     if c["failures"]:
         c["failure_clusters"] = failure_clusters(c["failures"])
     if "crash" in res:
@@ -784,38 +789,59 @@ def otp_run(prep, tools, log) -> tuple[dict, str]:
     return out, tail(log, RESULT_TAIL)
 
 
-def ct_run_all(prep, log: Path, base_cmd, env, label: str) -> tuple[dict, str]:
+def ct_suite_data(pdir: Path, suite: str) -> Path | None:
+    """`<Suite>_data/` next to the suite's source (suites may live in test/ subdirs)."""
+    test = pdir / "test"
+    for src in sorted(test.rglob(f"{suite}.erl")) if test.is_dir() else []:
+        d = src.with_name(f"{suite}_data")
+        if d.is_dir():
+            return d
+    return None
+
+
+def ct_run_all(prep, log: Path, base_cmd, env, label: str,
+               deadline: int = DEADLINES["otp_run"]) -> tuple[dict, str]:
     """Run every Common Test suite of the package as its own run of beamc_ct_runner (it
     halts when its suite is done) and fold the per-case results into one CRATER_RESULT,
     so CT packages are classified like the other runners. `base_cmd()` is the command
     before the runner's arguments: erl/the OTP-kernel executable take them after
-    `-extra`, an executable whose entry is the runner takes them directly."""
+    `-extra`, an executable whose entry is the runner takes them directly.
+
+    The runner reports on stderr, which is read on its own so a test's unterminated
+    stdout cannot swallow an event line; every case it started must report a result.
+    Each run gets its own copy of the suite's data dir (as run_otp_suites.py does), so
+    one engine's writes cannot leak into the other's run."""
     if log.exists():
         log.unlink()
     root = log.parent / f"ct-{label}"
     shutil.rmtree(root, ignore_errors=True)
     passed = failed = skipped = 0
     failures: list[str] = []
+    cleanup: list[str] = []
     ms, rss, timed_out_all = 0, 0, True
     for suite in prep["modules"]:
-        data = prep["pdir"] / "test" / f"{suite}_data"
-        if not data.is_dir():
-            data = root / suite / "data"
-            data.mkdir(parents=True, exist_ok=True)
-        priv = root / suite / "priv"
-        priv.mkdir(parents=True, exist_ok=True)
+        data, priv = root / suite / "data", root / suite / "priv"
+        priv.mkdir(parents=True)
+        assets = ct_suite_data(prep["pdir"], suite)
+        if assets:
+            shutil.copytree(assets, data, symlinks=True)
+        else:
+            data.mkdir()
         base = base_cmd()
         args = ["run", suite, f"{data}/", f"{priv}/", str(CT_CASE_CAP_MS)]
         cmd = base + (["-extra", *args] if "-eval" in map(str, base) else args)
-        slog = root / suite / "run.log"
-        out = run(cmd, prep["pdir"], slog, DEADLINES["otp_run"], env)
+        slog, elog = root / suite / "run.log", root / suite / "events.log"
+        out = run(cmd, prep["pdir"], slog, deadline, env, err=elog)
         ms += out["ms"]
         rss = max(rss, out["peak_rss_kb"] or 0)
         timed_out_all = timed_out_all and out["timeout"]
-        text = slog.read_text(errors="replace")
+        events = elog.read_text(errors="replace")
         with open(log, "a") as f:
-            f.write(text)
-        for key, status, detail in CT_RESULT.findall(text):
+            f.write(slog.read_text(errors="replace"))
+            f.write(events)
+        reported = set()
+        for key, status, detail in CT_RESULT.findall(events):
+            reported.add(key)
             if status == "pass":
                 passed += 1
             elif status in ("skip", "skip_closed_world"):
@@ -824,12 +850,25 @@ def ct_run_all(prep, log: Path, base_cmd, env, label: str) -> tuple[dict, str]:
                 failed += 1
                 if len(failures) < 5000:
                     failures.append(f"{suite}:{key}: {status} {detail}"[:1000])
-        if CT_DONE not in text:
-            failed += 1
+        for key in dict.fromkeys(CT_START.findall(events)):
+            if key not in reported:
+                failed += 1
+                failures.append(f"{suite}:{key}: started without a result")
+        for detail in CT_CLEANUP.findall(events):
+            cleanup.append(f"{suite}: {detail}"[:1000])
+        why = None
+        if CT_DONE not in events:
             why = "timeout" if out["timeout"] else f"exit {out['rc']}"
-            failures.append(f"{suite}: suite did not finish ({why}): {text[-300:]}"[:1000])
+        elif out["rc"] not in (0, None):
+            why = f"exit {out['rc']} after the suite was done"
+        if why:
+            failed += 1
+            tail_text = (events + slog.read_text(errors="replace"))[-300:]
+            failures.append(f"{suite}: suite did not finish cleanly ({why}): {tail_text}"[:1000])
     res = {"kind": "ct", "passed": passed, "failed": failed, "skipped": skipped,
            "failures": failures}
+    if cleanup:
+        res["cleanup_failures"] = cleanup
     summary = f"CRATER_RESULT {json.dumps(res)}\nCRATER_DONE\n"
     with open(log, "a") as f:
         f.write(summary)
@@ -954,7 +993,8 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
         pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
         argv = (lambda: [exe, "-boot", "/__beamrt__/bin/start", "-noshell", *pa,
                          "-eval", CT_EVAL]) if kernel == "otp" else (lambda: [exe])
-        r, text = ct_run_all(prep, rlog, argv, scrubbed_env(run_env), label)
+        r, text = ct_run_all(prep, rlog, argv, scrubbed_env(run_env), label,
+                             DEADLINES["beamc_run"])
     else:
         r = run(run_argv(exe, kernel), prep["pdir"], rlog, DEADLINES["beamc_run"],
                 scrubbed_env(run_env))
@@ -1009,7 +1049,9 @@ def caveats(rec: dict) -> list[str]:
     - `test_helper_not_replayed`: test_helper.exs side effects could not be compiled into
       BeamcCraterTestHelper.run/0, neither engine ran them;
     - `test_helper_failed:<engine>`: the replayed side effects raised on that engine (for
-      example code generated at run time, which the closed world cannot load)."""
+      example code generated at run time, which the closed world cannot load);
+    - `ct_cleanup_failed:<engine>`: a Common Test end_per_* callback failed there (the
+      cases still count; the cleanup failures are in `<engine>.cleanup_failures`)."""
     out = []
     otp = rec.get("otp") or {}
     if otp.get("first_attempt") and otp.get("status") == "pass":
@@ -1020,6 +1062,9 @@ def caveats(rec: dict) -> list[str]:
         th = (rec.get(label) or {}).get("test_helper")
         if th not in (None, "ok"):
             out.append(f"test_helper_failed:{label}")
+    for label in ("otp", "target", "baseline"):
+        if (rec.get(label) or {}).get("cleanup_failures"):
+            out.append(f"ct_cleanup_failed:{label}")
     return out
 
 
