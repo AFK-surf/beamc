@@ -1,4 +1,8 @@
-//! FIFO queues for migrating processes to the dirty schedulers.
+//! Queues for migrating processes to the dirty schedulers.
+//!
+//! The fallback mutex queue is strictly FIFO; the hot lock-free single-slot handoff allows
+//! bounded bypass (at most one concurrent job handed directly to the sole spinning worker)
+//! in exchange for zero mutex traffic on steady-state short dirty NIF calls.
 
 use crate::pad::CachePadded;
 use std::cell::UnsafeCell;
@@ -82,7 +86,6 @@ pub(crate) struct DirtyQueue<T> {
 
 struct QueueState<T> {
     jobs: VecDeque<T>,
-    spinning: bool,
     sleepers: usize,
     #[cfg(test)]
     park_entries: usize,
@@ -93,7 +96,6 @@ impl<T> DirtyQueue<T> {
         Self {
             state: Mutex::new(QueueState {
                 jobs: VecDeque::new(),
-                spinning: false,
                 sleepers: 0,
                 #[cfg(test)]
                 park_entries: 0,
@@ -135,12 +137,12 @@ impl<T> DirtyQueue<T> {
         let notify = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.jobs.push_back(job);
-            let first = state.jobs.len() == 1;
-            if first {
+            if state.jobs.len() == 1 {
                 self.has_work.store(true, Ordering::SeqCst);
             }
-            // A spinner can take one job. A burst still wakes sleeping peers.
-            state.sleepers != 0 && (!state.spinning || !first)
+            // The lock-free handoff above already absorbed any idle spinner, so a
+            // fallback enqueue wakes a sleeping peer whenever one is parked.
+            state.sleepers != 0
         };
         if notify {
             self.ready.notify_one();
@@ -202,6 +204,7 @@ impl<T> DirtyQueue<T> {
                     let mut preempted = false;
                     let mut yield_phase = false;
                     let mut handoff_hit = false;
+                    let mut claimed_spins = 0u32;
                     loop {
                         let hs = self.handoff.state.load(Ordering::Acquire);
                         if hs == HANDOFF_READY {
@@ -210,7 +213,14 @@ impl<T> DirtyQueue<T> {
                         }
                         if hs == HANDOFF_CLAIMED {
                             // A producer just claimed our slot and is writing the job (~ns).
-                            std::hint::spin_loop();
+                            // Yield every 64 spins so an OS-preempted producer under oversub
+                            // does not pin this worker for a full scheduling quantum.
+                            claimed_spins = claimed_spins.wrapping_add(1);
+                            if claimed_spins & 63 == 0 {
+                                std::thread::yield_now();
+                            } else {
+                                std::hint::spin_loop();
+                            }
                             continue;
                         }
                         if self.has_work.load(Ordering::SeqCst) {
@@ -263,8 +273,18 @@ impl<T> DirtyQueue<T> {
                             )
                             .is_err()
                     {
+                        // SAFETY / protocol invariant: only this single spinning worker may
+                        // transition `HANDOFF_WAITING -> HANDOFF_IDLE`; therefore CAS failure
+                        // proves a producer already won `HANDOFF_WAITING -> HANDOFF_CLAIMED`
+                        // (or already published `HANDOFF_READY`) and will finish writing `slot`.
+                        let mut wait_spins = 0u32;
                         while self.handoff.state.load(Ordering::Acquire) != HANDOFF_READY {
-                            std::hint::spin_loop();
+                            wait_spins = wait_spins.wrapping_add(1);
+                            if wait_spins & 63 == 0 {
+                                std::thread::yield_now();
+                            } else {
+                                std::hint::spin_loop();
+                            }
                         }
                         handoff_hit = true;
                     }
@@ -398,7 +418,7 @@ mod tests {
             assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), job);
         }
         wait_until_parked(&queue);
-        assert!(!queue.state.lock().unwrap().spinning);
+        assert_eq!(queue.handoff.state.load(Ordering::Acquire), HANDOFF_IDLE);
         queue.push(1024);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1024);
         worker.join().unwrap();
@@ -413,16 +433,21 @@ mod tests {
             thread::spawn(move || {
                 let mut worker = DirtyWorker::default();
                 tx.send(queue.pop(&mut worker)).unwrap();
-                tx.send(queue.pop(&mut worker)).unwrap();
             })
         };
         wait_until_parked(&queue);
-        // Simulate a spinner that has reserved the slot but is not currently scheduled.
-        queue.state.lock().unwrap().spinning = true;
+        // Simulate a spinner holding the lock-free handoff slot (`HANDOFF_WAITING`):
+        // the first push fills the handoff slot, and the second push must still fall back
+        // to the mutex queue and wake the parked peer for the backlog.
+        queue.handoff.state.store(HANDOFF_WAITING, Ordering::Release);
         queue.push(1);
         queue.push(2);
-        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 1);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 2);
+        assert_eq!(queue.handoff.state.load(Ordering::Acquire), HANDOFF_READY);
+        // Drain the simulated handoff slot and reset to IDLE.
+        let handed = unsafe { (*queue.handoff.slot.get()).take() };
+        queue.handoff.state.store(HANDOFF_IDLE, Ordering::Release);
+        assert_eq!(handed, Some(1));
         worker.join().unwrap();
     }
 
