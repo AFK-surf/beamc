@@ -270,3 +270,4 @@ import BeamcProofs.Opt.FullPassSound.Fold.InitializedReads
 import BeamcProofs.Opt.FullPassSound.Fold.Regression
 import BeamcProofs.Opt.FullPassSound.All12.NativeTcoFamily
 import BeamcProofs.Opt.Extracted.SinkLowering
+import BeamcProofs.Opt.Extracted.SinkVerified
