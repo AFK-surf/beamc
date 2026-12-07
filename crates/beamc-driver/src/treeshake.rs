@@ -88,6 +88,9 @@ const OTP_BOOT_HOOKS: &[&str] = &[
 pub struct TreeShakeConfig {
     /// Explicit root module names (all exports kept, e.g. from `--keep-app` or module-level API).
     pub roots: Vec<String>,
+    /// Explicit `--keep-app` application names (activate matching `{application, AppName, Props}`
+    /// conditional specs in embedded release boot tables).
+    pub keep_apps: Vec<String>,
     /// Explicit entry MFAs (`(module, function, arity)`, e.g. from `--entry` or default `main`).
     /// When provided without OTP boot, reachability starts from these exact functions rather than
     /// pulling in every unrelated export of the entry module or `erlang`/`error_handler`.
@@ -127,6 +130,28 @@ pub struct TreeShakeReport {
     pub pruned_functions: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConditionalEdgeKind {
+    /// Embedded `{application, AppName, Props}` spec: gated on `AppName` being started
+    /// (in `--keep-app` transitive closure when `--keep-app` is given, else any reachable atom).
+    AppSpec,
+    /// Elixir consolidated protocol `struct_impl_for/1` branch: gated on `StructMod` being
+    /// reachable from outside protocol dispatch.
+    ProtocolStruct,
+}
+
+#[derive(Clone)]
+struct ConditionalEdge {
+    kind: ConditionalEdgeKind,
+    guard_atom: String,
+    atoms: Vec<String>,
+    exports: Vec<(String, String, u32)>,
+}
+
+type CallArgAtoms = ((String, String, u32, usize), Vec<String>);
+type TrampolineEntry = ((String, u32), (String, String, u32));
+
+#[derive(Clone)]
 struct FuncSummary {
     local_calls: Vec<(usize, bool)>,
     ext_calls: Vec<(String, String, u32)>,
@@ -146,6 +171,14 @@ struct FuncSummary {
     /// neither `Msg` nor any intermediate `y` register escapes; flushed if `RegName` is ever
     /// registered or referenced in `value_atoms` (or if any dynamic `register/2` is reachable).
     guarded_sends: Vec<(String, Vec<String>)>,
+    /// Atom-gated conditional edges (embedded `{application, App, Props}` specs and Elixir
+    /// consolidated protocol `struct_impl_for/1` dispatch branches), activated once `guard_atom`
+    /// is reached from outside the conditional edge.
+    conditional_edges: Vec<ConditionalEdge>,
+    /// Atoms/literals passed directly as argument `arg_idx` of external call `(M, F, A)`;
+    /// skipped during BFS if `(M, F, A, arg_idx)` is proven to forward exclusively to a
+    /// non-module BIF storage/lookup key argument (e.g. `defdelegate` over `persistent_term`).
+    call_arg_atoms: Vec<CallArgAtoms>,
 }
 
 struct ModuleIndex {
@@ -153,6 +186,9 @@ struct ModuleIndex {
     has_functions: bool,
     fallback_atoms: Vec<String>,
     functions: Vec<FuncSummary>,
+    /// Pure tail-call trampolines (`defdelegate`) `((fun, arity) -> (target_mod, target_fun, arity))`
+    /// for interprocedural non-module storage-key argument propagation.
+    trampolines: Vec<TrampolineEntry>,
     /// Function name -> `(arity, func_idx)` pairs for zero-allocation `&str` MFA lookups.
     mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>>,
     exports: Vec<(usize, String, u32)>,
@@ -263,16 +299,30 @@ fn atom_str(m: &BeamModule, idx: u32) -> Option<&str> {
 /// Iteratively walk an ETF term arena without OS-stack recursion:
 /// - `EtfNode::Export { module, function, arity }` records an exact MFA call target.
 /// - `EtfNode::NativeRecord { module, values, .. }` records `module` and scans field values.
-/// - Inside an OTP `.app` spec tuple `{application, AppName, Props}`, skips `{modules, [...]}`
-///   (matching `parse_app_file` so embedded release app specs do not defeat tree-shaking).
+/// - Inside an OTP `.app` spec tuple `{application, AppName, Props}`, records a conditional
+///   edge gated on `AppName` (still skipping `{modules, [...]}` matching `parse_app_file`),
+///   so embedded release `.app` tables only pull in `{mod, ...}` and `{applications, ...}`
+///   for applications that are actually started or referenced.
 fn collect_etf_refs(
     term: &EtfTerm,
     atoms_out: &mut HashSet<String>,
     exports_out: &mut HashSet<(String, String, u32)>,
+    cond_edges_out: Option<&mut Vec<ConditionalEdge>>,
 ) {
     if term.nodes.is_empty() {
         return;
     }
+    collect_etf_refs_from_node(term, term.root, false, atoms_out, exports_out, cond_edges_out);
+}
+
+fn collect_etf_refs_from_node(
+    term: &EtfTerm,
+    start_node: u32,
+    start_in_app_props: bool,
+    atoms_out: &mut HashSet<String>,
+    exports_out: &mut HashSet<(String, String, u32)>,
+    mut cond_edges_out: Option<&mut Vec<ConditionalEdge>>,
+) {
     let is_atom = |id: u32, expected: &str| -> bool {
         matches!(term.nodes.get(id as usize), Some(EtfNode::Atom(s)) if s == expected)
     };
@@ -284,7 +334,7 @@ fn collect_etf_refs(
     };
 
     // Work items: `(node_id, in_app_props_list)`.
-    let mut stack: Vec<(u32, bool)> = vec![(term.root, false)];
+    let mut stack: Vec<(u32, bool)> = vec![(start_node, start_in_app_props)];
     while let Some((id, in_app_props)) = stack.pop() {
         let Some(node) = term.nodes.get(id as usize) else {
             continue;
@@ -313,9 +363,9 @@ fn collect_etf_refs(
                 }
             }
             EtfNode::Tuple(elems) => {
-                // `{application, AppName, Props}` where `Props` is a list: preserve `AppName`
-                // and descend into `Props` with `in_app_props = true` so `{modules, [...]}` is
-                // skipped (matching `parse_app_file`).
+                // `{application, AppName, Props}` where `Props` is a list: when `cond_edges_out`
+                // is provided, gate `Props` (excluding `{modules, [...]}`) on `AppName` becoming
+                // reachable from outside this spec; otherwise preserve `AppName` and descend.
                 if elems.len() == 3
                     && is_atom(elems[0], "application")
                     && atom_at(elems[1]).is_some()
@@ -324,6 +374,28 @@ fn collect_etf_refs(
                         Some(EtfNode::Cons { .. } | EtfNode::Nil)
                     )
                 {
+                    if let Some(cond_out) = cond_edges_out.as_deref_mut() {
+                        let app_name = atom_at(elems[1]).unwrap().to_owned();
+                        let mut sub_atoms = HashSet::new();
+                        let mut sub_exports = HashSet::new();
+                        collect_etf_refs_from_node(
+                            term,
+                            elems[2],
+                            true,
+                            &mut sub_atoms,
+                            &mut sub_exports,
+                            Some(cond_out),
+                        );
+                        if !sub_atoms.is_empty() || !sub_exports.is_empty() {
+                            cond_out.push(ConditionalEdge {
+                                kind: ConditionalEdgeKind::AppSpec,
+                                guard_atom: app_name,
+                                atoms: sub_atoms.into_iter().collect(),
+                                exports: sub_exports.into_iter().collect(),
+                            });
+                        }
+                        continue;
+                    }
                     stack.push((elems[2], true));
                     stack.push((elems[1], false));
                     continue;
@@ -357,9 +429,37 @@ fn collect_etf_refs(
     }
 }
 
+/// Returns `true` when `term` is an Elixir consolidated protocol `__protocol__(:impls)` literal:
+/// `{consolidated, [Atom1, Atom2, ...]}` (pure reflection metadata listing all implementing types).
+fn is_consolidated_impls_literal(term: &EtfTerm) -> bool {
+    let Some(EtfNode::Tuple(elems)) = term.nodes.get(term.root as usize) else {
+        return false;
+    };
+    if elems.len() != 2 {
+        return false;
+    }
+    if !matches!(term.nodes.get(elems[0] as usize), Some(EtfNode::Atom(s)) if s == "consolidated") {
+        return false;
+    }
+    let mut cur = elems[1];
+    loop {
+        match term.nodes.get(cur as usize) {
+            Some(EtfNode::Nil) => return true,
+            Some(EtfNode::Cons { head, tail }) => {
+                if !matches!(term.nodes.get(*head as usize), Some(EtfNode::Atom(_))) {
+                    return false;
+                }
+                cur = *tail;
+            }
+            _ => return false,
+        }
+    }
+}
+
 struct CachedLitRefs {
     atoms: Vec<String>,
     exports: Vec<(String, String, u32)>,
+    cond_edges: Vec<ConditionalEdge>,
 }
 
 /// Iteratively collect value-producing atoms and `LiteralRef` indices from a `BeamArg`,
@@ -371,6 +471,7 @@ fn collect_arg_refs(
     lit_cache: &mut [Option<CachedLitRefs>],
     atoms_out: &mut HashSet<String>,
     exports_out: &mut HashSet<(String, String, u32)>,
+    mut cond_edges_out: Option<&mut Vec<ConditionalEdge>>,
 ) {
     let mut stack = vec![arg];
     while let Some(a) = stack.pop() {
@@ -386,12 +487,14 @@ fn collect_arg_refs(
                     if lit_cache[li].is_none() {
                         let mut la = HashSet::new();
                         let mut le = HashSet::new();
+                        let mut lc = Vec::new();
                         if let Some(term) = &decoded_lits[li] {
-                            collect_etf_refs(term, &mut la, &mut le);
+                            collect_etf_refs(term, &mut la, &mut le, Some(&mut lc));
                         }
                         lit_cache[li] = Some(CachedLitRefs {
                             atoms: la.into_iter().collect(),
                             exports: le.into_iter().collect(),
+                            cond_edges: lc,
                         });
                     }
                     if let Some(cached) = &lit_cache[li] {
@@ -400,6 +503,19 @@ fn collect_arg_refs(
                         }
                         for e in &cached.exports {
                             exports_out.insert(e.clone());
+                        }
+                        if let Some(cond_out) = cond_edges_out.as_deref_mut() {
+                            cond_out.extend(cached.cond_edges.iter().cloned());
+                        } else {
+                            for ce in &cached.cond_edges {
+                                atoms_out.insert(ce.guard_atom.clone());
+                                for a in &ce.atoms {
+                                    atoms_out.insert(a.clone());
+                                }
+                                for e in &ce.exports {
+                                    exports_out.insert(e.clone());
+                                }
+                            }
                         }
                     }
                 }
@@ -867,6 +983,7 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
             | ("erlang", "monitor", 2, 0 | 1)
             | ("erlang", "monitor", 3, 0 | 1)
             | ("erlang", "get", 1, 0)
+            | ("erlang", "put", 2, 0)
             | ("erlang", "erase", 1, 0)
             | ("erlang", "display", 1, 0)
             // Argument 1 of `spawn*`/`apply/3` is the target function name, never a module name.
@@ -880,6 +997,15 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
             | ("persistent_term", "get", 2, 0)
             | ("persistent_term", "erase", 1, 0)
             | ("persistent_term", "put", 2, 0)
+            // ETS table name/id argument (arg 0) is strictly a storage table identifier.
+            | ("ets", "lookup" | "insert" | "insert_new" | "delete" | "delete_object"
+                | "lookup_element" | "member" | "update_counter" | "update_element"
+                | "whereis" | "info" | "new" | "tab2list" | "first" | "next"
+                | "select" | "match" | "match_object", _, 0)
+            // Application env key (arg 1) is strictly a config lookup key; arg 0 (AppName) is kept
+            // so `{application, AppName, Props}` specs activate for referenced applications.
+            | ("application", "get_env" | "fetch_env" | "get_key" | "unset_env" | "set_env", _, 1)
+            | ("Elixir.Application", "get_env" | "fetch_env" | "fetch_env!" | "put_env" | "delete_env", _, 1)
             // `io_lib:format/2` only formats its argument list into text, never dispatches modules.
             | ("io_lib", "format", 2, 1)
     )
@@ -974,6 +1100,9 @@ enum MoveAtomUse {
     /// Consumed exclusively as arg 0 (`Mod`) of `erlang:spawn*`/`apply/3` with statically known
     /// arg 1 (`Fun`).
     CallModFun(String),
+    /// Consumed exclusively as argument `arg_idx` of external call `(mod, fun, arity)`;
+    /// may be skipped during BFS if proven to be a `defdelegate` wrapper over a non-module BIF arg.
+    CallArg(String, String, u32, usize),
     /// May escape to arbitrary code (treat as full module reference).
     Escape,
 }
@@ -1060,6 +1189,14 @@ fn classify_move_atom_consumer(
                                 {
                                     return MoveAtomUse::CallModFun(target_fun);
                                 }
+                            }
+                            if reg < imp.arity {
+                                return MoveAtomUse::CallArg(
+                                    im.to_owned(),
+                                    ifun.to_owned(),
+                                    imp.arity,
+                                    reg as usize,
+                                );
                             }
                         }
                     }
@@ -1158,7 +1295,7 @@ fn extract_module_index(
             }
         }
         for lit in decoded_lits.iter().flatten() {
-            collect_etf_refs(lit, &mut atoms, &mut exports_tmp);
+            collect_etf_refs(lit, &mut atoms, &mut exports_tmp, None);
         }
         for (em, _, _) in exports_tmp {
             atoms.insert(em);
@@ -1173,6 +1310,7 @@ fn extract_module_index(
             has_functions: false,
             fallback_atoms: atoms.into_iter().collect(),
             functions: Vec::new(),
+            trampolines: Vec::new(),
             mfa_to_func: Default::default(),
             exports: Vec::new(),
             on_load: None,
@@ -1203,9 +1341,60 @@ fn extract_module_index(
         }
     }
 
+    let is_elixir_protocol = m.name.starts_with("Elixir.")
+        && m.exports
+            .iter()
+            .any(|e| atom_str(&m, e.fun_atom) == Some("__protocol__") && e.arity == 1);
+
     let mut functions = Vec::with_capacity(raw_funcs.len());
+    let mut trampolines: Vec<TrampolineEntry> = Vec::new();
     for (cur_fi, rf) in raw_funcs.iter().enumerate() {
         let body = &m.code[rf.start..rf.end];
+        // Detect pure `defdelegate` tail-call trampolines:
+        // `[label, line*, func_info, label, line*, call_ext_only(Arity, {M, F, Arity})]`.
+        {
+            let mut seen_func_info = false;
+            let mut seen_entry_label = false;
+            let mut target: Option<(String, String, u32)> = None;
+            let mut pure = true;
+            for ins in body {
+                match ins.opcode {
+                    opcodes::OP_LINE
+                    | opcodes::OP_EXECUTABLE_LINE
+                    | opcodes::OP_DEBUG_LINE => {}
+                    opcodes::OP_FUNC_INFO if !seen_func_info => seen_func_info = true,
+                    opcodes::OP_LABEL if !seen_func_info => {}
+                    opcodes::OP_LABEL if seen_func_info && !seen_entry_label => {
+                        seen_entry_label = true;
+                    }
+                    opcodes::OP_CALL_EXT_ONLY if seen_entry_label && target.is_none() => {
+                        if let Some(BeamArg::Unsigned(imp_idx)) = ins.args.get(1) {
+                            if let Some(imp) = m.imports.get(*imp_idx as usize) {
+                                if imp.arity == rf.arity {
+                                    if let (Some(im), Some(ifun)) =
+                                        (atom_str(&m, imp.mod_atom), atom_str(&m, imp.fun_atom))
+                                    {
+                                        target = Some((im.to_owned(), ifun.to_owned(), imp.arity));
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        pure = false;
+                        break;
+                    }
+                    _ => {
+                        pure = false;
+                        break;
+                    }
+                }
+            }
+            if pure {
+                if let Some(t) = target {
+                    trampolines.push(((rf.name.clone(), rf.arity), t));
+                }
+            }
+        }
         let mut label_pos_cache: Option<HashMap<u32, usize>> = None;
         let build_label_pos = |body: &[BeamInstr]| -> HashMap<u32, usize> {
             let mut map = HashMap::new();
@@ -1227,6 +1416,85 @@ fn extract_module_index(
         let mut registered_names: HashSet<String> = HashSet::new();
         let mut has_dynamic_register = false;
         let mut guarded_sends: Vec<(String, Vec<String>)> = Vec::new();
+        let mut conditional_edges: Vec<ConditionalEdge> = Vec::new();
+        let mut call_arg_atoms: Vec<CallArgAtoms> = Vec::new();
+
+        // For Elixir consolidated protocols (`struct_impl_for/1` / `impl_for/1`), map each
+        // `select_val(Reg, Fail, [Atom(Struct) -> Label])` branch that immediately returns an
+        // impl module atom (`move {atom, ImplMod}, x0; return`) into a conditional edge gated
+        // on `Struct` becoming reachable from outside protocol dispatch.
+        let mut cond_move_positions: HashSet<usize> = HashSet::new();
+        if is_elixir_protocol
+            && matches!(rf.name.as_str(), "struct_impl_for" | "impl_for")
+            && rf.arity == 1
+        {
+            let label_pos = label_pos_cache.get_or_insert_with(|| build_label_pos(body));
+            for ins in body {
+                if ins.opcode != opcodes::OP_SELECT_VAL {
+                    continue;
+                }
+                let Some(BeamArg::List(pairs)) = ins.args.get(2) else {
+                    continue;
+                };
+                let mut k = 0;
+                while k + 1 < pairs.len() {
+                    if let (BeamArg::Atom(struct_ai), BeamArg::Label(lbl)) =
+                        (&pairs[k], &pairs[k + 1])
+                    {
+                        if let (Some(struct_atom), Some(&pos)) =
+                            (atom_str(&m, *struct_ai), label_pos.get(lbl))
+                        {
+                            let no_fallthrough = pos == 0
+                                || matches!(
+                                    body[pos - 1].opcode,
+                                    opcodes::OP_RETURN
+                                        | opcodes::OP_JUMP
+                                        | opcodes::OP_CALL_ONLY
+                                        | opcodes::OP_CALL_LAST
+                                        | opcodes::OP_CALL_EXT_ONLY
+                                        | opcodes::OP_CALL_EXT_LAST
+                                        | opcodes::OP_APPLY_LAST
+                                        | opcodes::OP_SELECT_VAL
+                                        | opcodes::OP_SELECT_TUPLE_ARITY
+                                );
+                            if no_fallthrough {
+                                let mut mp = pos + 1;
+                                while mp < body.len()
+                                    && matches!(
+                                        body[mp].opcode,
+                                        opcodes::OP_LINE
+                                            | opcodes::OP_EXECUTABLE_LINE
+                                            | opcodes::OP_DEBUG_LINE
+                                    )
+                                {
+                                    mp += 1;
+                                }
+                                if let Some(move_ins) = body.get(mp) {
+                                    if move_ins.opcode == opcodes::OP_MOVE {
+                                        if let [BeamArg::Atom(impl_ai), dst] =
+                                            move_ins.args.as_slice()
+                                        {
+                                            if is_x0(dst) && is_immediate_return(body, mp) {
+                                                if let Some(impl_atom) = atom_str(&m, *impl_ai) {
+                                                    conditional_edges.push(ConditionalEdge {
+                                                        kind: ConditionalEdgeKind::ProtocolStruct,
+                                                        guard_atom: struct_atom.to_owned(),
+                                                        atoms: vec![impl_atom.to_owned()],
+                                                        exports: Vec::new(),
+                                                    });
+                                                    cond_move_positions.insert(mp);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    k += 2;
+                }
+            }
+        }
 
         let mut i = 0;
         while i < body.len() {
@@ -1274,6 +1542,7 @@ fn extract_module_index(
                                         &mut lit_cache,
                                         &mut deferred_atoms,
                                         &mut ext_calls,
+                                        None,
                                     );
                                 }
                             }
@@ -1300,15 +1569,25 @@ fn extract_module_index(
             // - Otherwise, record `Name` in `value_atoms` (including `m.name`, so self-references
             //   in `?MODULE`, `{?MODULE, F, A}`, literals, and map values all soundly expand).
             if op == opcodes::OP_MOVE {
+                if cond_move_positions.contains(&i) {
+                    i += 1;
+                    continue;
+                }
                 if let [BeamArg::LiteralRef(lit_idx), dst] = instr.args.as_slice() {
-                    if let Some(reg) = xreg_num(dst) {
-                        if matches!(
-                            classify_move_atom_consumer(body, i, reg, "", &m),
-                            MoveAtomUse::Skip
-                        ) {
-                            i += 1;
-                            continue;
+                    if is_elixir_protocol
+                        && rf.name == "__protocol__"
+                        && rf.arity == 1
+                        && is_x0(dst)
+                        && is_immediate_return(body, i)
+                    {
+                        if let Some(Some(term)) = decoded_lits.get(*lit_idx as usize) {
+                            if is_consolidated_impls_literal(term) {
+                                i += 1;
+                                continue;
+                            }
                         }
+                    }
+                    if let Some(reg) = xreg_num(dst) {
                         if reg == 2
                             && straight_line_error_exit_kind(body, i, &m)
                                 == Some(ErrorExitKind::Error3)
@@ -1320,6 +1599,33 @@ fn extract_module_index(
                                     continue;
                                 }
                             }
+                        }
+                        match classify_move_atom_consumer(body, i, reg, "", &m) {
+                            MoveAtomUse::Skip => {
+                                i += 1;
+                                continue;
+                            }
+                            MoveAtomUse::CallArg(cm, cf, ca, arg_idx) => {
+                                let mut tmp_atoms = HashSet::new();
+                                collect_arg_refs(
+                                    &instr.args[0],
+                                    &m,
+                                    &decoded_lits,
+                                    &mut lit_cache,
+                                    &mut tmp_atoms,
+                                    &mut ext_calls,
+                                    Some(&mut conditional_edges),
+                                );
+                                if !tmp_atoms.is_empty() {
+                                    call_arg_atoms.push((
+                                        (cm, cf, ca, arg_idx),
+                                        tmp_atoms.into_iter().collect(),
+                                    ));
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -1337,6 +1643,10 @@ fn extract_module_index(
                             }
                             MoveAtomUse::CallModFun(target_fun) => {
                                 mod_fun_calls.insert((s.to_owned(), target_fun));
+                            }
+                            MoveAtomUse::CallArg(cm, cf, ca, arg_idx) => {
+                                call_arg_atoms
+                                    .push(((cm, cf, ca, arg_idx), vec![s.to_owned()]));
                             }
                             MoveAtomUse::Escape => {
                                 value_atoms.insert(s.to_owned());
@@ -1403,6 +1713,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                     }
                 }
@@ -1437,6 +1748,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                     }
                 }
@@ -1470,6 +1782,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                     }
                 }
@@ -1484,6 +1797,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                     }
                     if let Some(BeamArg::List(kvs)) = instr.args.get(5) {
@@ -1496,6 +1810,7 @@ fn extract_module_index(
                                 &mut lit_cache,
                                 &mut value_atoms,
                                 &mut ext_calls,
+                                Some(&mut conditional_edges),
                             );
                             k += 2;
                         }
@@ -1520,6 +1835,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                         collect_arg_refs(
                             tail,
@@ -1528,6 +1844,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                     }
                 }
@@ -1550,6 +1867,7 @@ fn extract_module_index(
                                     &mut lit_cache,
                                     &mut value_atoms,
                                     &mut ext_calls,
+                                    Some(&mut conditional_edges),
                                 );
                                 i += 1;
                                 continue;
@@ -1570,6 +1888,7 @@ fn extract_module_index(
                                 &mut lit_cache,
                                 &mut value_atoms,
                                 &mut ext_calls,
+                                Some(&mut conditional_edges),
                             );
                         }
                     }
@@ -1584,6 +1903,7 @@ fn extract_module_index(
                             &mut lit_cache,
                             &mut value_atoms,
                             &mut ext_calls,
+                            Some(&mut conditional_edges),
                         );
                     }
                 }
@@ -1609,6 +1929,8 @@ fn extract_module_index(
             registered_names: registered_names.into_iter().collect(),
             has_dynamic_register,
             guarded_sends,
+            conditional_edges,
+            call_arg_atoms,
         });
     }
 
@@ -1645,6 +1967,7 @@ fn extract_module_index(
                 &mut lit_cache,
                 &mut rec_atoms,
                 &mut rec_exports,
+                None,
             );
         }
     }
@@ -1654,6 +1977,7 @@ fn extract_module_index(
         has_functions: true,
         fallback_atoms: Vec::new(),
         functions,
+        trampolines,
         mfa_to_func,
         exports,
         on_load,
@@ -2433,6 +2757,16 @@ pub fn resolve_keep_apps(
     app_names: &[String],
     search_dirs: &[PathBuf],
 ) -> Result<Vec<String>, CompileError> {
+    let (mods, _) = resolve_keep_apps_with_names(app_names, search_dirs)?;
+    Ok(mods)
+}
+
+/// Like [`resolve_keep_apps`], also returning the deduplicated transitive set of resolved
+/// application names (for gating embedded `{application, AppName, Props}` specs).
+pub fn resolve_keep_apps_with_names(
+    app_names: &[String],
+    search_dirs: &[PathBuf],
+) -> Result<(Vec<String>, Vec<String>), CompileError> {
     let mut extra_dirs: Vec<PathBuf> = search_dirs.to_vec();
     let mut queue: VecDeque<(String, bool, bool)> = VecDeque::new();
     for raw in app_names {
@@ -2522,7 +2856,9 @@ pub fn resolve_keep_apps(
         }
     }
 
-    Ok(root_mods)
+    let mut resolved_apps: Vec<String> = loaded.into_iter().collect();
+    resolved_apps.sort();
+    Ok((root_mods, resolved_apps))
 }
 
 /// Compute the closed-world reachable subset of `raw_beams` via function-level bytecode
@@ -2603,6 +2939,35 @@ fn tree_shake_indexed(
         name_to_indices.entry(m.name.as_str()).or_default().push(idx);
     }
 
+    // Interprocedural fixed-point propagation of non-module storage-key arguments across
+    // pure `defdelegate` tail-call trampolines (`M:F/A -> TM:TF/A`).
+    let mut trampoline_map: crate::FastMap<(&str, &str, u32), (&str, &str, u32)> =
+        Default::default();
+    for m in &modules {
+        for ((f, a), (tm, tf, ta)) in &m.trampolines {
+            trampoline_map.insert((m.name.as_str(), f.as_str(), *a), (tm.as_str(), tf.as_str(), *ta));
+        }
+    }
+    let mut non_module_args: crate::FastSet<(&str, &str, u32, usize)> = Default::default();
+    for (&(m, f, a), &target) in &trampoline_map {
+        // Follow trampoline chain (bounded to 8 hops to avoid cycles).
+        let mut cur = target;
+        let mut hops = 0;
+        while hops < 8 {
+            if let Some(&next) = trampoline_map.get(&cur) {
+                cur = next;
+                hops += 1;
+            } else {
+                break;
+            }
+        }
+        for arg_idx in 0..(a as usize) {
+            if is_non_module_bif_arg(cur.0, cur.1, cur.2, arg_idx) {
+                non_module_args.insert((m, f, a, arg_idx));
+            }
+        }
+    }
+
     #[derive(Clone, Copy)]
     enum WorkItem {
         ModuleAllExports(usize),
@@ -2639,6 +3004,34 @@ fn tree_shake_indexed(
         .collect();
     let mut dynamic_register = false;
     let mut pending_guarded_sends: crate::FastMap<&str, Vec<&str>> = Default::default();
+    let mut reachable_atoms: crate::FastSet<&str> = Default::default();
+    let mut started_apps: crate::FastSet<&str> = Default::default();
+    let strict_keep_apps = !config.keep_apps.is_empty();
+    let mut pending_cond_edges: crate::FastMap<&str, Vec<&ConditionalEdge>> = Default::default();
+    let mut pending_app_specs: crate::FastMap<&str, Vec<&ConditionalEdge>> = Default::default();
+    let mut atom_queue: VecDeque<&str> = VecDeque::new();
+    let mut app_queue: VecDeque<&str> = VecDeque::new();
+    for app in &config.keep_apps {
+        let trimmed = app.trim();
+        if !trimmed.is_empty() {
+            if started_apps.insert(trimmed) {
+                app_queue.push_back(trimmed);
+            }
+            if reachable_atoms.insert(trimmed) {
+                atom_queue.push_back(trimmed);
+            }
+        }
+    }
+    for root in &config.roots {
+        if reachable_atoms.insert(root.as_str()) {
+            atom_queue.push_back(root.as_str());
+        }
+    }
+    for (m, _, _) in &config.entry_mfas {
+        if reachable_atoms.insert(m.as_str()) {
+            atom_queue.push_back(m.as_str());
+        }
+    }
 
     let enqueue_module = |name: &str,
                           name_to_indices: &crate::FastMap<&str, Vec<usize>>,
@@ -2731,9 +3124,18 @@ fn tree_shake_indexed(
     }
 
     // 3. OTP `.boot` script ETF atoms (`--keep-boot`).
+    let mut boot_atoms_all: Vec<HashSet<String>> = Vec::with_capacity(config.boot_etf.len());
     for boot_raw in &config.boot_etf {
-        let boot_atoms = extract_boot_atoms(boot_raw)?;
-        for atom in &boot_atoms {
+        boot_atoms_all.push(extract_boot_atoms(boot_raw)?);
+    }
+    for boot_atoms in &boot_atoms_all {
+        for atom in boot_atoms {
+            if started_apps.insert(atom.as_str()) {
+                app_queue.push_back(atom.as_str());
+            }
+            if reachable_atoms.insert(atom.as_str()) {
+                atom_queue.push_back(atom.as_str());
+            }
             enqueue_module(
                 atom.as_str(),
                 &name_to_indices,
@@ -2869,6 +3271,9 @@ fn tree_shake_indexed(
                     &tags_escaped,
                     &mut worklist,
                 );
+                if reachable_atoms.insert(modules[mod_idx].name.as_str()) {
+                    atom_queue.push_back(modules[mod_idx].name.as_str());
+                }
                 if let Some(uh_fi) = modules[mod_idx].lookup_mfa("$handle_undefined_function", 2) {
                     if !visited_func[mod_idx][uh_fi] || !tags_escaped[mod_idx][uh_fi] {
                         worklist.push_back(WorkItem::Func {
@@ -2884,6 +3289,9 @@ fn tree_shake_indexed(
                     dynamic_register = true;
                     for (_, deferred) in pending_guarded_sends.drain() {
                         for a in deferred {
+                            if reachable_atoms.insert(a) {
+                                atom_queue.push_back(a);
+                            }
                             enqueue_module(
                                 a,
                                 &name_to_indices,
@@ -2892,6 +3300,9 @@ fn tree_shake_indexed(
                             );
                         }
                     }
+                }
+                if reachable_atoms.insert(modules[mod_idx].name.as_str()) {
+                    atom_queue.push_back(modules[mod_idx].name.as_str());
                 }
                 mark_module_visited(
                     mod_idx,
@@ -2907,6 +3318,9 @@ fn tree_shake_indexed(
                 let m = &modules[mod_idx];
                 if !m.has_functions {
                     for atom in &m.fallback_atoms {
+                        if reachable_atoms.insert(atom.as_str()) {
+                            atom_queue.push_back(atom.as_str());
+                        }
                         enqueue_module(
                             atom.as_str(),
                             &name_to_indices,
@@ -2942,10 +3356,16 @@ fn tree_shake_indexed(
                     &tags_escaped,
                     &mut worklist,
                 );
+                if reachable_atoms.insert(modules[mod_idx].name.as_str()) {
+                    atom_queue.push_back(modules[mod_idx].name.as_str());
+                }
                 let f = &modules[mod_idx].functions[func_idx];
                 if !tag_consumed && !tags_escaped[mod_idx][func_idx] {
                     tags_escaped[mod_idx][func_idx] = true;
                     for tag in &f.returned_tags {
+                        if reachable_atoms.insert(tag.as_str()) {
+                            atom_queue.push_back(tag.as_str());
+                        }
                         enqueue_module(
                             tag.as_str(),
                             &name_to_indices,
@@ -3111,9 +3531,15 @@ fn tree_shake_indexed(
                         }
                     }
                     for atom in &f.value_atoms {
+                        if reachable_atoms.insert(atom.as_str()) {
+                            atom_queue.push_back(atom.as_str());
+                        }
                         if registered_names.insert(atom.as_str()) {
                             if let Some(deferred) = pending_guarded_sends.remove(atom.as_str()) {
                                 for a in deferred {
+                                    if reachable_atoms.insert(a) {
+                                        atom_queue.push_back(a);
+                                    }
                                     enqueue_module(
                                         a,
                                         &name_to_indices,
@@ -3132,6 +3558,42 @@ fn tree_shake_indexed(
                     }
                 } else {
                     for atom in &f.value_atoms {
+                        if reachable_atoms.insert(atom.as_str()) {
+                            atom_queue.push_back(atom.as_str());
+                        }
+                        enqueue_module(
+                            atom.as_str(),
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &mut worklist,
+                        );
+                    }
+                }
+                for ((cm, cf, ca, arg_idx), atoms) in &f.call_arg_atoms {
+                    if is_non_module_bif_arg(cm.as_str(), cf.as_str(), *ca, *arg_idx)
+                        || non_module_args.contains(&(cm.as_str(), cf.as_str(), *ca, *arg_idx))
+                    {
+                        continue;
+                    }
+                    for atom in atoms {
+                        if reachable_atoms.insert(atom.as_str()) {
+                            atom_queue.push_back(atom.as_str());
+                        }
+                        if !dynamic_register && registered_names.insert(atom.as_str()) {
+                            if let Some(deferred) = pending_guarded_sends.remove(atom.as_str()) {
+                                for a in deferred {
+                                    if reachable_atoms.insert(a) {
+                                        atom_queue.push_back(a);
+                                    }
+                                    enqueue_module(
+                                        a,
+                                        &name_to_indices,
+                                        &mut all_exports_queued,
+                                        &mut worklist,
+                                    );
+                                }
+                            }
+                        }
                         enqueue_module(
                             atom.as_str(),
                             &name_to_indices,
@@ -3143,6 +3605,9 @@ fn tree_shake_indexed(
                 for (reg_target, atoms) in &f.guarded_sends {
                     if dynamic_register || registered_names.contains(reg_target.as_str()) {
                         for a in atoms {
+                            if reachable_atoms.insert(a.as_str()) {
+                                atom_queue.push_back(a.as_str());
+                            }
                             enqueue_module(
                                 a.as_str(),
                                 &name_to_indices,
@@ -3155,6 +3620,139 @@ fn tree_shake_indexed(
                             .entry(reg_target.as_str())
                             .or_default()
                             .extend(atoms.iter().map(String::as_str));
+                    }
+                }
+                for ce in &f.conditional_edges {
+                    let active = match ce.kind {
+                        ConditionalEdgeKind::AppSpec if strict_keep_apps => {
+                            started_apps.contains(ce.guard_atom.as_str())
+                        }
+                        ConditionalEdgeKind::AppSpec => true,
+                        ConditionalEdgeKind::ProtocolStruct => {
+                            reachable_atoms.contains(ce.guard_atom.as_str())
+                        }
+                    };
+                    if active {
+                        if ce.kind == ConditionalEdgeKind::AppSpec && !strict_keep_apps {
+                            if reachable_atoms.insert(ce.guard_atom.as_str()) {
+                                atom_queue.push_back(ce.guard_atom.as_str());
+                            }
+                            enqueue_module(
+                                ce.guard_atom.as_str(),
+                                &name_to_indices,
+                                &mut all_exports_queued,
+                                &mut worklist,
+                            );
+                        }
+                        for a in &ce.atoms {
+                            if ce.kind == ConditionalEdgeKind::AppSpec && started_apps.insert(a.as_str()) {
+                                app_queue.push_back(a.as_str());
+                            }
+                            if reachable_atoms.insert(a.as_str()) {
+                                atom_queue.push_back(a.as_str());
+                            }
+                            enqueue_module(
+                                a.as_str(),
+                                &name_to_indices,
+                                &mut all_exports_queued,
+                                &mut worklist,
+                            );
+                        }
+                        for (em, ef, ea) in &ce.exports {
+                            if reachable_atoms.insert(em.as_str()) {
+                                atom_queue.push_back(em.as_str());
+                            }
+                            enqueue_mfa(
+                                em.as_str(),
+                                ef.as_str(),
+                                *ea,
+                                &modules,
+                                &name_to_indices,
+                                &mut all_exports_queued,
+                                &visited_func,
+                                &tags_escaped,
+                                &mut worklist,
+                            );
+                        }
+                    } else if ce.kind == ConditionalEdgeKind::AppSpec && strict_keep_apps {
+                        pending_app_specs
+                            .entry(ce.guard_atom.as_str())
+                            .or_default()
+                            .push(ce);
+                    } else {
+                        pending_cond_edges
+                            .entry(ce.guard_atom.as_str())
+                            .or_default()
+                            .push(ce);
+                    }
+                }
+            }
+        }
+        while let Some(act_app) = app_queue.pop_front() {
+            if let Some(edges) = pending_app_specs.remove(act_app) {
+                for ce in edges {
+                    for a in &ce.atoms {
+                        if started_apps.insert(a.as_str()) {
+                            app_queue.push_back(a.as_str());
+                        }
+                        if reachable_atoms.insert(a.as_str()) {
+                            atom_queue.push_back(a.as_str());
+                        }
+                        enqueue_module(
+                            a.as_str(),
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &mut worklist,
+                        );
+                    }
+                    for (em, ef, ea) in &ce.exports {
+                        if reachable_atoms.insert(em.as_str()) {
+                            atom_queue.push_back(em.as_str());
+                        }
+                        enqueue_mfa(
+                            em.as_str(),
+                            ef.as_str(),
+                            *ea,
+                            &modules,
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &visited_func,
+                            &tags_escaped,
+                            &mut worklist,
+                        );
+                    }
+                }
+            }
+        }
+        while let Some(act_atom) = atom_queue.pop_front() {
+            if let Some(edges) = pending_cond_edges.remove(act_atom) {
+                for ce in edges {
+                    for a in &ce.atoms {
+                        if reachable_atoms.insert(a.as_str()) {
+                            atom_queue.push_back(a.as_str());
+                        }
+                        enqueue_module(
+                            a.as_str(),
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &mut worklist,
+                        );
+                    }
+                    for (em, ef, ea) in &ce.exports {
+                        if reachable_atoms.insert(em.as_str()) {
+                            atom_queue.push_back(em.as_str());
+                        }
+                        enqueue_mfa(
+                            em.as_str(),
+                            ef.as_str(),
+                            *ea,
+                            &modules,
+                            &name_to_indices,
+                            &mut all_exports_queued,
+                            &visited_func,
+                            &tags_escaped,
+                            &mut worklist,
+                        );
                     }
                 }
             }
@@ -3995,6 +4593,8 @@ mod tests {
             registered_names: Vec::new(),
             has_dynamic_register: false,
             guarded_sends: Vec::new(),
+            conditional_edges: Vec::new(),
+            call_arg_atoms: Vec::new(),
         };
         let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
             let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
@@ -4013,6 +4613,7 @@ mod tests {
                 has_functions: true,
                 fallback_atoms: Vec::new(),
                 functions,
+                trampolines: Vec::new(),
                 mfa_to_func,
                 exports,
                 on_load: None,
@@ -4055,6 +4656,7 @@ mod tests {
         ];
         let cfg = TreeShakeConfig {
             roots: Vec::new(),
+            keep_apps: Vec::new(),
             entry_mfas: vec![("entry".into(), "main".into(), 0)],
             keep_patterns: Vec::new(),
             boot_etf: Vec::new(),
@@ -4077,6 +4679,8 @@ mod tests {
             registered_names: Vec::new(),
             has_dynamic_register: false,
             guarded_sends: Vec::new(),
+            conditional_edges: Vec::new(),
+            call_arg_atoms: Vec::new(),
         };
         let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
             let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
@@ -4095,6 +4699,7 @@ mod tests {
                 has_functions: true,
                 fallback_atoms: Vec::new(),
                 functions,
+                trampolines: Vec::new(),
                 mfa_to_func,
                 exports,
                 on_load: None,
@@ -4105,6 +4710,7 @@ mod tests {
         };
         let cfg = TreeShakeConfig {
             roots: Vec::new(),
+            keep_apps: Vec::new(),
             entry_mfas: vec![("entry".into(), "main".into(), 0)],
             keep_patterns: Vec::new(),
             boot_etf: Vec::new(),
@@ -4150,5 +4756,229 @@ mod tests {
         let (report_ctrl, _) = tree_shake_indexed(modules_ctrl, Vec::new(), &cfg, false).unwrap();
         assert_eq!(report_ctrl.kept_indices, vec![0]);
         assert_eq!(report_ctrl.pruned_names, vec!["tagged_mod", "unused_mod"]);
+    }
+
+    #[test]
+    fn conditional_app_spec_gates_unstarted_apps_under_keep_app() {
+        let empty_summary = || FuncSummary {
+            local_calls: Vec::new(),
+            ext_calls: Vec::new(),
+            arity_calls: Vec::new(),
+            mod_fun_calls: Vec::new(),
+            value_atoms: Vec::new(),
+            returned_tags: Vec::new(),
+            registered_names: Vec::new(),
+            has_dynamic_register: false,
+            guarded_sends: Vec::new(),
+            conditional_edges: Vec::new(),
+            call_arg_atoms: Vec::new(),
+        };
+        let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
+            let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
+            let mut exports = Vec::new();
+            let mut functions = Vec::new();
+            for (fi, (fname, arity, summary)) in fns.into_iter().enumerate() {
+                mfa_to_func
+                    .entry(fname.to_string())
+                    .or_default()
+                    .push((arity, fi));
+                exports.push((fi, fname.to_string(), arity));
+                functions.push(summary);
+            }
+            ModuleIndex {
+                name: name.to_string(),
+                has_functions: true,
+                fallback_atoms: Vec::new(),
+                functions,
+                trampolines: Vec::new(),
+                mfa_to_func,
+                exports,
+                on_load: None,
+                exported_on_load: None,
+                record_default_atoms: Vec::new(),
+                record_default_exports: Vec::new(),
+            }
+        };
+
+        // `boot:specs/0` embeds `{application, live_app, ...}` and `{application, dead_app, ...}`.
+        // `entry:main/0` references `dead_app` only as a data atom (e.g. `MapSet.member?` check),
+        // while `--keep-app` only starts `live_app`.
+        let mut f_main = empty_summary();
+        f_main.ext_calls.push(("boot".into(), "specs".into(), 0));
+        f_main.value_atoms.push("dead_app".into());
+
+        let mut f_specs = empty_summary();
+        f_specs.conditional_edges.push(ConditionalEdge {
+            kind: ConditionalEdgeKind::AppSpec,
+            guard_atom: "live_app".into(),
+            atoms: vec!["live_app_mod".into()],
+            exports: Vec::new(),
+        });
+        f_specs.conditional_edges.push(ConditionalEdge {
+            kind: ConditionalEdgeKind::AppSpec,
+            guard_atom: "dead_app".into(),
+            atoms: vec!["dead_app_mod".into()],
+            exports: Vec::new(),
+        });
+
+        let make_mods = || {
+            vec![
+                mk_mod("entry", vec![("main", 0, f_main.clone())]),
+                mk_mod("boot", vec![("specs", 0, f_specs.clone())]),
+                mk_mod("live_app_mod", vec![("start", 2, empty_summary())]),
+                mk_mod("dead_app_mod", vec![("start", 2, empty_summary())]),
+            ]
+        };
+
+        // With `keep_apps = ["live_app"]`: `live_app_mod` is kept, `dead_app_mod` is pruned.
+        let cfg_strict = TreeShakeConfig {
+            keep_apps: vec!["live_app".into()],
+            entry_mfas: vec![("entry".into(), "main".into(), 0)],
+            ..Default::default()
+        };
+        let (rep_strict, _) =
+            tree_shake_indexed(make_mods(), Vec::new(), &cfg_strict, false).unwrap();
+        assert_eq!(rep_strict.kept_indices, vec![0, 1, 2]);
+        assert_eq!(rep_strict.pruned_names, vec!["dead_app_mod"]);
+
+        // Without `keep_apps`: backward-compatible immediate activation of reachable
+        // `{application, App, Props}` specs keeps both `live_app_mod` and `dead_app_mod`.
+        let cfg_open = TreeShakeConfig {
+            entry_mfas: vec![("entry".into(), "main".into(), 0)],
+            ..Default::default()
+        };
+        let (rep_open, _) = tree_shake_indexed(make_mods(), Vec::new(), &cfg_open, false).unwrap();
+        assert_eq!(rep_open.kept_indices, vec![0, 1, 2, 3]);
+        assert!(rep_open.pruned_names.is_empty());
+    }
+
+    #[test]
+    fn consolidated_protocol_and_trampoline_non_module_args() {
+        let empty_summary = || FuncSummary {
+            local_calls: Vec::new(),
+            ext_calls: Vec::new(),
+            arity_calls: Vec::new(),
+            mod_fun_calls: Vec::new(),
+            value_atoms: Vec::new(),
+            returned_tags: Vec::new(),
+            registered_names: Vec::new(),
+            has_dynamic_register: false,
+            guarded_sends: Vec::new(),
+            conditional_edges: Vec::new(),
+            call_arg_atoms: Vec::new(),
+        };
+        let mk_mod = |name: &str,
+                      fns: Vec<(&str, u32, FuncSummary)>,
+                      trampolines: Vec<TrampolineEntry>| {
+            let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
+            let mut exports = Vec::new();
+            let mut functions = Vec::new();
+            for (fi, (fname, arity, summary)) in fns.into_iter().enumerate() {
+                mfa_to_func
+                    .entry(fname.to_string())
+                    .or_default()
+                    .push((arity, fi));
+                exports.push((fi, fname.to_string(), arity));
+                functions.push(summary);
+            }
+            ModuleIndex {
+                name: name.to_string(),
+                has_functions: true,
+                fallback_atoms: Vec::new(),
+                functions,
+                trampolines,
+                mfa_to_func,
+                exports,
+                on_load: None,
+                exported_on_load: None,
+                record_default_atoms: Vec::new(),
+                record_default_exports: Vec::new(),
+            }
+        };
+
+        // `entry:main/0`:
+        // - calls `Elixir.Proto:struct_impl_for/1`,
+        // - references `Elixir.LiveStruct` (must activate `Elixir.Proto.LiveStruct`, NOT `Elixir.Proto.DeadStruct`),
+        // - passes `skipped_key_mod` to `pt_wrapper:put/2` arg 0 (must be skipped via trampoline to `persistent_term:put/2`),
+        // - passes `escaping_val_mod` to `pt_wrapper:put/2` arg 1 (must NOT be skipped!).
+        let mut f_main = empty_summary();
+        f_main
+            .ext_calls
+            .push(("Elixir.Proto".into(), "struct_impl_for".into(), 1));
+        f_main.value_atoms.push("Elixir.LiveStruct".into());
+        f_main
+            .ext_calls
+            .push(("pt_wrapper".into(), "put".into(), 2));
+        f_main.call_arg_atoms.push((
+            ("pt_wrapper".into(), "put".into(), 2, 0),
+            vec!["skipped_key_mod".into()],
+        ));
+        f_main.call_arg_atoms.push((
+            ("pt_wrapper".into(), "put".into(), 2, 1),
+            vec!["escaping_val_mod".into()],
+        ));
+
+        let mut f_proto = empty_summary();
+        f_proto.conditional_edges.push(ConditionalEdge {
+            kind: ConditionalEdgeKind::ProtocolStruct,
+            guard_atom: "Elixir.LiveStruct".into(),
+            atoms: vec!["Elixir.Proto.LiveStruct".into()],
+            exports: Vec::new(),
+        });
+        f_proto.conditional_edges.push(ConditionalEdge {
+            kind: ConditionalEdgeKind::ProtocolStruct,
+            guard_atom: "Elixir.DeadStruct".into(),
+            atoms: vec!["Elixir.Proto.DeadStruct".into()],
+            exports: Vec::new(),
+        });
+
+        let modules = vec![
+            mk_mod("entry", vec![("main", 0, f_main)], Vec::new()),
+            mk_mod(
+                "Elixir.Proto",
+                vec![("struct_impl_for", 1, f_proto)],
+                Vec::new(),
+            ),
+            mk_mod(
+                "Elixir.LiveStruct",
+                vec![("__struct__", 0, empty_summary())],
+                Vec::new(),
+            ),
+            mk_mod(
+                "Elixir.Proto.LiveStruct",
+                vec![("encode", 2, empty_summary())],
+                Vec::new(),
+            ),
+            mk_mod(
+                "Elixir.DeadStruct",
+                vec![("__struct__", 0, empty_summary())],
+                Vec::new(),
+            ),
+            mk_mod(
+                "Elixir.Proto.DeadStruct",
+                vec![("encode", 2, empty_summary())],
+                Vec::new(),
+            ),
+            mk_mod(
+                "pt_wrapper",
+                vec![("put", 2, empty_summary())],
+                vec![(
+                    ("put".into(), 2),
+                    ("persistent_term".into(), "put".into(), 2),
+                )],
+            ),
+            mk_mod("skipped_key_mod", vec![("f", 0, empty_summary())], Vec::new()),
+            mk_mod("escaping_val_mod", vec![("f", 0, empty_summary())], Vec::new()),
+        ];
+        let cfg = TreeShakeConfig {
+            entry_mfas: vec![("entry".into(), "main".into(), 0)],
+            ..Default::default()
+        };
+        let (rep, _) = tree_shake_indexed(modules, Vec::new(), &cfg, false).unwrap();
+        assert_eq!(rep.kept_indices, vec![0, 1, 2, 3, 6, 8]);
+        assert_eq!(
+            rep.pruned_names,
+            vec!["Elixir.DeadStruct", "Elixir.Proto.DeadStruct", "skipped_key_mod"]
+        );
     }
 }
