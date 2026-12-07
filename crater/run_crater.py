@@ -58,7 +58,8 @@ OPTIONAL_OTP_APPS = ("crypto", "public_key", "ssl")
 # OTP behaviour plumbing entered only through proc_lib/apply (e.g. gen_server:init_it/6
 # spawned by gen:start); kept whole so supervisors and gen_* processes can start.
 OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "supervisor",
-                      "supervisor_bridge", "proc_lib", "file_server", "inet_db"}
+                      "supervisor_bridge", "proc_lib", "file_server", "inet_db",
+                      "erl_signal_handler"}
 ELIXIR_APPS = ("elixir", "logger", "ex_unit", "eex")
 # OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
 # ship (same omission as tools/otp_suites/beamc_ct_inventory.erl).

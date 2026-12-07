@@ -20,7 +20,7 @@
 -export([start/1, start/2, stop/1, load/1, load/2, unload/1,
          ensure_started/1, ensure_started/2,
          ensure_all_started/1, ensure_all_started/2, ensure_all_started/3,
-         get_env/2, get_env/3, get_all_env/0, get_all_env/1,
+         get_env/1, get_env/2, get_env/3, get_all_env/0, get_all_env/1,
          set_env/1, set_env/2, set_env/3, set_env/4, unset_env/2, unset_env/3,
          get_key/1, get_key/2, get_all_key/0, get_all_key/1,
          get_application/0, get_application/1,
@@ -379,6 +379,13 @@ optional(App) ->
     end.
 
 %% ---------------------------------------------------------------- environment
+
+%% Env of the caller's application (gproc_sup:init/1 reads its config this way).
+get_env(Key) ->
+    case get_application() of
+        {ok, App} -> get_env(App, Key);
+        undefined -> undefined
+    end.
 
 get_env(App, Key) ->
     case persistent_term:get({beamc_app_env, App, Key}, '$beamc_env_missing') of
