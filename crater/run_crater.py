@@ -61,6 +61,8 @@ OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "superviso
                       "supervisor_bridge", "proc_lib", "file_server", "inet_db",
                       "erl_signal_handler"}
 ELIXIR_APPS = ("elixir", "logger", "ex_unit", "eex")
+ELIXIR_PROTOCOLS = ("Enumerable", "Collectable", "Inspect", "String.Chars", "List.Chars",
+                    "JSON.Encoder")
 # OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
 # ship (same omission as tools/otp_suites/beamc_ct_inventory.erl).
 OTP_OMIT = {"zstd.beam"}
@@ -698,6 +700,10 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     # The package (and its deps) is the API under test: keep every package-side module
     # whole, so behaviour callbacks reached only through supervisors/gen_* survive.
     package_mods = {module_of(b) for b in prep["beams"]} | OTP_BEHAVIOUR_KEEP
+    if prep["kind"] == "exunit":
+        # Protocol dispatch (`impl_for!`) reaches implementation modules by computed name,
+        # e.g. 'Elixir.Enumerable.Stream': keep every implementation of the core protocols.
+        package_mods |= {f"Elixir.{p}.*" for p in ELIXIR_PROTOCOLS}
     keep_mods = sorted(set(prep["modules"]) | package_mods | set(pkg.get("keep_modules", [])) |
                        {"beamc_crater_entry", "beamc_crater_rt", "beamc_crater_eunit_listener"} |
                        ({"Elixir.BeamcCraterExUnitFormatter"} if prep["kind"] == "exunit" else set()))
