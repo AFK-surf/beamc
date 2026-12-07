@@ -111,7 +111,7 @@ private def runOneLine (scratchBase : BitVec 64) (line : String) : Option String
 
 end BeamcProofs.DiffFuzz.X86Runner
 
-def main (args : List String) : IO Unit := do
+def BeamcProofs.DiffFuzz.X86Runner.runMain (args : List String) : IO Unit := do
   let scratchBaseNat :=
     match args.head? with
     | some s => (BeamcProofs.DiffFuzz.X86Runner.parseHexNat s).getD 0x20010000

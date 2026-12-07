@@ -32,6 +32,7 @@ import BeamcProofs.Spec.Value
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Spec.SsaSpec
 import BeamcProofs.Spec.MachSpec
+import BeamcProofs.Mach.SelectWitness
 import BeamcProofs.Mach.SelectWitnessCfg
 import BeamcProofs.Mach.SelectLocalWitness
 import BeamcProofs.Mach.SelectLocalScratchWitness
@@ -257,3 +258,9 @@ import BeamcProofs.Opt.Extracted.PipelineLoops
 import BeamcProofs.Opt.Extracted.PipelineRound
 import BeamcProofs.Opt.Extracted.PipelineScalar
 import BeamcProofs.Opt.Extracted.PipelineSroa
+import BeamcProofs.DiffFuzz.A64Runner
+import BeamcProofs.DiffFuzz.BeamRunner
+import BeamcProofs.DiffFuzz.Regressions
+import BeamcProofs.DiffFuzz.X86Runner
+import BeamcProofs.Opt.FullPassSound.Fold.InitializedReads
+import BeamcProofs.Opt.FullPassSound.Fold.Regression

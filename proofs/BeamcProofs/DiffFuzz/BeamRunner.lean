@@ -707,7 +707,7 @@ private def runLine (line : String) : String :=
 
 end BeamcProofs.DiffFuzz.BeamRunner
 
-def main : IO Unit := do
+def BeamcProofs.DiffFuzz.BeamRunner.runMain : IO Unit := do
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
   let content ← stdin.readToEnd

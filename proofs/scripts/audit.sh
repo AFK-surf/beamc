@@ -3,14 +3,15 @@
 #
 #   bash proofs/scripts/audit.sh            # static scan + build + `#print axioms` audit
 #   bash proofs/scripts/audit.sh --static   # static scan only (no build)
+#   bash proofs/scripts/audit.sh --built [Module...] # audit existing build artifacts
 #   bash proofs/scripts/audit.sh --verbose  # also list every theorem with its axioms
 #
 # 1. Static: outside comments and string literals, proof files must not contain `sorry`,
 #    `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
 #    `#eval`, `ofReduceBool`, `sorryAx`, `trustCompiler`, or `decide +native`. Generated
 #    models in `proofs/BeamcCore/**` also forbid those constructs except `#eval`.
-# 2. Post-build: constants in `BeamcProofs.*`, the Mach external models and the
-#    four production selector entry points may only depend on `propext`, `Classical.choice`,
+# 2. Every proof module must be reachable from the root module.
+# 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
 set -euo pipefail
 
@@ -20,16 +21,24 @@ export PATH="$HOME/.elan/bin:$PATH"
 
 MODE=full
 VERBOSE=0
+modules=()
 for a in "$@"; do
   case "$a" in
     --static) MODE=static ;;
+    --built) MODE=built ;;
     --verbose) VERBOSE=1 ;;
-    *) echo "audit.sh: unknown argument $a" >&2; exit 2 ;;
+    *)
+      if [[ "$MODE" == built && "$a" =~ ^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$ ]]; then
+        modules+=("$a")
+      else
+        echo "audit.sh: unknown argument $a" >&2
+        exit 2
+      fi ;;
   esac
 done
 
 python3 - "$HERE" <<'PY'
-import pathlib, re, sys
+import json, os, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 
 def strip(src: str) -> str:
@@ -63,36 +72,59 @@ mach_model = root / 'BeamcCore/Mach/FunsExternal.lean'
 mach_model_bad = re.compile(banned + r'|(?<![\w.])opaque(?![\w])')
 files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
+runners = sorted((root / 'DiffFuzzMain').rglob('*.lean'))
+known = set(files + models + runners)
 bad = 0
-for group, pat in ((files, proof_bad), (models, model_bad)):
+imports = {}
+import_line = re.compile(r'^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+(?:all[ \t]+)?([^\n]+)', re.M)
+for unexpected in sorted(set(root.rglob('*.lean')) - known):
+    if unexpected.relative_to(root).parts[0] not in {'.lake', '.deps'}:
+        print(f'audit: unexpected Lean source {unexpected.relative_to(root)}')
+        bad += 1
+for group, pat in ((files + runners, proof_bad), (models, model_bad)):
     for f in group:
-        if not f.exists(): continue
-        for ln, line in enumerate(strip(f.read_text()).splitlines(), 1):
+        source = strip(f.read_text())
+        module = '.'.join(f.relative_to(root).with_suffix('').parts)
+        imports[module] = {name for line in import_line.findall(source) for name in line.split()}
+        for ln, line in enumerate(source.splitlines(), 1):
             m = (mach_model_bad if f == mach_model else pat).search(line)
             if m:
                 print(f'audit: {f.relative_to(root.parent)}:{ln}: forbidden `{m.group(0)}`')
                 bad += 1
-print(f'audit: static scan of {len(files)} proof files + {len(models)} model files: '
+for module, dependencies in imports.items():
+    for dep in sorted(dependencies - imports.keys()):
+        if dep.startswith(('BeamcProofs', 'BeamcCore', 'DiffFuzzMain')):
+            print(f'audit: {module} imports missing project module {dep}')
+            bad += 1
+print(f'audit: static scan of {len(files)} proof files + {len(models)} model files + {len(runners)} runner files: '
       f'{"OK" if bad == 0 else f"{bad} violation(s)"}')
-sys.exit(1 if bad else 0)
+reachable, pending = set(), ['BeamcProofs']
+while pending:
+    module = pending.pop()
+    if module in imports and module not in reachable:
+        reachable.add(module)
+        pending.extend(imports[module])
+orphans = sorted(name for name in imports if name.startswith('BeamcProofs.') and name not in reachable)
+for name in orphans:
+    print(f"audit: unreachable proof module {name.replace('.', '/')}.lean")
+print(f'audit: proof root reachability {len(files) - len(orphans)}/{len(files)}')
+if graph := os.environ.get('AUDIT_IMPORT_GRAPH'):
+    pathlib.Path(graph).write_text(json.dumps({mod: sorted(deps) for mod, deps in imports.items()}))
+sys.exit(1 if bad or orphans else 0)
 PY
 
 [ "$MODE" = static ] && exit 0
 
-lake build BeamcProofs BeamcProofs.Mach.SelectWitness BeamcCore.Mach.FunsExternal >/dev/null
+if [ "${#modules[@]}" -eq 0 ]; then modules=(BeamcProofs); fi
+if [ "$MODE" = full ]; then lake build "${modules[@]}" >/dev/null; fi
 mkdir -p .lake/audit
-cat > .lake/audit/Audit.lean <<'LEAN'
-import BeamcProofs
-import BeamcProofs.Mach.SelectWitness
-import BeamcCore.Mach.Funs
-import BeamcCore.Mach.FunsExternal
+audit_file=$(mktemp .lake/audit/Audit.XXXXXX.lean)
+trap 'rm -f -- "$audit_file"' EXIT
+printf 'import %s\n' Lean "${modules[@]}" > "$audit_file"
+cat >> "$audit_file" <<'LEAN'
 open Lean Meta
 
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
-
-def machSelectorRoots : List Name :=
-  [ ``BeamcCore.Mach.mach.sel_instr, ``BeamcCore.Mach.mach.sel_term,
-    ``BeamcCore.Mach.mach.select_function, ``BeamcCore.Mach.mach.select_and_validate ]
 
 structure AuditState where
   thms : Nat := 0
@@ -108,9 +140,8 @@ def auditOne (env : Environment) (st : AuditState) (entry : Name × ConstantInfo
   | none => pure st
   | some idx =>
     let mod := env.header.moduleNames[idx.toNat]!
-    let audited := (`BeamcProofs).isPrefixOf mod || mod == `BeamcCore.Mach.FunsExternal ||
-      machSelectorRoots.contains nm
-    if !audited || nm.isInternal then pure st else
+    let audited := (`BeamcProofs).isPrefixOf mod || (`BeamcCore).isPrefixOf mod
+    if !audited then pure st else
     Lean.collectAxioms nm >>= fun axs =>
       let off := axs.toList.filter (fun a => !allowedAxioms.contains a)
       let used := axs.toList.foldl (fun u a => if u.contains a then u else a :: u) st.used
@@ -120,8 +151,6 @@ def auditOne (env : Environment) (st : AuditState) (entry : Name × ConstantInfo
         | _ => false
       pure (if entry.2.isTheorem && !aux then
         { st with thms := st.thms + 1, lines := s!"{nm}: {axs.toList}" :: st.lines }
-      else if machSelectorRoots.contains nm then
-        { st with defs := st.defs + 1, lines := s!"{nm}: {axs.toList}" :: st.lines }
       else { st with defs := st.defs + 1 })
 
 def auditMain : CoreM Unit :=
@@ -131,11 +160,11 @@ def auditMain : CoreM Unit :=
   (if verbose == some "1" then
     (st.lines.toArray.qsort (· < ·)).toList.forM (fun l => IO.println l)
   else pure ()) *>
-  IO.println s!"audit: {st.thms} theorems + {st.defs} definitions in BeamcProofs.*, Mach external models and selector roots; axioms used: {st.used}" *>
+  IO.println s!"audit: {st.thms} theorems + {st.defs} definitions in the loaded BeamcProofs and BeamcCore modules; axioms used: {st.used}" *>
   (if st.bad.isEmpty then
     IO.println "audit: #print axioms OK (only propext, Classical.choice, Quot.sound)"
   else throwError m!"audit: non-standard axioms in {st.bad}")
 
 #eval auditMain
 LEAN
-AUDIT_VERBOSE=$VERBOSE lake env lean .lake/audit/Audit.lean
+AUDIT_VERBOSE=$VERBOSE lake env lean "$audit_file"
