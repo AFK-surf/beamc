@@ -1225,12 +1225,19 @@ impl Driver {
                         return Err("einval");
                     }
                     let time = b.u32()?;
-                    let op = self.operation(&mut st, caller, 0, time)?;
+                    let op = Self::reserve_operation(&mut st, caller, 0)?;
+                    let serial = op.serial;
                     out.extend(op.reference.to_be_bytes());
-                    caller_op_serial = Some(op.serial);
+                    caller_op_serial = Some(serial);
                     st.accepts.push_back(op);
-                    if time == 0 {
-                        self.accept_ready(&mut st);
+                    // Non-blocking accept can complete immediately when connections are already
+                    // queued in the kernel backlog, avoiding timer + epoll_ctl + park round-trips.
+                    self.accept_ready(&mut st);
+                    if let Some(pos) = st.accepts.iter().position(|x| x.serial == serial) {
+                        if let Err(reason) = self.arm_timeout(&mut st.accepts[pos], time) {
+                            st.accepts.remove(pos);
+                            return Err(reason);
+                        }
                     }
                     read_watch = self.prepare_schedule_read(&mut st);
                 }
@@ -5308,5 +5315,59 @@ mod tests {
             driver.state().phase == Phase::Closed,
             "timed_out after close() must not revert Phase::Closed to Phase::Bound"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn accept_infinity_completes_immediately_without_epoll_when_backlogged() {
+        use std::net::{TcpListener, TcpStream};
+
+        let owner = crate::scheduler::TestProcGuard::register(990_335);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        // Queue a pending connection in the kernel accept backlog before issuing ACCEPT.
+        let _client = TcpStream::connect(addr).unwrap();
+        let fd = SocketFd::from_existing(listener.as_raw_fd(), true).unwrap();
+        let dup_fd = fd.as_raw_fd();
+        let poller = io_poller::for_fd(dup_fd).unwrap();
+
+        let port = Eterm::from_port(990_335);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(Arc::new(fd));
+            st.phase = Phase::Listen;
+            st.family = 1;
+        }
+
+        // Issue ACCEPT with `time = u32::MAX` (infinity).
+        let reply = driver.control_with_proc(
+            owner.pid(),
+            None,
+            CONTROL_MAGIC + ACCEPT,
+            &u32::MAX.to_be_bytes(),
+        );
+        assert_eq!(reply[0], 1, "expected INET_REP_OK");
+        // Must have completed synchronously without registering in io_poller.
+        assert!(
+            !poller.has_entry(dup_fd),
+            "backlogged ACCEPT(infinity) must complete immediately without epoll registration"
+        );
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let msg = p
+            .mbox
+            .peek()
+            .expect("expected immediate inet_async ok reply for backlogged accept");
+        let elems = msg.tuple_elems();
+        assert_eq!(elems[0], crate::atom!("inet_async"));
+        assert_eq!(elems[1], port);
+        assert_eq!(elems[3].tuple_elems()[0], Eterm::OK);
+        let child_port = elems[3].tuple_elems()[1];
+        assert!(child_port.is_port());
+        crate::port::exit_signal(child_port, owner.pid(), Eterm::NORMAL);
+        driver.close();
     }
 }
