@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftStackFields
+import BeamcProofs.Sim.BeamToSsa.LiftSkipFields
 import BeamcProofs.Sim.BeamToSsa.LiftEdgeLabel
 
 /-! The emission-time handler stack follows the analysed effects.
@@ -388,14 +389,14 @@ theorem appliedStack_table {state base : FnLift} (idx : Usize) (start : state.fi
   unfold FnLift.eff
   rw [start, effects]
 
-/-- The stacks along a block's dispatched instructions: each dispatch applies
-its analysed effect and skips the instructions it consumed. -/
+/-- The stacks along consecutive instructions: each applies its analysed
+effect, read from the effect table of `base`. -/
 inductive StackWalk (base : FnLift) :
     alloc.vec.Vec (U32 × U32 × Bool) × Usize → alloc.vec.Vec (U32 × U32 × Bool) × Usize → Prop
   | refl (cursor) : StackWalk base cursor cursor
   | step {start : alloc.vec.Vec (U32 × U32 × Bool) × Usize} {stack : alloc.vec.Vec (U32 × U32 × Bool)}
-      {idx next skip : Usize} :
-      StackWalk base start (stack, idx) → next.val = idx.val + 1 + skip.val →
+      {idx next : Usize} :
+      StackWalk base start (stack, idx) → next.val = idx.val + 1 →
       StackWalk base start (stepStack base stack idx, next)
 
 private theorem instruction_of_dispatch {state : FnLift} {input : LiftInput} {idx block : Usize} {out}
@@ -406,42 +407,71 @@ private theorem instruction_of_dispatch {state : FnLift} {input : LiftInput} {id
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
   exact ⟨_, List.getElem?_eq_getElem inside⟩
 
-/-- On the production schedule, a block's emission walk leaves exactly the
-stack its dispatched instructions' analysed effects give, starting from the
-block's entry stack. -/
+/-- The block loop dispatches only while the block is open. -/
+private theorem body_active {input : LiftInput} {block : Usize} {before after : FnLift × Usize}
+    (run : LiftCfgSim.blockBody input block before = ok (cont after)) : before.1.cur ≠ none := by
+  rcases before with ⟨state, index⟩
+  intro closed
+  change state.cur = none at closed
+  unfold LiftCfgSim.blockBody FnLift.lift_block_loop2.body at run
+  obtain ⟨stop, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run <;> simp [closed, core.option.Option.is_some] at run
+
+/-- On the production schedule, while the block is still open its emission
+walk has dispatched consecutive instructions, and the handler stack is the
+block start's followed by their analysed effects, read from the schedule
+start's effect table. A dispatch that consumes the following instructions,
+a tail call, closes the block. -/
 theorem block_walk_stack {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {blockIn : FnLift} {block : Usize} {start finish : FnLift × Usize}
     (path : LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, block))
     (started : LiftLiteral.BlockStarts blockIn block start)
-    (steps : LiftCfgSim.EmissionSteps lifted.input block start finish) :
-    StackWalk start.1 (start.1.hstack, start.2) (finish.1.hstack, finish.2) := by
+    (steps : LiftCfgSim.EmissionSteps lifted.input block start finish) (open' : finish.1.cur ≠ none) :
+    StackWalk lifted.start (start.1.hstack, start.2) (finish.1.hstack, finish.2) := by
+  have startTable := LiftEmissionEffects.function_emission_effect_table path
+  have blockTable := LiftLiteral.block_start_effect_table started
+  change blockIn.fi.start = lifted.start.fi.start ∧ blockIn.effs = lifted.start.effs at startTable
   induction steps with
   | refl => exact .refl _
-  | @next before after skip prior _ dispatch width ih =>
+  | @next before after skip prior body dispatch width ih =>
     have current : LiftLiteral.HandlerEffects before.1 = LiftLiteral.HandlerEffects lifted.start :=
       (LiftEmissionEffects.emission_steps_handler_effects prior).trans
         ((LiftLiteral.block_start_effects started).trans
           (LiftEmissionEffects.function_emission_handler_effects path))
+    have single : skip.val = 0 := by
+      rcases LiftSkipFields.skip_closes dispatch with zero | closed
+      · exact zero
+      · exact (open' closed).elim
     obtain ⟨ins, atIndex⟩ := instruction_of_dispatch dispatch
     have stack := emission_dispatch_stack lifted current atIndex dispatch
     obtain ⟨sameStart, sameEffects⟩ := LiftEmissionEffects.emission_steps_effect_table prior
-    rw [stack, appliedStack_table _ sameStart sameEffects]
-    exact .step ih width
+    rw [stack, appliedStack_table _ (sameStart.trans (blockTable.1.trans startTable.1))
+      (sameEffects.trans (blockTable.2.trans startTable.2))]
+    exact .step (ih (body_active body)) (by omega)
 
-/-- At every live emission cursor the handler stack is the block's analysed
-entry stack followed by the analysed effects of the dispatched instructions. -/
+/-- At every live emission cursor of an open block, the handler stack is the
+block's analysed entry stack followed by the analysed effects of the
+instructions from the one after the block label up to the cursor. -/
 theorem emission_stack {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
-    (emission : lifted.emitsIn block index state) :
-    ∃ (blockIn : FnLift) (start : FnLift × Usize), LiftLiteral.BlockStarts blockIn block start ∧
+    (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none) :
+    ∃ (blockIn : FnLift) (start : FnLift × Usize),
+      LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, block) ∧
+      LiftLiteral.BlockStarts blockIn block start ∧
+      (∀ label, lifted.start.bstart.val[block.val]? = some label → start.2.val = label.val + 1) ∧
       (∀ stack, lifted.start.entry_state.val[block.val]? = some (some stack) → start.1.hstack = stack) ∧
-      StackWalk start.1 (start.1.hstack, start.2) (state.hstack, index) := by
+      StackWalk lifted.start (start.1.hstack, start.2) (state.hstack, index) := by
   obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, steps, _, _⟩ := emission
-  obtain ⟨_, _, _, hstack, _, _, _, shape, entry⟩ := LiftMixed.block_start_shape started
-  have entries := (LiftEmissionEffects.function_emission_frame path).entries
-  change blockIn.entry_state = lifted.start.entry_state at entries
-  refine ⟨blockIn, start, started, fun stack found => ?_, block_walk_stack lifted path started steps⟩
-  rw [shape]
-  exact entry stack (by rw [entries]; exact found)
+  obtain ⟨_, label, _, hstack, _, labelAt, startIndex, shape, entry⟩ := LiftMixed.block_start_shape started
+  have frame := LiftEmissionEffects.function_emission_frame path
+  have entries : blockIn.entry_state = lifted.start.entry_state := frame.entries
+  have starts : blockIn.bstart = lifted.start.bstart := frame.starts
+  refine ⟨blockIn, start, path, started, fun other found => ?_, fun stack found => ?_,
+    block_walk_stack lifted path started steps open'⟩
+  · rw [← starts, labelAt] at found
+    obtain rfl := Option.some.inj found
+    exact startIndex
+  · rw [shape]
+    exact entry stack (by rw [entries]; exact found)
 
 end BeamcProofs.Sim.BeamToSsa.LiftHandlerStack
