@@ -316,6 +316,9 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
         "reductions" => heap::make_int_i128(process, i128::from(process.reductions)),
         "max_heap_size" => process.max_heap.as_map(process),
         "garbage_collection" => gc_info(process),
+        // Single-item forms of the `garbage_collection` settings (OTP accepts both).
+        "min_heap_size" => heap::make_uint(process, process.heap.min_heap as u64),
+        "fullsweep_after" => heap::make_uint(process, u64::from(process.heap.fullsweep_after)),
         "suspending" => {
             let entries: Vec<_> = process
                 .suspensions

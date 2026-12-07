@@ -1979,10 +1979,12 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
             opts.priority = crate::process::Priority::from_atom(value).ok_or_else(Exc::badarg)?
         }
         Some("min_heap_size") => {
-            opts.min_heap = value
+            // OTP rounds the requested size up to the next size of its heap ladder.
+            let words = value
                 .as_small()
                 .filter(|size| *size >= 0)
-                .ok_or_else(Exc::badarg)? as usize
+                .ok_or_else(Exc::badarg)? as usize;
+            opts.min_heap = crate::process::next_heap_size(words)
         }
         Some("fullsweep_after") => {
             opts.fullsweep_after = Some(
@@ -2323,6 +2325,18 @@ mod resolve_call_tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         )
+    }
+
+    #[test]
+    fn spawn_opt_min_heap_size_rounds_up_to_the_heap_ladder_like_otp() {
+        let mut p = test_proc();
+        let mut opts = SpawnOpts::default();
+        let opt = heap::make_tuple(&mut p, &[crate::atom::atom("min_heap_size"), Eterm::small(10_000)]);
+        assert!(spawn_option(&mut opts, opt).unwrap());
+        assert_eq!(opts.min_heap, crate::process::next_heap_size(10_000));
+        assert!(opts.min_heap > 10_000, "gproc's t_server_opts relies on H1 > H");
+        let neg = heap::make_tuple(&mut p, &[crate::atom::atom("min_heap_size"), Eterm::small(-1)]);
+        assert!(spawn_option(&mut opts, neg).is_err());
     }
 
     #[test]

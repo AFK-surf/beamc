@@ -50,11 +50,12 @@ CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
               "count_mismatch", "adapter_fail", "upstream_fail")
 
 # OTP applications offered to beamc as closed-world inputs; --tree-shake prunes them.
-# crypto (and ssl/public_key on top of it) is only offered when a package lists it in
-# keep_apps: its -on_load NIF init needs code:priv_dir/1, which closed-world beamc lacks.
-OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "asn1", "inets", "syntax_tools", "xmerl",
-            "runtime_tools", "sasl", "tools", "os_mon")
-OPTIONAL_OTP_APPS = ("crypto", "public_key", "ssl")
+# crypto's -on_load loads its NIF from code:priv_dir(crypto); beamrt resolves that through
+# BEAMRT_RELEASE_ROOT, which the executable gets set to the host OTP root (as
+# tools/otp_suites does), so crypto and public_key are offered by default.
+OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "crypto", "public_key", "asn1", "inets",
+            "syntax_tools", "xmerl", "runtime_tools", "sasl", "tools", "os_mon")
+OPTIONAL_OTP_APPS = ("ssl",)
 # OTP behaviour plumbing entered only through proc_lib/apply (e.g. gen_server:init_it/6
 # spawned by gen:start); kept whole so supervisors and gen_* processes can start.
 OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "supervisor",
@@ -653,6 +654,15 @@ def app_name_erlang(pdir: Path) -> str:
     srcs = list((pdir / "src").glob("*.app.src"))
     if srcs:
         return srcs[0].name[: -len(".app.src")]
+    # erlang.mk projects: `PROJECT = name` in the Makefile, or a committed ebin/*.app.
+    mk = pdir / "Makefile"
+    if mk.is_file():
+        m = re.search(r"^PROJECT\s*[:?]?=\s*([a-z][a-z0-9_]*)", mk.read_text(errors="replace"), re.M)
+        if m:
+            return m.group(1)
+    apps = sorted((pdir / "ebin").glob("*.app"))
+    if apps:
+        return apps[0].stem
     return pdir.name
 
 
@@ -742,8 +752,14 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
             size_path = stripped
     rec["stripped_elf_bytes"] = size_path.stat().st_size
     rlog = bdir / "run.log"
-    r = run([exe], prep["pdir"], rlog, DEADLINES["beamc_run"],
-            scrubbed_env(dict(pkg.get("extra_env", {}))))
+    # code:priv_dir/lib_dir in the executable: OTP apps via the release root, package
+    # apps (priv/ NIFs, fixtures) via ERL_LIBS over the build's lib directories.
+    run_env = dict(pkg.get("extra_env", {}))
+    if tools.otp_root:
+        run_env["BEAMRT_RELEASE_ROOT"] = tools.otp_root
+    libs = sorted({str(Path(d).parent.parent) for d in prep["app_dirs"]})
+    run_env["ERL_LIBS"] = os.pathsep.join(libs)
+    r = run([exe], prep["pdir"], rlog, DEADLINES["beamc_run"], scrubbed_env(run_env))
     text = tail(rlog, 200000)
     cat, cnt = classify_run(r, text, pkg["expected_min_tests"])
     if otp is not None:

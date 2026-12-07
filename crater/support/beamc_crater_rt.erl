@@ -112,7 +112,7 @@ run_kind(exunit, #{modules := Mods} = Cfg) ->
     Base = maps:get(exunit_config, Cfg, []),
     %% Manifest skip_tests for ExUnit: exclude tests by full name on both engines.
     Skip = [{test, binary_to_atom(T)} || T <- maps:get(skip_tests, Cfg, [])],
-    Exclude = proplists:get_value(exclude, Base, []) ++ Skip,
+    Exclude = as_list(proplists:get_value(exclude, Base, [])) ++ Skip,
     Config = [{autorun, false}, {seed, 0},
               {formatters, ['Elixir.BeamcCraterExUnitFormatter']},
               {exclude, Exclude}
@@ -124,6 +124,10 @@ run_kind(exunit, #{modules := Mods} = Cfg) ->
     after 10000 ->
         #{crash => fmt({no_formatter_result, Ret})}
     end.
+
+%% ExUnit accepts `exclude: :slow` as well as a list.
+as_list(L) when is_list(L) -> L;
+as_list(X) -> [X].
 
 emit(Map) ->
     io:put_chars(["CRATER_RESULT ", json(Map), "\n", "CRATER_DONE\n"]).
