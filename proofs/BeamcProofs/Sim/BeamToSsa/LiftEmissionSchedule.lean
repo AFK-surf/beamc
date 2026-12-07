@@ -54,7 +54,8 @@ theorem block_finish_grows {input : LiftInput} {block index : Usize} {before aft
   grows_of_keeps fun _ held =>
     (Worker.lift_block_loop2.body input.atoms input.extra input.m input.mc input.lits block before index held _ run).1
 
-private theorem clone_names (params : alloc.vec.Vec ssa.ValId) :
+/-- Cloning a name vector returns it unchanged. -/
+theorem clone_names (params : alloc.vec.Vec ssa.ValId) :
     alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone params = ok params := by
   obtain ⟨copy, run, equal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
     (Slice.clone_spec (s := params.slice) (clone := ssa.ValId.Insts.CoreCloneClone.clone) (fun _ _ => rfl))
