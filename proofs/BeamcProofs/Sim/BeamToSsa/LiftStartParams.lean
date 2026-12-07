@@ -358,19 +358,19 @@ theorem prepared_named {input : LiftInput} {info : ssa.program.FuncInfo} {ready 
     (LiftEmissionGrowth.Worker.handler_analysis pruned input (keeps_start pruned) _ handlerRun).1
   exact named_of_keeps handlersNamed (LiftEmissionGrowth.Worker.liveness handlers (keeps_start handlers) _ liveRun).1
 
-/-- A production lift has a linked schedule whose start numbers every block
-parameter. -/
-theorem linked_lift_named {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+/-- Every production `lift_function` run that installs a function gives a
+linked lift of it, including the parameter bound at its schedule start. -/
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {id : ssa.FuncId} {locals : alloc.vec.Vec ssa.LitNode}
     (run : lift_function prog ctx lits id = ok (.Ok (f, locals)))
-    (installed : f ∈ core.functions.val) :
-    ∃ lifted : LiftMixed.LinkedLift core f, ParamsBelow lifted.start := by
-  obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, analysed, all, compact, _, _⟩ :=
+    (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
+  obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨start, named, effects, schedule⟩ := lift_all_start_named all (prepared_named analysed)
+  obtain ⟨start, named, effects, schedule⟩ :=
+    lift_all_start_named all (prepared_named prepared)
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
-    ready, emitted, installed, ⟨info, analysed⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule⟩, named⟩
+    ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
+    alloc.vec.Vec.len ready.bstart, schedule, named⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

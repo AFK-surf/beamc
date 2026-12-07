@@ -692,7 +692,6 @@ structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsa
   labels : LocalLabels core site.lifted.input.mc.label_func.val site.fn.mod_atom.val
   fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32
-  startNamed : ParamsBelow site.lifted.start
   ins : beam.BeamInstr
   arity : U64
   label : U32
@@ -785,7 +784,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
       CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
     intro i id bound same
     have equal := CoreToFullSsa.slot_injective _ same
-    have below := site.lifted.emitsIn_names site.emission cursor.startNamed i id bound
+    have below := site.lifted.emitsIn_names site.emission site.lifted.startNamed i id bound
     rw [equal] at below
     exact Nat.lt_irrefl _ (below.trans_le newer)
   have resume (value : FullVal) : FrameSite core

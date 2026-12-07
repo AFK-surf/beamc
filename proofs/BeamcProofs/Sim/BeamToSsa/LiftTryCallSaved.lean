@@ -158,10 +158,6 @@ private theorem call_row : raw.fetch ⟨31, 7⟩ = some (.reference (.callLocal 
 private theorem landing_target : LiftSsaExt.exceptionTarget caller 0 3#u32 = some Stage.lifted.callEdge := by
   with_unfolding_all rfl
 
-private theorem linked_named : LiftLiteral.ParamsBelow linked.start := by
-  unfold LiftLiteral.ParamsBelow
-  with_unfolding_all decide
-
 private def call_cursor (value : FullVal) (extra : Nat) :
     DirectCallCursor raw Stage.lifted.code (s := sourceState value extra 5) (t := ssaBeforeCall .lifted value extra)
       (placement value extra) where
@@ -182,7 +178,6 @@ private def call_cursor (value : FullVal) (extra : Nat) :
       rfl
   fits := by change rawRows.val.length < _; with_unfolding_all decide
   valuesFit := by change 5 + 1 < 2 ^ 32; decide
-  startNamed := linked_named
   ins := call
   arity := 1#u64
   label := 5#u32

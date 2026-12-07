@@ -29,18 +29,8 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   startEffects : LiftLiteral.HandlerEffects start = LiftLiteral.HandlerEffects ready
   stop : Usize
   schedule : LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, stop)
-
-theorem linked_lift {core : ssa.SsaProgram} {f : ssa.SsaFunction}
-    {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
-    {lits : Slice ssa.LitNode} {id : ssa.FuncId} {locals : alloc.vec.Vec ssa.LitNode}
-    (run : lift_function prog ctx lits id = ok (.Ok (f, locals)))
-    (installed : f ∈ core.functions.val) : Nonempty (LinkedLift core f) := by
-  obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
-    LiftFunction.lift_function_emission run
-  obtain ⟨start, effects, schedule⟩ := LiftLiteral.lift_all_start_effects all
-  exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
-    ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule⟩⟩
+  /-- Every block parameter at the start of the schedule is an allocated value. -/
+  startNamed : LiftLiteral.ParamsBelow start
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/

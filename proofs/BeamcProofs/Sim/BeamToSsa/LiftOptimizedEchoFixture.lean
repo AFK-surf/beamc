@@ -51,6 +51,15 @@ private def echoHandlers (l : LiftInput) : FnLift :=
 private def echoAnalyzed (l : LiftInput) : FnLift :=
   { echoHandlers l with live := vec [0#u64, 1#u64] }
 
+/-- The parameter rows that the echo, tail-call and non-tail schedules start
+from. -/
+theorem echoScheduledRowsNamed {state : FnLift}
+    (blocks : state.blocks = vec [echoRawEntry, ⟨1#u32, vec [], vec [], .Unreachable⟩, echoRawBefore] := by rfl)
+    (types : state.val_types = vec [.Term, .Term] := by rfl) : LiftLiteral.ParamsBelow state := by
+  unfold LiftLiteral.ParamsBelow
+  rw [blocks, types]
+  with_unfolding_all decide
+
 private def echoScheduled (l : LiftInput) : FnLift :=
   { echoAnalyzed l with
     blocks := vec [echoRawEntry, ⟨1#u32, vec [], vec [], .Unreachable⟩, echoRawBefore]
@@ -165,7 +174,7 @@ theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
   let linked : LiftMixed.LinkedLift (echoCore plan.ctx.atoms.names) echoFn :=
     ⟨l, echoAnalyzed l, echoEmitted l, by simp [echoCore, vec], ⟨echoInfo, echoAnalysis plan mc⟩,
       echoEmitAll plan mc, echoCompact, echoScheduled l, rfl, 2#usize,
-      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl⟩
+      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed⟩
   have literals : plan.literals = vec [] :=
     (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   have inputEq : linked.input =
@@ -243,6 +252,13 @@ private def scheduled (l : LiftInput) : FnLift :=
     ssa_of := vec [1#u32, 2#u32, 3#u32, 4#u32]
     param_regs := vec [vec [], vec [0#u32], vec [], vec []]
     regs := vec [some 0#u32, none, none] }
+
+private theorem scheduledNamed (l : LiftInput) : LiftLiteral.ParamsBelow (scheduled l) := by
+  unfold LiftLiteral.ParamsBelow
+  change ∀ row ∈ (vec [rawEntry, blank 1#u32, blank 2#u32 (vec [1#u32]), blank 3#u32, blank 4#u32] :
+      alloc.vec.Vec ssa.SsaBlock).val, ∀ id ∈ row.params.val,
+    id.val < (vec [ssa.ValType.Term, .Term] : alloc.vec.Vec ssa.ValType).val.length
+  with_unfolding_all decide
 
 private def afterInfo (l : LiftInput) : FnLift :=
   { scheduled l with
@@ -499,7 +515,8 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
     .emit selectSchedule ⟨3#u32, rfl, by with_unfolding_all decide⟩ default rfl
   let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function :=
     ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
-      scheduled l, rfl, 4#usize, .emit defaultSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl⟩
+      scheduled l, rfl, 4#usize, .emit defaultSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl,
+      scheduledNamed l⟩
   have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   refine ⟨linked, ?_, rfl, ?_⟩
   · rw [literals]
@@ -819,7 +836,7 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
   let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) callee :=
     ⟨l, calleeAnalyzed l, calleeEmitted plan mc, by simp [core, vec], ⟨calleeInfo, calleeAnalysis plan mc⟩,
       calleeEmitAll plan mc, echoCompact, calleeScheduled l, rfl, 2#usize,
-      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl⟩
+      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed⟩
   exact ⟨linked, rfl, rfl, 2#usize, calleeAfterInfo l, calleeEmitted plan mc,
     (returnCursor plan mc, 7#usize), (calleeEmitted plan mc, 8#usize), schedule, last, rfl, .refl,
     calleeStarted plan mc, .refl, calleeReturnSteps plan mc, calleeReturnDone plan mc⟩
@@ -989,7 +1006,7 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
   let linked : LiftMixed.LinkedLift (f.core plan.ctx.atoms.names) f.fn :=
     ⟨l, analyzed f plan mc, emitted f plan mc, member, ⟨echoInfo, analysis f plan mc⟩,
       fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
-      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl⟩
+      .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

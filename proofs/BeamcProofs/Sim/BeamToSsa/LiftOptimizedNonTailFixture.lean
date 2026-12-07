@@ -311,20 +311,15 @@ private def linked (isCaller : Bool) (prep : Prepared) :
     by cases isCaller <;> simp [fn, core, functions, vec],
     ⟨functionInfo isCaller, analysis isCaller prep⟩, emitAll isCaller prep, compact isCaller,
     scheduled isCaller (input prep), rfl, 2#usize,
-    .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl⟩
+    .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl,
+    echoScheduledRowsNamed⟩
 
 theorem caller_sites (prep : Prepared) :
     ∃ lifted : LiftMixed.LinkedLift (core prep.plan.ctx.atoms.names) caller,
       lifted.input = ⟨alloc.vec.Vec.deref prep.plan.ctx.atoms.names, prep.plan.ctx.extra, beamModule,
         prep.context, alloc.vec.Vec.deref prep.plan.literals⟩ ∧ lifted.emitted.blocks = rawRows true ∧
-      (∀ site : CallerSite, lifted.emitsIn 1#usize site.index (site.cursor (input prep))) ∧
-      LiftLiteral.ParamsBelow lifted.start := by
-  refine ⟨linked true prep, checkedInput prep, rfl, fun site => ?_, ?_⟩
-  rotate_left
-  · change ∀ row ∈ (vec [echoRawEntry, ⟨1#u32, vec [], vec [], .Unreachable⟩, echoRawBefore] :
-        alloc.vec.Vec ssa.SsaBlock).val, ∀ id ∈ row.params.val,
-        id.val < (vec [ssa.ValType.Term, .Term] : alloc.vec.Vec ssa.ValType).val.length
-    with_unfolding_all decide
+      ∀ site : CallerSite, lifted.emitsIn 1#usize site.index (site.cursor (input prep)) := by
+  refine ⟨linked true prep, checkedInput prep, rfl, fun site => ?_⟩
   exact ⟨2#usize, afterInfo true (input prep), emitted true (input prep),
     (beforeBody true (input prep), 3#usize), (emitted true (input prep), 10#usize),
     infoSchedule true prep, lastBlock true prep, rfl, .refl, started true prep,
