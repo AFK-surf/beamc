@@ -914,20 +914,45 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
-                let mut map = m.write().unwrap_or_else(|e| e.into_inner());
-                if only_new {
-                    for &k in keys {
-                        if map.contains_key(KeyRef::<Equal>::new(&k)) {
-                            return Ok(false);
+                if !only_new && objs.len() == 1 {
+                    // Build owned key & object outside the write lock to avoid blocking
+                    // concurrent readers/takers during term sizing and deep copy.
+                    let k = keys[0];
+                    let owned_key = Key::new(k);
+                    let owned_obj = OwnedTerm::new(objs[0]);
+                    let mut map = m.write().unwrap_or_else(|e| e.into_inner());
+                    match map.entry(owned_key) {
+                        std::collections::btree_map::Entry::Vacant(v) => {
+                            v.insert(owned_obj);
+                            self.size.add(1);
+                        }
+                        std::collections::btree_map::Entry::Occupied(mut e) => {
+                            if crate::term::eq_exact(Eterm(e.key().term()), Eterm(k)) {
+                                e.insert(owned_obj);
+                            } else {
+                                // Replace the stored key too: `{3.0, _}` replacing `{3, _}`
+                                // changes the key term.
+                                e.remove();
+                                map.insert(Key::new(k), owned_obj);
+                            }
                         }
                     }
-                }
-                for (&o, &k) in objs.iter().zip(keys.iter()) {
-                    // Replace the stored key too: `{3.0, _}` replacing `{3, _}` changes the key term.
-                    if map.remove(KeyRef::<Equal>::new(&k)).is_none() {
-                        self.size.add(1);
+                } else {
+                    let mut map = m.write().unwrap_or_else(|e| e.into_inner());
+                    if only_new {
+                        for &k in keys {
+                            if map.contains_key(KeyRef::<Equal>::new(&k)) {
+                                return Ok(false);
+                            }
+                        }
                     }
-                    map.insert(Key::new(k), OwnedTerm::new(o));
+                    for (&o, &k) in objs.iter().zip(keys.iter()) {
+                        // Replace the stored key too: `{3.0, _}` replacing `{3, _}` changes the key term.
+                        if map.remove(KeyRef::<Equal>::new(&k)).is_none() {
+                            self.size.add(1);
+                        }
+                        map.insert(Key::new(k), OwnedTerm::new(o));
+                    }
                 }
             }
         }

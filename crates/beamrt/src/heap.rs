@@ -590,12 +590,14 @@ pub struct HeapFrag {
 }
 
 /// Inline small-vector for fragment MSO entries: avoids a `Vec` heap allocation for
-/// messages carrying 0, 1, or 2 off-heap binaries/resources (the vast majority of sends).
+/// messages carrying 0, 1, or 2 off-heap binaries/resources (the vast majority of sends),
+/// while boxing the rare `Many` overflow so `HeapFrag` fits in a single 64-byte cache line.
+#[allow(clippy::box_collection)]
 pub enum FragMso {
     Empty,
     One(*mut u64),
     Two([*mut u64; 2]),
-    Many(Vec<*mut u64>),
+    Many(Box<Vec<*mut u64>>),
 }
 
 impl FragMso {
@@ -629,7 +631,7 @@ impl FragMso {
         match self {
             Self::Empty => *self = Self::One(obj),
             Self::One(a) => *self = Self::Two([*a, obj]),
-            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, obj]),
+            Self::Two([a, b]) => *self = Self::Many(Box::new(vec![*a, *b, obj])),
             Self::Many(v) => v.push(obj),
         }
     }
@@ -648,14 +650,14 @@ impl FragMso {
                     let mut out = Vec::with_capacity(1 + v.len());
                     out.push(*a);
                     out.append(&mut v);
-                    *self = Self::Many(out);
+                    *self = Self::Many(Box::new(out));
                 }
                 Self::Two([a, b]) => {
                     let mut out = Vec::with_capacity(2 + v.len());
                     out.push(*a);
                     out.push(*b);
                     out.append(&mut v);
-                    *self = Self::Many(out);
+                    *self = Self::Many(Box::new(out));
                 }
                 Self::Many(cur) => cur.append(&mut v),
             },
@@ -677,61 +679,84 @@ impl FragMso {
 
     fn heap_bytes(&self) -> usize {
         match self {
-            Self::Many(v) => v.capacity() * core::mem::size_of::<*mut u64>(),
+            Self::Many(v) => {
+                core::mem::size_of::<Vec<*mut u64>>()
+                    + v.capacity() * core::mem::size_of::<*mut u64>()
+            }
             _ => 0,
         }
     }
 }
 
 // Messages and small BIF results usually need only one block.
+// For `One(block)`, the used word count is stored in `HeapFrag.used`, keeping
+// `FragChunks` at 24 bytes and `HeapFrag` at 56 bytes (a single 64-byte cache line).
+#[allow(clippy::box_collection)]
 enum FragChunks {
     Empty,
-    One((Block, usize)),
-    Many(Vec<(Block, usize)>),
+    One(Block),
+    Many(Box<Vec<(Block, usize)>>),
+}
+
+const _: () = assert!(core::mem::size_of::<HeapFrag>() <= 56);
+
+enum FragRanges<'a> {
+    Empty,
+    One(Option<(usize, usize)>),
+    Many(core::slice::Iter<'a, (Block, usize)>),
+}
+
+impl Iterator for FragRanges<'_> {
+    type Item = (usize, usize);
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Empty => None,
+            Self::One(r) => r.take(),
+            Self::Many(it) => it
+                .next()
+                .map(|(b, u)| (b.start() as usize, b.start() as usize + u * 8)),
+        }
+    }
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Empty => (0, Some(0)),
+            Self::One(r) => {
+                let n = usize::from(r.is_some());
+                (n, Some(n))
+            }
+            Self::Many(it) => it.size_hint(),
+        }
+    }
 }
 
 impl FragChunks {
-    fn as_slice(&self) -> &[(Block, usize)] {
-        match self {
-            Self::Empty => &[],
-            Self::One(chunk) => core::slice::from_ref(chunk),
-            Self::Many(chunks) => chunks,
-        }
-    }
-
-    fn last_mut(&mut self) -> Option<&mut (Block, usize)> {
-        match self {
-            Self::Empty => None,
-            Self::One(chunk) => Some(chunk),
-            Self::Many(chunks) => chunks.last_mut(),
-        }
-    }
-
-    fn push(&mut self, chunk: (Block, usize)) {
+    fn push_with_first_used(&mut self, first_used: usize, chunk: (Block, usize)) {
         if let Self::Many(chunks) = self {
             chunks.push(chunk);
             return;
         }
         if let Self::One(first) = core::mem::replace(self, Self::Empty) {
             let mut v = Vec::with_capacity(8);
-            v.push(first);
+            v.push((first, first_used));
             v.push(chunk);
-            *self = Self::Many(v);
+            *self = Self::Many(Box::new(v));
         } else {
-            *self = Self::One(chunk);
+            *self = Self::One(chunk.0);
         }
     }
 
-    fn append(&mut self, other: Self) {
+    fn append_with_used(&mut self, self_used: usize, other: Self, other_used: usize) {
         match other {
             Self::Empty => {}
-            Self::One(chunk) => self.push(chunk),
+            Self::One(block) => self.push_with_first_used(self_used, (block, other_used)),
             Self::Many(mut chunks) => match self {
                 Self::Empty => *self = Self::Many(chunks),
                 Self::Many(current) => current.append(&mut chunks),
                 Self::One(_) => {
                     if let Self::One(first) = core::mem::replace(self, Self::Empty) {
-                        chunks.insert(0, first);
+                        chunks.insert(0, (first, self_used));
                         *self = Self::Many(chunks);
                     }
                 }
@@ -757,54 +782,85 @@ impl HeapFrag {
         }
     }
     pub fn with_capacity(words: usize) -> Self {
-        let mut f = Self::new();
         if words > 0 {
-            f.chunks.push((Block::new_fragment(words), 0));
+            HeapFrag {
+                chunks: FragChunks::One(Block::new_fragment(words)),
+                used: 0,
+                mso: FragMso::Empty,
+            }
+        } else {
+            Self::new()
         }
-        f
     }
     /// Total words in use.
     #[inline]
     pub fn used_words(&self) -> usize {
         debug_assert_eq!(
             self.used,
-            self.chunks.as_slice().iter().map(|(_, u)| *u).sum::<usize>()
+            match &self.chunks {
+                FragChunks::Empty => 0,
+                FragChunks::One(_) => self.used,
+                FragChunks::Many(chunks) => chunks.iter().map(|(_, u)| *u).sum::<usize>(),
+            }
         );
         self.used
     }
     pub(crate) fn allocated_bytes(&self) -> usize {
-        let chunks = self.chunks.as_slice();
-        let block_bytes = chunks.iter().map(|(block, _)| block.words() * 8).sum::<usize>();
-        let chunk_bytes = match &self.chunks {
-            FragChunks::Many(chunks) => chunks.capacity() * core::mem::size_of::<(Block, usize)>(),
-            _ => 0,
+        let (block_bytes, chunk_bytes) = match &self.chunks {
+            FragChunks::Empty => (0, 0),
+            FragChunks::One(block) => (block.words() * 8, 0),
+            FragChunks::Many(chunks) => (
+                chunks.iter().map(|(block, _)| block.words() * 8).sum::<usize>(),
+                core::mem::size_of::<Vec<(Block, usize)>>()
+                    + chunks.capacity() * core::mem::size_of::<(Block, usize)>(),
+            ),
         };
         block_bytes + chunk_bytes + self.mso.heap_bytes()
     }
 
     /// Address ranges `[start, start+used)` of all chunks.
     pub fn ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.chunks
-            .as_slice()
-            .iter()
-            .map(|(b, u)| (b.start() as usize, b.start() as usize + u * 8))
+        match &self.chunks {
+            FragChunks::Empty => FragRanges::Empty,
+            FragChunks::One(b) => {
+                FragRanges::One(Some((b.start() as usize, b.start() as usize + self.used * 8)))
+            }
+            FragChunks::Many(chunks) => FragRanges::Many(chunks.iter()),
+        }
     }
     /// `(start, used words)` of every chunk.
     pub fn chunks_info(&self) -> Vec<(*mut u64, usize)> {
-        self.chunks.as_slice().iter().map(|(b, u)| (b.start(), *u)).collect()
+        match &self.chunks {
+            FragChunks::Empty => Vec::new(),
+            FragChunks::One(b) => vec![(b.start(), self.used)],
+            FragChunks::Many(chunks) => chunks.iter().map(|(b, u)| (b.start(), *u)).collect(),
+        }
     }
     pub(crate) fn chunk(&self, index: usize) -> Option<(*mut u64, usize)> {
-        self.chunks.as_slice().get(index).map(|(b, u)| (b.start(), *u))
+        match &self.chunks {
+            FragChunks::Empty => None,
+            FragChunks::One(b) => (index == 0).then_some((b.start(), self.used)),
+            FragChunks::Many(chunks) => chunks.get(index).map(|(b, u)| (b.start(), *u)),
+        }
     }
     pub fn contains(&self, addr: usize) -> bool {
         self.ranges().any(|(s, e)| addr >= s && addr < e)
     }
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.chunks.as_slice().is_empty()
+        match &self.chunks {
+            FragChunks::Empty => true,
+            FragChunks::One(_) => false,
+            FragChunks::Many(chunks) => chunks.is_empty(),
+        }
     }
     #[inline]
     pub(crate) fn chunk_count(&self) -> usize {
-        self.chunks.as_slice().len()
+        match &self.chunks {
+            FragChunks::Empty => 0,
+            FragChunks::One(_) => 1,
+            FragChunks::Many(chunks) => chunks.len(),
+        }
     }
     /// Releases attached blocks, retaining the chunk list for the next collection.
     /// Their off-heap references have already been transferred to the process.
@@ -854,8 +910,10 @@ impl HeapFrag {
     }
     /// Moves `other`'s chunks and MSO entries into `self`.
     pub fn absorb(&mut self, mut other: HeapFrag) {
-        self.chunks.append(core::mem::replace(&mut other.chunks, FragChunks::Empty));
-        self.used += core::mem::take(&mut other.used);
+        let other_used = core::mem::take(&mut other.used);
+        let other_chunks = core::mem::replace(&mut other.chunks, FragChunks::Empty);
+        self.chunks.append_with_used(self.used, other_chunks, other_used);
+        self.used += other_used;
         self.mso.append(&mut other.mso);
     }
     /// Takes the MSO list (ownership of the off-heap references moves to the caller).
@@ -878,19 +936,35 @@ impl<A: TermAlloc + ?Sized> TermAlloc for &mut A {
 
 impl TermAlloc for HeapFrag {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
-        if let Some((b, used)) = self.chunks.last_mut() {
-            if *used + words <= b.words() {
-                let p = unsafe { b.start().add(*used) };
-                *used += words;
-                self.used += words;
-                return p;
+        match &mut self.chunks {
+            FragChunks::One(b) => {
+                if self.used + words <= b.words() {
+                    let p = unsafe { b.start().add(self.used) };
+                    self.used += words;
+                    return p;
+                }
             }
+            FragChunks::Many(chunks) => {
+                if let Some((b, used)) = chunks.last_mut() {
+                    if *used + words <= b.words() {
+                        let p = unsafe { b.start().add(*used) };
+                        *used += words;
+                        self.used += words;
+                        return p;
+                    }
+                }
+            }
+            FragChunks::Empty => {}
         }
-        let prev = self.chunks.as_slice().last().map(|(b, _)| b.words()).unwrap_or(0);
+        let prev = match &self.chunks {
+            FragChunks::Empty => 0,
+            FragChunks::One(b) => b.words(),
+            FragChunks::Many(chunks) => chunks.last().map(|(b, _)| b.words()).unwrap_or(0),
+        };
         let size = words.max(prev * 2).max(16);
         let b = Block::new_fragment(size);
         let p = b.start();
-        self.chunks.push((b, words));
+        self.chunks.push_with_first_used(self.used, (b, words));
         self.used += words;
         p
     }
@@ -3225,5 +3299,43 @@ mod tests {
         drop(imp_frag);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
         unsafe { RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn heap_frag_compact_56b_and_one_to_many_lifecycle() {
+        use super::{HeapFrag, TermAlloc};
+        assert!(
+            core::mem::size_of::<HeapFrag>() <= 56,
+            "HeapFrag must fit inside a single 64-byte cache line"
+        );
+        let mut a = HeapFrag::with_capacity(4);
+        assert_eq!(a.chunk_count(), 1);
+        assert_eq!(a.used_words(), 0);
+        let p0 = a.alloc_words(3);
+        assert_eq!(a.chunk_count(), 1);
+        assert_eq!(a.used_words(), 3);
+        assert_eq!(a.chunk(0), Some((p0, 3)));
+        assert_eq!(a.chunk(1), None);
+        assert_eq!(a.ranges().collect::<Vec<_>>(), vec![(p0 as usize, p0 as usize + 24)]);
+
+        // Absorb a second single-chunk fragment -> promotes `One` -> `Many`.
+        let mut b = HeapFrag::with_capacity(4);
+        let p1 = b.alloc_words(2);
+        a.absorb(b);
+        assert_eq!(a.chunk_count(), 2);
+        assert_eq!(a.used_words(), 5);
+        assert_eq!(a.chunks_info(), vec![(p0, 3), (p1, 2)]);
+
+        // `clear_attached_chunks` clears blocks while retaining the `Many` Vec;
+        // subsequent `absorb` and `alloc_words` must work cleanly on the empty `Many`.
+        a.clear_attached_chunks();
+        assert!(a.is_empty());
+        assert_eq!(a.used_words(), 0);
+        let mut c = HeapFrag::with_capacity(4);
+        let p2 = c.alloc_words(4);
+        a.absorb(c);
+        assert_eq!(a.chunk_count(), 1);
+        assert_eq!(a.used_words(), 4);
+        assert_eq!(a.chunk(0), Some((p2, 4)));
     }
 }
