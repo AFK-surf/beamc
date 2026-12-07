@@ -671,12 +671,7 @@ fn shard_of(hash: u64, n: usize) -> usize {
 }
 
 fn copy_objects(objs: &[OwnedTerm], out: &mut impl TermAlloc) -> Eterm {
-    let mut list = Eterm::NIL;
-    for obj in objs.iter().rev() {
-        let term = rt_heap::copy_term(Eterm(obj.term()), out);
-        list = rt_heap::make_cons(out, term, list);
-    }
-    list
+    rt_heap::copy_term_list(objs.iter().map(|obj| Eterm(obj.term())), out)
 }
 
 impl Table {
