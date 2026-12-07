@@ -154,7 +154,7 @@ theorem slot_entry_param {ps : List ssa.ValId} (hnodup : ps.Nodup) {k : Nat} {v 
 
 /-! ### 3. `CoreToFullSsa.function` block indexing helpers -/
 
-private theorem mapM_length_eq {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+theorem mapM_length_eq {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
     (h : xs.mapM f = some ys) : ys.length = xs.length := by
   induction xs generalizing ys with
   | nil => simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h; cases h; rfl
@@ -190,7 +190,7 @@ private theorem flatten_getElem_of_mapM {α β : Type} {f : α → Option (List 
         rw [List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
         exact hflat k hk
 
-private theorem block_len_eq {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+theorem block_len_eq {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {loc : ssa.FuncId → Option Nat} {link : CoreToFullSsa.Link} {blk : ssa.SsaBlock} {bs : List Block}
     (h : CoreToFullSsa.block f base entry loc blk link = some bs) :
     bs.length = blk.instrs.val.length + 1 := by

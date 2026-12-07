@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.All12.Decode
 import BeamcProofs.Opt.Extracted.FactStackRuntime
 import BeamcProofs.Opt.FullPassSound.All12.EmittedIsa
 import BeamcProofs.Opt.FullPassSound.All12.RealOptimizeProgram

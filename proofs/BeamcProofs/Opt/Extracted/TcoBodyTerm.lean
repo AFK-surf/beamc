@@ -38,14 +38,6 @@ private theorem term_remap_slice_at {map : Slice U32} {b nb : U32}
     have hcast : (UScalar.cast .Usize b).val = b.val := by scalar_tac
     simpa [hcast] using hget
 
-private theorem list_mapM_len {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
-    (h : xs.mapM f = some ys) : ys.length = xs.length := by
-  induction xs generalizing ys with
-  | nil => simp at h; cases h; rfl
-  | cons x rest ih =>
-    simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨_, _, ws, hws, heq⟩ := h; cases heq; simp [ih hws]
-
 private theorem writeArguments_eq_writeMany (regs : RegFile) (ds : List Nat) (vals : List FullVal)
     (hlen : ds.length = vals.length) :
     regs.writeMany ds vals = some (writeArguments regs (ds.zip vals)) := by
@@ -209,7 +201,7 @@ theorem tco_body_term_step {World : Type} (runtime : Runtime World)
             have hreadS : (args.map (CoreToFullSsa.operand env.entryS)).mapM (Operand.read s.frame.regs) = some vals :=
               hreadEq.trans hreadT
             have hvalsLen : vals.length = origDst.params.val.length := by
-              have := list_mapM_len hreadT; simp at this; omega
+              have := mapM_length_eq hreadT; simp at this; omega
             have hraS := readArguments_zip_eq
               (origDst.params.val.map (CoreToFullSsa.slot env.entryS))
               (args.map (CoreToFullSsa.operand env.entryS))

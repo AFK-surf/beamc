@@ -1,0 +1,97 @@
+import BeamcProofs.Opt.Extracted.RemoveUnreachableBodyStep
+import BeamcProofs.Opt.Extracted.RemoveUnreachableExtStep
+import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
+
+namespace BeamcProofs.Opt.Extracted.RemoveUnreachableConcrete
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open BeamcProofs.Spec FullMachine FullSsa FullPassSound
+
+/-- The simulation runs target steps in lockstep across retained blocks and
+the unchanged functions whose PCs shifted after compaction. -/
+theorem RuEnv.step_site {World : Type} (runtime : Runtime World)
+    {p q : ssa.SsaProgram} {fi : Usize}
+    {f f' : ssa.SsaFunction} {external : Exports} {source target : Program}
+    {layout : RemoveUnreachable.Layout f f'} {hwf : RuProgramWf p fi external}
+    {hfi : p.functions.val[fi.val]? = some f}
+    {hq : q = { p with functions := p.functions.set fi f' }}
+    {hs : CoreToFullSsa.program p external = some source}
+    {ht : CoreToFullSsa.program q external = some target}
+    (env : RuEnv layout hwf hfi hq hs ht) {s t : State World}
+    (rel : env.RuRel s t) : RuEnv.RuStepResult runtime env s t := by
+  obtain ⟨frame, stack, process⟩ := rel
+  cases frame with
+  | body b orig dense out pos reach row map atOut inRow sp tp regs hs ht cs ct =>
+    exact env.ru_body_step runtime reach row map atOut inRow sp tp regs hs ht cs ct stack process
+  | ext mod outside pc regs hs ht cs ct =>
+    exact env.ru_ext_step runtime mod outside pc regs hs ht cs ct stack process
+
+/-- Finite-outcome and infinite-trace refinement for the actual extracted
+run and the two linked programs. -/
+theorem core_refines {World : Type} (runtime : Runtime World)
+    {p q : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (hwf : RuProgramWf p fi external)
+    (atFn : p.functions.val[fi.val]? = some f)
+    (replace : q = { p with functions := p.functions.set fi f' })
+    (run : opt.rewrite.remove_unreachable f = ok f')
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program q external = some target)
+    (call : ExportedCall) (process : Process World) {s t : Point}
+    (hs : call.entry source = some s) (ht : call.entry target = some t) :
+    ForwardRewrite.Refines runtime source target
+        (State.initial s process call.args) (State.initial t process call.args) ∧
+      InfiniteTraceRefinesAt (FullSsa.step runtime target) (FullSsa.step runtime source)
+        (State.initial t process call.args) (State.initial s process call.args) := by
+  rcases RemoveUnreachable.production_layout run with rfl | ⟨⟨layout⟩⟩
+  · have same : q = p := set_same_function atFn replace
+    rw [same] at targetLink
+    cases Option.some.inj (sourceLink.symm.trans targetLink)
+    cases Option.some.inj (hs.symm.trans ht)
+    exact ⟨⟨fun _ hv => hv, fun fuel events _ done => ⟨fuel, events, done, rfl⟩⟩,
+      InfiniteTraceRefines.refl _ _⟩
+  · obtain ⟨info⟩ := layout_replaceInfo hwf atFn replace sourceLink targetLink layout
+    let env : RuEnv layout hwf atFn replace sourceLink targetLink := .mkOfInfo info
+    let start := State.initial s process call.args
+    let finish := State.initial t process call.args
+    have initial := env.ru_initial_rel call process hs ht
+    have stepMatch : ∀ u v, ProgramSimulation.PairedReachable (FullSsa.step runtime source)
+        (FullSsa.step runtime target) start finish u v → env.RuRel u v →
+        ProgramSimulation.MatchStep (FullSsa.step runtime source) env.RuRel u
+          (FullSsa.step runtime target v) :=
+      fun _ _ _ rel => (env.step_site runtime rel).matched
+    exact ⟨⟨ProgramSimulation.observable_trace_refines_paired runtime source target env.RuRel
+        start finish initial stepMatch,
+      fun _ _ _ done => NativeTco.matched_final_run stepMatch ⟨[], [], .refl _, .refl _, rfl⟩
+        initial done⟩,
+      infinite_refines_of_paired_stutter (rank := fun _ _ => 0) initial
+        (fun _ _ _ rel {_ _} step => (env.step_site runtime rel).progress step)⟩
+
+end BeamcProofs.Opt.Extracted.RemoveUnreachableConcrete
+
+namespace BeamcProofs.Opt.FullPassSound
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open BeamcProofs.Spec FullMachine FullSsa
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Opt.Extracted.RemoveUnreachableConcrete
+
+/-- The extracted run and static program conditions determine the stage
+boundary, finite and infinite simulations, and preemption certificate. -/
+theorem ProductionOptStage.ofRemoveUnreachableConcrete {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (run : opt.rewrite.remove_unreachable f = ok f')
+    (atFn : p.functions.val[fi.val]? = some f)
+    (replace : q = { p with functions := p.functions.set fi f' })
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program q external = some target)
+    (wf : RuProgramWf p fi external) :
+    ProductionOptStage contract source target :=
+  .ofRefines (ru_stageBoundary wf atFn replace run sourceLink targetLink)
+    (fun {_} runtime _ _ call process {_ _} _ ht hs =>
+      (core_refines runtime wf atFn replace run sourceLink targetLink call process hs ht).1)
+    (.ofCoreLowering targetLink fun {_} runtime _ _ call process {_ _} _ ht hs =>
+      (core_refines runtime wf atFn replace run sourceLink targetLink call process hs ht).2)
+
+end BeamcProofs.Opt.FullPassSound
