@@ -392,8 +392,14 @@ pub fn term_immediate(consts: &[Option<u64>], v: ValId) -> Option<i32> {
 /// 64-bit word comparisons, because non-numeric immediates can never equal a float or bignum.
 pub fn term_non_numeric_immediate(consts: &[Option<u64>], v: ValId) -> Option<i32> {
     match term_immediate(consts, v) {
-        Some(x) if (x as u64 & crate::abi::TAG_SMALL_MASK) != crate::abi::TAG_SMALL => Some(x),
-        _ => None,
+        Some(x) => {
+            if (x as u64 & crate::abi::TAG_SMALL_MASK) != crate::abi::TAG_SMALL {
+                Some(x)
+            } else {
+                None
+            }
+        }
+        None => None,
     }
 }
 

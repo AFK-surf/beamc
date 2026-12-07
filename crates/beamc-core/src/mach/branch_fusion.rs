@@ -191,6 +191,14 @@ pub(super) fn eq_branches(
         branch_cond(s, Cond::Eq, equal, unequal, next);
         return Ok(());
     }
+    if let Some((other, elems)) = const_immed_tuple_eq(s, mode, lhs, rhs) {
+        skip_safepoint(s);
+        emit_const_immed_tuple_eq(s, other, &elems, unequal)?;
+        if equal != next {
+            emit(s, MachOp::Jmp { label: equal });
+        }
+        return Ok(());
+    }
     if s.compact_cold {
         let regs = cold_live_bif_cmp_regs(s);
         call_bif_cmp_compact(s, lhs, rhs, mode, &regs)?;

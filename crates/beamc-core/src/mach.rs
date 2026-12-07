@@ -1662,6 +1662,8 @@ fn is_pure_compare(f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr) -> b
 /// Per-function selection plan: constant folding, dead constant defs, compare/branch fusion.
 struct Plan {
     consts: Vec<Option<u64>>,
+    /// Literal-pool root index for values defined by `SsaInstr::ConstLiteral`.
+    lit_idx: Vec<Option<u32>>,
     skip_def: Vec<bool>,
     /// Values that are always fixnums (inline `bs_get` integers of at most 56 bits).
     small: Vec<bool>,
@@ -2080,8 +2082,27 @@ fn plan_predecessors(f: &SsaFunction) -> (Vec<u32>, Vec<usize>) {
     (npred, last_pred)
 }
 
+fn plan_literals(f: &SsaFunction) -> Vec<Option<u32>> {
+    let mut lit_idx: Vec<Option<u32>> = Vec::new();
+    lit_idx.resize(f.val_types.len(), None);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let instrs = &f.blocks[b].instrs;
+        let mut k = 0;
+        while k < instrs.len() {
+            if let SsaInstr::ConstLiteral { dst, lit } = &instrs[k] {
+                lit_idx[dst.0 as usize] = Some(*lit);
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    lit_idx
+}
+
 fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) -> Plan {
     let consts = const_table(f);
+    let lit_idx = plan_literals(f);
     let (total, folded) = count_plan_uses(f, &consts);
     let skip_def = plan_skip_defs(webs, locs, target, &consts, &total, &folded);
     let fused = plan_fused(f, webs, &consts, &total);
@@ -2090,6 +2111,7 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs, locs: &LocTable, target: Target) ->
     let (npred, last_pred) = plan_predecessors(f);
     Plan {
         consts,
+        lit_idx,
         skip_def,
         small,
         bs_raw_into,
@@ -4053,6 +4075,104 @@ fn equality_tests(
     Ok(())
 }
 
+/// Maximum arity of a constant literal immediate-tuple matched inline without `BifCmp`.
+const INLINE_CONST_TUPLE_MAX_ARITY: usize = 4;
+
+fn lit_tuple_immed_elems(
+    literals: &[LitNode],
+    idx: u32,
+    allow_small: bool,
+) -> Option<Vec<i32>> {
+    let LitNode::Tuple(children) = literals.get(idx as usize)? else {
+        return None;
+    };
+    if children.is_empty() || children.len() > INLINE_CONST_TUPLE_MAX_ARITY {
+        return None;
+    }
+    let mut elems: Vec<i32> = Vec::new();
+    let mut i = 0;
+    while i < children.len() {
+        let node = literals.get(children[i] as usize)?;
+        let bits = match node {
+            LitNode::Atom(id) => Some(encode_atom(*id)),
+            LitNode::Nil => Some(TERM_NIL),
+            LitNode::Small(n) => {
+                if allow_small {
+                    encode_small(*n)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let imm = imm32(bits)?;
+        elems.push(imm);
+        i += 1;
+    }
+    Some(elems)
+}
+
+/// If one operand of an `Exact`/`Arith` equality is a small constant literal tuple of
+/// immediates (atoms/nil, plus smalls for `Exact`), return `(other_operand, elem_imms)`.
+/// Comparing against such a tuple can be lowered inline with zero `BifCmp` call.
+fn const_immed_tuple_eq(
+    s: &Sel,
+    mode: TermCmp,
+    lhs: ValId,
+    rhs: ValId,
+) -> Option<(ValId, Vec<i32>)> {
+    let allow_small = match mode {
+        TermCmp::Exact => true,
+        TermCmp::Arith => false,
+        TermCmp::Lt => return None,
+    };
+    if let Some(idx) = s.plan.lit_idx[rhs.0 as usize] {
+        if let Some(elems) = lit_tuple_immed_elems(&s.prog.literals, idx, allow_small) {
+            if !s.compact_cold || elems.len() <= 2 {
+                return Some((lhs, elems));
+            }
+        }
+    }
+    if let Some(idx) = s.plan.lit_idx[lhs.0 as usize] {
+        if let Some(elems) = lit_tuple_immed_elems(&s.prog.literals, idx, allow_small) {
+            if !s.compact_cold || elems.len() <= 2 {
+                return Some((rhs, elems));
+            }
+        }
+    }
+    None
+}
+
+/// Emit inline checks that `val` is a boxed tuple with header `(HDR_TUPLE, elems.len())`
+/// whose elements equal `elems[0..]` word-for-word. Jumps to `lfalse` on any mismatch,
+/// otherwise falls through (matched).
+fn emit_const_immed_tuple_eq(
+    s: &mut Sel,
+    val: ValId,
+    elems: &[i32],
+    lfalse: u32,
+) -> Result<(), CompileError> {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    get_into(s, val, s1)?;
+    emit(s, MachOp::MovRR { dst: s0, src: s1 });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: crate::abi::TAG_PRIMARY_MASK as i32 });
+    emit(s, MachOp::CmpRI { a: s0, imm: TAG_PRIMARY_BOXED as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfalse });
+    emit(s, MachOp::Load { dst: s0, base: s1, off: -(TAG_PRIMARY_BOXED as i32) });
+    let hdr = make_header(HDR_TUPLE, elems.len() as u64) as i32;
+    emit(s, MachOp::CmpRI { a: s0, imm: hdr });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfalse });
+    let mut i = 0;
+    while i < elems.len() {
+        let off = ((i + 1) as i32) * 8 - (TAG_PRIMARY_BOXED as i32);
+        emit(s, MachOp::Load { dst: s0, base: s1, off });
+        emit(s, MachOp::CmpRI { a: s0, imm: elems[i] });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfalse });
+        i += 1;
+    }
+    Ok(())
+}
+
 /// `dst = (lhs <mode> rhs) xor negate` for Terms. `folded` is an immediate small `rhs` (Lt only).
 /// The slow path is a cold safepoint: `beamrt_bif_cmp(ctx, a, b, exact) -> i64`.
 fn sel_term_cmp(
@@ -4064,6 +4184,19 @@ fn sel_term_cmp(
     rhs: ValId,
     folded: Option<i32>,
 ) -> Result<(), CompileError> {
+    if let Some((other, elems)) = const_immed_tuple_eq(s, mode, lhs, rhs) {
+        skip_safepoint(s);
+        let s0 = s.ri.s0;
+        let lfalse = new_label(s);
+        let lbool = new_label(s);
+        emit_const_immed_tuple_eq(s, other, &elems, lfalse)?;
+        emit(s, MachOp::MovRI { dst: s0, imm: if negate { 0 } else { 1 } });
+        emit(s, MachOp::Jmp { label: lbool });
+        emit(s, MachOp::Label(lfalse));
+        emit(s, MachOp::MovRI { dst: s0, imm: if negate { 1 } else { 0 } });
+        emit(s, MachOp::Label(lbool));
+        return finish_bool(s, dst, s0);
+    }
     if s.compact_cold {
         return sel_compact_term_cmp(s, mode, negate, dst, lhs, rhs);
     }
@@ -12498,6 +12631,140 @@ mod sls_cold_tests {
             assert!(
                 m_dyn.ops.iter().any(|op| matches!(op, MachOp::CmpRI { imm: 3, .. })),
                 "{target:?}: dynamic TermCmp::Arith must compare immediate tag 3"
+            );
+        }
+    }
+
+    #[test]
+    fn const_immed_tuple_eq_inlines_exact_and_preserves_small_arith() {
+        use crate::lower_rt::lower_function;
+        use crate::ssa::CallConv;
+        let make_fn = |cmp: CmpOp, lit_idx: u32, fused: bool| {
+            let mut instrs = alloc::vec![
+                SsaInstr::ConstLiteral { dst: ValId(1), lit: lit_idx },
+                SsaInstr::Prim {
+                    dsts: alloc::vec![ValId(2)],
+                    op: PrimOp::Cmp(cmp),
+                    args: alloc::vec![ValId(0), ValId(1)],
+                    fail: None,
+                },
+            ];
+            let (val_types, blocks) = if fused {
+                (
+                    alloc::vec![ValType::Term, ValType::Term, ValType::Bool, ValType::Term, ValType::Term],
+                    alloc::vec![
+                        SsaBlock {
+                            id: BlockId(0),
+                            params: alloc::vec![ValId(0)],
+                            instrs,
+                            term: SsaTerm::Branch {
+                                cond: ValId(2),
+                                then_bb: BlockId(1),
+                                then_args: alloc::vec![],
+                                else_bb: BlockId(2),
+                                else_args: alloc::vec![],
+                            },
+                        },
+                        SsaBlock {
+                            id: BlockId(1),
+                            params: alloc::vec![],
+                            instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 1 }],
+                            term: SsaTerm::Return(alloc::vec![ValId(3)]),
+                        },
+                        SsaBlock {
+                            id: BlockId(2),
+                            params: alloc::vec![],
+                            instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(4), atom_id: 0 }],
+                            term: SsaTerm::Return(alloc::vec![ValId(4)]),
+                        },
+                    ],
+                )
+            } else {
+                instrs.push(SsaInstr::ConstAtom { dst: ValId(3), atom_id: 1 });
+                (
+                    alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+                    alloc::vec![SsaBlock {
+                        id: BlockId(0),
+                        params: alloc::vec![ValId(0)],
+                        instrs,
+                        term: SsaTerm::Return(alloc::vec![ValId(2)]),
+                    }],
+                )
+            };
+            SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 1,
+                arity: 1,
+                conv: CallConv::Boxed,
+                param_types: alloc::vec![ValType::Term],
+                ret_types: alloc::vec![ValType::Term],
+                val_types,
+                blocks,
+            }
+        };
+
+        // literals:
+        //   0: Atom(2) (:plug_conn)
+        //   1: Atom(3) (:sent)
+        //   2: Small(1)
+        //   3: Tuple([0, 1])  -> {:plug_conn, :sent}
+        //   4: Tuple([0, 2])  -> {:plug_conn, 1}
+        let literals = alloc::vec![
+            LitNode::Atom(2),
+            LitNode::Atom(3),
+            LitNode::Small(1),
+            LitNode::Tuple(alloc::vec![0, 1]),
+            LitNode::Tuple(alloc::vec![0, 2]),
+        ];
+
+        let run_sel = |cmp: CmpOp, lit_idx: u32, fused: bool, target: Target, compact_cold: bool| {
+            let f = make_fn(cmp, lit_idx, fused);
+            let prog = LowProgram {
+                atom_table: alloc::vec![
+                    alloc::string::String::from("false"),
+                    alloc::string::String::from("true"),
+                    alloc::string::String::from("plug_conn"),
+                    alloc::string::String::from("sent"),
+                ],
+                functions: alloc::vec![lower_function(&f).unwrap()],
+                exports: alloc::vec![],
+                literals: literals.clone(),
+                on_load: alloc::vec![],
+                records: alloc::vec![],
+            };
+            select_function(&prog, 0, target, &[], &[false], compact_cold).unwrap()
+        };
+
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            // {:plug_conn, :sent} inlines for both EqExact and Eq, fused and non-fused, hot and compact_cold.
+            for cmp in [CmpOp::EqExact, CmpOp::Eq] {
+                for fused in [true, false] {
+                    for compact_cold in [false, true] {
+                        let m = run_sel(cmp, 3, fused, target, compact_cold);
+                        assert!(
+                            !m.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
+                            "{target:?} {cmp:?} fused={fused} compact={compact_cold}: atom-tuple must inline without BifCmp"
+                        );
+                        assert!(
+                            m.ops.iter().any(|op| matches!(op, MachOp::Load { off: 6, .. }))
+                                && m.ops.iter().any(|op| matches!(op, MachOp::Load { off: 14, .. })),
+                            "{target:?} {cmp:?} fused={fused}: expected inline tuple element loads at +6 and +14"
+                        );
+                    }
+                }
+            }
+
+            // {:plug_conn, 1}: EqExact inlines, but Eq (`==`) MUST keep BifCmp so `{a, 1} == {a, 1.0}` holds.
+            let m_exact = run_sel(CmpOp::EqExact, 4, true, target, false);
+            assert!(
+                !m_exact.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
+                "{target:?}: small-tuple EqExact must inline"
+            );
+            let m_arith = run_sel(CmpOp::Eq, 4, true, target, false);
+            assert!(
+                m_arith.ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::BifCmp, .. })),
+                "{target:?}: small-tuple Arith Eq must preserve BifCmp slow path"
             );
         }
     }
