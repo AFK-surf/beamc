@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftEmissionDispatch
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth
 
