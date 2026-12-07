@@ -1204,10 +1204,13 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
 /// returns `beamc_xret`; 0 with a pending exception on failure.
 pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    if p.gc_wanted() && (arity as usize) < abi::CTX_X_MAX_ARGS {
+    let live_x = p.apply_resume.map_or(arity, |(_, _, a)| a);
+    if p.gc_wanted() && (live_x as usize) < abi::CTX_X_MAX_ARGS {
         // Entered from compiled code at a call safepoint: collect what runtime calls left
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
-        gc::collect_at_call(p, arity as usize);
+        // When resuming an `apply/2,3`-unwrapped blocking BIF, scan all `live_x` unwrapped
+        // argument registers rather than the original `apply` arity.
+        gc::collect_at_call(p, live_x as usize);
         if p.pending_exit.is_some() {
             scheduler::die_now(p);
         }
@@ -1225,6 +1228,10 @@ enum CallTarget {
 fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 {
     if p.nif_call.is_some() {
         return crate::nif_bridge::resume_nif_xregs(p);
+    }
+    if let Some((m, f, a)) = p.apply_resume.take() {
+        target = CallTarget::Mfa(m, f);
+        arity = a;
     }
     loop {
         let (m, f) = match target {
@@ -1341,7 +1348,13 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             None => lookup_target::<true>(key).1,
         };
         return match resolution {
-            CallResolution::Bif(idx) => run_bif_xregs(p, idx, arity as usize),
+            CallResolution::Bif(idx) => {
+                let res = run_bif_xregs(p, idx, arity as usize);
+                if res == BLOCK && p.yield_reason != Y_HIBERNATE {
+                    p.apply_resume = Some((m, f, arity));
+                }
+                res
+            }
             CallResolution::Export(code) => {
                 if crate::on_load::is_available(m) {
                     code as u64
@@ -1849,6 +1862,7 @@ pub(crate) fn hibernate(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let call = heap::make_tuple(p, &[*m, *f, *args]);
     p.set_x(0, call);
     p.entry = crate::process::Entry::Compiled(apply_entry as *const () as usize);
+    p.apply_resume = None;
     Err(Exc::hibernate())
 }
 
@@ -1892,12 +1906,39 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
     Ok(heap::make_tuple(p, args))
 }
 
+/// Entry for `spawn*(Node, ...)` when `Node /= node()` and distribution cannot reach it:
+/// exits immediately with `noconnection`, delivering link/monitor signals like OTP.
+extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    fail(p, Exc::exit(crate::atom!("noconnection")));
+    NON_VALUE
+}
+
 fn spawn_common(
     p: &mut Process,
     args: &[Eterm],
     mut opts: SpawnOpts,
 ) -> Result<scheduler::Spawned, Exc> {
-    let target = spawn_target(p, args, &mut opts)?;
+    let local_node = crate::term::local_node();
+    let (node, target_args) = match args.len() {
+        1 | 3 => (local_node, args),
+        2 | 4 => {
+            if !args[0].is_atom() {
+                return Err(Exc::badarg());
+            }
+            (args[0], &args[1..])
+        }
+        _ => return Err(Exc::badarg()),
+    };
+    let target = spawn_target(p, target_args, &mut opts)?;
+    if node != local_node {
+        return Ok(scheduler::spawn_compiled(
+            exit_noconnection_entry as *const () as usize,
+            &[],
+            opts,
+            Some(p),
+        ));
+    }
     Ok(scheduler::spawn_compiled(
         apply_entry as *const () as usize,
         &[target],
@@ -2011,6 +2052,7 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
 
 pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let (target, options) = args.split_at(args.len() - 1);
+    options[0].proper_list_len().ok_or_else(Exc::badarg)?;
     let mut opts = SpawnOpts::default();
     for option in options[0].list_iter() {
         spawn_option(&mut opts, option)?;
@@ -2635,5 +2677,84 @@ mod resolve_call_tests {
         let err2 = bif::call(&mut p, err2_idx, &err2_argv).unwrap_err();
         assert_eq!(bif_failure_with(&mut p, err2, err2_entry, &err2_argv), NON_VALUE);
         assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+    }
+
+    #[test]
+    fn resolve_mfa_reentry_gc_scans_unwrapped_apply_resume_x_regs() {
+        use beamc_core::abi::StackMapEntry;
+        use std::sync::Once;
+
+        const FAKE_PC_BASE: usize = 0x5555_1234_0000;
+        static REG_MAP: Once = Once::new();
+        REG_MAP.call_once(|| {
+            gc::register_code_module(gc::CodeModule {
+                name: crate::atom::atom("apply_resume_gc_test_mod"),
+                base: FAKE_PC_BASE,
+                len: 64,
+                stack_maps: vec![StackMapEntry {
+                    pc_offset: 0,
+                    frame_size: 16,
+                    roots: vec![],
+                }],
+                pcln: vec![],
+            });
+        });
+
+        let mut p = test_proc();
+        let fake_stack = [0u64; 8];
+        let lo = fake_stack.as_ptr() as usize;
+        let hi = lo + core::mem::size_of_val(&fake_stack);
+        p.stack_lo = lo;
+        p.stack_hi = hi;
+        p.ctx.saved_sp = hi - 16;
+        p.ctx.saved_pc = FAKE_PC_BASE;
+
+        // Simulate re-entering `resolve_mfa_impl(ctx, erlang, apply, 2)` after `apply/2`
+        // unwrapped a 3-argument target into `x_regs[0..3]` and blocked: `x_regs[2]` holds
+        // a young-heap map beyond original `arity = 2` that must be relocated by `collect_at_call`.
+        let k = crate::atom::atom("gc_key");
+        let existing_k = crate::atom::atom("existing_k");
+        let v = heap::make_tuple(&mut p, &[Eterm::small(10), Eterm::small(20), Eterm::small(30)]);
+        let m0 = map::from_pairs(&mut p, &[(existing_k, Eterm::small(77))]);
+        let orig_x1 = v.0;
+        let orig_x2 = m0.0;
+        p.set_x(0, k);
+        p.set_x(1, v);
+        p.set_x(2, m0);
+        // Trigger `gc_wanted()` via a large refc binary allocation.
+        let _big = heap::make_binary(&mut p, &vec![0u8; 400_000]);
+        assert!(p.gc_wanted());
+        let gcs_before = p.heap.gc_count;
+        p.apply_resume = Some((crate::atom::atom("maps"), crate::atom::atom("put"), 3));
+
+        let ctx = p.ctx_ptr();
+        let entry = resolve_mfa_impl(
+            ctx,
+            crate::atom!("erlang").0,
+            crate::atom!("apply").0,
+            2,
+        );
+        assert_eq!(entry as usize, xret_addr());
+        assert_eq!(p.apply_resume, None);
+        assert_eq!(
+            p.heap.gc_count,
+            gcs_before + 1,
+            "resolve_mfa_impl must have actually executed collect_at_call"
+        );
+        assert_ne!(
+            p.x(1).0,
+            orig_x1,
+            "x_regs[1] must be relocated into fresh young heap by GC"
+        );
+        assert_ne!(
+            p.x(2).0,
+            orig_x2,
+            "x_regs[2] (above apply arity 2) must be scanned and relocated by GC"
+        );
+        // Result in `x_regs[0]` is `#{existing_k => 77, gc_key => {10, 20, 30}}`.
+        let got_new = map::get(p.x(0), k).expect("gc_key in resulting map");
+        assert_eq!(format!("{got_new}"), "{10,20,30}");
+        let got_old = map::get(p.x(0), existing_k).expect("existing_k preserved from x_regs[2]");
+        assert_eq!(got_old, Eterm::small(77));
     }
 }

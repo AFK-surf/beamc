@@ -95,6 +95,37 @@ fn local_pid_parts(id: u64) -> (u32, u32) {
 pub struct EncodeOpts {
     /// `{compressed, Level}` — any non-zero level enables zlib compression.
     pub compressed: bool,
+    /// `local` — wrap payload in `LOCAL_EXT` (`121`) with an instance-salted 32-bit checksum.
+    pub local: bool,
+}
+
+fn local_ext_salt() -> u64 {
+    static SALT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SALT.get_or_init(|| {
+        let mut s = std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15;
+        let ptr = &SALT as *const _ as usize as u64;
+        s ^= ptr.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            s ^= d.as_nanos() as u64;
+        }
+        // Final SplitMix64 avalanche.
+        s = (s ^ (s >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        s = (s ^ (s >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        s ^ (s >> 31)
+    })
+}
+
+/// Instance-salted 32-bit checksum for `LOCAL_EXT` (`<<131, 121, Hash:32, Body/binary>>`).
+fn local_ext_hash(body: &[u8]) -> u32 {
+    let mut h = local_ext_salt() ^ (body.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for &b in body {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x1000_0000_01B3);
+    }
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    h ^= h >> 33;
+    (h ^ (h >> 32)) as u32
 }
 
 pub fn encode(t: Term) -> Result<Vec<u8>, EtfError> {
@@ -102,14 +133,22 @@ pub fn encode(t: Term) -> Result<Vec<u8>, EtfError> {
 }
 
 pub fn encode_with(t: Term, opts: EncodeOpts) -> Result<Vec<u8>, EtfError> {
+    let mut body = Vec::with_capacity(64);
+    if opts.local {
+        body.push(LOCAL_EXT);
+        body.extend_from_slice(&[0u8; 4]);
+        encode_term(t, &mut body)?;
+        let hash = local_ext_hash(&body[5..]);
+        body[1..5].copy_from_slice(&hash.to_be_bytes());
+    } else {
+        encode_term(t, &mut body)?;
+    }
     if !opts.compressed {
-        let mut out = Vec::with_capacity(64);
+        let mut out = Vec::with_capacity(body.len() + 1);
         out.push(VERSION);
-        encode_term(t, &mut out)?;
+        out.extend_from_slice(&body);
         return Ok(out);
     }
-    let mut body = Vec::with_capacity(64);
-    encode_term(t, &mut body)?;
     let mut out = Vec::with_capacity(body.len() + 6);
     out.push(VERSION);
     let z = zlib::deflate(&body).map_err(|_| EtfError::BadCompressed)?;
@@ -939,6 +978,20 @@ impl<'a, 'h> Decoder<'a, 'h> {
     }
 }
 
+fn decode_top(d: &mut Decoder<'_, '_>) -> Result<Term, EtfError> {
+    if d.data.get(d.pos) == Some(&LOCAL_EXT) {
+        d.pos += 1;
+        let expected_hash = d.u32()?;
+        let body_start = d.pos;
+        let t = d.term(0)?;
+        if local_ext_hash(&d.data[body_start..d.pos]) != expected_hash {
+            return Err(EtfError::BadTag(LOCAL_EXT));
+        }
+        return Ok(t);
+    }
+    d.term(0)
+}
+
 /// `binary_to_term/1,2` returning the term and the number of bytes consumed.
 pub fn decode_prefix(data: &[u8], h: &mut TermHeap<impl TermAlloc>, safe: bool) -> Result<(Term, usize), EtfError> {
     if data.is_empty() {
@@ -958,7 +1011,7 @@ pub fn decode_prefix(data: &[u8], h: &mut TermHeap<impl TermAlloc>, safe: bool) 
         }
         let mut d = Decoder::new(&raw, h);
         d.safe = safe;
-        let t = d.term(0)?;
+        let t = decode_top(&mut d)?;
         if d.pos != raw.len() {
             return Err(EtfError::Trailing);
         }
@@ -967,7 +1020,7 @@ pub fn decode_prefix(data: &[u8], h: &mut TermHeap<impl TermAlloc>, safe: bool) 
     let mut d = Decoder::new(data, h);
     d.safe = safe;
     d.pos = 1;
-    let t = d.term(0)?;
+    let t = decode_top(&mut d)?;
     Ok((t, d.pos))
 }
 
@@ -1026,7 +1079,14 @@ mod tests {
         let back = decode(&enc, &mut h2).unwrap();
         assert_eq!(heap::format_term(back), heap::format_term(t));
         assert!(heap::eq_exact(back, t));
-        let z = encode_with(h.list(&[t; 50]), EncodeOpts { compressed: true }).unwrap();
+        let z = encode_with(
+            h.list(&[t; 50]),
+            EncodeOpts {
+                compressed: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(z[1], COMPRESSED);
         let back = decode(&z, &mut h2).unwrap();
         assert_eq!(heap::list_to_vec(back).unwrap().len(), 50);
@@ -1069,5 +1129,60 @@ mod tests {
         bytes.resize(6 + count, NIL_EXT);
         let mut h = Heap::new();
         assert_eq!(decode(&bytes, &mut h), Err(EtfError::BadTag(LARGE_TUPLE_EXT)));
+    }
+
+    #[test]
+    fn local_ext_roundtrip_compressed_used_and_checksum_validation() {
+        let mut h = Heap::new();
+        let tuple = h.tuple(&[heap::small(1), heap::small(0), heap::small(86400)]);
+        let plain = encode(tuple).unwrap();
+        let local = encode_with(
+            tuple,
+            EncodeOpts {
+                compressed: false,
+                local: true,
+            },
+        )
+        .unwrap();
+        // OTP 29 LOCAL_EXT format: <<131, 121, Hash:32, Body/binary>>.
+        assert_eq!(local[0], VERSION);
+        assert_eq!(local[1], LOCAL_EXT);
+        assert_eq!(local.len(), plain.len() + 5);
+        assert_eq!(&local[6..], &plain[1..]);
+
+        // Roundtrip with normal decode, safe decode, and trailing bytes (`used`).
+        let mut h2 = Heap::new();
+        let dec = decode(&local, &mut h2).unwrap();
+        assert_eq!(heap::format_term(dec), "{1,0,86400}");
+        let mut with_tail = local.clone();
+        with_tail.extend_from_slice(&[99, 100]);
+        let (dec_used, used) = decode_prefix(&with_tail, &mut h2, true).unwrap();
+        assert_eq!(heap::format_term(dec_used), "{1,0,86400}");
+        assert_eq!(used, local.len());
+
+        // Corrupted checksum or payload byte must fail.
+        let mut bad_hash = local.clone();
+        bad_hash[2] ^= 1;
+        assert_eq!(decode(&bad_hash, &mut h2), Err(EtfError::BadTag(LOCAL_EXT)));
+        let mut bad_body = local.clone();
+        *bad_body.last_mut().unwrap() ^= 1;
+        assert_eq!(decode(&bad_body, &mut h2), Err(EtfError::BadTag(LOCAL_EXT)));
+
+        // Compressed + local wraps LOCAL_EXT inside COMPRESSED, matching OTP 29.
+        let elem = h.binary(b"hello_world");
+        let elems = vec![elem; 200];
+        let big = h.list_with_tail(&elems, NIL);
+        let local_comp = encode_with(
+            big,
+            EncodeOpts {
+                compressed: true,
+                local: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(local_comp[0], VERSION);
+        assert_eq!(local_comp[1], COMPRESSED);
+        let dec_comp = decode(&local_comp, &mut h2).unwrap();
+        assert_eq!(encode(dec_comp).unwrap(), encode(big).unwrap());
     }
 }
