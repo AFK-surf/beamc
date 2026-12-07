@@ -953,7 +953,10 @@ fn global_step(c: &Compiled, st: &mut GlobalState, notempty: bool) {
             // PCRE: after an empty match, try NOTEMPTY_ATSTART|ANCHORED at the same
             // position, else advance one character.
             match retry_nonempty(c, &subj, st.pos) {
-                Some(m) if m[0].map(|g| g.0) == Some(st.pos) => Some(m),
+                // The retry asks for a non-empty match; one the engine found non-empty
+                // but that is empty for PCRE (the final newline `$`/`\Z` leave out of
+                // the match) does not count, or the search would stay at `pos` forever.
+                Some(m) if m[0].is_some_and(|(s, e)| s == st.pos && e > s) => Some(m),
                 _ => {
                     if st.pos >= subj.len() {
                         st.done = true;
@@ -1680,6 +1683,25 @@ mod tests {
             .expect("too large");
         assert!(e.0.contains("too large"), "{e:?}");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // A retry whose engine match is non-empty but whose PCRE match is empty (the
+        // final newline `$`/`\Z` leave out) must not count as the non-empty retry.
+        let z = compile_src(b"\\Z", Flags::default()).expect("\\Z");
+        let mut st = GlobalState {
+            subj: Arc::new(b"\n".to_vec()),
+            pos: 0,
+            after_empty: false,
+            found: Vec::new(),
+            done: false,
+        };
+        for _ in 0..4 {
+            if st.done {
+                break;
+            }
+            global_step(&z, &mut st, false);
+        }
+        assert!(st.done);
+        let spans: Vec<_> = st.found.iter().map(|m| m[0]).collect();
+        assert_eq!(spans, [Some((0, 0)), Some((1, 1))]);
         // Subroutine calls restore the caller's captures (PCRE), recursion works.
         let c = compile_src(b"(a|b)(?1)", Flags::default()).expect("call");
         let m = next_match(&c, b"ab", 0, false).expect("match");
