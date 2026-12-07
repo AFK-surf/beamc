@@ -1,10 +1,38 @@
 //! FIFO queues for migrating processes to the dirty schedulers.
 
 use crate::pad::CachePadded;
+use std::cell::UnsafeCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+const HANDOFF_IDLE: u8 = 0;
+const HANDOFF_WAITING: u8 = 1;
+const HANDOFF_CLAIMED: u8 = 2;
+const HANDOFF_READY: u8 = 3;
+
+struct HandoffSlot<T> {
+    state: AtomicU8,
+    slot: UnsafeCell<Option<T>>,
+}
+
+// SAFETY: `slot` is exclusively written by the producer that wins `HANDOFF_WAITING -> HANDOFF_CLAIMED`
+// before publishing `HANDOFF_READY` (Release), and exclusively read by the single spinning worker that
+// won `HANDOFF_IDLE -> HANDOFF_WAITING` after observing `HANDOFF_READY` (Acquire), before resetting to
+// `HANDOFF_IDLE` (Release).
+unsafe impl<T: Send> Sync for HandoffSlot<T> {}
+
+impl<T> HandoffSlot<T> {
+    fn new() -> Self {
+        Self {
+            state: AtomicU8::new(HANDOFF_IDLE),
+            slot: UnsafeCell::new(None),
+        }
+    }
+}
 
 const INITIAL_SPIN: Duration = Duration::from_micros(60);
 const MAX_SPIN: Duration = Duration::from_micros(250);
@@ -44,15 +72,18 @@ pub(crate) struct DirtyQueue<T> {
     /// Isolated on its own cache line so a spinning dirty worker polling `has_work`
     /// never bounces the mutex/queue cache line touched by normal schedulers.
     has_work: CachePadded<AtomicBool>,
+    /// Lock-free single-slot direct handoff for the sole spinning dirty worker, avoiding
+    /// mutex lock/unlock traffic on both producer and consumer during hot dirty NIF calls.
+    handoff: CachePadded<HandoffSlot<T>>,
     spin_enabled: bool,
+    #[cfg(test)]
+    spin_entries: AtomicUsize,
 }
 
 struct QueueState<T> {
     jobs: VecDeque<T>,
     spinning: bool,
     sleepers: usize,
-    #[cfg(test)]
-    spin_entries: usize,
     #[cfg(test)]
     park_entries: usize,
 }
@@ -65,23 +96,48 @@ impl<T> DirtyQueue<T> {
                 spinning: false,
                 sleepers: 0,
                 #[cfg(test)]
-                spin_entries: 0,
-                #[cfg(test)]
                 park_entries: 0,
             }),
             ready: Condvar::new(),
             has_work: CachePadded::new(AtomicBool::new(false)),
+            handoff: CachePadded::new(HandoffSlot::new()),
             spin_enabled,
+            #[cfg(test)]
+            spin_entries: AtomicUsize::new(0),
         }
     }
 
+    #[cfg(test)]
+    fn spin_entries(&self) -> usize {
+        self.spin_entries.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn push(&self, job: T) {
+        if self
+            .handoff
+            .state
+            .compare_exchange(
+                HANDOFF_WAITING,
+                HANDOFF_CLAIMED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+        {
+            // SAFETY: Winning `HANDOFF_WAITING -> HANDOFF_CLAIMED` grants exclusive write access
+            // to `handoff.slot` until `HANDOFF_READY` is published with Release ordering.
+            unsafe {
+                *self.handoff.slot.get() = Some(job);
+            }
+            self.handoff.state.store(HANDOFF_READY, Ordering::Release);
+            return;
+        }
         let notify = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.jobs.push_back(job);
             let first = state.jobs.len() == 1;
             if first {
-                self.has_work.store(true, Ordering::Release);
+                self.has_work.store(true, Ordering::SeqCst);
             }
             // A spinner can take one job. A burst still wakes sleeping peers.
             state.sleepers != 0 && (!state.spinning || !first)
@@ -115,33 +171,51 @@ impl<T> DirtyQueue<T> {
         on_preempt: impl FnOnce(),
         mut now_fn: impl FnMut() -> Instant,
     ) -> T {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next_budget = INITIAL_SPIN;
         let mut job_start: Option<Instant> = None;
         let mut pop_start: Option<Instant> = None;
         let mut preempted_spin = false;
-        // A recent short call (<= SHORT_JOB_LIMIT) can spin briefly (up to MAX_SPIN) to catch
-        // the next short call without a futex roundtrip; workers returning from a long or
-        // descheduled job (or inside an OS-preemption / runtime-wide oversubscription cooldown)
-        // skip spinning and park immediately to leave CPU to normal schedulers.
-        // Only sample `now_fn()` when the queue is actually empty and no peer is
-        // already spinning — avoiding a vDSO clock read under the mutex on steady-state bursts.
-        if !oversub_active && state.jobs.is_empty() && !state.spinning {
+        let mut spin_hit_budget: Option<(Instant, Duration)> = None;
+
+        // Fast lock-free handoff path: a worker returning from a recent short call
+        // (`<= SHORT_JOB_LIMIT`) claims the sole `handoff` slot without touching `self.state`.
+        if !oversub_active && !self.has_work.load(Ordering::Acquire) {
             if let Some((started, budget)) = worker.last_job {
                 let start = now_fn();
-                if should_spin_at(started, start, worker.backoff_until) {
+                if should_spin_at(started, start, worker.backoff_until)
+                    && self
+                        .handoff
+                        .state
+                        .compare_exchange(
+                            HANDOFF_IDLE,
+                            HANDOFF_WAITING,
+                            Ordering::SeqCst,
+                            Ordering::Relaxed,
+                        )
+                        .is_ok()
+                {
                     pop_start = Some(start);
-                    state.spinning = true;
                     #[cfg(test)]
-                    {
-                        state.spin_entries += 1;
-                    }
-                    drop(state);
+                    self.spin_entries.fetch_add(1, Ordering::Relaxed);
                     let mut prev = start;
                     let mut iter = 0u32;
                     let mut preempted = false;
                     let mut yield_phase = false;
-                    while !self.has_work.load(Ordering::Acquire) {
+                    let mut handoff_hit = false;
+                    loop {
+                        let hs = self.handoff.state.load(Ordering::Acquire);
+                        if hs == HANDOFF_READY {
+                            handoff_hit = true;
+                            break;
+                        }
+                        if hs == HANDOFF_CLAIMED {
+                            // A producer just claimed our slot and is writing the job (~ns).
+                            std::hint::spin_loop();
+                            continue;
+                        }
+                        if self.has_work.load(Ordering::SeqCst) {
+                            break;
+                        }
                         iter = iter.wrapping_add(1);
                         if yield_phase || iter & 3 == 0 {
                             let cur = now_fn();
@@ -172,10 +246,27 @@ impl<T> DirtyQueue<T> {
                                 std::thread::yield_now();
                             }
                         } else {
-                            for _ in 0..32 {
+                            for _ in 0..4 {
                                 std::hint::spin_loop();
                             }
                         }
+                    }
+                    if !handoff_hit
+                        && self
+                            .handoff
+                            .state
+                            .compare_exchange(
+                                HANDOFF_WAITING,
+                                HANDOFF_IDLE,
+                                Ordering::AcqRel,
+                                Ordering::Acquire,
+                            )
+                            .is_err()
+                    {
+                        while self.handoff.state.load(Ordering::Acquire) != HANDOFF_READY {
+                            std::hint::spin_loop();
+                        }
+                        handoff_hit = true;
                     }
                     let end = now_fn();
                     if !preempted
@@ -190,28 +281,42 @@ impl<T> DirtyQueue<T> {
                         on_preempt();
                     }
                     let waited = end.saturating_duration_since(start);
-                    state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    // Clear the spinner and recheck under the same lock as push. A push that
-                    // skipped its wake is already visible here. A later push sees the sleeper.
-                    state.spinning = false;
-                    if !state.jobs.is_empty() {
-                        if !preempted {
-                            if yield_phase {
-                                // Cap yield-phase growth to at most `+INITIAL_SPIN` per hit while
-                                // still decaying downward when `waited * 2 < budget`, preventing
-                                // both single-stall spikes and monotonic ratcheting to `MAX_SPIN`.
-                                next_budget = waited
-                                    .saturating_mul(2)
-                                    .min(budget.saturating_add(INITIAL_SPIN))
-                                    .clamp(INITIAL_SPIN, MAX_SPIN);
-                            } else {
-                                next_budget =
-                                    waited.saturating_mul(2).clamp(INITIAL_SPIN, MAX_SPIN);
-                            }
+                    let adapted_budget = if preempted {
+                        INITIAL_SPIN
+                    } else if yield_phase {
+                        // Cap yield-phase growth to at most `+INITIAL_SPIN` per hit while
+                        // still decaying downward when `waited * 2 < budget`, preventing
+                        // both single-stall spikes and monotonic ratcheting to `MAX_SPIN`.
+                        waited
+                            .saturating_mul(2)
+                            .min(budget.saturating_add(INITIAL_SPIN))
+                            .clamp(INITIAL_SPIN, MAX_SPIN)
+                    } else {
+                        waited.saturating_mul(2).clamp(INITIAL_SPIN, MAX_SPIN)
+                    };
+                    if handoff_hit {
+                        // SAFETY: Observing `HANDOFF_READY` (Acquire) pairs with the producer's
+                        // Release store and grants exclusive read access until `HANDOFF_IDLE`.
+                        let job = unsafe { (*self.handoff.slot.get()).take() }
+                            .expect("handoff job ready");
+                        self.handoff.state.store(HANDOFF_IDLE, Ordering::Release);
+                        if self.spin_enabled {
+                            worker.last_job = Some((end, adapted_budget));
+                        } else {
+                            worker.last_job = None;
                         }
-                        job_start = Some(end);
+                        return job;
                     }
+                    spin_hit_budget = Some((end, adapted_budget));
                 }
+            }
+        }
+
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.jobs.is_empty() {
+            if let Some((end, adapted_budget)) = spin_hit_budget {
+                next_budget = adapted_budget;
+                job_start = Some(end);
             }
         }
 
@@ -377,7 +482,7 @@ mod tests {
         wait_until_parked(&queue);
         {
             let st = queue.state.lock().unwrap();
-            assert_eq!(st.spin_entries, 0);
+            assert_eq!(queue.spin_entries(), 0);
             assert_eq!(st.park_entries, 1);
         }
         queue.push(1);
@@ -385,7 +490,7 @@ mod tests {
         gate_tx.send(()).unwrap();
         // Wait until the worker enters the post-short-job spin path before handing off job 2.
         let start = Instant::now();
-        while queue.state.lock().unwrap().spin_entries < 1 {
+        while queue.spin_entries() < 1 {
             assert!(start.elapsed() < TIMEOUT, "worker did not spin after sub-2ms job");
             thread::yield_now();
         }
@@ -395,7 +500,7 @@ mod tests {
         {
             let st = queue.state.lock().unwrap();
             assert_eq!(
-                st.spin_entries, 1,
+                queue.spin_entries(), 1,
                 "worker must skip spinning and park immediately after a >2ms job"
             );
             assert!(st.park_entries >= 2);
@@ -427,7 +532,7 @@ mod tests {
         {
             let st = queue.state.lock().unwrap();
             assert_eq!(
-                st.spin_entries, 0,
+                queue.spin_entries(), 0,
                 "oversub_active=true must skip dirty worker spinning"
             );
             assert_eq!(st.park_entries, 2);
@@ -497,7 +602,7 @@ mod tests {
         );
         {
             let st = queue.state.lock().unwrap();
-            assert_eq!(st.spin_entries, 1);
+            assert_eq!(queue.spin_entries(), 1);
             assert_eq!(st.park_entries, 1);
         }
         queue.push(1);
@@ -506,7 +611,7 @@ mod tests {
         {
             let st = queue.state.lock().unwrap();
             assert_eq!(
-                st.spin_entries, 1,
+                queue.spin_entries(), 1,
                 "post-preemption cooldown must skip spinning on the next pop"
             );
             assert_eq!(st.park_entries, 2);
@@ -1001,7 +1106,7 @@ mod tests {
             };
             wait_until_parked(&queue);
             assert_eq!(
-                queue.state.lock().unwrap().spin_entries,
+                queue.spin_entries(),
                 0,
                 "cooldown worker must park directly without entering spin"
             );
@@ -1009,5 +1114,75 @@ mod tests {
             assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 3);
             worker.join().unwrap();
         }
+    }
+
+    #[test]
+    fn dirty_lockfree_handoff_stress_multi_producer_multi_worker() {
+        const PRODUCERS: usize = 4;
+        const PER_PRODUCER: usize = 2_000;
+        const WORKERS: usize = 2;
+        const TOTAL: usize = PRODUCERS * PER_PRODUCER;
+
+        let queue = Arc::new(DirtyQueue::<Option<usize>>::new(true));
+        let seen = Arc::new(
+            (0..TOTAL)
+                .map(|_| AtomicUsize::new(0))
+                .collect::<Vec<_>>(),
+        );
+        let received = Arc::new(AtomicUsize::new(0));
+
+        let mut workers = Vec::with_capacity(WORKERS);
+        for _ in 0..WORKERS {
+            let queue = Arc::clone(&queue);
+            let seen = Arc::clone(&seen);
+            let received = Arc::clone(&received);
+            workers.push(thread::spawn(move || {
+                let mut worker = DirtyWorker::default();
+                while let Some(id) = queue.pop(&mut worker) {
+                    assert_eq!(
+                        seen[id].fetch_add(1, Ordering::Relaxed),
+                        0,
+                        "duplicate delivery for job {id}"
+                    );
+                    received.fetch_add(1, Ordering::Release);
+                }
+            }));
+        }
+
+        let mut producers = Vec::with_capacity(PRODUCERS);
+        for p in 0..PRODUCERS {
+            let queue = Arc::clone(&queue);
+            producers.push(thread::spawn(move || {
+                let base = p * PER_PRODUCER;
+                for i in 0..PER_PRODUCER {
+                    queue.push(Some(base + i));
+                    if i & 63 == 0 {
+                        thread::yield_now();
+                    }
+                }
+            }));
+        }
+
+        for p in producers {
+            p.join().unwrap();
+        }
+        let start = Instant::now();
+        while received.load(Ordering::Acquire) < TOTAL {
+            assert!(
+                start.elapsed() < TIMEOUT,
+                "lost wakeup: received {}/{}",
+                received.load(Ordering::Acquire),
+                TOTAL
+            );
+            thread::yield_now();
+        }
+        for _ in 0..WORKERS {
+            queue.push(None);
+        }
+        for w in workers {
+            w.join().unwrap();
+        }
+        assert_eq!(received.load(Ordering::Acquire), TOTAL);
+        assert!(seen.iter().all(|c| c.load(Ordering::Relaxed) == 1));
     }
 }
