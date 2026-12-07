@@ -306,14 +306,16 @@ theorem Related.primitive (runtime : Runtime World) {s t : State World} (related
 /-- A pair of related states is matched in lockstep, after silent steps of
 the first run over removed code, or by a silent step of the second run over
 inserted code. -/
-inductive SinkSite (rel : Point → Point → Prop) (live : Point → Nat → Prop) (runtime : Runtime World)
-    (source target : Program) : State World → State World → Prop
+inductive SinkSite (rel : Point → Point → Prop) (live : Point → Nat → Prop) (rank : State World → Nat)
+    (runtime : Runtime World) (source target : Program) : State World → State World → Prop
   | lock {s t : State World} :
-      LockStep rel live (FullSsa.step runtime source s) (FullSsa.step runtime target t) → SinkSite rel live runtime source target s t
+      LockStep rel live (FullSsa.step runtime source s) (FullSsa.step runtime target t) →
+        SinkSite rel live rank runtime source target s t
   | removed {s s' t : State World} : FullSsa.step runtime source s = .next [] s' →
-      Related rel live s' t → SinkSite rel live runtime source target s' t → SinkSite rel live runtime source target s t
+      Related rel live s' t → SinkSite rel live rank runtime source target s' t →
+        SinkSite rel live rank runtime source target s t
   | inserted {s t t' : State World} : FullSsa.step runtime target t = .next [] t' →
-      Related rel live s t' → SinkSite rel live runtime source target s t
+      Related rel live s t' → rank t' < rank t → SinkSite rel live rank runtime source target s t
 
 /-- The pairs a sink simulation relates: related states whose first state
 keeps an invariant of the first run. -/
@@ -322,10 +324,11 @@ def Paired (rel : Point → Point → Prop) (live : Point → Nat → Prop) (inv
   Related rel live s t ∧ inv s
 
 open ProgramSimulation (MatchStep Steps) in
-theorem SinkSite.match {runtime : Runtime World} {source target : Program} {inv : State World → Prop}
+theorem SinkSite.match {rank : State World → Nat} {runtime : Runtime World} {source target : Program}
+    {inv : State World → Prop}
     (invNext : ∀ {s s' : State World} {trace : Trace}, inv s → FullSsa.step runtime source s = .next trace s' → inv s')
     (invBlocked : ∀ {s s' : State World} {trace : Trace}, inv s → FullSsa.step runtime source s = .blocked trace s' → inv s')
-    {s t : State World} (site : SinkSite rel live runtime source target s t) (holds : inv s) :
+    {s t : State World} (site : SinkSite rel live rank runtime source target s t) (holds : inv s) :
     MatchStep (FullSsa.step runtime source) (Paired rel live inv) s (FullSsa.step runtime target t) := by
   induction site with
   | @lock s t lock =>
@@ -341,7 +344,7 @@ theorem SinkSite.match {runtime : Runtime World} {source target : Program} {inv 
       exact ⟨[], a, s, s', .refl s, sourceStep, by simpa using lock.1, lock.2, invBlocked holds sourceStep⟩
   | @removed s s' t silent _ _ ih =>
     exact ProgramSimulation.MatchStep.prepend_silent (Steps.next silent (.refl _)) (ih (invNext holds silent))
-  | @inserted s t t' silent related =>
+  | @inserted s t t' silent related _ =>
     rw [silent]
     exact ⟨[], s, .refl s, rfl, related, holds⟩
 

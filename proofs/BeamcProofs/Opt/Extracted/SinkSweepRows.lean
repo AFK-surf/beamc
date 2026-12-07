@@ -160,6 +160,48 @@ theorem operand_live_of_slots {live : Point → Nat → Prop} {point : Point} {o
 
 end Live
 
+section Rank
+
+variable {g g' : ssa.SsaFunction} {moves : U32} (sweep : Sweep g g' moves) (base : Nat)
+
+/-- A point in the inserted prefix of an output row. -/
+def InPrefix (tp : Point) : Prop :=
+  tp.modAtom = g.mod_atom.val ∧ ∃ (r : Nat) (installed : ssa.SsaBlock) (i : Nat), g'.blocks.val[r]? = some installed ∧
+    i ≤ installed.instrs.val.length ∧ i < prefixLen sweep r ∧ tp.pc = blockPc g' base r + i
+
+/-- Past the end of the output function no point is in a prefix. -/
+theorem prefix_exit (tp : Point) : ∃ n, ¬ InPrefix sweep base ⟨tp.modAtom, tp.pc + n⟩ := by
+  refine ⟨blockPc g' base g'.blocks.val.length, ?_⟩
+  rintro ⟨_, r, installed, i, installedAt, within, _, pcEq⟩
+  have := position_range g' base installedAt within
+  simp only at pcEq
+  omega
+
+/-- The number of inserted boxes the output run still has to execute before
+it leaves the prefix it is in. -/
+noncomputable def prefixRank {World : Type} (t : State World) : Nat := by
+  classical
+  exact Nat.find (prefix_exit sweep base t.frame.point)
+
+/-- **An inserted step lowers the prefix rank.** -/
+theorem prefixRank_drop {World : Type} {t t' : State World} (inPrefix : InPrefix sweep base t.frame.point)
+    (next : t'.frame.point = ⟨t.frame.point.modAtom, t.frame.point.pc + 1⟩) :
+    prefixRank sweep base t' < prefixRank sweep base t := by
+  classical
+  unfold prefixRank
+  have exits := Nat.find_spec (prefix_exit sweep base t.frame.point)
+  generalize Nat.find (prefix_exit sweep base t.frame.point) = k at exits ⊢
+  cases k with
+  | zero => exact (exits (by simpa using inPrefix)).elim
+  | succ k =>
+    have bound : Nat.find (prefix_exit sweep base t'.frame.point) ≤ k := by
+      apply Nat.find_le
+      rw [next]
+      simpa [Nat.add_assoc, Nat.add_comm 1 k] using exits
+    omega
+
+end Rank
+
 section Cover
 
 variable {core : ssa.SsaProgram} {fi : Usize} {g g' : ssa.SsaFunction} {moves : U32}
@@ -297,7 +339,9 @@ theorem cover_inserted (entries : ReferenceExternalEntries core external)
     (small : i < prefixLen sweep r) :
     ∃ t', FullSsa.step runtime target t = .next [] t' ∧
       SinkLock.Related (SweepRel sweep (sweepReplacement sourceAt sweep).referenceBase)
-        (SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase codeS.entry.params.val) s t' := by
+        (SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase codeS.entry.params.val) s t' ∧
+      prefixRank sweep (sweepReplacement sourceAt sweep).referenceBase t' <
+        prefixRank sweep (sweepReplacement sourceAt sweep).referenceBase t := by
   obtain ⟨y, dst, op, inputs, value, inserted, movable, codeAtT, readT, readValueT, resultS⟩ :=
     inserted_reads codeS codeT lowered linkS linkT entries resolveS unique inScope runtime related reached rowAt sAt
       tAt small
@@ -306,10 +350,12 @@ theorem cover_inserted (entries : ReferenceExternalEntries core external)
     obtain ⟨row, bucket', yAt⟩ := inserted
     cases Option.some.inj (bucket.symm.trans bucket')
     rw [instrs, List.getElem?_append_left (by rw [← lengthIs]; exact small), yAt]
-  refine ⟨_, SinkSimulation.eval_step runtime target t readT readValueT codeAtT, ?_⟩
+  refine ⟨_, SinkSimulation.eval_step runtime target t readT readValueT codeAtT, ⟨?_, related.stack, related.process,
+    related.handlers, related.saved⟩, prefixRank_drop sweep _ ⟨by rw [tAt], r, installed, i, installedAt,
+      Nat.le_of_lt (List.getElem?_eq_some_iff.mp yInstalled).1, small, by rw [tAt]⟩
+      (by simp [State.advance, State.atPc, State.withRegs])⟩
   -- The states stay related, with the box's result now live.
-  refine ⟨⟨?_, ?_, ?_, related.frame.handlers, related.frame.caught⟩, related.stack, related.process,
-    related.handlers, related.saved⟩
+  refine ⟨?_, ?_, ?_, related.frame.handlers, related.frame.caught⟩
   · refine ⟨by simp [State.advance, State.atPc, State.withRegs, tAt, sAt], .inr ⟨?_, r, blk, 0, i + 1, rowAt,
       Nat.zero_le _, by rw [sAt]; rfl, by simp [State.advance, State.atPc, State.withRegs, tAt]; omega, ?_⟩⟩
     · rw [sAt]
