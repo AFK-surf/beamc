@@ -1633,43 +1633,24 @@ impl Driver {
     #[cfg(target_os = "linux")]
     pub(crate) fn ready_persistent(self: &Arc<Self>, interest: Interest, id: u64) {
         if matches!(interest, Interest::Read) {
-            let (cancel_fd, next_action) = {
+            enum PassiveCheck {
+                ProbeThenDisarm(Arc<SocketFd>),
+                Apply(Option<std::sync::Weak<SocketFd>>, ReadWatchAction),
+            }
+            let step = {
                 let mut st = self.state();
                 if st.armed[Interest::Read as usize] != Some(id) {
                     return;
                 }
                 let wanted_before = st.recv.is_some() || st.opts.active != Active::No;
                 if !wanted_before {
-                    // A concurrent `poll_nonblocking` / `beamrt-io` `epoll_wait` can deliver a
-                    // duplicate level-triggered notification just before another thread's
-                    // `pump_read` drains the frame and drops to `Active::No`. Check with a
-                    // nonblocking `poll(0)` before disarming: if the fd is no longer readable,
-                    // this was a stale duplicate and we keep the persistent watch armed.
-                    let still_readable = st.fd.as_ref().is_some_and(|fd| {
-                        let mut pfd = libc::pollfd {
-                            fd: fd.as_raw_fd(),
-                            events: libc::POLLIN,
-                            revents: 0,
-                        };
-                        loop {
-                            let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
-                            if rc < 0
-                                && std::io::Error::last_os_error().raw_os_error()
-                                    == Some(libc::EINTR)
-                            {
-                                continue;
-                            }
-                            break rc != 0;
-                        }
-                    });
-                    if !still_readable {
-                        return;
+                    match st.fd.as_ref().cloned() {
+                        Some(fd) => PassiveCheck::ProbeThenDisarm(fd),
+                        None => PassiveCheck::Apply(
+                            self.prepare_cancel_read_watch(&mut st),
+                            ReadWatchAction::None,
+                        ),
                     }
-                    // Lazy disarm: kernel reported readiness (pipelined data, EOF, or RST)
-                    // while the socket is passive. Disarm without calling `recv()` so any
-                    // pending bytes or `ECONNRESET` are preserved for the next `recv`/`setopts`.
-                    let cancel_fd = self.prepare_cancel_read_watch(&mut st);
-                    (cancel_fd, ReadWatchAction::None)
                 } else {
                     self.pump_read(&mut st, None);
                     if st.phase != Phase::Closed && st.can_read(self.protocol) && !st.eof {
@@ -1681,8 +1662,43 @@ impl Driver {
                     // disarm the persistent registration, then schedule one-shot if still needed.
                     let cancel_fd = self.prepare_cancel_read_watch(&mut st);
                     let next_action = self.prepare_schedule_read(&mut st);
-                    (cancel_fd, next_action)
+                    PassiveCheck::Apply(cancel_fd, next_action)
                 }
+            };
+            let (cancel_fd, next_action) = match step {
+                PassiveCheck::ProbeThenDisarm(fd) => {
+                    // Run nonblocking `poll(0)` OUTSIDE `self.state()` so a CFS preemption
+                    // during the syscall can never stall the owner process in `setopts`/`recv`.
+                    let mut pfd = libc::pollfd {
+                        fd: fd.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    let still_readable = loop {
+                        let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+                        if rc < 0
+                            && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
+                        {
+                            continue;
+                        }
+                        break rc != 0;
+                    };
+                    if !still_readable {
+                        return;
+                    }
+                    let mut st = self.state();
+                    if st.armed[Interest::Read as usize] != Some(id)
+                        || st.recv.is_some()
+                        || st.opts.active != Active::No
+                    {
+                        return;
+                    }
+                    // Lazy disarm: kernel reported readiness (pipelined data, EOF, or RST)
+                    // while the socket is passive. Disarm without calling `recv()` so any
+                    // pending bytes or `ECONNRESET` are preserved for the next `recv`/`setopts`.
+                    (self.prepare_cancel_read_watch(&mut st), ReadWatchAction::None)
+                }
+                PassiveCheck::Apply(cancel_fd, next_action) => (cancel_fd, next_action),
             };
             if let Some(fd) = cancel_fd {
                 if matches!(next_action, ReadWatchAction::None) {
@@ -4998,7 +5014,7 @@ mod tests {
             wr.fd = Some(fd);
             st.phase = Phase::Connected;
             st.opts.active = Active::Yes;
-            st.opts.numeric.insert(39, 1); // show_econnreset = true
+            st.opts.set_numeric(39, 1); // show_econnreset = true
             wr.sync_opts(&st.opts);
         }
         // (a) Simulate write side holding `wr` during an in-flight `sendmsg` that encounters
@@ -5053,7 +5069,7 @@ mod tests {
             let mut st = drv2.state();
             st.phase = Phase::Connected;
             st.opts.active = Active::Yes;
-            st.opts.numeric.insert(39, 1);
+            st.opts.set_numeric(39, 1);
         }
         drv2.close();
         {
@@ -5197,7 +5213,7 @@ mod tests {
             st.phase = Phase::Connected;
             st.opts.binary = true;
             st.opts.packet = 3; // {packet, 4}
-            st.opts.numeric.insert(39, 1); // show_econnreset = true
+            st.opts.set_numeric(39, 1); // show_econnreset = true
             st.opts.active = Active::Once;
             let read_watch = driver.prepare_schedule_read(&mut st);
             drop(st);
@@ -5665,7 +5681,7 @@ mod tests {
                 wr.fd = Some(fd);
                 st.phase = Phase::Connected;
                 st.opts.binary = true;
-                st.opts.numeric.insert(39, 1); // show_econnreset = true
+                st.opts.set_numeric(39, 1); // show_econnreset = true
             }
 
             let reply = driver.control_with_proc(
@@ -5841,7 +5857,7 @@ mod tests {
         assert!(poller.has_entry(dup_fd));
 
         // Simulate a stale duplicate LT notification arriving after the frame was drained:
-        // poll(0) sees rc == 0 so the persistent watch must stay armed.
+        // off-lock poll(0) sees rc == 0 so the persistent watch must stay armed.
         driver.ready_persistent(Interest::Read, watch_id);
         assert_eq!(
             driver.state().armed[Interest::Read as usize],

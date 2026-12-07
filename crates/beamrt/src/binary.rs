@@ -45,7 +45,14 @@ const fn inline_slab_layout(class: usize) -> std::alloc::Layout {
     }
 }
 
-static INLINE_DEPOT: [Mutex<Vec<usize>>; 2] = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
+/// Sendable raw slab pointer wrapper preserving pointer provenance across threads.
+struct SlabPtr(*mut u8);
+
+// SAFETY: Pooled slabs are exclusively owned by the depot while stored here and are
+// handed out to at most one thread at a time via `INLINE_DEPOT` mutex synchronization.
+unsafe impl Send for SlabPtr {}
+
+static INLINE_DEPOT: [Mutex<Vec<SlabPtr>>; 2] = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
 
 struct InlineSlabPool([Vec<*mut u8>; 2]);
 
@@ -65,7 +72,7 @@ impl Drop for InlineSlabPool {
             let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
             for ptr in list.drain(..) {
                 if depot.len() < INLINE_POOL_DEPOT_MAX {
-                    depot.push(ptr as usize);
+                    depot.push(SlabPtr(ptr));
                 } else {
                     unsafe { std::alloc::dealloc(ptr, layout) };
                 }
@@ -94,7 +101,7 @@ fn alloc_inline_slab(class: usize) -> *mut u8 {
             }
             let split = depot.len() - take;
             for raw in depot.drain(split..) {
-                list.push(raw as *mut u8);
+                list.push(raw.0);
             }
             list.pop()
         })
@@ -122,7 +129,7 @@ fn free_inline_slab(class: usize, ptr: *mut u8) {
             let split = list.len() - flush;
             for p in list.drain(split..) {
                 if depot.len() < INLINE_POOL_DEPOT_MAX {
-                    depot.push(p as usize);
+                    depot.push(SlabPtr(p));
                 } else {
                     unsafe { std::alloc::dealloc(p, layout) };
                 }
@@ -134,7 +141,7 @@ fn free_inline_slab(class: usize, ptr: *mut u8) {
         let layout = inline_slab_layout(class);
         let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
         if depot.len() < INLINE_POOL_DEPOT_MAX {
-            depot.push(ptr as usize);
+            depot.push(SlabPtr(ptr));
         } else {
             unsafe { std::alloc::dealloc(ptr, layout) };
         }
@@ -1398,9 +1405,11 @@ pub(crate) fn bs_prepare(
                 });
             }
             if let Some(rc) = RcBinary::try_alloc_inline_uninit(total_bytes) {
-                // SAFETY: `(*rc).data` has `total_bytes` writable uninitialized bytes.
+                let owned = OwnedRcBinary(rc);
+                // SAFETY: `(*rc).data` has `total_bytes` writable uninitialized bytes, and
+                // `owned` releases the allocation on any early `?` or panic path.
                 let dst = unsafe {
-                    core::slice::from_raw_parts_mut((*rc).data.cast::<MaybeUninit<u8>>(), total_bytes)
+                    core::slice::from_raw_parts_mut((*owned.0).data.cast::<MaybeUninit<u8>>(), total_bytes)
                 };
                 first.write_bytes(&mut dst[..first_len]);
                 let mut off = first_len;
@@ -1411,7 +1420,7 @@ pub(crate) fn bs_prepare(
                     off += n;
                 }
                 debug_assert_eq!(off, total_bytes);
-                return Ok(BsOutput::Refc(OwnedRcBinary(rc)));
+                return Ok(BsOutput::Refc(owned));
             }
         }
     }
