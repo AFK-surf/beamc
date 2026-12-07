@@ -834,6 +834,7 @@ struct ToSpace {
     top: *mut u64,
     end: *mut u64,
     spill: HeapFrag,
+    mso: crate::heap::FragMso,
 }
 
 impl ToSpace {
@@ -864,7 +865,7 @@ impl TermAlloc for ToSpace {
     fn track_offheap(&mut self, object: *mut u64) {
         // The collector transfers these entries to the process MSO before
         // installing either to-space block.
-        self.spill.track_offheap(object);
+        self.mso.push(object);
     }
 }
 
@@ -1660,6 +1661,7 @@ fn collect_inner(
             top,
             end,
             spill: HeapFrag::new(),
+            mso: crate::heap::FragMso::Empty,
         },
         old_top,
         old_end,
@@ -1781,7 +1783,7 @@ fn collect_inner(
         ));
         p.heap.old_bin_vheap_words = 0;
     }
-    for &obj in c.to.spill.take_mso().as_slice() {
+    for &obj in core::mem::replace(&mut c.to.mso, crate::heap::FragMso::Empty).as_slice() {
         young_live_binary_words =
             young_live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
         p.heap.mso.push(obj);
@@ -1797,7 +1799,13 @@ fn collect_inner(
     if needs_old_rescan {
         p.mbox.reset_old_prefix();
     }
-    let ToSpace { block, top, end: _, spill } = c.to;
+    let ToSpace {
+        block,
+        top,
+        end: _,
+        spill,
+        mso: _,
+    } = c.to;
     let copied = c.copied;
     let new_old_top = c.old_top;
     p.heap.gc_from = c.from;
@@ -1821,6 +1829,7 @@ fn collect_inner(
     }
     p.heap.frags.clear_attached_chunks();
     p.heap.frag_words = 0;
+    p.heap.frag_chunks = 0;
     p.heap.overflow = HeapFrag::new();
     p.heap.survivors.clear();
     if spill_words > 0 {
@@ -2339,6 +2348,7 @@ mod mailbox_collection_tests {
                 top,
                 end,
                 spill: HeapFrag::new(),
+            mso: crate::heap::FragMso::Empty,
             },
             old_top: old.start(),
             old_end: old.end(),
@@ -2397,6 +2407,7 @@ mod mailbox_collection_tests {
                 top,
                 end,
                 spill: HeapFrag::new(),
+            mso: crate::heap::FragMso::Empty,
             },
             old_top: old.start(),
             old_end: old.end(),
@@ -2678,6 +2689,7 @@ mod mailbox_collection_tests {
                 top,
                 end,
                 spill: HeapFrag::new(),
+            mso: crate::heap::FragMso::Empty,
             },
             old_top: core::ptr::null_mut(),
             old_end: core::ptr::null_mut(),

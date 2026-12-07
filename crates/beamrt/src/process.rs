@@ -271,6 +271,7 @@ pub struct ProcHeap {
     /// Live words after the previous GC (drives heap sizing).
     pub last_live: usize,
     pub frag_words: usize,
+    pub(crate) frag_chunks: usize,
     /// Refc-binary / resource objects owned by the heap (young, old or attached fragments).
     pub mso: Vec<*mut u64>,
     pub(crate) min_bin_vheap_size: usize,
@@ -307,19 +308,21 @@ impl ProcHeap {
     }
 
     #[inline]
-    pub(crate) fn attach_frag(&mut self, mut frag: HeapFrag) {
+    pub(crate) fn attach_frag(&mut self, frag: HeapFrag) {
         if frag.is_empty() {
             return;
         }
-        if !frag.mso.is_empty() {
-            let objects = frag.take_mso();
-            for &obj in objects.as_slice() {
-                self.charge_binary(obj);
-            }
-            objects.drain_into(&mut self.mso);
+        let mut charged_words = 0usize;
+        let (added_words, added_chunks) =
+            self.frags.absorb_into_proc(frag, &mut self.mso, |obj| {
+                let words = unsafe { crate::heap::offheap_binary_words(obj) };
+                charged_words = charged_words.saturating_add(words);
+            });
+        if charged_words != 0 {
+            self.bin_vheap_words = self.bin_vheap_words.saturating_add(charged_words);
         }
-        self.frag_words += frag.used_words();
-        self.frags.absorb(frag);
+        self.frag_words += added_words;
+        self.frag_chunks += added_chunks;
     }
 
     pub fn new(min_heap: usize) -> Self {
@@ -335,6 +338,7 @@ impl ProcHeap {
             survivors: Vec::new(),
             last_live: 0,
             frag_words: 0,
+            frag_chunks: 0,
             mso: Vec::new(),
             min_bin_vheap_size: MIN_BIN_VHEAP_SIZE,
             bin_vheap_words: 0,
@@ -402,6 +406,8 @@ impl ProcHeap {
         self.old_bin_vheap_words = 0;
         self.bin_vheap_words = 0;
         self.frags = HeapFrag::new();
+        self.frag_words = 0;
+        self.frag_chunks = 0;
         self.survivors.clear();
         self.overflow = HeapFrag::new();
         if let Some(old) = self.old.take() {
@@ -789,7 +795,7 @@ impl Process {
     pub(crate) fn frag_gc_due(&self) -> bool {
         let backlog = self.heap.frag_words + self.heap.overflow.used_words();
         backlog > self.frag_gc_limit()
-            || (self.heap.frags.chunk_count() >= Self::FRAG_GC_MAX_CHUNKS
+            || (self.heap.frag_chunks >= Self::FRAG_GC_MAX_CHUNKS
                 && backlog > self.heap.young.words())
     }
 
