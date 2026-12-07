@@ -52,6 +52,15 @@ Closed-world platform layer for the beamc build only: OTP's `application`, `logg
 `tools/otp_suites` does. `crypto`/`ssl`/`public_key` are offered only for packages that
 list them in `keep_apps`.
 
+The entry embeds every `.app` resource term the build saw and `application:load/1`s
+them first, so the adapter can start applications the OTP way (dependencies first,
+`env` defaults, `Mod:start(normal, Args)` under a trap-exit master). It also starts the
+kernel services library code reaches by registered name (`file_server_2`, `inet_db`,
+the `os:cmd` shell) when they are not running, as `beamc_ct_runner` does. Package-side
+modules and OTP behaviour plumbing (`gen*`, `supervisor`, `proc_lib`, ...) are kept
+whole (`--keep-module`) because they are entered through `proc_lib`/`apply`. Gleam
+suites run with Gleeunit's `{scale_timeouts, 10}`.
+
 Each stage has its own deadline; on timeout the whole process group is killed. Package
 build hooks and generated executables run without `GITHUB_*` / `ACTIONS_*` / token
 variables. Shard JSON is rewritten atomically after every package.

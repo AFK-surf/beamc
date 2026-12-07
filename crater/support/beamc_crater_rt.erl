@@ -7,6 +7,11 @@
 
 run(#{kind := Kind} = Cfg) ->
     register(beamc_crater_main, self()),
+    %% Same resource specs on both engines: stock OTP already knows them from the code
+    %% path (already_loaded is fine); the closed-world application adapter needs them to
+    %% start applications the OTP way.
+    kernel_services(),
+    [application:load(Spec) || Spec <- maps:get(app_specs, Cfg, [])],
     Apps = maps:get(apps, Cfg, []),
     Started = [{App, start_app(App)} || App <- Apps],
     Result = try run_kind(Kind, Cfg)
@@ -14,6 +19,33 @@ run(#{kind := Kind} = Cfg) ->
              end,
     emit(Result#{kind => Kind, apps => [{A, ok_or(S)} || {A, S} <- Started]}),
     erlang:halt(0).
+
+%% beamc executables do not boot kernel's supervision tree; start the kernel services
+%% that ordinary library code reaches through registered names (as
+%% tools/otp_suites/beamc_ct_runner.erl does). On stock OTP they already run: no-op.
+kernel_services() ->
+    case persistent_term:get(kernel_os_cmd_shell, undefined) of
+        undefined -> quiet(fun() -> os:internal_init_cmd_shell() end);
+        _ -> ok
+    end,
+    [start_service(Name) || Name <- [file_server_2, inet_db]],
+    ok.
+
+start_service(file_server_2) ->
+    case whereis(file_server_2) of
+        undefined -> quiet(fun() -> file_server:start() end);
+        _ -> ok
+    end;
+start_service(inet_db) ->
+    case whereis(inet_db) of
+        undefined -> quiet(fun() -> inet_db:start() end);
+        _ -> ok
+    end.
+
+quiet(F) ->
+    try F() of _ -> ok
+    catch _:_ -> ok
+    end.
 
 start_app(App) ->
     try application:ensure_all_started(App) of
@@ -25,8 +57,8 @@ start_app(App) ->
 ok_or(ok) -> ok;
 ok_or(Other) -> fmt(Other).
 
-run_kind(eunit, #{modules := Mods}) ->
-    Opts = [no_tty, {report, {beamc_crater_eunit_listener, []}}],
+run_kind(eunit, #{modules := Mods} = Cfg) ->
+    Opts = [no_tty, {report, {beamc_crater_eunit_listener, []}} | maps:get(eunit_opts, Cfg, [])],
     Ret = try eunit:test(Mods, Opts)
           catch C:R -> {C, R}
           end,

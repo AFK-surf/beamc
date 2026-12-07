@@ -55,6 +55,10 @@ CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
 OTP_APPS = ("kernel", "stdlib", "eunit", "compiler", "asn1", "inets", "syntax_tools", "xmerl",
             "runtime_tools", "sasl", "tools", "os_mon")
 OPTIONAL_OTP_APPS = ("crypto", "public_key", "ssl")
+# OTP behaviour plumbing entered only through proc_lib/apply (e.g. gen_server:init_it/6
+# spawned by gen:start); kept whole so supervisors and gen_* processes can start.
+OTP_BEHAVIOUR_KEEP = {"gen", "gen_server", "gen_statem", "gen_event", "supervisor",
+                      "supervisor_bridge", "proc_lib", "file_server", "inet_db"}
 ELIXIR_APPS = ("elixir", "logger", "ex_unit", "eex")
 # OTP modules never offered to beamc: zstd's -on_load loads a static ERTS NIF beamrt does not
 # ship (same omission as tools/otp_suites/beamc_ct_inventory.erl).
@@ -589,7 +593,9 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         modules = eunit_test_modules(lines, candidates)
         skip_mods = {s["test"] for s in pkg.get("skip_tests", []) if ":" not in s["test"]}
         modules = [m for m in modules if m not in skip_mods]
-        cfg = ("#{kind => eunit, apps => [" + ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", []))
+        # Gleeunit runs EUnit with {scale_timeouts, 10}; keep its semantics for Gleam.
+        eopts = "[{scale_timeouts, 10}]" if pkg["ecosystem"] == "gleam" else "[]"
+        cfg = ("#{kind => eunit, eunit_opts => " + eopts + ", apps => [" + ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", []))
                + "], modules => [" + ",".join(erl_atom(m) for m in modules) + "]}")
     else:
         prep_term = (work / "prep.term").read_text().strip()
@@ -599,6 +605,9 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         modules = sorted({a or b for a, b in modules})
         cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, apps => [" +
                ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", [])) + "]})")
+    cfg = "maps:put(app_specs, [" + ",\n".join(app_spec_terms(
+        list(app_dirs) + (tools.lib_ebins(ELIXIR_APPS) if runner_kind == "exunit" else [])
+        + tools.lib_ebins(OTP_APPS))) + "], " + cfg + ")"
     entry_src = write_entry(work, runner_kind, cfg)
     r = run([tools.erlc, "-o", sup_out, entry_src], work, log, 120)
     if r["rc"] != 0:
@@ -610,6 +619,24 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         "modules": modules, "kind": runner_kind, "host_build_ms": host_ms,
         "input_sha256": input_digest(beams, entry_src),
     }
+
+
+def app_spec_terms(dirs: list[Path]) -> list[str]:
+    """`.app` resource terms (verbatim Erlang source, first definition wins) embedded in
+    the entry so the closed-world `application` adapter can start apps like OTP does.
+    kernel/stdlib are boot applications and never re-registered."""
+    seen, terms = {"kernel", "stdlib"}, []
+    for d in dirs:
+        for f in sorted(Path(d).glob("*.app")):
+            app = f.stem
+            if app in seen:
+                continue
+            text = f.read_text(errors="replace").strip()
+            if not text.endswith("."):
+                continue
+            seen.add(app)
+            terms.append(text[:-1] + "\n")
+    return terms
 
 
 def app_name_erlang(pdir: Path) -> str:
@@ -666,7 +693,10 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
         if b.name not in seen:
             seen.add(b.name)
             inputs.append(b)
-    keep_mods = sorted(set(prep["modules"]) | set(pkg.get("keep_modules", [])) |
+    # The package (and its deps) is the API under test: keep every package-side module
+    # whole, so behaviour callbacks reached only through supervisors/gen_* survive.
+    package_mods = {module_of(b) for b in prep["beams"]} | OTP_BEHAVIOUR_KEEP
+    keep_mods = sorted(set(prep["modules"]) | package_mods | set(pkg.get("keep_modules", [])) |
                        {"beamc_crater_entry", "beamc_crater_rt", "beamc_crater_eunit_listener"} |
                        ({"Elixir.BeamcCraterExUnitFormatter"} if prep["kind"] == "exunit" else set()))
     cmd = [beamc, "--emit", "exe", "--entry", "beamc_crater_entry:main/1", "--runtime", runtime,
