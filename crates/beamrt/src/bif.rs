@@ -3243,7 +3243,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             "ets_limit" => return Ok(n(1 << 26)),
             "port_count" => return Ok(n(0)),
             "ets_count" => return Ok(n(crate::ets::all_tables().len())),
-            "scheduler_id" => return Ok(n(1)),
+            "scheduler_id" => return Ok(n(scheduler::scheduler_id(p))),
             "time_warp_mode" => return atom("no_time_warp"),
             "time_correction" => return Ok(Eterm::TRUE),
             "start_time" => return Ok(n(0)),

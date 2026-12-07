@@ -827,6 +827,19 @@ fn e2e_concurrent_persistent_term_slabs() {
     assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", "4")])), ["ok"]);
 }
 
+#[test]
+fn e2e_system_info_scheduler_id_is_the_running_scheduler() {
+    let beams = [
+        e2e_fixture("scheduler_id.beam"),
+        e2e_fixture("otp29_lists.beam"),
+    ];
+    let exe = build_exe("scheduler_id", &beams, "scheduler_id", true);
+    for schedulers in ["1", "4"] {
+        let out = run_exe(&exe, &[("BEAMRT_SCHEDULERS", schedulers)]);
+        assert_eq!(lines(&out), ["ok"], "BEAMRT_SCHEDULERS={schedulers}");
+    }
+}
+
 /// `.beam`s of `e2e_fixtures/<dir>/`, sorted.
 fn fixture_dir_beams(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(e2e_fixture(dir))
