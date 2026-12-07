@@ -28,12 +28,23 @@ kernel_services() ->
         undefined -> quiet(fun() -> os:internal_init_cmd_shell() end);
         _ -> ok
     end,
-    [start_service(Name) || Name <- [file_server_2, inet_db]],
+    [start_service(Name) || Name <- [file_server_2, inet_db, erl_signal_server]],
     ok.
 
 start_service(file_server_2) ->
     case whereis(file_server_2) of
         undefined -> quiet(fun() -> file_server:start() end);
+        _ -> ok
+    end;
+start_service(erl_signal_server) ->
+    %% System.trap_signal/3 (ExUnit traps SIGQUIT) adds handlers to kernel's
+    %% erl_signal_server gen_event; without it elixir_config's serial call crashes.
+    case whereis(erl_signal_server) of
+        undefined ->
+            quiet(fun() ->
+                          {ok, _} = gen_event:start({local, erl_signal_server}),
+                          gen_event:add_handler(erl_signal_server, erl_signal_handler, [])
+                  end);
         _ -> ok
     end;
 start_service(inet_db) ->
