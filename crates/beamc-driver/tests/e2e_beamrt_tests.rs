@@ -1465,17 +1465,181 @@ ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
     );
 }
 
+/// `--embed app/priv=DIR`: the files are in the executable, and prim_file (what every OTP
+/// file operation ends in) reads them from there, lists their directories and refuses
+/// every change.
+#[test]
+fn e2e_embedded_priv_files_are_read_from_the_executable() {
+    let dir = TempDir::new("bundle-embedded-files");
+    let exe = dir.join("embedded_files");
+    let cache = dir.join("cache");
+    let build = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+            .args(["--emit", "exe", "--entry", "beamc_embedded_files:main/0", "--embed"])
+            .arg(format!(
+                "beamc_files_app/priv={}",
+                e2e_fixture("embedded_files/priv").display()
+            ))
+            .arg("--cache-dir")
+            .arg(&cache)
+            .arg("--runtime")
+            .arg(libbeamrt())
+            .arg("-o")
+            .arg(&exe)
+            .arg(e2e_fixture("embedded_files/beamc_embedded_files.beam"))
+            .arg(e2e_fixture("embedded_files/otp/prim_file.beam"))
+            .arg(e2e_fixture("embedded_files/otp/prim_buffer.beam"))
+            .arg(e2e_fixture("static_nif_app/otp/filename.beam"))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clbg_fixtures/otp29/lists.beam"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    build();
+    let erofs = ["{error,erofs}"; 10].join(",");
+    let expected = [
+        r#"{priv,"/__beamrt__/lib/beamc_files_app/priv","/__beamrt__/lib/beamc_files_app",{ok,[["/__beamrt__"]]}}"#.to_string(),
+        // "hello from the executable\n", then 5000 bytes with their CRC.
+        "{read_file,<<104,101,108,108,111,32,102,114,111,109,32,116,104,101,32,101,120,101,99,117,116,97,98,108,101,10>>,5000,3526989537,5000}".to_string(),
+        r#"{list_dir,["hello.txt","static"],["big.bin","deep","empty"],["lib"]}"#.to_string(),
+        "{file_info,5000,292}".to_string(),
+        "{open,3000,true}".to_string(),
+        format!("{{read_only,{erofs}}}"),
+        "{missing,{error,enoent},{error,enoent},{error,eisdir},{error,enoent},{error,eisdir},{error,enoent},{error,enotdir},{error,enoent},{error,einval}}".to_string(),
+        "{host,{error,enoent},error}".to_string(),
+    ];
+    assert_eq!(lines(&run_exe(&exe, &[])), expected);
+
+    // The files are part of the executable: it runs the same from anywhere, and a release
+    // on disk that has the application does not take its directory over (only the root).
+    let moved = dir.join("elsewhere/moved");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::copy(&exe, &moved).unwrap();
+    let release = dir.join("release");
+    std::fs::create_dir_all(release.join("lib/beamc_files_app-1/priv")).unwrap();
+    let root = release.to_str().unwrap();
+    let out = run_exe(&moved, &[("BEAMRT_RELEASE_ROOT", root)]);
+    let mut on_disk = expected.clone();
+    on_disk[0] = format!(
+        r#"{{priv,"/__beamrt__/lib/beamc_files_app/priv","/__beamrt__/lib/beamc_files_app",{{ok,[[{root:?}]]}}}}"#
+    );
+    assert_eq!(lines(&out), on_disk);
+
+    // Built again from the same directory, the object comes from the cache with its files.
+    assert!(build().contains("hit"), "second build must come from the cache");
+    assert_eq!(lines(&run_exe(&exe, &[])), expected);
+}
+
+#[test]
+fn embed_collects_regular_files_and_refuses_what_leaves_the_directory() {
+    use beamc_driver::{embed_priv, parse_embed_spec, Bundle, EmbeddedFile};
+
+    assert_eq!(
+        parse_embed_spec("my_app/priv=/some/dir").unwrap(),
+        ("my_app".to_string(), PathBuf::from("/some/dir"))
+    );
+    for bad in ["my_app=/dir", "my_app/ebin=/dir", "/priv=/dir", "../x/priv=/dir", "a/b/priv=/dir", "my_app/priv=", "my_app/priv"] {
+        assert!(parse_embed_spec(bad).is_err(), "{bad}");
+    }
+
+    let dir = TempDir::new("bundle-embed-collect");
+    let root = dir.join("priv");
+    std::fs::create_dir_all(root.join("b/c")).unwrap();
+    std::fs::create_dir_all(root.join("empty_dir")).unwrap();
+    std::fs::write(root.join("b/c/deep.txt"), b"deep").unwrap();
+    std::fs::write(root.join("a.txt"), b"a").unwrap();
+    std::fs::write(root.join("b.txt"), b"").unwrap();
+    std::os::unix::fs::symlink("a.txt", root.join("link.txt")).unwrap();
+    let files = embed_priv("my_app", &root).unwrap();
+    let listed: Vec<(&str, &[u8])> =
+        files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
+    assert_eq!(
+        listed,
+        [
+            ("lib/my_app/priv/a.txt", b"a".as_slice()),
+            ("lib/my_app/priv/b.txt", b""),
+            ("lib/my_app/priv/b/c/deep.txt", b"deep"),
+            ("lib/my_app/priv/link.txt", b"a"),
+        ]
+    );
+
+    // A link out of the directory, to a directory, or to nothing is an error, not a file.
+    let outside = dir.join("outside.txt");
+    std::fs::write(&outside, b"secret").unwrap();
+    for (target, what) in [
+        (outside.to_str().unwrap(), "out of the embedded directory"),
+        ("b", "a symbolic link to a directory"),
+        ("nowhere", "No such file"),
+    ] {
+        let link = root.join("bad");
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        let error = embed_priv("my_app", &root).unwrap_err();
+        assert!(error.contains(what) && error.contains("bad"), "{error}");
+        std::fs::remove_file(&link).unwrap();
+    }
+    assert!(embed_priv("my_app", &root.join("a.txt")).is_err());
+    assert!(embed_priv("my_app", &dir.join("missing")).is_err());
+
+    // Two directories for one application merge, unless they disagree.
+    let file = |path: &str| EmbeddedFile { path: path.into(), data: Vec::new() };
+    let mut merged = Bundle { files: vec![file("lib/a/priv/y"), file("lib/a/priv/x")], ..Bundle::default() };
+    merged.normalize().unwrap();
+    assert_eq!(merged.files[0].path, "lib/a/priv/x");
+    let mut twice = Bundle { files: vec![file("lib/a/priv/x"), file("lib/a/priv/x")], ..Bundle::default() };
+    assert!(twice.normalize().unwrap_err().contains("two files for lib/a/priv/x"));
+    let mut both = Bundle {
+        files: vec![file("lib/a/priv/x"), file("lib/a/priv/x.y"), file("lib/a/priv/x/z")],
+        ..Bundle::default()
+    };
+    assert!(both.normalize().unwrap_err().contains("lib/a/priv/x is a file, and a directory"));
+    // A file's bytes are part of what the bundle is.
+    let changed = Bundle { files: vec![EmbeddedFile { path: "lib/a/priv/x".into(), data: vec![1] }], ..Bundle::default() };
+    let same_path = Bundle { files: vec![file("lib/a/priv/x")], ..Bundle::default() };
+    assert_ne!(changed.cache_salt(), same_path.cache_salt());
+}
+
+#[test]
+fn only_applications_with_a_module_among_the_inputs_are_compiled_in() {
+    use beamc_driver::sibling_apps;
+
+    let dir = TempDir::new("bundle-sibling-apps");
+    let ebin = dir.join("ebin");
+    std::fs::create_dir_all(&ebin).unwrap();
+    let app = |name: &str, modules: &str| {
+        std::fs::write(
+            ebin.join(format!("{name}.app")),
+            format!("{{application, {name},\n [{{vsn, \"1\"}},\n  {{modules , [{modules}]}},\n  {{applications, [kernel]}}]}}.\n"),
+        )
+        .unwrap();
+    };
+    app("mine", "other_mod, 'Elixir.Mine.Worker',\n mine_app");
+    app("unrelated", "unrelated_a, unrelated_b");
+    app("no_modules", "");
+    std::fs::write(ebin.join("not_an_app.app"), "garbage {modules").unwrap();
+    let inputs = [ebin.join("mine_app.beam"), ebin.join("standalone.beam")];
+    assert_eq!(sibling_apps(&inputs), ["mine"]);
+    assert_eq!(sibling_apps(&[ebin.join("Elixir.Mine.Worker.beam")]), ["mine"]);
+    assert!(sibling_apps(&[ebin.join("standalone.beam")]).is_empty());
+    // The fixture application of the static NIF test is found by its one module.
+    assert_eq!(
+        sibling_apps(&[e2e_fixture("static_nif_app/ebin/beamc_bundle_nif.beam")]),
+        ["beamc_bundle_app"]
+    );
+}
+
 /// The bundle block the descriptor points to: library and application records whose
 /// addresses are relocations, in the same shape for ELF and Mach-O.
 #[test]
 fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
     use beamc_core::abi_names::tables::{
-        BundleDesc, EmbeddedAppEntry, StaticNifEntry, BUNDLE_VERSION, PROGRAM_DESC_FLAG_BUNDLE,
+        BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
+        PROGRAM_DESC_FLAG_BUNDLE,
     };
     use beamc_core::Target;
     use beamc_driver::{
         append_entry_glue_for_link, append_entry_glue_with_bundle,
-        compile_beams_timed_with_options, Bundle, Timings, PROGRAM_DESC_SYMBOL,
+        compile_beams_timed_with_options, Bundle, EmbeddedFile, Timings, PROGRAM_DESC_SYMBOL,
     };
     use std::mem::size_of;
 
@@ -1484,8 +1648,9 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
     let mut bundle = Bundle {
         static_nifs: vec!["crypto".into(), "asn1rt_nif".into(), "crypto".into()],
         apps: vec!["crypto".into(), "asn1".into()],
+        files: Vec::new(),
     };
-    bundle.normalize();
+    bundle.normalize().unwrap();
     assert_eq!(bundle.static_nifs, ["asn1rt_nif", "crypto"]);
     assert!(Bundle::default().cache_salt().is_empty());
     assert_ne!(bundle.cache_salt(), Bundle { apps: Vec::new(), ..bundle.clone() }.cache_salt());
@@ -1550,6 +1715,7 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
         assert_eq!(apps, nifs + 2 * size_of::<StaticNifEntry>());
         assert_eq!(word(base + 32), 2);
         assert_eq!((word(base + 40), word(base + 48)), (0, 0));
+        assert!(program.symbols.iter().all(|s| s.name != "beamc_bundle_data"));
         for (i, library) in ["asn1rt_nif", "crypto"].into_iter().enumerate() {
             let at = base + nifs + i * size_of::<StaticNifEntry>();
             assert_eq!(name(at), library);
@@ -1559,6 +1725,37 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
             assert_eq!(name(base + apps + i * size_of::<EmbeddedAppEntry>()), app);
         }
         // The object writer accepts the block on this target.
+        write_object(&program).unwrap();
+
+        // With files: their records follow the applications', and point into rodata.
+        let mut with_files = bundle.clone();
+        for (path, data) in [("lib/asn1/priv/b.bin", &b"bytes"[..]), ("lib/asn1/priv/a", b"")] {
+            with_files.files.push(EmbeddedFile { path: path.into(), data: data.to_vec() });
+        }
+        with_files.normalize().unwrap();
+        let mut program = compile();
+        let rodata_before = program.rodata.len();
+        append_entry_glue_with_bundle(&mut program, &x, 0, true, &with_files).unwrap();
+        let find = |name: &str| program.symbols.iter().find(|s| s.name == name).unwrap();
+        let (block, data) = (find("beamc_bundle"), find("beamc_bundle_data"));
+        assert_eq!(data.offset as usize, rodata_before);
+        assert_eq!(&program.rodata[rodata_before..], b"lib/asn1/priv/alib/asn1/priv/b.binbytes");
+        let base = block.offset as usize;
+        let word = |at: usize| u64::from_le_bytes(program.relro[at..at + 8].try_into().unwrap());
+        let target_of = |at: usize| {
+            let reloc = program.relro_relocs.iter().find(|r| r.offset as usize == at).unwrap();
+            (reloc.symbol.as_str(), reloc.addend as usize)
+        };
+        let files = apps + 2 * size_of::<EmbeddedAppEntry>();
+        assert_eq!(target_of(base + 40), ("beamc_bundle", files));
+        assert_eq!(word(base + 48), 2);
+        // (path, length, data, length) per file, sorted by path.
+        let record = |i: usize| {
+            let at = base + files + i * size_of::<EmbeddedFileEntry>();
+            (target_of(at), word(at + 8), target_of(at + 16), word(at + 24))
+        };
+        assert_eq!(record(0), (("beamc_bundle_data", 0), 15, ("beamc_bundle_data", 15), 0));
+        assert_eq!(record(1), (("beamc_bundle_data", 15), 19, ("beamc_bundle_data", 34), 5));
         write_object(&program).unwrap();
     }
 }

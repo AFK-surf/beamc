@@ -2506,19 +2506,53 @@ pub struct Bundle {
     /// Applications compiled into the executable: `code:lib_dir/1` and `code:priv_dir/1`
     /// name their directory under the bundle root when no release on disk has them.
     pub apps: Vec<String>,
+    /// The read-only file tree (`--embed`): `prim_file` answers for these paths under the
+    /// bundle root from the executable itself, and an application with files here has its
+    /// directory here whatever is on disk.
+    pub files: Vec<EmbeddedFile>,
+}
+
+/// A file of the bundle's tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbeddedFile {
+    /// Relative to the bundle root: `lib/<app>/priv/...`.
+    pub path: String,
+    pub data: Vec<u8>,
 }
 
 impl Bundle {
     pub fn is_empty(&self) -> bool {
-        self.static_nifs.is_empty() && self.apps.is_empty()
+        self.static_nifs.is_empty() && self.apps.is_empty() && self.files.is_empty()
     }
 
-    /// Sorted and without duplicates, so equal bundles give equal objects.
-    pub fn normalize(&mut self) {
+    /// Sorted and without duplicate names, so equal bundles give equal objects. Two files
+    /// at one path, or a file where another path needs a directory, are an error.
+    pub fn normalize(&mut self) -> Result<(), String> {
         for names in [&mut self.static_nifs, &mut self.apps] {
             names.sort();
             names.dedup();
         }
+        self.files.sort_by(|a, b| a.path.cmp(&b.path));
+        // Sorted, a path's directory conflict need not be its neighbour (`a`, `a.b`, `a/c`).
+        let paths: FastSet<&str> = self.files.iter().map(|f| f.path.as_str()).collect();
+        if paths.len() != self.files.len() {
+            let twice = self.files.windows(2).find(|pair| pair[0].path == pair[1].path);
+            let path = twice.map_or("", |pair| pair[0].path.as_str());
+            return Err(format!("--embed: two files for {path}"));
+        }
+        for file in &self.files {
+            let mut parent = file.path.as_str();
+            while let Some((directory, _)) = parent.rsplit_once('/') {
+                if paths.contains(directory) {
+                    return Err(format!(
+                        "--embed: {directory} is a file, and a directory for {}",
+                        file.path
+                    ));
+                }
+                parent = directory;
+            }
+        }
+        Ok(())
     }
 
     /// Bytes that determine the bundle, for cache keys. Empty for an empty bundle.
@@ -2534,12 +2568,53 @@ impl Bundle {
                 salt.extend_from_slice(name.as_bytes());
             }
         }
+        for file in &self.files {
+            salt.push(b'f');
+            salt.extend_from_slice(&(file.path.len() as u64).to_le_bytes());
+            salt.extend_from_slice(file.path.as_bytes());
+            salt.extend_from_slice(&cas::Sha256::digest(&file.data));
+        }
         salt
     }
 }
 
-/// The applications whose `<app>.app` file lies beside an input `.beam`.
+/// The modules `{modules, [...]}` of an `.app` file lists (a light scan: the names up to
+/// the list's closing bracket, unquoted).
+fn app_modules(source: &str) -> Vec<String> {
+    let mut rest = source;
+    while let Some(at) = rest.find("modules") {
+        let before = rest[..at].trim_end();
+        let after = rest[at + "modules".len()..].trim_start();
+        rest = &rest[at + "modules".len()..];
+        if !before.ends_with('{') {
+            continue;
+        }
+        let Some(list) = after
+            .strip_prefix(',')
+            .and_then(|after| after.trim_start().strip_prefix('['))
+        else {
+            continue;
+        };
+        let Some(end) = list.find(']') else {
+            continue;
+        };
+        return list[..end]
+            .split(',')
+            .map(|name| name.trim().trim_matches('\'').to_owned())
+            .filter(|name| !name.is_empty())
+            .collect();
+    }
+    Vec::new()
+}
+
+/// The applications compiled in: those whose `<app>.app` lies beside an input `.beam` and
+/// lists at least one of the input modules (an `.app` that only shares a directory with
+/// the inputs is not part of the program).
 pub fn sibling_apps(inputs: &[std::path::PathBuf]) -> Vec<String> {
+    let modules: FastSet<&str> = inputs
+        .iter()
+        .filter_map(|input| input.file_stem()?.to_str())
+        .collect();
     let mut dirs: Vec<&std::path::Path> = inputs.iter().filter_map(|p| p.parent()).collect();
     dirs.sort();
     dirs.dedup();
@@ -2555,10 +2630,20 @@ pub fn sibling_apps(inputs: &[std::path::PathBuf]) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "app") && path.is_file() {
-                if let Some(app) = path.file_stem().and_then(|stem| stem.to_str()) {
-                    apps.push(app.to_owned());
-                }
+            if path.extension().is_none_or(|ext| ext != "app") {
+                continue;
+            }
+            let Some(app) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if app_modules(&source)
+                .iter()
+                .any(|module| modules.contains(module.as_str()))
+            {
+                apps.push(app.to_owned());
             }
         }
     }
@@ -2567,21 +2652,100 @@ pub fn sibling_apps(inputs: &[std::path::PathBuf]) -> Vec<String> {
     apps
 }
 
-const BUNDLE_SYMBOL: &str = "beamc_bundle";
+/// `--embed <app>/priv=<dir>`: the application and the directory whose files become its
+/// priv directory in the executable.
+pub fn parse_embed_spec(spec: &str) -> Result<(String, std::path::PathBuf), String> {
+    let usage = || format!("--embed: expected <app>/priv=<dir>, got '{spec}'");
+    let (target, dir) = spec.split_once('=').ok_or_else(usage)?;
+    let app = target.strip_suffix("/priv").ok_or_else(usage)?;
+    let valid = !app.is_empty()
+        && app
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'-'));
+    if !valid || dir.is_empty() {
+        return Err(usage());
+    }
+    Ok((app.to_owned(), std::path::PathBuf::from(dir)))
+}
 
-/// Appends the bundle to relro as one block: the `BundleDesc`, its static NIF and
-/// application records, then the names they point to.
-fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) {
+/// The regular files under `dir`, as the priv directory of `app` in the bundle's tree
+/// (`lib/<app>/priv/<path below dir>`), sorted by path. A symbolic link is read through
+/// when it names a regular file inside `dir`; one that leaves `dir`, or names a
+/// directory, is an error, as is anything that is neither a file nor a directory.
+/// Directories without files are not kept.
+pub fn embed_priv(app: &str, dir: &std::path::Path) -> Result<Vec<EmbeddedFile>, String> {
+    let fail = |path: &std::path::Path, what: &dyn std::fmt::Display| {
+        format!("--embed {app}/priv: {}: {what}", path.display())
+    };
+    let root = std::fs::canonicalize(dir).map_err(|e| fail(dir, &e))?;
+    if !root.is_dir() {
+        return Err(fail(dir, &"not a directory"));
+    }
+    let mut files = Vec::new();
+    let mut pending = vec![(root.clone(), format!("lib/{app}/priv"))];
+    while let Some((directory, prefix)) = pending.pop() {
+        let entries = std::fs::read_dir(&directory).map_err(|e| fail(&directory, &e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| fail(&directory, &e))?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .ok_or_else(|| fail(&path, &"the name is not UTF-8"))?;
+            let embedded = format!("{prefix}/{name}");
+            let mut kind = entry.file_type().map_err(|e| fail(&path, &e))?;
+            let mut source = path.clone();
+            if kind.is_symlink() {
+                source = std::fs::canonicalize(&path).map_err(|e| fail(&path, &e))?;
+                if !source.starts_with(&root) {
+                    return Err(fail(&path, &"a symbolic link out of the embedded directory"));
+                }
+                kind = std::fs::metadata(&source)
+                    .map_err(|e| fail(&path, &e))?
+                    .file_type();
+                if kind.is_dir() {
+                    return Err(fail(&path, &"a symbolic link to a directory"));
+                }
+            }
+            if kind.is_dir() {
+                pending.push((path, embedded));
+            } else if kind.is_file() {
+                let data = std::fs::read(&source).map_err(|e| fail(&path, &e))?;
+                files.push(EmbeddedFile { path: embedded, data });
+            } else {
+                return Err(fail(&path, &"neither a regular file nor a directory"));
+            }
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+const BUNDLE_SYMBOL: &str = "beamc_bundle";
+const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
+
+/// Appends the bundle: to relro one block (the `BundleDesc`, its static NIF, application
+/// and file records, then the names the first two point to), and to rodata the files'
+/// paths and bytes, which the file records point to.
+fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String> {
     use beamc_core::abi_names::tables::{
-        BundleDesc, EmbeddedAppEntry, StaticNifEntry, BUNDLE_VERSION,
+        BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
     };
     use std::mem::size_of;
+    // Symbol offsets and sizes are 32-bit.
+    let data_len: usize = bundle.files.iter().map(|f| f.path.len() + f.data.len()).sum();
+    if u32::try_from(p.rodata.len() + data_len).is_err() {
+        return Err(format!(
+            "--embed: {data_len} bytes of files do not fit in the executable's 4 GiB of read-only data"
+        ));
+    }
     align_vec(&mut p.relro, 8, 0);
     let base = p.relro.len();
     let nifs_at = size_of::<BundleDesc>();
     let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
-    let mut name_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
-    // Every address is `beamc_bundle + offset`, except the libraries' init functions.
+    let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
+    let mut name_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
+    // Every address is a symbol plus an offset, except the libraries' init functions.
     let mut relocs = Vec::new();
     let mut block = Vec::new();
     let mut names = Vec::new();
@@ -2596,7 +2760,11 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) {
     };
     block.extend_from_slice(&BUNDLE_VERSION.to_le_bytes());
     block.extend_from_slice(&0u32.to_le_bytes());
-    for (at, len) in [(nifs_at, bundle.static_nifs.len()), (apps_at, bundle.apps.len())] {
+    for (at, len) in [
+        (nifs_at, bundle.static_nifs.len()),
+        (apps_at, bundle.apps.len()),
+        (files_at, bundle.files.len()),
+    ] {
         if len == 0 {
             block.extend_from_slice(&0u64.to_le_bytes());
         } else {
@@ -2604,8 +2772,6 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) {
         }
         block.extend_from_slice(&(len as u64).to_le_bytes());
     }
-    // The file tree: none yet.
-    block.extend_from_slice(&[0u8; 16]);
     debug_assert_eq!(block.len(), nifs_at);
     for (name, is_nif) in bundle
         .static_nifs
@@ -2621,6 +2787,24 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) {
         names.extend_from_slice(name.as_bytes());
         name_at += name.len();
     }
+    let data_base = p.rodata.len();
+    for file in &bundle.files {
+        for bytes in [file.path.as_bytes(), file.data.as_slice()] {
+            pointer(&mut block, BUNDLE_DATA_SYMBOL, p.rodata.len() - data_base);
+            block.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            p.rodata.extend_from_slice(bytes);
+        }
+    }
+    if !bundle.files.is_empty() {
+        p.symbols.push(DefinedSymbol {
+            name: BUNDLE_DATA_SYMBOL.into(),
+            section: SymSection::Rodata,
+            offset: data_base as u32,
+            size: (p.rodata.len() - data_base) as u32,
+            global: false,
+            is_func: false,
+        });
+    }
     block.extend_from_slice(&names);
     p.relro.extend_from_slice(&block);
     p.relro_relocs.extend(relocs);
@@ -2632,6 +2816,7 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) {
         global: false,
         is_func: false,
     });
+    Ok(())
 }
 
 /// [`append_entry_glue_for_link`] for an executable that carries `bundle` (normalized).
@@ -2734,7 +2919,7 @@ pub fn append_entry_glue_with_bundle(
         is_func: false,
     });
     if !bundle.is_empty() {
-        append_bundle(p, bundle);
+        append_bundle(p, bundle)?;
     }
     // `main`.
     let fill = if p.target == Target::LinuxX86_64 {

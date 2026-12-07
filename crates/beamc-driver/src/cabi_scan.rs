@@ -79,11 +79,16 @@ struct Symbol<'a> {
 /// Library names of the static NIF libraries in `--link-extra`: every defined global
 /// `<name>_nif_init` (what `ERL_NIF_INIT` defines under `-DSTATIC_ERLANG_NIF`; Mach-O's
 /// leading underscore removed), sorted and without duplicates. An undefined reference to
-/// such a symbol, a local one and plain `nif_init` are not libraries. An input that cannot
-/// be read or parsed contributes nothing: its library can still be registered by hand.
+/// such a symbol, a local one and plain `nif_init` are not libraries. Only objects (`.o`)
+/// and archives (`.a`) are looked at. An input that cannot be read or parsed contributes
+/// nothing: its library can still be registered by hand.
 pub fn link_extra_static_nifs(extra: &[PathBuf]) -> Vec<String> {
     let mut names = Vec::new();
     for path in extra {
+        // A shared library is loaded by path, not linked in.
+        if path.extension().is_none_or(|ext| ext != "o" && ext != "a") {
+            continue;
+        }
         if let Ok(bytes) = std::fs::read(path) {
             bytes_static_nifs(&bytes, &mut names);
         }
@@ -706,7 +711,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("libnifs.a");
         std::fs::write(&path, &archive).unwrap();
-        let found = link_extra_static_nifs(&[path, dir.join("missing.a")]);
+        // The same symbols in a shared library are not a static library.
+        let shared = dir.join("libnifs.so");
+        std::fs::write(&shared, make_elf64_obj(&[(b"shared_nif_init", 1)])).unwrap();
+        let found = link_extra_static_nifs(&[path, dir.join("missing.a"), shared]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found, ["asn1rt_nif", "crypto"]);
         assert!(static_nifs(b"int main(void) { return 0; }").is_empty());

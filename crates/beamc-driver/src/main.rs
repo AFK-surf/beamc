@@ -18,8 +18,8 @@ use beamc_driver::{
     append_entry_glue_with_bundle, compile_beams_cas_timed_with_func_masks_and_decoded,
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
-    link_extra_static_nifs, should_emit_cabi_wrappers, sibling_apps, write_object, Bundle,
-    PreTreeShakeKeyInputs, Timings,
+    embed_priv, link_extra_static_nifs, parse_embed_spec, should_emit_cabi_wrappers,
+    sibling_apps, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -27,7 +27,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... [--timings] [-V|--version] <module.beam>...
+[--link-extra file]... [--embed app/priv=DIR]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
@@ -67,6 +67,11 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                needs no registration code: erlang:load_nif/2 finds it by
                                module name, and code:priv_dir/1 of an application compiled in
                                answers a path under /__beamrt__ when no release is on disk
+  --embed APP/priv=DIR         with --emit exe and an entry: carry the files under DIR in the
+                               executable as APP's priv directory. code:priv_dir(APP) is then
+                               /__beamrt__/lib/APP/priv whatever is on disk, and the file
+                               module reads there from the executable itself (read-only:
+                               changes fail with erofs). Repeatable
   --sysroot DIR                target system libraries or macOS SDK
   --linker PATH                use a specific linker or C compiler driver
   --keep-symbols               retain debugging symbols in a standalone executable
@@ -129,6 +134,7 @@ fn main() {
     let mut runtime_dir = None;
     let mut link_config = LinkConfig::default();
     let mut extra = Vec::new();
+    let mut embeds: Vec<(String, PathBuf)> = Vec::new();
     let mut inputs = Vec::new();
     let mut entry: Option<(String, String, u16)> = None;
     let mut tree_shake: Option<bool> = None;
@@ -272,6 +278,10 @@ fn main() {
                 extra.push(PathBuf::from(next()));
                 i += 2;
             }
+            "--embed" => {
+                embeds.push(parse_embed_spec(&next()).unwrap_or_else(|e| fail(e)));
+                i += 2;
+            }
             _ => {
                 inputs.push(PathBuf::from(a));
                 i += 1;
@@ -345,13 +355,27 @@ fn main() {
     // inputs and the applications compiled in (those whose `.app` lies beside an input, and
     // `--keep-app`'s).
     let mut bundle = Bundle::default();
+    if !embeds.is_empty() && !standalone {
+        fail("--embed requires --emit exe with an entry (--entry or a default main module)");
+    }
     if standalone {
         bundle.static_nifs = link_extra_static_nifs(&extra);
         bundle.apps = sibling_apps(&inputs);
-        bundle.apps.extend(keep_apps.iter().cloned());
-        bundle.normalize();
-        if !extra.is_empty() {
-            timings.mark("static_nif_scan");
+        if !keep_apps.is_empty() && !do_tree_shake {
+            // Tree-shaking resolves --keep-app below. Without it the option keeps nothing,
+            // but it still names applications of the program: those that resolve are listed.
+            let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
+            if let Ok((_, app_names)) = resolve_keep_apps_with_names(&keep_apps, &search_dirs) {
+                bundle.apps.extend(app_names);
+            }
+        }
+        for (app, dir) in &embeds {
+            bundle.files.extend(embed_priv(app, dir).unwrap_or_else(|e| fail(e)));
+            bundle.apps.push(app.clone());
+        }
+        bundle.normalize().unwrap_or_else(|e| fail(e));
+        if !extra.is_empty() || !embeds.is_empty() {
+            timings.mark("bundle_inputs");
         }
     }
     let has_entry = entry.is_some() || default_entry.is_some();
@@ -382,7 +406,7 @@ fn main() {
             roots.extend(app_roots);
             if standalone {
                 bundle.apps.extend(app_names.iter().cloned());
-                bundle.normalize();
+                bundle.normalize().unwrap_or_else(|e| fail(e));
             }
             resolved_keep_apps = app_names;
         }

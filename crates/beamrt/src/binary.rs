@@ -120,6 +120,24 @@ impl RcBinary {
         Box::into_raw(rc)
     }
 
+    /// A binary with refcount 1 over bytes that live as long as the program (a file in the
+    /// executable's `.rodata`): they are never copied and never freed, only this header is.
+    /// Nothing writes through `data`: in-place growth is for `Vec` and `Malloc` owners.
+    pub fn from_static(bytes: &'static [u8]) -> *mut RcBinary {
+        LIVE_RC_BINARIES.add(1);
+        Box::into_raw(Box::new(RcBinary {
+            hdr: OffHeapHeader {
+                refc: AtomicUsize::new(1),
+                destroy: Self::destroy,
+            },
+            len: bytes.len(),
+            cap: bytes.len(),
+            data: bytes.as_ptr().cast_mut(),
+            used: BinaryUsage::new(bytes.len()),
+            owner: BlobOwner::Static,
+        }))
+    }
+
     /// Allocates a `malloc`-backed binary with refcount 1 and `size` uninitialized bytes
     /// (`None` on OOM; safe for `enif_*` FFI entry points).
     pub fn alloc(size: usize) -> Option<*mut RcBinary> {
@@ -1817,6 +1835,21 @@ fn read_integer<A: TermAlloc + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_binary_shares_its_bytes_and_frees_only_its_header() {
+        static BYTES: [u8; 200] = [7; 200];
+        let rc = RcBinary::from_static(&BYTES);
+        // SAFETY: `rc` is live until the last `dec`.
+        unsafe {
+            assert_eq!((*rc).data.cast_const(), BYTES.as_ptr());
+            assert_eq!(((*rc).len, (*rc).cap), (200, 200));
+            assert_eq!((*rc).owner, BlobOwner::Static);
+            assert_eq!(RcBinary::refcount(rc), 1);
+            RcBinary::dec(rc);
+        }
+        assert_eq!(BYTES[199], 7);
+    }
 
     fn whole(t: Eterm) -> BsSegment {
         BsSegment {
