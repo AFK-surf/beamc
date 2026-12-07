@@ -19,6 +19,11 @@ main() ->
         {initial_call, {?MODULE, child, 1}} = lists:keyfind(initial_call, 1, Info),
         {group_leader, Parent} = lists:keyfind(group_leader, 1, Info),
         {trap_exit, false} = lists:keyfind(trap_exit, 1, Info),
+        %% `{dictionary, Key}` items (proc_lib:get_label/1, initial_call/1 use them).
+        erlang:display({dictionary_item,
+                        process_info(Child, {dictionary, {label, 1}}),
+                        process_info(Child, {dictionary, missing}),
+                        process_info(Child, [{dictionary, {label, 1}}, trap_exit, {dictionary, missing}])}),
         Suspend = make_ref(),
         true = erts_internal:suspend_process(Child, [{asynchronous, Suspend}]),
         receive {Suspend, suspended} -> ok after 5000 -> erlang:error(suspend_timeout) end,
@@ -52,6 +57,11 @@ observe() ->
                                  (_) -> false end, Bins)}),
     {backtrace, Bt} = process_info(self(), backtrace),
     erlang:display({backtrace_is_binary, is_binary(Bt) andalso byte_size(Bt) > 0}),
+    put(own_key, [own, value]),
+    erlang:display({own_dictionary_item, process_info(self(), {dictionary, own_key})}),
+    erlang:display({bad_items,
+                    [try process_info(self(), Bad) catch error:Reason -> Reason end
+                     || Bad <- [{dictionary}, {dictionary, a, b}, {memory, a}, [{dictionary}], [status | x]]]}),
     {memory, Mem} = process_info(self(), memory),
     erlang:display({memory_is_positive, is_integer(Mem) andalso Mem > 0}),
     {current_location, {M, F, A, Loc}} = process_info(self(), current_location),
@@ -59,5 +69,6 @@ observe() ->
     erlang:display({big_kept, byte_size(Big)}).
 
 child(Parent) ->
+    put({label, 1}, <<"conn">>),
     Parent ! ready,
     receive stop -> ok end.

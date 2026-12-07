@@ -423,6 +423,16 @@ fn otp29_file() {
 }
 
 #[test]
+fn otp29_inet() {
+    otp29_differential(
+        "otp29_inet",
+        include_str!("../../beamrt/tests/otp29/otp29_inet.erl"),
+        &[("erts", "prim_inet"), ("stdlib", "lists")],
+        false,
+    );
+}
+
+#[test]
 fn otp29_zlib() {
     otp29_differential(
         "otp29_zlib",

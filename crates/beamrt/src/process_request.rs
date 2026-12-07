@@ -160,25 +160,38 @@ pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
 fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
     const DEPTH: usize = 64;
     let pcs = crate::gc::capture_trace(process, DEPTH);
-    let frames = crate::gc::symbolize(&pcs);
     let name = |id: u32| crate::atom::name(id).unwrap_or("?");
+    let text = format_backtrace(&pcs, |pc| {
+        crate::gc::symbolize(&[pc])
+            .iter()
+            .map(|fr| format!("{}:{}/{}", name(fr.module), name(fr.function), fr.arity))
+            .collect()
+    });
+    heap::make_binary(out, text.as_bytes())
+}
+
+/// The ERTS backtrace text for `pcs`, `resolve` naming the functions at a PC (several when
+/// inlined). Each PC is resolved on its own, so a PC without code info keeps its place as
+/// `(unknown function)`, and an empty trace still has its `Program counter` line.
+fn format_backtrace(pcs: &[usize], resolve: impl Fn(usize) -> Vec<String>) -> String {
     let mut text = String::new();
-    for (i, fr) in frames.iter().enumerate() {
-        let mfa = format!("{}:{}/{}", name(fr.module), name(fr.function), fr.arity);
-        if i == 0 {
-            text.push_str(&format!(
-                "Program counter: 0x{:016x} ({mfa} + 0)\n\n",
-                pcs.first().copied().unwrap_or(0)
-            ));
-        } else {
-            text.push_str(&format!(
-                "0x{:016x} Return addr 0x{:016x} ({mfa} + 0)\n",
-                i,
-                pcs.get(i).copied().unwrap_or(0)
-            ));
+    if pcs.is_empty() {
+        text.push_str("Program counter: 0x0000000000000000 (unknown function)\n\n");
+    }
+    for (i, &pc) in pcs.iter().enumerate() {
+        let mut mfas: Vec<String> = resolve(pc).into_iter().map(|mfa| mfa + " + 0").collect();
+        if mfas.is_empty() {
+            mfas.push("unknown function".to_string());
+        }
+        for (k, mfa) in mfas.iter().enumerate() {
+            if i == 0 && k == 0 {
+                text.push_str(&format!("Program counter: 0x{pc:016x} ({mfa})\n\n"));
+            } else {
+                text.push_str(&format!("Return addr 0x{pc:016x} ({mfa})\n"));
+            }
         }
     }
-    heap::make_binary(out, text.as_bytes())
+    text
 }
 
 fn display_backtrace(target: &mut Process) -> Eterm {
@@ -490,31 +503,57 @@ fn group_leader_in<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut
 const PROCESS_INFO_REDS: u64 = 10;
 
 struct InfoKeys {
+    /// Atoms, or `{dictionary, Key}` tuples living in `_owned`.
     keys: Vec<Eterm>,
+    /// A copy of the requested items: the request may be answered by another process.
+    _owned: OwnedTerm,
     single: bool,
     omit_empty_registered_name: bool,
 }
 
+/// `Key` of a `{dictionary, Key}` item.
+fn dictionary_item_key(item: Eterm) -> Option<Eterm> {
+    if !item.is_tuple() {
+        return None;
+    }
+    match item.tuple_elems() {
+        [tag, key] if *tag == crate::atom!("dictionary") => Some(*key),
+        _ => None,
+    }
+}
+
+fn is_info_item(item: Eterm) -> bool {
+    item.is_atom() || dictionary_item_key(item).is_some()
+}
+
 impl InfoKeys {
     fn parse(options: Option<Eterm>) -> Result<Self, Exc> {
-        let (keys, single) = match options {
-            None => (
-                PROCESS_INFO_KEYS.iter().map(|key| atom(key)).collect(),
-                false,
-            ),
-            Some(key) if key.is_atom() => (vec![key], true),
-            Some(keys)
-                if keys.proper_list_len().is_some()
-                    && keys.list_iter().all(|key| key.is_atom()) =>
-            {
-                (keys.list_iter().collect(), false)
-            }
-            _ => return Err(Exc::badarg()),
+        let Some(options) = options else {
+            return Ok(Self {
+                keys: PROCESS_INFO_KEYS.iter().map(|key| atom(key)).collect(),
+                _owned: OwnedTerm::immediate(Eterm::NIL),
+                single: false,
+                omit_empty_registered_name: true,
+            });
+        };
+        let single = if is_info_item(options) {
+            true
+        } else if options.proper_list_len().is_some() && options.list_iter().all(is_info_item) {
+            false
+        } else {
+            return Err(Exc::badarg());
+        };
+        let owned = OwnedTerm::copy_of(options);
+        let keys = if single {
+            vec![owned.term()]
+        } else {
+            owned.term().list_iter().collect()
         };
         Ok(Self {
             keys,
+            _owned: owned,
             single,
-            omit_empty_registered_name: options.is_none(),
+            omit_empty_registered_name: false,
         })
     }
 
@@ -540,6 +579,19 @@ impl InfoKeys {
     ) -> BifResult {
         let mut result = Eterm::NIL;
         for &key in self.keys.iter().rev() {
+            if let Some(dict_key) = dictionary_item_key(key) {
+                let value = process
+                    .dict
+                    .get(dict_key)
+                    .map_or(Eterm::UNDEFINED, |value| heap::copy_term(value, out));
+                let key = heap::copy_term(key, out);
+                let tuple = heap::make_tuple(out, &[key, value]);
+                if self.single {
+                    return Ok(tuple);
+                }
+                result = heap::make_cons(out, tuple, result);
+                continue;
+            }
             let name = crate::atom::name(key.atom_id()).ok_or_else(Exc::badarg)?;
             let value = info_value(process, out, name, self_info).ok_or_else(Exc::badarg)?;
             if name == "registered_name" && value.is_nil() {
@@ -923,4 +975,31 @@ pub(crate) fn dirty_process_handle_signals(process: &mut Process, args: &[Eterm]
     } else {
         atom("more")
     })
+}
+
+#[cfg(test)]
+mod backtrace_tests {
+    use super::format_backtrace;
+
+    #[test]
+    fn unresolved_pcs_keep_their_place() {
+        let text = format_backtrace(&[0x10, 0x20, 0x30], |pc| match pc {
+            0x10 => vec!["m:f/1".into()],
+            0x30 => vec!["m:inner/0".into(), "m:outer/2".into()],
+            _ => Vec::new(),
+        });
+        assert_eq!(
+            text,
+            "Program counter: 0x0000000000000010 (m:f/1 + 0)\n\n\
+             Return addr 0x0000000000000020 (unknown function)\n\
+             Return addr 0x0000000000000030 (m:inner/0 + 0)\n\
+             Return addr 0x0000000000000030 (m:outer/2 + 0)\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_trace_has_a_program_counter_line() {
+        let text = format_backtrace(&[], |_| Vec::new());
+        assert_eq!(text, "Program counter: 0x0000000000000000 (unknown function)\n\n");
+    }
 }

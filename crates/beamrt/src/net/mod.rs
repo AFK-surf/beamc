@@ -6,6 +6,7 @@ use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
+mod inet_ifreq;
 mod inet_iodata;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod inet_sendfile;
