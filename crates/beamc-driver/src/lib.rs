@@ -2510,6 +2510,9 @@ pub struct Bundle {
     /// bundle root from the executable itself, and an application with files here has its
     /// directory here whatever is on disk.
     pub files: Vec<EmbeddedFile>,
+    /// Arguments OTP's `init` is given before the command line's own (`--boot-arg`), in
+    /// the order given: for an executable whose entry is `init:boot/1`.
+    pub boot_args: Vec<String>,
 }
 
 /// A file of the bundle's tree.
@@ -2522,7 +2525,10 @@ pub struct EmbeddedFile {
 
 impl Bundle {
     pub fn is_empty(&self) -> bool {
-        self.static_nifs.is_empty() && self.apps.is_empty() && self.files.is_empty()
+        self.static_nifs.is_empty()
+            && self.apps.is_empty()
+            && self.files.is_empty()
+            && self.boot_args.is_empty()
     }
 
     /// Sorted and without duplicate names, so equal bundles give equal objects. Two files
@@ -2573,6 +2579,11 @@ impl Bundle {
             salt.extend_from_slice(&(file.path.len() as u64).to_le_bytes());
             salt.extend_from_slice(file.path.as_bytes());
             salt.extend_from_slice(&cas::Sha256::digest(&file.data));
+        }
+        for arg in &self.boot_args {
+            salt.push(b'b');
+            salt.extend_from_slice(&(arg.len() as u64).to_le_bytes());
+            salt.extend_from_slice(arg.as_bytes());
         }
         salt
     }
@@ -2770,6 +2781,48 @@ pub fn parse_embed_spec(spec: &str) -> Result<(String, std::path::PathBuf), Stri
     Ok((app.to_owned(), std::path::PathBuf::from(dir)))
 }
 
+/// What the tree holds in place of the object file of each input module with an on-load
+/// callback, for an executable whose entry is `init:boot/1`: at
+/// `lib/<app>[-<vsn>]/ebin/<Module>.beam`, the digest of the object file the module is
+/// compiled from.
+///
+/// The stock loader activates such a module by reading its `.beam` from the code path
+/// and handing the bytes to `erlang:prepare_loading/2`, which the runtime checks against
+/// that digest. A release on disk has the file. The tree carries no object code: the
+/// digest is what the check would compute, and the runtime accepts it in the file's place.
+/// A module beside no application's `.app` is in no directory of the tree, and gets none.
+pub fn on_load_objects(
+    inputs: &[std::path::PathBuf],
+    raw: &[&[u8]],
+    app_files: &[(String, std::path::PathBuf)],
+) -> Result<Vec<EmbeddedFile>, String> {
+    let found = crate::pipeline::par_map(raw, |_, bytes| -> Result<_, CompileError> {
+        let bytes = beam_bytes(bytes)?;
+        let module = beam::decode_module(bytes.as_ref())?;
+        Ok(module
+            .on_load
+            .is_some()
+            .then(|| (module.name, cas::Sha256::digest(&bytes))))
+    });
+    let mut files = Vec::new();
+    for (input, found) in inputs.iter().zip(found) {
+        // An input that does not decode is reported when it is compiled.
+        let Ok(Some((module, digest))) = found else {
+            continue;
+        };
+        let app = app_files
+            .iter()
+            .find(|(_, app_file)| app_file.parent() == input.parent());
+        if let Some((app, app_file)) = app {
+            files.push(EmbeddedFile {
+                path: format!("lib/{}/ebin/{module}.beam", bundle_app_dir(app, app_file)),
+                data: digest.to_vec(),
+            });
+        }
+    }
+    Ok(files)
+}
+
 /// The regular files under `dir`, as the priv directory of `app` in the bundle's tree
 /// (`lib/<lib_dir>/priv/<path below dir>`, `lib_dir` being the application's directory
 /// there), sorted by path. A symbolic link is read through
@@ -2831,12 +2884,13 @@ pub fn embed_priv(
 const BUNDLE_SYMBOL: &str = "beamc_bundle";
 const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
 
-/// Appends the bundle: to relro one block (the `BundleDesc`, its static NIF, application
-/// and file records, then the names the first two point to), and to rodata the files'
-/// paths and bytes, which the file records point to.
+/// Appends the bundle: to relro one block (the `BundleDesc`, its static NIF, application,
+/// file and boot argument records, then the names and arguments the records point to), and
+/// to rodata the files' paths and bytes, which the file records point to.
 fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String> {
     use beamc_core::abi_names::tables::{
-        BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
+        BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry,
+        BUNDLE_VERSION,
     };
     use std::mem::size_of;
     // Symbol offsets and sizes are 32-bit.
@@ -2851,7 +2905,8 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
     let nifs_at = size_of::<BundleDesc>();
     let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
     let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
-    let mut name_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
+    let boot_args_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
+    let mut name_at = boot_args_at + bundle.boot_args.len() * size_of::<BootArgEntry>();
     // Every address is a symbol plus an offset, except the libraries' init functions.
     let mut relocs = Vec::new();
     let mut block = Vec::new();
@@ -2871,6 +2926,7 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
         (nifs_at, bundle.static_nifs.len()),
         (apps_at, bundle.apps.len()),
         (files_at, bundle.files.len()),
+        (boot_args_at, bundle.boot_args.len()),
     ] {
         if len == 0 {
             block.extend_from_slice(&0u64.to_le_bytes());
@@ -2901,6 +2957,13 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
             block.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             p.rodata.extend_from_slice(bytes);
         }
+    }
+    debug_assert_eq!(block.len(), boot_args_at);
+    for arg in &bundle.boot_args {
+        pointer(&mut block, BUNDLE_SYMBOL, name_at);
+        block.extend_from_slice(&(arg.len() as u64).to_le_bytes());
+        names.extend_from_slice(arg.as_bytes());
+        name_at += arg.len();
     }
     if !bundle.files.is_empty() {
         p.symbols.push(DefinedSymbol {

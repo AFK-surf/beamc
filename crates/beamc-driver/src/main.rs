@@ -18,7 +18,7 @@ use beamc_driver::{
     append_entry_glue_with_bundle, compile_beams_cas_timed_with_func_masks_and_decoded,
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
-    bundle_tree, link_extra_static_nifs, parse_embed_spec, should_emit_cabi_wrappers,
+    bundle_tree, link_extra_static_nifs, on_load_objects, parse_embed_spec, should_emit_cabi_wrappers,
     sibling_app_files, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
 };
 
@@ -27,7 +27,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... [--embed app/priv=DIR]... [--timings] [-V|--version] <module.beam>...
+[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
@@ -76,6 +76,10 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                /__beamrt__/lib/APP/priv whatever is on disk, and the file
                                module reads there from the executable itself (read-only:
                                changes fail with erofs). Repeatable
+  --boot-arg ARG               with --entry init:boot/1: an argument OTP's init is given
+                               before the command line's own, as if the executable were
+                               always started with it (--boot-arg -noshell). Repeatable, in
+                               order; a flag's value is one more --boot-arg
   --sysroot DIR                target system libraries or macOS SDK
   --linker PATH                use a specific linker or C compiler driver
   --keep-symbols               retain debugging symbols in a standalone executable
@@ -139,6 +143,7 @@ fn main() {
     let mut link_config = LinkConfig::default();
     let mut extra = Vec::new();
     let mut embeds: Vec<(String, PathBuf)> = Vec::new();
+    let mut boot_args: Vec<String> = Vec::new();
     let mut inputs = Vec::new();
     let mut entry: Option<(String, String, u16)> = None;
     let mut tree_shake: Option<bool> = None;
@@ -286,6 +291,10 @@ fn main() {
                 embeds.push(parse_embed_spec(&next()).unwrap_or_else(|e| fail(e)));
                 i += 2;
             }
+            "--boot-arg" => {
+                boot_args.push(next());
+                i += 2;
+            }
             _ => {
                 inputs.push(PathBuf::from(a));
                 i += 1;
@@ -359,6 +368,9 @@ fn main() {
     // inputs and the applications compiled in (those whose `.app` lies beside an input, and
     // `--keep-app`'s).
     let mut bundle = Bundle::default();
+    if !boot_args.is_empty() && !defer_on_load {
+        fail("--boot-arg requires --emit exe --entry init:boot/1 (the arguments are OTP init's)");
+    }
     if !embeds.is_empty() && !standalone {
         fail("--embed requires --emit exe with an entry (--entry or a default main module)");
     }
@@ -388,6 +400,14 @@ fn main() {
             bundle_tree(&app_files, &embeds, &keep_boots).unwrap_or_else(|e| fail(e));
         bundle.apps.extend(apps);
         bundle.files = files;
+        if defer_on_load {
+            // OTP's loader runs the on-load callbacks: it looks for the modules' object
+            // files, and finds in the tree what stands for them.
+            bundle.files.extend(
+                on_load_objects(&inputs, &slices, &app_files).unwrap_or_else(|e| fail(e)),
+            );
+        }
+        bundle.boot_args = boot_args;
         bundle.normalize().unwrap_or_else(|e| fail(e));
         if !bundle.is_empty() {
             timings.mark("bundle_inputs");

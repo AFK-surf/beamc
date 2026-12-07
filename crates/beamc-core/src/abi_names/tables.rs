@@ -42,13 +42,13 @@ pub const PROGRAM_DESC_FLAG_BUNDLE: u64 = 1 << 51;
 /// flag cannot be forgotten in one of those places.
 pub const PROGRAM_DESC_FLAG_MASK: u64 =
     super::PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE;
-pub const BUNDLE_VERSION: u32 = 1;
+pub const BUNDLE_VERSION: u32 = 2;
 /// The one virtual root of everything a bundle embeds, laid out like an OTP release
 /// (`lib/<app>/{ebin,priv}`, `releases/`).
 pub const BUNDLE_ROOT: &str = "/__beamrt__";
 
 // Addresses are 64-bit words the linker relocates; lengths count records (or bytes, for names).
-table_record!(BundleDesc, 56, {
+table_record!(BundleDesc, 72, {
     version: u32 = 0,
     flags: u32 = 4,
     static_nifs: u64 = 8,
@@ -57,6 +57,8 @@ table_record!(BundleDesc, 56, {
     apps_len: u64 = 32,
     files: u64 = 40,
     files_len: u64 = 48,
+    boot_args: u64 = 56,
+    boot_args_len: u64 = 64,
 });
 
 // `init` is the library's `<name>_nif_init`; it is not called before `erlang:load_nif/2`.
@@ -69,6 +71,13 @@ table_record!(StaticNifEntry, 24, {
 table_record!(EmbeddedAppEntry, 16, {
     name: u64 = 0,
     name_len: u64 = 8,
+});
+
+// An argument OTP's `init` is given before the command line's own (`--boot-arg`), for an
+// executable whose entry is `init:boot/1`.
+table_record!(BootArgEntry, 16, {
+    arg: u64 = 0,
+    arg_len: u64 = 8,
 });
 
 // A read-only file of the bundle's tree: `path` is relative to `BUNDLE_ROOT`

@@ -142,6 +142,13 @@ fn can_call(module: Eterm, process: Option<Eterm>) -> bool {
         .is_none_or(|hooks| !module.is_atom() || hooks.can_call(module.atom_id(), process))
 }
 
+/// `erlang:prepare_loading/2` for a module with an on-load callback: accepts the object
+/// file the module was compiled from, which the stock loader reads from the code path of
+/// a release on disk and which is checked against the digest the compiler recorded.
+///
+/// The executable's own release tree has no object code. In the object file's place it
+/// holds that digest itself (`beamc` puts it there for every such module), and that is
+/// accepted too: it is what the check would compute.
 pub(crate) fn prepare(p: &mut Process, module: Eterm, bytes: &[u8]) -> Option<Eterm> {
     let hooks = &HOOKS.get()?.loading;
     let id = module.atom_id();
@@ -153,7 +160,7 @@ pub(crate) fn prepare(p: &mut Process, module: Eterm, bytes: &[u8]) -> Option<Et
             _ => return None,
         }
     };
-    if Sha256::digest(bytes)[..] != accepted {
+    if !accepts(&accepted, bytes) {
         return None;
     }
     let mut hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
@@ -169,6 +176,11 @@ pub(crate) fn prepare(p: &mut Process, module: Eterm, bytes: &[u8]) -> Option<Et
         _ => return None,
     };
     Some(heap::make_ref(p, reference, 0))
+}
+
+/// Whether `bytes` is the object file with this digest, or the digest standing for it.
+fn accepts(digest: &[u8; ON_LOAD_DIGEST_LEN], bytes: &[u8]) -> bool {
+    bytes == digest || Sha256::digest(bytes)[..] == digest[..]
 }
 
 fn reference(term: Eterm) -> Result<u64, Exc> {
@@ -256,6 +268,17 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn the_object_file_or_its_digest_is_accepted() {
+        let object = b"FOR1 an object file";
+        let digest: [u8; ON_LOAD_DIGEST_LEN] = Sha256::digest(object).into();
+        assert!(accepts(&digest, object));
+        assert!(accepts(&digest, &digest));
+        assert!(!accepts(&digest, b"FOR1 another object file"));
+        assert!(!accepts(&digest, &digest[..31]));
+        assert!(!accepts(&digest, &[0; ON_LOAD_DIGEST_LEN]));
+    }
 
     #[test]
     fn callable_modules_do_not_wait_for_the_loader() {

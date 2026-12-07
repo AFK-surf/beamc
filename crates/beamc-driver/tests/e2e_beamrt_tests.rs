@@ -1745,6 +1745,34 @@ fn bundle_tree_is_laid_out_as_an_otp_release() {
     assert!(found[0].1.ends_with("lib/kernel-11.0.4/ebin/kernel.app"));
 }
 
+/// For OTP's loader, the tree holds the digest of an on-load module's object file where
+/// the object file would be.
+#[test]
+fn on_load_modules_have_their_object_digest_in_the_tree() {
+    use beamc_driver::cas::Sha256;
+    use beamc_driver::{on_load_objects, sibling_app_files};
+
+    let with_on_load = e2e_fixture("static_nif_app/ebin/beamc_bundle_nif.beam");
+    let without = e2e_fixture("static_nif_app/otp/filename.beam");
+    // The same module in a directory that is no application's.
+    let dir = TempDir::new("bundle-on-load-objects");
+    let stray = dir.join("beamc_bundle_nif.beam");
+    std::fs::copy(&with_on_load, &stray).unwrap();
+    let inputs = [with_on_load.clone(), without, stray];
+    let raw: Vec<Vec<u8>> = inputs.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let slices: Vec<&[u8]> = raw.iter().map(Vec::as_slice).collect();
+    let app_files = sibling_app_files(&inputs);
+    assert_eq!(app_files.len(), 1);
+
+    let files = on_load_objects(&inputs, &slices, &app_files).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "lib/beamc_bundle_app/ebin/beamc_bundle_nif.beam");
+    assert_eq!(files[0].data, Sha256::digest(&raw[0]));
+    assert_eq!(files[0].data.len(), 32);
+    // No application, no place in the tree.
+    assert!(on_load_objects(&inputs, &slices, &[]).unwrap().is_empty());
+}
+
 #[test]
 fn only_applications_with_a_module_among_the_inputs_are_compiled_in() {
     use beamc_driver::sibling_apps;
@@ -1794,7 +1822,7 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
     let mut bundle = Bundle {
         static_nifs: vec!["crypto".into(), "asn1rt_nif".into(), "crypto".into()],
         apps: vec!["crypto".into(), "asn1".into()],
-        files: Vec::new(),
+        ..Bundle::default()
     };
     bundle.normalize().unwrap();
     assert_eq!(bundle.static_nifs, ["asn1rt_nif", "crypto"]);
@@ -1861,6 +1889,7 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
         assert_eq!(apps, nifs + 2 * size_of::<StaticNifEntry>());
         assert_eq!(word(base + 32), 2);
         assert_eq!((word(base + 40), word(base + 48)), (0, 0));
+        assert_eq!((word(base + 56), word(base + 64)), (0, 0));
         assert!(program.symbols.iter().all(|s| s.name != "beamc_bundle_data"));
         for (i, library) in ["asn1rt_nif", "crypto"].into_iter().enumerate() {
             let at = base + nifs + i * size_of::<StaticNifEntry>();
@@ -1878,7 +1907,10 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
         for (path, data) in [("lib/asn1/priv/b.bin", &b"bytes"[..]), ("lib/asn1/priv/a", b"")] {
             with_files.files.push(EmbeddedFile { path: path.into(), data: data.to_vec() });
         }
+        // And the arguments init is given, in their order.
+        with_files.boot_args = vec!["-noshell".into(), "-mode".into(), "embedded".into()];
         with_files.normalize().unwrap();
+        assert_ne!(with_files.cache_salt(), Bundle { boot_args: Vec::new(), ..with_files.clone() }.cache_salt());
         let mut program = compile();
         let rodata_before = program.rodata.len();
         append_entry_glue_with_bundle(&mut program, &x, 0, true, &with_files).unwrap();
@@ -1902,6 +1934,19 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
         };
         assert_eq!(record(0), (("beamc_bundle_data", 0), 15, ("beamc_bundle_data", 15), 0));
         assert_eq!(record(1), (("beamc_bundle_data", 15), 19, ("beamc_bundle_data", 34), 5));
+        let boot_args = files + 2 * size_of::<EmbeddedFileEntry>();
+        assert_eq!(target_of(base + 56), ("beamc_bundle", boot_args));
+        assert_eq!(word(base + 64), 3);
+        let listed: Vec<&str> = (0..3)
+            .map(|i| {
+                let at = base + boot_args + i * 16;
+                let (symbol, start) = target_of(at);
+                assert_eq!(symbol, "beamc_bundle");
+                let len = word(at + 8) as usize;
+                std::str::from_utf8(&program.relro[base + start..base + start + len]).unwrap()
+            })
+            .collect();
+        assert_eq!(listed, ["-noshell", "-mode", "embedded"]);
         write_object(&program).unwrap();
     }
 }

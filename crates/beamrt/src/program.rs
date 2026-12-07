@@ -16,7 +16,7 @@ use crate::exports::{CodeExportRows, CodeExports};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi_names::tables::{
-    BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
+    BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
     PROGRAM_DESC_FLAG_BUNDLE,
 };
 use beamc_core::abi;
@@ -104,8 +104,8 @@ pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, Register
 }
 
 /// Makes known what the executable carries besides compiled code: its static NIF libraries
-/// to `erlang:load_nif/2` (none is initialized here), its applications to the code server
-/// and its read-only files to `prim_file`.
+/// to `erlang:load_nif/2` (none is initialized here), its applications to the code server,
+/// its read-only files to `prim_file` and its boot arguments to the entry.
 ///
 /// # Safety
 /// `bundle` must be the `BundleDesc` `beamc_driver` emitted: its addresses point to that
@@ -139,6 +139,8 @@ unsafe fn install_bundle(bundle: &'static BundleDesc) -> Result<(), RegisterErro
         let data: &'static [u8] = records(file.data, file.data_len);
         (name(file.path, file.path_len), data)
     }));
+    let boot_args: &[BootArgEntry] = records(bundle.boot_args, bundle.boot_args_len);
+    crate::bif_apps::set_boot_args(boot_args.iter().map(|arg| name(arg.arg, arg.arg_len)));
     Ok(())
 }
 

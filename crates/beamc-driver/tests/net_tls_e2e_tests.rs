@@ -976,6 +976,90 @@ fn otp29_boots_from_the_release_tree_in_the_executable() {
     );
 }
 
+/// In an executable that boots from its own release tree: a module with an on-load
+/// callback (here one that loads a static NIF library from its application's priv
+/// directory) is activated by the stock loader although the tree has no object file of
+/// it; arguments the executable was built with come before the command line's; and a
+/// command line that begins with a plain argument stays plain.
+#[test]
+#[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
+fn otp29_embedded_boot_runs_on_load_callbacks_and_takes_built_in_arguments() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-embedded-on-load");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/e2e_fixtures/static_nif_app");
+    let nif_c = scratch.0.join("beamc_bundle_nif.c");
+    let nif_o = scratch.0.join("beamc_bundle_nif.o");
+    let archive = scratch.0.join("libbeamc_bundle_nif.a");
+    std::fs::write(
+        &nif_c,
+        r#"#include <erl_nif.h>
+static ERL_NIF_TERM add(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    int a, b;
+    if (argc != 2 || !enif_get_int(env, argv[0], &a) || !enif_get_int(env, argv[1], &b))
+        return enif_make_badarg(env);
+    return enif_make_int(env, a + b);
+}
+static ErlNifFunc funcs[] = {{"add", 2, add, 0}};
+ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
+"#,
+    )
+    .unwrap();
+    run(Command::new("cc")
+        .args(["-c", "-O2", "-DSTATIC_ERLANG_NIF", "-I"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../beamrt/include"))
+        .arg(&nif_c)
+        .arg("-o")
+        .arg(&nif_o));
+    run(Command::new("ar").arg("rcs").arg(&archive).arg(&nif_o));
+
+    let built = scratch.0.join("built");
+    // What the command line gives is evaluated: the built-in arguments end in `-eval`.
+    let eval = "Args = init:get_plain_arguments(), \
+        io:format(\"~p~n\", [{Args, beamc_bundle_nif:add(40, 2), code:priv_dir(beamc_bundle_app), \
+        erlang:module_loaded(beamc_bundle_nif), init:get_argument(noshell)}]), halt(0).";
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
+        .arg(otp.join("releases/29/start_clean.boot"))
+        .args(["--keep-module", "beamc_bundle_nif", "--link-extra"])
+        .arg(&archive)
+        .args(["--boot-arg", "-noshell", "--boot-arg", "-eval", "--boot-arg", eval])
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&built)
+        .arg(fixtures.join("ebin/beamc_bundle_nif.beam"));
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    let empty = scratch.0.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let exe = empty.join("app");
+    std::fs::copy(&built, &exe).unwrap();
+    let expect = |plain: &str| {
+        format!(
+            "{{{plain},42,\"/__beamrt__/lib/beamc_bundle_app/priv\",true,{{ok,[[]]}}}}"
+        )
+    };
+    // No argument at all: the executable's own are all there is.
+    let out = run(Command::new(&exe).current_dir(&empty).env_clear());
+    let out: String = String::from_utf8(out.stdout).unwrap().split_whitespace().collect();
+    assert_eq!(out, expect("[]"));
+    // A command line of plain arguments stays plain, also one that looks like a value.
+    let out = run(Command::new(&exe).current_dir(&empty).env_clear().args(["version", "x y"]));
+    let out: String = String::from_utf8(out.stdout).unwrap().split_whitespace().collect();
+    assert_eq!(out, expect("[\"version\",\"xy\"]"));
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
