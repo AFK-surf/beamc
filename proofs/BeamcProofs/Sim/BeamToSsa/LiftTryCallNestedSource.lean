@@ -74,6 +74,13 @@ private theorem fetch_row (value : FullVal) (extra i : Nat) (within : i ≤ 15) 
   rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i
   all_goals first | omega | with_unfolding_all rfl
 
+theorem source_call_row (value : FullVal) (extra : Nat) (outer : Bool) :
+    raw.fetch (source value extra (if outer then 5 else 8)).frame.point =
+      some (.reference (.callLocal (if outer then 18 else 25) [.reg 0] (.keep 0))) := by
+  cases outer
+  · exact fetch_row value extra 8 (by decide)
+  · exact fetch_row value extra 5 (by decide)
+
 theorem source_arithmetic (value : FullVal) (extra : Nat) :
     raw.fetch (source value extra 10).frame.point = some (.reference (.exec .add [.reg 0, .lit (.int 1)] [0])) :=
   fetch_row value extra 10 (by decide)

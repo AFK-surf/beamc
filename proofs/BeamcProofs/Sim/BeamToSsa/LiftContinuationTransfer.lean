@@ -8,41 +8,116 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Relocation SameProcess Steps)
 variable {World : Type} {core : ssa.SsaProgram} {Origin : Continuation → Continuation → Prop}
   {original program : LiftSsaExt.Program} {layouts : List Relocation}
 
-/-- A pair keeps the same saved-frame history across returns and raises.
+/-- A pair keeps the same saved-frame history across calls, returns, and raises.
 The active frames are checked by the instruction site at each step. -/
 structure ContinuationStates (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation) (s t : State World) : Prop where
   saved : List.Forall₂ (SavedFramesAcross Origin original layouts program) s.stack t.stack
   process : SameProcess s.process t.process
 
+/-- A non-tail direct call and its linked target continuation. -/
+structure DirectContinuationCall where
+  sourcePc : Nat
+  targetPc : Nat
+  destinations : List Nat
+  handler : Option LiftSsaExt.ExceptionTarget
+  arguments : List FullVal
+
+def DirectContinuationCall.saved (call : DirectContinuationCall) (t : State World) : Continuation :=
+  match call.handler with
+  | none => ⟨t.advance.frame, 0, some call.destinations⟩
+  | some edge => LiftSsaExt.protectedContinuation t edge 0 (some call.destinations)
+
+def DirectContinuationCall.sourceState (call : DirectContinuationCall) (runtime : Runtime World)
+    (s : State World) : State World :=
+  afterCall (s.charge runtime 1).2 ⟨s.currentModule, call.sourcePc⟩ call.arguments (.keep 0)
+
+def DirectContinuationCall.targetState (call : DirectContinuationCall) (runtime : Runtime World)
+    (t : State World) : State World :=
+  ⟨⟨⟨t.currentModule, call.targetPc⟩, fun i => call.arguments[i]?, [], none⟩,
+    call.saved t :: t.stack, (t.charge runtime 1).2.process⟩
+
+def DirectContinuationCall.targetBlock (call : DirectContinuationCall) (operands : List FullSsa.Operand) :
+    LiftSsaExt.Block :=
+  let term := FullSsa.Term.callDirect call.targetPc operands (.keepMany call.destinations)
+  match call.handler with
+  | none => .reference (.control term)
+  | some edge => .caughtCall term edge
+
+/-- Both fetched direct calls enter with the same positional arguments.
+The protected form saves the handler on the suspended caller. -/
+theorem DirectContinuationCall.steps (call : DirectContinuationCall) (runtime : Runtime World)
+    (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program) (s t : State World)
+    {args : List FullBeam.Src} {operands : List FullSsa.Operand}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.callLocal call.sourcePc args (.keep 0))))
+    (targetAt : program.fetch t.frame.point = some (call.targetBlock operands))
+    (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some call.arguments)
+    (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some call.arguments)
+    (clear : call.handler.isSome → t.frame.handlers = []) :
+    LiftGuard.sourceStep runtime source s = .next (s.charge runtime 1).1 (call.sourceState runtime s) ∧
+    LiftSsaExt.step runtime program t = .next (t.charge runtime 1).1 (call.targetState runtime t) := by
+  cases installed : call.handler with
+  | none =>
+    have fetched : program.fetch t.frame.point =
+        some (.reference (.control (.callDirect call.targetPc operands (.keepMany call.destinations)))) := by
+      simpa only [targetBlock, installed] using targetAt
+    have paired := call_entry_steps runtime source program s t .direct sourceAt fetched sourceRead targetRead trivial
+    refine ⟨paired.1, ?_⟩
+    simpa [CallSite.module, CallSite.extraEvents, afterCall, targetState, saved, installed, State.charge,
+      State.advance, State.atPc]
+      using paired.2
+  | some edge =>
+    refine ⟨?_, ?_⟩
+    · rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      simp [FullBeam.exec, callLocal, sourceRead, enterCall, afterCall, TracedStep.prepend, sourceState,
+        State.currentModule, State.charge]
+    · simpa only [targetState, saved, installed] using
+        (LiftSsaExt.caught_direct_entry runtime program t
+          (by simpa only [targetBlock, installed] using targetAt) (clear (by simp [installed])) targetRead)
+
 inductive ContinuationAction
+  | calling (call : DirectContinuationCall)
   | returning (value : FullVal)
   | raising (exception : Exception)
 
-/-- Both sites consume the same stack relation. Returns use the original
+/-- All sites consume the same stack relation. Returns use the original
 emission witness, and raises use the handler part of that witness. -/
 inductive ContinuationSite (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
-    (original program : LiftSsaExt.Program) (runtime : Runtime World) (source : LiftGuard.SourceProgram)
-    (s t : State World) : ContinuationAction → Prop where
+    (original program : LiftSsaExt.Program) (layouts : List Relocation)
+    (runtime : Runtime World) (source : LiftGuard.SourceProgram) (s t : State World) : ContinuationAction → Prop where
+  | calling {call : DirectContinuationCall} {args : List FullBeam.Src} {operands : List FullSsa.Operand}
+      (sourceAt : source.fetch s.frame.point = some (.reference (.callLocal call.sourcePc args (.keep 0))))
+      (targetAt : program.fetch t.frame.point = some (call.targetBlock operands))
+      (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some call.arguments)
+      (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some call.arguments)
+      (clear : call.handler.isSome → t.frame.handlers = [])
+      (sourceQuiet : (s.charge runtime 1).1 = []) (targetQuiet : (t.charge runtime 1).1 = [])
+      (protection : ∀ {left right}, Origin left right → SavedCallProtection left right)
+      (saved : SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none⟩ (call.saved t)) :
+      ContinuationSite core Origin original program layouts runtime source s t (.calling call)
   | returning {operand : FullSsa.Operand} {value : FullVal}
       (initial : ∀ {left right}, Origin left right → SavedFramesAgree core original left right)
       (sourceAt : source.fetch s.frame.point = some (.reference (.ret (.reg 0))))
       (targetAt : program.fetch t.frame.point = some (.reference (.control (.retMany [operand]))))
       (sourceRead : s.frame.regs 0 = some value) (targetRead : operand.read t.frame.regs = some value)
       (nonempty : s.stack ≠ []) :
-      ContinuationSite core Origin original program runtime source s t (.returning value)
+      ContinuationSite core Origin original program layouts runtime source s t (.returning value)
   | raising {exc : Exception}
       (initial : ∀ {left right}, Origin left right → SavedCallProtection left right)
       (sourceStep : LiftGuard.sourceStep runtime source s = s.raise exc)
       (targetStep : LiftSsaExt.step runtime program t = t.raise exc)
       (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = []) :
-      ContinuationSite core Origin original program runtime source s t (.raising exc)
+      ContinuationSite core Origin original program layouts runtime source s t (.raising exc)
 
 /-- After a return the caller resumes with its result. After a raise there
 is a precise saved-frame selection and a landing chain for that selection. -/
 def AfterContinuation (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation)
-    (s t s' t' : State World) : ContinuationAction → Prop
+    (runtime : Runtime World) (s t s' t' : State World) : ContinuationAction → Prop
+  | .calling call =>
+      s' = call.sourceState runtime s ∧ t' = call.targetState runtime t ∧
+      SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none⟩ (call.saved t) ∧
+      SavedCallProtection ⟨s.advance.frame, 0, none⟩ (call.saved t)
   | .returning value => ∃ sourceCaller sourceRest caller rest dst,
       s.stack = sourceCaller :: sourceRest ∧
       s' = ⟨withResult sourceCaller.frame 0 value, sourceRest, s.process⟩ ∧
@@ -58,8 +133,8 @@ def AfterContinuation (core : ssa.SsaProgram) (Origin : Continuation → Continu
           LandingChain (LiftSsaExt.handlerLanding first.frame handler [] exc) layouts slots t'.frame
 
 /-- An ordinary return consumes exactly one frame on each side. -/
-theorem AfterContinuation.return_depth {s t s' t' : State World} {value : FullVal}
-    (returned : AfterContinuation core Origin original program layouts s t s' t' (.returning value)) :
+theorem AfterContinuation.return_depth {runtime : Runtime World} {s t s' t' : State World} {value : FullVal}
+    (returned : AfterContinuation core Origin original program layouts runtime s t s' t' (.returning value)) :
     s.stack.length = s'.stack.length + 1 ∧ t.stack.length = t'.stack.length + 1 := by
   obtain ⟨_, _, _, _, _, before, rest, target, _, resumed, _⟩ := returned
   rw [before, rest, target, resumed]
@@ -69,13 +144,22 @@ theorem AfterContinuation.return_depth {s t s' t' : State World} {value : FullVa
 remaining stack and the process relation are ready for another step. -/
 theorem ContinuationSite.match_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s t s' : State World} {trace : Trace} {action : ContinuationAction}
-    (site : ContinuationSite core Origin original program runtime source s t action)
+    (site : ContinuationSite core Origin original program layouts runtime source s t action)
     (paired : ContinuationStates Origin original program layouts s t)
     (ran : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ t', trace = [] ∧ LiftSsaExt.step runtime program t = .next [] t' ∧
       ContinuationStates Origin original program layouts s' t' ∧
-      AfterContinuation core Origin original program layouts s t s' t' action := by
+      AfterContinuation core Origin original program layouts runtime s t s' t' action := by
   cases site with
+  | @calling call args operands sourceAt targetAt sourceRead targetRead clear sourceQuiet targetQuiet protection saved =>
+    obtain ⟨left, right⟩ := call.steps runtime source program s t sourceAt targetAt sourceRead targetRead clear
+    rw [sourceQuiet] at left
+    rw [targetQuiet] at right
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran left
+    have processes : SameProcess (call.sourceState runtime s).process (call.targetState runtime t).process := by
+      simpa [DirectContinuationCall.sourceState, DirectContinuationCall.targetState, afterCall, State.charge, SameProcess]
+        using paired.process
+    exact ⟨_, rfl, right, ⟨.cons saved paired.saved, processes⟩, rfl, rfl, saved, saved.protection protection⟩
   | @returning operand value initial sourceAt targetAt sourceRead targetRead nonempty =>
     cases sourceStack : s.stack with
     | nil => exact (nonempty sourceStack).elim
@@ -138,15 +222,56 @@ theorem SavedStackSteps.stack {step : State World → TracedStep (State World)} 
   | refl => rfl
   | next _ step _ rest => exact rest.trans step
 
+/-- Join stack-preserving prefixes at their shared state. -/
+theorem SavedStackSteps.append {step : State World → TracedStep (State World)} {s t u : State World}
+    (first : SavedStackSteps step s t) (rest : SavedStackSteps step t u) : SavedStackSteps step s u := by
+  induction first with
+  | refl => exact rest
+  | next run saved _ ih => exact .next run saved (ih rest)
+
+/-- Use a certified interval of an indexed path as a silent prefix. -/
+theorem SavedStackSteps.of_indexed {step : State World → TracedStep (State World)}
+    {path : Nat → State World} {first last : Nat} (ordered : first ≤ last)
+    (run : ∀ i, first ≤ i → i < last → step (path i) = .next [] (path (i + 1)))
+    (saved : ∀ i, first ≤ i → i < last → (path (i + 1)).stack = (path i).stack) :
+    SavedStackSteps step (path first) (path last) := by
+  induction last, ordered using Nat.le_induction with
+  | base => exact .refl
+  | succ last inside ih =>
+    exact (ih (fun i lo hi => run i lo (by omega)) (fun i lo hi => saved i lo (by omega))).append
+      (.next (run last inside (Nat.lt_succ_self last)) (saved last inside (Nat.lt_succ_self last)) .refl)
+
 /-- A transfer guard is tied to these exact states and destinations. Its
 frame certificate identifies where the target suffix begins. -/
 structure GuardedContinuationStep (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation) (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (before after : State World × State World) (action : ContinuationAction) : Prop where
-  site : ContinuationSite core Origin original program runtime source before.1 before.2 action
+  site : ContinuationSite core Origin original program layouts runtime source before.1 before.2 action
   sourceStep : LiftGuard.sourceStep runtime source before.1 = .next [] after.1
-  destination : ∀ {next}, AfterContinuation core Origin original program layouts before.1 before.2 after.1 next action →
+  destination : ∀ {next}, AfterContinuation core Origin original program layouts runtime before.1 before.2 after.1 next action →
     next = after.2
+
+/-- Put an indexed direct call in a chain using the already verified rows
+of both paths. Determinism identifies the endpoints with the call's full
+entry states and verifies that the two charges are silent. -/
+theorem GuardedContinuationStep.of_direct_call {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {s t s' t' : State World} {call : DirectContinuationCall}
+    {args : List FullBeam.Src} {operands : List FullSsa.Operand}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.callLocal call.sourcePc args (.keep 0))))
+    (targetAt : program.fetch t.frame.point = some (call.targetBlock operands))
+    (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some call.arguments)
+    (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some call.arguments)
+    (clear : call.handler.isSome → t.frame.handlers = [])
+    (protection : ∀ {left right}, Origin left right → SavedCallProtection left right)
+    (saved : SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none⟩ (call.saved t))
+    (sourceRun : LiftGuard.sourceStep runtime source s = .next [] s')
+    (targetRun : LiftSsaExt.step runtime program t = .next [] t') :
+    GuardedContinuationStep core Origin original program layouts runtime source (s, t) (s', t') (.calling call) := by
+  obtain ⟨left, right⟩ := call.steps runtime source program s t sourceAt targetAt sourceRead targetRead clear
+  obtain ⟨sourceQuiet, _⟩ := TracedStep.next_deterministic left sourceRun
+  obtain ⟨targetQuiet, targetState⟩ := TracedStep.next_deterministic right targetRun
+  exact ⟨.calling sourceAt targetAt sourceRead targetRead clear sourceQuiet targetQuiet protection saved,
+    sourceRun, fun frame => frame.2.1.trans targetState⟩
 
 /-- Each checked link retains the restored or unwound frames. -/
 structure PairedContinuationStep (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
@@ -156,7 +281,7 @@ structure PairedContinuationStep (core : ssa.SsaProgram) (Origin : Continuation 
   sourceStep : LiftGuard.sourceStep runtime source before.1 = .next [] after.1
   targetStep : LiftSsaExt.step runtime program before.2 = .next [] after.2
   paired : ContinuationStates Origin original program layouts after.1 after.2
-  frames : AfterContinuation core Origin original program layouts before.1 before.2 after.1 after.2 action
+  frames : AfterContinuation core Origin original program layouts runtime before.1 before.2 after.1 after.2 action
 
 /-- A top-level return is checked at the actual BEAM and SSA instructions. -/
 def TerminalReturnSite (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)

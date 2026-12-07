@@ -139,7 +139,7 @@ theorem production_nested_unwind_restores_y : ProductionNestedUnwind where
   savedRelocations := saved_relocations
   restored := caught_restores_y
   returns := fun stage value extra =>
-    ⟨reached_return stage value extra, (unwind_and_return stage value extra).2.2.terminal rfl⟩
+    ⟨reached_return stage value extra, (entry_to_return stage value extra).2.2.terminal rfl⟩
   traces := stage_traces
   renamedTraces := renamed_refines
 
