@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionSchedule
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Opt.Extracted.LiftCalls
 
@@ -27,6 +28,36 @@ theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} {f : ssa.SsaFunction
       simp [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch,
         Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at last
   · exact ⟨skip, after, dispatch⟩
+
+open LiftEmissionGrowth (count RowsGrow)
+
+/-- Everything emitted before a cursor survives to the end of the function. -/
+theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
+    RowsGrow state.blocks.val lifted.emitted.blocks.val := by
+  obtain ⟨_, _, _, _, _, _, _, _, suffix, _, _, remaining, last⟩ := emission
+  exact (LiftEmissionGrowth.emission_steps_grow remaining).rows.trans
+    ((LiftEmissionGrowth.block_finish_grows last).rows.trans (LiftEmissionGrowth.function_steps_grow suffix).2.2)
+
+/-- Block parameters are numbered before emission starts. Every other live
+name was allocated since the block began, so all of them are below the count. -/
+theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state)
+    (numbered : ∀ row ∈ lifted.emitted.blocks.val, ∀ id ∈ row.params.val, id.val < count state) :
+    ∀ (i : Nat) id, state.regs.val[i]? = some (some id) → id.val < count state := by
+  have retained := lifted.emitsIn_retained emission
+  obtain ⟨_, blockIn, _, start, _, _, _, _, _, initialized, before, _, _⟩ := emission
+  obtain ⟨_, _, blocks, row, member, params⟩ := LiftEmissionGrowth.block_start_fields initialized
+  have grown := LiftEmissionGrowth.emission_steps_grow before
+  obtain ⟨position, inside, rfl⟩ := List.getElem_of_mem member
+  have found : start.1.blocks.val[position]? = some blockIn.blocks.val[position] := by
+    rw [blocks, List.getElem?_eq_getElem inside]
+  obtain ⟨final, atFinal, sameParams, _⟩ := (grown.rows.trans retained) position _ found
+  intro i id bound
+  have named := grown.names (count state) (fun j other live => by
+    have := numbered final (List.mem_of_getElem? atFinal) other (by rw [sameParams]; exact params j other live)
+    omega) i id bound
+  simpa using named
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -251,76 +282,174 @@ private theorem collected_bindings {regs : Slice (Option ssa.ValId)} {count : U3
         have limit : count.val ≤ i.val := Nat.le_of_not_gt ended
         exact ⟨width.trans (Nat.le_antisymm bounded limit), aligned⟩
 
-/-- Live register names were allocated earlier and the next name is
-representable, so a newly allocated result cannot alias one of them. -/
-structure AllocatedNames (state : FnLift) : Prop where
-  bounded : ∀ (i : Nat) id, state.regs.val[i]? = some (some id) → id.val < state.val_types.val.length
-  fits : state.val_types.val.length < 2 ^ 32
-
+/-- A new value takes the next number, which the count then includes. -/
 private theorem new_value_id {before after : FnLift} {ty : ssa.ValType} {id : ssa.ValId}
-    (fresh : FnLift.new_val before ty = ok (id, after)) (fits : before.val_types.val.length < 2 ^ 32) :
-    id.val = before.val_types.val.length := by
+    (fresh : FnLift.new_val before ty = ok (id, after)) :
+    after.val_types.val.length = before.val_types.val.length + 1 ∧
+    (before.val_types.val.length < 2 ^ 32 → id.val = before.val_types.val.length) := by
   unfold FnLift.new_val at fresh
   obtain ⟨types, pushed, fresh⟩ := (bind_eq_ok _ _ _).mp fresh
   obtain ⟨last, minusOne, fresh⟩ := (bind_eq_ok _ _ _).mp fresh
   simp only [lift, bind_ok] at fresh
-  obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective fresh)
-  have size := BeamcProofs.Ssa.push_ok _ _ _ pushed
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fresh)
+  have size := congrArg List.length (BeamcProofs.Ssa.push_ok _ _ _ pushed)
+  rw [List.length_append, List.length_singleton] at size
   have offset := UScalar.sub_equiv (alloc.vec.Vec.len types) 1#usize
   rw [minusOne] at offset
   have total := offset.2.1
   change types.val.length = last.val + 1 at total
-  rw [size, List.length_append, List.length_singleton] at total
+  refine ⟨size, fun fits => ?_⟩
   have value : last.val = before.val_types.val.length := by omega
   rw [UScalar.cast_val_eq, value]
   exact Nat.mod_eq_of_lt fits
 
 variable {state after : FnLift} {input : LiftInput} {arity : U64} {label : U32}
 
-theorem LocalCallRun.unprotected (run : LocalCallRun state after input arity label)
-    (empty : state.hstack.val = []) : run.handler = none ∧ run.exceptional = state := by
-  obtain ⟨_, edge⟩ := run.edge
-  have isEmpty : alloc.vec.Vec.is_empty state.hstack = ok true := by simp [alloc.vec.Vec.is_empty, empty]
-  simp only [FnLift.exc_edge, isEmpty, bind_ok, ite_true] at edge
-  obtain ⟨handler, same⟩ := Prod.mk.inj (Result.ok_injective edge)
-  exact ⟨(core.result.Result.Ok.inj handler).symm, same.symm⟩
+/-- A fresh row sits after all earlier ones, and its number addresses it. -/
+private theorem new_block_row {before fresh : FnLift} {t : U32} (run : FnLift.new_block before = ok (t, fresh))
+    (fits : before.blocks.val.length < 2 ^ 32) :
+    fresh = { before with blocks := fresh.blocks } ∧ t.val = before.blocks.val.length ∧
+      ∃ row, fresh.blocks.val = before.blocks.val ++ [row] := by
+  unfold FnLift.new_block at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨blocks, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact ⟨rfl, by rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt fits, _, BeamcProofs.Ssa.push_ok _ _ _ pushed⟩
 
-/-- An unprotected call appends exactly its own instruction. It keeps the Y
-bindings, clears the X bank, and names X0 with the fresh result. -/
-theorem LocalCallRun.effects (run : LocalCallRun state after input arity label) (empty : state.hstack.val = [])
+private theorem earlier_row {rows : List ssa.SsaBlock} {last next : ssa.SsaBlock} {t i : Nat} {row : ssa.SsaBlock}
+    (atEnd : t = rows.length) (found : rows[i]? = some row) : ((rows ++ [last]).set t next)[i]? = some row := by
+  have inside := (List.getElem?_eq_some_iff.mp found).1
+  rw [List.getElem?_set_ne (by omega), List.getElem?_append_left inside, found]
+
+/-- The production exception edge appends at most one row and one value. Every
+earlier row and the rest of the emitter state are untouched. -/
+private theorem exception_edge_fields {index : Usize} {handler : Option ssa.BlockId}
+    (run : FnLift.exc_edge state input index = ok (.Ok handler, after))
+    (fits : state.blocks.val.length < 2 ^ 32) :
+    after = { state with blocks := after.blocks, val_types := after.val_types } ∧
+    state.val_types.val.length ≤ after.val_types.val.length ∧
+    after.val_types.val.length ≤ state.val_types.val.length + 1 ∧
+    (∀ (i : Nat) row, state.blocks.val[i]? = some row → after.blocks.val[i]? = some row) ∧
+    (handler = none ↔ state.hstack.val = []) := by
+  unfold FnLift.exc_edge at run
+  simp only [alloc.vec.Vec.is_empty, bind_ok] at run
+  split at run
+  · rename_i empty
+    obtain ⟨none, same⟩ := Prod.mk.inj (Result.ok_injective run)
+    obtain rfl := core.result.Result.Ok.inj none
+    subst after
+    exact ⟨rfl, le_refl _, by omega, fun _ _ found => found, by simpa using empty⟩
+  · rename_i occupied
+    have guardedRow : state.hstack.val ≠ [] := by simpa using occupied
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, target, isCatch⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [uncurry_apply_pair] at run
+    split at run
+    · obtain ⟨resolution, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases resolution with
+      | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok destination =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+        obtain ⟨number, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        split at run
+        · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases (Prod.mk.inj (Result.ok_injective run)).1
+        · obtain ⟨⟨t, fresh⟩, added, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨id, named⟩, allocated, run⟩ := (bind_eq_ok _ _ _).mp run
+          simp only [lift, bind_ok] at run
+          obtain ⟨caught, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨edge, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases edge with
+          | Err _ => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          | Ok args =>
+            simp only [bind_ok] at run
+            obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨⟨row, put⟩, updated, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨some, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+            obtain rfl := core.result.Result.Ok.inj some
+            obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ updated
+            obtain ⟨freshShape, atEnd, last, rows⟩ := new_block_row added fits
+            have namedShape := LiftRegisters.value_allocation_shape allocated
+            have values := (new_value_id allocated).1
+            rw [show fresh.val_types = state.val_types by rw [freshShape]] at values
+            unfold FnLift.emit_in at emitted
+            simp only [lift, bind_ok] at emitted
+            obtain ⟨⟨_, back⟩, opened, emitted⟩ := (bind_eq_ok _ _ _).mp emitted
+            obtain ⟨_, _, emitted⟩ := (bind_eq_ok _ _ _).mp emitted
+            obtain rfl := Result.ok_injective emitted
+            obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opened
+            refine ⟨?_, by change _ ≤ named.val_types.val.length; omega,
+              by change named.val_types.val.length ≤ _; omega, fun i row found => ?_, by simp [guardedRow]⟩
+            · rw [namedShape, freshShape]
+            · have blocks : named.blocks = fresh.blocks := by rw [namedShape]
+              simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, blocks, rows, List.set_set]
+              exact earlier_row atEnd found
+    · obtain ⟨⟨made, made'⟩, jump, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases made with
+      | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok edge =>
+        simp only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+        obtain ⟨some, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        obtain rfl := core.result.Result.Ok.inj some
+        unfold FnLift.trampoline at jump
+        obtain ⟨resolution, _, jump⟩ := (bind_eq_ok _ _ _).mp jump
+        cases resolution with
+        | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at jump
+        | Ok destination =>
+          obtain ⟨destination, args⟩ := destination
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at jump
+          obtain ⟨⟨t, fresh⟩, added, jump⟩ := (bind_eq_ok _ _ _).mp jump
+          simp only [lift, bind_ok] at jump
+          obtain ⟨⟨row, put⟩, updated, jump⟩ := (bind_eq_ok _ _ _).mp jump
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective jump)
+          obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ updated
+          obtain ⟨freshShape, atEnd, last, rows⟩ := new_block_row added fits
+          have values : fresh.val_types = state.val_types := by rw [freshShape]
+          refine ⟨by rw [freshShape], by rw [values], by rw [values]; omega, fun i row found => ?_, by simp [guardedRow]⟩
+          simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, rows]
+          exact earlier_row atEnd found
+
+/-- A direct call appends exactly its own instruction to the current row. It
+keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
+theorem LocalCallRun.effects (run : LocalCallRun state after input arity label)
+    (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 1 < 2 ^ 32)
     {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
     (atRow : state.blocks.val[current.val]? = some row) :
     after.cur = some current ∧ after.hstack = state.hstack ∧ after.lay = state.lay ∧
     after.regs.val.length = state.regs.val.length ∧
     (∃ next, after.blocks.val[current.val]? = some next ∧
-      next.instrs.val = row.instrs.val ++ [.CallDirect run.dsts run.callee run.args none]) ∧
+      next.instrs.val = row.instrs.val ++ [.CallDirect run.dsts run.callee run.args run.handler]) ∧
     (∀ i < state.lay.nx.val, ∀ id, after.regs.val[i]? = some (some id) → i = 0 ∧ id = run.dst) ∧
-    (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) := by
-  obtain ⟨handler, same⟩ := run.unprotected empty
+    (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
+    state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) := by
+  obtain ⟨_, edge⟩ := run.edge
+  obtain ⟨same, lower, upper, rowsKept, protection⟩ := exception_edge_fields edge fits
   have allocated := LiftRegisters.value_allocation_shape run.fresh
-  rw [same] at allocated
+  have number := (new_value_id run.fresh).2 (by omega)
   obtain ⟨fields, blocks⟩ := LiftLiteral.emit_fields run.emit
-  have atCurrent : run.allocated.cur = some current := by rw [allocated]; exact active
+  have atCurrent : run.allocated.cur = some current := by rw [allocated, same]; exact active
   rw [atCurrent] at blocks
   obtain ⟨original, body, found, updated, appended⟩ := blocks
-  have rows : run.allocated.blocks = state.blocks := by rw [allocated]
+  have rows : run.allocated.blocks = run.exceptional.blocks := by rw [allocated]
   rw [rows] at found updated
-  obtain rfl := Option.some.inj (found.symm.trans atRow)
+  obtain rfl := Option.some.inj (found.symm.trans (rowsKept _ _ atRow))
   obtain ⟨shape, width, high, low⟩ := LiftFrame.clobber_x_fields run.clobber
-  have emittedRegs : run.emitted.regs = state.regs := by rw [fields, allocated]
-  have emittedLay : run.emitted.lay = state.lay := by rw [fields, allocated]
+  have emittedRegs : run.emitted.regs = state.regs := by rw [fields, allocated, same]
+  have emittedLay : run.emitted.lay = state.lay := by rw [fields, allocated, same]
   rw [emittedRegs] at width high
   rw [emittedLay] at high low
-  have inside := (List.getElem?_eq_some_iff.mp atRow).1
+  have inside := (List.getElem?_eq_some_iff.mp found).1
   have regs : after.regs.val = run.clobbered.regs.val.set 0 (some run.dst) :=
     (congrArg (fun next : FnLift => next.regs.val) run.finish).trans (alloc.vec.Vec.set_val_eq ..)
-  refine ⟨?_, ?_, ?_, ?_, ⟨{ original with instrs := body }, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ⟨{ original with instrs := body }, ?_, appended⟩, ?_, ?_, by omega, protection⟩
   · rw [run.finish, shape, fields]; exact atCurrent
-  · rw [run.finish, shape, fields, allocated]
+  · rw [run.finish, shape, fields, allocated, same]
   · rw [run.finish, shape]; exact emittedLay
   · rw [regs, List.length_set, width]
   · rw [run.finish, shape, updated, List.getElem?_set_self inside]
-  · rw [appended, handler]
   · intro i within id bound
     rw [regs] at bound
     by_cases first : i = 0
@@ -359,41 +488,6 @@ theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {e
     | cons head tail ih => rw [List.map_cons, List.mapM_cons, List.mapM_cons, ih]; rfl
   rw [scan, scan (FullBeam.Src.read source), List.map_map, List.map_map]
   exact congrArg (List.mapM id) rows
-
-/-- An emitted CALL row identifies the dispatch that produced it. The label
-table, the next value number, and the X bindings determine every field. -/
-theorem retained_call_row {current : U32} {index block : Usize} {ins : beam.BeamInstr}
-    {before original : ssa.SsaBlock} {id : ssa.FuncId} {args dsts : alloc.vec.Vec ssa.ValId} {dst : ssa.ValId}
-    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 4#u16)
-    (shape : ins.args.val = [.Unsigned arity, .Label label]) (byte : arity.val ≤ 255)
-    (empty : state.hstack.val = []) (active : state.cur = some current)
-    (prefixAt : state.blocks.val[current.val]? = some before) (fits : state.val_types.val.length < 2 ^ 32)
-    (labelAt : input.mc.label_func.val[label.val]? = some id) (result : dsts.val = [dst])
-    (next : dst.val = state.val_types.val.length) (count : args.val.length = arity.val)
-    (bindings : ∀ (i : Nat) arg, args.val[i]? = some arg → state.regs.val[i]? = some (some arg))
-    (emitted : before.instrs.val ++ [.CallDirect dsts id args none] <+: original.instrs.val)
-    (after : FnLift) (row : ssa.SsaBlock)
-    (dispatch : FnLift.lift_instr state input index block = ok (.Ok 0#usize, after))
-    (atRow : after.blocks.val[current.val]? = some row) : row.instrs.val <+: original.instrs.val := by
-  obtain ⟨_, ⟨run⟩⟩ := local_call_run found opcode shape dispatch
-  obtain ⟨_, _, _, _, ⟨actual, actualAt, body⟩, _, _⟩ := run.effects empty active prefixAt
-  obtain rfl := Option.some.inj (actualAt.symm.trans atRow)
-  obtain ⟨width, bound⟩ := collected_bindings run.collected
-  rw [arity_cast byte] at width
-  rw [BeamcProofs.Ssa.deref_val] at bound
-  have sameCallee : run.callee = id := Option.some.inj (run.labelAt.symm.trans labelAt)
-  have sameDst : run.dst = dst := by
-    apply UScalar.eq_of_val_eq
-    rw [new_value_id run.fresh (by rwa [(run.unprotected empty).2]), (run.unprotected empty).2, next]
-  have sameDsts : run.dsts = dsts := (alloc.vec.Vec.eq_iff _ _).mpr (by rw [run.result, result, sameDst])
-  have sameArgs : run.args = args := by
-    apply (alloc.vec.Vec.eq_iff _ _).mpr
-    apply List.ext_getElem (width.trans count.symm)
-    intro i left right
-    exact Option.some.inj (Option.some.inj ((bound i _ (List.getElem?_eq_getElem left)).symm.trans
-      (bindings i _ (List.getElem?_eq_getElem right))))
-  rw [body, sameCallee, sameDsts, sameArgs]
-  exact emitted
 
 /-- The source decoder turns the bytecode seen by CALL into a local call of
 the X argument prefix with X0 as its result. -/
@@ -453,11 +547,15 @@ private theorem linked_row {core : ssa.SsaProgram} {id : ssa.FuncId} {f : ssa.Ss
   · obtain ⟨_, _, linked⟩ := Option.bind_eq_some_iff.mp linked
     rw [row, (Prod.mk.inj (Option.some.inj linked)).1]
 
-/-- The production lifter installs every function with the boxed convention
-and one term result, so a call can only reach such a row. -/
-private theorem compiled_callee {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (compiled : lift_program prog = ok (.Ok core)) {id : ssa.FuncId} {f : ssa.SsaFunction}
-    (row : core.functions.val[id.val]? = some f) : f.conv = .Boxed ∧ f.ret_types.val = [.Term] := by
+/-- Every installed function uses the boxed convention and one term result. -/
+def BoxedFunctions (core : ssa.SsaProgram) : Prop :=
+  ∀ (id : ssa.FuncId) (f : ssa.SsaFunction), core.functions.val[id.val]? = some f →
+    f.conv = .Boxed ∧ f.ret_types.val = [.Term]
+
+/-- The production program lifter only installs boxed functions. -/
+theorem BoxedFunctions.of_program {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (compiled : lift_program prog = ok (.Ok core)) : BoxedFunctions core := by
+  intro id f row
   obtain ⟨_, _, _, lifted, _⟩ := LiftProgram.lift_program_tables compiled
   let index := UScalar.cast .Usize id
   have number : index.val = id.val := BeamcProofs.Ssa.cast_usize id
@@ -465,53 +563,138 @@ private theorem compiled_callee {prog : BeamcCore.Lift.beam.BeamProgram} {core :
   obtain ⟨_, _, _, _, _, _, _, _, _, _, boxed, _, results, _⟩ := LiftFunction.lift_function_emission run
   exact ⟨boxed, results⟩
 
-/-- Projection succeeds only when the call resolves through the linker with
-the arity of its argument list. -/
-private theorem lowered_call_link {program : LiftSsaExt.Program} {names : List String} {f : ssa.SsaFunction}
+/-- Projection keeps the ordinary call and annotates it with the installed
+exception target. A protected call needs the extended target program. -/
+private theorem lowered_call {program : LiftSsaExt.Program} {names : List String} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {id : ssa.FuncId}
-    {args dsts : alloc.vec.Vec ssa.ValId} {body : LiftSsaExt.Block}
-    (lowered : program.lowerInstr names f base entry (.CallDirect dsts id args none) link = some body) :
-    ∃ callee pc, link.callee id = some (callee, pc) ∧ callee.param_types.val.length = args.val.length := by
-  have translated : CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link ≠ none := by
-    intro missing
+    {args dsts : alloc.vec.Vec ssa.ValId} {handler : Option ssa.BlockId} {body : LiftSsaExt.Block}
+    (lowered : program.lowerInstr names f base entry (.CallDirect dsts id args handler) link = some body) :
+    ∃ ordinary, CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link = some ordinary ∧
+      match handler with
+      | none => body = .reference ordinary
+      | some edge => ∃ call target, ordinary = .control call ∧
+          LiftSsaExt.exceptionTarget f base edge = some target ∧ body = .caughtCall call target := by
+  cases handler with
+  | none =>
+    cases translated : CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link with
+    | none =>
+      cases program with
+      | reference => simp [LiftSsaExt.Program.lowerInstr, translated] at lowered
+      | extended =>
+        have absent : LiftSsaExt.instr names f base entry (.CallDirect dsts id args none) link = none := by
+          unfold LiftSsaExt.instr
+          split
+          · rename_i shape
+            cases shape
+          · rw [translated]
+        exact (Option.some_ne_none _ (lowered.symm.trans absent)).elim
+    | some ordinary =>
+      rw [LiftSsaExt.Program.lower_reference translated rfl] at lowered
+      exact ⟨ordinary, rfl, (Option.some.inj lowered).symm⟩
+  | some edge =>
     cases program with
-    | reference => simp [LiftSsaExt.Program.lowerInstr, missing] at lowered
+    | reference => cases lowered
     | extended =>
-      have absent : LiftSsaExt.instr names f base entry (.CallDirect dsts id args none) link = none := by
-        unfold LiftSsaExt.instr
-        split
-        · rename_i shape
-          cases shape
-        · rw [missing]
-      exact Option.some_ne_none _ (lowered.symm.trans absent)
+      change (do
+        let .control call ← CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link | none
+        let target ← LiftSsaExt.exceptionTarget f base edge
+        return LiftSsaExt.Block.caughtCall call target) = _ at lowered
+      obtain ⟨ordinary, translated, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+      cases ordinary with
+      | prim => cases lowered
+      | control call =>
+        obtain ⟨target, found, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+        exact ⟨_, translated, call, target, rfl, found, (Option.some.inj lowered).symm⟩
+
+/-- An ordinary call projects only when the linker resolves its callee with
+the arity of the argument list. -/
+private theorem linked_call {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {id : ssa.FuncId} {args dsts : alloc.vec.Vec ssa.ValId} {ordinary : FullSsa.Block}
+    (translated : CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link = some ordinary) :
+    ∃ callee pc, link.callee id = some (callee, pc) ∧ callee.param_types.val.length = args.val.length := by
   cases resolved : link.callee id with
   | none =>
-    refine (translated ?_).elim
-    change Option.map _ (Option.bind (link.callee id) _) = none
-    rw [resolved]
-    rfl
+    change Option.map _ (Option.bind (link.callee id) _) = _ at translated
+    rw [resolved] at translated
+    cases translated
   | some target =>
     obtain ⟨callee, pc⟩ := target
     refine ⟨callee, pc, rfl, ?_⟩
     by_contra differs
-    apply translated
     change Option.map _ (Option.bind (link.callee id) fun (callee, pc) =>
-      if callee.param_types.val.length ≠ args.val.length then none else _) = none
-    rw [resolved]
-    simp [differs]
+      if callee.param_types.val.length ≠ args.val.length then none else _) = _ at translated
+    rw [resolved] at translated
+    simp [differs] at translated
 
-/-- A live paired frame at an unprotected CALL of a compiled program. The
-function labels, the live register names, and the retained row are facts about
-compiler state. No fetched target row, operand, or saved frame is supplied. -/
-structure DirectCallCursor (prog : BeamcCore.Lift.beam.BeamProgram) (source : LiftGuard.SourceProgram)
-    (program : LiftSsaExt.Program) {core : ssa.SsaProgram} {s t : State World}
-    (site : FramePlacement core s.frame t.frame) where
+local elab "mixedSites% " helper:ident : term =>
+  return Lean.mkConst (Lean.mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftMixed
+    (`BeamcProofs.Sim.BeamToSsa.LiftMixed ++ helper.getId))
+
+local elab "literalRows% " helper:ident : term =>
+  return Lean.mkConst (Lean.mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftLiteral
+    (`BeamcProofs.Sim.BeamToSsa.LiftLiteral ++ helper.getId))
+
+/-- Compaction keeps a call's operands and renumbers its exception edge. The
+result is fetched at the cursor's linked PC. -/
+private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {id : ssa.FuncId} {args dsts : alloc.vec.Vec ssa.ValId} {handler : Option ssa.BlockId}
+    (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length]? = some (.CallDirect dsts id args handler)) :
+    ∃ installed body, (installed = none ↔ handler = none) ∧
+      site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args installed) ∧
+      program.lowerInstr core.atom_table.val site.fn site.base site.entry.params.val
+        (.CallDirect dsts id args installed) (CoreToFullSsa.programLink core) = some body ∧
+      program.fetch t.point = some body := by
+  obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, final, header, _, rank, remapped, row, _, _, _, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    exact (mixedSites% reachable_rank_congr) (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+      fun i => (reachable i).trans (site.visitedRows i).symm
+  have finalEq : final = site.row := by
+    rw [denseEq, site.rowAt] at row
+    exact (Option.some.inj row).symm
+  obtain ⟨movedWidth, rewritten⟩ := (literalRows% edge_remap_rows) remapped.2.2.1
+  obtain ⟨updated, movedAt, operation⟩ := rewritten _ _ emitted
+  obtain ⟨installed, protection, rfl⟩ : ∃ installed, (installed = none ↔ handler = none) ∧
+      updated = .CallDirect dsts id args installed := by
+    cases handler with
+    | none => exact ⟨none, Iff.rfl, (Result.ok_injective operation).symm⟩
+    | some edge =>
+      simp only [ssa.verify.set_instr_edge, lift, bind_ok] at operation
+      obtain ⟨next, _, finished⟩ := (bind_eq_ok _ _ _).mp operation
+      exact ⟨some next, by simp, (Result.ok_injective finished).symm⟩
+  obtain ⟨shift, _, kept, finalWidth⟩ := LiftCfgSim.retained_header_instruction header movedAt
+  rw [← instructions, finalEq] at kept finalWidth
+  have position : site.prefixRow.instrs.val.length + shift = site.offset := by
+    rw [site.offsetEq, finalWidth, movedWidth]
+    omega
+  rw [position] at kept
+  obtain ⟨entry, _, entryAt, _, _, bodyAt⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed located site.dense.val site.row site.rowAt
+  rw [site.entryAt] at entryAt
+  obtain rfl := Option.some.inj entryAt
+  obtain ⟨body, translated, fetched⟩ := bodyAt _ _ kept
+  exact ⟨installed, body, protection, kept, translated, by rw [site.targetPc]; exact fetched⟩
+
+/-- A live paired frame at a local CALL of a lifted program, with or without an
+active handler. The caller checks the installed program and this bytecode. No
+fetched target row, operand, saved frame, or later emission is supplied. -/
+structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
+    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
-  compiled : lift_program prog = ok (.Ok core)
   projected : LiftSsaExt.program core external = some program
+  boxed : BoxedFunctions core
   uniqueFunctionIds : (core.functions.val.map (fun f => f.id.val)).Nodup
-  fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
   labels : LocalLabels core site.lifted.input.mc.label_func.val site.fn.mod_atom.val
+  fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val
+  valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32
+  numbered : ∀ row ∈ site.lifted.emitted.blocks.val, ∀ id ∈ row.params.val, id.val < site.state.val_types.val.length
   ins : beam.BeamInstr
   arity : U64
   label : U32
@@ -525,19 +708,17 @@ structure DirectCallCursor (prog : BeamcCore.Lift.beam.BeamProgram) (source : Li
   stop : Usize
   stopAt : site.state.bend.val[site.block.val]? = some stop
   within : site.bytecode < stop
-  noHandler : s.frame.handlers = []
-  uncaught : s.frame.caught = none
   xBank : 0 < site.state.lay.nx.val ∧ arity.val ≤ site.state.lay.nx.val
-  names : AllocatedNames site.state
-  retained : ∀ after row, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block =
-      ok (.Ok 0#usize, after) → after.blocks.val[site.current.val]? = some row →
-    row.instrs.val <+: site.original.instrs.val
+  uncaught : s.frame.caught = none
+  landing : ∀ handler outer dsts id args edge target, s.frame.handlers = handler :: outer →
+    site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
+    LiftSsaExt.exceptionTarget site.fn site.base edge = some target → handler.kind = target.kind
 
 /-- Paired direct-call rows with equal arguments, and the suspended callers
 related for every value the callee may return. -/
 structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program) (s t : State World) (call : DirectContinuationCall) : Prop where
-  plain : call.handler = none
+  clear : t.frame.handlers = []
   result : ∃ dst, call.destinations = [dst]
   rows : ∃ args operands,
     source.fetch s.frame.point = some (.reference (.callLocal call.sourcePc args (.keep 0))) ∧
@@ -549,10 +730,10 @@ structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourcePro
 /-- Build the call pair from the production dispatch at this cursor. The
 callee PC comes from the module's label table through the program linker. The
 saved frames come from the emission successor of the call. -/
-theorem DirectCallCursor.placed {prog : BeamcCore.Lift.beam.BeamProgram} {runtime : Runtime World}
+theorem DirectCallCursor.placed {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
     {s t s' : State World} {trace : Trace} {site : FramePlacement core s.frame t.frame}
-    (cursor : DirectCallCursor prog source program site)
+    (cursor : DirectCallCursor source program site)
     (ran : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ call id callee, site.lifted.input.mc.label_func.val[cursor.label.val]? = some id ∧
       (CoreToFullSsa.programLink core).callee id = some (callee, call.targetPc) ∧
@@ -560,30 +741,40 @@ theorem DirectCallCursor.placed {prog : BeamcCore.Lift.beam.BeamProgram} {runtim
   obtain ⟨byte, sourcePc, operation⟩ := decoded_local_call cursor.opcode cursor.shape cursor.decoded
   have sourceAt := cursor.sourceAt
   rw [operation] at sourceAt
-  have handlers := site.handlers.1
-  rw [cursor.noHandler, cursor.uncaught] at handlers
-  have empty : site.state.hstack.val = [] := List.reverse_eq_nil_iff.mp (List.forall₂_nil_left_iff.mp handlers)
+  have retained := site.lifted.emitsIn_retained site.emission
+  have rowsFit : site.state.blocks.val.length < 2 ^ 32 := by
+    have bound : ssa.verify.NONE.val < 2 ^ 32 := by scalar_tac
+    have fits := cursor.fits
+    by_contra large
+    have last : site.lifted.emitted.blocks.val.length < site.state.blocks.val.length := by omega
+    obtain ⟨_, beyond, _⟩ := retained _ _ (List.getElem?_eq_getElem last)
+    exact Nat.lt_irrefl _ (List.getElem?_eq_some_iff.mp beyond).1
   obtain ⟨skip, after, dispatch⟩ :=
     site.lifted.emitsIn_dispatch site.emission site.active cursor.stopAt cursor.within
   obtain ⟨rfl, ⟨run⟩⟩ := local_call_run cursor.bytecode cursor.opcode cursor.shape dispatch
-  obtain ⟨active, hstack, layout, width, ⟨nextRow, nextAt, nextBody⟩, xRegs, yRegs⟩ :=
-    run.effects empty site.active site.prefixAt
-  have kept := cursor.retained after nextRow dispatch nextAt
-  let instruction := ssa.SsaInstr.CallDirect run.dsts run.callee run.args none
-  have emitted : site.original.instrs.val[site.prefixRow.instrs.val.length + 0]? = some instruction := by
+  obtain ⟨active, hstack, layout, width, ⟨nextRow, nextAt, nextBody⟩, xRegs, yRegs, newer, protection⟩ :=
+    run.effects rowsFit cursor.valuesFit site.active site.prefixAt
+  obtain ⟨next, step, emission⟩ := site.lifted.emitsIn_successor site.emission site.active cursor.stopAt
+    cursor.within dispatch
+  have kept : nextRow.instrs.val <+: site.original.instrs.val := by
+    obtain ⟨final, atFinal, _, body⟩ := site.lifted.emitsIn_retained emission _ _ nextAt
+    obtain rfl := Option.some.inj (site.originalAt.symm.trans atFinal)
+    exact body
+  have emitted : site.original.instrs.val[site.prefixRow.instrs.val.length]? =
+      some (.CallDirect run.dsts run.callee run.args run.handler) := by
     obtain ⟨rest, complete⟩ := kept
     rw [← complete, nextBody]
-    simp [instruction]
-  obtain ⟨body, lowered, fetched⟩ := site.fetch_data_instruction cursor.projected
-    (LiftSsaExt.module_function_at_of_callee cursor.uniqueFunctionIds site.linked) cursor.fits emitted rfl
-  obtain ⟨callee, targetPc, linked, params⟩ := lowered_call_link lowered
+    simp
+  obtain ⟨installed, body, installation, installedAt, lowered, fetched⟩ := installed_call site cursor.projected
+    (LiftSsaExt.module_function_at_of_callee cursor.uniqueFunctionIds site.linked) cursor.fits emitted
+  obtain ⟨ordinary, translated, annotated⟩ := lowered_call lowered
+  obtain ⟨callee, targetPc, linked, params⟩ := linked_call translated
   have row := linked_row linked
-  obtain ⟨boxed, results⟩ := compiled_callee cursor.compiled row
-  have lowering := CoreToFullSsa.instr_boxed_local_call (f := site.fn) (base := site.base)
+  obtain ⟨boxed, results⟩ := cursor.boxed _ _ row
+  rw [CoreToFullSsa.instr_boxed_local_call (f := site.fn) (base := site.base)
     (entry := site.entry.params.val) linked (cursor.labels _ _ _ run.labelAt row) boxed params
-    (dsts := run.dsts) (by rw [results, run.result]; rfl)
-  rw [LiftSsaExt.Program.lower_reference lowering rfl] at lowered
-  obtain rfl := Option.some.inj lowered
+    (dsts := run.dsts) (by rw [results, run.result]; rfl)] at translated
+  obtain rfl := Option.some.inj translated
   have reads := run.reads site.registers byte cursor.xBank.2
   rw [LiftGuard.source_fetch_reference runtime source s sourceAt] at ran
   obtain ⟨values, sourceRead⟩ : ∃ values, ((List.range cursor.arity.val).map FullBeam.Src.reg).mapM
@@ -596,16 +787,12 @@ theorem DirectCallCursor.placed {prog : BeamcCore.Lift.beam.BeamProgram} {runtim
       CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
     intro i id bound same
     have equal := CoreToFullSsa.slot_injective _ same
-    have allocated := new_value_id run.fresh (by rw [(run.unprotected empty).2]; exact cursor.names.fits)
-    rw [(run.unprotected empty).2] at allocated
-    have below := cursor.names.bounded i id bound
-    rw [equal, allocated] at below
-    exact Nat.lt_irrefl _ below
+    have below := site.lifted.emitsIn_names site.emission cursor.numbered i id bound
+    rw [equal] at below
+    exact Nat.lt_irrefl _ (below.trans_le newer)
   have resume (value : FullVal) : FrameSite core
       { s.advance.frame with regs := s.advance.frame.regs.write 0 value }
       { t.advance.frame with regs := t.advance.frame.regs.write dst value } := by
-    obtain ⟨next, step, emission⟩ := site.lifted.emitsIn_successor site.emission site.active cursor.stopAt
-      cursor.within dispatch
     refine ⟨{ site with
       bytecode := next
       state := after
@@ -643,26 +830,77 @@ theorem DirectCallCursor.placed {prog : BeamcCore.Lift.beam.BeamProgram} {runtim
     · unfold FrameHandlersAgree
       rw [hstack]
       exact site.handlers
-  let call : DirectContinuationCall := ⟨sourcePc, targetPc, [dst], none, values⟩
-  refine ⟨call, run.callee, callee, run.labelAt, linked, rfl, ⟨dst, rfl⟩,
-    ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, ?_⟩
-  · simpa [call, DirectContinuationCall.targetBlock, run.result, dst] using fetched
-  · intro value
-    rw [LiftSsaExt.Program.returnCaller_clear program (call.saved t) site.handlers.2.1]
+  have clear := site.handlers.2.1
+  have active := site.handlers.1
+  rw [cursor.uncaught] at active
+  cases installed with
+  | none =>
+    let call : DirectContinuationCall := ⟨sourcePc, targetPc, [dst], none, values⟩
+    have empty := protection.mp (installation.mp rfl)
+    rw [empty] at active
+    have noHandler : s.frame.handlers = [] := List.forall₂_nil_right_iff.mp active
+    change body = _ at annotated
+    rw [annotated] at fetched
+    refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
+      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear⟩
+    · simpa [call, DirectContinuationCall.targetBlock, run.result, dst] using fetched
+    · intro value
+      rw [LiftSsaExt.Program.returnCaller_clear program (call.saved t) clear]
+      exact resume value
+  | some edge =>
+    obtain ⟨_, target, shape, found, rfl⟩ := annotated
+    obtain rfl := FullSsa.Block.control.inj shape
+    have fetched : program.fetch t.frame.point = some (.caughtCall (.callDirect targetPc
+        (run.args.val.map (CoreToFullSsa.operand site.entry.params.val)) (.keepMany [dst])) target) := by
+      simpa [run.result, dst] using fetched
+    let call : DirectContinuationCall := ⟨sourcePc, targetPc, [dst], some target, values⟩
+    obtain ⟨handler, outer, handlers⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
+      cases handlers : s.frame.handlers with
+      | cons handler outer => exact ⟨handler, outer, rfl⟩
+      | nil =>
+        rw [handlers] at active
+        have empty := List.reverse_eq_nil_iff.mp (List.forall₂_nil_left_iff.mp active)
+        cases installation.mpr (protection.mpr empty)
+    refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
+      ⟨_, _, sourceAt, fetched, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_,
+      .guarded handler target.handler outer handlers rfl
+        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found)⟩
+    intro value
+    change FrameSite core _ { (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame with
+      regs := (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame.regs.write dst value }
+    rw [LiftSsaExt.returnCaller_protected program t 0 (some [dst]) fetched clear]
     exact resume value
-  · exact .unprotected cursor.noHandler site.handlers.2.1
+
+/-- A caller without a handler makes an ordinary linked call. -/
+theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : ssa.SsaProgram} {s t : State World} {call : DirectContinuationCall}
+    (placed : PlacedDirectCall core source program s t call) (noHandler : s.frame.handlers = []) :
+    call.handler = none := by
+  obtain ⟨_, _, _, _, _, protection⟩ := placed.saved
+  cases installed : call.handler with
+  | none => rfl
+  | some edge =>
+    simp only [DirectContinuationCall.saved, installed] at protection
+    cases protection with
+    | unprotected _ impossible => cases impossible
+    | guarded _ _ _ handlers => cases noHandler.symm.trans handlers
 
 /-- The call is a covered step of the general trace once its linked callee
-entry is paired with the source entry. -/
+entry is paired with the source entry. An exact target width is available for
+ordinary calls. -/
 theorem PlacedDirectCall.continuing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World} {call : DirectContinuationCall}
     {width : Option Nat} (placed : PlacedDirectCall core source program s t call)
     (site : FramePlacement core s.frame t.frame)
-    (entry : CalleeEntry core program (call.sourceState runtime s).frame (call.targetState runtime t).frame width) :
-    ContinuingSite runtime source program core s t width := by
+    (entry : CalleeEntry core program (call.sourceState runtime s).frame (call.targetState runtime t).frame width)
+    (measured : call.handler = none ∨ width = none) : ContinuingSite runtime source program core s t width := by
   obtain ⟨sourcePc, targetPc, dsts, handler, values⟩ := call
-  obtain ⟨rfl, ⟨dst, rfl⟩, ⟨args, operands, sourceAt, targetAt, sourceRead, targetRead⟩, saved⟩ := placed
-  exact .placed site (.call .direct sourceAt targetAt sourceRead targetRead trivial (.resume dst saved) entry)
+  obtain ⟨clear, ⟨dst, rfl⟩, ⟨args, operands, sourceAt, targetAt, sourceRead, targetRead⟩, saved⟩ := placed
+  cases handler with
+  | none => exact .placed site (.call .direct sourceAt targetAt sourceRead targetRead trivial (.resume dst saved) entry)
+  | some edge =>
+    obtain rfl := measured.resolve_left nofun
+    exact .protectedCall (.direct sourcePc targetPc [dst] sourceAt targetAt sourceRead targetRead) clear saved entry
 
 /-- The same call is a guarded transfer at the lifted stage. Its saved frames
 carry the full emission relation, which later stages relocate. -/
@@ -674,7 +912,7 @@ theorem PlacedDirectCall.guarded {runtime : Runtime World} {source : LiftGuard.S
     GuardedContinuationStep core (SavedFramesAgree core program) program program [] runtime source
       (s, t) (s', t') (.calling call) := by
   obtain ⟨args, operands, sourceAt, targetAt, sourceRead, targetRead⟩ := placed.rows
-  exact .of_direct_call sourceAt targetAt sourceRead targetRead (by simp [placed.plain])
-    (fun agree => agree.choose_spec.2.2.2.2) (.emitted placed.saved) sourceRun targetRun
+  exact .of_direct_call sourceAt targetAt sourceRead targetRead (fun _ => placed.clear)
+    (fun ⟨_, _, _, _, _, protection⟩ => protection) (.emitted placed.saved) sourceRun targetRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames

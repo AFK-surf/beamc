@@ -95,7 +95,6 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCompile
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailNative
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
-import BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 import BeamcProofs.Sim.BeamToSsa.LiftReachableUnwind
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallAnalyze
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallCompile

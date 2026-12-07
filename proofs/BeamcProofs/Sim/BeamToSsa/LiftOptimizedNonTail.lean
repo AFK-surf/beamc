@@ -3,7 +3,6 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailNative
 import BeamcProofs.Sim.BeamToSsa.LiftContinuationTransfer
 import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
-import BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTail
 
@@ -372,10 +371,10 @@ compiler state, the bytecode, and the emitted row. -/
 private noncomputable def call_cursor (prep : Prepared)
     (compiled : lift_program beamProgram = ok (.Ok (core prep.plan.ctx.atoms.names)))
     {source : SourceProgram} (rows : SourceRows source) :
-    DirectCallCursor beamProgram source (target prep.plan.ctx.atoms.names) (s := sourceState 4) (t := ssaState 3)
+    DirectCallCursor source (target prep.plan.ctx.atoms.names) (s := sourceState 4) (t := ssaState 3)
       (caller_placement prep .call) where
   external := external
-  compiled := compiled
+  boxed := .of_program compiled
   projected := LiftSsaExt.program_reference (before_projected _)
   uniqueFunctionIds := by change [0, 1].Nodup; decide
   fits := by
@@ -401,33 +400,15 @@ private noncomputable def call_cursor (prep : Prepared)
   stop := 10#usize
   stopAt := rfl
   within := by change CallerSite.call.index < 10#usize; decide
-  noHandler := rfl
   uncaught := rfl
   xBank := ⟨by change 0 < 3; decide, by change 1 ≤ 3; decide⟩
-  names := by
-    refine ⟨?_, by change 4 < 2 ^ 32; decide⟩
-    intro i id bound
-    change ([some 3#u32, none, none, some 1#u32] : List (Option U32))[i]? = some (some id) at bound
-    have inside := (List.getElem?_eq_some_iff.mp bound).1
-    change i < 4 at inside
-    change id.val < 4
-    interval_cases i <;> cases bound <;> decide
-  retained := by
-    refine retained_call_row (ins := call) (arity := 1#u64) (label := 4#u32) (id := 1#u32)
-      (args := vec [3#u32]) (dsts := vec [4#u32]) (dst := 4#u32)
-      (by rw [caller_bytecode]; rfl) rfl rfl (by decide) rfl rfl rfl (by change 4 < 2 ^ 32; decide) ?_ rfl rfl rfl ?_ ?_
-    · change (Classical.choose (caller_sites prep)).input.mc.label_func.val[4]? = _
-      rw [(Classical.choose_spec (caller_sites prep)).1]
-      change prep.context.label_func.val[4]? = _
-      rw [prep.labelFuncs]
-      with_unfolding_all rfl
-    · intro i arg atArg
-      have inside := (List.getElem?_eq_some_iff.mp atArg).1
-      change i < 1 at inside
-      obtain rfl : i = 0 := by omega
-      cases atArg
-      rfl
-    · exact ⟨[.Add 5#u32 1#u32 4#u32 none], rfl⟩
+  valuesFit := by change 4 + 1 < 2 ^ 32; decide
+  numbered := by
+    change ∀ row ∈ (Classical.choose (caller_sites prep)).emitted.blocks.val, _
+    rw [(Classical.choose_spec (caller_sites prep)).2.1]
+    change ∀ row ∈ (rawRows true).val, ∀ id ∈ row.params.val, id.val < 4
+    with_unfolding_all decide
+  landing := fun _ _ _ _ _ _ _ active => nomatch active
 
 /-- The generic call construction reaches the exact callee entry states. -/
 private theorem placed_call (prep : Prepared)
@@ -441,7 +422,7 @@ private theorem placed_call (prep : Prepared)
   have right := target_steps prep.plan.ctx.atoms.names 3 (by decide)
   obtain ⟨call, _, _, _, _, placed⟩ := (call_cursor prep compiled rows).placed left
   obtain ⟨_, _, sourceAt, targetAt, sourceRead, targetRead⟩ := placed.rows
-  obtain ⟨beam, ssa⟩ := call.steps runtime source _ _ _ sourceAt targetAt sourceRead targetRead (by simp [placed.plain])
+  obtain ⟨beam, ssa⟩ := call.steps runtime source _ _ _ sourceAt targetAt sourceRead targetRead (fun _ => placed.clear)
   exact ⟨call, placed, (TracedStep.next_deterministic beam left).2, (TracedStep.next_deterministic ssa right).2⟩
 
 /-- The suspended frames point at the post-call addition. Any returned value
@@ -562,7 +543,7 @@ private theorem paired_site (prep : Prepared)
       (sourceDst := 0) (targetDst := 4) (rows 3 (by decide)) (by with_unfolding_all rfl)
       ⟨caller_placement prep .call⟩)
   · obtain ⟨call, placed, sourceEntry, targetEntry⟩ := placed_call prep compiled rows
-    refine placed.continuing (caller_placement prep .call) ?_
+    refine placed.continuing (caller_placement prep .call) ?_ (.inl (placed.ordinary rfl))
     rw [sourceEntry]
     exact targetEntry ▸ callee_entry prep
   · exact .blockLabel (callee_label prep) (rows 5 (by decide))
