@@ -175,7 +175,7 @@ private def call_cursor (value : FullVal) (extra : Nat) :
       exact ⟨rfl, rfl⟩
   uniqueFunctionIds := by change [0, 1].Nodup; decide
   labels := by
-    intro _ _ f _ row
+    intro _ _ f _ _ row
     rcases List.mem_cons.mp (List.mem_of_getElem? row) with rfl | member
     · rfl
     · rw [List.mem_singleton.mp member]

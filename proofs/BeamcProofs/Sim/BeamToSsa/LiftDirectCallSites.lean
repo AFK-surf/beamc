@@ -84,6 +84,7 @@ structure LocalCallRun (state after : FnLift) (input : LiftInput) (arity : U64) 
   emitted : FnLift
   clobbered : FnLift
   labelAt : input.mc.label_func.val[label.val]? = some callee
+  named : callee ≠ BeamcCore.Lift.ssa.program.NONE
   collected : ssa.lift.collect_call_args (alloc.vec.Vec.deref state.regs) (UScalar.cast .U32 arity) = ok (.Ok args)
   edge : ∃ index, FnLift.exc_edge state input index = ok (.Ok handler, exceptional)
   fresh : FnLift.new_val exceptional .Term = ok (dst, allocated)
@@ -95,7 +96,7 @@ structure LocalCallRun (state after : FnLift) (input : LiftInput) (arity : U64) 
 
 private theorem local_callee_row {state : FnLift} {input : LiftInput} {label : U32} {index : Usize}
     {callee : ssa.FuncId} (run : FnLift.local_callee state input label index = ok (.Ok callee)) :
-    input.mc.label_func.val[label.val]? = some callee := by
+    input.mc.label_func.val[label.val]? = some callee ∧ callee ≠ BeamcCore.Lift.ssa.program.NONE := by
   simp only [FnLift.local_callee, lift, bind_ok] at run
   split at run
   · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -104,9 +105,11 @@ private theorem local_callee_row {state : FnLift} {input : LiftInput} {label : U
     split at run
     · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       cases Result.ok_injective run
-    · rw [read, bind_ok] at run
+    · rename_i named
+      rw [read, bind_ok] at run
       obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
       obtain ⟨inside, value⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+      refine ⟨?_, named⟩
       rw [← BeamcProofs.Ssa.cast_usize label, List.getElem?_eq_getElem inside, value]
 
 private theorem collected_args {state : FnLift} {input : LiftInput} {count : U32} {index : Usize}
@@ -185,7 +188,7 @@ theorem local_call_run {state after : FnLift} {input : LiftInput} {index block s
           obtain ⟨dsts, rfl, result⟩ := LiftCalls.direct_call_emission built
           obtain ⟨width, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ stored
           exact ⟨⟨callee, args, dsts, handler, dst, exceptional, allocated, emitted, clobbered,
-            local_callee_row resolved, collected_args arguments, ⟨index, edge⟩, fresh, result, emit, clobber, width,
+            (local_callee_row resolved).1, (local_callee_row resolved).2, collected_args arguments, ⟨index, edge⟩, fresh, result, emit, clobber, width,
             ((Prod.mk.inj (Result.ok_injective call)).2).symm⟩⟩
 
 private theorem read_register_binding {regs : Slice (Option ssa.ValId)} {reg : U32} {value : ssa.ValId}
@@ -532,7 +535,7 @@ private theorem decoded_local_call {ctx : Frontend.Context} {pc : Nat} {ins : be
 /-- Function labels of the compiled module select functions of that module. -/
 def LocalLabels (core : ssa.SsaProgram) (labels : List U32) (modAtom : Nat) : Prop :=
   ∀ (label : Nat) (id : ssa.FuncId) (f : ssa.SsaFunction), labels[label]? = some id →
-    core.functions.val[id.val]? = some f → f.mod_atom.val = modAtom
+    id ≠ BeamcCore.Lift.ssa.program.NONE → core.functions.val[id.val]? = some f → f.mod_atom.val = modAtom
 
 private theorem linked_row {core : ssa.SsaProgram} {id : ssa.FuncId} {f : ssa.SsaFunction} {pc : Nat}
     (linked : (CoreToFullSsa.programLink core).callee id = some (f, pc)) : core.functions.val[id.val]? = some f := by
@@ -772,7 +775,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
   have row := linked_row linked
   obtain ⟨boxed, results⟩ := cursor.boxed _ _ row
   rw [CoreToFullSsa.instr_boxed_local_call (f := site.fn) (base := site.base)
-    (entry := site.entry.params.val) linked (cursor.labels _ _ _ run.labelAt row) boxed params
+    (entry := site.entry.params.val) linked (cursor.labels _ _ _ run.labelAt run.named row) boxed params
     (dsts := run.dsts) (by rw [results, run.result]; rfl)] at translated
   obtain rfl := Option.some.inj translated
   have reads := run.reads site.registers byte cursor.xBank.2
