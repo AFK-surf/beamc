@@ -81,11 +81,11 @@ attribute [local cbv_opaque] System.Platform.numBits
 @[local cbv_eval] private theorem intMin (ty : IScalarTy) : IScalar.min ty = -(2 ^ (ty.numBits - 1)) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 theorem x86_nif_emitted : emitX86Nif = ok (x86NifBytes, [5#u32, 37#u32]) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 theorem a64_nif_emitted : emitA64Nif = ok (a64NifBytes, [4#u32, 44#u32]) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 

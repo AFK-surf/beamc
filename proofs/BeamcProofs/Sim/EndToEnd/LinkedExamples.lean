@@ -86,19 +86,19 @@ attribute [local cbv_opaque] System.Platform.numBits
 @[local cbv_eval] private theorem intMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 private theorem directX86_emitted : linkedX86 directOps #[0#u32, 10#u32] 1#usize = ok directX86 := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 private theorem directA64_emitted : linkedA64 directOps #[0#u32, 12#u32] 1#usize = ok directA64 := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 private theorem compareX86_emitted : linkedX86 compareOps #[0#u32, 6#u32] 0#usize = ok compareX86 := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 private theorem compareA64_emitted : linkedA64 compareOps #[0#u32, 8#u32] 0#usize = ok compareA64 := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 

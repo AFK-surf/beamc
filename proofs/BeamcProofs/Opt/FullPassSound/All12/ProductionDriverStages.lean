@@ -867,19 +867,16 @@ attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max
 @[local cbv_eval] private theorem drvIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
 /-- Real Aeneas-extracted `opt.opt_fold_done` evaluated in Lean via `cbv`. -/
 theorem driver_fold_done_eval :
     opt.opt_fold_done driverRun0 = ok driverRun1 := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 /-- Real Aeneas-extracted `opt.opt_prepare_rounds` evaluated in Lean via `cbv`. -/
 theorem driver_prepare_rounds_eval :
     opt.opt_prepare_rounds driverRun1 = ok driverRun2 := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 /-- Real Aeneas-extracted `opt.opt_finish_flags` evaluated in Lean via `cbv`. -/
 theorem driver_finish_flags_eval :
     opt.opt_finish_flags driverRun2 emptyProgramWitness = ok driverRun2 := by

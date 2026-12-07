@@ -539,7 +539,6 @@ def loopX86Bytes : List U8 :=
    0x0F#u8, 0x8E#u8, 0xF6#u8, 0xFF#u8, 0xFF#u8, 0xFF#u8,
    0xE9#u8, 0xF1#u8, 0xFF#u8, 0xFF#u8, 0xFF#u8]
 
-set_option maxHeartbeats 0 in
 /-- Real Aeneas-extracted `encode.aarch64.emit_ops` evaluated in Lean via `cbv`
 on `loopA64Ops`, proving the emitted buffer is literally `loopA64Bytes`. -/
 theorem loopA64_emit_eval :
@@ -548,7 +547,6 @@ theorem loopA64_emit_eval :
       ok (out.bad, e.buf.val)) = ok (false, loopA64Bytes) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 /-- Real Aeneas-extracted `encode.x86_64.emit_ops` evaluated in Lean via `cbv`
 on `loopX86Ops`, proving the emitted buffer is literally `loopX86Bytes`. -/
 theorem loopX86_emit_eval :
@@ -724,29 +722,24 @@ private theorem cloneList_eq_mapM_with_length {T : Type} (c : T → Result T) (l
 @[local cbv_eval] private theorem mpIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
 theorem multiPass_escape_run :
     opt.escape.apply (mkCoreProg multiPassCoreFn) emptyFacts
       (Slice.from [] (by scalar_tac)) (Slice.from [] (by scalar_tac)) =
     ok (zeroEscapeStats, mkCoreProg multiPassCoreFn) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 theorem multiPass_remove_unreachable_run :
     opt.rewrite.remove_unreachable multiPassCoreFn = ok afterRemoveUnreachableFn := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 theorem multiPass_forward_params_run :
     opt.rewrite.forward_single_pred_params afterRemoveUnreachableFn = ok (1#u32, afterForwardParamsFn) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 theorem multiPass_merge_blocks_run :
     opt.rewrite.merge_blocks afterForwardParamsFn = ok (1#u32, afterMergeBlocksFn) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
 theorem multiPass_canon_cmps_run :
     opt.fold.canon_cmps (mkCoreProg afterMergeBlocksFn) 0#usize emptyFacts =
       ok (0#u32, mkCoreProg afterMergeBlocksFn, emptyFacts) := by

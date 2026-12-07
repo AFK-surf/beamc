@@ -525,7 +525,7 @@ attribute [local cbv_opaque] System.Platform.numBits
 @[local cbv_eval] private theorem escapeIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 /-- Real Aeneas-extracted `BeamcCore.Opt.opt.escape.apply` actually executes in
 Lean on `identityCoreSsa` and returns `ok (zeroEscapeStats, identityCoreSsa)`. -/
 theorem identityEscapeApply_run :
@@ -1049,7 +1049,7 @@ attribute [local cbv_opaque] System.Platform.numBits
 @[local cbv_eval] private theorem cfgIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 /-- Real Aeneas-extracted `BeamcCore.Opt.opt.escape.apply` actually executes in
 Lean on the 3-block `deadBlockCoreSsa`. -/
 theorem deadBlockEscapeApply_run :
@@ -1058,7 +1058,7 @@ theorem deadBlockEscapeApply_run :
     ok (zeroEscapeStats, deadBlockCoreSsa) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 /-- Real Aeneas-extracted `BeamcCore.Opt.opt.rewrite.remove_unreachable`
 actually executes in Lean on `deadBlockCoreFn` (3 blocks) and genuinely
 transforms the CFG by deleting dead block 2 to produce `identityCoreFn` (2 blocks). -/

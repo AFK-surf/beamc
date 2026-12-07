@@ -64,7 +64,7 @@ attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max
 @[local cbv_eval] private theorem emitIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
   simp [IScalar.min]
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 4096 in
 set_option cbv.maxSteps 600000 in
 theorem a64_emits :
@@ -73,7 +73,7 @@ theorem a64_emits :
       ok (out.bad, e.buf.val)) = ok (false, a64Code) := by
   rcases System.Platform.numBits_eq with bits | bits <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 4096 in
 set_option cbv.maxSteps 600000 in
 theorem x86_emits :
@@ -94,7 +94,7 @@ def x86ReturnCode : List U8 :=
    0x0F#u8, 0x8E#u8, 0x05#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0xE9#u8, 0x00#u8, 0x00#u8,
    0x00#u8, 0x00#u8]
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 4096 in
 set_option cbv.maxSteps 600000 in
 theorem a64_emits_return :
@@ -103,7 +103,7 @@ theorem a64_emits_return :
       ok (out.bad, e.buf.val)) = ok (false, a64ReturnCode) := by
   rcases System.Platform.numBits_eq with bits | bits <;> cbv
 
-set_option maxHeartbeats 0 in
+set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 4096 in
 set_option cbv.maxSteps 600000 in
 theorem x86_emits_return :
