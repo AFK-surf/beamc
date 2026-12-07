@@ -1060,6 +1060,64 @@ ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
     assert_eq!(out, expect("[\"version\",\"xy\"]"));
 }
 
+/// `gen_udp` on a connected socket, as `inet_res` uses it for DNS: `gen_udp:send/2` names
+/// the address `{any, 0}`, which a connected socket must ignore. The same program on stock
+/// OTP and in a beamc executable gives the same results, also for what an unconnected
+/// socket is refused.
+#[test]
+#[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
+fn otp29_connected_udp_sends_to_its_peer() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-connected-udp");
+    let exe = scratch.0.join("udp");
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
+        .arg(otp.join("releases/29/start_clean.boot"))
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe);
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    let eval = "Run = fun(Family, Loopback, Any) -> \
+            {ok, Peer} = gen_udp:open(0, [binary, Family, {active, false}, {ip, Loopback}]), \
+            {ok, Port} = inet:port(Peer), \
+            {ok, S} = gen_udp:open(0, [binary, Family, {active, false}]), \
+            Recv = fun() -> case gen_udp:recv(Peer, 0, 2000) of \
+                                {ok, {_, _, Data}} -> Data; Other -> Other end end, \
+            Unconnected = [gen_udp:send(S, Any, 0, <<\"x\">>), \
+                           gen_udp:send(S, Loopback, Port, <<\"named\">>), Recv()], \
+            ok = gen_udp:connect(S, Loopback, Port), \
+            Connected = [gen_udp:send(S, <<\"send2\">>), Recv(), \
+                         prim_inet:sendto(S, {any, 0}, [], <<\"any\">>), Recv(), \
+                         prim_inet:sendto(S, {Any, 0}, [], <<\"zero\">>), Recv(), \
+                         gen_udp:send(S, Loopback, Port, <<\"send4\">>), Recv()], \
+            {Family, Unconnected, Connected} end, \
+        io:format(\"~0p~n\", [[Run(inet, {127,0,0,1}, {0,0,0,0}), \
+                              Run(inet6, {0,0,0,0,0,0,0,1}, {0,0,0,0,0,0,0,0})]]), halt(0).";
+    let stock = run(Command::new(otp.join("bin/erl")).args(["-noshell", "-eval", eval]));
+    let native = run(Command::new(&exe).env_clear().args(["-noshell", "-eval", eval]));
+    let stock = String::from_utf8(stock.stdout).unwrap();
+    let native = String::from_utf8(native.stdout).unwrap();
+    assert_eq!(native.trim(), stock.trim());
+    // What stock OTP does is what the test is about: in each address family, every send
+    // on the connected socket arrives.
+    for data in ["send2", "any", "zero", "send4", "named"] {
+        assert_eq!(stock.matches(&format!("<<\"{data}\">>")).count(), 2, "{stock}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
