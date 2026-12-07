@@ -23,7 +23,8 @@ def AbiExitRegister (target : Target) (sp : U8) (r : Nat) : Prop :=
     r = ri.cret.val ∨ (∃ reg ∈ ri.rets.val, reg.val = r) ∨
     match target with
     | .LinuxX86_64 => r = 3 ∨ r = 5 ∨ r = 12
-    | .LinuxAArch64 | .MacOSAArch64 => 19 ≤ r ∧ r ≤ 25 ∨ r = 30
+    | .LinuxAArch64 | .MacOSAArch64 =>
+        19 ≤ r ∧ r ≤ 25 ∨ r = 18 ∨ r = 29 ∨ r = 30 ∨ (40 ≤ r ∧ r ≤ 47)
 
 /-- The local boundary observes memory and the ABI registers. Flags,
     overflow bookkeeping, and scratch register values may differ. -/

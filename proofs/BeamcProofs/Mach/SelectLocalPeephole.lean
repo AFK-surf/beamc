@@ -69,13 +69,12 @@ theorem terminal_dead_write_refines (target : Target) (sp dst : U8) (word : U64)
 theorem peephole_local_terminal_write_refines {target : Target} {ri : mach.RegInfo}
     {input : Slice mach.MachOp} {tables : Slice mach.JumpTable} {labels : U32}
     {out : alloc.vec.Vec mach.MachOp} {dst : U8} {word : U64} {op : mach.MachOp}
-    (run : mach.peephole.peephole_local input tables labels ri target = ok out)
+    (_run : mach.peephole.peephole_local input tables labels ri target = ok out)
     (rows : input.val = [.MovRI dst word, op])
-    (emitted : (mach.peephole.peephole_local input tables labels ri target >>= fun v => ok v.val) = ok [op])
+    (emitted : out.val = [op])
     (boundary : CfgExit op) (dead : ¬ AbiExitRegister target ri.sp dst.val) :
     CfgRefines target ri.sp input.val out.val := by
-  rw [run, bind_tc_eq, bind_ok] at emitted
-  rw [rows, Result.ok_injective emitted]
+  rw [rows, emitted]
   exact terminal_dead_write_refines target ri.sp dst word boundary dead
 
 end BeamcProofs.Mach.SelectRefinement

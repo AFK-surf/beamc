@@ -32,12 +32,7 @@ theorem local_scratch_write_before_ret :
     rw [labels]
     exact deadGuard
   · refine ⟨scratchOutput, localRun, rfl, ?_⟩
-    have run := localRun
-    apply peephole_local_terminal_write_refines run
-      (dst := 10#u8) (word := 99#u64) (op := .Ret) rfl
-    · rw [run, bind_tc_eq, bind_ok]
-      rfl
-    · exact .ret
-    · exact scratch_dead
+    exact peephole_local_terminal_write_refines localRun
+      (dst := 10#u8) (word := 99#u64) (op := .Ret) rfl rfl .ret scratch_dead
 
 end BeamcProofs.Mach.SelectRefinement

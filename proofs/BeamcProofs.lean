@@ -35,6 +35,7 @@ import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Mach.SelectWitnessCfg
 import BeamcProofs.Mach.SelectLocalWitness
 import BeamcProofs.Mach.SelectLocalScratchWitness
+import BeamcProofs.Mach.SelectBranchWitness
 import BeamcProofs.Sim.SsaToMach
 import BeamcProofs.Sim.SsaToMach.RegAllocSound
 import BeamcProofs.Sim.SsaToMach.PhysMachRegAlloc
