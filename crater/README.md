@@ -10,6 +10,8 @@ python3 crater/run_crater.py run --plan out/plan.json --shard 0 \
   --beamc target/release/beamc --runtime target/release/libbeamrt.a \
   --work /tmp/crater-work --output out/shard-0.json [--baseline-beamc B --baseline-runtime R]
 python3 crater/report.py --plan out/plan.json --shard-dir out   # exit 3 = INCOMPLETE
+#   --fail-on-regression (off by default): exit 4 when ab-compare has a regressed package
+#   --target-rev/--baseline-rev SHA|file: printed in the report header
 python3 -m unittest discover -s crater/tests -v
 ```
 
@@ -40,7 +42,9 @@ Needs `erl`/`erlc` (OTP 29), `rebar3`, `mix`/`elixir` and `gleam` on `PATH`. CI:
    directory. Status: `pass`, `beamc_compile_error`, `link_error`, `undef`, `nif_error`,
    `runtime_crash`, `test_fail`, `zero_tests`, `missing_marker`, `timeout`.
    `--treeshake-diagnose` rebuilds `undef`/compile failures with `--no-tree-shake` and
-   records `treeshake_suspect`; the main result stays the tree-shaken one.
+   records `treeshake_suspect`; the main result stays the tree-shaken one. A beamc run
+   that is otherwise green but whose passed/total counts differ from the OTP run (or
+   that skips more tests) is `count_mismatch`, never `pass`.
 
 Closed-world platform layer for the beamc build only: OTP's `application`, `logger`,
 `error_logger` are replaced by `tools/otp_suites/native_adapters` and boot-only modules
@@ -57,4 +61,8 @@ variables. Shard JSON is rewritten atomically after every package.
 `id`, `ecosystem` (`erlang|elixir|gleam`), `tier` (`smoke|full`), `repo`, `rev` (40-hex),
 `runner` (`eunit|exunit|gleeunit`), `weight` (LPT sharding), `expected_min_tests` (>= 1;
 smoke packages carry the exact OTP 29 pass count), `has_nif`, optional `subdir`,
-`keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`), `notes`.
+`keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`; whole EUnit
+modules only, not supported for ExUnit yet), `notes`.
+
+`run --shard-budget-sec N` bounds a shard's wall time: packages that cannot start with
+`--min-package-sec` (default 600) left are recorded as `timeout` (`shard_budget_exhausted`).

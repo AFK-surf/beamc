@@ -51,12 +51,15 @@ def ok(rec: dict | None) -> bool:
     return bool(rec) and rec.get("status") == "pass"
 
 
-def ledger(results: list[dict], planned: list[str], missing: list[str]) -> dict:
+def ledger(results: list[dict], planned: list[str], missing: list[str],
+           ecosystems: dict | None = None) -> dict:
     by_id = {r["id"]: r for r in results}
+    eco_of = dict(ecosystems or {})
+    for i in planned:
+        eco_of.setdefault(i, by_id.get(i, {}).get("ecosystem"))
     rows = {}
     for eco in ("all", *ECOSYSTEMS):
-        ids = [i for i in planned if eco == "all" or by_id.get(i, {}).get("ecosystem") == eco
-               or (i in missing and eco == "all")]
+        ids = [i for i in planned if eco == "all" or eco_of.get(i) == eco]
         recs = [by_id[i] for i in ids if i in by_id]
         comparable = [r for r in recs if r.get("status") not in NOT_COMPARABLE]
         rows[eco] = {
@@ -126,14 +129,19 @@ def delta(a, b, fmt) -> str:
     return f"{'+' if d >= 0 else '-'}{fmt(abs(d))}{rel}"
 
 
-def render(plan: dict, results: list[dict], comp: dict, problems: list[str]) -> tuple[str, dict]:
+def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
+           revs: dict | None = None) -> tuple[str, dict]:
     incomplete = bool(comp["missing"] or comp["duplicate"] or comp["unexpected"] or problems)
-    led = ledger(results, plan["packages"], comp["missing"])
+    led = ledger(results, plan["packages"], comp["missing"], plan.get("pkg_ecosystems"))
     report = {"status": "INCOMPLETE" if incomplete else "COMPLETE", "plan": plan,
               "completeness": comp, "problems": problems, "ledger": led,
               "clusters": clusters(results), "results": results}
     lines = [f"# beamc crater — {plan.get('mode')} · tier `{plan.get('tier')}` · "
              f"ecosystem `{plan.get('ecosystem')}`", ""]
+    revs = {k: v for k, v in (revs or {}).items() if v}
+    report["revs"] = revs
+    if revs:
+        lines += [" · ".join(f"{k} `{v}`" for k, v in sorted(revs.items())), ""]
     if incomplete:
         lines += ["> **INCOMPLETE** — " + "; ".join(
             [f"missing: {', '.join(comp['missing'])}" if comp["missing"] else "",
@@ -187,6 +195,15 @@ def render(plan: dict, results: list[dict], comp: dict, problems: list[str]) -> 
     return "\n".join(lines) + "\n", report
 
 
+def read_rev(v: str | None) -> str | None:
+    if not v:
+        return None
+    p = Path(v)
+    if p.is_file():
+        return p.read_text().strip() or None
+    return v.strip() or None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--plan", required=True)
@@ -194,7 +211,10 @@ def main(argv=None) -> int:
     ap.add_argument("--shard-dir", default=None)
     ap.add_argument("--markdown", default="crater-report.md")
     ap.add_argument("--json", default="crater-report.json")
-    ap.add_argument("--fail-on-regression", action="store_true")
+    ap.add_argument("--fail-on-regression", action="store_true",
+                    help="exit 4 when ab-compare finds a regression (off by default)")
+    ap.add_argument("--target-rev", default=None, help="commit SHA, or a file holding it")
+    ap.add_argument("--baseline-rev", default=None, help="commit SHA, or a file holding it")
     args = ap.parse_args(argv)
     plan = json.loads(Path(args.plan).read_text())
     paths = [Path(p) for p in args.shards]
@@ -205,7 +225,8 @@ def main(argv=None) -> int:
     if len(paths) < expected_shards:
         problems.append(f"{len(paths)} of {expected_shards} shard files present")
     comp = check_complete(plan, results)
-    md, report = render(plan, results, comp, problems)
+    revs = {"target_rev": read_rev(args.target_rev), "baseline_rev": read_rev(args.baseline_rev)}
+    md, report = render(plan, results, comp, problems, revs)
     Path(args.markdown).write_text(md)
     Path(args.json).write_text(json.dumps(report, indent=2, sort_keys=True))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

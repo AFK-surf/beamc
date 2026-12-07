@@ -169,6 +169,12 @@ jobs:
         with:
           name: crater-toolchain
 
+      - name: Crater self-tests (incl. rebar3/mix/gleam anti-false-green fixtures)
+        if: matrix.shard == 0
+        run: |
+          mix local.hex --force && mix local.rebar --force
+          python3 -m unittest discover -s harness/crater/tests -v
+
       - name: Run shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -176,12 +182,15 @@ jobs:
           set -euo pipefail
           tar -xzf toolchain.tgz
           mix local.hex --force && mix local.rebar --force
-          args=(--plan plan/plan.json --shard "$SHARD"
-                --beamc toolchain/target/beamc --runtime toolchain/target/libbeamrt.a
-                --work "$RUNNER_TEMP/crater-work" --output "results/shard-$SHARD.json"
-                --treeshake-diagnose)
-          if [ -d toolchain/baseline ]; then
-            args+=(--baseline-beamc toolchain/baseline/beamc --baseline-runtime toolchain/baseline/libbeamrt.a)
+          TC="$GITHUB_WORKSPACE/toolchain"
+          # 6000 s shard budget leaves room in the 120 min job for setup and upload;
+          # packages that cannot start in time are recorded as timeout, not lost.
+          args=(--plan "$GITHUB_WORKSPACE/plan/plan.json" --shard "$SHARD"
+                --beamc "$TC/target/beamc" --runtime "$TC/target/libbeamrt.a"
+                --work "$RUNNER_TEMP/crater-work" --output "$GITHUB_WORKSPACE/results/shard-$SHARD.json"
+                --treeshake-diagnose --shard-budget-sec 6000)
+          if [ -d "$TC/baseline" ]; then
+            args+=(--baseline-beamc "$TC/baseline/beamc" --baseline-runtime "$TC/baseline/libbeamrt.a")
           fi
           python3 harness/crater/run_crater.py run "${args[@]}"
 
@@ -229,8 +238,13 @@ jobs:
 
       - name: Aggregate (INCOMPLETE fails the job)
         run: |
+          tar -xzf toolchain-artifact/toolchain.tgz -C toolchain-artifact
+          rev_args=(--target-rev toolchain-artifact/toolchain/target/REV)
+          if [ -f toolchain-artifact/toolchain/baseline/REV ]; then
+            rev_args+=(--baseline-rev toolchain-artifact/toolchain/baseline/REV)
+          fi
           python3 harness/crater/report.py --plan toolchain-artifact/plan/plan.json \
-            --shard-dir shards --markdown crater-report.md --json crater-report.json
+            --shard-dir shards --markdown crater-report.md --json crater-report.json "${rev_args[@]}"
 
       - uses: actions/upload-artifact@v4
         if: always()

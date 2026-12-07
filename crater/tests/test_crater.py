@@ -61,6 +61,8 @@ class ManifestTests(unittest.TestCase):
             [pkg("a", surprise=1)],
             [pkg("a", skip_tests=[{"test": "x"}])],
             [pkg("A-b")],
+            [pkg("a", skip_tests=[{"test": "m:f", "reason": "db"}])],
+            [pkg("a", eco="elixir", skip_tests=[{"test": "FooTest", "reason": "db"}])],
         ]
         for case in bad:
             with self.assertRaises(rc.ManifestError, msg=case):
@@ -157,6 +159,59 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class OtpAlignmentTests(unittest.TestCase):
+    """beamc counts must reproduce the OTP truth run, or the package is not green."""
+
+    otp = {"tests_passed": 120, "tests_total": 120, "tests_skipped": 0}
+
+    def test_skips_instead_of_tests_is_not_pass(self):
+        out = {"rc": 0, "timeout": False, "ms": 1, "peak_rss_kb": 1}
+        text = "CRATER_RESULT " + json.dumps({"kind": "eunit", "passed": 60, "failed": 0,
+                                              "skipped": 60, "cancelled": 0}) + "\nCRATER_DONE\n"
+        cat, cnt = rc.classify_run(out, text, 60)
+        self.assertEqual(cat, "pass")  # expected_min alone would let it through...
+        self.assertEqual(rc.align_with_otp(cat, cnt, self.otp), "count_mismatch")  # ...alignment does not
+
+    def test_alignment(self):
+        same = {"tests_passed": 120, "tests_total": 120, "tests_skipped": 0}
+        self.assertEqual(rc.align_with_otp("pass", same, self.otp), "pass")
+        self.assertEqual(rc.align_with_otp("pass", dict(same, tests_passed=119), self.otp), "count_mismatch")
+        self.assertEqual(rc.align_with_otp("pass", dict(same, tests_total=121), self.otp), "count_mismatch")
+        self.assertEqual(rc.align_with_otp("pass", dict(same, tests_skipped=1), self.otp), "count_mismatch")
+        self.assertEqual(rc.align_with_otp("undef", {}, self.otp), "undef")
+
+
+class PathTests(unittest.TestCase):
+    def test_relative_tool_paths_survive_child_cwd(self):
+        """CI passes toolchain/target/beamc relative to the workspace while children run in
+        per-package work dirs: run paths are resolved up front."""
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "toolchain").mkdir()
+            tool = d / "toolchain" / "beamc"
+            tool.write_text("#!/bin/sh\necho fake-beamc-ok\n")
+            tool.chmod(0o755)
+            (d / "work" / "pkg").mkdir(parents=True)
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                args = type("A", (), {"beamc": "toolchain/beamc", "runtime": "toolchain/libbeamrt.a",
+                                      "baseline_beamc": None, "baseline_runtime": None,
+                                      "work": "work", "output": "out/s.json", "plan": "p.json"})()
+                rc.resolve_run_paths(args)
+                for k in ("beamc", "runtime", "work", "output", "plan"):
+                    self.assertTrue(Path(getattr(args, k)).is_absolute(), k)
+                log = d / "log"
+                r = rc.run([args.beamc], d / "work" / "pkg", log, 10)
+                self.assertEqual(r["rc"], 0, log.read_text())
+                self.assertIn("fake-beamc-ok", log.read_text())
+                with self.assertRaises(FileNotFoundError):  # what an unresolved path does
+                    rc.run(["toolchain/beamc"], d / "work" / "pkg", log, 10)
+            finally:
+                os.chdir(old)
+
+
 class ReportTests(unittest.TestCase):
     plan = {"mode": "ab-compare", "tier": "smoke", "ecosystem": "all",
             "packages": ["a", "b", "c", "d", "e", "f"], "shards": [{"index": 0}, {"index": 1}]}
@@ -188,6 +243,18 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rep["ledger"]["all"]["adapter_fail"], 1)
         self.assertIn("regressed | 1 | a", md)
 
+    def test_ledger_uses_plan_ecosystems_for_missing(self):
+        plan = dict(self.plan, pkg_ecosystems={"a": "erlang", "b": "erlang", "c": "elixir",
+                                               "d": "gleam", "e": "gleam", "f": "elixir"})
+        res = self.results()[:-1]
+        comp = report.check_complete(plan, res)
+        _, rep_ = report.render(plan, res, comp, [], {"target_rev": "a" * 40})
+        led = rep_["ledger"]
+        self.assertEqual(led["elixir"]["missing"], 1)
+        for k in ("selected", "missing"):
+            self.assertEqual(led["all"][k], sum(led[e][k] for e in report.ECOSYSTEMS), k)
+        self.assertEqual(rep_["revs"], {"target_rev": "a" * 40})
+
     def test_missing_and_duplicate_are_incomplete(self):
         res = self.results()[:-1] + [self.results()[0]]
         comp = report.check_complete(self.plan, res)
@@ -215,6 +282,25 @@ class ReportTests(unittest.TestCase):
             s1.pop("finished")
             (d / "shard-1.json").write_text(json.dumps(s1))
             self.assertEqual(report.main(args + ["--shard-dir", str(d)]), 3)
+
+
+@unittest.skipUnless(shutil.which("erl"), "OTP not on PATH")
+class ShardBudgetTests(unittest.TestCase):
+    def test_exhausted_budget_records_timeout_and_finishes(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            plan = d / "plan.json"
+            self.assertEqual(rc.main(["plan", "--packages", "getopt,gleam_json", "--output", str(plan)]), 0)
+            out = d / "shard.json"
+            code = rc.main(["run", "--plan", str(plan), "--shard", "0", "--beamc", "/nonexistent",
+                            "--runtime", "/nonexistent", "--work", str(d / "w"), "--output", str(out),
+                            "--shard-budget-sec", "1", "--min-package-sec", "600"])
+            self.assertEqual(code, 0)
+            doc = json.loads(out.read_text())
+            self.assertIn("finished", doc)
+            self.assertEqual(sorted(r["id"] for r in doc["results"]), ["getopt", "gleam_json"])
+            self.assertTrue(all(r["status"] == "timeout" and r["detail"] == "shard_budget_exhausted"
+                                for r in doc["results"]))
 
 
 class AdapterUnitTests(unittest.TestCase):

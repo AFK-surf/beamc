@@ -47,7 +47,7 @@ REQUIRED = ("id", "ecosystem", "tier", "repo", "rev", "runner", "weight", "expec
 OPTIONAL = ("subdir", "keep_apps", "keep_modules", "extra_env", "skip_tests", "notes")
 CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
               "runtime_crash", "test_fail", "zero_tests", "missing_marker", "timeout",
-              "adapter_fail", "upstream_fail")
+              "count_mismatch", "adapter_fail", "upstream_fail")
 
 # OTP applications offered to beamc as closed-world inputs; --tree-shake prunes them.
 # crypto (and ssl/public_key on top of it) is only offered when a package lists it in
@@ -141,6 +141,10 @@ def validate_manifest(pkgs: list[dict]) -> None:
         if not isinstance(skips, list) or not all(isinstance(s, dict) and s.get("test") and s.get("reason")
                                                   for s in skips):
             errors.append(f"{where}: skip_tests entries need test and reason")
+        elif skips and p.get("ecosystem") == "elixir":
+            errors.append(f"{where}: skip_tests is not supported for ExUnit packages yet")
+        elif any(":" in str(s["test"]) for s in skips):
+            errors.append(f"{where}: skip_tests supports whole modules only (no mod:fun entries)")
     if errors:
         raise ManifestError("\n".join(errors))
 
@@ -208,6 +212,7 @@ def make_plan(pkgs, ecosystem, tier, only, shards, mode) -> dict:
         "ecosystem": ecosystem,
         "tier": tier,
         "packages": sorted(p["id"] for p in chosen),
+        "pkg_ecosystems": {p["id"]: p["ecosystem"] for p in chosen},
         "shards": [{"index": i, "packages": s,
                     "weight": sum(float(p["weight"]) for p in chosen if p["id"] in s)}
                    for i, s in enumerate(parts)],
@@ -335,6 +340,18 @@ def classify_run(out: dict, text: str, expected_min: int) -> tuple[str, dict]:
     if c["tests_passed"] == 0 or c["tests_passed"] < expected_min:
         return "zero_tests", c
     return "pass", c
+
+
+def align_with_otp(cat: str, cnt: dict, otp: dict) -> str:
+    """A beamc `pass` must reproduce the OTP truth run exactly: same passed and total
+    counts and no extra skips (EUnit reports a missing generator/module as skipped)."""
+    if cat != "pass":
+        return cat
+    if (cnt.get("tests_passed") != otp.get("tests_passed")
+            or cnt.get("tests_total") != otp.get("tests_total")
+            or cnt.get("tests_skipped", 0) > otp.get("tests_skipped", 0)):
+        return "count_mismatch"
+    return cat
 
 
 def classify_compile(out: dict, text: str) -> str:
@@ -498,13 +515,13 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
             r = run([tools.erlc, "-DTEST", "-DEUNIT", *incs, *pa, "-o", own_out, *own_src],
                     pdir, log, DEADLINES["host_build"], benv) if own_src else {"rc": 0}
             if r["rc"] != 0:
-                return {"error": "host_build"}
+                return {"error": "adapter_prep"}
             if tests:
                 r = run([tools.erlc, "-DTEST", "-DEUNIT", *incs, *pa, "-pa", own_out, "-o", test_out,
                          *[t for t in tests if not t.name.endswith("_SUITE.erl")]],
                         pdir, log, DEADLINES["host_build"], benv)
                 if r["rc"] != 0:
-                    return {"error": "host_build"}
+                    return {"error": "adapter_prep"}
         own = {module_of(b): b for b in own_out.glob("*.beam")}
         own.update({module_of(b): b for b in test_out.glob("*.beam")})
         deps = [b for d in app_dirs if d.parent.name != app for b in d.glob("*.beam")]
@@ -615,7 +632,7 @@ def native_run(pkg, pdir, tools, log) -> dict:
     return run(cmd, pdir, log, DEADLINES["native_run"], env)
 
 
-def otp_run(prep, tools, log) -> tuple[str, dict, dict]:
+def otp_run(prep, tools, log) -> tuple[dict, str]:
     pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
     if prep["kind"] == "exunit":
         pa += [x for d in tools.lib_ebins(ELIXIR_APPS) for x in ("-pa", d)]
@@ -627,7 +644,7 @@ def otp_run(prep, tools, log) -> tuple[str, dict, dict]:
 
 
 def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path, label: str,
-                        tree_shake: bool = True) -> dict:
+                        tree_shake: bool = True, otp: dict | None = None) -> dict:
     bdir = work / (f"beamc-{label}" + ("" if tree_shake else "-noshake"))
     if bdir.exists():
         shutil.rmtree(bdir)
@@ -681,6 +698,8 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
             scrubbed_env(dict(pkg.get("extra_env", {}))))
     text = tail(rlog, 200000)
     cat, cnt = classify_run(r, text, pkg["expected_min_tests"])
+    if otp is not None:
+        cat = align_with_otp(cat, cnt, otp)
     rec.update({"run_ok": cat == "pass", "run_ms": r["ms"], "peak_rss_kb": r["peak_rss_kb"],
                 "exit": r["rc"], "status": cat, **cnt})
     if cat != "pass":
@@ -738,9 +757,10 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
     if args.baseline_beamc:
         builds.append(("baseline", Path(args.baseline_beamc), Path(args.baseline_runtime)))
     for label, beamc, runtime in builds:
-        res = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label)
+        res = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label, otp=rec["otp"])
         if res["status"] in ("undef", "beamc_compile_error") and args.treeshake_diagnose:
-            diag = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label, tree_shake=False)
+            diag = beamc_build_and_run(pkg, prep, tools, beamc, runtime, work, label,
+                                       tree_shake=False, otp=rec["otp"])
             res["treeshake_suspect"] = diag["status"] == "pass"
         res.pop("log_tail", None) if res["status"] == "pass" else None
         rec[label] = res
@@ -790,7 +810,17 @@ def cmd_plan(args) -> int:
     return 0
 
 
+def resolve_run_paths(args) -> None:
+    """Child processes run with cwd set to per-package work dirs: make every path absolute."""
+    for k in ("beamc", "runtime", "baseline_beamc", "baseline_runtime", "work", "output", "plan"):
+        v = getattr(args, k, None)
+        if v:
+            setattr(args, k, str(Path(v).resolve()))
+
+
 def cmd_run(args) -> int:
+    resolve_run_paths(args)
+    t_start = time.monotonic()
     pkgs = {p["id"]: p for p in load_manifest(Path(args.manifest))}
     plan = json.loads(Path(args.plan).read_text())
     shard = next(s for s in plan["shards"] if s["index"] == args.shard)
@@ -805,6 +835,15 @@ def cmd_run(args) -> int:
     atomic_write(out, doc)
     for pid in shard["packages"]:
         print(f"[crater] {pid} ...", flush=True)
+        left = None if not args.shard_budget_sec else args.shard_budget_sec - (time.monotonic() - t_start)
+        if left is not None and left < args.min_package_sec:
+            rec = {"id": pid, "ecosystem": pkgs[pid]["ecosystem"], "status": "timeout",
+                   "detail": "shard_budget_exhausted",
+                   "signature": "timeout: shard_budget_exhausted"}
+            doc["results"].append(rec)
+            atomic_write(out, doc)
+            print(f"[crater] {pid}: timeout (shard budget exhausted)", flush=True)
+            continue
         try:
             rec = run_package(pkgs[pid], args, tools, out.parent)
         except Exception as e:  # never lose the rest of the shard
@@ -844,6 +883,10 @@ def main(argv=None) -> int:
     r.add_argument("--output", required=True)
     r.add_argument("--treeshake-diagnose", action="store_true")
     r.add_argument("--keep-work", action="store_true")
+    r.add_argument("--shard-budget-sec", type=int, default=0,
+                   help="total wall budget for the shard; packages that cannot start with at "
+                        "least --min-package-sec left are recorded as timeout")
+    r.add_argument("--min-package-sec", type=int, default=600)
     args = ap.parse_args(argv)
     try:
         return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run}[args.cmd](args)
