@@ -962,10 +962,21 @@ pub unsafe extern "C" fn enif_make_map_from_arrays(
     cnt: usize,
     map_out: *mut ErlNifTerm,
 ) -> c_int {
-    let pairs: Vec<(Term, Term)> = (0..cnt)
-        .map(|i| (t(*keys.add(i)), t(*values.add(i))))
-        .collect();
-    match envr(env).heap.map(&pairs, true) {
+    let built = if cnt <= crate::map::FLAT_MAX {
+        let mut stack = [core::mem::MaybeUninit::<(Term, Term)>::uninit(); crate::map::FLAT_MAX];
+        for (i, slot) in stack[..cnt].iter_mut().enumerate() {
+            slot.write((t(*keys.add(i)), t(*values.add(i))));
+        }
+        // SAFETY: `stack[..cnt]` was initialized above and `MaybeUninit<(Term, Term)>` is transparent.
+        let pairs = core::slice::from_raw_parts(stack.as_ptr().cast::<(Term, Term)>(), cnt);
+        envr(env).heap.map(pairs, true)
+    } else {
+        let pairs: Vec<(Term, Term)> = (0..cnt)
+            .map(|i| (t(*keys.add(i)), t(*values.add(i))))
+            .collect();
+        envr(env).heap.map(&pairs, true)
+    };
+    match built {
         Some(m) => {
             *map_out = r(m);
             1

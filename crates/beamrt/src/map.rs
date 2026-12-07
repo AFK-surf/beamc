@@ -634,6 +634,45 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
     }
 }
 
+/// Builds a canonical map from key-value pairs, returning `None` if any two keys are
+/// identical under exact equality (`=:=`). Avoids heap allocations for flat maps (`<= FLAT_MAX`)
+/// and performs a single sort across all sizes.
+pub fn from_pairs_unique<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
+    if pairs.len() < 2 {
+        return Some(make_flat(a, pairs));
+    }
+    if pairs.len() == 2 {
+        return match cmp_flat_key(pairs[0].0, pairs[1].0) {
+            Ordering::Less => Some(make_flat(a, pairs)),
+            Ordering::Greater => Some(make_flat(a, &[pairs[1], pairs[0]])),
+            Ordering::Equal => None,
+        };
+    }
+    if pairs.len() <= FLAT_MAX {
+        let mut out = [0u8; FLAT_MAX];
+        let kept = sort_flat_pairs_indices(pairs, &mut out);
+        if kept != pairs.len() {
+            return None;
+        }
+        return Some(make_flat_from(
+            a,
+            out[..kept].iter().map(|&idx| pairs[idx as usize]),
+        ));
+    }
+    let mut sorted = pairs.to_vec();
+    term::sort_pairs_by_key_exact(&mut sorted);
+    for w in sorted.windows(2) {
+        if term::cmp_exact(w[0].0, w[1].0) == Ordering::Equal {
+            return None;
+        }
+    }
+    let mut hv: Vec<(u64, Eterm, Eterm)> = sorted
+        .into_iter()
+        .map(|(k, val)| (key_hash(k), k, val))
+        .collect();
+    Some(build_hamt(a, &mut hv, 0, true))
+}
+
 #[derive(Clone, Copy)]
 struct BinKeyEntry {
     prefix: u64,
@@ -2611,5 +2650,73 @@ mod tests {
         assert_eq!(get(m_bin, b9_a), Some(Eterm::small(6)));
         assert_eq!(get(m_bin, b9_b), Some(Eterm::small(1)));
         drop(backing_bufs);
+    }
+
+    #[test]
+    fn from_pairs_unique_covers_flat_hamt_dups_and_exact_keys() {
+        let mut heap = HeapFrag::new();
+
+        // 0 and 1 entries
+        let m0 = from_pairs_unique(&mut heap, &[]).expect("empty map");
+        assert_eq!(size(m0), 0);
+        let m1 = from_pairs_unique(&mut heap, &[(Eterm::OK, Eterm::small(1))]).expect("1-entry");
+        assert_eq!(size(m1), 1);
+        assert_eq!(get(m1, Eterm::OK), Some(Eterm::small(1)));
+
+        // 2 entries: ordered, reversed, duplicate, and exact int vs float (1 =/= 1.0)
+        let f1 = heap::make_float(&mut heap, 1.0);
+        let m2_rev = from_pairs_unique(
+            &mut heap,
+            &[(Eterm::small(2), Eterm::small(20)), (Eterm::small(1), Eterm::small(10))],
+        )
+        .expect("2-entry reversed");
+        assert_eq!(get(m2_rev, Eterm::small(1)), Some(Eterm::small(10)));
+        assert_eq!(get(m2_rev, Eterm::small(2)), Some(Eterm::small(20)));
+        assert!(
+            from_pairs_unique(
+                &mut heap,
+                &[(Eterm::OK, Eterm::small(1)), (Eterm::OK, Eterm::small(2))]
+            )
+            .is_none()
+        );
+        let m2_exact = from_pairs_unique(
+            &mut heap,
+            &[(Eterm::small(1), Eterm::small(10)), (f1, Eterm::small(11))],
+        )
+        .expect("1 and 1.0 are distinct map keys");
+        assert_eq!(size(m2_exact), 2);
+        assert_eq!(get(m2_exact, Eterm::small(1)), Some(Eterm::small(10)));
+        assert_eq!(get(m2_exact, f1), Some(Eterm::small(11)));
+
+        // Flat boundary (FLAT_MAX = 32): unique succeeds, duplicate returns None
+        let flat32: Vec<(Eterm, Eterm)> = (0..FLAT_MAX)
+            .rev()
+            .map(|i| {
+                let k = Eterm::from_atom(crate::atom::intern(&format!("w3d64_k_{i:02}")));
+                (k, Eterm::small(i as i64))
+            })
+            .collect();
+        let m32 = from_pairs_unique(&mut heap, &flat32).expect("32 unique atom keys");
+        assert_eq!(size(m32), FLAT_MAX);
+        assert!(has_ordered_flat_parts(m32));
+        for &(k, v) in &flat32 {
+            assert_eq!(get(m32, k), Some(v));
+        }
+        let mut flat32_dup = flat32.clone();
+        flat32_dup[FLAT_MAX - 1].0 = flat32_dup[0].0;
+        assert!(from_pairs_unique(&mut heap, &flat32_dup).is_none());
+
+        // HAMT boundary (FLAT_MAX + 1 = 33): unique succeeds, duplicate returns None
+        let mut hamt33 = flat32;
+        let k32 = Eterm::from_atom(crate::atom::intern("w3d64_k_32"));
+        hamt33.push((k32, Eterm::small(32)));
+        let m33 = from_pairs_unique(&mut heap, &hamt33).expect("33 unique atom keys (HAMT)");
+        assert_eq!(size(m33), FLAT_MAX + 1);
+        for &(k, v) in &hamt33 {
+            assert_eq!(get(m33, k), Some(v));
+        }
+        let mut hamt33_dup = hamt33;
+        hamt33_dup[FLAT_MAX].0 = hamt33_dup[5].0;
+        assert!(from_pairs_unique(&mut heap, &hamt33_dup).is_none());
     }
 }
