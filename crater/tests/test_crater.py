@@ -255,6 +255,19 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(led["all"][k], sum(led[e][k] for e in report.ECOSYSTEMS), k)
         self.assertEqual(rep_["revs"], {"target_rev": "a" * 40})
 
+    def test_budget_exhausted_is_counted_apart_and_incomplete(self):
+        res = self.results()
+        res[4] = {"id": "e", "ecosystem": "gleam", "status": "timeout",
+                  "detail": "shard_budget_exhausted"}
+        comp = report.check_complete(self.plan, res)
+        md, rep_ = report.render(self.plan, res, comp, [])
+        self.assertEqual(rep_["ledger"]["gleam"]["budget_exhausted"], 1)
+        self.assertEqual(rep_["ledger"]["gleam"]["comparable"], 1)
+        self.assertEqual(rep_["ledger"]["all"]["fail"], 2)  # a and c; e never ran
+        self.assertEqual(rep_["status"], "INCOMPLETE")
+        self.assertIn("shard budget exhausted): e", md)
+        self.assertFalse(any("e" in c["packages"] for c in rep_["clusters"]))
+
     def test_missing_and_duplicate_are_incomplete(self):
         res = self.results()[:-1] + [self.results()[0]]
         comp = report.check_complete(self.plan, res)

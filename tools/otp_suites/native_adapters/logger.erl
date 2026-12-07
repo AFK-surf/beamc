@@ -17,10 +17,19 @@
          add_primary_filter/2, remove_primary_filter/1,
          get_module_level/0, get_module_level/1,
          set_module_level/2, unset_module_level/0, unset_module_level/1,
-         compare_levels/2, timestamp/0]).
+         compare_levels/2, timestamp/0,
+         get_handler_config/0, get_handler_config/1, get_handler_ids/0,
+         add_handler/3, add_handlers/1, remove_handler/1,
+         set_handler_config/2, set_handler_config/3,
+         update_handler_config/2, update_handler_config/3,
+         get_process_metadata/0, set_process_metadata/1, update_process_metadata/1,
+         unset_process_metadata/0,
+         set_application_level/2, unset_application_level/1]).
 
 -define(PRIMARY_KEY, beamc_logger_primary).
 -define(MODULE_LEVELS_KEY, beamc_logger_module_levels).
+-define(HANDLERS_KEY, beamc_logger_handlers).
+-define(METADATA_KEY, '$logger_metadata$').
 
 default_primary() ->
     #{level => notice, filter_default => log, filters => [], metadata => #{}}.
@@ -120,6 +129,97 @@ level_rank(_) -> error(badarg).
 
 timestamp() ->
     erlang:system_time(microsecond).
+
+%% Handler registry: configuration is kept (Elixir's Logger.App and others read and
+%% rewrite it at start-up) but no handler is invoked; log events are dropped as before.
+%% No handler exists until one is added (there is no kernel `default` handler).
+handlers() -> persistent_term:get(?HANDLERS_KEY, #{}).
+
+get_handler_config() -> maps:values(handlers()).
+
+get_handler_config(Id) ->
+    case maps:find(Id, handlers()) of
+        {ok, Cfg} -> {ok, Cfg};
+        error -> {error, {not_found, Id}}
+    end.
+
+get_handler_ids() -> maps:keys(handlers()).
+
+add_handler(Id, Module, Config) when is_atom(Id), is_atom(Module), is_map(Config) ->
+    case maps:is_key(Id, handlers()) of
+        true -> {error, {already_exist, Id}};
+        false ->
+            Cfg = maps:merge(#{level => all, filter_default => log, filters => [],
+                               formatter => {logger_formatter, #{}}},
+                             Config#{id => Id, module => Module}),
+            persistent_term:put(?HANDLERS_KEY, (handlers())#{Id => Cfg}),
+            ok
+    end;
+add_handler(_Id, _Module, _Config) -> {error, badarg}.
+
+add_handlers(Handlers) when is_list(Handlers) ->
+    lists:foldl(
+      fun({handler, Id, Module, Config}, ok) -> add_handler(Id, Module, Config);
+         (_, ok) -> ok;
+         (_, Err) -> Err
+      end, ok, Handlers);
+add_handlers(_App) -> ok.
+
+remove_handler(Id) ->
+    case maps:is_key(Id, handlers()) of
+        true -> persistent_term:put(?HANDLERS_KEY, maps:remove(Id, handlers())), ok;
+        false -> {error, {not_found, Id}}
+    end.
+
+set_handler_config(Id, Config) when is_map(Config) ->
+    case get_handler_config(Id) of
+        {ok, Old} ->
+            New = maps:merge(#{level => all, filter_default => log, filters => [],
+                               formatter => {logger_formatter, #{}}},
+                             Config#{id => Id, module => maps:get(module, Old)}),
+            persistent_term:put(?HANDLERS_KEY, (handlers())#{Id => New}),
+            ok;
+        Err -> Err
+    end.
+
+set_handler_config(Id, Key, Val) -> update_handler_config(Id, #{Key => Val}).
+
+update_handler_config(Id, Key, Val) -> update_handler_config(Id, #{Key => Val}).
+
+update_handler_config(Id, Config) when is_map(Config) ->
+    case get_handler_config(Id) of
+        {ok, Old} ->
+            persistent_term:put(?HANDLERS_KEY, (handlers())#{Id => maps:merge(Old, Config)}),
+            ok;
+        Err -> Err
+    end.
+
+get_process_metadata() ->
+    case get(?METADATA_KEY) of
+        undefined -> undefined;
+        M -> M
+    end.
+
+set_process_metadata(Meta) when is_map(Meta) -> put(?METADATA_KEY, Meta), ok.
+
+update_process_metadata(Meta) when is_map(Meta) ->
+    Old = case get(?METADATA_KEY) of undefined -> #{}; M -> M end,
+    put(?METADATA_KEY, maps:merge(Old, Meta)),
+    ok.
+
+unset_process_metadata() -> erase(?METADATA_KEY), ok.
+
+set_application_level(App, Level) ->
+    case application:get_key(App, modules) of
+        {ok, Mods} -> set_module_level(Mods, Level);
+        undefined -> {error, {not_loaded, App}}
+    end.
+
+unset_application_level(App) ->
+    case application:get_key(App, modules) of
+        {ok, Mods} -> unset_module_level(Mods);
+        undefined -> {error, {not_loaded, App}}
+    end.
 
 macro_log(_Location, _Level, _StringOrReport) -> ok.
 macro_log(_Location, _Level, _FormatOrFun, _ArgsOrMeta) -> ok.

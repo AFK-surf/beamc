@@ -61,7 +61,8 @@ def ledger(results: list[dict], planned: list[str], missing: list[str],
     for eco in ("all", *ECOSYSTEMS):
         ids = [i for i in planned if eco == "all" or eco_of.get(i) == eco]
         recs = [by_id[i] for i in ids if i in by_id]
-        comparable = [r for r in recs if r.get("status") not in NOT_COMPARABLE]
+        comparable = [r for r in recs
+                      if r.get("status") not in NOT_COMPARABLE and not budget_exhausted(r)]
         rows[eco] = {
             "selected": len(ids),
             "comparable": len(comparable),
@@ -70,14 +71,20 @@ def ledger(results: list[dict], planned: list[str], missing: list[str],
             "adapter_fail": sum(1 for r in recs if r.get("status") == "adapter_fail"),
             "upstream_fail": sum(1 for r in recs if r.get("status") == "upstream_fail"),
             "missing": sum(1 for i in ids if i in missing),
+            # Never started because the shard ran out of wall budget: not a beamc timeout.
+            "budget_exhausted": sum(1 for r in recs if budget_exhausted(r)),
         }
     return rows
+
+
+def budget_exhausted(rec: dict) -> bool:
+    return rec.get("status") == "timeout" and rec.get("detail") == "shard_budget_exhausted"
 
 
 def clusters(results: list[dict], top: int = 10) -> list[dict]:
     groups = defaultdict(list)
     for r in results:
-        if r.get("status") in (None, "pass"):
+        if r.get("status") in (None, "pass") or budget_exhausted(r):
             continue
         sig = (r.get("target") or {}).get("signature") or r.get("signature") or r["status"]
         groups[(r["status"], sig)].append(r["id"])
@@ -131,6 +138,9 @@ def delta(a, b, fmt) -> str:
 
 def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
            revs: dict | None = None) -> tuple[str, dict]:
+    skipped = sorted(r["id"] for r in results if budget_exhausted(r))
+    if skipped:
+        problems = problems + [f"not run (shard budget exhausted): {', '.join(skipped)}"]
     incomplete = bool(comp["missing"] or comp["duplicate"] or comp["unexpected"] or problems)
     led = ledger(results, plan["packages"], comp["missing"], plan.get("pkg_ecosystems"))
     report = {"status": "INCOMPLETE" if incomplete else "COMPLETE", "plan": plan,
@@ -148,13 +158,14 @@ def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
              f"duplicate: {', '.join(comp['duplicate'])}" if comp["duplicate"] else "",
              f"unexpected: {', '.join(comp['unexpected'])}" if comp["unexpected"] else "",
              *problems]).strip("; "), ""]
-    lines += ["| scope | selected | comparable (OTP valid) | pass | fail | adapter_fail | upstream_fail | missing |",
-              "|---|---|---|---|---|---|---|---|"]
+    lines += ["| scope | selected | comparable (OTP valid) | pass | fail | adapter_fail | upstream_fail "
+              "| missing | budget_exhausted |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for eco, row in led.items():
         s, c = row["selected"], row["comparable"]
         lines.append(f"| {eco} | {s} | {c} ({pct(c, s)}) | {row['pass']} ({pct(row['pass'], c)}) | "
                      f"{row['fail']} ({pct(row['fail'], c)}) | {row['adapter_fail']} | "
-                     f"{row['upstream_fail']} | {row['missing']} |")
+                     f"{row['upstream_fail']} | {row['missing']} | {row['budget_exhausted']} |")
     if plan.get("mode") == "ab-compare":
         m = ab_matrix(results)
         report["ab"] = m
