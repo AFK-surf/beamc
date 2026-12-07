@@ -401,13 +401,16 @@ impl ProcHeap {
         self.frags = HeapFrag::new();
         self.survivors.clear();
         self.overflow = HeapFrag::new();
-        self.old = None;
+        if let Some(old) = self.old.take() {
+            old.drop_large_now();
+        }
     }
 }
 
 impl Drop for ProcHeap {
     fn drop(&mut self) {
         self.release_all();
+        self.young.release_large_in_place();
     }
 }
 

@@ -198,6 +198,17 @@ impl<'a> StackMapFrame<'a> {
     }
 }
 
+/// Decodes a static stack-map frame's roots via the production `StackMapFrame::roots()`
+/// iterator for cross-crate roundtrip tests.
+pub(crate) fn decode_static_frame_roots(
+    frame: crate::stackmap::StaticStackMapFrame,
+) -> Vec<(u8, u8, i16)> {
+    StackMapFrame::Static(frame)
+        .roots()
+        .map(|r| (r.loc_kind as u8, r.root_kind as u8, r.reg_or_slot))
+        .collect()
+}
+
 impl CodeTables {
     fn stack_map_index(&self, off: u32) -> Option<usize> {
         match self {
@@ -1771,7 +1782,9 @@ fn collect_inner(
     let young_live = (top as usize - block.start() as usize) / 8;
     let spill_words = spill.used_words();
     if major {
-        p.heap.old = None;
+        if let Some(old_block) = p.heap.old.take() {
+            old_block.drop_large_now();
+        }
         p.heap.old_top = 0;
         GC_MAJOR.add(1);
         p.heap.minor_since_major = 0;
@@ -1794,7 +1807,15 @@ fn collect_inner(
     p.ctx.heap_top = top;
     p.ctx.heap_limit = block.end();
     p.heap.high_water = top as usize;
-    p.heap.young = block;
+    let prev_young = std::mem::replace(&mut p.heap.young, block);
+    // Steady-state GC keeps the same ladder rung and reuses `prev_young` via the
+    // block pool; drop immediately in both branches so a recursive retry below
+    // sees the returned block in the pool.
+    if prev_young.words() != p.heap.young.words() {
+        prev_young.drop_large_now();
+    } else {
+        drop(prev_young);
+    }
     let live = young_live + spill_words;
     p.heap.last_live = live;
     p.heap.gc_count += 1;

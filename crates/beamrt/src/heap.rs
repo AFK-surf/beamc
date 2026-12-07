@@ -507,6 +507,31 @@ impl Block {
         }
     }
 
+    /// Unmaps an oversized block (`> LOCAL_MAX_BLOCK_WORDS`, i.e. > 1 MiB) immediately
+    /// without parking it in `SHARED_BLOCKS`. Leaves `<= 1 MiB` blocks untouched so
+    /// `Block::drop` keeps thread-local `BLOCK_POOL` and `SmallBlockPool` warm for
+    /// steady-state GC and high-churn workers.
+    pub(crate) fn release_large_in_place(&mut self) {
+        if self.words() > LOCAL_MAX_BLOCK_WORDS {
+            // SAFETY: `words` is zeroed before dropping so `Block::drop` becomes a no-op
+            // and never double-frees this allocation.
+            let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
+            self.allocation = ManuallyDrop::new(BlockAllocation {
+                ptr: core::ptr::null_mut(),
+                words: 0,
+            });
+            drop(allocation);
+        }
+    }
+
+    /// Drops the block without parking oversized mappings (`> LOCAL_MAX_BLOCK_WORDS`)
+    /// in `SHARED_BLOCKS`. Used for outgrown heap rungs, retired major-GC old
+    /// generations, and exiting processes so dead multi-MiB mappings do not stay
+    /// resident and inflate peak RSS (`VmHWM`), while `<= 1 MiB` blocks stay pooled.
+    pub(crate) fn drop_large_now(mut self) {
+        self.release_large_in_place();
+    }
+
     #[inline]
     pub fn contains(&self, addr: usize) -> bool {
         addr >= self.start() as usize && addr < self.end() as usize
@@ -515,8 +540,11 @@ impl Block {
 
 impl Drop for Block {
     fn drop(&mut self) {
-        // SAFETY: this is the only move out of the allocation, and Block has no other users.
         let words = self.words();
+        if words == 0 {
+            return;
+        }
+        // SAFETY: this is the only move out of the allocation, and Block has no other users.
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
         let large = words >= POOL_MIN_WORDS;
         if large {
@@ -2344,6 +2372,51 @@ mod tests {
             });
             // SAFETY: this word was initialized above and the live block still owns it.
             assert_eq!(unsafe { live.start().read() }, 42);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn drop_large_now_unmaps_without_pooling_and_preserves_small_pool() {
+        std::thread::spawn(|| {
+            release_idle_large_blocks();
+
+            // Oversized blocks (> LOCAL_MAX_BLOCK_WORDS) must bypass SHARED_BLOCKS.
+            let oversized = Block::new(LOCAL_MAX_BLOCK_WORDS + 7);
+            let oversized_ptr = oversized.start();
+            oversized.drop_large_now();
+            BLOCK_POOL.with(|pool| {
+                assert!(pool.borrow().1.blocks.is_empty());
+            });
+            assert!(!SHARED_BLOCKS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .blocks
+                .iter()
+                .any(|(_, b)| b.ptr == oversized_ptr));
+
+            let mut in_place = Block::new(LOCAL_MAX_BLOCK_WORDS + 13);
+            let in_place_ptr = in_place.start();
+            in_place.release_large_in_place();
+            assert_eq!(in_place.words(), 0);
+            drop(in_place);
+            BLOCK_POOL.with(|pool| {
+                assert!(pool.borrow().1.blocks.is_empty());
+            });
+            assert!(!SHARED_BLOCKS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .blocks
+                .iter()
+                .any(|(_, b)| b.ptr == in_place_ptr));
+
+            // Small blocks (< POOL_MIN_WORDS) still return to SmallBlockPool.
+            let small = Block::new(16);
+            small.drop_large_now();
+            BLOCK_POOL.with(|pool| {
+                assert!(pool.borrow().0.words >= 16);
+            });
         })
         .join()
         .unwrap();

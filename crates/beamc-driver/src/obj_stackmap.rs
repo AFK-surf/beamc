@@ -658,6 +658,8 @@ mod tests {
                 packed.len(),
             );
         }
+        // Leak the small test fixture to satisfy `StaticStackMaps::from_raw`'s `'static` contract.
+        let aligned: &'static [u64] = Box::leak(aligned.into_boxed_slice());
         let got = unsafe {
             beamrt::program::decode_stackmaps_for_test(
                 aligned.as_ptr().cast::<TableHeader>(),
@@ -682,5 +684,130 @@ mod tests {
             .expect("missing pc lookup")
         };
         assert_eq!(missing, vec![None, None, None]);
+    }
+
+    #[test]
+    fn compact_stackmap_v2_roundtrips_scaled_and_wide_mixed_roots() {
+        // Build a whole compact stackmap table with:
+        // - desc 0: V2-scaled mixed roots (StackSlot Term, StackSlot Bin, PhysReg Term, PhysReg Bin, SavedCsrMask 127)
+        // - desc 1: mixed roots forced into wide_pool (StackSlot Term 8 + SavedCsrMask 128 out of V2 1..=127 range)
+        let desc0_roots = [
+            (GcLocKind::StackSlot as u8, GcRootKind::TaggedTerm as u8, 24i16),
+            (GcLocKind::StackSlot as u8, GcRootKind::BinaryMatchBase as u8, 40i16),
+            (GcLocKind::PhysReg as u8, GcRootKind::TaggedTerm as u8, 3i16),
+            (GcLocKind::PhysReg as u8, GcRootKind::BinaryMatchBase as u8, 6i16),
+            (GcLocKind::SavedCsrMask as u8, GcRootKind::TaggedTerm as u8, 127i16),
+        ];
+        let desc1_roots = [
+            (GcLocKind::StackSlot as u8, GcRootKind::TaggedTerm as u8, 8i16),
+            (GcLocKind::PhysReg as u8, GcRootKind::TaggedTerm as u8, 2i16),
+            (GcLocKind::SavedCsrMask as u8, GcRootKind::TaggedTerm as u8, 128i16),
+        ];
+        // Include 100 extra V2-scaled descriptors so `compact_frames` saves > 1024 B
+        // and emits the compact V2 table.
+        let extra_descs = 100u32;
+        let desc_count = 2 + extra_descs;
+        let total_roots = (desc0_roots.len() + desc1_roots.len()) as u32 + extra_descs * 4;
+        let row_count = 300u32;
+
+        let mut bytes = Vec::new();
+        TableHeader {
+            count: row_count,
+            extra: COMPACT_STACK_MAPS | total_roots,
+        }
+        .write_to(&mut bytes);
+        StackMapIndexHeader {
+            page_count: 1,
+            descriptor_count: desc_count,
+        }
+        .write_to(&mut bytes);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&row_count.to_le_bytes());
+
+        let mut pcs = Vec::with_capacity(row_count as usize);
+        for i in 0..row_count {
+            // Keep pc < (1 << STACK_MAP_PAGE_SHIFT) == 4096 within page 0.
+            let pc = 16 + i * 8;
+            let desc_id = i % desc_count;
+            pcs.push(pc);
+            bytes.extend_from_slice(&((pc << STACK_MAP_DESCRIPTOR_BITS) | desc_id).to_le_bytes());
+        }
+        let mut next_root = 0u32;
+        StackMapDescriptor {
+            first_root: next_root,
+            frame_size: 64,
+            root_count: desc0_roots.len() as u16,
+        }
+        .write_to(&mut bytes);
+        next_root += desc0_roots.len() as u32;
+        StackMapDescriptor {
+            first_root: next_root,
+            frame_size: 96,
+            root_count: desc1_roots.len() as u16,
+        }
+        .write_to(&mut bytes);
+        next_root += desc1_roots.len() as u32;
+        for d in 0..extra_descs {
+            StackMapDescriptor {
+                first_root: next_root,
+                frame_size: 32 + ((d % 4) as u16) * 16,
+                root_count: 4,
+            }
+            .write_to(&mut bytes);
+            next_root += 4;
+        }
+        for &(loc_kind, root_kind, reg_or_slot) in desc0_roots.iter().chain(&desc1_roots) {
+            StackMapTableRoot {
+                loc_kind,
+                root_kind,
+                reg_or_slot,
+            }
+            .write_to(&mut bytes);
+        }
+        for d in 0..extra_descs {
+            for k in 0..4u16 {
+                StackMapTableRoot {
+                    loc_kind: GcLocKind::StackSlot as u8,
+                    root_kind: GcRootKind::TaggedTerm as u8,
+                    reg_or_slot: (((d as u16 + k) % 32) * STACK_MAP_SLOT_SCALE) as i16,
+                }
+                .write_to(&mut bytes);
+            }
+        }
+
+        let (packed, compact) = pack_rows(&bytes, true).expect("pack_rows");
+        assert!(compact);
+        let mut aligned = vec![0u64; packed.len().div_ceil(8)];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                packed.as_ptr(),
+                aligned.as_mut_ptr().cast::<u8>(),
+                packed.len(),
+            );
+        }
+        // Leak the small test fixture to satisfy `StaticStackMaps::from_raw`'s `'static` contract.
+        let aligned: &'static [u64] = Box::leak(aligned.into_boxed_slice());
+
+        let (is_v2_0, fs0, got0) = unsafe {
+            beamrt::program::decode_stackmap_roots_for_test(
+                aligned.as_ptr().cast::<TableHeader>(),
+                pcs[0],
+            )
+            .expect("decode desc0")
+        };
+        assert!(is_v2_0, "desc0 should use V2 1-byte scaled pool");
+        assert_eq!(fs0, 64);
+        assert_eq!(got0, desc0_roots);
+
+        let (is_v2_1, fs1, got1) = unsafe {
+            beamrt::program::decode_stackmap_roots_for_test(
+                aligned.as_ptr().cast::<TableHeader>(),
+                pcs[1],
+            )
+            .expect("decode desc1")
+        };
+        assert!(!is_v2_1, "desc1 with SavedCsrMask(128) must fall back to wide_pool");
+        assert_eq!(fs1, 96);
+        assert_eq!(got1, desc1_roots);
     }
 }
