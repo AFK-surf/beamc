@@ -2,7 +2,7 @@
 
 use super::*;
 use super::hot_path::{
-    boxed_word_offset, call_scratch, check_heap, write_sub_binary,
+    alloc_sub_binary, boxed_word_offset, call_scratch, check_heap, write_sub_binary,
 };
 use super::inline_bif::{ResultDest, check_nif_override, finish_result};
 use crate::abi::{SMALL_SHIFT, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK};
@@ -101,9 +101,7 @@ pub(super) fn select(s: &mut Sel, dest: ResultDest, args: &[ValId], module: u32,
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: count, amt: 3 });
     write_sub_binary(s, temp, end, pos, count);
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
-    let heap = s.ri.heap;
-    emit(s, MachOp::Lea { dst: temp, base: heap, off: TAG_PRIMARY_BOXED as i32 });
-    emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: (SUB_BIN_WORDS * 8) as i32 });
+    alloc_sub_binary(s, temp);
     finish_result(s, dest, temp)
 }
 

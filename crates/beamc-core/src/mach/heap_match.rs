@@ -14,7 +14,13 @@ use crate::abi_names::term_layout::{
 use crate::ssa::BsKind;
 
 /// Resume a context in place, or allocate one from a validated bitstring.
-pub(super) fn start(s: &mut Sel, dst: ValId, args: &[ValId], slow: u32) -> Result<(), CompileError> {
+pub(super) fn start(
+    s: &mut Sel,
+    dst: ValId,
+    args: &[ValId],
+    slow: u32,
+    done: u32,
+) -> Result<(), CompileError> {
     let bin = get(s, args[0], s.ri.s1)?;
     let temp = s.ri.s0;
     let size = call_scratch(s, args, &[])?;
@@ -24,14 +30,25 @@ pub(super) fn start(s: &mut Sel, dst: ValId, args: &[ValId], slow: u32) -> Resul
     emit(s, MachOp::Load { dst: temp, base: bin, off: boxed_word_offset(0) });
     emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: HDR_SUBTAG_MASK as i32 });
 
-    let sub = new_label(s);
+    let not_sub = new_label(s);
+    let wrap_sub = new_label(s);
     let refc = new_label(s);
     let allocate = new_label(s);
     let init = new_label(s);
-    let reuse = new_label(s);
-    let have_ctx = new_label(s);
+
+    // Hot fall-through: input is already a mutable heap match context.
     emit(s, MachOp::CmpRI { a: temp, imm: HDR_SUB_BIN as i32 });
-    emit(s, MachOp::Jcc { cond: Cond::Eq, label: sub });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: not_sub });
+    emit(s, MachOp::Load { dst: temp, base: bin, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: temp, amt: MATCH_CTX_FLAG_BIT });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 1 });
+    emit(s, MachOp::CmpRI { a: temp, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: wrap_sub });
+    put(s, dst, bin)?;
+
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(not_sub));
     emit(s, MachOp::CmpRI { a: temp, imm: HDR_HEAP_BIN as i32 });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: refc });
     emit(s, MachOp::Load { dst: size, base: bin, off: boxed_word_offset(1) });
@@ -46,13 +63,8 @@ pub(super) fn start(s: &mut Sel, dst: ValId, args: &[ValId], slow: u32) -> Resul
     emit(s, MachOp::MovRR { dst: origin, src: bin });
     emit(s, MachOp::Jmp { label: allocate });
 
-    emit(s, MachOp::Label(sub));
+    emit(s, MachOp::Label(wrap_sub));
     emit(s, MachOp::Load { dst: pos, base: bin, off: boxed_word_offset(SUB_BIN_OFFSET) });
-    emit(s, MachOp::MovRR { dst: temp, src: pos });
-    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: temp, amt: MATCH_CTX_FLAG_BIT });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 1 });
-    emit(s, MachOp::CmpRI { a: temp, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: reuse });
     emit(s, MachOp::MovRI { dst: temp, imm: MATCH_CTX_FLAG });
     emit(s, MachOp::AluRR { op: AluOp::Or, dst: pos, src: temp });
     emit(s, MachOp::Load { dst: origin, base: bin, off: boxed_word_offset(SUB_BIN_ORIG) });
@@ -64,10 +76,8 @@ pub(super) fn start(s: &mut Sel, dst: ValId, args: &[ValId], slow: u32) -> Resul
     check_heap(s, temp, s.ri.s1, SUB_BIN_WORDS as i32, slow);
     write_sub_binary(s, temp, origin, pos, size);
     finish_sub_binary(s, temp, dst)?;
-    emit(s, MachOp::Jmp { label: have_ctx });
-    emit(s, MachOp::Label(reuse));
-    put(s, dst, bin)?;
-    emit(s, MachOp::Label(have_ctx));
+    emit(s, MachOp::Jmp { label: done });
+    s.in_cold = was_cold;
     Ok(())
 }
 
@@ -287,5 +297,96 @@ fn advance_sliced_context(s: &mut Sel, advance: bool, ctx: u8, pos: u8, temp: u8
     if advance {
         emit(s, MachOp::Load { dst: temp, base: ctx, off: boxed_word_offset(SUB_BIN_SIZE) });
         advance_ctx(s, ctx, pos, temp, count);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower_rt::lower_function;
+    use crate::ssa::{CallConv, verify_function};
+    use alloc::vec;
+
+    #[test]
+    fn start_match_falls_through_on_reuse_and_outlines_allocation_cold() {
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: None,
+                    },
+                    SsaInstr::Prim {
+                        dsts: vec![ValId(2)],
+                        op: PrimOp::BsGetPosition,
+                        args: vec![ValId(1)],
+                        fail: None,
+                    },
+                ],
+                // Return the match context so it stays a heap match context (`BS_WEB_NONE`).
+                term: SsaTerm::Return(vec![ValId(1)]),
+            }],
+        };
+        verify_function(&f).expect("valid SSA for BsStartMatch");
+        let prog = LowProgram {
+            atom_table: ["m", "f"].iter().map(|name| (*name).into()).collect(),
+            functions: vec![lower_function(&f).expect("lower BsStartMatch")],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            let ops = select_function(&prog, 0, target, &[], &[false], false)
+                .expect("select BsStartMatch")
+                .ops;
+            let ret_pos = ops
+                .iter()
+                .position(|op| matches!(op, MachOp::Ret))
+                .expect("hot return");
+            // Hot path before Ret checks HDR_SUB_BIN + MATCH_CTX_FLAG_BIT and
+            // does NOT inline HDR_HEAP_BIN / HDR_REFC_BIN / sub-binary allocation.
+            assert!(
+                ops[..ret_pos]
+                    .iter()
+                    .any(|op| matches!(op, MachOp::CmpRI { imm, .. } if *imm == HDR_SUB_BIN as i32)),
+                "hot path must check HDR_SUB_BIN on {target:?}"
+            );
+            assert!(
+                !ops[..ret_pos].iter().any(|op| {
+                    matches!(
+                        op,
+                        MachOp::CmpRI { imm, .. }
+                            if *imm == HDR_HEAP_BIN as i32 || *imm == HDR_REFC_BIN as i32
+                    )
+                }),
+                "HDR_HEAP_BIN / HDR_REFC_BIN allocation must be outlined cold on {target:?}"
+            );
+            assert!(
+                ops[ret_pos..]
+                    .iter()
+                    .any(|op| matches!(op, MachOp::CmpRI { imm, .. } if *imm == HDR_HEAP_BIN as i32)),
+                "cold section must retain HDR_HEAP_BIN allocation path on {target:?}"
+            );
+            assert!(
+                ops[ret_pos..]
+                    .iter()
+                    .any(|op| matches!(op, MachOp::Load { off, .. } if *off == CTX_OFF_HEAP_LIMIT)),
+                "cold section must retain heap-limit check for new match context on {target:?}"
+            );
+        }
     }
 }
