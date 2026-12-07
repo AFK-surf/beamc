@@ -539,17 +539,12 @@ impl<A: TermAlloc> TermHeap<A> {
     /// Builds a canonical map (flat `<= 32` keys, HAMT `> 32` keys); later duplicates win
     /// unless `reject_dups`.
     pub fn map(&mut self, pairs: &[(Term, Term)], reject_dups: bool) -> Option<Term> {
-        if reject_dups && pairs.len() > 1 {
-            let mut ks: Vec<(Eterm, Eterm)> =
-                pairs.iter().map(|&(k, _)| (Eterm(k), Eterm::NIL)).collect();
-            term::sort_pairs_by_key_exact(&mut ks);
-            for w in ks.windows(2) {
-                if term::cmp_exact(w[0].0, w[1].0) == Ordering::Equal {
-                    return None;
-                }
-            }
+        let eterm_pairs = as_eterm_pairs(pairs);
+        if reject_dups {
+            map::from_pairs_unique(self, eterm_pairs).map(|m| m.0)
+        } else {
+            Some(map::from_pairs(self, eterm_pairs).0)
         }
-        Some(map::from_pairs(self, as_eterm_pairs(pairs)).0)
     }
 
     /// Builds a canonical map from already-sorted, de-duplicated pairs.
