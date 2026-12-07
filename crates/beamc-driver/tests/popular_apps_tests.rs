@@ -457,7 +457,7 @@ fn otp29_process() {
     otp29_differential(
         "otp29_process",
         include_str!("../../beamrt/tests/otp29/otp29_process.erl"),
-        &[("stdlib", "lists")],
+        &[("stdlib", "lists"), ("stdlib", "binary")],
         false,
     );
 }

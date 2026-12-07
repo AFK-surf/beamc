@@ -1033,6 +1033,20 @@ pub(crate) unsafe fn offheap_binary_words(obj: *const u64) -> usize {
     bytes / std::mem::size_of::<Eterm>()
 }
 
+/// `(identity, byte size, reference count)` of a refc binary MSO entry, for
+/// `process_info(Pid, binary)`; None for other off-heap objects (resources).
+///
+/// # Safety
+/// `obj` must be a live MSO entry of the inspected process.
+pub(crate) unsafe fn refc_binary_info(obj: *const u64) -> Option<(usize, usize, usize)> {
+    if header_subtag(*obj) != abi::HDR_REFC_BIN {
+        return None;
+    }
+    let oh = offheap_of_with_subtag(obj, abi::HDR_REFC_BIN);
+    let size = Eterm::make_boxed(obj).word(0) as usize;
+    Some((oh as usize, size, (*oh).refc.load(Ordering::Relaxed)))
+}
+
 /// Increments an off-heap reference count.
 ///
 /// # Safety

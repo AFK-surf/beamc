@@ -155,6 +155,32 @@ pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
     .unwrap_or(crate::atom!("badtype")))
 }
 
+/// `process_info(Pid, backtrace)`: a text dump in the shape of ERTS's (program counter,
+/// then one return address per frame), as a binary.
+fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    const DEPTH: usize = 64;
+    let pcs = crate::gc::capture_trace(process, DEPTH);
+    let frames = crate::gc::symbolize(&pcs);
+    let name = |id: u32| crate::atom::name(id).unwrap_or("?");
+    let mut text = String::new();
+    for (i, fr) in frames.iter().enumerate() {
+        let mfa = format!("{}:{}/{}", name(fr.module), name(fr.function), fr.arity);
+        if i == 0 {
+            text.push_str(&format!(
+                "Program counter: 0x{:016x} ({mfa} + 0)\n\n",
+                pcs.first().copied().unwrap_or(0)
+            ));
+        } else {
+            text.push_str(&format!(
+                "0x{:016x} Return addr 0x{:016x} ({mfa} + 0)\n",
+                i,
+                pcs.get(i).copied().unwrap_or(0)
+            ));
+        }
+    }
+    heap::make_binary(out, text.as_bytes())
+}
+
 fn display_backtrace(target: &mut Process) -> Eterm {
     // A diagnostic dump: deeper than an exception's `backtrace_depth`.
     const DISPLAY_DEPTH: usize = 64;
@@ -205,40 +231,45 @@ fn atom(name: &str) -> Eterm {
     crate::atom::atom(name)
 }
 
-fn gc_info(process: &mut Process) -> Eterm {
+fn gc_info<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
     let settings = [
-        (atom("max_heap_size"), process.max_heap.as_map(process)),
+        (atom("max_heap_size"), process.max_heap.as_map(out)),
         (
             atom("min_bin_vheap_size"),
-            heap::make_uint(process, process.heap.min_bin_vheap_size as u64),
+            heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
         ),
         (
             atom("min_heap_size"),
-            heap::make_uint(process, process.heap.min_heap as u64),
+            heap::make_uint(out, process.heap.min_heap as u64),
         ),
         (
             atom("fullsweep_after"),
-            heap::make_uint(process, u64::from(process.heap.fullsweep_after)),
+            heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
         ),
         (
             atom("minor_gcs"),
-            heap::make_uint(process, u64::from(process.heap.minor_since_major)),
+            heap::make_uint(out, u64::from(process.heap.minor_since_major)),
         ),
     ];
     let mut result = Eterm::NIL;
     for (key, value) in settings.into_iter().rev() {
-        let item = heap::make_tuple(process, &[key, value]);
-        result = heap::make_cons(process, item, result);
+        let item = heap::make_tuple(out, &[key, value]);
+        result = heap::make_cons(out, item, result);
     }
     result
 }
 
-fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option<Eterm> {
+fn info_value<A: heap::TermAlloc + ?Sized>(
+    process: &mut Process,
+    out: &mut A,
+    key: &str,
+    inspecting_self: bool,
+) -> Option<Eterm> {
     let value = match key {
         "registered_name" => scheduler::registered_name(process.pid()).unwrap_or(Eterm::NIL),
         "current_stacktrace" => {
             let frames = crate::gc::capture_trace(process, crate::bif_apps::backtrace_depth());
-            crate::gc::build_stacktrace(process, &frames)
+            crate::gc::build_stacktrace(out, &frames)
         }
         "current_function" | "initial_call" => {
             let frames = (key == "current_function").then(|| {
@@ -255,7 +286,7 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
                         u32::from(frame.arity),
                     )
                 });
-            heap::make_tuple(process, &[module, function, Eterm::small(i64::from(arity))])
+            heap::make_tuple(out, &[module, function, Eterm::small(i64::from(arity))])
         }
         "status" => atom(if inspecting_self {
             "running"
@@ -271,42 +302,97 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
             let messages: Vec<_> = process.mbox.terms().collect();
             let copies: Vec<_> = messages
                 .into_iter()
-                .map(|message| heap::copy_term(message, process))
+                .map(|message| heap::copy_term(message, out))
                 .collect();
-            heap::make_list(process, &copies)
+            heap::make_list(out, &copies)
         }
-        "message_queue_len" => heap::make_int(process, process.mbox.len() as i64),
+        "message_queue_len" => heap::make_int(out, process.mbox.len() as i64),
+        "binary" => {
+            // Off-heap (refc) binaries the heap references: `{Id, Size, RefCount}`.
+            let objs: Vec<*mut u64> = process
+                .heap
+                .mso
+                .iter()
+                .chain(process.heap.old_mso.iter())
+                .copied()
+                .collect();
+            let mut items = Vec::with_capacity(objs.len());
+            for obj in objs {
+                // SAFETY: MSO entries of `process` stay live while it is inspected.
+                if let Some((id, size, refc)) = unsafe { heap::refc_binary_info(obj) } {
+                    let id = heap::make_uint(out, id as u64);
+                    let size = heap::make_uint(out, size as u64);
+                    let refc = heap::make_uint(out, refc as u64);
+                    items.push(heap::make_tuple(out, &[id, size, refc]));
+                }
+            }
+            heap::make_list(out, &items)
+        }
+        "backtrace" => backtrace_text(process, out),
+        "current_location" => {
+            let pcs = crate::gc::capture_trace(process, 1);
+            let frame = crate::gc::symbolize(&pcs).into_iter().next();
+            let (m, f, a, line) = frame.map_or(
+                (
+                    process.initial_call.0,
+                    process.initial_call.1,
+                    process.initial_call.2,
+                    0,
+                ),
+                |fr| {
+                    (
+                        Eterm::from_atom(fr.module),
+                        Eterm::from_atom(fr.function),
+                        u32::from(fr.arity),
+                        fr.line,
+                    )
+                },
+            );
+            let loc = if line > 0 {
+                let l = heap::make_tuple(out, &[atom("line"), Eterm::small(i64::from(line))]);
+                heap::make_list(out, &[l])
+            } else {
+                Eterm::NIL
+            };
+            heap::make_tuple(out, &[m, f, Eterm::small(i64::from(a)), loc])
+        }
         "message_queue_data" => process.mbox.data().atom(),
         "links" => {
-            let links: Vec<_> = process.links.iter().map(|link| link.peer).collect();
-            heap::make_list(process, &links)
+            let links: Vec<_> = process
+                .links
+                .iter()
+                .map(|link| heap::copy_term(link.peer, out))
+                .collect();
+            heap::make_list(out, &links)
         }
-        "dictionary" => crate::bif::dictionary_list(process),
+        "dictionary" => dictionary_list(process, out),
         "async_dist" => Eterm::from_bool(process.async_dist),
         "trap_exit" => Eterm::from_bool(process.trap_exit),
         "monitors" => {
             let mut list = Eterm::NIL;
-            for index in 0..process.monitors.len() {
+            for entry in &process.monitors {
                 let crate::process::MonEntry::Out {
                     target,
                     registered_name,
                     ..
-                } = process.monitors[index]
+                } = *entry
                 else {
                     continue;
                 };
+                // Built in a fragment: boxed terms (remote pids) are copied, not shared.
+                let target = heap::copy_term(target, out);
                 let kind = if target.is_local_port() {
                     "port"
                 } else {
                     "process"
                 };
                 let object = if let Some(name) = registered_name {
-                    heap::make_tuple(process, &[name, crate::term::local_node()])
+                    heap::make_tuple(out, &[name, crate::term::local_node()])
                 } else {
                     target
                 };
-                let entry = heap::make_tuple(process, &[atom(kind), object]);
-                list = heap::make_cons(process, entry, list);
+                let entry = heap::make_tuple(out, &[atom(kind), object]);
+                list = heap::make_cons(out, entry, list);
             }
             list
         }
@@ -319,44 +405,48 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
                     _ => None,
                 })
                 .collect();
-            heap::make_list(process, &watchers)
+            let watchers: Vec<_> = watchers
+                .into_iter()
+                .map(|w| heap::copy_term(w, out))
+                .collect();
+            heap::make_list(out, &watchers)
         }
         "error_handler" => atom("error_handler"),
         "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
-        "group_leader" => crate::stdio::group_leader_of(process),
-        "memory" => heap::make_uint(process, process.memory_bytes() as u64),
-        "total_heap_size" => heap::make_int(process, process.heap_words() as i64),
+        "group_leader" => group_leader_in(process, out),
+        "memory" => heap::make_uint(out, process.memory_bytes() as u64),
+        "total_heap_size" => heap::make_int(out, process.heap_words() as i64),
         "last_calls" => {
             if let Some(history) = process.call_history.as_ref() {
                 let entries: Vec<_> = history.calls.iter().copied().collect();
                 let mut terms = Vec::with_capacity(entries.len());
                 for (module, function, arity) in entries {
                     terms.push(heap::make_tuple(
-                        process,
+                        out,
                         &[atom(module), atom(function), Eterm::small(arity.into())],
                     ));
                 }
-                heap::make_list(process, &terms)
+                heap::make_list(out, &terms)
             } else {
                 Eterm::FALSE
             }
         }
-        "heap_size" => heap::make_int(process, process.heap.young.words() as i64),
-        "min_bin_vheap_size" => heap::make_uint(process, process.heap.min_bin_vheap_size as u64),
+        "heap_size" => heap::make_int(out, process.heap.young.words() as i64),
+        "min_bin_vheap_size" => heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
         "stack_size" => {
             let sp = if process.ctx.saved_sp == 0 {
                 process.switch_sp
             } else {
                 process.ctx.saved_sp
             };
-            heap::make_int(process, (process.stack_hi.saturating_sub(sp) / 8) as i64)
+            heap::make_int(out, (process.stack_hi.saturating_sub(sp) / 8) as i64)
         }
-        "reductions" => heap::make_int_i128(process, i128::from(process.reductions)),
-        "max_heap_size" => process.max_heap.as_map(process),
-        "garbage_collection" => gc_info(process),
+        "reductions" => heap::make_int_i128(out, i128::from(process.reductions)),
+        "max_heap_size" => process.max_heap.as_map(out),
+        "garbage_collection" => gc_info(process, out),
         // Single-item forms of the `garbage_collection` settings (OTP accepts both).
-        "min_heap_size" => heap::make_uint(process, process.heap.min_heap as u64),
-        "fullsweep_after" => heap::make_uint(process, u64::from(process.heap.fullsweep_after)),
+        "min_heap_size" => heap::make_uint(out, process.heap.min_heap as u64),
+        "fullsweep_after" => heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
         "suspending" => {
             let entries: Vec<_> = process
                 .suspensions
@@ -366,11 +456,10 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
                 .collect();
             let mut list = Eterm::NIL;
             for (pid, count) in entries.into_iter().rev() {
-                let entry = heap::make_tuple(
-                    process,
-                    &[pid, Eterm::small(i64::from(count)), Eterm::small(0)],
-                );
-                list = heap::make_cons(process, entry, list);
+                let pid = heap::copy_term(pid, out);
+                let entry =
+                    heap::make_tuple(out, &[pid, Eterm::small(i64::from(count)), Eterm::small(0)]);
+                list = heap::make_cons(out, entry, list);
             }
             list
         }
@@ -378,6 +467,27 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
     };
     Some(value)
 }
+
+/// The process dictionary as `[{Key, Value}]`, built in `out`.
+fn dictionary_list<A: heap::TermAlloc + ?Sized>(process: &Process, out: &mut A) -> Eterm {
+    let mut list = Eterm::NIL;
+    for (key, value) in process.dict.sorted_entries().into_iter().rev() {
+        let key = heap::copy_term(key, out);
+        let value = heap::copy_term(value, out);
+        let item = heap::make_tuple(out, &[key, value]);
+        list = heap::make_cons(out, item, list);
+    }
+    list
+}
+
+/// The group leader, built in `out`.
+fn group_leader_in<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    let sh = process.shared();
+    crate::stdio::group_leader_into(sh, out)
+}
+
+/// Reductions a process is charged for answering a process_info request.
+const PROCESS_INFO_REDS: u64 = 10;
 
 struct InfoKeys {
     keys: Vec<Eterm>,
@@ -408,11 +518,30 @@ impl InfoKeys {
         })
     }
 
-    fn collect(&self, process: &mut Process, self_info: bool) -> BifResult {
+    /// The reply, built in a fragment: inspecting a process must not grow its heap
+    /// (`memory`, `heap_size` of the next call would see the previous reply).
+    fn collect_owned(&self, process: &mut Process, self_info: bool) -> Result<OwnedTerm, Exc> {
+        let mut status = Ok(());
+        let owned = OwnedTerm::build(|f| match self.collect(process, f, self_info) {
+            Ok(term) => term,
+            Err(e) => {
+                status = Err(e);
+                Eterm::NIL
+            }
+        });
+        status.map(|()| owned)
+    }
+
+    fn collect<A: heap::TermAlloc + ?Sized>(
+        &self,
+        process: &mut Process,
+        out: &mut A,
+        self_info: bool,
+    ) -> BifResult {
         let mut result = Eterm::NIL;
         for &key in self.keys.iter().rev() {
             let name = crate::atom::name(key.atom_id()).ok_or_else(Exc::badarg)?;
-            let value = info_value(process, name, self_info).ok_or_else(Exc::badarg)?;
+            let value = info_value(process, out, name, self_info).ok_or_else(Exc::badarg)?;
             if name == "registered_name" && value.is_nil() {
                 if self.single {
                     return Ok(Eterm::NIL);
@@ -421,11 +550,11 @@ impl InfoKeys {
                     continue;
                 }
             }
-            let tuple = heap::make_tuple(process, &[key, value]);
+            let tuple = heap::make_tuple(out, &[key, value]);
             if self.single {
                 return Ok(tuple);
             }
-            result = heap::make_cons(process, tuple, result);
+            result = heap::make_cons(out, tuple, result);
         }
         Ok(result)
     }
@@ -482,15 +611,18 @@ pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
     let keys = InfoKeys::parse(args.get(1).copied())?;
     if target == process.pid() {
         scheduler::fetch_signals(process);
-        return keys.collect(process, true);
+        let owned = keys.collect_owned(process, true)?;
+        return Ok(heap::copy_term(owned.term(), process));
     }
     wait_for(process, crate::bif::BIF_PROCESS_INFO, move |complete| {
         send(
             target,
             Request(Box::new(move |target| {
-                let result = target
-                    .map_or(Ok(Eterm::UNDEFINED), |target| keys.collect(target, false))
-                    .map(OwnedTerm::copy_of);
+                let result = target.map_or(Ok(OwnedTerm::immediate(Eterm::UNDEFINED)), |target| {
+                    // Handling the request costs the target reductions, as in ERTS.
+                    target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
+                    keys.collect_owned(target, false)
+                });
                 complete.finish(result);
             })),
         );

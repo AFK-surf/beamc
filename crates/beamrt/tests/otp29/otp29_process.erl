@@ -40,7 +40,23 @@ main() ->
     self() ! ordinary,
     true = erlang:exit_signal(Alias, priority_test, [priority]),
     receive First -> erlang:display({priority, First =:= {'EXIT', Parent, priority_test}}) end,
-    receive ordinary -> ok after 5000 -> erlang:error(priority_timeout) end.
+    receive ordinary -> ok after 5000 -> erlang:error(priority_timeout) end,
+    observe().
+
+%% Observability items (recon, gproc, bandit read them).
+observe() ->
+    Big = binary:copy(<<7>>, 1000),
+    {binary, Bins} = process_info(self(), binary),
+    erlang:display({refc_binary_listed,
+                    lists:any(fun({Id, 1000, Refs}) -> is_integer(Id) andalso Refs >= 1;
+                                 (_) -> false end, Bins)}),
+    {backtrace, Bt} = process_info(self(), backtrace),
+    erlang:display({backtrace_is_binary, is_binary(Bt) andalso byte_size(Bt) > 0}),
+    {memory, Mem} = process_info(self(), memory),
+    erlang:display({memory_is_positive, is_integer(Mem) andalso Mem > 0}),
+    {current_location, {M, F, A, Loc}} = process_info(self(), current_location),
+    erlang:display({current_location, M, F, A, is_list(Loc)}),
+    erlang:display({big_kept, byte_size(Big)}).
 
 child(Parent) ->
     Parent ! ready,
