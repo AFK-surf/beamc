@@ -11788,6 +11788,30 @@ mod sls_cold_tests {
         ];
         let cold = compute_compact_cold_from_summaries(&sums);
         assert_eq!(cold, alloc::vec![false, false, false, false, true]);
+
+        // Order-independence: hop1 index (1) < seed index (5), and seed (3) is also a callee of seed (5).
+        // 0: 3-hop callee of 5 (via 1 -> 2 -> 0) -> compact_cold
+        // 1: 1-hop callee of 5 (index < seed 5) -> hot, calls 2 and creates MakeFun 4
+        // 2: 2-hop callee of 5 -> hot, calls 0
+        // 3: hot seed (loop) that is also a direct callee of seed 5 -> hot, calls 6
+        // 4: MakeFun created by hop1 node 1 -> hot
+        // 5: hot seed (loop) -> calls 1 and 3
+        // 6: 1-hop callee of seed 3 -> hot, calls 7
+        // 7: 2-hop callee of seed 3 (via seed 5 -> seed 3 -> 6 -> 7) -> hot
+        // 8: 3-hop callee of seed 3 (via 6 -> 7 -> 8) -> compact_cold
+        let rev_sums = alloc::vec![
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![2], make_funs: alloc::vec![4] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![0], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: true, callees: alloc::vec![6], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: true, callees: alloc::vec![1, 3], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![7], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![8], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+        ];
+        let rev_cold = compute_compact_cold_from_summaries(&rev_sums);
+        assert_eq!(rev_cold, alloc::vec![true, false, false, false, false, false, false, false, true]);
     }
 
     #[test]

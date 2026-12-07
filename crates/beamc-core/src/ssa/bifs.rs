@@ -609,10 +609,12 @@ pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
 }
 
 /// Direct-BIF fast-path overrides for OTP library wrappers (`erlang.beam`, `maps.beam`,
-/// `lists.beam`, `binary.beam`) that have exact, directly-registered implementations in
+/// `binary.beam`) that have exact, directly-registered implementations in
 /// `abi_names::direct_bif` (and inline machine code in `mach::inline_bif` for `maps:get/3`
 /// and `maps:size/1`). Kept sorted bytewise by `(module, function, arity)` for binary search.
-const DIRECT_FAST_BIFS: [BifEntry; 15] = [
+/// Note: `lists:reverse/1` is intentionally excluded because OTP raises `function_clause`
+/// on non-lists/improper lists whereas `b_reverse1` delegates to `b_reverse2` (`badarg`).
+const DIRECT_FAST_BIFS: [BifEntry; 14] = [
     BifEntry { module: "binary", function: "bin_to_list", arity: 1 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 2 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 3 },
@@ -623,7 +625,6 @@ const DIRECT_FAST_BIFS: [BifEntry; 15] = [
     BifEntry { module: "erlang", function: "binary_to_integer", arity: 2 },
     BifEntry { module: "erlang", function: "list_to_integer", arity: 1 },
     BifEntry { module: "erlang", function: "list_to_integer", arity: 2 },
-    BifEntry { module: "lists", function: "reverse", arity: 1 },
     BifEntry { module: "maps", function: "get", arity: 3 },
     BifEntry { module: "maps", function: "new", arity: 0 },
     BifEntry { module: "maps", function: "size", arity: 1 },
@@ -631,7 +632,7 @@ const DIRECT_FAST_BIFS: [BifEntry; 15] = [
 ];
 
 /// Whether the MFA is a verified direct-BIF override that should lower to `CallBif`
-/// even when the corresponding OTP wrapper module (`erlang`, `maps`, `lists`, `binary`)
+/// even when the corresponding OTP wrapper module (`erlang`, `maps`, `binary`)
 /// is linked into the closed-world program.
 pub fn is_direct_fast_bif(m: &str, f: &str, a: u32) -> bool {
     let mut lo = 0usize;
@@ -709,6 +710,7 @@ mod tests {
                 entry.arity
             );
         }
+        assert!(!is_direct_fast_bif("lists", "reverse", 1));
         assert!(!is_direct_fast_bif("maps", "get", 2));
         assert!(!is_direct_fast_bif("lists", "sort", 1));
     }
