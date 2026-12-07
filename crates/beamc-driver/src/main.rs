@@ -11,7 +11,7 @@ use beamc_driver::link::{
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget, OperatingSystem};
 use beamc_driver::treeshake::{
-    collect_app_search_dirs_with_extra, resolve_keep_apps, tree_shake_beams_with_decoded,
+    collect_app_search_dirs_with_extra, resolve_keep_apps_with_names, tree_shake_beams_with_decoded,
     TreeShakeConfig,
 };
 use beamc_driver::{
@@ -49,7 +49,11 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                `included_applications`, `optional_applications`) from explicit
                                `--app-dir` directories, input directories, and sibling `ebin/`
                                directories, keeping each `{mod, {AppMod, _}}` as a tree-shake
-                               root (implies --tree-shake unless --no-tree-shake is given)
+                               root (implies --tree-shake unless --no-tree-shake is given).
+                               When set, embedded `{application, App, Props}` specs only
+                               activate for listed apps, their transitive deps, and statically
+                               known `application:{start,ensure_*started,load}(App)` calls;
+                               list any dynamically started apps via `--keep-app`
   --app-dir DIR                additional directory to search for `<app>.app` files (an `ebin`
                                directory, an app root with `ebin/`, or a `lib` root containing
                                `*/ebin`; repeatable)
@@ -351,11 +355,13 @@ fn main() {
         } else if let Some((m, a)) = &default_entry {
             entry_mfas.push((m.clone(), "main".to_string(), u32::from(*a)));
         }
+        let mut resolved_keep_apps = Vec::new();
         if !keep_apps.is_empty() {
             let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
-            let app_roots = resolve_keep_apps(&keep_apps, &search_dirs)
+            let (app_roots, app_names) = resolve_keep_apps_with_names(&keep_apps, &search_dirs)
                 .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
             roots.extend(app_roots);
+            resolved_keep_apps = app_names;
         }
         let boot_etf: Vec<Vec<u8>> = keep_boots
             .iter()
@@ -380,6 +386,7 @@ fn main() {
                 default_entry: default_entry.as_ref().map(|(m, a)| (m.as_str(), *a)),
                 keep_modules: &keep_modules,
                 app_roots: &roots,
+                keep_apps: &resolved_keep_apps,
                 boot_etf: &boot_etf,
                 use_oracle,
                 emit_cabi_wrappers,
@@ -406,6 +413,7 @@ fn main() {
                 &slices,
                 &TreeShakeConfig {
                     roots,
+                    keep_apps: resolved_keep_apps,
                     entry_mfas,
                     keep_patterns: keep_modules,
                     boot_etf,

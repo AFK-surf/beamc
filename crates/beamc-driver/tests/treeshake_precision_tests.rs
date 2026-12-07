@@ -836,3 +836,270 @@ format_error(Msg) -> ts_yecc_fmt_dep:fmt(Msg).
     );
     assert!(!kept.contains("ts_yecc_dead"));
 }
+
+#[test]
+fn bytecode_protocol_struct_unique_vs_shared_incoming_edges() {
+    let dir = TempDir::new("treeshake-proto-edges");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_proto_entry",
+            r#"-module(ts_proto_entry).
+-export([main/1]).
+main(X) ->
+    {'Elixir.TsLiveStruct', 'Elixir.TsProtoCond':struct_impl_for(X)}.
+"#,
+        ),
+        (
+            "Elixir.TsProtoCond",
+            r#"-module('Elixir.TsProtoCond').
+-export(['__protocol__'/1, struct_impl_for/1]).
+'__protocol__'(module) -> 'Elixir.TsProtoCond'.
+struct_impl_for('Elixir.TsLiveStruct') -> 'Elixir.TsProtoCond.Live';
+struct_impl_for('Elixir.TsDeadStruct') -> 'Elixir.TsProtoCond.Dead';
+struct_impl_for('Elixir.TsSharedStruct') -> 'Elixir.TsProtoCond.Shared';
+struct_impl_for(_) -> 'Elixir.TsProtoCond.Shared'.
+"#,
+        ),
+        (
+            "Elixir.TsLiveStruct",
+            "-module('Elixir.TsLiveStruct').\n-export([ok/0]).\nok() -> ok.\n",
+        ),
+        (
+            "Elixir.TsDeadStruct",
+            "-module('Elixir.TsDeadStruct').\n-export([ok/0]).\nok() -> ok.\n",
+        ),
+        (
+            "Elixir.TsSharedStruct",
+            "-module('Elixir.TsSharedStruct').\n-export([ok/0]).\nok() -> ok.\n",
+        ),
+        (
+            "Elixir.TsProtoCond.Live",
+            "-module('Elixir.TsProtoCond.Live').\n-export([run/1]).\nrun(X) -> X.\n",
+        ),
+        (
+            "Elixir.TsProtoCond.Dead",
+            "-module('Elixir.TsProtoCond.Dead').\n-export([run/1]).\nrun(X) -> X.\n",
+        ),
+        (
+            "Elixir.TsProtoCond.Shared",
+            "-module('Elixir.TsProtoCond.Shared').\n-export([run/1]).\nrun(X) -> X.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping bytecode_protocol_struct_unique_vs_shared_incoming_edges: erlc not found");
+        return;
+    };
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let report = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_proto_entry".to_owned(), "main".to_owned(), 1)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+
+    let kept: HashSet<&str> = report
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(kept.contains("Elixir.TsProtoCond.Live"), "kept={kept:?}");
+    assert!(
+        kept.contains("Elixir.TsProtoCond.Shared"),
+        "shared fail/default protocol impl must not be pruned! kept={kept:?}"
+    );
+    assert!(
+        !kept.contains("Elixir.TsProtoCond.Dead"),
+        "unreachable unique-edge protocol impl should be pruned! kept={kept:?}"
+    );
+}
+
+#[test]
+fn bytecode_direct_storage_keys_readonly_vs_escaping() {
+    let dir = TempDir::new("treeshake-storage-keys");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_tk_entry",
+            r#"-module(ts_tk_entry).
+-export([main/0]).
+main() ->
+    _ = ets:lookup(ts_ets_readonly_tab_mod, k),
+    _ = application:get_env(my_app, ts_env_readonly_key_mod),
+    _ = ets:new(ts_ets_named_mod, [named_table]),
+    _ = erlang:put(ts_pdict_key_mod, 1),
+    _ = application:set_env(my_app, ts_set_env_key_mod, 1),
+    ok.
+"#,
+        ),
+        (
+            "ts_ets_readonly_tab_mod",
+            "-module(ts_ets_readonly_tab_mod).\n-export([f/0]).\nf() -> ok.\n",
+        ),
+        (
+            "ts_env_readonly_key_mod",
+            "-module(ts_env_readonly_key_mod).\n-export([f/0]).\nf() -> ok.\n",
+        ),
+        (
+            "ts_ets_named_mod",
+            "-module(ts_ets_named_mod).\n-export([f/0]).\nf() -> ok.\n",
+        ),
+        (
+            "ts_pdict_key_mod",
+            "-module(ts_pdict_key_mod).\n-export([f/0]).\nf() -> ok.\n",
+        ),
+        (
+            "ts_set_env_key_mod",
+            "-module(ts_set_env_key_mod).\n-export([f/0]).\nf() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping bytecode_direct_storage_keys_readonly_vs_escaping: erlc not found");
+        return;
+    };
+
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+    let rep = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_tk_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+    let kept: HashSet<&str> = rep
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(!kept.contains("ts_ets_readonly_tab_mod"), "kept={kept:?}");
+    assert!(!kept.contains("ts_env_readonly_key_mod"), "kept={kept:?}");
+    assert!(kept.contains("ts_ets_named_mod"), "kept={kept:?}");
+    assert!(kept.contains("ts_pdict_key_mod"), "kept={kept:?}");
+    assert!(kept.contains("ts_set_env_key_mod"), "kept={kept:?}");
+}
+
+#[test]
+fn bytecode_app_spec_empty_props_and_explicit_application_start() {
+    let dir = TempDir::new("treeshake-app-start");
+    let sources: &[(&str, &str)] = &[
+        (
+            "ts_as_entry",
+            r#"-module(ts_as_entry).
+-export([main/0]).
+main() ->
+    _ = ts_as_specs:all(),
+    _ = application:start(started_app),
+    _ = application:ensure_all_started(started3_app, temporary, serial),
+    _ = application:ensure_all_started([started_list_app, started_list_app2]),
+    unused_app.
+"#,
+        ),
+        (
+            "ts_as_specs",
+            r#"-module(ts_as_specs).
+-export([all/0]).
+all() ->
+    [
+        {application, live_app, [{mod, {ts_as_live_cb, []}}]},
+        {application, started_app, [{mod, {ts_as_started_cb, []}}]},
+        {application, started3_app, [{mod, {ts_as_started3_cb, []}}]},
+        {application, started_list_app, [{mod, {ts_as_started_list_cb, []}}]},
+        {application, started_list_app2, [{mod, {ts_as_started_list_cb2, []}}]},
+        {application, unused_app, [{mod, {ts_as_unused_cb, []}}]},
+        {application, ts_as_empty_mod, []}
+    ].
+"#,
+        ),
+        (
+            "ts_as_live_cb",
+            "-module(ts_as_live_cb).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_started_cb",
+            "-module(ts_as_started_cb).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_started3_cb",
+            "-module(ts_as_started3_cb).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_started_list_cb",
+            "-module(ts_as_started_list_cb).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_started_list_cb2",
+            "-module(ts_as_started_list_cb2).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_unused_cb",
+            "-module(ts_as_unused_cb).\n-export([start/2]).\nstart(_, _) -> ok.\n",
+        ),
+        (
+            "ts_as_empty_mod",
+            "-module(ts_as_empty_mod).\n-export([ok/0]).\nok() -> ok.\n",
+        ),
+    ];
+
+    let Some(beams) = compile_erl_sources(dir.path(), sources) else {
+        eprintln!("skipping bytecode_app_spec_empty_props_and_explicit_application_start: erlc not found");
+        return;
+    };
+    let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
+
+    // With `--keep-app live_app`: `live_app` and explicitly started `started_app` are kept;
+    // data-only `unused_app` stays pruned.
+    let rep_strict = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            keep_apps: vec!["live_app".to_owned()],
+            entry_mfas: vec![("ts_as_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+    let kept_s: HashSet<&str> = rep_strict
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(kept_s.contains("ts_as_live_cb"), "kept={kept_s:?}");
+    assert!(
+        kept_s.contains("ts_as_started_cb"),
+        "explicit application:start(started_app) must activate started_app! kept={kept_s:?}"
+    );
+    assert!(
+        kept_s.contains("ts_as_started3_cb"),
+        "explicit application:ensure_all_started/3 must activate started3_app! kept={kept_s:?}"
+    );
+    assert!(
+        kept_s.contains("ts_as_started_list_cb"),
+        "explicit application:ensure_all_started([started_list_app, ...]) must activate started_list_app! kept={kept_s:?}"
+    );
+    assert!(
+        kept_s.contains("ts_as_started_list_cb2"),
+        "explicit application:ensure_all_started([..., started_list_app2]) must activate started_list_app2! kept={kept_s:?}"
+    );
+    assert!(!kept_s.contains("ts_as_unused_cb"), "kept={kept_s:?}");
+
+    // Without `--keep-app`: empty-props `{application, ts_as_empty_mod, []}` must preserve `ts_as_empty_mod`.
+    let rep_open = tree_shake_beams(
+        &raw_slices,
+        &TreeShakeConfig {
+            entry_mfas: vec![("ts_as_entry".to_owned(), "main".to_owned(), 0)],
+            ..Default::default()
+        },
+    )
+    .expect("tree_shake_beams");
+    let kept_o: HashSet<&str> = rep_open
+        .kept_indices
+        .iter()
+        .map(|&i| beams[i].0.as_str())
+        .collect();
+    assert!(
+        kept_o.contains("ts_as_empty_mod"),
+        "empty-props app spec must preserve AppName when keep_apps is empty! kept={kept_o:?}"
+    );
+}

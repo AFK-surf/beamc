@@ -2165,6 +2165,7 @@ pub struct PreTreeShakeKeyInputs<'a> {
     pub default_entry: Option<(&'a str, u16)>,
     pub keep_modules: &'a [String],
     pub app_roots: &'a [String],
+    pub keep_apps: &'a [String],
     pub boot_etf: &'a [Vec<u8>],
     pub use_oracle: bool,
     pub emit_cabi_wrappers: bool,
@@ -2185,7 +2186,7 @@ pub fn pre_treeshake_cache_key(inputs: &PreTreeShakeKeyInputs<'_>) -> cas::Cache
         h.update(part);
     };
     feed(cas::CACHE_SCHEMA.as_bytes());
-    feed(b"pre-treeshake-v1");
+    feed(b"pre-treeshake-v2");
     feed(crate::backend_cache::build_id());
     let target_tag = match inputs.target {
         Target::LinuxX86_64 => b"linux-x86_64".as_slice(),
@@ -2225,6 +2226,10 @@ pub fn pre_treeshake_cache_key(inputs: &PreTreeShakeKeyInputs<'_>) -> cas::Cache
     feed(&(inputs.app_roots.len() as u64).to_le_bytes());
     for root in inputs.app_roots {
         feed(root.as_bytes());
+    }
+    feed(&(inputs.keep_apps.len() as u64).to_le_bytes());
+    for app in inputs.keep_apps {
+        feed(app.as_bytes());
     }
     feed(&(inputs.boot_etf.len() as u64).to_le_bytes());
     for boot in inputs.boot_etf {
@@ -2644,6 +2649,8 @@ mod pre_treeshake_cas_tests {
         let keep_mods = vec!["foo_*".to_string()];
         let app_roots = vec!["my_app".to_string()];
         let app_roots2 = vec!["my_app".to_string(), "extra_app".to_string()];
+        let keep_apps = vec!["my_app".to_string()];
+        let keep_apps2 = vec!["my_app".to_string(), "extra_app".to_string()];
         let boots = vec![vec![131u8, 100, 0, 2, b'o', b'k']];
         let boots2 = vec![vec![131u8, 100, 0, 2, b'n', b'o']];
 
@@ -2655,6 +2662,7 @@ mod pre_treeshake_cas_tests {
             default_entry: None,
             keep_modules: &keep_mods,
             app_roots: &app_roots,
+            keep_apps: &keep_apps,
             boot_etf: &boots,
             use_oracle: true,
             emit_cabi_wrappers: false,
@@ -2688,6 +2696,10 @@ mod pre_treeshake_cas_tests {
 
         let mut x = base_inputs();
         x.app_roots = &app_roots2;
+        assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.keep_apps = &keep_apps2;
         assert_ne!(k_base, pre_treeshake_cache_key(&x));
 
         let mut x = base_inputs();
