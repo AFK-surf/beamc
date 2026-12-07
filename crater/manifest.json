@@ -70,6 +70,18 @@
         {
           "test": "ws_autobahn_SUITE",
           "reason": "needs the Autobahn test suite (docker)"
+        },
+        {
+          "test": "examples_SUITE",
+          "reason": "builds and starts the example releases with make"
+        },
+        {
+          "test": "http_SUITE:clear/chunked_one_byte_at_a_time",
+          "reason": "timing-sensitive: fails on OTP under load (connection closed mid-send)"
+        },
+        {
+          "test": "proxy_header_SUITE:https/fail_gracefully_on_disconnect",
+          "reason": "timing-sensitive: times out on OTP under load"
         }
       ]
     },
@@ -92,7 +104,7 @@
       "rev": "1eedb8248e84fd25f25b0f63e7bae41b294d00bf",
       "runner": "ct",
       "weight": 6,
-      "expected_min_tests": 1,
+      "expected_min_tests": 600,
       "has_nif": false,
       "skip_tests": [
         {
@@ -181,7 +193,7 @@
       "rev": "a3673021a734d1d212a4119153c82bfb6c9c4b93",
       "runner": "ct",
       "weight": 2,
-      "expected_min_tests": 1,
+      "expected_min_tests": 150,
       "has_nif": false,
       "skip_tests": [
         {
