@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftEchoCompile
+import BeamcProofs.Sim.BeamToSsa.LiftEchoRows
 import BeamcProofs.Sim.BeamToSsa.LiftBranchPrepare
 import BeamcProofs.Sim.BeamToSsa.LiftTailCallCompile
 import BeamcProofs.Sim.BeamToSsa.LiftTailLoopCompile
@@ -33,9 +34,6 @@ private def echoInfo : ssa.program.FuncInfo :=
 private def echoLabels : alloc.vec.Vec U32 :=
   vec [BeamcCore.Lift.ssa.program.NONE, 0#u32, 1#u32]
 
-def echoEffect : BeamcCore.Lift.ssa.lift.Eff :=
-  ⟨vec [], vec [], vec [], false, false, 0#u32, vec [], false, none, false, false, none, none⟩
-
 private def echoSplit (l : LiftInput) : FnLift :=
   { LiftFunction.initialState l echoInfo echoLabels with
     lit_base := 0#u32, bstart := vec [0#usize, 2#usize], bend := vec [2#usize, 4#usize] }
@@ -52,18 +50,6 @@ private def echoHandlers (l : LiftInput) : FnLift :=
 
 private def echoAnalyzed (l : LiftInput) : FnLift :=
   { echoHandlers l with live := vec [0#u64, 1#u64] }
-
-def echoRawEntry : ssa.SsaBlock :=
-  ⟨0#u32, vec [0#u32], vec [.RedsCheck 1#u32], .Jump 2#u32 (vec [0#u32])⟩
-
-def echoRawBefore : ssa.SsaBlock :=
-  ⟨2#u32, vec [1#u32], vec [], .Unreachable⟩
-
-def echoRawReturn : ssa.SsaBlock :=
-  { echoRawBefore with term := .Return (vec [1#u32]) }
-
-def echoRawDead : ssa.SsaBlock :=
-  ⟨1#u32, vec [], vec [.ConstAtom 2#u32 8#u32], .Raise 2#u64 2#u32⟩
 
 private def echoScheduled (l : LiftInput) : FnLift :=
   { echoAnalyzed l with
