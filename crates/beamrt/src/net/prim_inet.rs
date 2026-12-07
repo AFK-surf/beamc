@@ -491,6 +491,9 @@ struct WriteState {
     fd: Option<Arc<SocketFd>>,
     closed: bool,
     connecting: bool,
+    /// A datagram socket has a peer (`connect`): what it sends goes there, and the
+    /// address a send names is ignored, as in ERTS's `inet_drv` (`INET_F_ACTIVE`).
+    datagram_peer: bool,
     saw_econnreset: bool,
     family: u8,
     packet: u32,
@@ -657,6 +660,7 @@ impl Driver {
                 fd: None,
                 closed: false,
                 connecting: false,
+                datagram_peer: false,
                 saw_econnreset: false,
                 family: 0,
                 packet: 0,
@@ -789,6 +793,7 @@ impl Driver {
         st.armed = [None; 3];
         wr.closed = true;
         wr.connecting = false;
+        wr.datagram_peer = false;
         wr.armed = None;
         self.read_persistent.store(false, Ordering::Release);
         self.read_arm_wanted.store(0, Ordering::Release);
@@ -1128,9 +1133,12 @@ impl Driver {
                     }
                     match fd.connect(&address) {
                         Ok(()) => {
-                            if self.protocol == Protocol::Tcp {
-                                self.wr().connecting = false;
+                            let mut wr = self.wr();
+                            match self.protocol {
+                                Protocol::Tcp => wr.connecting = false,
+                                Protocol::Udp => wr.datagram_peer = true,
                             }
+                            drop(wr);
                             st.phase = Phase::Connected;
                             read_watch = self.prepare_schedule_read(&mut st);
                         }
@@ -2484,7 +2492,14 @@ impl Driver {
             });
         } else {
             let mut payload = Bytes(&flat.0[offset..]);
-            let destination = payload.address(wr.family).map_err(|_| Exc::badarg())?;
+            // Every datagram send names an address, also `gen_udp:send/2` on a connected
+            // socket, which names `{any, 0}`. Like `inet_drv`, a connected socket ignores
+            // it and sends to its peer (`send`); only an unconnected one sends to the
+            // address (`sendto`), whatever the address is. Handing a connected socket the
+            // address is an error for the kernel (`0.0.0.0:0`: EINVAL on Linux; any
+            // address: EISCONN on the BSDs).
+            let named = payload.address(wr.family).map_err(|_| Exc::badarg())?;
+            let destination = (!wr.datagram_peer).then_some(named);
             if payload.u32().map_err(|_| Exc::badarg())? != 0 {
                 return Err(Exc::badarg());
             }
@@ -2506,7 +2521,7 @@ impl Driver {
                 stat_len: data.len(),
                 data,
                 sent: 0,
-                destination: Some(destination),
+                destination,
             });
             if immediate {
                 notify = self.pump_write_wr(&mut wr);
@@ -3562,6 +3577,111 @@ mod tests {
         assert_eq!(driver.wr().armed, Some(2));
         driver.ready(Interest::Write, 2);
         assert_eq!(driver.wr().armed, None);
+    }
+
+    /// `gen_udp:send/2` (`prim_inet:sendto(S, {any, 0}, [], Data)`) on a connected socket
+    /// reaches the peer, in both address families and whatever address the send names; an
+    /// unconnected socket sends to the address named, also when the kernel refuses it.
+    #[test]
+    fn connected_datagram_socket_sends_to_its_peer_whatever_address_is_named() {
+        use std::net::UdpSocket;
+
+        // A send command: <<HeaderLen:16, Ref (ETF), Address, AncLen:32, Data>>.
+        fn send(driver: &Arc<Driver>, address: &[u8], data: &[u8]) {
+            let mut heap = HeapFrag::new();
+            let reference = heap::make_ref(&mut heap, scheduler::new_ref_id(), 0);
+            let header = etf::encode(reference.0).unwrap();
+            let mut command = (header.len() as u16).to_be_bytes().to_vec();
+            command.extend(&header);
+            command.extend(address);
+            command.extend(0u32.to_be_bytes());
+            command.extend(data);
+            let term = heap::make_binary(&mut heap, &command);
+            assert_eq!(driver.command_with_proc(Eterm::NIL, None, term, false).ok(), Some(true));
+        }
+        fn open(socket: &UdpSocket, family: u8) -> Arc<Driver> {
+            let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Udp);
+            let fd = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+            assert!(fd >= 0);
+            let mut payload = vec![family, Protocol::Udp.kind() as u8];
+            payload.extend(fd.to_be_bytes());
+            payload.extend(1u32.to_be_bytes());
+            assert_eq!(
+                driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + FDOPEN, &payload),
+                [1]
+            );
+            driver
+        }
+        fn receive(peer: &UdpSocket) -> Option<Vec<u8>> {
+            let mut buffer = [0; 64];
+            peer.recv(&mut buffer).ok().map(|n| buffer[..n].to_vec())
+        }
+
+        // (family, loopback, `{any, 0}`, the unspecified address spelled out, another host)
+        let v4: (u8, &str, Vec<u8>, Vec<u8>, Vec<u8>) = (
+            1,
+            "127.0.0.1:0",
+            vec![3, 0, 0],
+            vec![1, 0, 0, 0, 0, 0, 0],
+            vec![1, 0, 9, 192, 0, 2, 1],
+        );
+        let mut v6_any = vec![2, 0, 0];
+        v6_any.extend([0; 16 + 8]);
+        let mut v6_other = vec![2, 0, 9];
+        v6_other.extend(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).octets());
+        v6_other.extend([0; 8]);
+        let v6 = (2, "[::1]:0", vec![3, 0, 0], v6_any, v6_other);
+        for (family, loopback, any, unspecified, other) in [v4, v6] {
+            // A host without IPv6 has no `::1` to bind.
+            let Ok(peer) = UdpSocket::bind(loopback) else {
+                assert_eq!(family, 2);
+                continue;
+            };
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let socket = UdpSocket::bind(loopback).unwrap();
+            let driver = open(&socket, family);
+            assert!(!driver.wr().datagram_peer);
+
+            // Unconnected: the address named is where it goes. The peer's own address
+            // arrives; the unspecified address with port 0 is refused by the kernel and
+            // nothing arrives (the same `sendto` ERTS makes).
+            let Address::Ip(to) = Address::Ip(peer.local_addr().unwrap()) else { unreachable!() };
+            let mut named = vec![family];
+            named.extend(to.port().to_be_bytes());
+            match to {
+                SocketAddr::V4(a) => named.extend(a.ip().octets()),
+                SocketAddr::V6(a) => {
+                    named.extend(a.ip().octets());
+                    named.extend([0; 8]);
+                }
+            }
+            send(&driver, &named, b"named");
+            assert_eq!(receive(&peer).as_deref(), Some(&b"named"[..]));
+            send(&driver, &any, b"nowhere");
+            peer.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+            assert_eq!(receive(&peer), None);
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+
+            // Connected: every send goes to the peer.
+            let mut connect = 0u32.to_be_bytes().to_vec();
+            connect.extend(&named);
+            assert_eq!(
+                driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + CONNECT, &connect),
+                [1]
+            );
+            assert!(driver.wr().datagram_peer);
+            for (address, data) in [
+                (&any, &b"any"[..]),
+                (&unspecified, b"unspecified"),
+                (&named, b"peer"),
+                (&other, b"other"),
+            ] {
+                send(&driver, address, data);
+                assert_eq!(receive(&peer).as_deref(), Some(data), "family {family}");
+            }
+            driver.close();
+            assert!(!driver.wr().datagram_peer);
+        }
     }
 
     #[test]
