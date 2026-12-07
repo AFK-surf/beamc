@@ -86,7 +86,11 @@ def clusters(results: list[dict], top: int = 10) -> list[dict]:
     for r in results:
         if r.get("status") in (None, "pass") or budget_exhausted(r):
             continue
-        sig = (r.get("target") or {}).get("signature") or r.get("signature") or r["status"]
+        if r["status"] in NOT_COMPARABLE:
+            # adapter_fail packages may still carry a beamc run; their cause is OTP's.
+            sig = r.get("signature") or r["status"]
+        else:
+            sig = (r.get("target") or {}).get("signature") or r.get("signature") or r["status"]
         groups[(r["status"], sig)].append(r["id"])
     out = [{"status": s, "signature": sig, "packages": sorted(ids)}
            for (s, sig), ids in groups.items()]
@@ -186,6 +190,17 @@ def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
         for i, c in enumerate(cl, 1):
             sig = c["signature"].replace("|", "\\|")
             lines.append(f"| {i} | {c['status']} | `{sig}` | {', '.join(c['packages'])} |")
+    causes = [(r["id"], side, g) for r in sorted(results, key=lambda r: r["id"])
+              for side in ("target", "otp")
+              for g in ((r.get(side) or {}).get("failure_clusters") or [])[:5]
+              if (r.get(side) or {}).get("tests_failed")]
+    if causes:
+        lines += ["", "## Failed tests by cause (top 5 per package and engine)", "",
+                  "| package | engine | tests | cause | e.g. |", "|---|---|---|---|---|"]
+        for pid, side, g in causes:
+            sig = g["signature"][:160].replace("|", "\\|").replace("`", "'")
+            ex = g["example"][:100].replace("|", "\\|").replace("`", "'")
+            lines.append(f"| {pid} | {'beamc' if side == 'target' else 'OTP'} | {g['count']} | `{sig}` | {ex} |")
     lines += ["", "## Packages", "",
               "| package | eco | status | OTP tests | beamc tests passed/total | compile | stripped ELF | run | peak RSS |",
               "|---|---|---|---|---|---|---|---|---|"]

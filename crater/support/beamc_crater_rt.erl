@@ -117,12 +117,24 @@ run_kind(exunit, #{modules := Mods} = Cfg) ->
               {formatters, ['Elixir.BeamcCraterExUnitFormatter']},
               {exclude, Exclude}
               | proplists:delete(exclude, Base)],
+    Helper = run_test_helper(maps:get(test_helper_module, Cfg, nil)),
     'Elixir.ExUnit':start(Config),
     Ret = 'Elixir.ExUnit':run(Mods),
     receive
-        {beamc_crater_exunit, Counts} -> Counts#{exunit_return => Ret}
+        {beamc_crater_exunit, Counts} -> maps:merge(Counts#{exunit_return => Ret}, Helper)
     after 10000 ->
         #{crash => fmt({no_formatter_result, Ret})}
+    end.
+
+%% Side effects of test/test_helper.exs (compiled by prep_exunit.exs). Its own
+%% ExUnit.start/1 must not arm autorun; the crater configuration is applied after it.
+run_test_helper(nil) -> #{};
+run_test_helper(Mod) ->
+    _ = application:load(ex_unit),
+    ok = application:set_env(ex_unit, autorun, false),
+    try Mod:run() of
+        _ -> #{test_helper => ok}
+    catch C:R:St -> #{test_helper => fmt({C, R, St})}
     end.
 
 %% ExUnit accepts `exclude: :slow` as well as a list.

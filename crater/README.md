@@ -25,13 +25,18 @@ Needs `erl`/`erlc` (OTP 29), `rebar3`, `mix`/`elixir` and `gleam` on `PATH`. CI:
      recompiled with `-DTEST -DEUNIT` (what `rebar3 eunit` does), so inline tests exist.
    - Elixir: `MIX_ENV=test mix deps.get && mix compile`, then `support/prep_exunit.exs`
      evaluates `test/test_helper.exs` once (captures its ExUnit config and any files it
-     `Code.require_file`s) and compiles every `test/**/*_test.exs` to `.beam`.
+     `Code.require_file`s) and compiles every `test/**/*_test.exs` to `.beam`. The
+     helper's other top-level expressions (`Logger.configure/1`, `Application.put_env/3`,
+     handler levels, ...) are compiled into `BeamcCraterTestHelper.run/0`, which the entry
+     calls before `ExUnit.run` on both engines, as `mix test` would evaluate them.
    - Gleam: `gleam build --target erlang`; test modules are every module under `test/`
      (Gleeunit semantics: any public `*_test/0` in a `test/` module, not only `*_test`
      files).
 2. Generate `beamc_crater_entry:main/1` with the literal module list; it runs EUnit with
    `beamc_crater_eunit_listener` or ExUnit with `Elixir.BeamcCraterExUnitFormatter` and
-   prints one `CRATER_RESULT {json}` line plus `CRATER_DONE`. `input_sha256` covers every
+   prints one `CRATER_RESULT {json}` line plus `CRATER_DONE`. Every failing test is
+   recorded (up to 5000, 1000 characters each) and grouped into `failure_clusters` by
+   normalised reason, so large suites can be attributed case by case. `input_sha256` covers every
    input `.beam` and the entry.
 3. Run the entry on stock OTP. It must print the marker, have zero failures/cancellations
    and at least `expected_min_tests` passes. Otherwise the native runner (`rebar3 eunit`,
