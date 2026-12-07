@@ -242,6 +242,9 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
 static INTERNAL_STATE: AtomicBool = AtomicBool::new(false);
 const DEFAULT_UNICODE_LOOP_LIMIT: i64 = 40_000;
 static UNICODE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_UNICODE_LOOP_LIMIT);
+/// ERTS `re` loop limit (`CONTEXT_REDS * LOOP_FACTOR`).
+const DEFAULT_RE_LOOP_LIMIT: i64 = 40_000;
+static RE_LOOP_LIMIT: AtomicI64 = AtomicI64::new(DEFAULT_RE_LOOP_LIMIT);
 
 fn atom_name(term: Eterm) -> &'static str {
     if term.is_atom() {
@@ -294,6 +297,8 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     match atom_name(args[0]) {
         "available_internal_state" => return Ok(Eterm::TRUE),
         "reds_left" => return Ok(Eterm::small(p.ctx.reds_left.max(0))),
+        // Only debug ERTS builds count `re` yield points.
+        "re_yield_coverage" => return Ok(Eterm::UNDEFINED),
         "persistent_term" => {
             let (count, _) = crate::ets::pterm::info();
             let capacity = count.max(1).next_power_of_two().max(64) as u64;
@@ -384,6 +389,20 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
                     .ok_or_else(Exc::badarg)?
             };
             let prev = UNICODE_LOOP_LIMIT.swap(next, Ordering::AcqRel);
+            Ok(make_uint(p, prev as u64))
+        }
+        "re_loop_limit" => {
+            // beamrt's `re` slices global matches by count, not by PCRE loop steps; the
+            // control keeps OTP's set/reset contract (previous value back, `default` resets).
+            let next = if value == atom("default") {
+                DEFAULT_RE_LOOP_LIMIT
+            } else {
+                crate::bignum::Int::from_term(value)
+                    .and_then(|n| n.to_i64())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(Exc::badarg)?
+            };
+            let prev = RE_LOOP_LIMIT.swap(next, Ordering::AcqRel);
             Ok(make_uint(p, prev as u64))
         }
         "wait" => match atom_name(value) {
