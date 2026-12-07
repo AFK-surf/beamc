@@ -1388,8 +1388,17 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
 /// old-to-young edge) say nothing about the allocation rate and keep the target. Processes that collect at most once per slice (message
 /// passing rings, servers) never grow. A GC pause copies live data only, so a larger young
 /// heap never lengthens a pause: soft real-time is unchanged.
+/// Maximum scheduling-slice gap between allocation-exhausting minor GCs that keeps
+/// `young_target` held at its adapted step before stepping back down toward `min_heap`.
+const YOUNG_HOLD_SLICES: u64 = 8;
+/// Maximum scheduling-slice gap between allocation-exhausting minor GCs that steps
+/// `young_target` up by one Fibonacci step (up to `YOUNG_ADAPT_MAX`), preventing steady-state
+/// allocators (~5k words/slice, e.g. JSON encode loops) from oscillating on a tiny young heap.
+const YOUNG_GROW_MAX_GAP_SLICES: u64 = 2;
+
 fn adapt_young_target(p: &mut Process, requested_major: bool) {
     let slice = p.context_switches;
+    let used_words = (p.ctx.heap_top as usize).saturating_sub(p.heap.young.start() as usize) / 8;
     let h = &mut p.heap;
     if requested_major || h.minor_since_major >= h.fullsweep_after {
         h.young_target = h.min_heap;
@@ -1397,13 +1406,26 @@ fn adapt_young_target(p: &mut Process, requested_major: bool) {
         h.slice_gcs = 0;
         return;
     }
+    // True when this minor GC was triggered by exhausting young space (>= 75% full),
+    // distinguishing steady-state allocators from manual/low-fill collections.
+    let alloc_full = used_words.saturating_mul(4) >= h.young.words().saturating_mul(3);
     if h.gc_slice == slice {
         h.slice_gcs = h.slice_gcs.saturating_add(1);
         if h.slice_gcs >= YOUNG_GROW_GCS_PER_SLICE && h.young_target < YOUNG_ADAPT_MAX {
             h.young_target = next_heap_size(h.young_target + 1).min(YOUNG_ADAPT_MAX);
         }
     } else {
-        if h.slice_gcs < 2 && h.young_target > h.min_heap {
+        let gap = slice.saturating_sub(h.gc_slice);
+        if alloc_full
+            && h.slice_gcs > 0
+            && gap <= YOUNG_GROW_MAX_GAP_SLICES
+            && h.young_target < YOUNG_ADAPT_MAX
+        {
+            h.young_target = next_heap_size(h.young_target + 1).min(YOUNG_ADAPT_MAX);
+        } else if (!alloc_full || gap > YOUNG_HOLD_SLICES)
+            && h.slice_gcs < YOUNG_GROW_GCS_PER_SLICE
+            && h.young_target > h.min_heap
+        {
             h.young_target = prev_heap_size(h.young_target).max(h.min_heap);
         }
         h.gc_slice = slice;
@@ -3369,5 +3391,45 @@ mod mailbox_collection_tests {
         p.ctx.saved_sp = sp0 + 4; // misaligned
         collect(&mut p, 0, true);
         assert_eq!(p.cs_regs[0], sentinel);
+    }
+
+    #[test]
+    fn adapt_young_target_grows_holds_for_steady_allocators_and_shrinks_when_slow() {
+        let mut p = test_process();
+        // Simulate filling >=75% of young space before each minor GC.
+        let fill_young = |p: &mut Process| {
+            let start = p.heap.young.start() as usize;
+            let words = p.heap.young.words();
+            p.ctx.heap_top = (start + (words * 4 / 5) * 8) as *mut u64;
+        };
+
+        // 1. First GC on slice 1 must not grow (no prior GC in slice 0).
+        p.context_switches = 1;
+        fill_young(&mut p);
+        collect(&mut p, 0, false);
+        assert_eq!(p.heap.young_target, p.heap.min_heap);
+
+        // 2. Steady-state allocation exhausting young space every 1-2 slices grows to YOUNG_ADAPT_MAX.
+        for step in 1..=20u64 {
+            p.context_switches += if step % 2 == 0 { 2 } else { 1 };
+            fill_young(&mut p);
+            collect(&mut p, 0, false);
+        }
+        assert_eq!(p.heap.young_target, YOUNG_ADAPT_MAX);
+
+        // 3. Exhausting young space every 5 slices (<= YOUNG_HOLD_SLICES) holds at YOUNG_ADAPT_MAX.
+        for _ in 0..5 {
+            p.context_switches += 5;
+            fill_young(&mut p);
+            collect(&mut p, 0, false);
+            assert_eq!(p.heap.young_target, YOUNG_ADAPT_MAX);
+        }
+
+        // 4. Slow allocation (> YOUNG_HOLD_SLICES between GCs) steps back down toward min_heap.
+        let before = p.heap.young_target;
+        p.context_switches += YOUNG_HOLD_SLICES + 1;
+        fill_young(&mut p);
+        collect(&mut p, 0, false);
+        assert!(p.heap.young_target < before);
     }
 }

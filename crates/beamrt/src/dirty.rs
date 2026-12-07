@@ -165,7 +165,12 @@ impl<T> DirtyQueue<T> {
                             }
                         }
                         if yield_phase {
-                            std::thread::yield_now();
+                            for _ in 0..32 {
+                                std::hint::spin_loop();
+                            }
+                            if iter & 3 == 0 {
+                                std::thread::yield_now();
+                            }
                         } else {
                             for _ in 0..32 {
                                 std::hint::spin_loop();

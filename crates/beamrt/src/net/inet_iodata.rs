@@ -7,7 +7,7 @@ use std::mem::MaybeUninit;
 // without aborting into a second-pass heap `flatten_iolist`.
 const SEGMENTS: usize = 16;
 const SMALL_SEGMENT: usize = 256;
-pub(super) const PACKED_BYTES: usize = 4096;
+pub(super) const PACKED_BYTES: usize = 6144;
 pub(super) const VECTOR_COUNT: usize = SEGMENTS + 1;
 pub(super) type Vectors<'a> = [IoSlice<'a>; VECTOR_COUNT];
 
