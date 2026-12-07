@@ -270,10 +270,10 @@ production edge into the block. -/
 theorem allocate_registers (prep : Prepared) :
     LiftFrame.RegistersAgree (CallerSite.allocate.cursor (input prep)) caller.blocks.val[0].params.val
       (callerBeamFrame .allocate).regs (callerSsaFrame .allocate).regs :=
-  block_entry_registers (state := callerEntry (input prep)) (target := initialRegs value)
+  (callerLift prep).entry_registers (state := callerEntry (input prep)) (target := initialRegs value)
     ⟨fun i inside id bound => by change i < 3 at inside; interval_cases i <;> cases bound; rfl,
       fun i inside id bound => by obtain rfl : i = 0 := (by change i < 1 at inside; omega); cases bound⟩
-    (caller_entry_edge prep) (caller_body_started prep) rfl rfl rfl (by decide) rfl rfl
+    rfl (caller_entry_edge prep) (caller_info_schedule prep) (caller_body_started prep) rfl rfl rfl
     (edge_entry_writes (params := [1#u32]) (args := [0#u32]) (values := [(2, value)]) (by decide) rfl rfl)
 
 /-- The first body bytecode is placed from the actual emission schedule. -/

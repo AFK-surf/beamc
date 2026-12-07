@@ -31,6 +31,8 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   schedule : LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, stop)
   /-- Every block parameter at the start of the schedule is an allocated value. -/
   startNamed : LiftLiteral.ParamsBelow start
+  /-- Every block lists its parameter registers without repetition. -/
+  startSlots : ∀ row ∈ start.param_regs.val, row.val.Nodup
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/

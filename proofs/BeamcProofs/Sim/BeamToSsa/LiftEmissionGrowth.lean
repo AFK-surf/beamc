@@ -69,16 +69,22 @@ def Names (floor values : Nat) (regs : List (Option ssa.ValId)) : Prop :=
   ∀ (i : Nat) id, regs[i]? = some (some id) → id.val < max floor values
 
 private def KeepsFields (floor : Nat) (origin : FnLift) (lay : ssa.lift.Layout) (values : Nat)
-    (blocks : List ssa.SsaBlock) (regs : List (Option ssa.ValId)) : Prop :=
-  lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧ Names floor values regs
+    (blocks : List ssa.SsaBlock) (regs : List (Option ssa.ValId)) (params : alloc.vec.Vec (alloc.vec.Vec U32))
+    (numbers : alloc.vec.Vec U32) : Prop :=
+  lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧ Names floor values regs ∧
+    params = origin.param_regs ∧ numbers = origin.ssa_of
 
-/-- The emitter's monotone part. Only these four fields matter, so changing
-the cursor, the handler stack, or the literal list preserves it directly. -/
+/-- The emitter's monotone part. Only these fields matter, so changing the
+cursor, the handler stack, or the literal list preserves it directly. The
+block parameter registers and block numbers stay fixed. -/
 def Keeps (floor : Nat) (origin state : FnLift) : Prop :=
-  KeepsFields floor origin state.lay (count state) state.blocks.val state.regs.val
+  KeepsFields floor origin state.lay (count state) state.blocks.val state.regs.val state.param_regs state.ssa_of
 
 theorem Keeps.names {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
-    Names floor (count state) state.regs.val := held.2.2.2
+    Names floor (count state) state.regs.val := held.2.2.2.1
+
+theorem Keeps.frame {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
+    state.param_regs = origin.param_regs ∧ state.ssa_of = origin.ssa_of := held.2.2.2.2
 
 /-- Every successful result of a production action has the property. -/
 def Post (action : Result α) (property : α → Prop) : Prop := ∀ value, action = ok value → property value
@@ -198,18 +204,19 @@ private theorem Names.clear {values : Nat} {regs : alloc.vec.Vec (Option ssa.Val
 
 private theorem keeps_regs {regs : alloc.vec.Vec (Option ssa.ValId)} (held : Keeps floor origin state)
     (names : Names floor (count state) regs.val) : Keeps floor origin { state with regs } :=
-  ⟨held.1, held.2.1, held.2.2.1, names⟩
+  ⟨held.1, held.2.1, held.2.2.1, names, held.2.2.2.2⟩
 
 private theorem keeps_blocks {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32}
     (held : Keeps floor origin state) (rows : RowsGrow state.blocks.val blocks.val) :
     Keeps floor origin { state with blocks, cur := current } :=
-  ⟨held.1, held.2.1, held.2.2.1.trans rows, held.2.2.2⟩
+  ⟨held.1, held.2.1, held.2.2.1.trans rows, held.2.2.2.1, held.2.2.2.2⟩
 
 private theorem keeps_row {i : Usize} {row next : ssa.SsaBlock} (held : Keeps floor origin state)
     (found : state.blocks.val[i.val]? = some row) (params : next.params = row.params)
     (body : row.instrs.val <+: next.instrs.val) :
     Keeps floor origin { state with blocks := state.blocks.set i next } :=
-  ⟨held.1, held.2.1, held.2.2.1.trans (by rw [alloc.vec.Vec.set_val_eq]; exact .set found params body), held.2.2.2⟩
+  ⟨held.1, held.2.1, held.2.2.1.trans (by rw [alloc.vec.Vec.set_val_eq]; exact .set found params body),
+    held.2.2.2.1, held.2.2.2.2⟩
 
 private theorem keeps_term {i : Usize} {row : ssa.SsaBlock} {term : ssa.SsaTerm} (held : Keeps floor origin state)
     (found : state.blocks.val[i.val]? = some row) :
@@ -416,6 +423,8 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
     let unchanged (projection : Name) (index : Name) : MetaM Bool := do
       unless state.isAppOf ``FnLift.mk do return true
       return (← field index) == mkApp (mkConst projection) base
+    unless (← unchanged ``FnLift.param_regs `param_regs) && (← unchanged ``FnLift.ssa_of `ssa_of) do
+      throwError "emitter changed a block frame field: {state}"
     if (← unchanged ``FnLift.regs `regs) && (← unchanged ``FnLift.blocks `blocks) then
       goal.assign held.toExpr
       return
@@ -684,8 +693,8 @@ theorem new_val (self : FnLift) (ty : ssa.ValType) {floor : Nat} {origin : FnLif
     rw [UScalar.cast_val_eq]
     exact Nat.mod_le _ _
   change (UScalar.cast .U32 last).val < max floor types.val.length ∧ _ ∧ count self ≤ types.val.length
-  obtain ⟨lay, values, rows, names⟩ := held
-  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_⟩, by omega⟩
+  obtain ⟨lay, values, rows, names, frame⟩ := held
+  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, frame⟩, by omega⟩
   · change count origin ≤ types.val.length
     omega
   · have below := names i id bound
@@ -711,7 +720,7 @@ theorem clobber_x (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps 
   by_cases inside : i < self.lay.nx.val
   · rw [low i inside] at bound
     cases bound
-  · exact held.2.2.2 i id ((high i (by omega)).symm.trans bound)
+  · exact held.2.2.2.1 i id ((high i (by omega)).symm.trans bound)
 
 theorem kill_y (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
     Post (FnLift.kill_y self) (fun out => Keeps floor origin out ∧ count self ≤ count out) := by
@@ -720,7 +729,7 @@ theorem kill_y (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps flo
   rw [shape]
   refine ⟨keeps_regs held fun i id bound => ?_, le_refl _⟩
   by_cases inside : i < self.lay.nx.val ∨ self.lay.nx.val + self.lay.ny.val ≤ i
-  · exact held.2.2.2 i id ((kept i inside).symm.trans bound)
+  · exact held.2.2.2.1 i id ((kept i inside).symm.trans bound)
   · have row := cleared (i - self.lay.nx.val) (by omega)
     rw [show self.lay.nx.val + (i - self.lay.nx.val) = i by omega, bound] at row
     cases row
@@ -749,7 +758,7 @@ theorem write (self : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.Va
         · obtain rfl := Option.some.inj (Option.some.inj bound)
           exact named
         · cases bound
-      · exact held.2.2.2 i id bound
+      · exact held.2.2.2.1 i id bound
     · simp only [ssa.lift.write_register, lift, bind_ok, Slice.update] at updated
       split at updated
       · exact (fail_not_ok updated).elim
