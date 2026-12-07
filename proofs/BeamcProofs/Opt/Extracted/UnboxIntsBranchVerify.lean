@@ -45,35 +45,6 @@ private theorem k_vec_len7 {α : Type} (a0 a1 a2 a3 a4 a5 a6 : α)
     alloc.vec.Vec.len (alloc.vec.Vec.from [a0, a1, a2, a3, a4, a5, a6] h) = 7#usize := by
   apply UScalar.eq_of_val_eq; rfl
 
-private theorem k_vec_len8' {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α)
-    (h : [a0, a1, a2, a3, a4, a5, a6, a7].length ≤ Usize.max) :
-    alloc.vec.Vec.len (alloc.vec.Vec.from [a0, a1, a2, a3, a4, a5, a6, a7] h) = 8#usize := by
-  apply UScalar.eq_of_val_eq; rfl
-
-private theorem k_vec_idx4' {α : Type} (a0 a1 a2 a3 a4 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: l) h) 4#usize = ok a4 :=
-  k_vec_idx _ h 4#usize 4 rfl (by simp)
-
-private theorem k_vec_idx5' {α : Type} (a0 a1 a2 a3 a4 a5 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l) h) 5#usize = ok a5 :=
-  k_vec_idx _ h 5#usize 5 rfl (by simp)
-
-private theorem k_vec_idx6' {α : Type} (a0 a1 a2 a3 a4 a5 a6 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l) h) 6#usize = ok a6 :=
-  k_vec_idx _ h 6#usize 6 rfl (by simp)
-
-private theorem k_vec_idx7' {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l).length ≤ Usize.max) :
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α)
-      (alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l) h) 7#usize = ok a7 :=
-  k_vec_idx _ h 7#usize 7 rfl (by simp)
-
 private theorem k_vec_idx_mut3 {α : Type} (a0 a1 a2 a3 : α) (l : List α)
     (h : (a0 :: a1 :: a2 :: a3 :: l).length ≤ Usize.max) :
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α)
@@ -113,31 +84,6 @@ private theorem k_vec_idx_mut7' {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (l : 
       ok (a7, fun x => alloc.vec.Vec.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: x :: l) (by simpa using h)) := by
   have h1 := k_vec_idx_mut (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l) h 7#usize 7 rfl (by simp)
   simpa [List.set] using h1
-
-private theorem k_slice_idx4' {α : Type} (a0 a1 a2 a3 a4 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: l) h) 4#usize = ok a4 :=
-  k_slice_idx _ h 4#usize 4 rfl (by simp)
-
-private theorem k_slice_idx5' {α : Type} (a0 a1 a2 a3 a4 a5 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: l) h) 5#usize = ok a5 :=
-  k_slice_idx _ h 5#usize 5 rfl (by simp)
-
-private theorem k_slice_idx6' {α : Type} (a0 a1 a2 a3 a4 a5 a6 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: l) h) 6#usize = ok a6 :=
-  k_slice_idx _ h 6#usize 6 rfl (by simp)
-
-private theorem k_slice_idx7' {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (l : List α)
-    (h : (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l).length ≤ Usize.max) :
-    Slice.index_usize (Slice.from (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 :: l) h) 7#usize = ok a7 :=
-  k_slice_idx _ h 7#usize 7 rfl (by simp)
-
-private theorem k_slice_len8' {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α)
-    (h : [a0, a1, a2, a3, a4, a5, a6, a7].length ≤ Usize.max) :
-    Slice.len (Slice.from [a0, a1, a2, a3, a4, a5, a6, a7] h) = 8#usize := by
-  apply UScalar.eq_of_val_eq; rfl
 
 /-! ### 1. `check_header` & `build_segments` -/
 
@@ -389,7 +335,7 @@ theorem intBranchUnbox_build_segments :
   -- node 3: slist[4..4) = []
   rw [loop.eq_1]; simp only [show (3#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx3, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, bind_ok, k_vec_idx4',
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, bind_ok, k_vec_idx4,
     k_cast_u32_usize 4#u32 4#usize rfl, show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, k_prod_cases]
   rw [loop.eq_1]; simp only [show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, bind_ok]
   rfl
@@ -411,7 +357,7 @@ private def intBranchUnboxVDefs : ssa.verify.Defs := {
 private theorem intBranchUnbox_collect_defs :
     ssa.verify.collect_defs intBranchUnboxFn intBranchUnboxSegGraph = ok (some intBranchUnboxVDefs) := by
   unfold ssa.verify.collect_defs ssa.verify.collect_defs_loop
-  simp only [intBranchUnboxFn, intBranchUnboxSegGraph, k_vec_len8']
+  simp only [intBranchUnboxFn, intBranchUnboxSegGraph, k_vec_len8]
   rw [k_vec_resize_u32 8#usize ssa.verify.NONE (by scalar_tac), bind_ok]
   rw [k_vec_resize_i64 8#usize 0#i64 (by scalar_tac), bind_ok]
   simp only [UScalar.ofNatCore_val_eq, List.replicate, k_none_eq]
@@ -431,7 +377,7 @@ private theorem intBranchUnbox_collect_defs :
     k_hcast_usize_i64 0#usize 0#i64 rfl (by decide), ssa.verify.set_defs, ssa.verify.set_defs_loop]
   rw [loop.eq_1]; simp only [ssa.verify.set_defs_loop.body, k_slice_len1,
     show (0#usize < 1#usize) by decide, ↓reduceIte, k_slice_idx0, bind_ok, ssa.verify.set_def, lift,
-    k_cast_u32_usize 0#u32 0#usize rfl, k_vec_len8', show ¬ (0#usize ≥ 8#usize) by decide,
+    k_cast_u32_usize 0#u32 0#usize rfl, k_vec_len8, show ¬ (0#usize ≥ 8#usize) by decide,
     k_vec_idx0, k_none_eq, show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide,
     Bool.false_eq_true, k_vec_idx_mut0, k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
@@ -440,7 +386,7 @@ private theorem intBranchUnbox_collect_defs :
     k_usize_add 0#usize 1#usize 1#usize rfl, k_u32_add 0#u32 0#u32 0#u32 rfl, k_vec_deref,
     k_hcast_usize_i64 1#usize 1#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 1#u32 1#usize rfl, k_vec_len8',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 1#u32 1#usize rfl, k_vec_len8,
     show ¬ (1#usize ≥ 8#usize) by decide, k_vec_idx1,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut1, k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
@@ -451,7 +397,7 @@ private theorem intBranchUnbox_collect_defs :
     k_usize_add 0#usize 2#usize 2#usize rfl, k_u32_add 0#u32 0#u32 0#u32 rfl, k_vec_deref,
     k_hcast_usize_i64 2#usize 2#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 2#u32 2#usize rfl, k_vec_len8',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 2#u32 2#usize rfl, k_vec_len8,
     show ¬ (2#usize ≥ 8#usize) by decide, k_vec_idx2,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut2, k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
@@ -463,7 +409,7 @@ private theorem intBranchUnbox_collect_defs :
     intBranchUnboxBlk1, k_vec_deref]
   -- param v3 -> node 1, pos -1
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 3#u32 3#usize rfl, k_vec_len8',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 3#u32 3#usize rfl, k_vec_len8,
     show ¬ (3#usize ≥ 8#usize) by decide, k_vec_idx3,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut3, k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
@@ -474,41 +420,41 @@ private theorem intBranchUnbox_collect_defs :
     k_usize_add 3#usize 0#usize 3#usize rfl, k_vec_idx3, k_u32_add 1#u32 0#u32 1#u32 rfl,
     k_vec_deref, k_hcast_usize_i64 0#usize 0#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 4#u32 4#usize rfl, k_vec_len8',
-    show ¬ (4#usize ≥ 8#usize) by decide, k_vec_idx4',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 4#u32 4#usize rfl, k_vec_len8,
+    show ¬ (4#usize ≥ 8#usize) by decide, k_vec_idx4,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut4', k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
   -- blk1 instr 1: UnboxI64 5 4 2 (has edge!) -> node 2, pos 1
   rw [loop.eq_1]; simp only [show (1#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok,
-    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4',
+    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4,
     k_u32_add 1#u32 0#u32 1#u32 rfl, k_u32_add 1#u32 1#u32 2#u32 rfl, k_vec_deref,
     k_hcast_usize_i64 1#usize 1#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 5#u32 5#usize rfl, k_vec_len8',
-    show ¬ (5#usize ≥ 8#usize) by decide, k_vec_idx5',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 5#u32 5#usize rfl, k_vec_len8,
+    show ¬ (5#usize ≥ 8#usize) by decide, k_vec_idx5,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut5', k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
     k_usize_add 1#usize 1#usize 2#usize rfl]
   -- blk1 instr 2: v6 -> node 2, pos 2
   rw [loop.eq_1]; simp only [show (2#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx2, bind_ok,
-    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 2#usize 5#usize rfl, k_vec_idx5',
+    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 2#usize 5#usize rfl, k_vec_idx5,
     k_u32_add 1#u32 1#u32 2#u32 rfl, k_vec_deref, k_hcast_usize_i64 2#usize 2#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 6#u32 6#usize rfl, k_vec_len8',
-    show ¬ (6#usize ≥ 8#usize) by decide, k_vec_idx6',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 6#u32 6#usize rfl, k_vec_len8,
+    show ¬ (6#usize ≥ 8#usize) by decide, k_vec_idx6,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut6', k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
     k_usize_add 2#usize 1#usize 3#usize rfl]
   -- blk1 instr 3: v7 -> node 2, pos 3
   rw [loop.eq_1]; simp only [show (3#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx3, bind_ok,
-    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 3#usize 6#usize rfl, k_vec_idx6',
+    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 3#usize 6#usize rfl, k_vec_idx6,
     k_u32_add 1#u32 1#u32 2#u32 rfl, k_vec_deref, k_hcast_usize_i64 3#usize 3#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
-    k_slice_idx0, bind_ok, k_cast_u32_usize 7#u32 7#usize rfl, k_vec_len8',
-    show ¬ (7#usize ≥ 8#usize) by decide, k_vec_idx7',
+    k_slice_idx0, bind_ok, k_cast_u32_usize 7#u32 7#usize rfl, k_vec_len8,
+    show ¬ (7#usize ≥ 8#usize) by decide, k_vec_idx7,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_vec_idx_mut7', k_prod_cases, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
@@ -576,7 +522,7 @@ private theorem intBranchUnbox_dominators :
   -- iter 3: sp=3, (3, 4) < 4 false -> pop 3, post=[3], sp=2
   rw [loop.eq_1]; simp only [show (3#usize > 0#usize) by decide, ↓reduceIte,
     k_usize_sub 3#usize 1#usize 2#usize rfl, bind_ok, k_vec_idx2, k_prod_cases,
-    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4',
+    k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4,
     show ¬ (4#u32 < 4#u32) by decide]
   rw [k_vec_push _ _ _ (by scalar_tac), bind_ok]
   simp only [List.nil_append, bind_ok]
@@ -671,17 +617,17 @@ private theorem intBranchUnbox_dominators :
   -- i = 3 (node 3, plist[2..4) = [0, 1]) -> idom[3] = intersect(1, 0) = 0
   rw [loop.eq_1]; simp only [show (3#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx3, bind_ok,
     k_cast_u32_usize 3#u32 3#usize rfl, k_cast_u32_usize 2#u32 2#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl, show (2#usize < 4#usize) by decide, ↓reduceIte,
     k_vec_idx2, k_cast_u32_usize 0#u32 0#usize rfl, k_vec_idx0,
     show ((0#u32 : U32) != 4294967295#u32) = true by decide, k_usize_add 2#usize 1#usize 3#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl, show (3#usize < 4#usize) by decide, ↓reduceIte,
     k_vec_idx3, k_cast_u32_usize 1#u32 1#usize rfl, k_vec_idx1,
     show ((0#u32 : U32) != 4294967295#u32) = true by decide,
     show ¬ (0#u32 = 4294967295#u32) by decide, k_vec_deref, hinter10 4294967295#u32,
     k_usize_add 3#usize 1#usize 4#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl, show ¬ (4#usize < 4#usize) by decide, ↓reduceIte,
     k_vec_idx3, show ((0#u32 : U32) != 4294967295#u32) = true by decide,
     show ((4294967295#u32 : U32) != 0#u32) = true by decide,
@@ -713,17 +659,17 @@ private theorem intBranchUnbox_dominators :
     show ((1#u32 : U32) != 1#u32) = false by decide, Bool.false_eq_true, k_prod_cases]
   rw [loop.eq_1]; simp only [show (3#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx3, bind_ok,
     k_cast_u32_usize 3#u32 3#usize rfl, k_cast_u32_usize 2#u32 2#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl, show (2#usize < 4#usize) by decide, ↓reduceIte,
     k_vec_idx2, k_cast_u32_usize 0#u32 0#usize rfl, k_vec_idx0,
     show ((0#u32 : U32) != 4294967295#u32) = true by decide, k_usize_add 2#usize 1#usize 3#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl, show (3#usize < 4#usize) by decide, ↓reduceIte,
     k_vec_idx3, k_cast_u32_usize 1#u32 1#usize rfl, k_vec_idx1,
     show ((0#u32 : U32) != 4294967295#u32) = true by decide,
     show ¬ (0#u32 = 4294967295#u32) by decide, k_vec_deref, hinter10 0#u32,
     k_usize_add 3#usize 1#usize 4#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, k_vec_idx4, bind_ok,
     k_cast_u32_usize 4#u32 4#usize rfl, show ¬ (4#usize < 4#usize) by decide, ↓reduceIte,
     k_vec_idx3, show ((0#u32 : U32) != 4294967295#u32) = true by decide,
     show ((0#u32 : U32) != 0#u32) = false by decide, Bool.false_eq_true, k_prod_cases]
@@ -917,7 +863,7 @@ private theorem intBranchUnbox_check_all_uses :
     k_u32_add 0#u32 0#u32 0#u32 rfl, k_vec_deref, k_hcast_usize_i64 2#usize 2#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len2, show (0#usize < 2#usize) by decide, ↓reduceIte,
     k_slice_idx0, bind_ok, ssa.verify.check_use, intBranchUnboxDomInfo, intBranchUnboxVDefs, lift,
-    k_cast_u32_usize 0#u32 0#usize rfl, k_vec_len8', show ¬ (0#usize ≥ 8#usize) by decide,
+    k_cast_u32_usize 0#u32 0#usize rfl, k_vec_len8, show ¬ (0#usize ≥ 8#usize) by decide,
     k_vec_idx0, k_none_eq, show ¬ (0#u32 = 4294967295#u32) by decide,
     show ¬ (0#i64 ≥ 2#i64) by decide, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte, k_slice_idx1, bind_ok,
@@ -949,7 +895,7 @@ private theorem intBranchUnbox_check_all_uses :
     k_usize_add 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok,
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, ssa.verify.check_term_edges,
-    lift, k_cast_u32_usize 2#u32 2#usize rfl, k_vec_len8', show ¬ (2#usize ≥ 8#usize) by decide, k_vec_idx2,
+    lift, k_cast_u32_usize 2#u32 2#usize rfl, k_vec_len8, show ¬ (2#usize ≥ 8#usize) by decide, k_vec_idx2,
     hsameBool, ssa.verify.check_edge_args, ssa.verify.check_args_types,
     ssa.verify.check_args_types_loop, intBranchUnboxBlk1, intBranchUnboxBlk2,
     k_cast_u32_usize 1#u32 1#usize rfl, k_vec_len3, show ¬ (1#usize ≥ 3#usize) by decide, k_vec_idx1,
@@ -984,11 +930,11 @@ private theorem intBranchUnbox_check_all_uses :
   -- blk1 instr 1: UnboxI64 5 4 2 (uses [4], node 1, pos 1; v4 at node 1 pos 0; fail=blk2)
   rw [loop.eq_1]; simp only [show (1#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok,
     k_vec_push0, k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 1#usize 4#usize rfl,
-    k_vec_idx4', k_u32_add 1#u32 0#u32 1#u32 rfl, k_vec_deref,
+    k_vec_idx4, k_u32_add 1#u32 0#u32 1#u32 rfl, k_vec_deref,
     k_hcast_usize_i64 1#usize 1#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
     k_slice_idx0, bind_ok, k_cast_u32_usize 4#u32 4#usize rfl, show ¬ (4#usize ≥ 8#usize) by decide,
-    k_vec_idx4', show ¬ (1#u32 = 4294967295#u32) by decide, show ¬ (0#i64 ≥ 1#i64) by decide,
+    k_vec_idx4, show ¬ (1#u32 = 4294967295#u32) by decide, show ¬ (0#i64 ≥ 1#i64) by decide,
     k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok,
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true,
@@ -998,7 +944,7 @@ private theorem intBranchUnbox_check_all_uses :
   -- blk1 instr 2: ConstSmall 6 1 (no uses)
   rw [loop.eq_1]; simp only [show (2#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx1, k_vec_idx2,
     bind_ok, k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 2#usize 5#usize rfl,
-    k_vec_idx5', k_u32_add 1#u32 1#u32 2#u32 rfl, k_vec_deref,
+    k_vec_idx5, k_u32_add 1#u32 1#u32 2#u32 rfl, k_vec_deref,
     k_hcast_usize_i64 2#usize 2#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len0, show ¬ (0#usize < 0#usize) by decide, ↓reduceIte,
     bind_ok, show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true,
@@ -1006,17 +952,17 @@ private theorem intBranchUnbox_check_all_uses :
   -- blk1 instr 3: Add 7 4 6 none (uses [4, 6], node 2, pos 3; v4 at node 1 doms 2; v6 at node 2 pos 2)
   rw [loop.eq_1]; simp only [show (3#usize < 4#usize) by decide, ↓reduceIte, k_vec_idx1, k_vec_idx3,
     bind_ok, k_vec_push0, k_vec_push1, k_cast_u32_usize 3#u32 3#usize rfl,
-    k_usize_add 3#usize 3#usize 6#usize rfl, k_vec_idx6', k_u32_add 1#u32 1#u32 2#u32 rfl,
+    k_usize_add 3#usize 3#usize 6#usize rfl, k_vec_idx6, k_u32_add 1#u32 1#u32 2#u32 rfl,
     k_vec_deref, k_hcast_usize_i64 3#usize 3#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len2, show (0#usize < 2#usize) by decide, ↓reduceIte,
     k_slice_idx0, bind_ok, k_cast_u32_usize 4#u32 4#usize rfl, show ¬ (4#usize ≥ 8#usize) by decide,
-    k_vec_idx4', show ¬ (1#u32 = 4294967295#u32) by decide, show ¬ (1#u32 = 2#u32) by decide,
+    k_vec_idx4, show ¬ (1#u32 = 4294967295#u32) by decide, show ¬ (1#u32 = 2#u32) by decide,
     k_cast_u32_usize 1#u32 1#usize rfl, k_cast_u32_usize 2#u32 2#usize rfl, k_vec_idx1, k_vec_idx2,
     show ¬ (2#u32 = 4294967295#u32) by decide, show ¬ (1#u32 ≥ 2#u32) by decide,
     show ¬ (3#u32 ≥ 4#u32) by decide, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte, k_slice_idx1, bind_ok,
     ssa.verify.VERIFY_OK, k_cast_u32_usize 6#u32 6#usize rfl, show ¬ (6#usize ≥ 8#usize) by decide,
-    k_vec_idx6', show ¬ (2#u32 = 4294967295#u32) by decide, show ¬ (2#i64 ≥ 3#i64) by decide,
+    k_vec_idx6, show ¬ (2#u32 = 4294967295#u32) by decide, show ¬ (2#i64 ≥ 3#i64) by decide,
     k_usize_add 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok,
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true,
@@ -1027,10 +973,10 @@ private theorem intBranchUnbox_check_all_uses :
     BeamcProofs.Opt.Extracted.Bsm.extend_from_slice_valId_new_eq, k_vec_deref,
     k_vec_len4, show ¬ (4#usize = 0#usize) by decide, k_usize_sub 4#usize 1#usize 3#usize rfl,
     k_vec_idx3, k_cast_u32_usize 3#u32 3#usize rfl, k_usize_add 3#usize 3#usize 6#usize rfl,
-    k_vec_idx6', k_u32_add 1#u32 1#u32 2#u32 rfl, k_hcast_usize_i64 4#usize 4#i64 rfl (by decide)]
+    k_vec_idx6, k_u32_add 1#u32 1#u32 2#u32 rfl, k_hcast_usize_i64 4#usize 4#i64 rfl (by decide)]
   rw [loop.eq_1]; simp only [k_slice_len1, show (0#usize < 1#usize) by decide, ↓reduceIte,
     k_slice_idx0, bind_ok, k_cast_u32_usize 7#u32 7#usize rfl, show ¬ (7#usize ≥ 8#usize) by decide,
-    k_vec_idx7', show ¬ (2#u32 = 4294967295#u32) by decide, show ¬ (3#i64 ≥ 4#i64) by decide,
+    k_vec_idx7, show ¬ (2#u32 = 4294967295#u32) by decide, show ¬ (3#i64 ≥ 4#i64) by decide,
     k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok,
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true,
@@ -1068,9 +1014,9 @@ private theorem intBranchUnbox_check_dom_certificate :
     k_slice_idx0, k_none_eq, show ¬ (0#u32 = 4294967295#u32) by decide,
     show ¬ (7#u32 = 4294967295#u32) by decide, show ¬ (0#u32 ≥ 7#u32) by decide,
     k_cast_u32_usize 0#u32 0#usize rfl, k_cast_u32_usize 7#u32 7#usize rfl,
-    k_slice_len8', show ¬ (7#usize ≥ 8#usize) by decide,
+    k_slice_len8, show ¬ (7#usize ≥ 8#usize) by decide,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
-    k_slice_idx7', k_cast_usize_u32 0#usize 0#u32 rfl,
+    k_slice_idx7, k_cast_usize_u32 0#usize 0#u32 rfl,
     k_slice_update0, k_slice_update7,
     k_usize_add 0#usize 1#usize 1#usize rfl, Bool.true_and, Slice.from_val]
   -- node 1: pre=1, post=4
@@ -1078,9 +1024,9 @@ private theorem intBranchUnbox_check_dom_certificate :
     k_vec_deref_mut, k_prod_cases, k_slice_idx1, show ¬ (1#u32 = 4294967295#u32) by decide,
     show ¬ (4#u32 = 4294967295#u32) by decide, show ¬ (1#u32 ≥ 4#u32) by decide,
     k_cast_u32_usize 1#u32 1#usize rfl, k_cast_u32_usize 4#u32 4#usize rfl,
-    k_slice_len8', show ¬ (4#usize ≥ 8#usize) by decide,
+    k_slice_len8, show ¬ (4#usize ≥ 8#usize) by decide,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
-    k_slice_idx4', k_cast_usize_u32 1#usize 1#u32 rfl,
+    k_slice_idx4, k_cast_usize_u32 1#usize 1#u32 rfl,
     k_slice_update1, k_slice_update4,
     k_usize_add 1#usize 1#usize 2#usize rfl, Bool.true_and, Slice.from_val]
   -- node 2: pre=2, post=3
@@ -1088,7 +1034,7 @@ private theorem intBranchUnbox_check_dom_certificate :
     k_vec_deref_mut, k_prod_cases, k_slice_idx2, show ¬ (2#u32 = 4294967295#u32) by decide,
     show ¬ (3#u32 = 4294967295#u32) by decide, show ¬ (2#u32 ≥ 3#u32) by decide,
     k_cast_u32_usize 2#u32 2#usize rfl, k_cast_u32_usize 3#u32 3#usize rfl,
-    k_slice_len8', show ¬ (3#usize ≥ 8#usize) by decide,
+    k_slice_len8, show ¬ (3#usize ≥ 8#usize) by decide,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
     k_slice_idx3, k_cast_usize_u32 2#usize 2#u32 rfl,
     k_slice_update2, k_slice_update3,
@@ -1098,14 +1044,14 @@ private theorem intBranchUnbox_check_dom_certificate :
     k_vec_deref_mut, k_prod_cases, k_slice_idx3, show ¬ (5#u32 = 4294967295#u32) by decide,
     show ¬ (6#u32 = 4294967295#u32) by decide, show ¬ (5#u32 ≥ 6#u32) by decide,
     k_cast_u32_usize 5#u32 5#usize rfl, k_cast_u32_usize 6#u32 6#usize rfl,
-    k_slice_len8', show ¬ (6#usize ≥ 8#usize) by decide,
+    k_slice_len8, show ¬ (6#usize ≥ 8#usize) by decide,
     show ((4294967295#u32 : U32) != 4294967295#u32) = false by decide, Bool.false_eq_true,
-    k_slice_idx5', k_slice_idx6', k_cast_usize_u32 3#usize 3#u32 rfl,
+    k_slice_idx5, k_slice_idx6, k_cast_usize_u32 3#usize 3#u32 rfl,
     k_slice_update5, k_slice_update6,
     k_usize_add 3#usize 1#usize 4#usize rfl, Bool.true_and, Slice.from_val]
   rw [loop.eq_1]; simp only [show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
   -- loop1: replay events [0, 1, 2, 2, 1, 3, 3, 0]
-  rw [loop.eq_1]; simp only [ssa.verify.check_dom_tree_loop1.body, k_vec_len8',
+  rw [loop.eq_1]; simp only [ssa.verify.check_dom_tree_loop1.body, k_vec_len8,
     show (0#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, ssa.verify.check_dom_event,
     k_none_eq, show ¬ (0#u32 = 4294967295#u32) by decide, lift, k_cast_u32_usize 0#u32 0#usize rfl,
     k_slice_idx0, decide_true, k_prod_cases, Bool.true_and, k_usize_add 0#usize 1#usize 1#usize rfl]
@@ -1127,19 +1073,19 @@ private theorem intBranchUnbox_check_dom_certificate :
     show (1#usize < 4#usize) by decide, show (3#usize < 4#usize) by decide, decide_true,
     show ¬ (2#usize = 3#usize) by decide, show ((2#u32 : U32) != 2#u32) = false by decide,
     Bool.false_eq_true, k_prod_cases, Bool.true_and, k_usize_add 3#usize 1#usize 4#usize rfl]
-  rw [loop.eq_1]; simp only [show (4#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx4', bind_ok,
+  rw [loop.eq_1]; simp only [show (4#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx4, bind_ok,
     show ¬ (1#u32 = 4294967295#u32) by decide, show ¬ (1#u32 = 0#u32) by decide,
     k_cast_u32_usize 1#u32 1#usize rfl, k_cast_u32_usize 0#u32 0#usize rfl,
     k_cast_u32_usize 7#u32 7#usize rfl, k_slice_idx1, k_slice_idx0, k_slice_len4,
     show (0#usize < 4#usize) by decide, show (4#usize < 7#usize) by decide, decide_true,
     show ¬ (1#usize = 4#usize) by decide, show ((1#u32 : U32) != 1#u32) = false by decide,
     Bool.false_eq_true, k_prod_cases, Bool.true_and, k_usize_add 4#usize 1#usize 5#usize rfl]
-  rw [loop.eq_1]; simp only [show (5#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx5', bind_ok,
+  rw [loop.eq_1]; simp only [show (5#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx5, bind_ok,
     show ¬ (3#u32 = 4294967295#u32) by decide, show ¬ (0#u32 = 4294967295#u32) by decide,
     k_cast_u32_usize 3#u32 3#usize rfl, k_cast_u32_usize 5#u32 5#usize rfl, k_slice_idx3,
     show ((3#u32 : U32) != 0#u32) = true by decide, decide_true, k_prod_cases, Bool.true_and,
     k_usize_add 5#usize 1#usize 6#usize rfl]
-  rw [loop.eq_1]; simp only [show (6#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx6', bind_ok,
+  rw [loop.eq_1]; simp only [show (6#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx6, bind_ok,
     show ¬ (3#u32 = 4294967295#u32) by decide, show ¬ (3#u32 = 0#u32) by decide,
     k_cast_u32_usize 3#u32 3#usize rfl, k_cast_u32_usize 5#u32 5#usize rfl,
     k_cast_u32_usize 0#u32 0#usize rfl, k_cast_u32_usize 7#u32 7#usize rfl,
@@ -1147,7 +1093,7 @@ private theorem intBranchUnbox_check_dom_certificate :
     show (0#usize < 4#usize) by decide, show (6#usize < 7#usize) by decide, decide_true,
     show ¬ (5#usize = 6#usize) by decide, show ((3#u32 : U32) != 3#u32) = false by decide,
     Bool.false_eq_true, k_prod_cases, Bool.true_and, k_usize_add 6#usize 1#usize 7#usize rfl]
-  rw [loop.eq_1]; simp only [show (7#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx7', bind_ok,
+  rw [loop.eq_1]; simp only [show (7#usize < 8#usize) by decide, ↓reduceIte, k_vec_idx7, bind_ok,
     show ¬ (0#u32 = 4294967295#u32) by decide, k_cast_u32_usize 0#u32 0#usize rfl, k_slice_idx0,
     show ¬ (0#usize = 7#usize) by decide, show ((0#u32 : U32) != 0#u32) = false by decide,
     Bool.false_eq_true, k_prod_cases, Bool.true_and, k_usize_add 7#usize 1#usize 8#usize rfl]
@@ -1197,7 +1143,7 @@ private theorem intBranchUnbox_check_dom_certificate :
   -- node 3: succs []
   rw [loop.eq_1]; simp only [show (3#usize < 4#usize) by decide, ↓reduceIte, k_slice_idx3, bind_ok,
     show ¬ (5#u32 = 4294967295#u32) by decide, k_vec_idx3, k_cast_u32_usize 4#u32 4#usize rfl]
-  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, bind_ok, k_vec_idx4',
+  rw [loop.eq_1]; simp only [k_usize_add 3#usize 1#usize 4#usize rfl, bind_ok, k_vec_idx4,
     k_cast_u32_usize 4#u32 4#usize rfl, show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, Bool.true_and]
   rw [loop.eq_1]; simp only [show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, bind_ok]
 
