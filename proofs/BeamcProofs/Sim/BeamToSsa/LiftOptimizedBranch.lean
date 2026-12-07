@@ -4,6 +4,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
+import BeamcProofs.Sim.BeamToSsa.LiftEdgeLabel
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 
@@ -215,7 +216,12 @@ private theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
     ∃ site : LiftMixed.FramePlacement (core plan.ctx.atoms.names)
       (tagStates hit tag).1.frame (tagStates hit tag).2.frame,
       site.state = tag.frameState plan mc ∧ site.block = tag.block ∧ site.bytecode = tag.index ∧
-        site.context = context ∧ site.lifted.input.m = beamModule := by
+        site.context = context ∧ site.lifted.input.m = beamModule ∧
+        site.fn = function ∧ site.visited = visited ∧ site.base = 0 ∧ site.entry = function.blocks.val[0] ∧
+        site.lifted.emitted.blocks = blocks ∧
+        site.lifted.input = ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc,
+          alloc.vec.Vec.deref plan.literals⟩ ∧
+        ∀ other : Site, site.lifted.emitsIn other.block other.index (other.frameState plan mc) := by
   obtain ⟨lifted, inputEq, emittedEq, emission⟩ := emitted_sites plan mc literals
   refine ⟨{
     fn := function
@@ -267,7 +273,8 @@ private theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
     targetPc := by cases tag <;> with_unfolding_all rfl
     registers := ?_
     registerWidth := by cases tag <;> exact ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := by cases tag <;> exact ⟨.nil, rfl, rfl⟩ }, rfl, rfl, rfl, rfl, ?_⟩
+    handlers := by cases tag <;> exact ⟨.nil, rfl, rfl⟩ }, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl,
+      emittedEq, inputEq, emission⟩
   swap
   · rw [inputEq]
   constructor
@@ -286,23 +293,56 @@ private theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
     have : i < 0 := by cases tag <;> exact range
     omega
 
+open scoped LiftOptimizedEcho.Fixture.Evaluation in
+/-- The select's production edge lands on its destination label. The
+destination block start, live registers and handler stack come from the
+generic `FramePlacement.edge_label`; the fixture supplies the concrete rows. -/
 private theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (literals : plan.literals.val = []) (hit : Bool) :
     LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (beamState hit 2).frame (ssaState hit 3).frame := by
+  obtain ⟨site, st, _, _, ctx, m, fn, vis, base, entry, emittedEq, inputEq, emission⟩ :=
+    placement plan mc literals hit .branch
+  have fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val := by
+    rw [emittedEq]; with_unfolding_all decide
+  have edge (dest : Usize) (inside : dest = 2#usize ∨ dest = 3#usize) :
+      BeamcCore.Lift.ssa.lift.FnLift.edge_args site.state site.lifted.input dest none 3#usize =
+      ok (Aeneas.Std.core.result.Result.Ok (vec [])) := by
+    rw [st, inputEq]
+    rcases System.Platform.numBits_eq with bits | bits <;> rcases inside with rfl | rfl
+    all_goals finish_lift_reduction
   cases hit
-  · obtain ⟨site, st, b, ix, ctx, m⟩ := placement plan mc literals false .defaultMove
-    refine ⟨site, 4#usize, ⟨1#u16, vec [.Unsigned 4#u64]⟩, ?_, ?_, ?_, ?_, rfl⟩
-    · rw [st, b]; rfl
-    · rw [ix]; rfl
-    · rw [ctx]; with_unfolding_all rfl
-    · rw [m]; rfl
-  · obtain ⟨site, st, b, ix, ctx, m⟩ := placement plan mc literals true .hitMove
-    refine ⟨site, 7#usize, ⟨1#u16, vec [.Unsigned 3#u64]⟩, ?_, ?_, ?_, ?_, rfl⟩
-    · rw [st, b]; rfl
-    · rw [ix]; rfl
-    · rw [ctx]; with_unfolding_all rfl
-    · rw [m]; rfl
-
+  · refine LiftMixed.FramePlacement.edge_label site (dest := 2#usize) (label := 4#usize) (id := 3#u32)
+      (before := Site.defaultMove.prefixRow) (original := Site.defaultMove.original)
+      (instruction := ⟨1#u16, vec [.Unsigned 4#u64]⟩) (writes := []) fits (edge 2#usize (.inl rfl)) (emission .defaultMove) (by rfl) rfl (by rfl) (by rfl) rfl
+      (by rw [emittedEq]; rfl) ?_ (by rw [st]; rfl) ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
+      (by rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [m]; rfl) rfl
+      rfl rfl ?_ rfl rfl
+    · rw [emittedEq, ← visitedRows]
+      change 3#u32 ≠ ssa.verify.NONE
+      with_unfolding_all decide
+    · intro dense final rank row
+      rw [vis] at rank
+      obtain rfl : dense = 2#u32 := UScalar.eq_of_val_eq (by rw [rank]; with_unfolding_all rfl)
+      rw [fn] at row
+      obtain rfl := Option.some.inj (row.symm.trans rfl)
+      rw [fn, base]
+      with_unfolding_all rfl
+  · refine LiftMixed.FramePlacement.edge_label site (dest := 3#usize) (label := 7#usize) (id := 4#u32)
+      (before := Site.hitMove.prefixRow) (original := Site.hitMove.original)
+      (instruction := ⟨1#u16, vec [.Unsigned 3#u64]⟩) (writes := []) fits (edge 3#usize (.inr rfl)) (emission .hitMove) (by rfl) rfl (by rfl) (by rfl) rfl
+      (by rw [emittedEq]; rfl) ?_ (by rw [st]; rfl) ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
+      (by rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [m]; rfl) rfl
+      rfl rfl ?_ rfl rfl
+    · rw [emittedEq, ← visitedRows]
+      change 2#u32 ≠ ssa.verify.NONE
+      with_unfolding_all decide
+    · intro dense final rank row
+      rw [vis] at rank
+      obtain rfl : dense = 3#u32 := UScalar.eq_of_val_eq (by rw [rank]; with_unfolding_all rfl)
+      rw [fn] at row
+      obtain rfl := Option.some.inj (row.symm.trans rfl)
+      rw [fn, base]
+      with_unfolding_all rfl
 
 private theorem renamedStart (names : LiftSourceNames.ModuleNames) (hit : Bool) :
     LiftRename.state (LiftRename.forward names) (beamState hit 0) = beamState hit 0 := by

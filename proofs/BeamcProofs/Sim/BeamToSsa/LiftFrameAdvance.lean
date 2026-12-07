@@ -234,11 +234,12 @@ theorem LinkedLift.entry_registers {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (path : LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, dest))
     (started : LiftLiteral.BlockStarts blockIn dest start)
     (numbered : blockIn.ssa_of.val[dest.val]? = some id) (atRow : blockIn.blocks.val[id.val]? = some row)
-    (sameLayout : blockIn.lay = state.lay)
+    (stateLay : state.lay = lifted.start.lay)
     (writes : ∀ (k : Nat) parameter argument, row.params.val[k]? = some parameter →
       arguments.val[k]? = some argument →
       written (CoreToFullSsa.slot entry parameter) = target (CoreToFullSsa.slot entry argument)) :
     LiftFrame.RegistersAgree start.1 entry source written := by
+  have sameLayout : blockIn.lay = state.lay := (LiftEmissionGrowth.function_steps_grow path).1.trans stateLay.symm
   obtain ⟨slots, recorded, _, _⟩ := LiftCfgSim.lifted_edge_arguments edge
   have blockRows := (LiftEmissionGrowth.function_steps_frame path).1
   have atSlots : blockIn.param_regs.val[dest.val]? = some slots := by
