@@ -174,7 +174,9 @@ remove_handler(Id) ->
 set_handler_config(Id, Config) when is_map(Config) ->
     case get_handler_config(Id) of
         {ok, Old} ->
-            New = Config#{id => Id, module => maps:get(module, Old)},
+            New = maps:merge(#{level => all, filter_default => log, filters => [],
+                               formatter => {logger_formatter, #{}}},
+                             Config#{id => Id, module => maps:get(module, Old)}),
             persistent_term:put(?HANDLERS_KEY, (handlers())#{Id => New}),
             ok;
         Err -> Err

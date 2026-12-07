@@ -624,8 +624,9 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
 def app_spec_terms(dirs: list[Path]) -> list[str]:
     """`.app` resource terms (verbatim Erlang source, first definition wins) embedded in
     the entry so the closed-world `application` adapter can start apps like OTP does.
-    kernel/stdlib are boot applications and never re-registered."""
-    seen, terms = {"kernel", "stdlib"}, []
+    kernel/stdlib specs only feed get_key/loaded_applications: the adapter always treats
+    them as running."""
+    seen, terms = set(), []
     for d in dirs:
         for f in sorted(Path(d).glob("*.app")):
             app = f.stem

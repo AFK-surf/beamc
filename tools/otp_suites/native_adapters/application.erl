@@ -8,11 +8,14 @@
 %%
 %% Applications whose resource spec was registered with load({application, App, Props})
 %% (e.g. by a generated closed-world entry that embeds the `.app` terms it was built with)
-%% are started like OTP does: `applications` and `included_applications` first, `env`
-%% defaults applied, then `Mod:start(normal, Args)` run from a dedicated master process
-%% that traps exits. Starting is idempotent and never loads code. kernel and stdlib are
-%% always running (beamrt boots them). Any other application without a registered spec
-%% reports {error, {closed_world, App}}.
+%% are started like OTP does: `applications` first (`optional_applications` only when
+%% they are known), `env` defaults applied at load, then `Mod:start(normal, Args)` run
+%% from a dedicated master process that traps exits; stop/1 shuts the tree down through
+%% that master. A small registered controller process (`beamc_app_ctl`, spawned on
+%% demand, no gen_* dependency) serialises every state change, so concurrent starts of
+%% one application run its callback once. Starting never loads code. kernel, stdlib and
+%% sasl are always running. Any other application without a registered spec reports
+%% {error, {closed_world, App}}.
 -module(application).
 -export([start/1, start/2, stop/1, load/1, load/2, unload/1,
          ensure_started/1, ensure_started/2,
@@ -26,22 +29,135 @@
 -define(SPEC(App), {beamc_app_spec, App}).
 -define(SPECS, beamc_app_specs).
 -define(STARTED, beamc_app_started).
--define(BOOT_APPS, [kernel, stdlib]).
+-define(MASTER(Pid), {beamc_app_master, Pid}).
+-define(ALWAYS_STARTED, [kernel, stdlib, sasl]).
+-define(CTL, beamc_app_ctl).
+-define(STOP_TIMEOUT, 5000).
+
+%% ---------------------------------------------------------------- controller
+
+%% Serialises loads, start claims, start results, stops and master deaths. Readers use
+%% the persistent_term copies directly; only the controller writes them.
+ctl() ->
+    case whereis(?CTL) of
+        undefined ->
+            Self = self(),
+            Ref = make_ref(),
+            spawn(fun() ->
+                          Ok = try register(?CTL, self())
+                               catch error:badarg -> false
+                               end,
+                          Self ! {Ref, ctl_ready},
+                          case Ok of
+                              true -> ctl_loop(#{});
+                              false -> ok
+                          end
+                  end),
+            receive {Ref, ctl_ready} -> ok end,
+            case whereis(?CTL) of
+                undefined -> ctl();
+                Pid -> Pid
+            end;
+        Pid -> Pid
+    end.
+
+call(Req) ->
+    Ctl = ctl(),
+    MRef = erlang:monitor(process, Ctl),
+    Ctl ! {beamc_app_call, self(), MRef, Req},
+    receive
+        {MRef, Reply} ->
+            erlang:demonitor(MRef, [flush]),
+            Reply;
+        {'DOWN', MRef, process, _, Reason} ->
+            {error, {application_controller_down, Reason}}
+    end.
+
+%% Starting: #{App => [{From, Ref}]} of callers waiting for an in-flight start.
+ctl_loop(Starting) ->
+    receive
+        {beamc_app_call, From, Ref, Req} ->
+            ctl_loop(ctl_handle(Req, From, Ref, Starting));
+        {'DOWN', _MRef, process, Master, _Reason} ->
+            master_gone(Master),
+            ctl_loop(Starting);
+        _ ->
+            ctl_loop(Starting)
+    end.
+
+ctl_handle({load, App, Props}, From, Ref, Starting) ->
+    Reply = case spec(App) of
+                undefined ->
+                    persistent_term:put(?SPEC(App), Props),
+                    persistent_term:put(?SPECS, [App | persistent_term:get(?SPECS, [])]),
+                    apply_env_defaults(App, proplists:get_value(env, Props, [])),
+                    ok;
+                _ -> {error, {already_loaded, App}}
+            end,
+    From ! {Ref, Reply},
+    Starting;
+ctl_handle({claim, App}, From, Ref, Starting) ->
+    case is_started(App) of
+        true -> From ! {Ref, started}, Starting;
+        false ->
+            case maps:find(App, Starting) of
+                {ok, Waiters} -> Starting#{App := [{From, Ref} | Waiters]};
+                error -> From ! {Ref, go}, Starting#{App => []}
+            end
+    end;
+ctl_handle({done, App, Result, Master}, From, Ref, Starting) ->
+    case Result of
+        ok ->
+            case is_pid(Master) of
+                true -> erlang:monitor(process, Master);
+                false -> ok
+            end,
+            persistent_term:put(?STARTED, started() ++ [{App, Master}]);
+        _ -> ok
+    end,
+    Reply = case Result of ok -> started; _ -> Result end,
+    [W ! {WRef, Reply} || {W, WRef} <- maps:get(App, Starting, [])],
+    From ! {Ref, ok},
+    maps:remove(App, Starting);
+ctl_handle({stop, App}, From, Ref, Starting) ->
+    Reply = case lists:keyfind(App, 1, started()) of
+                false ->
+                    case lists:member(App, ?ALWAYS_STARTED) orelse spec(App) =:= undefined of
+                        true -> ok;  % unregistered apps keep the old stop/1 contract
+                        false -> {error, {not_started, App}}
+                    end;
+                {App, Master} ->
+                    stop_master(Master),
+                    persistent_term:put(?STARTED, lists:keydelete(App, 1, started())),
+                    ok
+            end,
+    From ! {Ref, Reply},
+    Starting.
+
+stop_master(Master) when is_pid(Master) ->
+    MRef = erlang:monitor(process, Master),
+    Master ! {beamc_app_stop, self(), MRef},
+    receive
+        {MRef, stopped} -> erlang:demonitor(MRef, [flush]);
+        {'DOWN', MRef, process, Master, _} -> ok
+    after ?STOP_TIMEOUT + 1000 ->
+        exit(Master, kill),
+        erlang:demonitor(MRef, [flush])
+    end,
+    persistent_term:erase(?MASTER(Master)),
+    ok;
+stop_master(_) -> ok.
+
+master_gone(Master) ->
+    persistent_term:erase(?MASTER(Master)),
+    persistent_term:put(?STARTED, [E || {_, M} = E <- started(), M =/= Master]).
 
 %% ---------------------------------------------------------------- loading
 
 load(App) -> load(App, []).
 
 load({application, App, Props}, _Distributed) when is_atom(App), is_list(Props) ->
-    case persistent_term:get(?SPEC(App), undefined) of
-        undefined ->
-            persistent_term:put(?SPEC(App), Props),
-            persistent_term:put(?SPECS, [App | persistent_term:get(?SPECS, [])]),
-            apply_env_defaults(App, proplists:get_value(env, Props, [])),
-            ok;
-        _ ->
-            {error, {already_loaded, App}}
-    end;
+    call({load, App, Props});
 load(crypto, _Distributed) ->
     case code:is_loaded(crypto) of
         false -> {error, {closed_world, crypto}};
@@ -74,7 +190,7 @@ start(App, Type) when is_atom(App) ->
                                     not is_started(A),
                                     not (lists:member(A, Optional) andalso spec(A) =:= undefined)],
                     case Missing of
-                        [] -> start_registered(App, Props, Type);
+                        [] -> claim_and_start(App, Props, Type);
                         [A | _] -> {error, {not_started, A}}
                     end
             end
@@ -87,11 +203,22 @@ start_unregistered(crypto) ->
     end;
 start_unregistered(App) -> {error, {closed_world, App}}.
 
+%% The controller hands the start to exactly one caller; concurrent callers wait for its
+%% result. The callback itself runs outside the controller, so a start callback may call
+%% back into this module (e.g. start its own dependencies) without deadlocking.
+claim_and_start(App, Props, Type) ->
+    case call({claim, App}) of
+        started -> {error, {already_started, App}};
+        go ->
+            {Result, Master} = start_registered(App, Props, Type),
+            ok = call({done, App, Result, Master}),
+            Result;
+        {error, _} = Err -> Err
+    end.
+
 start_registered(App, Props, _Type) ->
     case proplists:get_value(mod, Props) of
-        undefined ->
-            mark_started(App, undefined),
-            ok;
+        undefined -> {ok, undefined};
         {Mod, Args} ->
             Parent = self(),
             Ref = make_ref(),
@@ -100,21 +227,20 @@ start_registered(App, Props, _Type) ->
             receive
                 {Ref, ok} ->
                     erlang:demonitor(MRef, [flush]),
-                    mark_started(App, Master),
-                    ok;
+                    {ok, Master};
                 {Ref, {error, Reason}} ->
                     erlang:demonitor(MRef, [flush]),
-                    {error, {Reason, {Mod, start, [normal, Args]}}};
+                    {{error, {Reason, {Mod, start, [normal, Args]}}}, undefined};
                 {'DOWN', MRef, process, Master, Reason} ->
-                    {error, {Reason, {Mod, start, [normal, Args]}}}
+                    {{error, {Reason, {Mod, start, [normal, Args]}}}, undefined}
             end
     end.
 
 %% Plays application_master: owns the top supervisor link so a crashing application
-%% never takes the caller down, and keeps the started tree alive.
+%% never takes the caller down, keeps the started tree alive, and shuts it down on stop.
 master(Parent, Ref, App, Mod, Args) ->
     process_flag(trap_exit, true),
-    persistent_term:put({beamc_app_master, self()}, App),
+    persistent_term:put(?MASTER(self()), App),
     Result = try Mod:start(normal, Args) of
                  {ok, Pid} when is_pid(Pid) -> {ok, Pid};
                  {ok, Pid, _State} when is_pid(Pid) -> {ok, Pid};
@@ -126,32 +252,34 @@ master(Parent, Ref, App, Mod, Args) ->
     case Result of
         {ok, Top} ->
             Parent ! {Ref, ok},
-            master_loop(App, Top);
+            master_loop(Top);
         {error, _} = Err ->
+            persistent_term:erase(?MASTER(self())),
             Parent ! {Ref, Err}
     end.
 
-%% Only the top supervisor's death ends the application; EXITs from other processes the
-%% start callback happened to link (helpers, tasks) are absorbed, so the master never
-%% exits and takes the supervision tree down with it.
-master_loop(App, Top) ->
+%% Only the top supervisor's death ends the application (the master then exits and the
+%% controller's monitor drops it); EXITs from other processes the start callback happened
+%% to link are absorbed.
+master_loop(Top) ->
     receive
-        {'EXIT', Top, _Reason} ->
-            persistent_term:put(?STARTED, lists:keydelete(App, 1, started())),
-            master_idle();
-        _ -> master_loop(App, Top)
+        {'EXIT', Top, _Reason} -> ok;
+        {beamc_app_stop, From, Ref} ->
+            exit(Top, shutdown),
+            receive
+                {'EXIT', Top, _} -> ok
+            after ?STOP_TIMEOUT ->
+                exit(Top, kill),
+                receive {'EXIT', Top, _} -> ok after 1000 -> ok end
+            end,
+            From ! {Ref, stopped};
+        _ -> master_loop(Top)
     end.
-
-master_idle() ->
-    receive _ -> master_idle() end.
 
 started() -> persistent_term:get(?STARTED, []).
 
 is_started(App) ->
-    lists:member(App, ?BOOT_APPS) orelse lists:keymember(App, 1, started()).
-
-mark_started(App, Master) ->
-    persistent_term:put(?STARTED, started() ++ [{App, Master}]).
+    lists:member(App, ?ALWAYS_STARTED) orelse lists:keymember(App, 1, started()).
 
 apply_env_defaults(App, Env) ->
     lists:foreach(
@@ -163,9 +291,7 @@ apply_env_defaults(App, Env) ->
          (_) -> ok
       end, Env).
 
-stop(App) ->
-    persistent_term:put(?STARTED, lists:keydelete(App, 1, started())),
-    ok.
+stop(App) -> call({stop, App}).
 
 ensure_started(App) -> ensure_started(App, temporary).
 ensure_started(sasl, _Type) -> ok;
@@ -192,7 +318,7 @@ ensure_all_list([App | Rest], Type, Acc) ->
         {error, _} = Err -> Err
     end.
 
-%% Depth-first over `applications` + `included_applications`; Visiting guards cycles.
+%% Depth-first over `applications`; Visiting guards cycles.
 ensure_one(App, Type, Visiting, Acc) ->
     case is_started(App) of
         true -> {ok, Acc};
@@ -314,17 +440,25 @@ get_key(App, Key) ->
         Props ->
             case lists:keyfind(Key, 1, Props) of
                 {Key, Val} -> {ok, Val};
-                false -> {ok, key_default(Key)}
+                false -> key_default(Key)
             end
     end.
 
-key_default(description) -> "";
-key_default(vsn) -> "";
-key_default(id) -> [];
-key_default(env) -> [];
-key_default(mod) -> [];
-key_default(start_phases) -> undefined;
-key_default(_) -> [].
+%% OTP's defaults for the standard resource keys; any other key is undefined.
+key_default(description) -> {ok, ""};
+key_default(id) -> {ok, ""};
+key_default(vsn) -> {ok, ""};
+key_default(modules) -> {ok, []};
+key_default(maxP) -> {ok, infinity};
+key_default(maxT) -> {ok, infinity};
+key_default(registered) -> {ok, []};
+key_default(included_applications) -> {ok, []};
+key_default(optional_applications) -> {ok, []};
+key_default(applications) -> {ok, []};
+key_default(env) -> {ok, []};
+key_default(mod) -> {ok, []};
+key_default(start_phases) -> {ok, undefined};
+key_default(_) -> undefined.
 
 get_all_key() ->
     case get_application() of
@@ -349,7 +483,7 @@ get_application() ->
 
 find_master([]) -> undefined;
 find_master([P | Rest]) when is_pid(P) ->
-    case persistent_term:get({beamc_app_master, P}, undefined) of
+    case persistent_term:get(?MASTER(P), undefined) of
         undefined -> find_master(Rest);
         App -> {ok, App}
     end;
@@ -364,7 +498,7 @@ get_application(Pid) when is_pid(Pid) ->
     case Pid =:= self() of
         true -> get_application();
         false ->
-            case persistent_term:get({beamc_app_master, Pid}, undefined) of
+            case persistent_term:get(?MASTER(Pid), undefined) of
                 undefined -> undefined;
                 App -> {ok, App}
             end
@@ -378,13 +512,13 @@ get_application(Module) when is_atom(Module) ->
     end.
 
 which_applications() ->
-    [{App, desc(App), vsn(App)} || App <- ?BOOT_APPS ++ [A || {A, _} <- started()]].
+    [{App, desc(App), vsn(App)} || App <- [kernel, stdlib] ++ [A || {A, _} <- started()]].
 
 which_applications(_Timeout) -> which_applications().
 
 loaded_applications() ->
     Registered = persistent_term:get(?SPECS, []),
-    [{App, desc(App), vsn(App)} || App <- lists:usort(?BOOT_APPS ++ Registered)].
+    [{App, desc(App), vsn(App)} || App <- lists:usort([kernel, stdlib] ++ Registered)].
 
 desc(App) ->
     case spec(App) of
