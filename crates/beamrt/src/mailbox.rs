@@ -748,7 +748,13 @@ impl MsgQueue {
             let idx = i as usize;
             self.free_head = self.nodes[idx].next;
             self.nodes[idx] = node;
-            self.frags[idx] = msg.frag;
+            debug_assert!(self.frags[idx].is_empty() && self.frags[idx].mso.is_empty());
+            // SAFETY: `unlink` and `clear` always leave free slots as `HeapFrag::default()`
+            // (empty chunks + empty MSO, owning no heap resources), so overwriting in place
+            // skips a redundant `Drop::drop` check on every message allocation.
+            unsafe {
+                std::ptr::write(&mut self.frags[idx], msg.frag);
+            }
             i
         } else {
             self.nodes.push(node);
