@@ -54,12 +54,28 @@ helper_module =
           end
         end
 
-      for {module, binary} <- Code.compile_quoted(quoted, helper) do
-        File.write!(Path.join(outdir, Atom.to_string(module) <> ".beam"), binary)
-      end
+      # A top-level form that only compiles at the top level of a script (a module
+      # attribute, defmacro, ...) cannot move into run/0: then the side effects are not
+      # replayed (recorded in the prep term) instead of failing the whole package.
+      try do
+        for {module, binary} <- Code.compile_quoted(quoted, helper) do
+          File.write!(Path.join(outdir, Atom.to_string(module) <> ".beam"), binary)
+        end
 
-      BeamcCraterTestHelper
+        BeamcCraterTestHelper
+      rescue
+        e ->
+          IO.puts(:stderr, "crater: test_helper side effects not replayed: " <>
+            Exception.message(e))
+          {:not_replayed, Exception.message(e)}
+      end
     end
+  end
+
+{helper_module, helper_error} =
+  case helper_module do
+    {:not_replayed, msg} -> {nil, msg}
+    m -> {m, nil}
   end
 
 in_memory =
@@ -99,6 +115,7 @@ term = %{
   modules: tests,
   exunit_config: config,
   test_helper_module: helper_module,
+  test_helper_error: helper_error,
   in_memory_helper_modules: Enum.sort(in_memory),
   files: files
 }

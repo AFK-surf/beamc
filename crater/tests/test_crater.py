@@ -559,5 +559,44 @@ class AntiFalseGreenTests(unittest.TestCase):
         self.assertEqual(self.outcome("gleam", empty, 1)[0], "zero_tests")
 
 
+class HostOtpTests(unittest.TestCase):
+    def test_erl_value_ignores_runtime_noise_on_stdout(self):
+        # An OTP without libsctp prints an ESOCK warning on stdout at boot.
+        with tempfile.TemporaryDirectory() as d:
+            erl = Path(d) / "erl"
+            erl.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                printf '=ESOCK WARNING MSG==== 07-Dec-2026 ===\\r\\n'
+                printf '[UNIX-ESSIO] Failed open sctp dynamic library: libsctp.so.1\\r\\n'
+                printf '\\nCRATER_VALUE</opt/otp/lib/erlang>CRATER_VALUE\\n'
+                """))
+            erl.chmod(0o755)
+            self.assertEqual(rc.erl_value(str(erl), "code:root_dir()"), "/opt/otp/lib/erlang")
+
+    @unittest.skipUnless(have("erl"), "erl not on PATH")
+    def test_erl_value_on_the_host(self):
+        self.assertTrue(Path(rc.erl_value(shutil.which("erl"), "code:root_dir()"), "lib").is_dir())
+
+
+class CaveatTests(unittest.TestCase):
+    def test_caveats(self):
+        self.assertEqual(rc.caveats({"otp": {"test_helper": "ok"}, "target": {}}), [])
+        rec = {"otp": {"first_attempt": {"tests_failed": 2}, "test_helper": "ok"},
+               "target": {"test_helper": "{error,undef,[]}"},
+               "test_helper_not_replayed": "invalid attribute"}
+        self.assertEqual(rc.caveats(rec), ["otp_retried", "test_helper_not_replayed",
+                                           "test_helper_failed:target"])
+
+    def test_report_shows_caveats(self):
+        plan = {"mode": "check-only", "tier": "smoke", "ecosystem": "all",
+                "packages": ["a"], "shards": [{"index": 0}]}
+        res = [{"id": "a", "ecosystem": "elixir", "status": "test_fail", "comparable": True,
+                "otp": {"status": "pass"}, "target": {"status": "test_fail"},
+                "caveats": ["otp_retried"]}]
+        md, _ = report.render(plan, res, report.check_complete(plan, res), [])
+        self.assertIn("| otp_retried |", md)
+        self.assertIn("Caveats:", md)
+
+
 if __name__ == "__main__":
     unittest.main()

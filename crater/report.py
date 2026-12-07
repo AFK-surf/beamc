@@ -202,8 +202,8 @@ def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
             ex = g["example"][:100].replace("|", "\\|").replace("`", "'")
             lines.append(f"| {pid} | {'beamc' if side == 'target' else 'OTP'} | {g['count']} | `{sig}` | {ex} |")
     lines += ["", "## Packages", "",
-              "| package | eco | status | OTP tests | beamc tests passed/total | compile | stripped ELF | run | peak RSS |",
-              "|---|---|---|---|---|---|---|---|---|"]
+              "| package | eco | status | OTP tests | beamc tests passed/total | compile | stripped ELF | run | peak RSS | caveats |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: (r.get("ecosystem", ""), r["id"])):
         o = r.get("otp") or {}
         t = r.get("target") or {}
@@ -215,9 +215,17 @@ def render(plan: dict, results: list[dict], comp: dict, problems: list[str],
             f"{str(t.get('compile_ms')) + ' ms' if t.get('compile_ms') is not None else '—'} | "
             f"{mib(t.get('stripped_elf_bytes'))} | "
             f"{str(t.get('run_ms')) + ' ms' if t.get('run_ms') is not None else '—'} | "
-            f"{'—' if rss is None else f'{rss / 1024:.1f} MB'} |")
+            f"{'—' if rss is None else f'{rss / 1024:.1f} MB'} | "
+            f"{', '.join(r.get('caveats') or []) or '—'} |")
     for mid in comp["missing"]:
-        lines.append(f"| {mid} | ? | **missing** | — | — | — | — | — | — |")
+        lines.append(f"| {mid} | ? | **missing** | — | — | — | — | — | — | — |")
+    flagged = [r for r in results if r.get("caveats")]
+    if flagged:
+        lines += ["", "Caveats: `otp_retried` = OTP passed only on its retry (beamc is not "
+                  "retried, so a timing-sensitive failure there may not be a regression); "
+                  "`test_helper_not_replayed` = test_helper.exs side effects could not be "
+                  "compiled and ran on neither engine; `test_helper_failed:<engine>` = they "
+                  "raised on that engine."]
     return "\n".join(lines) + "\n", report
 
 
