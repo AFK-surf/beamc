@@ -1,6 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallEmission
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallSsa
-import BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
+import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 
@@ -85,32 +85,40 @@ private theorem visited_rows (i : Nat) :
 private def context : Frontend.Context :=
   (Frontend.moduleContext linkage beamModule []).get (by with_unfolding_all rfl)
 
-private def sourceResume (value : FullVal) : Frame :=
-  { (sourceCaller value).frame with regs := (sourceCaller value).frame.regs.write 0 .nil }
-private def targetResume (value : FullVal) : Frame :=
-  let before := ssaBeforeCall .lifted value 0
-  { before.advance.frame with regs := before.frame.regs.write 6 .nil }
+local elab "callerEmission% " helper:ident : term =>
+  return Lean.mkConst (Lean.mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftTryCallEmission
+    (`BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall ++ helper.getId))
 
-private def placement (value : FullVal) :
-    FramePlacement (core atomVector) (sourceResume value) (targetResume value) where
+private def callCursor : BeamcCore.Lift.ssa.lift.FnLift := callerEmission% beforeCall
+
+/-- The protected CALL is the fifth instruction of the emitted body block. -/
+private theorem call_emits : linked.emitsIn 1#usize 7#usize callCursor :=
+  ⟨2#usize, callerEmission% afterInfo, callerEmission% afterBody, (callerEmission% beforeBody, 3#usize),
+    (callerEmission% afterBody, 11#usize), callerEmission% info_schedule, callerEmission% body_emit, rfl,
+    .emit .refl ⟨3#u32, rfl, by with_unfolding_all decide⟩ (callerEmission% handler_emit) rfl,
+    callerEmission% started, (callerEmission% body_path) 0 4 (by decide), (callerEmission% body_path) 4 4 (by decide),
+    callerEmission% body_done⟩
+
+private def placement (value : FullVal) (extra : Nat) :
+    FramePlacement (core atomVector) (sourceState value extra 5).frame (ssaBeforeCall .lifted value extra).frame where
   fn := caller
   lifted := linked
   context := context
   block := 1#usize
-  bytecode := 8#usize
-  state := resumeCursor
+  bytecode := 7#usize
+  state := callCursor
   base := 0
-  offset := 2
+  offset := 1
   current := 2#u32
   dense := 1#u32
   original := bodyEnd
-  prefixRow := resumeRow
+  prefixRow := { bodyStart with instrs := vec [.ConstNil 4#u32] }
   row := caller.blocks.val[1]
   entry := caller.blocks.val[0]
   visited := visited
   sameModule := by with_unfolding_all rfl
   sourcePc := by with_unfolding_all rfl
-  emission := resume_emits
+  emission := call_emits
   active := rfl
   prefixAt := rfl
   originalAt := rfl
@@ -123,7 +131,7 @@ private def placement (value : FullVal) :
   linked := by with_unfolding_all rfl
   rowAt := rfl
   entryAt := rfl
-  instructionPrefix := List.prefix_rfl
+  instructionPrefix := ⟨_, rfl⟩
   widthLower := by decide
   widthUpper := by decide
   offsetEq := rfl
@@ -148,28 +156,69 @@ private def placement (value : FullVal) :
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
 
-private theorem slots : ReturnSlots resumeCursor caller.blocks.val[0].params.val 6 := by
-  constructor
-  · intro i within id bound
-    change i < 3 at within
-    rcases i with _ | _ | _ | i
-    · cases bound
-      with_unfolding_all decide
-    · cases bound
-    · cases bound
-    · omega
-  · intro i within id bound
-    change i < 2 at within
-    rcases i with _ | _ | i
-    · cases bound
-      with_unfolding_all decide
-    · cases bound
-    · omega
+private theorem call_row : raw.fetch ⟨31, 7⟩ = some (.reference (.callLocal 18 [.reg 0] (.keep 0))) := by
+  with_unfolding_all rfl
 
+private theorem landing_target : LiftSsaExt.exceptionTarget caller 0 3#u32 = some Stage.lifted.callEdge := by
+  with_unfolding_all rfl
+
+private def call_cursor (value : FullVal) (extra : Nat) :
+    DirectCallCursor raw Stage.lifted.code (s := sourceState value extra 5) (t := ssaBeforeCall .lifted value extra)
+      (placement value extra) where
+  external := external
+  projected := code_projected .lifted
+  boxed := by
+    intro id f row
+    rcases List.mem_cons.mp (List.mem_of_getElem? row) with rfl | member
+    · exact ⟨rfl, rfl⟩
+    · rw [List.mem_singleton.mp member]
+      exact ⟨rfl, rfl⟩
+  uniqueFunctionIds := by change [0, 1].Nodup; decide
+  labels := by
+    intro _ _ f _ row
+    rcases List.mem_cons.mp (List.mem_of_getElem? row) with rfl | member
+    · rfl
+    · rw [List.mem_singleton.mp member]
+      rfl
+  fits := by change rawRows.val.length < _; with_unfolding_all decide
+  valuesFit := by change 5 + 1 < 2 ^ 32; decide
+  numbered := by
+    change ∀ row ∈ rawRows.val, ∀ id ∈ row.params.val, id.val < 5
+    with_unfolding_all decide
+  ins := call
+  arity := 1#u64
+  label := 5#u32
+  operation := .callLocal 18 [.reg 0] (.keep 0)
+  bytecode := rfl
+  opcode := rfl
+  shape := rfl
+  decoded := by with_unfolding_all rfl
+  sourceAt := call_row
+  resumePc := by with_unfolding_all rfl
+  stop := 11#usize
+  stopAt := rfl
+  within := by change 7#usize < 11#usize; decide
+  xBank := ⟨by change 0 < 3; decide, by change 1 ≤ 3; decide⟩
+  uncaught := rfl
+  landing := by
+    intro handler outer dsts id args edge target active installed found
+    obtain rfl := (List.cons.inj active).1
+    have same : some (ssa.SsaInstr.CallDirect (vec [5#u32]) 1#u32 (vec [4#u32]) (some 3#u32)) =
+        some (.CallDirect dsts id args (some edge)) := installed
+    obtain ⟨_, _, _, edgeAt⟩ := ssa.SsaInstr.CallDirect.inj (Option.some.inj same)
+    obtain rfl := Option.some.inj edgeAt
+    exact congrArg LiftSsaExt.ExceptionTarget.kind (Option.some.inj (landing_target.symm.trans found))
+
+/-- The production CALL pushes this protected caller. The same evidence makes
+the call a guarded transfer whose saved frame the later unwind selects. -/
 theorem saved_frames (value : FullVal) :
     SavedFramesAgree (core atomVector) Stage.lifted.code (sourceCaller value) (targetCaller .lifted value) := by
-  with_unfolding_all
-    exact saved_frame_of_resume rfl rfl rfl (.guarded sourceHandler Stage.lifted.callEdge.handler [] rfl rfl rfl)
-      (placement value) slots
+  have left := source_steps value 0 5 (by decide)
+  obtain ⟨call, _, _, _, _, placed⟩ := (call_cursor value 0).placed left
+  have guard := placed.guarded left (target_prefix .lifted value 0 3 (by decide))
+  obtain ⟨_, _, _, pushed, frames⟩ := guard.site.match_step ⟨.nil, rfl⟩ guard.sourceStep
+  rw [guard.destination frames] at pushed
+  cases (List.forall₂_cons.mp pushed.saved).1 with
+  | emitted agree => exact agree
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
