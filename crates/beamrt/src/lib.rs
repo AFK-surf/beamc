@@ -15,6 +15,7 @@
 //! and dirty CPU/IO pools for blocking work.
 #![allow(clippy::missing_safety_doc)]
 
+mod alloc_info;
 pub mod asm_ctx;
 pub mod atom;
 pub mod bif;

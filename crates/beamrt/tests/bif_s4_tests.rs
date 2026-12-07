@@ -650,3 +650,56 @@ fn trace_requests_without_events_here_are_notsup() {
         assert!(term::eq_exact(got, badarg), "{got}");
     });
 }
+
+/// `{Name, Current, LastMax, Max}` of `name` in a proplist.
+fn quad_of(list: E, name: &str) -> (i64, i64) {
+    let item = list
+        .list_iter()
+        .find(|t| t.is_tuple() && t.tuple_elems()[0] == atom(name))
+        .unwrap_or_else(|| panic!("{name} missing in {list}"));
+    let elems = item.tuple_elems();
+    (elems[1].small_value(), elems[3].small_value())
+}
+
+fn prop(list: E, name: &str) -> E {
+    list.list_iter()
+        .find(|t| t.is_tuple() && t.tuple_elems()[0] == atom(name))
+        .unwrap_or_else(|| panic!("{name} missing in {list}"))
+        .tuple_elems()[1]
+}
+
+#[test]
+fn allocator_info_reports_heap_blocks_and_their_carriers() {
+    run(|p| {
+        let item = p.tuple(&[atom("allocator"), atom("eheap_alloc")]);
+        let info = erlang(p, "system_info", &[item]);
+        let instance = info.head();
+        assert_eq!(instance.tuple_elems()[0], atom("instance"));
+        assert_eq!(instance.tuple_elems()[1], E::small(0));
+        let mbcs = prop(instance.tuple_elems()[2], "mbcs");
+        let stats = prop(mbcs, "blocks").head().tuple_elems()[1];
+        let (count, max_count) = quad_of(stats, "count");
+        let (size, max_size) = quad_of(stats, "size");
+        let (carriers_size, _) = quad_of(mbcs, "carriers_size");
+        // This process's heap is a live block inside a carrier.
+        assert!(count >= 1 && size > 0, "{mbcs}");
+        assert!(max_count >= count && max_size >= size);
+        assert!(carriers_size >= size, "{mbcs}");
+
+        for (alloc, expect_false) in [("test_alloc", true), ("binary_alloc", false), ("temp_alloc", false)] {
+            let item = p.tuple(&[atom("allocator"), atom(alloc)]);
+            let info = erlang(p, "system_info", &[item]);
+            assert_eq!(info == E::FALSE, expect_false, "{alloc}: {info}");
+        }
+        let item = p.tuple(&[atom("allocator"), atom("mseg_alloc")]);
+        let mseg = erlang(p, "system_info", &[item]);
+        let kind = prop(mseg.head().tuple_elems()[2], "memkind");
+        let status = prop(kind, "status");
+        assert!(prop(status, "cache_hits").is_small());
+        let item = p.tuple(&[atom("allocator"), atom("sys_alloc")]);
+        assert!(erlang(p, "system_info", &[item]).is_list());
+        let item = p.tuple(&[atom("allocator"), atom("no_such_alloc")]);
+        let call = p.call_bif("erlang", "system_info", &[item]);
+        assert_eq!(call, Err(Exc::badarg()));
+    });
+}

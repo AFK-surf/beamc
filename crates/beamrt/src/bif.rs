@@ -2877,13 +2877,15 @@ impl MemorySnapshot {
             });
         let atom_used = (crate::atom::count() as u64).saturating_mul(32);
         let atom = atom_used;
-        let binary = 0u64;
+        let binary = crate::alloc_info::binary_bytes();
         let (_, pterm_bytes) = crate::ets::pterm::info();
         let code = pterm_bytes as u64;
-        let proc_count = scheduler::runtime().process_count().max(1) as u64;
+        // Process heaps and message fragments: the blocks in use, and their allocations
+        // (blocks parked in the block pools included).
+        let (eheap_used, eheap_allocated) = crate::alloc_info::eheap_bytes();
         let self_heap = p.memory_bytes() as u64;
-        let processes_used = proc_count.saturating_mul(4096).max(self_heap);
-        let processes = processes_used;
+        let processes_used = eheap_used.max(self_heap);
+        let processes = eheap_allocated.max(processes_used);
         let system = atom
             .saturating_add(binary)
             .saturating_add(code)
@@ -2932,21 +2934,7 @@ impl MemorySnapshot {
     }
 }
 
-/// What `erlang:system_info(alloc_util_allocators)` lists (OTP's names; `mseg_alloc` is
-/// a carrier allocator that erlang:memory/0 leaves out).
-const ALLOC_UTIL_ALLOCATORS: &[&str] = &[
-    "temp_alloc",
-    "sl_alloc",
-    "std_alloc",
-    "ll_alloc",
-    "eheap_alloc",
-    "ets_alloc",
-    "fix_alloc",
-    "literal_alloc",
-    "binary_alloc",
-    "driver_alloc",
-    "test_alloc",
-];
+use crate::alloc_info::ALLOC_UTIL_ALLOCATORS;
 
 fn b_memory0(p: &mut Process, _: &[Eterm]) -> BifResult {
     let snap = MemorySnapshot::collect(p);
@@ -3093,6 +3081,17 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if item == crate::atom!("max_heap_size") {
         return Ok(crate::max_heap::MaxHeap::current_default().as_map(p));
+    }
+    if item.is_tuple() {
+        if let &[tag, alloc] = item.tuple_elems() {
+            if tag == crate::atom!("allocator") {
+                let snap = MemorySnapshot::collect(p);
+                let sl = snap.atom.saturating_add(snap.code);
+                let literal = crate::heap::literal_bytes() as u64;
+                return crate::alloc_info::info(p, alloc, (snap.ets, sl, literal))
+                    .ok_or_else(Exc::badarg);
+            }
+        }
     }
     if item == crate::atom!("alloc_util_allocators") {
         let names: Vec<Eterm> = ALLOC_UTIL_ALLOCATORS.iter().map(|n| atom::atom(n)).collect();
