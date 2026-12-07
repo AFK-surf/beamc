@@ -9,7 +9,7 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
   * a resolved operand reads the same value (`resolved_read`);
   * the `Jump` into an absorbed row drops arguments that only write omitted
     slots (DCE's `filtered_conditional_match`), given that the source reads
-    them (`SplicedJumpsReadable`, the same shape as DCE's edge premise);
+    them (`JumpsReadable`, the same shape as DCE's edge premise);
   * every other activation runs unchanged code.
 -/
 
@@ -244,27 +244,24 @@ theorem merge_replay (before : CoreToFullSsa.program input external = some sourc
 
 end Replay
 
-/-- **The in-place half of a merge.** For a splicing production run of
-`merge_blocks` on a verified function of a lowered program, the program with
-`f_A` in place lowers and refines the source program, given that the source
-reads the arguments of the jumps it takes. -/
-theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram}
+/-- `f → f_A` for given chains, bindings and substituted source of a merge
+plan: the program with `f_A` in place lowers and refines the source. -/
+theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram}
     {fi : Usize} {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
-    (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) (plan : MergeBlocks.Output f output count)
+    {chains : Nat → List Nat} (held : Spliced f plan.preds plan.rows chains)
+    (bindings : TableBindings f chains plan.table) {fs : ssa.SsaFunction} {resolved : Slice ssa.ValId}
+    (applied : opt.rewrite.apply_subst { f with blocks := plan.rows } plan.table.slice = ok (output, resolved))
+    (own : opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved))
+    (rewritten : RewrittenBlocks resolved f.blocks fs.blocks)
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (readable : JumpsReadable source) :
-    ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)
-      (external' : Exports) (target : Program),
-      Spliced fs plan.preds output.blocks chains ∧
-      CoreToFullSsa.program (absorbedProgram input fi chains fs) external' = some target ∧
+    ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
       ProgramPipelineSound runtime source target := by
-  obtain ⟨plan⟩ := MergeBlocks.production_output run
-  obtain ⟨chains, held, bindings⟩ := MergeBlocks.Output.spliced_bindings plan accepted fits
-  obtain ⟨fs, resolved, applied, own, rewritten, spliced⟩ := merge_substituted_source_of plan merged held
   have sameHeader := (RewriteSubst.apply_subst_rows own).2.1
   let edit' := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
   obtain ⟨code0, resolve0, link0⟩ := linked_reference_function_at before
@@ -289,9 +286,39 @@ theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {in
   have live : ∀ v, ReachableScope code.original v → ∀ w, opt.ir.r v resolved = ok w →
       ¬ AbsorbedParam f chains w := fun v good w rewrite =>
     merge_resolved_kept code.original accepted fits edgesFit run plan held bindings runtime resolving good rewrite
-  refine ⟨plan, chains, fs, _, target, spliced, after, ?_⟩
+  have still (m pc : Nat) : edit'.pcLayout m pc = pc := FunctionEdit.pcLayout_all edit' rfl m pc
+  have sameExternal : edit'.pcLayout.exports external = external := by
+    funext m n a
+    unfold PcLayout.exports
+    cases external m n a <;> simp [still]
+  refine ⟨target, sameExternal ▸ after, ?_⟩
   exact (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries).soundUnder
     (merge_replay before after entries held plan.predCounts accepted fits edgesFit
       (fun change => (aliases.rewrite_operand change).1) code aliases live readable)
+
+/-- **The in-place half of a merge.** For a splicing production run of
+`merge_blocks` on a verified function of a lowered program, the program with
+`f_A` in place lowers and refines the source program, given that the source
+reads the arguments of the jumps it takes. -/
+theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram}
+    {fi : Usize} {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
+    (sourceAt : input.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program input external = some source)
+    (entries : ReferenceExternalEntries input external)
+    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (readable : JumpsReadable source) :
+    ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)
+      (target : Program),
+      Spliced fs plan.preds output.blocks chains ∧
+      CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
+      ProgramPipelineSound runtime source target := by
+  obtain ⟨plan⟩ := MergeBlocks.production_output run
+  obtain ⟨chains, held, bindings⟩ := MergeBlocks.Output.spliced_bindings plan accepted fits
+  obtain ⟨fs, resolved, applied, own, rewritten, spliced⟩ := merge_substituted_source_of plan merged held
+  obtain ⟨target, after, sound⟩ := merge_absorbed_sound runtime run plan held bindings applied own rewritten
+    sourceAt before entries accepted fits edgesFit readable
+  exact ⟨plan, chains, fs, target, spliced, after, sound⟩
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry

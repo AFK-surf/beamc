@@ -400,29 +400,26 @@ structure MotionProgram (source target : Program) (fA out : ssa.SsaFunction) (ch
   rows : ∀ r c, c ∈ chains r → ∃ row, out.blocks.val[r]? = some row
   members : ∀ r c, c ∈ chains r → c < fA.blocks.val.length
 
-/-- **Code motion of a merge.** A splicing production run of `merge_blocks`
-on a function of a lowered program yields `f_A` and the output side by side:
-the program with `f_A` in place and the program with the output in place
-both lower with the source's own export resolver, and `MotionProgram` relates
-them. -/
-theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
+/-- The two lowered programs around the code motion of a merge, for given
+chains of the plan and the substituted source. -/
+theorem merge_motion_program {World : Type} {input : ssa.SsaProgram} {fi : Usize}
     {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
-    (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) (plan : MergeBlocks.Output f output count)
+    {chains : Nat → List Nat} (held : Spliced f plan.preds plan.rows chains)
+    {fs : ssa.SsaFunction} {resolved : Slice ssa.ValId}
+    (applied : opt.rewrite.apply_subst { f with blocks := plan.rows } plan.table.slice = ok (output, resolved))
+    (own : opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved))
+    (rewritten : RewrittenBlocks resolved f.blocks fs.blocks) (spliced : Spliced fs plan.preds output.blocks chains)
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
     (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
-    ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)
-      (resolved : Slice ssa.ValId) (targetA targetOut : Program) (base : Nat),
-      opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved) ∧
-      Spliced fs plan.preds output.blocks chains ∧
+    ∃ (targetA targetOut : Program) (base : Nat),
       CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some targetA ∧
       CoreToFullSsa.program (mergedProgram input fi output) external = some targetOut ∧
       MotionProgram targetA targetOut (absorbedFunction chains fs) output chains base := by
-  obtain ⟨plan⟩ := MergeBlocks.production_output run
-  obtain ⟨chains, fs, resolved, applied, own, held, rewritten, spliced⟩ := merge_substituted_source plan merged
   have sameHeader := (RewriteSubst.apply_subst_rows own).2.1
   have outHeader : output = { f with blocks := output.blocks } := (RewriteSubst.apply_subst_rows applied).2.1
   -- `f → f_A`: the program with `f_A` in place lowers, with the same exports.
@@ -471,7 +468,7 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
     (List.mem_of_getElem? outAt) motion.selected_locations.2
   have fixed {point : Point} (entry : ReferenceEntry (absorbedProgram input fi chains fs) point) :=
     motion_entry_fixed held plan.predCounts rewritten sourceAt sameHeader outHeader spliced entry rfl
-  refine ⟨plan, chains, fs, resolved, targetA, targetOut, motion.referenceBase, own, spliced, afterA, afterOut,
+  refine ⟨targetA, targetOut, motion.referenceBase, afterA, afterOut,
     ⟨?_, ?_, ?_, ?_, ?_, ?_, tables.1, tables.2.1, tables.2.2,
       motionPc_base held plan.predCounts rewritten spliced _,
       fun _ _ _ read => reference_code_shape afterA read,
@@ -502,5 +499,32 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
   · have inside := (spliced.inside r c member).1
     rw [← spliced.length] at inside
     exact ⟨_, List.getElem?_eq_getElem inside⟩
+
+/-- **Code motion of a merge.** A splicing production run of `merge_blocks`
+on a function of a lowered program yields `f_A` and the output side by side:
+the program with `f_A` in place and the program with the output in place
+both lower with the source's own export resolver, and `MotionProgram` relates
+them. -/
+theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
+    {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) (merged : 0#u32 < count)
+    (sourceAt : input.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program input external = some source)
+    (entries : ReferenceExternalEntries input external)
+    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (runtime : Runtime World) :
+    ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)
+      (resolved : Slice ssa.ValId) (targetA targetOut : Program) (base : Nat),
+      opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved) ∧
+      Spliced fs plan.preds output.blocks chains ∧
+      CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some targetA ∧
+      CoreToFullSsa.program (mergedProgram input fi output) external = some targetOut ∧
+      MotionProgram targetA targetOut (absorbedFunction chains fs) output chains base := by
+  obtain ⟨plan⟩ := MergeBlocks.production_output run
+  obtain ⟨chains, fs, resolved, applied, own, held, rewritten, spliced⟩ := merge_substituted_source plan merged
+  obtain ⟨targetA, targetOut, base, afterA, afterOut, program⟩ := merge_motion_program run plan held applied own
+    rewritten spliced sourceAt before entries accepted fits edgesFit runtime
+  exact ⟨plan, chains, fs, resolved, targetA, targetOut, base, own, spliced, afterA, afterOut, program⟩
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry
