@@ -2388,9 +2388,6 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     (copied, frag)
 }
 
-/// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the
-/// whole copy (pre-size it with [`size_of_term`]), which both fragments and process heaps do
-/// once capacity is reserved.
 #[inline]
 fn copy_term_with_lits<A: TermAlloc + ?Sized>(
     t: Eterm,
@@ -2414,6 +2411,9 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
     copy_sized_term_with(t, a, size_term_from(t, 0, lits), lits)
 }
 
+/// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the
+/// whole copy (pre-size it with [`size_of_term`]), which both fragments and process heaps do
+/// once capacity is reserved.
 pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     if !t.is_cons() && !t.is_boxed() {
         return t;
@@ -3382,7 +3382,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_term_list_single_alloc_flat_tuples_and_nested_fallback() {
+    fn copy_term_list_flat_tuples_and_nested_fallback() {
         use super::{copy_term_list, make_binary, make_tuple, HeapFrag};
         let mut src = HeapFrag::new();
         let hbin = make_binary(&mut src, b"topic_12");

@@ -10,7 +10,136 @@ use beamc_core::abi_names::term_layout::{
 };
 use core::cmp::Ordering;
 use core::mem::{offset_of, size_of, MaybeUninit};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering as AO};
+use std::sync::Mutex;
+
+/// Payload capacities for pooled small inline [`RcBinary`] slabs:
+/// class 0: `64 + 192 = 256 B` (covers 65..=192 B payloads),
+/// class 1: `64 + 448 = 512 B` (covers 193..=448 B payloads).
+const INLINE_SLAB_CAPS: [usize; 2] = [192, 448];
+const INLINE_POOL_TLS_MAX: usize = 64;
+const INLINE_POOL_REFILL: usize = 16;
+const INLINE_POOL_DEPOT_MAX: usize = 256;
+
+#[inline]
+const fn inline_slab_class(len: usize) -> Option<usize> {
+    if len <= INLINE_SLAB_CAPS[0] {
+        Some(0)
+    } else if len <= INLINE_SLAB_CAPS[1] {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+#[inline]
+const fn inline_slab_layout(class: usize) -> std::alloc::Layout {
+    // SAFETY: `size_of::<RcBinary>() == 64`, `align_of::<RcBinary>() == 8`, and
+    // `64 + 192 = 256` / `64 + 448 = 512` are non-zero multiples of 8.
+    unsafe {
+        std::alloc::Layout::from_size_align_unchecked(
+            size_of::<RcBinary>() + INLINE_SLAB_CAPS[class],
+            align_of::<RcBinary>(),
+        )
+    }
+}
+
+static INLINE_DEPOT: [Mutex<Vec<usize>>; 2] = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
+
+struct InlineSlabPool([Vec<*mut u8>; 2]);
+
+impl InlineSlabPool {
+    const fn new() -> Self {
+        Self([Vec::new(), Vec::new()])
+    }
+}
+
+impl Drop for InlineSlabPool {
+    fn drop(&mut self) {
+        for (class, list) in self.0.iter_mut().enumerate() {
+            if list.is_empty() {
+                continue;
+            }
+            let layout = inline_slab_layout(class);
+            let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
+            for ptr in list.drain(..) {
+                if depot.len() < INLINE_POOL_DEPOT_MAX {
+                    depot.push(ptr as usize);
+                } else {
+                    unsafe { std::alloc::dealloc(ptr, layout) };
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    static INLINE_SLAB_TLS: RefCell<InlineSlabPool> = const { RefCell::new(InlineSlabPool::new()) };
+}
+
+#[inline]
+fn alloc_inline_slab(class: usize) -> *mut u8 {
+    let cached = INLINE_SLAB_TLS
+        .try_with(|cell| {
+            let mut pool = cell.borrow_mut();
+            let list = &mut pool.0[class];
+            if let Some(ptr) = list.pop() {
+                return Some(ptr);
+            }
+            let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
+            let take = depot.len().min(INLINE_POOL_REFILL);
+            if take == 0 {
+                return None;
+            }
+            let split = depot.len() - take;
+            for raw in depot.drain(split..) {
+                list.push(raw as *mut u8);
+            }
+            list.pop()
+        })
+        .ok()
+        .flatten();
+    if let Some(ptr) = cached {
+        return ptr;
+    }
+    unsafe { std::alloc::alloc(inline_slab_layout(class)) }
+}
+
+#[inline]
+fn free_inline_slab(class: usize, ptr: *mut u8) {
+    let pushed = INLINE_SLAB_TLS
+        .try_with(|cell| {
+            let mut pool = cell.borrow_mut();
+            let list = &mut pool.0[class];
+            if list.len() < INLINE_POOL_TLS_MAX {
+                list.push(ptr);
+                return;
+            }
+            let layout = inline_slab_layout(class);
+            let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
+            let flush = list.len() / 2;
+            let split = list.len() - flush;
+            for p in list.drain(split..) {
+                if depot.len() < INLINE_POOL_DEPOT_MAX {
+                    depot.push(p as usize);
+                } else {
+                    unsafe { std::alloc::dealloc(p, layout) };
+                }
+            }
+            list.push(ptr);
+        })
+        .is_ok();
+    if !pushed {
+        let layout = inline_slab_layout(class);
+        let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
+        if depot.len() < INLINE_POOL_DEPOT_MAX {
+            depot.push(ptr as usize);
+        } else {
+            unsafe { std::alloc::dealloc(ptr, layout) };
+        }
+    }
+}
 
 /// Invalid argument to a binary operation (mapped to `badarg` by callers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,37 +290,59 @@ impl RcBinary {
         })))
     }
 
+    /// Allocates a single-allocation inline binary (`[RcBinary | payload]`) with `len`
+    /// uninitialized payload bytes. Payloads `<= 448 B` use the bounded thread-local slab pool
+    /// (avoiding cross-thread allocator contention); larger payloads allocate directly.
+    pub fn try_alloc_inline_uninit(len: usize) -> Option<*mut RcBinary> {
+        let header_size = size_of::<RcBinary>();
+        let (raw, cap, destroy): (*mut u8, usize, unsafe fn(*mut OffHeapHeader)) =
+            if let Some(class) = inline_slab_class(len) {
+                let raw = alloc_inline_slab(class);
+                if raw.is_null() {
+                    return None;
+                }
+                (raw, INLINE_SLAB_CAPS[class], Self::destroy_pooled)
+            } else {
+                let total = header_size.checked_add(len)?;
+                let layout =
+                    std::alloc::Layout::from_size_align(total, align_of::<RcBinary>()).ok()?;
+                // SAFETY: `header_size == 64 > 0`, so `layout.size() > 0`.
+                let raw = unsafe { std::alloc::alloc(layout) };
+                if raw.is_null() {
+                    return None;
+                }
+                (raw, len, Self::destroy_inline)
+            };
+        LIVE_RC_BINARIES.add(1);
+        let rc = raw.cast::<RcBinary>();
+        // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `header_size + cap` bytes.
+        unsafe {
+            let data = raw.add(header_size);
+            rc.write(RcBinary {
+                hdr: OffHeapHeader {
+                    refc: AtomicUsize::new(1),
+                    destroy,
+                },
+                len,
+                cap,
+                data,
+                used: BinaryUsage::new(len),
+                owner: BlobOwner::Inline,
+            });
+        }
+        Some(rc)
+    }
+
     /// Copies `bytes` into a new single-allocation inline binary (`[RcBinary | payload]`),
     /// returning `None` on OOM or layout overflow. Halves allocator traffic vs `Box<RcBinary> + Vec`
     /// and keeps header + payload contiguous in cache.
     pub fn try_from_slice_inline(bytes: &[u8]) -> Option<*mut RcBinary> {
-        let header_size = size_of::<RcBinary>();
-        let total = header_size.checked_add(bytes.len())?;
-        let layout = std::alloc::Layout::from_size_align(total, align_of::<RcBinary>()).ok()?;
-        // SAFETY: `header_size == 64 > 0`, so `layout.size() > 0`.
-        let raw = unsafe { std::alloc::alloc(layout) };
-        if raw.is_null() {
-            return None;
-        }
-        LIVE_RC_BINARIES.add(1);
-        let rc = raw.cast::<RcBinary>();
-        // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `total` bytes.
-        unsafe {
-            let data = raw.add(header_size);
-            if !bytes.is_empty() {
-                core::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+        let rc = Self::try_alloc_inline_uninit(bytes.len())?;
+        if !bytes.is_empty() {
+            // SAFETY: `(*rc).data` is valid for `bytes.len()` writable bytes.
+            unsafe {
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*rc).data, bytes.len());
             }
-            rc.write(RcBinary {
-                hdr: OffHeapHeader {
-                    refc: AtomicUsize::new(1),
-                    destroy: Self::destroy_inline,
-                },
-                len: bytes.len(),
-                cap: bytes.len(),
-                data,
-                used: BinaryUsage::new(bytes.len()),
-                owner: BlobOwner::Inline,
-            });
         }
         Some(rc)
     }
@@ -307,6 +458,19 @@ impl RcBinary {
         let layout = std::alloc::Layout::from_size_align_unchecked(total, align_of::<RcBinary>());
         std::alloc::dealloc(rc.cast(), layout);
         LIVE_RC_BINARIES.add(-1);
+    }
+
+    unsafe fn destroy_pooled(oh: *mut OffHeapHeader) {
+        let rc = oh.cast::<RcBinary>();
+        let cap = (*rc).cap;
+        let class = if cap == INLINE_SLAB_CAPS[0] {
+            0
+        } else {
+            debug_assert_eq!(cap, INLINE_SLAB_CAPS[1]);
+            1
+        };
+        LIVE_RC_BINARIES.add(-1);
+        free_inline_slab(class, rc.cast());
     }
 }
 
@@ -1117,15 +1281,51 @@ impl BsSegment {
     };
 }
 
+pub(crate) struct OwnedRcBinary(*mut RcBinary);
+
+impl OwnedRcBinary {
+    #[inline(always)]
+    fn into_raw(self) -> *mut RcBinary {
+        let p = self.0;
+        core::mem::forget(self);
+        p
+    }
+}
+
+impl Drop for OwnedRcBinary {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` owns one refcount on a live `RcBinary`.
+        unsafe { RcBinary::dec(self.0) };
+    }
+}
+
 pub(crate) enum BsOutput {
+    Inline {
+        buf: [MaybeUninit<u8>; crate::term::HEAP_BIN_LIMIT],
+        len: usize,
+    },
+    Refc(OwnedRcBinary),
     Owned(BitWriter),
-    Appended { original: Eterm, len: usize },
+    Appended {
+        original: Eterm,
+        len: usize,
+    },
 }
 
 impl BsOutput {
     #[inline(always)]
     pub(crate) fn finish(self, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
         match self {
+            Self::Inline { buf, len } => {
+                // SAFETY: `buf[..len]` was initialized by `bs_prepare`.
+                let bytes = unsafe { core::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len) };
+                heap::make_binary(a, bytes)
+            }
+            Self::Refc(owned) => {
+                let rc = owned.into_raw();
+                let len = unsafe { (*rc).len };
+                heap::make_refc_binary(a, rc, len)
+            }
             Self::Owned(w) => w.finish(a),
             Self::Appended { original, len } => {
                 let rc = original.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
@@ -1149,11 +1349,70 @@ pub(crate) fn bs_prepare(
 ) -> Result<BsOutput, BadArg> {
     let first = match inputs.next() {
         Some(first) => first?,
-        None => return Ok(BsOutput::Owned(BitWriter::default())),
+        None => {
+            return Ok(BsOutput::Inline {
+                buf: [MaybeUninit::uninit(); crate::term::HEAP_BIN_LIMIT],
+                len: 0,
+            });
+        }
     };
     if let EncodedSegment::WholeRefc(bin, size) = first {
         if let Some(out) = bs_append(bin, size, inputs.clone())? {
             return Ok(out);
+        }
+    }
+    // Fast path for byte-aligned binary construction (e.g. `<<"MSG ", rest/binary>>`,
+    // `<<"PUBOK ", id/binary, "\n">>`): validate all segments and compute exact total size,
+    // then write directly into a stack buffer (<= 64 B) or single inline/pooled `RcBinary`
+    // (> 64 B) with zero intermediate `Vec` / `Box` allocations.
+    if first.bits().is_multiple_of(8) {
+        let mut total_bytes = (first.bits() / 8) as usize;
+        let mut all_aligned = true;
+        for input in inputs.clone() {
+            let seg = input?;
+            let bits = seg.bits();
+            if !bits.is_multiple_of(8) {
+                all_aligned = false;
+                break;
+            }
+            total_bytes = total_bytes
+                .checked_add((bits / 8) as usize)
+                .ok_or(BadArg)?;
+        }
+        if all_aligned {
+            let first_len = (first.bits() / 8) as usize;
+            if total_bytes <= crate::term::HEAP_BIN_LIMIT {
+                let mut buf = [MaybeUninit::uninit(); crate::term::HEAP_BIN_LIMIT];
+                first.write_bytes(&mut buf[..first_len]);
+                let mut off = first_len;
+                for input in inputs {
+                    let seg = input?;
+                    let n = (seg.bits() / 8) as usize;
+                    seg.write_bytes(&mut buf[off..off + n]);
+                    off += n;
+                }
+                debug_assert_eq!(off, total_bytes);
+                return Ok(BsOutput::Inline {
+                    buf,
+                    len: total_bytes,
+                });
+            }
+            if let Some(rc) = RcBinary::try_alloc_inline_uninit(total_bytes) {
+                // SAFETY: `(*rc).data` has `total_bytes` writable uninitialized bytes.
+                let dst = unsafe {
+                    core::slice::from_raw_parts_mut((*rc).data.cast::<MaybeUninit<u8>>(), total_bytes)
+                };
+                first.write_bytes(&mut dst[..first_len]);
+                let mut off = first_len;
+                for input in inputs {
+                    let seg = input?;
+                    let n = (seg.bits() / 8) as usize;
+                    seg.write_bytes(&mut dst[off..off + n]);
+                    off += n;
+                }
+                debug_assert_eq!(off, total_bytes);
+                return Ok(BsOutput::Refc(OwnedRcBinary(rc)));
+            }
         }
     }
     let mut w = BitWriter::default();
@@ -2226,5 +2485,61 @@ mod tests {
         assert!(!non_binary.is_binary());
         assert_eq!(borrow_binary(non_binary), None);
         assert_eq!(borrow_binary(Eterm::small(7)), None);
+    }
+
+    #[test]
+    fn inline_slab_pool_reuses_slabs_and_bs_create_fast_paths_preserve_bytes() {
+        // 1. Pooled class 0 (<= 192 B), class 1 (<= 448 B), and unpooled (> 448 B).
+        for &(len, expected_cap) in &[(65usize, 192usize), (192, 192), (193, 448), (448, 448), (500, 500)] {
+            let payload: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
+            let rc1 = RcBinary::from_slice_inline(&payload);
+            unsafe {
+                assert_eq!((*rc1).len, len);
+                assert_eq!((*rc1).cap, expected_cap);
+                assert_eq!((*rc1).owner, BlobOwner::Inline);
+                assert_eq!(core::slice::from_raw_parts((*rc1).data, len), &payload[..]);
+                RcBinary::dec(rc1);
+            }
+            if len <= INLINE_SLAB_CAPS[1] {
+                // Immediate reallocation in the same class reuses the thread-local slab.
+                let rc2 = RcBinary::from_slice_inline(&payload);
+                assert_eq!(rc1, rc2, "expected TLS slab reuse for len={len}");
+                unsafe { RcBinary::dec(rc2) };
+            }
+        }
+
+        // 2. `bs_create` fast paths: empty, <= 64 B stack inline, 65..=448 B pooled, > 448 B unpooled.
+        let mut f = HeapFrag::new();
+        assert_eq!(as_bytes(bs_create(&mut f, &[]).unwrap()), Some(&b""[..]));
+
+        let pfx = heap::make_binary(&mut f, b"PUBOK ");
+        let id = heap::make_binary(&mut f, b"12345");
+        let nl = heap::make_binary(&mut f, b"\n");
+        let small = bs_create(&mut f, &[whole(pfx), whole(id), whole(nl)]).unwrap();
+        assert_eq!(as_bytes(small), Some(&b"PUBOK 12345\n"[..]));
+
+        let msg_pfx = heap::make_binary(&mut f, b"MSG ");
+        let body96 = heap::make_binary(&mut f, &[0x5A; 96]);
+        let pooled = bs_create(&mut f, &[whole(msg_pfx), whole(body96)]).unwrap();
+        let mut expected = b"MSG ".to_vec();
+        expected.extend_from_slice(&[0x5A; 96]);
+        assert_eq!(as_bytes(pooled), Some(&expected[..]));
+
+        let body500 = heap::make_binary(&mut f, &[0xC3; 500]);
+        let large = bs_create(&mut f, &[whole(msg_pfx), whole(body500)]).unwrap();
+        let mut expected_large = b"MSG ".to_vec();
+        expected_large.extend_from_slice(&[0xC3; 500]);
+        assert_eq!(as_bytes(large), Some(&expected_large[..]));
+
+        // 3. Invalid segment still returns BadArg cleanly.
+        let bad = BsSegment {
+            kind: BS_BINARY,
+            flags: 0,
+            value: Eterm::small(1).0,
+            size: crate::atom!("all").0,
+            unit: 8,
+            _pad: 0,
+        };
+        assert_eq!(bs_create(&mut f, &[whole(msg_pfx), bad]), Err(BadArg));
     }
 }
