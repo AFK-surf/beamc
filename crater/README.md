@@ -33,13 +33,24 @@ Needs `erl`/`erlc` (OTP 29), `rebar3`, `mix`/`elixir` and `gleam` on `PATH`. CI:
    - Gleam: `gleam build --target erlang`; test modules are every module under `test/`
      (Gleeunit semantics: any public `*_test/0` in a `test/` module, not only `*_test`
      files).
+   - erlang.mk projects (an `erlang.mk` and no `rebar.config`: cowboy, gun, ranch) are
+     built with `make test-build`, which also fetches their test deps (`ct_helper`, ...)
+     into `deps/`; the rest is as for rebar3 projects. Their native fallback is `make ct` /
+     `make eunit`.
    - Erlang with `runner: ct`: as for EUnit, plus the `test/*_SUITE.erl` Common Test
      suites, and `tools/otp_suites/beamc_ct_runner.erl` with its `ct`/`test_server`
      stand-ins as package inputs. Each suite is its own run of the runner on both engines
      (with the package ebins on the code path, so suites' `ensure_all_started` finds the
      `.app` files), data dir `test/<Suite>_data/`, a fresh priv dir and a 60 s per-case cap.
      The per-case results are folded into the same `CRATER_RESULT` counts; a suite that
-     does not finish counts as one failure.
+     does not finish counts as one failure. The runner's events are read from stderr only,
+     and a case that started without a result is a failure; `end_per_*` failures are
+     kept as `cleanup_failures` (caveat `ct_cleanup_failed:<engine>`). CT hooks from an
+     erlang.mk project's `CT_OPTS` (`-ct_hooks Mod []`) are initialised (`Mod:init/2`)
+     before the suite on both engines; their pre/post callbacks are not run.
+     `skip_tests` may name single cases as `Suite:group/case`.
+   - The package's TEST build is laid out as `<work>/lib/<app>/{ebin,src,priv,...}`, so
+     `code:lib_dir(App)` resolves on both engines as it does under rebar3/erlang.mk.
 2. Generate `beamc_crater_entry:main/1` with the literal module list; it runs EUnit with
    `beamc_crater_eunit_listener` or ExUnit with `Elixir.BeamcCraterExUnitFormatter` and
    prints one `CRATER_RESULT {json}` line plus `CRATER_DONE`. Every failing test is

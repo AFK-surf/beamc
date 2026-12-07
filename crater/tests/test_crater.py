@@ -614,6 +614,15 @@ class CaveatTests(unittest.TestCase):
 
 
 class CommonTestTests(unittest.TestCase):
+    def test_force_rmtree_removes_read_only_dirs(self):
+        with tempfile.TemporaryDirectory() as d:
+            ro = Path(d) / "src" / ".erlang.mk" / "ro"
+            ro.mkdir(parents=True)
+            (ro / "f").write_text("x")
+            ro.chmod(0o555)
+            rc.force_rmtree(Path(d) / "src")
+            self.assertFalse((Path(d) / "src").exists())
+
     def test_suites_fold_into_one_result(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -623,9 +632,15 @@ class CommonTestTests(unittest.TestCase):
                 #!/bin/sh
                 case "$2" in
                 a_SUITE)
+                  test -f "$3/fixture.txt" || exit 7
+                  echo x > "$3/written"
+                  printf 'case output without a newline'
+                  echo '{beamc_ct,{start,"one"}}' >&2
                   echo '{beamc_ct,{result,"one",pass,ok}}' >&2
                   echo '{beamc_ct,{result,"grp/two",fail,{testcase,error,boom}}}' >&2
                   echo '{beamc_ct,{result,"three",skip,why}}' >&2
+                  echo '{beamc_ct,{start,"lost"}}' >&2
+                  echo '{beamc_ct,{cleanup_fail,end_per_suite,[],error,x,[]}}' >&2
                   echo '{beamc_ct,done}' >&2;;
                 b_SUITE)
                   echo '{beamc_ct,{result,"four",pass,ok}}' >&2
@@ -633,15 +648,51 @@ class CommonTestTests(unittest.TestCase):
                 esac
                 """))
             fake.chmod(0o755)
-            (d / "pkg" / "test").mkdir(parents=True)
+            fake2 = Path(tempfile.mkdtemp()) / "runner"
+            shutil.copy(fake, fake2)
+            sub = d / "pkg" / "test" / "sub"
+            (sub / "a_SUITE_data").mkdir(parents=True)
+            (sub / "a_SUITE.erl").write_text("")
+            (sub / "a_SUITE_data" / "fixture.txt").write_text("x")
+            (d / "w").mkdir()
             prep = {"pdir": d / "pkg", "modules": ["a_SUITE", "b_SUITE"]}
             out, text = rc.ct_run_all(prep, d / "w" / "ct.log", lambda: [fake], None, "otp")
             cat, cnt = rc.classify_run(out, text, 1)
+            # Each run writes into its own copy of the data dir.
+            self.assertFalse((sub / "a_SUITE_data" / "written").exists())
         self.assertEqual(cat, "test_fail")
         self.assertEqual((cnt["tests_passed"], cnt["tests_failed"], cnt["tests_skipped"]),
-                         (2, 2, 1))
+                         (2, 3, 1))
         self.assertTrue(cnt["failures"][0].startswith("a_SUITE:grp/two: fail"))
-        self.assertIn("b_SUITE: suite did not finish (exit 1)", cnt["failures"][1])
+        self.assertEqual(cnt["failures"][1], "a_SUITE:lost: started without a result")
+        self.assertIn("b_SUITE: suite did not finish cleanly (exit 1)", cnt["failures"][2])
+        self.assertEqual(len(cnt["cleanup_failures"]), 1)
+        self.assertEqual(rc.caveats({"otp": cnt}), ["ct_cleanup_failed:otp"])
+        # A manifest skip_tests `Suite:case` entry is a skip on both engines.
+        with tempfile.TemporaryDirectory() as d2:
+            d2 = Path(d2)
+            (d2 / "w").mkdir()
+            (d2 / "pkg").mkdir()
+            prep = {"pdir": d2 / "pkg", "modules": ["b_SUITE"], "ct_skip": {"b_SUITE:four"}}
+            out, text = rc.ct_run_all(prep, d2 / "w" / "ct.log", lambda: [fake2], None, "otp")
+            _, cnt2 = rc.classify_run(out, text, 1)
+        self.assertEqual((cnt2["tests_passed"], cnt2["tests_skipped"]), (0, 1))
+
+    def test_erlang_mk_detection(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "erlang.mk").write_text("")
+            (d / "Makefile").write_text("PROJECT = ranch\ninclude erlang.mk\n")
+            self.assertTrue(rc.is_erlang_mk(d))
+            self.assertEqual(rc.app_name_erlang(d), "ranch")
+            (d / "Makefile").write_text("PROJECT = ranch\n"
+                                        "CT_OPTS += -pa test -ct_hooks ranch_ct_hook [] # x\n"
+                                        "#CT_OPTS += -ct_hooks other []\ninclude erlang.mk\n")
+            self.assertEqual(rc.ct_hooks_of(d), ["ranch_ct_hook"])
+            self.assertIn("'ranch_ct_hook':init('ranch_ct_hook', [])",
+                          rc.ct_eval(["ranch_ct_hook"]))
+            (d / "Makefile").write_text("PROJECT = x\n")
+            self.assertFalse(rc.is_erlang_mk(d))
 
     def test_manifest_accepts_ct_only_for_erlang(self):
         rc.validate_manifest([pkg("a", runner="ct")])

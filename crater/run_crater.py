@@ -93,12 +93,23 @@ CT_CASE_CAP_MS = 60_000
 # The suite is loaded first: the runner asks function_exported/3 for groups/0 and the
 # optional callbacks, which is false for a module that is not loaded yet (as
 # tools/otp_suites/run_otp_suites.py does).
-CT_EVAL = ("Args = init:get_plain_arguments(), "
-           "{module, _} = code:ensure_loaded(list_to_atom(lists:nth(2, Args))), "
-           "beamc_ct_runner:main(Args), halt(3).")
+def ct_eval(hooks=()) -> str:
+    """What both engines evaluate for one suite. The package's CT hooks (`-ct_hooks` in
+    its CT options) are initialised first: their init/2 is where these packages start
+    their applications and helpers. Their pre/post callbacks are not run."""
+    init = "".join(
+        f"{{module, _}} = code:ensure_loaded({erl_atom(h)}), "
+        f"case {erl_atom(h)}:init({erl_atom(h)}, []) of {{ok, _}} -> ok; {{ok, _, _}} -> ok end, "
+        for h in hooks)
+    return ("Args = init:get_plain_arguments(), "
+            "{module, _} = code:ensure_loaded(list_to_atom(lists:nth(2, Args))), "
+            + init + "beamc_ct_runner:main(Args), halt(3).")
+
 CT_RESULT = re.compile(
     r'^\{beamc_ct,\{result,"([^"]+)",(pass|fail|skip|skip_closed_world|timeout),(.*)\}\}\s*$', re.M)
 CT_DONE = "{beamc_ct,done}"
+CT_START = re.compile(r'^\{beamc_ct,\{start,"([^"]+)"\}\}\s*$', re.M)
+CT_CLEANUP = re.compile(r'^\{beamc_ct,\{cleanup_fail,(.*)\}\}\s*$', re.M)
 ADAPTERS_OMIT = {f"{m}.beam" for m in (
     "application", "application_controller", "application_master", "code", "error_logger",
     "kernel", "logger", "peer", "user", "user_drv", "zstd")}
@@ -183,7 +194,8 @@ def validate_manifest(pkgs: list[dict]) -> None:
         if not isinstance(skips, list) or not all(isinstance(s, dict) and s.get("test") and s.get("reason")
                                                   for s in skips):
             errors.append(f"{where}: skip_tests entries need test and reason")
-        elif p.get("ecosystem") != "elixir" and any(":" in str(s["test"]) for s in skips):
+        elif p.get("ecosystem") != "elixir" and p.get("runner") != "ct" and \
+                any(":" in str(s["test"]) for s in skips):
             errors.append(f"{where}: skip_tests supports whole modules only (no mod:fun entries)")
     if errors:
         raise ManifestError("\n".join(errors))
@@ -268,13 +280,15 @@ def scrubbed_env(extra: dict | None = None) -> dict:
     return env
 
 
-def run(cmd, cwd, log: Path, deadline: int, env=None) -> dict:
-    """Run cmd in its own process group; kill the whole group on timeout."""
+def run(cmd, cwd, log: Path, deadline: int, env=None, err: Path | None = None) -> dict:
+    """Run cmd in its own process group; kill the whole group on timeout. With `err`,
+    stderr goes there instead of into `log`."""
     t0 = time.monotonic()
-    with open(log, "ab") as out:
+    with open(log, "ab") as out, open(err if err else os.devnull, "ab") as errf:
         out.write(f"$ {' '.join(map(str, cmd))}\n".encode())
         out.flush()
-        proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=out,
+                                stderr=errf if err else subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, env=env if env is not None else scrubbed_env(),
                                 start_new_session=True)
         timed_out = False
@@ -369,8 +383,9 @@ def classify_run(out: dict, text: str, expected_min: int) -> tuple[str, dict]:
         return "missing_marker", {}
     c = counts(res)
     c["failures"] = res.get("failures", [])
-    if "test_helper" in res:
-        c["test_helper"] = res["test_helper"]
+    for k in ("test_helper", "cleanup_failures"):
+        if k in res:
+            c[k] = res[k]
     if c["failures"]:
         c["failure_clusters"] = failure_clusters(c["failures"])
     if "crash" in res:
@@ -498,6 +513,7 @@ class Tools:
         self.elixir = shutil.which("elixir")
         self.gleam = shutil.which("gleam")
         self.strip = shutil.which("strip")
+        self.make = shutil.which("make")
         self.otp_root = erl_value(self.erl, "code:root_dir()") if self.erl else None
 
     def lib_ebins(self, apps) -> list[Path]:
@@ -559,6 +575,23 @@ def gleam_module_names(test_dir: Path) -> set[str]:
     return names
 
 
+def force_rmtree(path: Path) -> None:
+    """rmtree that also removes read-only directories (erlang.mk's `.erlang.mk/` and
+    fetched deps contain some), so a reused work dir starts clean."""
+    def onexc(func, p, _exc):
+        os.chmod(os.path.dirname(p), 0o755)
+        if os.path.isdir(p) and not os.path.islink(p):
+            os.chmod(p, 0o755)
+        func(p)
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=onexc)
+        else:
+            shutil.rmtree(path, onerror=onexc)
+
+
 def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | None = None) -> dict:
     """Fetch + host-compile once; returns the shared input description.
 
@@ -566,7 +599,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
     src = work / "src"
     helper_error = None
     if src.exists():
-        shutil.rmtree(src)
+        force_rmtree(src)
     if local_src is not None:
         shutil.copytree(local_src, src)
     else:
@@ -585,19 +618,25 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
     beams: list[Path] = []
     app_dirs: list[Path] = []
     if eco == "erlang":
-        r = run([tools.rebar3, "as", "test", "compile"], pdir, log, DEADLINES["host_build"], benv)
+        emk = is_erlang_mk(pdir)
+        # erlang.mk projects (cowboy, gun, ranch) build their deps and test deps
+        # (ct_helper, ...) with `make test-build`; rebar3 projects with `as test compile`.
+        build = [tools.make, "test-build"] if emk else [tools.rebar3, "as", "test", "compile"]
+        r = run(build, pdir, log, DEADLINES["host_build"], benv)
         if r["rc"] != 0:
             return {"error": "host_build", "timeout": r["timeout"]}
         # rebar3's eunit provider adds {d,'TEST'} and compiles test/: do the same explicitly.
         app = app_name_erlang(pdir)
-        lib = pdir / "_build" / "test" / "lib"
-        app_dirs = sorted(d / "ebin" for d in lib.iterdir() if (d / "ebin").is_dir())
+        lib = pdir / "deps" if emk else pdir / "_build" / "test" / "lib"
+        app_ebin = pdir / "ebin" if emk else lib / app / "ebin"
+        app_dirs = sorted(d / "ebin" for d in lib.iterdir() if (d / "ebin").is_dir()) \
+            if lib.is_dir() else []
         test_out = work / "test_ebin"
         test_out.mkdir(exist_ok=True)
         own_src = list((pdir / "src").rglob("*.erl"))
         tests = sorted((pdir / "test").rglob("*.erl")) if (pdir / "test").is_dir() else []
         incs = ["-I", pdir / "include", "-I", pdir / "src", "-I", pdir / "test", "-I", lib,
-                "-pa", lib / app / "ebin"]
+                "-pa", app_ebin]
         # Recompile the package's own src with TEST so inline -ifdef(TEST) tests exist.
         own_out = work / "own_ebin"
         own_out.mkdir(exist_ok=True)
@@ -619,9 +658,19 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         deps = [b for d in app_dirs if d.parent.name != app for b in d.glob("*.beam")]
         beams = deps + sorted(own.values())
         # Ship the app resource file next to the TEST build so --keep-app resolves.
-        for f in (lib / app / "ebin").glob("*.app"):
+        for f in app_ebin.glob("*.app"):
             shutil.copy(f, own_out / f.name)
-        app_dirs = [d for d in app_dirs if d.parent.name != app] + [own_out, test_out]
+        # An OTP-style lib directory for the package (`<lib>/<app>/ebin` -> the TEST build,
+        # plus its src/priv/include/test), so code:lib_dir(App) and priv_dir resolve on
+        # both engines as under rebar3/erlang.mk (cowboy's tests read files through it).
+        app_lib = work / "lib" / app
+        shutil.rmtree(app_lib.parent, ignore_errors=True)
+        app_lib.mkdir(parents=True)
+        (app_lib / "ebin").symlink_to(own_out.resolve(), target_is_directory=True)
+        for sub in ("src", "priv", "include", "test"):
+            if (pdir / sub).is_dir():
+                (app_lib / sub).symlink_to((pdir / sub).resolve(), target_is_directory=True)
+        app_dirs = [d for d in app_dirs if d.parent.name != app] + [app_lib / "ebin", test_out]
         candidates = set(own)
         apps = [app]
         runner_kind = "ct" if pkg["runner"] == "ct" else "eunit"
@@ -719,6 +768,10 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         "modules": modules, "kind": runner_kind, "host_build_ms": host_ms,
         "input_sha256": input_digest(beams, entry_src),
         "test_helper_error": helper_error,
+        "ct_hooks": ct_hooks_of(pdir) if runner_kind == "ct" else [],
+        # `Suite:group/case` entries: reported as skipped by both engines.
+        "ct_skip": {s["test"] for s in pkg.get("skip_tests", []) if ":" in s["test"]}
+        if runner_kind == "ct" else set(),
     }
 
 
@@ -741,6 +794,28 @@ def app_spec_terms(dirs: list[Path]) -> list[str]:
     return terms
 
 
+def is_erlang_mk(pdir: Path) -> bool:
+    """An erlang.mk project, built with make. Such projects may also ship a rebar.config
+    for their users (cowboy, gun), but their test deps (ct_helper) and CT options are
+    only in the Makefile."""
+    mk = pdir / "Makefile"
+    return (pdir / "erlang.mk").is_file() and mk.is_file() and \
+        re.search(r"^include\s+erlang\.mk", mk.read_text(errors="replace"), re.M) is not None
+
+
+def ct_hooks_of(pdir: Path) -> list[str]:
+    """CT hooks an erlang.mk project's CT_OPTS install (`-ct_hooks Mod [...]`)."""
+    mk = pdir / "Makefile"
+    if not mk.is_file():
+        return []
+    hooks = []
+    for line in mk.read_text(errors="replace").splitlines():
+        line = line.split("#", 1)[0]
+        if re.match(r"\s*CT_OPTS\s*\+?=", line):
+            hooks += re.findall(r"-ct_hooks\s+([a-z][a-zA-Z0-9_]*)", line)
+    return list(dict.fromkeys(hooks))
+
+
 def app_name_erlang(pdir: Path) -> str:
     srcs = list((pdir / "src").glob("*.app.src"))
     if srcs:
@@ -761,7 +836,8 @@ def native_run(pkg, pdir, tools, log) -> dict:
     eco = pkg["ecosystem"]
     env = scrubbed_env(dict(pkg.get("extra_env", {})))
     if eco == "erlang":
-        cmd = [tools.rebar3, "ct" if pkg["runner"] == "ct" else "eunit"]
+        kind = "ct" if pkg["runner"] == "ct" else "eunit"
+        cmd = [tools.make, kind] if is_erlang_mk(pdir) else [tools.rebar3, kind]
     elif eco == "elixir":
         env["MIX_ENV"] = "test"
         cmd = [tools.mix, "test", "--seed", "0"]
@@ -773,7 +849,8 @@ def native_run(pkg, pdir, tools, log) -> dict:
 def otp_run(prep, tools, log) -> tuple[dict, str]:
     pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
     if prep["kind"] == "ct":
-        return ct_run_all(prep, log, lambda: [tools.erl, "-noshell", *pa, "-eval", CT_EVAL],
+        return ct_run_all(prep, log, lambda: [tools.erl, "-noshell", *pa, "-eval",
+                                              ct_eval(prep.get("ct_hooks", ()))],
                           None, "otp")
     if prep["kind"] == "exunit":
         pa += [x for d in tools.lib_ebins(ELIXIR_APPS) for x in ("-pa", d)]
@@ -784,39 +861,62 @@ def otp_run(prep, tools, log) -> tuple[dict, str]:
     return out, tail(log, RESULT_TAIL)
 
 
-def ct_run_all(prep, log: Path, base_cmd, env, label: str) -> tuple[dict, str]:
+def ct_suite_data(pdir: Path, suite: str) -> Path | None:
+    """`<Suite>_data/` next to the suite's source (suites may live in test/ subdirs)."""
+    test = pdir / "test"
+    for src in sorted(test.rglob(f"{suite}.erl")) if test.is_dir() else []:
+        d = src.with_name(f"{suite}_data")
+        if d.is_dir():
+            return d
+    return None
+
+
+def ct_run_all(prep, log: Path, base_cmd, env, label: str,
+               deadline: int = DEADLINES["otp_run"]) -> tuple[dict, str]:
     """Run every Common Test suite of the package as its own run of beamc_ct_runner (it
     halts when its suite is done) and fold the per-case results into one CRATER_RESULT,
     so CT packages are classified like the other runners. `base_cmd()` is the command
     before the runner's arguments: erl/the OTP-kernel executable take them after
-    `-extra`, an executable whose entry is the runner takes them directly."""
+    `-extra`, an executable whose entry is the runner takes them directly.
+
+    The runner reports on stderr, which is read on its own so a test's unterminated
+    stdout cannot swallow an event line; every case it started must report a result.
+    Each run gets its own copy of the suite's data dir (as run_otp_suites.py does), so
+    one engine's writes cannot leak into the other's run."""
     if log.exists():
         log.unlink()
     root = log.parent / f"ct-{label}"
     shutil.rmtree(root, ignore_errors=True)
     passed = failed = skipped = 0
     failures: list[str] = []
+    cleanup: list[str] = []
     ms, rss, timed_out_all = 0, 0, True
     for suite in prep["modules"]:
-        data = prep["pdir"] / "test" / f"{suite}_data"
-        if not data.is_dir():
-            data = root / suite / "data"
-            data.mkdir(parents=True, exist_ok=True)
-        priv = root / suite / "priv"
-        priv.mkdir(parents=True, exist_ok=True)
+        data, priv = root / suite / "data", root / suite / "priv"
+        priv.mkdir(parents=True)
+        assets = ct_suite_data(prep["pdir"], suite)
+        if assets:
+            shutil.copytree(assets, data, symlinks=True)
+        else:
+            data.mkdir()
         base = base_cmd()
         args = ["run", suite, f"{data}/", f"{priv}/", str(CT_CASE_CAP_MS)]
         cmd = base + (["-extra", *args] if "-eval" in map(str, base) else args)
-        slog = root / suite / "run.log"
-        out = run(cmd, prep["pdir"], slog, DEADLINES["otp_run"], env)
+        slog, elog = root / suite / "run.log", root / suite / "events.log"
+        out = run(cmd, prep["pdir"], slog, deadline, env, err=elog)
         ms += out["ms"]
         rss = max(rss, out["peak_rss_kb"] or 0)
         timed_out_all = timed_out_all and out["timeout"]
-        text = slog.read_text(errors="replace")
+        events = elog.read_text(errors="replace")
         with open(log, "a") as f:
-            f.write(text)
-        for key, status, detail in CT_RESULT.findall(text):
-            if status == "pass":
+            f.write(slog.read_text(errors="replace"))
+            f.write(events)
+        reported = set()
+        for key, status, detail in CT_RESULT.findall(events):
+            reported.add(key)
+            if f"{suite}:{key}" in prep.get("ct_skip", ()):
+                skipped += 1
+            elif status == "pass":
                 passed += 1
             elif status in ("skip", "skip_closed_world"):
                 skipped += 1
@@ -824,12 +924,25 @@ def ct_run_all(prep, log: Path, base_cmd, env, label: str) -> tuple[dict, str]:
                 failed += 1
                 if len(failures) < 5000:
                     failures.append(f"{suite}:{key}: {status} {detail}"[:1000])
-        if CT_DONE not in text:
-            failed += 1
+        for key in dict.fromkeys(CT_START.findall(events)):
+            if key not in reported:
+                failed += 1
+                failures.append(f"{suite}:{key}: started without a result")
+        for detail in CT_CLEANUP.findall(events):
+            cleanup.append(f"{suite}: {detail}"[:1000])
+        why = None
+        if CT_DONE not in events:
             why = "timeout" if out["timeout"] else f"exit {out['rc']}"
-            failures.append(f"{suite}: suite did not finish ({why}): {text[-300:]}"[:1000])
+        elif out["rc"] not in (0, None):
+            why = f"exit {out['rc']} after the suite was done"
+        if why:
+            failed += 1
+            tail_text = (events + slog.read_text(errors="replace"))[-300:]
+            failures.append(f"{suite}: suite did not finish cleanly ({why}): {tail_text}"[:1000])
     res = {"kind": "ct", "passed": passed, "failed": failed, "skipped": skipped,
            "failures": failures}
+    if cleanup:
+        res["cleanup_failures"] = cleanup
     summary = f"CRATER_RESULT {json.dumps(res)}\nCRATER_DONE\n"
     with open(log, "a") as f:
         f.write(summary)
@@ -908,7 +1021,7 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
                        {"beamc_crater_entry", "beamc_crater_rt", "beamc_crater_eunit_listener"} |
                        ({"Elixir.BeamcCraterExUnitFormatter"} if prep["kind"] == "exunit" else set()))
     if prep["kind"] == "ct":
-        keep_mods = sorted(set(keep_mods) | set(CT_MODULES))
+        keep_mods = sorted(set(keep_mods) | set(CT_MODULES) | set(prep.get("ct_hooks", ())))
     cmd = [beamc, "--emit", "exe", "--entry", kernel_entry(kernel, prep["kind"]), "--runtime", runtime,
            "--cache-dir", bdir / "cas", "-o", exe,
            "--tree-shake" if tree_shake else "--no-tree-shake",
@@ -953,8 +1066,10 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
         # resource files are found the same way.
         pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
         argv = (lambda: [exe, "-boot", "/__beamrt__/bin/start", "-noshell", *pa,
-                         "-eval", CT_EVAL]) if kernel == "otp" else (lambda: [exe])
-        r, text = ct_run_all(prep, rlog, argv, scrubbed_env(run_env), label)
+                         "-eval", ct_eval(prep.get("ct_hooks", ()))]) \
+            if kernel == "otp" else (lambda: [exe])
+        r, text = ct_run_all(prep, rlog, argv, scrubbed_env(run_env), label,
+                             DEADLINES["beamc_run"])
     else:
         r = run(run_argv(exe, kernel), prep["pdir"], rlog, DEADLINES["beamc_run"],
                 scrubbed_env(run_env))
@@ -1009,7 +1124,9 @@ def caveats(rec: dict) -> list[str]:
     - `test_helper_not_replayed`: test_helper.exs side effects could not be compiled into
       BeamcCraterTestHelper.run/0, neither engine ran them;
     - `test_helper_failed:<engine>`: the replayed side effects raised on that engine (for
-      example code generated at run time, which the closed world cannot load)."""
+      example code generated at run time, which the closed world cannot load);
+    - `ct_cleanup_failed:<engine>`: a Common Test end_per_* callback failed there (the
+      cases still count; the cleanup failures are in `<engine>.cleanup_failures`)."""
     out = []
     otp = rec.get("otp") or {}
     if otp.get("first_attempt") and otp.get("status") == "pass":
@@ -1020,6 +1137,9 @@ def caveats(rec: dict) -> list[str]:
         th = (rec.get(label) or {}).get("test_helper")
         if th not in (None, "ok"):
             out.append(f"test_helper_failed:{label}")
+    for label in ("otp", "target", "baseline"):
+        if (rec.get(label) or {}).get("cleanup_failures"):
+            out.append(f"ct_cleanup_failed:{label}")
     return out
 
 
@@ -1104,7 +1224,7 @@ def run_package(pkg, args, tools, out_dir: Path) -> dict:
     with_caveats(rec)
     if not args.keep_work:
         for sub in ("src",):
-            shutil.rmtree(work / sub, ignore_errors=True)
+            force_rmtree(work / sub)
     return rec
 
 
