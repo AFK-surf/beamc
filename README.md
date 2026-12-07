@@ -111,7 +111,7 @@ Useful CLI flags:
 - `--cache-dir DIR` — enable content-addressed caching for per-function V3/IRC/backend stages and whole-program objects
 - `--timings` — print per-stage wall-time breakdown on `stderr` (or set `BEAMC_TIMINGS=1`; `BEAMC_THREADS=N` caps worker threads)
 - `--no-opt` — skip `beamc-oracle` witnesses (A/B baseline and debugging)
-- `--link-extra FILE` — pass extra static archives / object files (e.g. static NIF `.a` libraries) to the linker
+- `--link-extra FILE` — pass extra static archives / object files (e.g. static NIF `.a` libraries) to the linker. A static NIF library among them (built with `-DSTATIC_ERLANG_NIF`: a global `<name>_nif_init`) needs no registration code: `--emit exe` lists it in the executable's bundle, `erlang:load_nif/2` finds it by module name, and `code:lib_dir/1` / `code:priv_dir/1` of an application compiled in (its `.app` beside an input `.beam`, or `--keep-app`) answer `/__beamrt__/lib/<app>[/priv]` when no release on disk has the application
 
 ### Boot an OTP release
 

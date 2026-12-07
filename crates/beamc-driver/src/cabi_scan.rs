@@ -31,6 +31,10 @@ const LC_SYMTAB: u32 = 0x02;
 const N_STAB: u8 = 0xE0;
 const N_TYPE: u8 = 0x0E;
 const N_UNDF: u8 = 0x00;
+const N_SECT: u8 = 0x0E;
+const N_EXT: u8 = 0x01;
+const STB_GLOBAL: u8 = 1;
+const NIF_INIT_SUFFIX: &[u8] = b"_nif_init";
 
 /// Policy gate for `emit_cabi_wrappers`:
 /// - Non-executable (`--emit obj`) always emits C-ABI wrappers.
@@ -62,6 +66,85 @@ pub fn link_extra_needs_cabi_wrappers(extra: &[PathBuf]) -> bool {
 /// Pure-buffer entry point (used by tests and `link_extra_needs_cabi_wrappers`).
 /// Returns `true` if `data` references `beamc_cabi__*` or cannot be cleanly parsed.
 pub(crate) fn bytes_need_cabi_wrappers(data: &[u8]) -> bool {
+    walk_symbols(data, &mut |symbol| !symbol.defined && is_cabi_symbol(symbol.name))
+}
+
+/// A symbol table entry of a native object. `global` is only meaningful when `defined`.
+struct Symbol<'a> {
+    name: &'a [u8],
+    defined: bool,
+    global: bool,
+}
+
+/// Library names of the static NIF libraries in `--link-extra`: every defined global
+/// `<name>_nif_init` (what `ERL_NIF_INIT` defines under `-DSTATIC_ERLANG_NIF`; Mach-O's
+/// leading underscore removed), sorted and without duplicates. An undefined reference to
+/// such a symbol, a local one and plain `nif_init` are not libraries. An input that cannot
+/// be read or parsed contributes nothing: its library can still be registered by hand.
+pub fn link_extra_static_nifs(extra: &[PathBuf]) -> Vec<String> {
+    let mut names = Vec::new();
+    for path in extra {
+        if let Ok(bytes) = std::fs::read(path) {
+            bytes_static_nifs(&bytes, &mut names);
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+pub(crate) fn bytes_static_nifs(data: &[u8], names: &mut Vec<String>) {
+    let macho = is_macho(data);
+    walk_symbols(data, &mut |symbol| {
+        if symbol.defined && symbol.global {
+            let name = if macho {
+                symbol.name.strip_prefix(b"_")
+            } else {
+                Some(symbol.name)
+            };
+            let library = name
+                .and_then(|name| name.strip_suffix(NIF_INIT_SUFFIX))
+                .filter(|library| !library.is_empty() && library.iter().all(|&b| is_c_ident(b)))
+                .and_then(|library| std::str::from_utf8(library).ok());
+            if let Some(library) = library {
+                names.push(library.to_owned());
+            }
+        }
+        false
+    });
+}
+
+fn is_c_ident(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Whether the first object in `data` (itself, or an archive's or fat binary's first
+/// member) is Mach-O: its C symbols carry a leading underscore.
+fn is_macho(data: &[u8]) -> bool {
+    let mut found = None;
+    walk_objects(data, &mut |object| {
+        found.get_or_insert(!object.starts_with(ELF_MAGIC));
+        true
+    });
+    found.unwrap_or(false)
+}
+
+/// Visits every symbol of every object in `data` until `visit` returns `true`. Returns
+/// `true` then, and also when a container or object cannot be parsed.
+fn walk_symbols(data: &[u8], visit: &mut dyn FnMut(&Symbol<'_>) -> bool) -> bool {
+    walk_objects(data, &mut |object| {
+        let scanned = if object.starts_with(ELF_MAGIC) {
+            scan_elf64_le(object, visit)
+        } else {
+            scan_macho64_le(object, visit)
+        };
+        scanned != Some(false)
+    })
+}
+
+/// Visits every ELF or Mach-O 64 object in `data` (through archives and fat binaries) until
+/// `visit` returns `true`. Returns `true` then, and for anything that is not such an object.
+fn walk_objects<'a>(data: &'a [u8], visit: &mut dyn FnMut(&'a [u8]) -> bool) -> bool {
     // Iterative worklist avoids recursion on nested fat/archive containers.
     let mut stack: Vec<&[u8]> = vec![data];
     let mut seen_container_steps: usize = 0;
@@ -87,19 +170,14 @@ pub(crate) fn bytes_need_cabi_wrappers(data: &[u8]) -> bool {
                 continue;
             }
         }
-        if buf.starts_with(ELF_MAGIC) {
-            match scan_elf64_le(buf) {
-                Some(true) | None => return true,
-                Some(false) => continue,
-            }
-        }
-        if buf.len() >= 4
-            && u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) == MH_MAGIC_64
+        if buf.starts_with(ELF_MAGIC)
+            || (buf.len() >= 4
+                && u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) == MH_MAGIC_64)
         {
-            match scan_macho64_le(buf) {
-                Some(true) | None => return true,
-                Some(false) => continue,
+            if visit(buf) {
+                return true;
             }
+            continue;
         }
         // Unrecognized format (e.g. C source, linker script, thin archive, bitcode): fail open.
         return true;
@@ -142,9 +220,10 @@ fn read_u64_be(b: &[u8], off: usize) -> Option<u64> {
     Some(u64::from_be_bytes(s))
 }
 
-/// Scans an ELF64 little-endian object/shared library for undefined `beamc_cabi__*` symbols.
-/// Returns `None` on malformed/unsupported ELF so the caller fails open.
-fn scan_elf64_le(buf: &[u8]) -> Option<bool> {
+/// Visits the symbols of an ELF64 little-endian object/shared library; `Some(true)` as soon
+/// as `visit` returns `true`. Returns `None` on malformed/unsupported ELF so the caller
+/// fails open.
+fn scan_elf64_le(buf: &[u8], visit: &mut dyn FnMut(&Symbol<'_>) -> bool) -> Option<bool> {
     // ELF64 header is 64 bytes: EI_CLASS=2 (64-bit), EI_DATA=1 (little-endian).
     if buf.len() < 64 || buf[4] != 2 || buf[5] != 1 {
         return None;
@@ -242,7 +321,12 @@ fn scan_elf64_le(buf: &[u8]) -> Option<bool> {
                 return None;
             }
             let st_shndx = read_u16_le(entry, 6)?;
-            if st_shndx == SHN_UNDEF && is_cabi_symbol(name) {
+            let symbol = Symbol {
+                name,
+                defined: st_shndx != SHN_UNDEF,
+                global: entry[4] >> 4 == STB_GLOBAL,
+            };
+            if visit(&symbol) {
                 return Some(true);
             }
         }
@@ -254,9 +338,9 @@ fn scan_elf64_le(buf: &[u8]) -> Option<bool> {
     Some(false)
 }
 
-/// Scans a Mach-O 64-bit little-endian object/dylib for undefined `beamc_cabi__*` symbols.
-/// Returns `None` on malformed Mach-O so the caller fails open.
-fn scan_macho64_le(buf: &[u8]) -> Option<bool> {
+/// Visits the symbols of a Mach-O 64-bit little-endian object/dylib; `Some(true)` as soon
+/// as `visit` returns `true`. Returns `None` on malformed Mach-O so the caller fails open.
+fn scan_macho64_le(buf: &[u8], visit: &mut dyn FnMut(&Symbol<'_>) -> bool) -> Option<bool> {
     if buf.len() < 32 {
         return None;
     }
@@ -293,9 +377,17 @@ fn scan_macho64_le(buf: &[u8]) -> Option<bool> {
                 let entry = &sym_bytes[i * 16..(i + 1) * 16];
                 let n_strx = read_u32_le(entry, 0)? as usize;
                 let n_type = entry[4];
-                if (n_type & N_STAB) == 0 && (n_type & N_TYPE) == N_UNDF && n_strx != 0 {
-                    let name = cstr_at(strtab, n_strx)?;
-                    if is_cabi_symbol(name) {
+                if (n_type & N_STAB) == 0 && n_strx != 0 {
+                    let kind = n_type & N_TYPE;
+                    if kind != N_UNDF && kind != N_SECT {
+                        continue;
+                    }
+                    let symbol = Symbol {
+                        name: cstr_at(strtab, n_strx)?,
+                        defined: kind == N_SECT,
+                        global: n_type & N_EXT != 0,
+                    };
+                    if visit(&symbol) {
                         return Some(true);
                     }
                 }
@@ -580,6 +672,53 @@ mod tests {
         bsd_member.extend_from_slice(&macho_nif);
         let bsd_ar = make_ar(&[(b"#1/16", &symdef_payload), (b"#1/20", &bsd_member)]);
         assert!(!bytes_need_cabi_wrappers(&bsd_ar));
+    }
+
+    fn static_nifs(data: &[u8]) -> Vec<String> {
+        let mut names = Vec::new();
+        bytes_static_nifs(data, &mut names);
+        names
+    }
+
+    #[test]
+    fn static_nif_libraries_are_the_defined_global_init_symbols() {
+        let elf = make_elf64_obj(&[
+            (b"crypto_nif_init", 1),
+            (b"asn1rt_nif_nif_init", 1),
+            (b"other_nif_init", SHN_UNDEF), // a reference, not a library
+            (b"nif_init", 1),               // a dynamic library's entry
+            (b"_nif_init", 1),
+            (b"enif_alloc", SHN_UNDEF),
+        ]);
+        assert_eq!(static_nifs(&elf), ["crypto", "asn1rt_nif"]);
+
+        let macho = make_macho64_obj(&[
+            (b"_crypto_nif_init", 0x0F),  // N_EXT | N_SECT
+            (b"_hidden_nif_init", 0x0E),  // N_SECT, not external
+            (b"_wanted_nif_init", 0x01),  // N_EXT | N_UNDF
+            (b"_nif_init", 0x0F),
+            (b"bare_nif_init", 0x0F), // not a C symbol on Mach-O
+        ]);
+        assert_eq!(static_nifs(&macho), ["crypto"]);
+
+        let archive = make_ar(&[(b"/", &[0u8; 8]), (b"a.o/", &elf), (b"b.o/", &elf)]);
+        let dir = std::env::temp_dir().join(format!("beamc-static-nifs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("libnifs.a");
+        std::fs::write(&path, &archive).unwrap();
+        let found = link_extra_static_nifs(&[path, dir.join("missing.a")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, ["asn1rt_nif", "crypto"]);
+        assert!(static_nifs(b"int main(void) { return 0; }").is_empty());
+    }
+
+    #[test]
+    fn local_elf_init_symbol_is_not_a_static_nif_library() {
+        let mut elf = make_elf64_obj(&[(b"crypto_nif_init", 1)]);
+        // The one symbol follows the null entry at offset 64: make it STB_LOCAL.
+        assert_eq!(elf[64 + 24 + 4], 0x10);
+        elf[64 + 24 + 4] = 0;
+        assert!(static_nifs(&elf).is_empty());
     }
 
     #[test]

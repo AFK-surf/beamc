@@ -15,10 +15,11 @@ use beamc_driver::treeshake::{
     TreeShakeConfig,
 };
 use beamc_driver::{
-    append_entry_glue_for_link, compile_beams_cas_timed_with_func_masks_and_decoded,
+    append_entry_glue_with_bundle, compile_beams_cas_timed_with_func_masks_and_decoded,
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
-    should_emit_cabi_wrappers, write_object, PreTreeShakeKeyInputs, Timings,
+    link_extra_static_nifs, should_emit_cabi_wrappers, sibling_apps, write_object, Bundle,
+    PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -61,6 +62,11 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                tree-shake roots (implies --tree-shake unless --no-tree-shake)
   --runtime PATH               use a specific runtime archive
   --runtime-dir DIR            search DIR/<target>/libbeamrt.a
+  --link-extra FILE            also link a native object or archive. A static NIF library in
+                               it (built with -DSTATIC_ERLANG_NIF: a global <name>_nif_init)
+                               needs no registration code: erlang:load_nif/2 finds it by
+                               module name, and code:priv_dir/1 of an application compiled in
+                               answers a path under /__beamrt__ when no release is on disk
   --sysroot DIR                target system libraries or macOS SDK
   --linker PATH                use a specific linker or C compiler driver
   --keep-symbols               retain debugging symbols in a standalone executable
@@ -335,6 +341,19 @@ fn main() {
         (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
     });
     let native_inputs = !extra.is_empty();
+    // What the executable carries besides code: the static NIF libraries among the native
+    // inputs and the applications compiled in (those whose `.app` lies beside an input, and
+    // `--keep-app`'s).
+    let mut bundle = Bundle::default();
+    if standalone {
+        bundle.static_nifs = link_extra_static_nifs(&extra);
+        bundle.apps = sibling_apps(&inputs);
+        bundle.apps.extend(keep_apps.iter().cloned());
+        bundle.normalize();
+        if !extra.is_empty() {
+            timings.mark("static_nif_scan");
+        }
+    }
     let has_entry = entry.is_some() || default_entry.is_some();
     let strip_exec_symbols = standalone && !keep_symbols;
     let mut exports_nifs = false;
@@ -361,6 +380,10 @@ fn main() {
             let (app_roots, app_names) = resolve_keep_apps_with_names(&keep_apps, &search_dirs)
                 .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
             roots.extend(app_roots);
+            if standalone {
+                bundle.apps.extend(app_names.iter().cloned());
+                bundle.normalize();
+            }
             resolved_keep_apps = app_names;
         }
         let boot_etf: Vec<Vec<u8>> = keep_boots
@@ -393,6 +416,7 @@ fn main() {
                 defer_on_load,
                 native_inputs,
                 strip_exec_symbols,
+                bundle: &bundle.cache_salt(),
             });
             let cached = cas.get_checked(&key);
             timings.mark("cas.pre_treeshake_lookup");
@@ -478,8 +502,9 @@ fn main() {
         if let Some((module, function, arity)) = startup_entry {
             let x =
                 entry_xentry_symbol(program, module, function, arity).unwrap_or_else(|e| fail(e));
-            exports_nifs = append_entry_glue_for_link(program, &x, arity, native_inputs)
-                .unwrap_or_else(|e| fail(e));
+            exports_nifs =
+                append_entry_glue_with_bundle(program, &x, arity, native_inputs, &bundle)
+                    .unwrap_or_else(|e| fail(e));
         }
     };
     let (object, cache_note) = if let Some(hit) = pre_ts_hit {
@@ -501,6 +526,7 @@ fn main() {
                         u8::from(native_inputs),
                         u8::from(strip_exec_symbols),
                     ]);
+                    exe_salt.extend_from_slice(&bundle.cache_salt());
                     let program_key =
                         program_cache_key(&slices, core_target, emit_cabi_wrappers, &exe_salt);
                     let exe_key = beamc_driver::cas::build_key(b"exe-object", &[&program_key.0]);

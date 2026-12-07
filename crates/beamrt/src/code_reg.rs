@@ -5,12 +5,34 @@ use crate::bif::{BifResult, Exc};
 use crate::heap;
 use crate::process::Process;
 use crate::{atom, program, Eterm};
+use beamc_core::abi_names::tables::BUNDLE_ROOT;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 static RELEASE: OnceLock<Release> = OnceLock::new();
+
+/// The applications compiled into the executable (its bundle), sorted.
+static EMBEDDED_APPS: OnceLock<Vec<&'static str>> = OnceLock::new();
+
+pub(crate) fn set_embedded_apps(apps: impl IntoIterator<Item = &'static str>) {
+    let mut apps: Vec<_> = apps.into_iter().collect();
+    apps.sort_unstable();
+    let _ = EMBEDDED_APPS.set(apps);
+}
+
+/// The directory of an application the executable carries, under the bundle's one
+/// virtual root and laid out as in an OTP release: `/__beamrt__/lib/<app>[/<suffix>]`.
+fn embedded_dir(apps: &[&str], app: &str, suffix: Option<&str>) -> Option<String> {
+    apps.binary_search(&app).ok()?;
+    let mut dir = format!("{BUNDLE_ROOT}/lib/{app}");
+    if let Some(suffix) = suffix {
+        dir.push('/');
+        dir.push_str(suffix);
+    }
+    Some(dir)
+}
 
 const OTP_PRELOADS: &[&str] = &[
     "persistent_term",
@@ -369,7 +391,14 @@ fn dir(p: &mut Process, app: Eterm, suffix: Option<&str>) -> BifResult {
     };
     let found = RELEASE.get().and_then(|release| release.apps.get(&text));
     let Some(path) = found else {
-        return Ok(heap::make_tuple(p, &[Eterm::ERROR, atom::atom("bad_name")]));
+        // No release on disk has it: an application compiled into the executable is in
+        // its bundle. (Nothing is read from that directory: `erlang:load_nif/2` finds a
+        // static library by module name.)
+        let apps = EMBEDDED_APPS.get().map_or(&[][..], Vec::as_slice);
+        return Ok(match embedded_dir(apps, &text, suffix) {
+            Some(dir) => heap::make_charlist(p, &dir),
+            None => heap::make_tuple(p, &[Eterm::ERROR, atom::atom("bad_name")]),
+        });
     };
     let path = suffix.map_or_else(|| path.clone(), |suffix| path.join(suffix));
     Ok(heap::make_charlist(p, &path.to_string_lossy()))
@@ -437,4 +466,25 @@ pub(crate) fn beamfile_module_md5(p: &mut Process, args: &[Eterm]) -> BifResult 
     let bytes = crate::binary::as_bytes(args[0]).ok_or_else(Exc::badarg)?;
     Ok(beamc_core::beam_md5::module_digest(bytes)
         .map_or(Eterm::UNDEFINED, |digest| heap::make_binary(p, &digest)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::embedded_dir;
+
+    #[test]
+    fn embedded_application_directories_follow_the_release_layout() {
+        let apps = ["asn1", "crypto"];
+        assert_eq!(
+            embedded_dir(&apps, "crypto", None).as_deref(),
+            Some("/__beamrt__/lib/crypto")
+        );
+        assert_eq!(
+            embedded_dir(&apps, "asn1", Some("priv")).as_deref(),
+            Some("/__beamrt__/lib/asn1/priv")
+        );
+        // A module of an application is not an application.
+        assert_eq!(embedded_dir(&apps, "asn1rt_nif", Some("priv")), None);
+        assert_eq!(embedded_dir(&[], "crypto", Some("priv")), None);
+    }
 }
