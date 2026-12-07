@@ -2238,6 +2238,9 @@ define_selector! {
     /// True for large cold functions (per `compute_compact_cold`) that prefer compact
     /// out-of-line runtime calls over speculative inline fast paths and cold slow-path stubs.
     compact_cold: bool,
+    /// Bit `k` (`k < 64`) is 1 iff entry parameter `k` is proven by interprocedural analysis
+    /// (`compute_match_ctx_params`) to always be a heap `MATCH_CTX`.
+    entry_match_ctx: u64,
     /// True when `f` is a provably acyclic zero-call leaf whose entry `RedsCheck` at
     /// `(block 0, instr 0)` cannot participate in any CFG or call-graph cycle and is elided.
     elide_entry_reds: bool,
@@ -10295,6 +10298,20 @@ pub fn select_function(
     nothrow: &[bool],
     compact_cold: bool,
 ) -> Result<PhysMachFunction, CompileError> {
+    select_function_with_match_ctx(prog, fi, target, regalloc, nothrow, compact_cold, 0)
+}
+
+/// Like `select_function`, also providing interprocedural proven heap-match-context entry
+/// parameter bitmask (`compute_match_ctx_params`).
+pub fn select_function_with_match_ctx(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    regalloc: &[FuncRegAllocWitness],
+    nothrow: &[bool],
+    compact_cold: bool,
+    entry_match_ctx: u64,
+) -> Result<PhysMachFunction, CompileError> {
     let low = &prog.functions[fi];
     let f = &low.ssa;
     let lv = compute_liveness(f);
@@ -10375,6 +10392,7 @@ pub fn select_function(
         elide_leaf: false,
         rejoin: Vec::new(),
         compact_cold,
+        entry_match_ctx,
         elide_entry_reds,
     };
     let grow_hot_start = emit_function_prologue(&mut s)?;
@@ -11478,10 +11496,19 @@ pub fn select_and_validate(
     let mut functions = Vec::with_capacity(prog.functions.len());
     let nothrow = compute_nothrow(prog);
     let compact_cold = compute_compact_cold(prog);
+    let match_ctx_params = compute_match_ctx_params(prog);
     let mut failure = None;
     let mut i = 0;
     while i < prog.functions.len() {
-        match select_function(prog, i, target, regalloc, &nothrow, compact_cold[i]) {
+        match select_function_with_match_ctx(
+            prog,
+            i,
+            target,
+            regalloc,
+            &nothrow,
+            compact_cold[i],
+            match_ctx_params[i],
+        ) {
             Ok(function) => functions.push(function),
             Err(error) => {
                 failure = Some(error);
@@ -11515,6 +11542,10 @@ mod heap_match;
 mod hot_path;
 mod inline_bif;
 mod match_read;
+pub use match_read::facts::{
+    compute_match_ctx_params, compute_match_ctx_params_from_summaries, match_ctx_summary,
+    MatchCtxCallArg, MatchCtxSummary,
+};
 mod match_segment;
 mod switch_opt;
 mod type_guard;

@@ -842,6 +842,20 @@ fn parallel_core_checks_match_sequential() {
             beamc_core::mach::compute_compact_cold(&low),
             "{name}: compact_cold from summaries differs"
         );
+        let mc_sums: Vec<_> = low
+            .functions
+            .iter()
+            .map(|lf| beamc_core::mach::match_ctx_summary(&lf.ssa))
+            .collect();
+        assert_eq!(
+            beamc_core::mach::compute_match_ctx_params_from_summaries(
+                &mc_sums,
+                &low.exports,
+                &low.on_load,
+            ),
+            beamc_core::mach::compute_match_ctx_params(&low),
+            "{name}: match_ctx_params from summaries differs"
+        );
         eprintln!("{name}: {} functions, {} claims checked", ssa.functions.len(), all.len());
     }
 }

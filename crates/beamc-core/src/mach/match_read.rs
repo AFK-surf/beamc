@@ -195,7 +195,7 @@ fn value_use_counts(f: &SsaFunction) -> Vec<u8> {
 }
 
 #[path = "match_facts.rs"]
-mod facts;
+pub(super) mod facts;
 
 pub(super) fn heap_fact(s: &Sel, context: ValId, minimum: Option<u64>) -> bool {
     facts::verify(s, context, minimum)

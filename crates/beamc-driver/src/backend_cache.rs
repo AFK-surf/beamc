@@ -43,7 +43,8 @@ use beamc_core::encode::{
 };
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
-    CompactColdSummary, JumpTable, MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram,
+    CompactColdSummary, JumpTable, MachOp, MatchCtxCallArg, MatchCtxSummary, NothrowSummary,
+    PhysMachFunction, PhysMachProgram,
     RegAllocSource, SwitchTableKind, SwitchValKind, SymRef,
 };
 use beamc_core::ssa::{
@@ -144,6 +145,7 @@ struct LowSummary {
     header: SsaFunction,
     nothrow: NothrowSummary,
     compact_cold: CompactColdSummary,
+    match_ctx: MatchCtxSummary,
     /// Sorted, deduplicated; includes the function itself.
     funcs: Vec<u32>,
     /// Sorted, deduplicated.
@@ -196,13 +198,14 @@ fn summarize(lf: &LowFunction) -> LowSummary {
         header: header_of(f),
         nothrow: beamc_core::mach::nothrow_summary(f),
         compact_cold: beamc_core::mach::compact_cold_summary(f),
+        match_ctx: beamc_core::mach::match_ctx_summary(f),
         funcs,
         lits,
         bif_atoms,
     }
 }
 
-const SUMMARY_MAGIC: &[u8] = b"bkl3";
+const SUMMARY_MAGIC: &[u8] = b"bkl4";
 
 fn put_tys(w: &mut W, ts: &[ValType]) {
     w.u32(ts.len() as u32);
@@ -253,6 +256,16 @@ fn encode_summary(s: &LowSummary) -> Vec<u8> {
     w.bool(s.compact_cold.has_loop);
     w.u32s(&s.compact_cold.callees);
     w.u32s(&s.compact_cold.make_funs);
+    w.u64(s.match_ctx.term_params);
+    w.u32(s.match_ctx.call_args.len() as u32);
+    for a in &s.match_ctx.call_args {
+        w.u32(a.callee);
+        w.u8(a.arg_idx);
+        w.bool(a.unknown);
+        w.u64(a.params);
+    }
+    w.u32s(&s.match_ctx.make_funs);
+    w.u32s(&s.match_ctx.direct_callees);
     w.u32s(&s.funcs);
     w.u32s(&s.lits);
     w.u32s(&s.bif_atoms);
@@ -283,6 +296,19 @@ fn decode_summary(b: &[u8]) -> Option<LowSummary> {
     let cc_has_loop = r.bool()?;
     let cc_callees = r.u32s()?;
     let cc_make_funs = r.u32s()?;
+    let mc_term_params = r.u64()?;
+    let mc_n = r.u32()? as usize;
+    let mut mc_call_args = Vec::with_capacity(mc_n);
+    for _ in 0..mc_n {
+        mc_call_args.push(MatchCtxCallArg {
+            callee: r.u32()?,
+            arg_idx: r.u8()?,
+            unknown: r.bool()?,
+            params: r.u64()?,
+        });
+    }
+    let mc_make_funs = r.u32s()?;
+    let mc_direct_callees = r.u32s()?;
     let funcs = r.u32s()?;
     let lits = r.u32s()?;
     let bif_atoms = r.u32s()?;
@@ -298,6 +324,12 @@ fn decode_summary(b: &[u8]) -> Option<LowSummary> {
             callees: cc_callees,
             make_funs: cc_make_funs,
         },
+        match_ctx: MatchCtxSummary {
+            term_params: mc_term_params,
+            call_args: mc_call_args,
+            make_funs: mc_make_funs,
+            direct_callees: mc_direct_callees,
+        },
         funcs,
         lits,
         bif_atoms,
@@ -311,6 +343,7 @@ struct KeyCtx<'a> {
     sums: &'a [LowSummary],
     nothrow: &'a [bool],
     compact_cold: &'a [bool],
+    match_ctx_params: &'a [u64],
     exported: Vec<bool>,
     regalloc: &'a [FuncRegAllocWitness],
 }
@@ -338,6 +371,7 @@ impl KeyCtx<'_> {
         e.out.extend_from_slice(&lkey.0);
         e.bool(self.nothrow[i]);
         e.bool(self.compact_cold[i]);
+        e.u64(self.match_ctx_params[i]);
         e.bool(self.exported[i]);
         put_name(&mut e, prog, s.header.mod_atom);
         put_name(&mut e, prog, s.header.fun_atom);
@@ -1847,6 +1881,28 @@ fn run_backend_v4_v5(
         cc
     };
     t.mark("V5.compact_cold");
+    let match_ctx_params = {
+        let mcs: Vec<MatchCtxSummary> = sums
+            .iter_mut()
+            .map(|s| {
+                std::mem::replace(
+                    &mut s.match_ctx,
+                    MatchCtxSummary {
+                        term_params: 0,
+                        call_args: Vec::new(),
+                        make_funs: Vec::new(),
+                        direct_callees: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let mc = mach::compute_match_ctx_params_from_summaries(&mcs, &prog.exports, &prog.on_load);
+        for (s, x) in sums.iter_mut().zip(mcs) {
+            s.match_ctx = x;
+        }
+        mc
+    };
+    t.mark("V5.match_ctx");
     let mut exported = vec![false; n];
     for e in &prog.exports {
         if let Some(x) = exported.get_mut(e.3 .0 as usize) {
@@ -1859,6 +1915,7 @@ fn run_backend_v4_v5(
         sums: &sums,
         nothrow: &nothrow,
         compact_cold: &compact_cold,
+        match_ctx_params: &match_ctx_params,
         exported,
         regalloc: &witness.regalloc,
     };
@@ -1908,7 +1965,15 @@ fn run_backend_v4_v5(
     let need: Vec<usize> = (0..n).filter(|&i| cached[i].is_none()).collect();
     ensure_lowered(&mut low, &mut real, &need, &lower)?;
     let select = |low: &LowProgram, i: usize| {
-        mach::select_function(low, i, target, &witness.regalloc, &nothrow, compact_cold[i])
+        mach::select_function_with_match_ctx(
+            low,
+            i,
+            target,
+            &witness.regalloc,
+            &nothrow,
+            compact_cold[i],
+            match_ctx_params[i],
+        )
     };
     let selected = par_map(&need, |_, &i| select(&low, i));
     let mut selected = selected.into_iter();
@@ -2163,6 +2228,7 @@ mod tests {
                     sums: &lowered,
                     nothrow: &[false; 2],
                     compact_cold: &[false; 2],
+                    match_ctx_params: &[0; 2],
                     exported: vec![false; 2],
                     regalloc: &[],
                 }
