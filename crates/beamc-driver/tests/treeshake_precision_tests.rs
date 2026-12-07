@@ -917,17 +917,16 @@ struct_impl_for(_) -> 'Elixir.TsProtoCond.Shared'.
 }
 
 #[test]
-fn bytecode_trampoline_unique_vs_duplicate_and_escaping_storage_keys() {
-    let dir = TempDir::new("treeshake-tramp-keys");
+fn bytecode_direct_storage_keys_readonly_vs_escaping() {
+    let dir = TempDir::new("treeshake-storage-keys");
     let sources: &[(&str, &str)] = &[
         (
             "ts_tk_entry",
             r#"-module(ts_tk_entry).
 -export([main/0]).
 main() ->
-    _ = ts_ets_wrap:lookup(ts_ets_readonly_tab_mod, k),
-    _ = ts_pt_put_wrap:put(ts_pt_wrap_plugin_mod, 1),
-    _ = ts_mon_wrap:mon(process, ts_mon_wrap_plugin_mod),
+    _ = ets:lookup(ts_ets_readonly_tab_mod, k),
+    _ = application:get_env(my_app, ts_env_readonly_key_mod),
     _ = ets:new(ts_ets_named_mod, [named_table]),
     _ = erlang:put(ts_pdict_key_mod, 1),
     _ = application:set_env(my_app, ts_set_env_key_mod, 1),
@@ -935,28 +934,12 @@ main() ->
 "#,
         ),
         (
-            "ts_ets_wrap",
-            "-module(ts_ets_wrap).\n-export([lookup/2]).\nlookup(T, K) -> ets:lookup(T, K).\n",
-        ),
-        (
-            "ts_pt_put_wrap",
-            "-module(ts_pt_put_wrap).\n-export([put/2]).\nput(K, V) -> persistent_term:put(K, V).\n",
-        ),
-        (
-            "ts_mon_wrap",
-            "-module(ts_mon_wrap).\n-export([mon/2]).\nmon(T, N) -> erlang:monitor(T, N).\n",
-        ),
-        (
             "ts_ets_readonly_tab_mod",
             "-module(ts_ets_readonly_tab_mod).\n-export([f/0]).\nf() -> ok.\n",
         ),
         (
-            "ts_pt_wrap_plugin_mod",
-            "-module(ts_pt_wrap_plugin_mod).\n-export([f/0]).\nf() -> ok.\n",
-        ),
-        (
-            "ts_mon_wrap_plugin_mod",
-            "-module(ts_mon_wrap_plugin_mod).\n-export([f/0]).\nf() -> ok.\n",
+            "ts_env_readonly_key_mod",
+            "-module(ts_env_readonly_key_mod).\n-export([f/0]).\nf() -> ok.\n",
         ),
         (
             "ts_ets_named_mod",
@@ -973,14 +956,12 @@ main() ->
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping bytecode_trampoline_unique_vs_duplicate_and_escaping_storage_keys: erlc not found");
+        eprintln!("skipping bytecode_direct_storage_keys_readonly_vs_escaping: erlc not found");
         return;
     };
 
-    // 1. Unique `ts_ets_wrap`: read-only lookup table name is pruned, while `ets:new` /
-    //    `erlang:put` / `application:set_env` escaping keys are all soundly kept.
     let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
-    let rep_unique = tree_shake_beams(
+    let rep = tree_shake_beams(
         &raw_slices,
         &TreeShakeConfig {
             entry_mfas: vec![("ts_tk_entry".to_owned(), "main".to_owned(), 0)],
@@ -988,45 +969,16 @@ main() ->
         },
     )
     .expect("tree_shake_beams");
-    let kept_u: HashSet<&str> = rep_unique
+    let kept: HashSet<&str> = rep
         .kept_indices
         .iter()
         .map(|&i| beams[i].0.as_str())
         .collect();
-    assert!(!kept_u.contains("ts_ets_readonly_tab_mod"), "kept={kept_u:?}");
-    assert!(
-        kept_u.contains("ts_pt_wrap_plugin_mod"),
-        "persistent_term:put/2 wrapper must not skip key via trampoline! kept={kept_u:?}"
-    );
-    assert!(
-        kept_u.contains("ts_mon_wrap_plugin_mod"),
-        "erlang:monitor/2 wrapper must not skip target name via trampoline! kept={kept_u:?}"
-    );
-    assert!(kept_u.contains("ts_ets_named_mod"), "kept={kept_u:?}");
-    assert!(kept_u.contains("ts_pdict_key_mod"), "kept={kept_u:?}");
-    assert!(kept_u.contains("ts_set_env_key_mod"), "kept={kept_u:?}");
-
-    // 2. Duplicate `ts_ets_wrap` input: trampoline must NOT be trusted, so `ts_ets_readonly_tab_mod` is kept.
-    let mut dup_slices = raw_slices.clone();
-    dup_slices.push(beams[1].1.as_slice());
-    let rep_dup = tree_shake_beams(
-        &dup_slices,
-        &TreeShakeConfig {
-            entry_mfas: vec![("ts_tk_entry".to_owned(), "main".to_owned(), 0)],
-            ..Default::default()
-        },
-    )
-    .expect("tree_shake_beams");
-    let kept_d: HashSet<&str> = rep_dup
-        .kept_indices
-        .iter()
-        .filter(|&&i| i < beams.len())
-        .map(|&i| beams[i].0.as_str())
-        .collect();
-    assert!(
-        kept_d.contains("ts_ets_readonly_tab_mod"),
-        "duplicate module input must disable trampoline skipping! kept={kept_d:?}"
-    );
+    assert!(!kept.contains("ts_ets_readonly_tab_mod"), "kept={kept:?}");
+    assert!(!kept.contains("ts_env_readonly_key_mod"), "kept={kept:?}");
+    assert!(kept.contains("ts_ets_named_mod"), "kept={kept:?}");
+    assert!(kept.contains("ts_pdict_key_mod"), "kept={kept:?}");
+    assert!(kept.contains("ts_set_env_key_mod"), "kept={kept:?}");
 }
 
 #[test]

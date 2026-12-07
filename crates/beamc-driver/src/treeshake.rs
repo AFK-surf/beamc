@@ -148,9 +148,6 @@ struct ConditionalEdge {
     exports: Vec<(String, String, u32)>,
 }
 
-type CallArgAtoms = ((String, String, u32, usize), Vec<String>);
-type TrampolineEntry = ((String, u32), (String, String, u32));
-
 #[derive(Clone)]
 struct FuncSummary {
     local_calls: Vec<(usize, bool)>,
@@ -178,10 +175,6 @@ struct FuncSummary {
     /// consolidated protocol `struct_impl_for/1` dispatch branches), activated once `guard_atom`
     /// is reached from outside the conditional edge.
     conditional_edges: Vec<ConditionalEdge>,
-    /// Atoms/literals passed directly as argument `arg_idx` of external call `(M, F, A)`;
-    /// skipped during BFS if `(M, F, A, arg_idx)` is proven to forward exclusively to a
-    /// non-module BIF storage/lookup key argument (e.g. `defdelegate` over `persistent_term`).
-    call_arg_atoms: Vec<CallArgAtoms>,
 }
 
 struct ModuleIndex {
@@ -189,9 +182,6 @@ struct ModuleIndex {
     has_functions: bool,
     fallback_atoms: Vec<String>,
     functions: Vec<FuncSummary>,
-    /// Pure tail-call trampolines (`defdelegate`) `((fun, arity) -> (target_mod, target_fun, arity))`
-    /// for interprocedural non-module storage-key argument propagation.
-    trampolines: Vec<TrampolineEntry>,
     /// Function name -> `(arity, func_idx)` pairs for zero-allocation `&str` MFA lookups.
     mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>>,
     exports: Vec<(usize, String, u32)>,
@@ -985,43 +975,6 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
     )
 }
 
-/// Explicit whitelist of BIF arguments proven never to escape via return values, messages
-/// (e.g. `erlang:monitor/2,3` `{'DOWN', ...}`), or enumeration APIs (`persistent_term:get/0`,
-/// `erlang:registered/0`, `erlang:get_keys/0`, `ets:all/0`, `application:get_all_env/1`).
-/// Used exclusively for interprocedural `defdelegate` trampoline propagation.
-fn is_sound_trampoline_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
-    matches!(
-        (m, f, arity, arg_idx),
-        ("erlang", "whereis" | "unregister" | "get" | "erase" | "display", 1, 0)
-            | ("persistent_term", "get", 1 | 2, 0)
-            | ("persistent_term", "erase", 1, 0)
-            | (
-                "ets",
-                "lookup"
-                    | "insert"
-                    | "insert_new"
-                    | "delete"
-                    | "delete_object"
-                    | "lookup_element"
-                    | "member"
-                    | "update_counter"
-                    | "update_element"
-                    | "whereis"
-                    | "tab2list"
-                    | "first"
-                    | "next"
-                    | "select"
-                    | "match"
-                    | "match_object",
-                _,
-                0
-            )
-            | ("application", "get_env" | "fetch_env" | "get_key" | "unset_env", _, 1)
-            | ("Elixir.Application", "get_env" | "fetch_env" | "fetch_env!" | "delete_env", _, 1)
-            | ("io_lib", "format", 2, 1)
-    )
-}
-
 fn is_app_start_call(m: &str, f: &str, arity: u32) -> bool {
     matches!(
         (m, f, arity),
@@ -1208,9 +1161,6 @@ enum MoveAtomUse {
     /// Consumed exclusively as arg 0 (`Mod`) of `erlang:spawn*`/`apply/3` with statically known
     /// arg 1 (`Fun`).
     CallModFun(String),
-    /// Consumed exclusively as argument `arg_idx` of external call `(mod, fun, arity)`;
-    /// may be skipped during BFS if proven to be a `defdelegate` wrapper over a non-module BIF arg.
-    CallArg(String, String, u32, usize),
     /// May escape to arbitrary code (treat as full module reference).
     Escape,
 }
@@ -1297,14 +1247,6 @@ fn classify_move_atom_consumer(
                                 {
                                     return MoveAtomUse::CallModFun(target_fun);
                                 }
-                            }
-                            if reg < imp.arity {
-                                return MoveAtomUse::CallArg(
-                                    im.to_owned(),
-                                    ifun.to_owned(),
-                                    imp.arity,
-                                    reg as usize,
-                                );
                             }
                         }
                     }
@@ -1418,7 +1360,6 @@ fn extract_module_index(
             has_functions: false,
             fallback_atoms: atoms.into_iter().collect(),
             functions: Vec::new(),
-            trampolines: Vec::new(),
             mfa_to_func: Default::default(),
             exports: Vec::new(),
             on_load: None,
@@ -1455,58 +1396,8 @@ fn extract_module_index(
             .any(|e| atom_str(&m, e.fun_atom) == Some("__protocol__") && e.arity == 1);
 
     let mut functions = Vec::with_capacity(raw_funcs.len());
-    let mut trampolines: Vec<TrampolineEntry> = Vec::new();
     for (cur_fi, rf) in raw_funcs.iter().enumerate() {
         let body = &m.code[rf.start..rf.end];
-        // Detect pure `defdelegate` tail-call trampolines:
-        // `[label, line*, func_info, label, line*, call_ext_only(Arity, {M, F, Arity})]`.
-        {
-            let mut seen_func_info = false;
-            let mut seen_entry_label = false;
-            let mut target: Option<(String, String, u32)> = None;
-            let mut pure = true;
-            for ins in body {
-                match ins.opcode {
-                    opcodes::OP_LINE
-                    | opcodes::OP_EXECUTABLE_LINE
-                    | opcodes::OP_DEBUG_LINE => {}
-                    opcodes::OP_FUNC_INFO if !seen_func_info => seen_func_info = true,
-                    opcodes::OP_LABEL if !seen_func_info => {}
-                    opcodes::OP_LABEL if seen_func_info && !seen_entry_label => {
-                        seen_entry_label = true;
-                    }
-                    opcodes::OP_LABEL if target.is_some() => {
-                        // Trailing `func_info` label belonging to the next function in `m.code`.
-                        break;
-                    }
-                    opcodes::OP_CALL_EXT_ONLY if seen_entry_label && target.is_none() => {
-                        if let Some(BeamArg::Unsigned(imp_idx)) = ins.args.get(1) {
-                            if let Some(imp) = m.imports.get(*imp_idx as usize) {
-                                if imp.arity == rf.arity {
-                                    if let (Some(im), Some(ifun)) =
-                                        (atom_str(&m, imp.mod_atom), atom_str(&m, imp.fun_atom))
-                                    {
-                                        target = Some((im.to_owned(), ifun.to_owned(), imp.arity));
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
-                        pure = false;
-                        break;
-                    }
-                    _ => {
-                        pure = false;
-                        break;
-                    }
-                }
-            }
-            if pure {
-                if let Some(t) = target {
-                    trampolines.push(((rf.name.clone(), rf.arity), t));
-                }
-            }
-        }
         let mut label_pos_cache: Option<HashMap<u32, usize>> = None;
         let build_label_pos = |body: &[BeamInstr]| -> HashMap<u32, usize> {
             let mut map = HashMap::new();
@@ -1530,7 +1421,6 @@ fn extract_module_index(
         let mut started_app_calls: HashSet<String> = HashSet::new();
         let mut guarded_sends: Vec<(String, Vec<String>)> = Vec::new();
         let mut conditional_edges: Vec<ConditionalEdge> = Vec::new();
-        let mut call_arg_atoms: Vec<CallArgAtoms> = Vec::new();
 
         // For Elixir consolidated protocols (`struct_impl_for/1` / `impl_for/1`), enumerate ALL
         // incoming control-flow edges to every label in `body`. Only when 100% of incoming edges
@@ -1740,32 +1630,12 @@ fn extract_module_index(
                                 }
                             }
                         }
-                        match classify_move_atom_consumer(body, i, reg, "", &m) {
-                            MoveAtomUse::Skip => {
-                                i += 1;
-                                continue;
-                            }
-                            MoveAtomUse::CallArg(cm, cf, ca, arg_idx) => {
-                                let mut tmp_atoms = HashSet::new();
-                                collect_arg_refs(
-                                    &instr.args[0],
-                                    &m,
-                                    &decoded_lits,
-                                    &mut lit_cache,
-                                    &mut tmp_atoms,
-                                    &mut ext_calls,
-                                    Some(&mut conditional_edges),
-                                );
-                                if !tmp_atoms.is_empty() {
-                                    call_arg_atoms.push((
-                                        (cm, cf, ca, arg_idx),
-                                        tmp_atoms.into_iter().collect(),
-                                    ));
-                                }
-                                i += 1;
-                                continue;
-                            }
-                            _ => {}
+                        if matches!(
+                            classify_move_atom_consumer(body, i, reg, "", &m),
+                            MoveAtomUse::Skip
+                        ) {
+                            i += 1;
+                            continue;
                         }
                     }
                 }
@@ -1783,10 +1653,6 @@ fn extract_module_index(
                             }
                             MoveAtomUse::CallModFun(target_fun) => {
                                 mod_fun_calls.insert((s.to_owned(), target_fun));
-                            }
-                            MoveAtomUse::CallArg(cm, cf, ca, arg_idx) => {
-                                call_arg_atoms
-                                    .push(((cm, cf, ca, arg_idx), vec![s.to_owned()]));
                             }
                             MoveAtomUse::Escape => {
                                 value_atoms.insert(s.to_owned());
@@ -2082,7 +1948,6 @@ fn extract_module_index(
             started_app_calls: started_app_calls.into_iter().collect(),
             guarded_sends,
             conditional_edges,
-            call_arg_atoms,
         });
     }
 
@@ -2129,7 +1994,6 @@ fn extract_module_index(
         has_functions: true,
         fallback_atoms: Vec::new(),
         functions,
-        trampolines,
         mfa_to_func,
         exports,
         on_load,
@@ -3091,44 +2955,6 @@ fn tree_shake_indexed(
         name_to_indices.entry(m.name.as_str()).or_default().push(idx);
     }
 
-    // Interprocedural fixed-point propagation of non-module storage-key arguments across
-    // pure `defdelegate` tail-call trampolines (`M:F/A -> TM:TF/A`). Only include modules whose
-    // name is unique in the input set so duplicate module inputs cannot shadow each other.
-    let mut trampoline_map: crate::FastMap<(&str, &str, u32), (&str, &str, u32)> =
-        Default::default();
-    for m in &modules {
-        if name_to_indices
-            .get(m.name.as_str())
-            .is_some_and(|indices| indices.len() == 1)
-        {
-            for ((f, a), (tm, tf, ta)) in &m.trampolines {
-                trampoline_map.insert(
-                    (m.name.as_str(), f.as_str(), *a),
-                    (tm.as_str(), tf.as_str(), *ta),
-                );
-            }
-        }
-    }
-    let mut non_module_args: crate::FastSet<(&str, &str, u32, usize)> = Default::default();
-    for (&(m, f, a), &target) in &trampoline_map {
-        // Follow trampoline chain (bounded to 8 hops to avoid cycles).
-        let mut cur = target;
-        let mut hops = 0;
-        while hops < 8 {
-            if let Some(&next) = trampoline_map.get(&cur) {
-                cur = next;
-                hops += 1;
-            } else {
-                break;
-            }
-        }
-        for arg_idx in 0..(a as usize) {
-            if is_sound_trampoline_non_module_bif_arg(cur.0, cur.1, cur.2, arg_idx) {
-                non_module_args.insert((m, f, a, arg_idx));
-            }
-        }
-    }
-
     #[derive(Clone, Copy)]
     enum WorkItem {
         ModuleAllExports(usize),
@@ -3721,39 +3547,6 @@ fn tree_shake_indexed(
                     for atom in &f.value_atoms {
                         if reachable_atoms.insert(atom.as_str()) {
                             atom_queue.push_back(atom.as_str());
-                        }
-                        enqueue_module(
-                            atom.as_str(),
-                            &name_to_indices,
-                            &mut all_exports_queued,
-                            &mut worklist,
-                        );
-                    }
-                }
-                for ((cm, cf, ca, arg_idx), atoms) in &f.call_arg_atoms {
-                    if is_non_module_bif_arg(cm.as_str(), cf.as_str(), *ca, *arg_idx)
-                        || non_module_args.contains(&(cm.as_str(), cf.as_str(), *ca, *arg_idx))
-                    {
-                        continue;
-                    }
-                    for atom in atoms {
-                        if reachable_atoms.insert(atom.as_str()) {
-                            atom_queue.push_back(atom.as_str());
-                        }
-                        if !dynamic_register && registered_names.insert(atom.as_str()) {
-                            if let Some(deferred) = pending_guarded_sends.remove(atom.as_str()) {
-                                for a in deferred {
-                                    if reachable_atoms.insert(a) {
-                                        atom_queue.push_back(a);
-                                    }
-                                    enqueue_module(
-                                        a,
-                                        &name_to_indices,
-                                        &mut all_exports_queued,
-                                        &mut worklist,
-                                    );
-                                }
-                            }
                         }
                         enqueue_module(
                             atom.as_str(),
@@ -4764,7 +4557,6 @@ mod tests {
             started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
-            call_arg_atoms: Vec::new(),
         };
         let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
             let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
@@ -4783,7 +4575,6 @@ mod tests {
                 has_functions: true,
                 fallback_atoms: Vec::new(),
                 functions,
-                trampolines: Vec::new(),
                 mfa_to_func,
                 exports,
                 on_load: None,
@@ -4851,7 +4642,6 @@ mod tests {
             started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
-            call_arg_atoms: Vec::new(),
         };
         let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
             let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
@@ -4870,7 +4660,6 @@ mod tests {
                 has_functions: true,
                 fallback_atoms: Vec::new(),
                 functions,
-                trampolines: Vec::new(),
                 mfa_to_func,
                 exports,
                 on_load: None,
@@ -4943,7 +4732,6 @@ mod tests {
             started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
-            call_arg_atoms: Vec::new(),
         };
         let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
             let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
@@ -4962,7 +4750,6 @@ mod tests {
                 has_functions: true,
                 fallback_atoms: Vec::new(),
                 functions,
-                trampolines: Vec::new(),
                 mfa_to_func,
                 exports,
                 on_load: None,
@@ -5038,11 +4825,8 @@ mod tests {
             started_app_calls: Vec::new(),
             guarded_sends: Vec::new(),
             conditional_edges: Vec::new(),
-            call_arg_atoms: Vec::new(),
         };
-        let mk_mod = |name: &str,
-                      fns: Vec<(&str, u32, FuncSummary)>,
-                      trampolines: Vec<TrampolineEntry>| {
+        let mk_mod = |name: &str, fns: Vec<(&str, u32, FuncSummary)>| {
             let mut mfa_to_func: crate::FastMap<String, Vec<(u32, usize)>> = Default::default();
             let mut exports = Vec::new();
             let mut functions = Vec::new();
@@ -5059,7 +4843,6 @@ mod tests {
                 has_functions: true,
                 fallback_atoms: Vec::new(),
                 functions,
-                trampolines,
                 mfa_to_func,
                 exports,
                 on_load: None,
@@ -5069,27 +4852,13 @@ mod tests {
             }
         };
 
-        // `entry:main/0`:
-        // - calls `Elixir.Proto:struct_impl_for/1`,
-        // - references `Elixir.LiveStruct` (must activate `Elixir.Proto.LiveStruct`, NOT `Elixir.Proto.DeadStruct`),
-        // - passes `skipped_key_mod` to `pt_wrapper:get/2` arg 0 (must be skipped via trampoline to `persistent_term:get/2`),
-        // - passes `escaping_val_mod` to `pt_wrapper:get/2` arg 1 (default value; must NOT be skipped!).
+        // `entry:main/0` calls `Elixir.Proto:struct_impl_for/1` and references `Elixir.LiveStruct`
+        // (must activate `Elixir.Proto.LiveStruct`, NOT `Elixir.Proto.DeadStruct`).
         let mut f_main = empty_summary();
         f_main
             .ext_calls
             .push(("Elixir.Proto".into(), "struct_impl_for".into(), 1));
         f_main.value_atoms.push("Elixir.LiveStruct".into());
-        f_main
-            .ext_calls
-            .push(("pt_wrapper".into(), "get".into(), 2));
-        f_main.call_arg_atoms.push((
-            ("pt_wrapper".into(), "get".into(), 2, 0),
-            vec!["skipped_key_mod".into()],
-        ));
-        f_main.call_arg_atoms.push((
-            ("pt_wrapper".into(), "get".into(), 2, 1),
-            vec!["escaping_val_mod".into()],
-        ));
 
         let mut f_proto = empty_summary();
         f_proto.conditional_edges.push(ConditionalEdge {
@@ -5106,52 +4875,22 @@ mod tests {
         });
 
         let modules = vec![
-            mk_mod("entry", vec![("main", 0, f_main)], Vec::new()),
-            mk_mod(
-                "Elixir.Proto",
-                vec![("struct_impl_for", 1, f_proto)],
-                Vec::new(),
-            ),
-            mk_mod(
-                "Elixir.LiveStruct",
-                vec![("__struct__", 0, empty_summary())],
-                Vec::new(),
-            ),
-            mk_mod(
-                "Elixir.Proto.LiveStruct",
-                vec![("encode", 2, empty_summary())],
-                Vec::new(),
-            ),
-            mk_mod(
-                "Elixir.DeadStruct",
-                vec![("__struct__", 0, empty_summary())],
-                Vec::new(),
-            ),
-            mk_mod(
-                "Elixir.Proto.DeadStruct",
-                vec![("encode", 2, empty_summary())],
-                Vec::new(),
-            ),
-            mk_mod(
-                "pt_wrapper",
-                vec![("get", 2, empty_summary())],
-                vec![(
-                    ("get".into(), 2),
-                    ("persistent_term".into(), "get".into(), 2),
-                )],
-            ),
-            mk_mod("skipped_key_mod", vec![("f", 0, empty_summary())], Vec::new()),
-            mk_mod("escaping_val_mod", vec![("f", 0, empty_summary())], Vec::new()),
+            mk_mod("entry", vec![("main", 0, f_main)]),
+            mk_mod("Elixir.Proto", vec![("struct_impl_for", 1, f_proto)]),
+            mk_mod("Elixir.LiveStruct", vec![("__struct__", 0, empty_summary())]),
+            mk_mod("Elixir.Proto.LiveStruct", vec![("encode", 2, empty_summary())]),
+            mk_mod("Elixir.DeadStruct", vec![("__struct__", 0, empty_summary())]),
+            mk_mod("Elixir.Proto.DeadStruct", vec![("encode", 2, empty_summary())]),
         ];
         let cfg = TreeShakeConfig {
             entry_mfas: vec![("entry".into(), "main".into(), 0)],
             ..Default::default()
         };
         let (rep, _) = tree_shake_indexed(modules, Vec::new(), &cfg, false).unwrap();
-        assert_eq!(rep.kept_indices, vec![0, 1, 2, 3, 6, 8]);
+        assert_eq!(rep.kept_indices, vec![0, 1, 2, 3]);
         assert_eq!(
             rep.pruned_names,
-            vec!["Elixir.DeadStruct", "Elixir.Proto.DeadStruct", "skipped_key_mod"]
+            vec!["Elixir.DeadStruct", "Elixir.Proto.DeadStruct"]
         );
     }
 }
