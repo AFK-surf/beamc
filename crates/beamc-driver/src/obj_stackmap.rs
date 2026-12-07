@@ -49,7 +49,7 @@ impl SharedStackRoots {
         let shared = Self::share_prefixes(input, start, end);
         // The descriptor version, without its feature flags.
         let magic = u64::from_le_bytes(*program.relro.get(descriptor..)?.first_chunk()?)
-            & !beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
+            & !beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_MASK;
         if !matches!(magic, PROGRAM_DESC_MAGIC_PAGED_PCLN | PROGRAM_DESC_MAGIC_PACKED_STARTUP) {
             return shared;
         }
@@ -531,6 +531,36 @@ pub(crate) fn metadata_descriptor(program: &CompiledProgram) -> Option<usize> {
 mod tests {
     use super::*;
     use beamc_core::abi_names::tables::{StackMapIndexHeader, STACK_MAP_PAGE_SHIFT};
+
+    /// A feature flag in the descriptor's magic is not part of its version: a program
+    /// with a bundle gets the same packed stack maps as one without.
+    #[test]
+    fn stack_maps_are_packed_whatever_feature_flags_the_descriptor_has() {
+        use beamc_core::abi_names::tables::{PROGRAM_DESC_FLAG_BUNDLE, PROGRAM_DESC_FLAG_MASK};
+        use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
+
+        let beam = include_bytes!("../tests/clbg_fixtures/otp29/lists.beam");
+        let build = |bundle: &crate::Bundle| {
+            let mut program =
+                crate::compile_beams(&[beam.as_slice()], beamc_core::Target::LinuxX86_64, true)
+                    .unwrap();
+            let entry = crate::entry_xentry_symbol(&program, "lists", "append", 1).unwrap();
+            crate::append_entry_glue_with_bundle(&mut program, &entry, 1, false, bundle).unwrap();
+            let descriptor = metadata_descriptor(&program).unwrap();
+            let magic = u64::from_le_bytes(*program.relro[descriptor..].first_chunk().unwrap());
+            let packed = SharedStackRoots::encode(&program, descriptor).unwrap();
+            (magic, packed.packed, packed.compact, packed.bytes)
+        };
+        let plain = build(&crate::Bundle::default());
+        let bundled = build(&crate::Bundle {
+            apps: vec!["stdlib".into()],
+            ..crate::Bundle::default()
+        });
+        assert!(plain.1, "the fixture is large enough for its stack maps to be packed");
+        assert_eq!(plain.0 & PROGRAM_DESC_FLAG_MASK, PROGRAM_DESC_FLAG_BIF_FAMILIES);
+        assert_eq!(bundled.0, plain.0 | PROGRAM_DESC_FLAG_BUNDLE);
+        assert_eq!((bundled.1, bundled.2, &bundled.3), (plain.1, plain.2, &plain.3));
+    }
 
     #[test]
     fn packing_reorders_descriptors_and_omits_repeated_ids() {

@@ -37,6 +37,11 @@ table_record!(TableHeader, 8, {
 /// closed-world executable carries besides compiled code (linked static NIF libraries, the
 /// applications compiled in, and its read-only file tree) is described there.
 pub const PROGRAM_DESC_FLAG_BUNDLE: u64 = 1 << 51;
+/// Every feature flag of the descriptor's magic. The rest of the magic is its version:
+/// whoever compares or rewrites the version takes the flags out with this mask, so a new
+/// flag cannot be forgotten in one of those places.
+pub const PROGRAM_DESC_FLAG_MASK: u64 =
+    super::PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE;
 pub const BUNDLE_VERSION: u32 = 1;
 /// The one virtual root of everything a bundle embeds, laid out like an OTP release
 /// (`lib/<app>/{ebin,priv}`, `releases/`).
