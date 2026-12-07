@@ -985,6 +985,14 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
     )
 }
 
+fn is_sound_trampoline_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
+    is_non_module_bif_arg(m, f, arity, arg_idx)
+        && !matches!(
+            (m, f, arity, arg_idx),
+            ("persistent_term", "put", 2, 0) | ("erlang", "register", 2, 0)
+        )
+}
+
 fn is_app_start_call(m: &str, f: &str, arity: u32) -> bool {
     matches!(
         (m, f, arity),
@@ -992,7 +1000,7 @@ fn is_app_start_call(m: &str, f: &str, arity: u32) -> bool {
             "application" | "Elixir.Application",
             "start" | "ensure_started" | "ensure_all_started" | "load",
             1 | 2
-        )
+        ) | ("application", "ensure_all_started", 3)
     )
 }
 
@@ -1089,6 +1097,77 @@ fn find_const_xreg_before_call(
         }
     }
     None
+}
+
+/// Find constant app name atom(s) moved into `{x, target_reg}` before an `application:start/load`
+/// call, supporting both a single `Atom` and a `LiteralRef` containing an atom or list of atoms
+/// (e.g. `application:ensure_all_started([app1, app2])`).
+fn find_const_app_args_before_call(
+    body: &[BeamInstr],
+    call_idx: usize,
+    target_reg: u32,
+    m: &BeamModule,
+    decoded_lits: &[Option<EtfTerm>],
+) -> Vec<String> {
+    let mut k = call_idx;
+    let floor = call_idx.saturating_sub(12);
+    while k > floor {
+        k -= 1;
+        let ins = &body[k];
+        match ins.opcode {
+            opcodes::OP_LINE | opcodes::OP_EXECUTABLE_LINE | opcodes::OP_DEBUG_LINE => {}
+            opcodes::OP_MOVE => {
+                if let [src, dst] = ins.args.as_slice() {
+                    if is_xreg(dst, target_reg) {
+                        return match src {
+                            BeamArg::Atom(a_idx) => {
+                                atom_str(m, *a_idx).map(str::to_owned).into_iter().collect()
+                            }
+                            BeamArg::LiteralRef(lit_idx) => {
+                                let mut apps = Vec::new();
+                                if let Some(Some(term)) = decoded_lits.get(*lit_idx as usize) {
+                                    match term.nodes.get(term.root as usize) {
+                                        Some(EtfNode::Atom(s)) => apps.push(s.clone()),
+                                        Some(EtfNode::Cons { .. } | EtfNode::Nil) => {
+                                            let mut cur = term.root;
+                                            let mut steps = 0usize;
+                                            while steps < 1024 {
+                                                steps += 1;
+                                                match term.nodes.get(cur as usize) {
+                                                    Some(EtfNode::Cons { head, tail }) => {
+                                                        if let Some(EtfNode::Atom(s)) =
+                                                            term.nodes.get(*head as usize)
+                                                        {
+                                                            apps.push(s.clone());
+                                                        }
+                                                        cur = *tail;
+                                                    }
+                                                    _ => break,
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                apps
+                            }
+                            _ => Vec::new(),
+                        };
+                    }
+                }
+            }
+            opcodes::OP_PUT_LIST
+            | opcodes::OP_PUT_TUPLE2
+            | opcodes::OP_TEST_HEAP
+            | opcodes::OP_BIF0 => {
+                if ins.args.iter().any(|a| arg_mentions_xreg(a, target_reg)) {
+                    return Vec::new();
+                }
+            }
+            _ => return Vec::new(),
+        }
+    }
+    Vec::new()
 }
 
 enum MoveAtomUse {
@@ -1724,9 +1803,13 @@ fn extract_module_index(
                                     }
                                 }
                                 if is_app_start_call(im, ifun, imp.arity) {
-                                    if let Some(app_atom) =
-                                        find_const_xreg_before_call(body, i, 0, &m)
-                                    {
+                                    for app_atom in find_const_app_args_before_call(
+                                        body,
+                                        i,
+                                        0,
+                                        &m,
+                                        &decoded_lits,
+                                    ) {
                                         started_app_calls.insert(app_atom);
                                     }
                                 }
@@ -3010,7 +3093,7 @@ fn tree_shake_indexed(
             }
         }
         for arg_idx in 0..(a as usize) {
-            if is_non_module_bif_arg(cur.0, cur.1, cur.2, arg_idx) {
+            if is_sound_trampoline_non_module_bif_arg(cur.0, cur.1, cur.2, arg_idx) {
                 non_module_args.insert((m, f, a, arg_idx));
             }
         }
