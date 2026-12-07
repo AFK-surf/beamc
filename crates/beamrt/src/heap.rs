@@ -1870,6 +1870,8 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
         if let Some(res) = try_copy_flat_tuple(t, &lits, None) {
             return res;
         }
+    } else if let Some(res) = try_copy_flat_list(t, &lits, None) {
+        return res;
     }
     if let Some(rest) = linear_cons_rest(t, &lits) {
         return copy_to_frag_sized(t, size_term_from(rest, 4, &lits), &lits);
@@ -1880,20 +1882,184 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
 /// Upper bound (words) for O(1) in-lock copying via [`try_copy_small_owned`].
 const SMALL_OWNED_COPY_MAX_WORDS: usize = 128;
 
-/// Strictly O(1) bounded (`<= 8` flat tuple elements, `<= 128` words / 1 KiB) single-pass
-/// copy safe to run under a shared registry shard read lock. Returns `None` for lists, maps,
-/// nested tuples, or larger terms so callers release the read lock before deep-copying.
+/// Maximum cons-cell length for the O(1) flat-list fast path (`try_copy_flat_list`,
+/// e.g. `[<<8B>>, sub_bin_1KiB]` or `[<<8B>> | sub_bin_1KiB]`).
+const FLAT_LIST_MAX_LEN: usize = 8;
+
+/// Strictly O(1) bounded (`<= 8` flat tuple/list elements, `<= 128` words / 1 KiB) two-pass
+/// bounded, single-allocation copy safe to run under a shared registry shard read lock. Returns
+/// `None` for long lists, maps, nested tuples, or larger terms so callers release the read lock
+/// before deep-copying.
 #[inline]
 pub(crate) fn try_copy_small_owned(t: Eterm) -> Option<OwnedTerm> {
-    if !t.is_boxed() {
+    if !t.is_boxed() && !t.is_cons() {
         return None;
     }
     let lits = LiteralSnapshot::capture();
     if !lits.needs_copy(t) {
         return Some(OwnedTerm::immediate(t));
     }
-    let (term, frag) = try_copy_flat_tuple(t, &lits, Some(SMALL_OWNED_COPY_MAX_WORDS))?;
+    let (term, frag) = if t.is_boxed() {
+        try_copy_flat_tuple(t, &lits, Some(SMALL_OWNED_COPY_MAX_WORDS))?
+    } else {
+        try_copy_flat_list(t, &lits, Some(SMALL_OWNED_COPY_MAX_WORDS))?
+    };
     Some(OwnedTerm { term, frag })
+}
+
+/// Word count needed to copy a single flat leaf term (`immediate`, literal, `HeapBin`,
+/// `RefcBin`, `Ref`, `Float`, `BigInt`, or 1-hop `SubBin`), or `None` if compound/unsupported.
+#[inline]
+fn flat_leaf_words(e: Eterm, lits: &LiteralSnapshot) -> Option<usize> {
+    if !lits.needs_copy(e) {
+        return Some(0);
+    }
+    if !e.is_boxed() {
+        return None;
+    }
+    let ehdr = e.header();
+    match header_subtag(ehdr) {
+        abi::HDR_HEAP_BIN
+        | abi::HDR_REFC_BIN
+        | abi::HDR_REF
+        | abi::HDR_FLOAT
+        | abi::HDR_BIGNUM_POS
+        | abi::HDR_BIGNUM_NEG => Some(1 + header_arity(ehdr)),
+        abi::HDR_SUB_BIN => {
+            let n = 1 + header_arity(ehdr);
+            debug_assert!(n > SUB_BIN_ORIG);
+            let orig = e.word_term(SUB_BIN_ORIG - 1);
+            if !lits.needs_copy(orig) {
+                return Some(n);
+            }
+            if !orig.is_boxed() {
+                return None;
+            }
+            let ohdr = orig.header();
+            let osub = header_subtag(ohdr);
+            if osub == abi::HDR_HEAP_BIN || osub == abi::HDR_REFC_BIN {
+                Some(n + 1 + header_arity(ohdr))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Copies a single flat leaf term validated by [`flat_leaf_words`] into `*cursor`, advancing
+/// `*cursor` and tracking any `RefcBin` MSO entry in `frag`.
+///
+/// # Safety
+/// `*cursor` must have at least `flat_leaf_words(e, lits)` writable words inside `frag`.
+#[inline]
+unsafe fn copy_flat_leaf(
+    e: Eterm,
+    lits: &LiteralSnapshot,
+    cursor: &mut *mut u64,
+    frag: &mut HeapFrag,
+) -> u64 {
+    if !lits.needs_copy(e) {
+        return e.0;
+    }
+    let src = e.boxed_ptr();
+    let ehdr = *src;
+    let n = 1 + header_arity(ehdr);
+    let sub = header_subtag(ehdr);
+    let elem_dst = *cursor;
+    copy_boxed_words(src, elem_dst, ehdr, n);
+    *cursor = elem_dst.add(n);
+    if sub == abi::HDR_REFC_BIN {
+        offheap_incref(offheap_of_with_subtag(elem_dst, abi::HDR_REFC_BIN));
+        frag.track_offheap(elem_dst);
+    } else if sub == abi::HDR_SUB_BIN {
+        let orig = Eterm(*src.add(SUB_BIN_ORIG));
+        if lits.needs_copy(orig) {
+            let osrc = orig.boxed_ptr();
+            let ohdr = *osrc;
+            let on = 1 + header_arity(ohdr);
+            let orig_dst = *cursor;
+            copy_boxed_words(osrc, orig_dst, ohdr, on);
+            if header_subtag(ohdr) == abi::HDR_REFC_BIN {
+                offheap_incref(offheap_of_with_subtag(orig_dst, abi::HDR_REFC_BIN));
+                frag.track_offheap(orig_dst);
+            }
+            *elem_dst.add(SUB_BIN_ORIG) = Eterm::make_boxed(orig_dst).0;
+            *cursor = orig_dst.add(on);
+        }
+    }
+    Eterm::make_boxed(elem_dst).0
+}
+
+/// Word count needed to copy a flat cons list of `1..=FLAT_LIST_MAX_LEN` cells whose elements
+/// (and optional improper tail) are flat leaves validated by [`flat_leaf_words`].
+#[inline]
+fn flat_list_words(mut cur: Eterm, lits: &LiteralSnapshot) -> Option<(usize, usize)> {
+    let mut len = 0usize;
+    let mut total = 0usize;
+    while cur.is_cons() && lits.needs_copy(cur) {
+        if len >= FLAT_LIST_MAX_LEN {
+            return None;
+        }
+        total += 2 + flat_leaf_words(cur.head(), lits)?;
+        len += 1;
+        cur = cur.tail();
+    }
+    if len == 0 {
+        return None;
+    }
+    total += flat_leaf_words(cur, lits)?;
+    Some((len, total))
+}
+
+/// Copies a flat cons list validated by [`flat_list_words`] into `*cursor`, advancing `*cursor`.
+///
+/// # Safety
+/// `*cursor` must have at least `total_words` writable words inside `frag`.
+#[inline]
+unsafe fn copy_flat_list_into(
+    mut cur: Eterm,
+    len: usize,
+    lits: &LiteralSnapshot,
+    cursor: &mut *mut u64,
+    frag: &mut HeapFrag,
+) -> u64 {
+    let cells_base = *cursor;
+    *cursor = cells_base.add(2 * len);
+    for i in 0..len {
+        let head = cur.head();
+        cur = cur.tail();
+        let cell = cells_base.add(2 * i);
+        *cell = copy_flat_leaf(head, lits, cursor, frag);
+        *cell.add(1) = if i + 1 < len {
+            Eterm::make_cons(cells_base.add(2 * (i + 1))).0
+        } else {
+            copy_flat_leaf(cur, lits, cursor, frag)
+        };
+    }
+    Eterm::make_cons(cells_base).0
+}
+
+/// Two-pass bounded, single-allocation fast path for small flat cons lists (`1..=8` cells,
+/// proper or leaf-tailed) such as 2-segment iolists `[<<8B>>, sub_bin_1KiB]` or
+/// `[<<8B>> | sub_bin_1KiB]`, bypassing the 112-entry `plan_fragment_copy` stack table.
+#[inline(never)]
+fn try_copy_flat_list(
+    t: Eterm,
+    lits: &LiteralSnapshot,
+    max_words: Option<usize>,
+) -> Option<(Eterm, HeapFrag)> {
+    let (len, total_words) = flat_list_words(t, lits)?;
+    if max_words.is_some_and(|limit| total_words > limit) {
+        return None;
+    }
+    let mut frag = HeapFrag::with_capacity(total_words);
+    let base = frag.alloc_words(total_words);
+    let mut cursor = base;
+    // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
+    let copied = unsafe { copy_flat_list_into(t, len, lits, &mut cursor, &mut frag) };
+    debug_assert_eq!(cursor, unsafe { base.add(total_words) });
+    Some((Eterm(copied), frag))
 }
 
 /// Single-pass fast path for small flat tuples (arity 1..=8) whose elements are
@@ -3000,5 +3166,64 @@ mod tests {
             small_ptrs.contains(&(reused.start() as usize)),
             "expected Block::new(16) to reuse a batch-recycled block from BLOCK_POOL"
         );
+    }
+
+    #[test]
+    fn copy_to_frag_flat_list_iolist_fast_path() {
+        use super::{
+            make_binary, make_list, make_sub_binary, try_copy_flat_list, try_copy_small_owned,
+            HeapFrag, LiteralSnapshot, RcBinary,
+        };
+        let mut src = HeapFrag::new();
+        let hdr_bin = make_binary(&mut src, b"HDR12345");
+        let payload_bytes: Vec<u8> = (0..1024).map(|i| (i & 0xff) as u8).collect();
+        let rc_ptr = RcBinary::from_slice(&payload_bytes);
+        unsafe { RcBinary::inc(rc_ptr) }; // keep test pin so we can inspect refcount
+        let big_bin = super::make_refc_binary(&mut src, rc_ptr, payload_bytes.len());
+        let sub_big = make_sub_binary(&mut src, big_bin, 0, (payload_bytes.len() * 8) as u64);
+
+        // 1. Top-level `[<<8B>>, sub_bin_1KiB]` (monoid-hub S5 fanout shape).
+        let iolist = make_list(&mut src, &[hdr_bin, sub_big]);
+        let lits = LiteralSnapshot::capture();
+        let (copied_list, list_frag) = try_copy_flat_list(iolist, &lits, None)
+            .expect("flat list fast path must handle [HeapBin, SubBin]");
+        assert_eq!(list_frag.chunk_count(), 1);
+        assert_eq!(list_frag.mso.len(), 1);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 3);
+
+        // 2. Bounded `try_copy_small_owned` accepts `[<<8B>>, sub_bin_1KiB]` and
+        //    improper `[<<8B>> | sub_bin_1KiB]` in O(1) under the registry read lock.
+        let owned_list = try_copy_small_owned(iolist)
+            .expect("try_copy_small_owned must accept 2-element iolist");
+        assert_eq!(owned_list.frag.mso.len(), 1);
+        drop(owned_list);
+
+        let improper = super::make_cons(&mut src, hdr_bin, sub_big);
+        let (copied_imp, imp_frag) = try_copy_flat_list(improper, &lits, None)
+            .expect("flat list fast path must handle improper [HeapBin | SubBin]");
+        assert_eq!(imp_frag.chunk_count(), 1);
+        assert_eq!(imp_frag.mso.len(), 1);
+        let owned_imp = try_copy_small_owned(improper)
+            .expect("try_copy_small_owned must accept improper 2-segment iolist");
+        drop(owned_imp);
+
+        // Drop `src` before reading copies to prove complete independence from source fragment.
+        drop(src);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 3);
+        assert_eq!(crate::binary::to_bytes(copied_list.head()), b"HDR12345");
+        assert_eq!(
+            crate::binary::to_bytes(copied_list.tail().head()),
+            payload_bytes.as_slice()
+        );
+        assert_eq!(crate::binary::to_bytes(copied_imp.head()), b"HDR12345");
+        assert_eq!(
+            crate::binary::to_bytes(copied_imp.tail()),
+            payload_bytes.as_slice()
+        );
+
+        drop(list_frag);
+        drop(imp_frag);
+        assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
+        unsafe { RcBinary::dec(rc_ptr) };
     }
 }
