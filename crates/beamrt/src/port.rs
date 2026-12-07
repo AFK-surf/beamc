@@ -426,7 +426,16 @@ fn wake_io() {
 }
 
 pub(crate) fn is_open(port: Eterm) -> bool {
-    get(port).is_some()
+    if !port.is_local_port() {
+        return false;
+    }
+    let id = port.port_id();
+    table()
+        .shard(id)
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .is_some()
 }
 
 #[inline]
@@ -452,8 +461,21 @@ fn get(port: Eterm) -> Option<Arc<Port>> {
         .cloned()
 }
 
+/// Looks up the `inet` [`Driver`] for `port` directly under the shard read lock without
+/// cloning/dropping the outer `Arc<Port>` (which shares a cache line with `bytes_in`/`bytes_out`).
+/// Releases the shard read lock before returning so callers never hold a shard lock across I/O
+/// or `Driver` internal mutexes.
 pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
-    get(port).and_then(|port| port.inet.clone())
+    if !port.is_local_port() {
+        return None;
+    }
+    let id = port.port_id();
+    table()
+        .shard(id)
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .and_then(|port| port.inet.clone())
 }
 
 pub(crate) fn close_distribution(port: Eterm) {
@@ -932,8 +954,7 @@ pub(crate) fn port_control(
     command: Eterm,
     data: Eterm,
 ) -> Result<Eterm, Exc> {
-    let pt = get(port_id(port)).ok_or_else(Exc::badarg)?;
-    let driver = pt.inet.as_ref().ok_or_else(Exc::badarg)?;
+    let driver = inet_driver(port_id(port)).ok_or_else(Exc::badarg)?;
     let command = command
         .as_small()
         .and_then(|x| u32::try_from(x).ok())
