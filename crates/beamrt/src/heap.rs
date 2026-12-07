@@ -1886,9 +1886,10 @@ const SMALL_OWNED_COPY_MAX_WORDS: usize = 128;
 /// e.g. `[<<8B>>, sub_bin_1KiB]` or `[<<8B>> | sub_bin_1KiB]`).
 const FLAT_LIST_MAX_LEN: usize = 8;
 
-/// Strictly O(1) bounded (`<= 8` flat tuple/list elements, `<= 128` words / 1 KiB) single-pass
-/// copy safe to run under a shared registry shard read lock. Returns `None` for long lists, maps,
-/// nested tuples, or larger terms so callers release the read lock before deep-copying.
+/// Strictly O(1) bounded (`<= 8` flat tuple/list elements, `<= 128` words / 1 KiB) two-pass
+/// bounded, single-allocation copy safe to run under a shared registry shard read lock. Returns
+/// `None` for long lists, maps, nested tuples, or larger terms so callers release the read lock
+/// before deep-copying.
 #[inline]
 pub(crate) fn try_copy_small_owned(t: Eterm) -> Option<OwnedTerm> {
     if !t.is_boxed() && !t.is_cons() {
@@ -2039,9 +2040,9 @@ unsafe fn copy_flat_list_into(
     Eterm::make_cons(cells_base).0
 }
 
-/// Single-pass fast path for small flat cons lists (`1..=8` cells, proper or leaf-tailed)
-/// such as 2-segment iolists `[<<8B>>, sub_bin_1KiB]` or `[<<8B>> | sub_bin_1KiB]`,
-/// bypassing the 112-entry `plan_fragment_copy` stack table.
+/// Two-pass bounded, single-allocation fast path for small flat cons lists (`1..=8` cells,
+/// proper or leaf-tailed) such as 2-segment iolists `[<<8B>>, sub_bin_1KiB]` or
+/// `[<<8B>> | sub_bin_1KiB]`, bypassing the 112-entry `plan_fragment_copy` stack table.
 #[inline(never)]
 fn try_copy_flat_list(
     t: Eterm,

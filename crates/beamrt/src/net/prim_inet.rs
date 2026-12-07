@@ -1225,18 +1225,28 @@ impl Driver {
                         return Err("einval");
                     }
                     let time = b.u32()?;
-                    let op = Self::reserve_operation(&mut st, caller, 0)?;
-                    let serial = op.serial;
-                    out.extend(op.reference.to_be_bytes());
-                    caller_op_serial = Some(serial);
-                    st.accepts.push_back(op);
-                    // Non-blocking accept can complete immediately when connections are already
-                    // queued in the kernel backlog, avoiding timer + epoll_ctl + park round-trips.
-                    self.accept_ready(&mut st);
-                    if let Some(pos) = st.accepts.iter().position(|x| x.serial == serial) {
-                        if let Err(reason) = self.arm_timeout(&mut st.accepts[pos], time) {
-                            st.accepts.remove(pos);
-                            return Err(reason);
+                    if st.accepts.is_empty() {
+                        let op = Self::reserve_operation(&mut st, caller, 0)?;
+                        out.extend(op.reference.to_be_bytes());
+                        caller_op_serial = Some(op.serial);
+                        st.accepts.push_back(op);
+                        // Non-blocking accept can complete immediately when connections are
+                        // already queued in the kernel backlog, avoiding timer + epoll_ctl +
+                        // park round-trips.
+                        self.accept_ready(&mut st);
+                        if let Some(op) = st.accepts.back_mut() {
+                            if let Err(reason) = self.arm_timeout(op, time) {
+                                st.accepts.pop_back();
+                                return Err(reason);
+                            }
+                        }
+                    } else {
+                        let op = self.operation(&mut st, caller, 0, time)?;
+                        out.extend(op.reference.to_be_bytes());
+                        caller_op_serial = Some(op.serial);
+                        st.accepts.push_back(op);
+                        if time == 0 {
+                            self.accept_ready(&mut st);
                         }
                     }
                     read_watch = self.prepare_schedule_read(&mut st);
@@ -5342,6 +5352,8 @@ mod tests {
             st.family = 1;
         }
 
+        assert_eq!(driver.state().next_watch, 0);
+
         // Issue ACCEPT with `time = u32::MAX` (infinity).
         let reply = driver.control_with_proc(
             owner.pid(),
@@ -5350,7 +5362,12 @@ mod tests {
             &u32::MAX.to_be_bytes(),
         );
         assert_eq!(reply[0], 1, "expected INET_REP_OK");
-        // Must have completed synchronously without registering in io_poller.
+        // Must have completed synchronously without ever scheduling a read watch in io_poller.
+        assert_eq!(
+            driver.state().next_watch,
+            0,
+            "backlogged ACCEPT(infinity) must not schedule any read watch"
+        );
         assert!(
             !poller.has_entry(dup_fd),
             "backlogged ACCEPT(infinity) must complete immediately without epoll registration"
