@@ -273,3 +273,4 @@ import BeamcProofs.Opt.Extracted.SinkLowering
 import BeamcProofs.Opt.Extracted.SinkVerified
 import BeamcProofs.Opt.Extracted.SinkReads
 import BeamcProofs.Opt.Extracted.SinkWindow
+import BeamcProofs.Opt.Extracted.SinkRefine
