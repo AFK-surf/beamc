@@ -1131,6 +1131,12 @@ impl Driver {
                     if self.protocol == Protocol::Tcp {
                         self.wr().connecting = true;
                     }
+                    // Linux keeps a connected datagram socket's source address when it is
+                    // connected anew; ERTS dissolves the association first.
+                    #[cfg(target_os = "linux")]
+                    if self.protocol == Protocol::Udp && self.wr().datagram_peer {
+                        fd.disassociate();
+                    }
                     match fd.connect(&address) {
                         Ok(()) => {
                             let mut wr = self.wr();
@@ -1162,8 +1168,17 @@ impl Driver {
                             }
                         }
                         Err(e) => {
-                            if self.protocol == Protocol::Tcp {
-                                self.wr().connecting = false;
+                            match self.protocol {
+                                Protocol::Tcp => self.wr().connecting = false,
+                                // A failed connect leaves the socket with no peer, as in ERTS:
+                                // its sends go to the address named again, not the old peer.
+                                Protocol::Udp => {
+                                    fd.disassociate();
+                                    self.wr().datagram_peer = false;
+                                    if st.phase == Phase::Connected {
+                                        st.phase = Phase::Bound;
+                                    }
+                                }
                             }
                             return Err(errno(&e));
                         }
@@ -3679,6 +3694,33 @@ mod tests {
                 send(&driver, address, data);
                 assert_eq!(receive(&peer).as_deref(), Some(data), "family {family}");
             }
+
+            // A connect the kernel refuses leaves no peer: the old one no longer gets what is
+            // sent, and the address named is used again. Linux refuses the broadcast address
+            // without SO_BROADCAST and an IPv4-mapped broadcast address; Darwin refuses port 0
+            // and the IPv4-mapped broadcast address too.
+            let mut refused = 0u32.to_be_bytes().to_vec();
+            match family {
+                1 if cfg!(target_os = "linux") => refused.extend([1, 0, 9, 255, 255, 255, 255]),
+                1 => refused.extend([1, 0, 0, 127, 0, 0, 1]),
+                _ => {
+                    refused.extend([2, 0, 9]);
+                    refused.extend(Ipv4Addr::BROADCAST.to_ipv6_mapped().octets());
+                    refused.extend([0; 8]);
+                }
+            }
+            assert_ne!(
+                driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + CONNECT, &refused),
+                [1],
+                "family {family}"
+            );
+            assert!(!driver.wr().datagram_peer);
+            send(&driver, &any, b"stale");
+            peer.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+            assert_eq!(receive(&peer), None, "family {family}");
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            send(&driver, &named, b"named again");
+            assert_eq!(receive(&peer).as_deref(), Some(&b"named again"[..]));
             driver.close();
             assert!(!driver.wr().datagram_peer);
         }
