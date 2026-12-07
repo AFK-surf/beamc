@@ -177,6 +177,14 @@ pub(super) fn eq_branches(
     unequal: u32,
     next: u32,
 ) -> Result<(), CompileError> {
+    if let Some((other, elems)) = const_immed_tuple_eq(s, mode, lhs, rhs) {
+        skip_safepoint(s);
+        emit_const_immed_tuple_eq(s, other, &elems, unequal)?;
+        if equal != next {
+            emit(s, MachOp::Jmp { label: equal });
+        }
+        return Ok(());
+    }
     // An immediate is exactly equal only to the same word. The existing
     // primary-tag checks and runtime comparison are redundant on this edge.
     if mode == TermCmp::Exact
@@ -189,14 +197,6 @@ pub(super) fn eq_branches(
         get_into(s, rhs, s0)?;
         emit(s, MachOp::CmpRR { a: s1, b: s0 });
         branch_cond(s, Cond::Eq, equal, unequal, next);
-        return Ok(());
-    }
-    if let Some((other, elems)) = const_immed_tuple_eq(s, mode, lhs, rhs) {
-        skip_safepoint(s);
-        emit_const_immed_tuple_eq(s, other, &elems, unequal)?;
-        if equal != next {
-            emit(s, MachOp::Jmp { label: equal });
-        }
         return Ok(());
     }
     if s.compact_cold {
