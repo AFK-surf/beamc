@@ -1192,8 +1192,25 @@ impl HeapFrag {
 
     fn drop_non_empty(&mut self) {
         let tail = core::mem::replace(&mut self.tail, core::ptr::null_mut());
-        let mut cur = unsafe { (*tail).next };
+        let head = unsafe { (*tail).next };
         unsafe { (*tail).next = core::ptr::null_mut() };
+        // Pass 1: release all off-heap MSO references (and drop any `FragMso::Many` storage)
+        // across the entire chain while every chunk's payload is still live. This eliminates
+        // any implicit requirement that a tracked object header live in the same chunk as its
+        // MSO slot.
+        let mut cur = head;
+        while !cur.is_null() {
+            let mso = unsafe { core::mem::replace(&mut (*cur).mso, FragMso::Empty) };
+            if !mso.is_empty() {
+                for &obj in mso.as_slice() {
+                    unsafe { release_offheap_obj(obj) };
+                }
+            }
+            drop(mso);
+            cur = unsafe { (*cur).next };
+        }
+        // Pass 2: return every chunk's `BlockAllocation` now that all MSOs are empty.
+        let mut cur = head;
         while !cur.is_null() {
             let next = unsafe { (*cur).next };
             let allocation = unsafe { MbufHeader::into_block_allocation(cur) };
@@ -1235,10 +1252,11 @@ impl TermAlloc for HeapFrag {
 
     #[inline]
     fn track_offheap(&mut self, obj: *mut u64) {
-        debug_assert!(!self.tail.is_null(), "track_offheap called on empty HeapFrag");
-        if !self.tail.is_null() {
-            unsafe { (*self.tail).mso.push(obj) };
-        }
+        assert!(
+            !self.tail.is_null(),
+            "track_offheap called on empty HeapFrag"
+        );
+        unsafe { (*self.tail).mso.push(obj) };
     }
 }
 
@@ -3774,5 +3792,42 @@ mod tests {
             assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
             unsafe { RcBinary::dec(rc) };
         }
+    }
+
+    #[test]
+    fn drop_non_empty_releases_cross_chunk_mso_before_freeing_chunks() {
+        use super::{header, HeapFrag, RcBinary, TermAlloc};
+        let payload = vec![0x5Au8; 96];
+        let rc = RcBinary::from_slice(&payload);
+        unsafe { RcBinary::inc(rc) }; // test pin -> refcount == 2
+
+        {
+            let mut frag = HeapFrag::with_capacity(8);
+            // Allocate the RefcBin header in chunk 1 without tracking it yet.
+            let obj = frag.alloc_words(3);
+            unsafe {
+                *obj = header(abi::HDR_REFC_BIN, 2);
+                *obj.add(1) = payload.len() as u64;
+                *obj.add(REFC_BIN_BLOB) = rc as u64;
+            }
+            // Force chunk 2 to become `self.tail`, then track chunk 1's header in chunk 2's MSO.
+            let _ = frag.alloc_words(24);
+            assert_eq!(frag.chunk_count(), 2);
+            frag.track_offheap(obj);
+            assert_eq!(frag.mso_len(), 1);
+            assert_eq!(unsafe { RcBinary::refcount(rc) }, 2);
+        }
+        // Two-pass drop_non_empty must release chunk 2's MSO (reading `obj` in chunk 1)
+        // before freeing chunk 1's memory.
+        assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
+        unsafe { RcBinary::dec(rc) };
+    }
+
+    #[test]
+    #[should_panic(expected = "track_offheap called on empty HeapFrag")]
+    fn track_offheap_panics_on_empty_heap_frag() {
+        use super::{HeapFrag, TermAlloc};
+        let mut frag = HeapFrag::new();
+        frag.track_offheap(core::ptr::null_mut());
     }
 }

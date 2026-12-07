@@ -781,7 +781,11 @@ impl Process {
     /// so bursts of tiny fragments never drain the TLS block pool or trigger earlier than base
     /// on large-heap actors.
     pub(crate) const FRAG_GC_MIN_WORDS: usize = 2048;
-    pub(crate) const FRAG_GC_MAX_CHUNKS: usize = 16;
+    /// Cap attached MBUF chunks per actor before triggering minor GC (once `backlog > young.words()`).
+    /// Matches `SMALL_CLASS_LOCAL_MAX` (64) now that `HeapFrag` is an O(1) intrusive MBUF list,
+    /// amortizing minor GC on small-message actors ~4x while `FRAG_GC_MIN_WORDS` and `max_heap_size`
+    /// still bound per-process memory.
+    pub(crate) const FRAG_GC_MAX_CHUNKS: usize = 64;
 
     #[inline]
     pub(crate) fn frag_gc_limit(&self) -> usize {
@@ -1146,15 +1150,15 @@ mod frag_gc_limit_tests {
 
     #[test]
     fn frag_gc_limit_caps_chunks_only_above_young_and_never_earlier_than_base() {
-        // 1. Small heap (233 words): 16 tiny chunks totaling <= young.words() do NOT trigger
-        //    earlier than base (`backlog <= young.words()`).
+        // 1. Small heap (233 words): FRAG_GC_MAX_CHUNKS tiny chunks totaling <= young.words()
+        //    do NOT trigger earlier than base (`backlog <= young.words()`).
         let stack = crate::asm_ctx::alloc_stack(64 * 1024);
         let mut p = Process::new(1, Entry::Compiled(0), MIN_HEAP_SIZE, stack);
         assert_eq!(p.heap.young.words(), MIN_HEAP_SIZE);
         assert_eq!(p.frag_gc_limit(), Process::FRAG_GC_MIN_WORDS);
         for _ in 0..Process::FRAG_GC_MAX_CHUNKS {
-            let mut frag = HeapFrag::with_capacity(8);
-            let _ = frag.alloc_words(8);
+            let mut frag = HeapFrag::with_capacity(4);
+            let _ = frag.alloc_words(2);
             p.attach_frag(frag);
         }
         assert!(p.heap.frag_words <= p.heap.young.words());
