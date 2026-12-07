@@ -3,13 +3,15 @@ import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedCaller
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedMiddle
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedFault
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedRefines
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSaved
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt Spec FullMachine
 open BeamcCore.Lift.ssa.program
 open BeamcProofs.Opt.Extracted
-open ProgramSimulation (PairedReachable)
+open ProgramSimulation (PairedReachable Relocation)
+open LiftReachableFrames (SavedContinuationRelocation)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
@@ -66,6 +68,9 @@ structure ProductionNestedUnwind : Prop where
   sourceExport : raw.tables.exports 31 32 1 = .function 2
   targetProjected : ∀ stage, LiftSsaExt.program (stageCore stage) external = some (code stage)
   targetExport : ∀ stage, (code stage).tables.exports 31 32 1 = .function 0
+  sourceEntry : ∀ value extra, source value extra 0 = State.initial ⟨31, 2⟩ (process (extra + 6)) [value]
+  targetEntry : ∀ stage value extra,
+    target stage value extra 0 = State.initial ⟨31, 0⟩ (process (extra + 6)) [value]
   protectedCall : ∀ stage : Stage, (code stage).fetch ⟨31, stage.callPc⟩ =
     some (.caughtCall (.callDirect stage.entryPc [.param 6] (.keepMany [6])) stage.callEdge)
   middleCall : ∀ stage : Stage, (code stage).fetch ⟨31, Nested.middleCall stage⟩ =
@@ -81,6 +86,11 @@ structure ProductionNestedUnwind : Prop where
     sourceMiddle.frame.handlers = [] ∧ (targetMiddle stage).frame.handlers = [] ∧
     (sourceCaller value).frame.handlers = [sourceHandler] ∧
     (targetCaller stage value).frame.handlers = [stage.callEdge.handler]
+  savedRelocations : ∀ value : FullVal, ∃ merged compacted : Relocation,
+    List.Forall₂ (SavedContinuationRelocation merged (code .lifted) (code .merged))
+      [targetMiddle .lifted, targetCaller .lifted value] [targetMiddle .merged, targetCaller .merged value] ∧
+    List.Forall₂ (SavedContinuationRelocation compacted (code .merged) (code .compacted))
+      [targetMiddle .merged, targetCaller .merged value] [targetMiddle .compacted, targetCaller .compacted value]
   restored : ∀ stage value extra,
     PairedReachable (LiftGuard.sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
       (source value extra 0) (target stage value extra 0)
@@ -119,11 +129,14 @@ theorem production_nested_unwind_restores_y : ProductionNestedUnwind where
   sourceExport := raw_export
   targetProjected := code_projected
   targetExport := code_export
+  sourceEntry := fun _ _ => rfl
+  targetEntry := by intro stage value extra; cases stage <;> rfl
   protectedCall := protected_call
   middleCall := unprotected_call
   landing := Nested.landing
   reachedFault := reached_fault
   faultStacks := fault_stacks
+  savedRelocations := saved_relocations
   restored := caught_restores_y
   returns := fun stage value extra => ⟨reached_return stage value extra, source_done value extra, target_done stage value extra⟩
   traces := stage_traces
