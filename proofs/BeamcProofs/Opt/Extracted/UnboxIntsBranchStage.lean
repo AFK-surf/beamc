@@ -18,6 +18,7 @@
      and ZERO `hi64*` residual premises.
 -/
 import BeamcProofs.Opt.Extracted.UnboxIntsBranchWf
+import BeamcProofs.Opt.Extracted.UnboxIntsVerified
 
 set_option linter.unusedSimpArgs false
 
@@ -972,7 +973,7 @@ theorem intBranchUnbox_productionOptStage_verified (contract : ProgramPassContra
     intBranchUnbox_unbox_ints
     intBranchUnbox_source_proj
     intBranchUnbox_target_proj
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_
     intBranchUnbox_indexBounds
     intBranchUnbox_wf
     intBranchUnbox_facts_check
@@ -996,36 +997,6 @@ theorem intBranchUnbox_productionOptStage_verified (contract : ProgramPassContra
     simp [intBranchUnboxProg] at hf; subst hf
     simp [intBranchUnboxFn, intBranchUnboxBlk0, intBranchUnboxBlk1, intBranchUnboxBlk2,
       verifierBlockDefinitions, verifierDestinations]
-  · intro f hf v hv
-    simp [intBranchUnboxProg] at hf; subst hf
-    simp [intBranchUnboxFn, intBranchUnboxBlk0, intBranchUnboxBlk1, intBranchUnboxBlk2,
-      verifierBlockDefinitions, verifierDestinations] at hv
-    rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [intBranchUnboxFn]
-  · intro f hf blk hblk
-    simp [intBranchUnboxProg] at hf; subst hf
-    simp [intBranchUnboxFn] at hblk
-    rcases hblk with rfl | rfl | rfl
-    · constructor
-      · intro ins hins u hu
-        simp [intBranchUnboxBlk0] at hins
-        rcases hins with rfl | rfl | rfl <;> simp [allInstrOperands] at hu
-        rcases hu with rfl | rfl <;> simp [intBranchUnboxFn]
-      · intro u hu
-        simp [intBranchUnboxBlk0, allTermOperands] at hu
-        rcases hu with rfl | rfl <;> simp [intBranchUnboxFn]
-    · constructor
-      · intro ins hins u hu
-        simp [intBranchUnboxBlk1] at hins
-        rcases hins with rfl | rfl | rfl | rfl <;> simp [allInstrOperands] at hu
-        · subst hu; simp [intBranchUnboxFn]
-        · subst hu; simp [intBranchUnboxFn]
-        · rcases hu with rfl | rfl <;> simp [intBranchUnboxFn]
-      · intro u hu
-        simp [intBranchUnboxBlk1, allTermOperands] at hu
-        subst hu; simp [intBranchUnboxFn]
-    · constructor
-      · intro ins hins; simp [intBranchUnboxBlk2] at hins
-      · intro u hu; simp [intBranchUnboxBlk2, allTermOperands] at hu
   · intro f hf
     simp [intBranchUnboxProg] at hf; subst hf
     exact intBranchUnbox_verify_code

@@ -19,6 +19,7 @@ import BeamcProofs.Opt.Extracted.UnboxIntsVerifyBridge
 import BeamcProofs.Opt.Extracted.UnboxFloatsWitness
 import BeamcProofs.Opt.Extracted.KernelEvalHelpers
 import BeamcProofs.Opt.Extracted.BsmAvailabilityChain
+import BeamcProofs.Opt.Extracted.UnboxIntsVerified
 
 namespace BeamcProofs.Opt.Extracted.UnboxScalar
 
@@ -1421,23 +1422,6 @@ theorem intBoxArith_productionOptStage_verified (contract : ProgramPassContract)
     (defsUnique := by
       intro f hf; simp [intBoxArithProg] at hf; subst hf
       simp [intBoxArithFn, intBoxArithBlk0, verifierBlockDefinitions, verifierDestinations])
-    (defsInBounds := by
-      intro f hf v hv; simp [intBoxArithProg] at hf; subst hf
-      simp [intBoxArithFn, intBoxArithBlk0, verifierBlockDefinitions, verifierDestinations] at hv ⊢
-      rcases hv with rfl | rfl | rfl | rfl <;> decide)
-    (usesInBounds := by
-      intro f hf blk hblk; simp [intBoxArithProg] at hf; subst hf
-      simp [intBoxArithFn] at hblk; subst hblk
-      constructor
-      · intro ins hins u hu
-        simp [intBoxArithBlk0] at hins
-        rcases hins with rfl | rfl | rfl | rfl
-        · simp [allInstrOperands] at hu
-        · simp [allInstrOperands] at hu; subst hu; decide
-        · simp [allInstrOperands] at hu
-        · simp [allInstrOperands] at hu; rcases hu with rfl | rfl <;> decide
-      · intro u hu
-        simp [intBoxArithBlk0, allTermOperands] at hu; subst hu; decide)
     (hverify := by
       intro f hf; simp [intBoxArithProg] at hf; subst hf; exact intBoxArith_verify_code)
     (hinstrSumBound := by

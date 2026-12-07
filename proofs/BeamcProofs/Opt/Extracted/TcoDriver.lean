@@ -12,10 +12,12 @@
   - `ProductionOptStage.ofNativeTcoVerified`: builds a full `ProductionOptStage` directly
     from `ssa.verify.verify_code f = ok 0#u8` + the `U32` total-instruction bound,
     automatically discharging `blocksBound` (`verify_code_blocks_bound`), `entryParamLenEq`
-    (`verify_struct`), and `TcoDefBeforeUse` (`TcoDefBeforeUse.ofVerifyCode`).
+    (`verify_struct`), `defsInBounds` / `usesInBounds` (`verify_code_value_bounds`), and
+    `TcoDefBeforeUse` (`TcoDefBeforeUse.ofVerifyCode`).
 -/
 import BeamcProofs.Opt.Extracted.TcoBodyTerm
 import BeamcProofs.Opt.Extracted.TcoVerifyBridge
+import BeamcProofs.Opt.Extracted.VerifyValueBounds
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 
 namespace BeamcProofs.Opt.Extracted.TcoConcrete
@@ -133,7 +135,8 @@ theorem ProductionOptStage.ofNativeTcoConcrete {contract : ProgramPassContract}
 Constructs a full `ProductionOptStage contract source target` directly from
 `ssa.verify.verify_code f = ok 0#u8` and the `U32` total-instruction bound, automatically
 discharging `blocksBound` (`verify_code_blocks_bound`), `entryParamLenEq` (`verify_struct`),
-and `TcoDefBeforeUse` (`TcoDefBeforeUse.ofVerifyCode`). -/
+`defsInBounds` and `usesInBounds` (`VerifyBounds.verify_code_value_bounds`), and
+`TcoDefBeforeUse` (`TcoDefBeforeUse.ofVerifyCode`). -/
 theorem ProductionOptStage.ofNativeTcoVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
@@ -153,14 +156,6 @@ theorem ProductionOptStage.ofNativeTcoVerified {contract : ProgramPassContract}
       f.blocks.val[0]? = some eb → f.val_types.val.length + eb.params.val.length ≤ U32.max)
     (entryParamsNodup : ∀ f eb, p.functions.val[fi.val]? = some f →
       f.blocks.val[0]? = some eb → eb.params.val.Nodup)
-    (defsInBounds : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ b ∈ f.blocks.val,
-        (∀ v ∈ b.params.val, v.val < f.val_types.val.length) ∧
-        (∀ ins ∈ b.instrs.val, ∀ v ∈ tcoInstrDests ins, v.val < f.val_types.val.length))
-    (usesInBounds : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ b ∈ f.blocks.val,
-        (∀ ins ∈ b.instrs.val, ∀ u ∈ tcoInstrOperands ins, u.val < f.val_types.val.length) ∧
-        (∀ u ∈ tcoTermOperands b.term, u.val < f.val_types.val.length))
     (convBoxed : ∀ f, p.functions.val[fi.val]? = some f → f.conv = .Boxed) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofNativeTcoConcrete run sourceLink targetLink
@@ -173,7 +168,16 @@ theorem ProductionOptStage.ofNativeTcoVerified {contract : ProgramPassContract}
       blocksBound := fun f hf => by
         have := BeamcProofs.Ssa.verify_code_blocks_bound (hverify f hf)
         scalar_tac,
-      valTypesBound, entryParamsNodup, defsInBounds, usesInBounds, convBoxed }
+      valTypesBound, entryParamsNodup, convBoxed
+      defsInBounds := fun f hf b hb => by
+        obtain ⟨params, instrs, _⟩ := VerifyBounds.verify_code_value_bounds (hverify f hf) b hb
+        refine ⟨params, fun ins hins v hv => (instrs ins hins).1 v ?_⟩
+        cases ins <;> exact hv
+      usesInBounds := fun f hf b hb => by
+        obtain ⟨_, instrs, term⟩ := VerifyBounds.verify_code_value_bounds (hverify f hf) b hb
+        refine ⟨fun ins hins u hu => (instrs ins hins).2 u ?_, fun u hu => term u ?_⟩
+        · cases ins <;> exact hu
+        · cases h : b.term <;> rw [h] at hu <;> exact hu }
     (fun f hf => TcoDefBeforeUse.ofVerifyCode (hverify f hf) (hinstrSumBound f hf))
 
 end BeamcProofs.Opt.FullPassSound

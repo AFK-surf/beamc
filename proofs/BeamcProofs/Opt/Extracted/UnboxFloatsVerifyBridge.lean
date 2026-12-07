@@ -10,6 +10,7 @@
 import BeamcProofs.Opt.Extracted.UnboxFloatsDriver
 import BeamcProofs.Ssa.VerifyDom
 import BeamcProofs.Ssa.VerifyBuildSegments
+import BeamcProofs.Opt.Extracted.VerifyValueBounds
 
 namespace BeamcProofs.Opt.Extracted.Unbox
 
@@ -881,6 +882,31 @@ noncomputable def BoxReuseDom.ofVerifyCode {f : ssa.SsaFunction}
 
 end VerifyBridge
 
+/-- Every definition the verifier records in an accepted function is a slot of
+`val_types` (`BeamcProofs.Opt.Extracted.VerifyBounds.verify_code_value_bounds`). -/
+theorem verified_definitions_in_bounds {f : ssa.SsaFunction}
+    (hverify : ssa.verify.verify_code f = ok 0#u8) :
+    ∀ v ∈ f.blocks.val.flatMap verifierBlockDefinitions, v.val < f.val_types.val.length := by
+  intro v hv
+  obtain ⟨blk, hblk, hv⟩ := List.mem_flatMap.mp hv
+  obtain ⟨params, instrs, _⟩ := BeamcProofs.Opt.Extracted.VerifyBounds.verify_code_value_bounds hverify blk hblk
+  simp only [verifierBlockDefinitions, List.mem_append] at hv
+  rcases hv with hp | hi
+  · exact params v hp
+  · obtain ⟨ins, hins, hd⟩ := List.mem_flatMap.mp hi
+    exact (instrs ins hins).1 v (by cases ins <;> exact hd)
+
+/-- Every operand read by an accepted function is a slot of `val_types`. -/
+theorem verified_operands_in_bounds {f : ssa.SsaFunction}
+    (hverify : ssa.verify.verify_code f = ok 0#u8) :
+    ∀ b ∈ f.blocks.val,
+      (∀ ins ∈ b.instrs.val, ∀ u ∈ allInstrOperands ins, u.val < f.val_types.val.length) ∧
+      (∀ u ∈ allTermOperands b.term, u.val < f.val_types.val.length) := by
+  intro b hb
+  obtain ⟨_, instrs, term⟩ := BeamcProofs.Opt.Extracted.VerifyBounds.verify_code_value_bounds hverify b hb
+  refine ⟨fun ins hins u hu => (instrs ins hins).2 u (by cases ins <;> exact hu), fun u hu => term u ?_⟩
+  cases htm : b.term <;> rw [htm] at hu <;> exact hu
+
 end BeamcProofs.Opt.Extracted.Unbox
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -911,12 +937,6 @@ theorem ProductionOptStage.ofUnboxFloatsVerified {contract : ProgramPassContract
       f.val_types.val.length < 2 ^ 31)
     (defsUnique : ∀ f, p.functions.val[fi.val]? = some f →
       (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
-    (defsInBounds : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ v ∈ f.blocks.val.flatMap verifierBlockDefinitions, v.val < f.val_types.val.length)
-    (usesInBounds : ∀ f, p.functions.val[fi.val]? = some f →
-      ∀ b ∈ f.blocks.val,
-        (∀ ins ∈ b.instrs.val, ∀ u ∈ allInstrOperands ins, u.val < f.val_types.val.length) ∧
-        (∀ u ∈ allTermOperands b.term, u.val < f.val_types.val.length))
     (hverify : ∀ f, p.functions.val[fi.val]? = some f → ssa.verify.verify_code f = ok 0#u8)
     (hinstrSumBound : ∀ f, p.functions.val[fi.val]? = some f →
       (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32) :
@@ -928,7 +948,9 @@ theorem ProductionOptStage.ofUnboxFloatsVerified {contract : ProgramPassContract
       Nat.lt_of_le_of_lt
         (List.le_sum_of_mem (List.mem_map_of_mem (f := fun blk : ssa.SsaBlock => blk.instrs.val.length) hb))
         (hinstrSumBound f hf),
-    valTypesBound, defsUnique, defsInBounds, usesInBounds,
+    valTypesBound, defsUnique
+    defsInBounds := fun f hf => verified_definitions_in_bounds (hverify f hf)
+    usesInBounds := fun f hf => verified_operands_in_bounds (hverify f hf)
     boxReuseDom := fun f hf =>
       ⟨BoxReuseDom.ofVerifyCode (hverify f hf) (hinstrSumBound f hf) (defsUnique f hf)⟩
   }
