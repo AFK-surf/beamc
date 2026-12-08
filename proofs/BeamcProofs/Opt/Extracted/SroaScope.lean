@@ -14,9 +14,7 @@ namespace BeamcProofs.Opt.Extracted.Sroa
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
-open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
-open MergeBlocksPreds (sideExit exitTargets armTargets blockTargets)
-open SinkLayout (UniqueDefs)
+open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations)
 
 variable {before after : Functions} {gi fi wid : Usize} {arity : U32} {tuple : ssa.ValId}
 

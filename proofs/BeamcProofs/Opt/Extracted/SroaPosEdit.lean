@@ -17,8 +17,7 @@ namespace BeamcProofs.Opt.Extracted.Sroa
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
-open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations PathAvoids)
-open MergeBlocksPreds (sideExit armTargets)
+open MergeBlocksPreds (sideExit)
 
 theorem keptBefore_succ {α : Type} (keep : α → Bool) {xs : List α} {j : Nat} {x : α} (at_ : xs[j]? = some x) :
     keptBefore keep xs (j + 1) = keptBefore keep xs j + (if keep x then 1 else 0) := by

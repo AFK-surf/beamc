@@ -234,6 +234,7 @@ import BeamcProofs.Opt.Extracted.SroaPosEditScope
 import BeamcProofs.Opt.Extracted.SroaScopeChain
 import BeamcProofs.Opt.Extracted.SroaScopeInstall
 import BeamcProofs.Opt.Extracted.SroaScopePlan
+import BeamcProofs.Opt.Extracted.SroaForwarded
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain

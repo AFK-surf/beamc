@@ -12,7 +12,7 @@ namespace BeamcProofs.Opt.Extracted.Sroa
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
-open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions PathAvoids)
+open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
 open SinkLayout (UniqueDefs Defines)
 
 /-- Replacing one element of a list replaces its images in the flattening. -/
