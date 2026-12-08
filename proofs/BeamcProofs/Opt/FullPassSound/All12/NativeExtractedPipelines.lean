@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.Extracted.RemoveUnreachableDriver
-import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
+import BeamcProofs.Opt.FullPassSound.All12.NativeFamilyStages
 import BeamcProofs.Opt.FullPassSound.All12.NativeRefinement
 import BeamcProofs.Opt.FullPassSound.All12.FamilyTables
 import BeamcProofs.Opt.Extracted.SinkStage
@@ -171,7 +171,7 @@ theorem full_family_extracted_pipeline
     .ofEscapeApply contract escapeRun lower₀ lower₁
   have entries : ∀ r : BeamcCore.Opt.ssa.SsaProgram, Gvn.ReferenceExternalEntries r ext :=
     fun _ _ _ _ _ found => (none_ _ _ _ _ found).elim
-  have outside : ExternalOutside p₃ ext := fun _ _ _ _ _ found => none_ _ _ _ _ found
+  have outside : ExternalOutside p₃ ext := .of_no_function_entries none_
   let stage₂ : ProductionOptStage contract mid₁ mid₂ :=
     .ofSroaVerified sroaRun lower₁ lower₂ sroaReady sroaIds sroaVerified none_ sroaRoom
   let stage₃ : ProductionOptStage contract mid₂ mid₃ :=

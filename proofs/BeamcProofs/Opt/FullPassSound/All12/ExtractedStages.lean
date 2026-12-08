@@ -1,8 +1,9 @@
+import BeamcProofs.Opt.FullPassSound.All12.NativeFamilyStages
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 import BeamcProofs.Opt.Extracted.InlineRefinement
 import BeamcProofs.Opt.Extracted.InlineResolveRefinement
 import BeamcProofs.Opt.Extracted.NativeTco
-import BeamcProofs.Opt.Extracted.BsmRefinement
+import BeamcProofs.Opt.FullPassSound.All12.BsmInfinite
 import BeamcProofs.Opt.Extracted.BsmProgramInstantiation
 import BeamcProofs.Opt.Extracted.BsmVerifyBridge
 import BeamcProofs.Opt.Extracted.BsmFuncWfChain
@@ -102,29 +103,6 @@ theorem ProductionOptStage.ofBsm {contract : ProgramPassContract}
     obtain ⟨entry, hBefore, hAfter, link⟩ := links runtime valid linked call process validCall ht hs
     rw [← hBefore, ← hAfter]
     exact Bsm.semantic_refinement runtime run program entry link) progress
-
-/-- **Single-Edit Infinite-Trace Refinement from `Bsm.WholeFunctionLink` (closes Carbon #497 P2-1):**
-Uses `WholeFunctionSite.stepProgress` with the 2-valued rank `if Nonempty (InsertedAt target t edit) then 1 else 0`
-to discharge `InfiniteTraceRefinesAt` constructively with ZERO caller-supplied rank or `PairedStepProgress`! -/
-theorem bsmWholeFunctionLink_infinite {World : Type} {runtime : Runtime World}
-    {source target : FullSsa.Program} {s₀ t₀ : State World}
-    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
-    {edit : Bsm.Hoist before after facts next fi h}
-    {hsole : Bsm.SoleUseAtStart before h edit.index edit.parameter}
-    (wf : Bsm.WholeFunctionLink runtime source target s₀ t₀ edit hsole) :
-    InfiniteTraceRefinesAt (FullSsa.step runtime target) (FullSsa.step runtime source) t₀ s₀ := by
-  classical
-  let rank : State World → State World → Nat := fun t _ =>
-    if Nonempty (Bsm.InsertedAt target t edit) then 1 else 0
-  refine infinite_refines_of_paired_stutter (rank := rank) wf.entry ?_
-  intro s t hreach hrel output t' ht
-  rcases (wf.classify s t hreach hrel).stepProgress ht with
-    ⟨first, mid, rest, nextS, h1, h2, hobs, hrel'⟩ | ⟨rfl, hrel', hIns, hNotIns⟩
-  · obtain ⟨m, seg⟩ := steps_to_segment h2
-    exact ⟨m + 1, first ++ rest, nextS, Segment.cons h1 seg, hrel', hobs, fun h0 => by omega⟩
-  · refine ⟨0, [], s, .nil s, hrel', rfl, fun _ => ?_⟩
-    simp only [rank, hIns, hNotIns, ↓reduceIte]
-    omega
 
 /-- **Multi-Step Infinite-Trace Refinement along `BsmExt.opt.bsm.hoist_starts` (`bsmExt_infinite_chain`):**
 Composes `bsmWholeFunctionLink_infinite` across every accepted rewrite in `BsmExt.opt.bsm.hoist_starts`
@@ -613,24 +591,6 @@ theorem ProductionOptStage.ofSink {contract : ProgramPassContract}
     rw [← hBefore, ← hAfter]
     exact SinkSimulation.semantic_refinement run runtime program root cover) progress
 
-/-- Lift the extracted production `opt.escape.apply` pass into a
-`ProductionOptStage`. Because escape flags preserve the `CoreToFullSsa`
-projection identically (`EscapeFlags.program_projection`), no extra boundary or
-progress obligations are required. -/
-theorem ProductionOptStage.ofEscapeApply (contract : ProgramPassContract)
-    {p q : ssa.SsaProgram} {fx : opt.facts.Facts}
-    {hints : Slice witness.EscapeWitness} {claims : Slice witness.NoEscapeParam}
-    {stats : opt.escape.EscapeStats}
-    (run : opt.escape.apply p fx hints claims = ok (stats, q))
-    {external : Exports} {source target : FullSsa.Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) :
-    ProductionOptStage contract source target := by
-  have same : source = target := by
-    rw [EscapeFlags.program_projection (EscapeFlags.apply_rows run).1 external, after] at before
-    exact Option.some.inj before.symm
-  exact .ofIdentity contract same
-
 /-- Lift the extracted production `opt.escape.apply_with_live` pass into a
 `ProductionOptStage` with no extra boundary or progress obligations. -/
 theorem ProductionOptStage.ofEscapeApplyWithLive (contract : ProgramPassContract)
@@ -793,31 +753,6 @@ theorem ProductionOptStage.ofRemoveUnreachable {contract : ProgramPassContract}
   .ofRefines boundary (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
     obtain ⟨relocation, start, identity, covered⟩ := links runtime valid linked call process validCall ht hs
     exact RemoveUnreachable.semantic_refinement runtime run relocation _ _ start identity covered) progress
-
-/-- Lift the extracted production `opt.rewrite.merge_blocks` refinement into a
-`ProductionOptStage`. -/
-theorem ProductionOptStage.ofMergeBlocks {contract : ProgramPassContract}
-    {input output : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.merge_blocks input = ok (count, output))
-    {source target : FullSsa.Program}
-    (boundary : StageBoundary source target)
-    (links : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → source.RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor source → call.entry target = some t → call.entry source = some s →
-        ∃ layout : ProgramSimulation.Relocation,
-          ProgramSimulation.StateAgreement layout
-            (State.initial s process call.args) (State.initial t process call.args) ∧
-          ∀ (outputRows : MergeBlocks.Output input output count) u v,
-            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
-              (State.initial s process call.args) (State.initial t process call.args) u v →
-            ProgramSimulation.StateAgreement layout u v →
-            MergeBlocks.Site runtime source target layout outputRows u v)
-    (progress : StageProgress contract source target) :
-    ProductionOptStage contract source target :=
-  .ofRefines boundary (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-    obtain ⟨layout, start, cover⟩ := links runtime valid linked call process validCall ht hs
-    exact MergeBlocks.semantic_refinement runtime run source target layout _ _ start cover) progress
 
 /-- Lift the extracted production counted integer unrolling pass
 (`UnrollSimulation.forward_rewrite_refines`) into a `ProductionOptStage`. -/
@@ -1519,36 +1454,6 @@ theorem ProductionOptStage.ofRemoveUnreachableClosed {contract : ProgramPassCont
       obtain ⟨relocation, start, identity, covered⟩ :=
         links runtime valid linked call process validCall ht hs
       exact removeUnreachable_infinite runtime run relocation _ _ start identity covered))
-
-/-- Fully closed `MergeBlocks` stage constructor: derives BOTH
-`InfiniteTraceRefinesAt` (from `MergeBlocks.Site` coverage via `mergeBlocks_infinite`)
-AND `PreemptionCertificate` (from `CoreToFullSsa.program` lowering via
-`preemption_of_core_lowering`), requiring zero `StageProgress`,
-`PairedStepProgress`, or `preemption` premises. -/
-theorem ProductionOptStage.ofMergeBlocksClosed {contract : ProgramPassContract}
-    {input output : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.merge_blocks input = ok (count, output))
-    {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
-    (targetLowered : CoreToFullSsa.program targetCore external = some target)
-    (boundary : StageBoundary source target)
-    (links : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → source.RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor source → call.entry target = some t → call.entry source = some s →
-        ∃ layout : ProgramSimulation.Relocation,
-          ProgramSimulation.StateAgreement layout
-            (State.initial s process call.args) (State.initial t process call.args) ∧
-          ∀ (outputRows : MergeBlocks.Output input output count) u v,
-            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
-              (State.initial s process call.args) (State.initial t process call.args) u v →
-            ProgramSimulation.StateAgreement layout u v →
-            MergeBlocks.Site runtime source target layout outputRows u v) :
-    ProductionOptStage contract source target :=
-  .ofMergeBlocks run boundary links
-    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨layout, start, cover⟩ :=
-        links runtime valid linked call process validCall ht hs
-      exact mergeBlocks_infinite runtime run layout _ _ start cover))
 
 /-- Closed `CanonCmps` stage constructor: discharges `PreemptionCertificate`
 automatically from `CoreToFullSsa.program` lowering via `preemption_of_core_lowering`. -/

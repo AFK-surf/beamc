@@ -1,56 +1,11 @@
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
-import BeamcProofs.Opt.FullPassSound.Dce.OperandFacts
-import BeamcProofs.Opt.Extracted.VerifyValueBounds
-/-
-  `ProductionOptStage.ofBsmVerified` with the value-id premises read off the
-  SSA verifier.
-
-  `hdefsInBounds` follows from `VerifyBounds.verify_code_value_bounds`. For
-  `huses`, the verifier's own use lists are computed successfully and bounded
-  (`VerifyBounds.verify_code_use_lists`); the optimizer's enumerators
-  `opt.ir.instr_uses` / `opt.ir.term_uses` return the same vectors.
--/
+import BeamcProofs.Opt.Extracted.BsmVerifiedInput
 
 namespace BeamcProofs.Opt.FullPassSound
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Ssa (bind_eq_ok deref_val)
-
-private theorem optimizer_append {before args after : alloc.vec.Vec ssa.ValId}
-    (verified : alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone before args.deref = ok after) :
-    opt.ir.push_all args.deref before = ok after := by
-  have exact := VerifyBounds.extend_val _ _ verified
-  have fits := after.slice.property
-  change after.val.length ≤ Usize.max at fits
-  rw [exact, List.length_append] at fits
-  obtain ⟨result, run, contents⟩ := Dce.push_all_suffix args.deref before 0#usize
-    (by simpa only [UScalar.ofNatCore_val_eq, List.drop_zero, deref_val] using fits)
-  have equal : result = after := by
-    apply alloc.vec.Vec.ext
-    simpa only [UScalar.ofNatCore_val_eq, List.drop_zero, deref_val, exact] using contents
-  simpa only [equal] using run
-
-/-- The optimizer's terminator enumerator returns the verifier's vector on
-every terminator except `Switch`, which `CoreToFullSsa.program` rejects. -/
-private theorem optimizer_term_uses {term : ssa.SsaTerm} {values : alloc.vec.Vec ssa.ValId}
-    (noSwitch : match term with | .Switch _ _ _ _ _ => False | _ => True)
-    (verified : ssa.verify.term_uses term (alloc.vec.Vec.new ssa.ValId) = ok values) :
-    opt.ir.term_uses term (alloc.vec.Vec.new ssa.ValId) = ok values := by
-  cases term
-  case Switch => exact noSwitch.elim
-  all_goals simp only [ssa.verify.term_uses, opt.ir.term_uses] at verified ⊢
-  all_goals
-    repeat' first
-      | exact verified
-      | exact optimizer_append verified
-      | change Std.bind _ _ = _ at verified
-        rw [bind_eq_ok] at verified
-        obtain ⟨_, step, verified⟩ := verified
-        first
-          | rw [step, bind_ok]
-          | rw [optimizer_append step, bind_ok]
 
 /-- **Verified-entry BSM stage with verifier-derived value bounds.** Same as
 `ofBsmVerified`, with `hdefsInBounds` and `huses` discharged from
@@ -92,24 +47,8 @@ theorem ProductionOptStage.ofBsmVerifiedBounds {contract : ProgramPassContract}
           ∃ code pt, CoreToFullSsa.program (Pipeline.replaceFunction p fi fn) external = some code ∧
             call.entry code = some pt) :
     ProductionOptStage contract source target :=
-  ProductionOptStage.ofBsmVerified selected run sourceLink targetLink hverify hvalTypesBound
-    hinstrBound huniqueDef
-    (fun v b pos ⟨blk, hblk, site⟩ => by
-      obtain ⟨params, instrs, _⟩ :=
-        VerifyBounds.verify_code_value_bounds hverify blk (List.mem_of_getElem? hblk)
-      cases pos with
-      | none => exact params v site
-      | some row =>
-        obtain ⟨ins, hins, hv⟩ := site
-        exact (instrs ins (List.mem_of_getElem? hins)).1 v hv)
-    hbsm
-    (fun b blk hblk => by
-      obtain ⟨instrs, uses, termRun, termBound⟩ :=
-        VerifyBounds.verify_code_use_lists hverify blk (List.mem_of_getElem? hblk)
-      have noSwitch := Bsm.noSwitch_of_coreToFullSsa_program selected sourceLink b blk hblk
-      refine ⟨fun ins hins => ?_, ⟨uses, optimizer_term_uses noSwitch termRun, termBound⟩⟩
-      obtain ⟨found, instrRun, instrBound⟩ := instrs ins hins
-      exact ⟨found, Dce.production_instruction_uses instrRun, instrBound⟩)
-    hnonDefInstrsBound hinitWf hvtAll boundary projs
+  ProductionOptStage.ofBsmConcrete selected run sourceLink targetLink hinitWf
+    (Bsm.verified_core_wf selected sourceLink hverify hvalTypesBound huniqueDef hbsm hnonDefInstrsBound)
+    hvtAll (Bsm.HoistSsaAvailability.ofVerifyCode' hverify hinstrBound) boundary projs
 
 end BeamcProofs.Opt.FullPassSound
