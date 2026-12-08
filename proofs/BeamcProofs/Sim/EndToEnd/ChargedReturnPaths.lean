@@ -10,6 +10,8 @@ open BeamcProofs.Spec
 open beamc_core
 open Mach (LTS Star)
 
+set_option Elab.async false
+
 def x86ReturnPCs (pc : Nat) : Prop := pc ∈ [0, 5, 9, 15, 20]
 def a64ReturnPCs (pc : Nat) : Prop := pc ∈ [0, 4, 8, 12, 16]
 
@@ -25,19 +27,19 @@ private def readX86 (pc length : Nat) : Option X86.Inst :=
   X86.decodeX86 (((x86ReturnCode.drop pc).take length).map (·.bv))
 
 set_option maxRecDepth 4096 in
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 private theorem x86_table : ∀ (pc length : Fin 21), x86ReturnPCs pc.val →
     pc.val + length.val ≤ 20 →
     readX86 pc.val length.val = none ∨
       (pc.val = 0 ∧ length.val = 5 ∧ readX86 pc.val length.val = some x86Move) ∨
       (pc.val = 5 ∧ length.val = 4 ∧ readX86 pc.val length.val = some x86Debit) ∨
       (pc.val = 9 ∧ length.val = 6 ∧ readX86 pc.val length.val = some x86Branch) ∨
-      (pc.val = 15 ∧ length.val = 5 ∧ readX86 pc.val length.val = some x86Jump) := by decide
+      (pc.val = 15 ∧ length.val = 5 ∧ readX86 pc.val length.val = some x86Jump) := by decide +kernel
 
 set_option maxRecDepth 4096 in
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 private theorem x86_debit_index : ∀ (pc length : Fin 21), pc.val + length.val ≤ 20 →
-    readX86 pc.val length.val = some x86Debit → pc.val = 5 := by decide
+    readX86 pc.val length.val = some x86Debit → pc.val = 5 := by decide +kernel
 
 private theorem fetched_x86 {pc bytes} (fetched : X86BytesAt x86ReturnCode pc bytes) :
     pc + bytes.length ≤ 20 ∧ readX86 pc bytes.length = X86.decodeX86 (bytes.map (·.bv)) := by
