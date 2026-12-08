@@ -2,6 +2,13 @@ import BeamcProofs.Sim.BeamToSsa.LiftHandlerEntry
 import BeamcProofs.Sim.BeamToSsa.LiftBoundsFields
 import BeamcProofs.Sim.BeamToSsa.LiftPreparedFrames
 import BeamcProofs.Sim.BeamToSsa.LiftAnalysisGrowth
+import BeamcProofs.Sim.BeamToSsa.LiftPruneTerms
+import BeamcProofs.Sim.BeamToSsa.LiftPruneEdges
+import BeamcProofs.Sim.BeamToSsa.LiftPruneGood
+import BeamcProofs.Sim.BeamToSsa.LiftBifFields
+import BeamcProofs.Sim.BeamToSsa.LiftSplitLabels
+import BeamcProofs.Sim.BeamToSsa.LiftEffectTable
+import BeamcProofs.Sim.BeamToSsa.LiftTerminatorFields
 
 /-! Edge landings with the production handler analysis.
 
@@ -28,6 +35,14 @@ theorem eff_tables {s t : FnLift} (same : analysisTables s = analysisTables t) (
   unfold FnLift.eff
   rw [start, effs]
 
+theorem eff_mem {s : FnLift} {j : Usize} {e : BeamcCore.Lift.ssa.lift.Eff} (read : FnLift.eff s j = ok e) :
+    e ∈ s.effs.val := by
+  unfold FnLift.eff at read
+  obtain ⟨_, _, read⟩ := (bind_eq_ok _ _ _).mp read
+  obtain ⟨inside, found⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+  rw [found]
+  exact List.getElem_mem inside
+
 theorem handlers_tables {s t : FnLift} (same : analysisTables s = analysisTables t) :
     LiftLiteral.HandlerEffects s = LiftLiteral.HandlerEffects t := by
   have start : s.fi.start = t.fi.start := congrArg (fun x => x.1) same
@@ -35,12 +50,26 @@ theorem handlers_tables {s t : FnLift} (same : analysisTables s = analysisTables
   unfold LiftLiteral.HandlerEffects
   rw [start, effs]
 
+/-- How an analysed effect row relates to `effect_of`: pruning and the
+analysis keep its terminator flag, handler fields and operand type, and its
+edges unless pruning marked it `bif_total`, which it does only to rows with
+an operand type. -/
+def RowOf (layout : FnLift) (input : LiftInput) (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) : Prop :=
+  ∃ e0 : BeamcCore.Lift.ssa.lift.Eff, FnLift.effect_of layout input j = ok (.Ok e0) ∧
+    e.terminator = e0.terminator ∧ e.push = e0.push ∧ e.pop = e0.pop ∧ e.trim = e0.trim ∧
+    (e.bif_total = false → e.edges = e0.edges) ∧ e.bif_type = e0.bif_type ∧
+    (e.bif_type = none → e.bif_total = false)
+
 /-- The production analysis behind a linked lift: it walked every block with a
-recorded entry stack, and its tables are the schedule start's. -/
+recorded entry stack, its tables are the schedule start's, and each of its
+effect rows has the terminator flag and handler fields of `effect_of` on the
+state effects were computed from. -/
 theorem prepared_analysis {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     (width : lifted.start.bstart.val.length ≤ U32.max) :
-    ∃ fin : FnLift, (∀ b st0, Recorded fin b st0 → BlockDone fin b) ∧
-      analysisTables fin = analysisTables lifted.start := by
+    ∃ (fin layout : FnLift), (∀ b st0, Recorded fin b st0 → BlockDone fin b) ∧
+      analysisTables fin = analysisTables lifted.start ∧
+      LiftSplitLabels.AtLabels lifted.input.m.code fin.bstart ∧
+      ∀ j e, FnLift.eff fin j = ok e → RowOf layout lifted.input j e := by
   obtain ⟨info, labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, pruneRun,
     handlerRun, liveRun⟩ := lifted.prepared
   have splitEntries : split.entry_state = (alloc.vec.Vec.new _ : alloc.vec.Vec (Option Stack)) := by
@@ -72,8 +101,38 @@ theorem prepared_analysis {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted 
   have bounds := LiftBoundsFields.analysis_bounds handlerRun
   have starts : lifted.start.bstart = pruned.bstart :=
     (congrArg (fun x => x.2.2.1) startTables).trans (congrArg (fun x => x.1) bounds)
-  obtain ⟨_, analysed⟩ := LiftHandlerAnalysis.analysis_facts fresh (by rw [← starts]; exact width) handlerRun
-  exact ⟨handlers, analysed, startTables.symm⟩
+  obtain ⟨handlersShape, analysed⟩ :=
+    LiftHandlerAnalysis.analysis_facts fresh (by rw [← starts]; exact width) handlerRun
+  have splitEffs : split.effs.val = [] := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have layoutEffs : layout.effs.val = [] := by rw [layoutShape]; exact splitEffs
+  have labels : LiftSplitLabels.AtLabels lifted.input.m.code handlers.bstart := by
+    have analysedStarts : handlers.bstart = pruned.bstart := congrArg (fun x => x.1) bounds
+    have finStarts : handlers.bstart = split.bstart := by
+      rw [analysedStarts, pruneShape, effectsShape, layoutShape]
+    rw [finStarts]
+    exact LiftSplitLabels.split_labels rfl splitRun
+  refine ⟨handlers, layout, analysed, startTables.symm, labels, fun j e read => ?_⟩
+  have prunedRead : FnLift.eff pruned j = ok e := by
+    rw [handlersShape] at read
+    exact read
+  obtain ⟨e1, read1, column⟩ := LiftPreparedFrames.term_read_before
+    (LiftPreparedFrames.guard_pruning_terms pruneRun) prunedRead
+  have term : e1.terminator = e.terminator := congrArg Prod.fst column
+  obtain ⟨e2, read2, push, pop, trim⟩ := LiftLiteral.handler_effect_read_before
+    (LiftLiteral.guard_pruning_handler_effects pruneRun) prunedRead
+  obtain rfl := Result.ok_injective (read1.symm.trans read2)
+  refine ⟨e1, LiftEffectTable.computed_row layoutEffs effectsRun read1, term.symm, push.symm, pop.symm, trim.symm,
+    fun unmarked => ?_, ?_, ?_⟩
+  obtain ⟨e3, read3, edges⟩ := LiftPreparedFrames.guard_pruning_edges pruneRun prunedRead unmarked
+  obtain rfl := Result.ok_injective (read1.symm.trans read3)
+  exact edges.symm
+  · exact (congrArg Prod.snd column).symm
+  · exact LiftPreparedFrames.guard_pruning_good pruneRun
+      (fun r member _ => LiftEffectTable.computed_unmarked layoutEffs effectsRun r member) e (eff_mem prunedRead)
 
 /-- An emission cursor has the schedule start's analysis tables. -/
 theorem site_tables {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
@@ -116,8 +175,9 @@ open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
 the production handler analysis of the site's linked lift. The remaining
 premises are read at the site's cursor: the block table fits the worklist
 indices, the source block was reached by the analysis, its label instruction
-sets no handler, the analysed effects before the site end the block exactly
-when their opcodes do, and the site's effect names the destination's label. -/
+has an opcode that sets no handler and does not end the block, the site's
+opcode sets no handler and records no operand type, and every `effect_of` at
+the site names the destination's label. -/
 theorem edge_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
@@ -132,18 +192,15 @@ theorem edge_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
     (originalAt : site.lifted.emitted.blocks.val[id.val]? = some original)
     (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
     (width : site.state.bstart.val.length ≤ U32.max)
-    {st0 : Stack} {sourceLabel stop : Usize} (entered : Recorded site.state site.block.val st0)
-    (sourceStart : site.state.bstart.val[site.block.val]? = some sourceLabel)
+    {st0 : Stack} {stop : Usize} (entered : Recorded site.state site.block.val st0)
     (sourceStop : site.state.bend.val[site.block.val]? = some stop)
-    (labelPlain : Plain site.state sourceLabel)
-    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
-      sourceLabel.val < j.val → j.val < site.bytecode.val → FnLift.eff site.state j = ok e →
-      site.lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
-      e.terminator = false)
     (inside : site.bytecode.val < stop.val)
-    {e : BeamcCore.Lift.ssa.lift.Eff} (effectAt : FnLift.eff site.state site.bytecode = ok e)
-    (fields : LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields)
-    {k : Nat} {destLabel : U32} (edgeAt : e.edges.val[k]? = some destLabel)
+    {siteIns : beam.BeamInstr} (siteRead : site.lifted.input.m.code.val[site.bytecode.val]? = some siteIns)
+    (siteOther : LiftEffectFields.handlerOpcode siteIns.opcode = false)
+    {destLabel : U32}
+    (listed : ∀ (s : FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
+      FnLift.effect_of s site.lifted.input site.bytecode = ok (.Ok e0) → destLabel ∈ e0.edges.val)
+    (siteBif : LiftBifFields.bifOpcode siteIns.opcode = false)
     (named : LabelBlock site.state destLabel dest)
     (destSized : LiftFrame.RegistersSized destState)
     (distinctParams : before.params.val.Nodup) (arity : before.params.val.length = arguments.val.length)
@@ -163,17 +220,90 @@ theorem edge_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
     PendingBlockLabel core sLabel tLanding := by
   have atSite := site_tables site.lifted site.emission
   have siteStarts : site.state.bstart = site.lifted.start.bstart := congrArg (fun x => x.2.2.1) atSite
-  obtain ⟨fin, analysed, finTables⟩ := prepared_analysis site.lifted (by rw [← siteStarts]; exact width)
+  obtain ⟨fin, layout, analysed, finTables, labels, rows⟩ :=
+    prepared_analysis site.lifted (by rw [← siteStarts]; exact width)
   have same : analysisTables site.state = analysisTables fin := atSite.trans finTables.symm
   have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2) same
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
   have ends : site.state.bend = fin.bend := congrArg (fun x => x.2.2.2.1) same
-  refine LiftHandlerEntry.edge_label_analysed site fits edge destEmission labelAt atLabel numbered fresh empty
-    originalAt reached analysed (handlers_tables same).symm entries starts
-    (by unfold Recorded; rw [← entries]; exact entered) (by rw [← starts]; exact sourceStart)
-    (by rw [← ends]; exact sourceStop) (plain_tables same labelPlain)
-    (fun j e' ins lo hi read' => continues j e' ins lo hi ((eff_tables same j).trans read')) inside
-    ((eff_tables same _).symm.trans effectAt) fields edgeAt (label_tables same named) destSized distinctParams
-    arity read labelPc nextPc labelCode labelOp sourceFrame sourceMod landing landingFrame landingRegs
+  have recorded : Recorded fin site.block.val st0 := by unfold Recorded; rw [← entries]; exact entered
+  -- The site's block starts at its label, a label instruction.
+  obtain ⟨_, blockIn, _, blockStart, _, path, _, _, _, started, steps, _, _⟩ := _root_.id site.emission
+  obtain ⟨_, sourceLabel, _, _, _, labelAt', _, _, _⟩ := LiftMixed.block_start_shape started
+  have siteBlockStarts : site.state.bstart = blockIn.bstart :=
+    (LiftEmissionEffects.emission_frame steps).starts.trans (LiftEmissionEffects.block_start_frame started).starts
+  have sourceStart : site.state.bstart.val[site.block.val]? = some sourceLabel := by
+    rw [siteBlockStarts]; exact labelAt'
+  have finStart : fin.bstart.val[site.block.val]? = some sourceLabel := by rw [← starts]; exact sourceStart
+  obtain ⟨labelIns, labelRead, isLabel⟩ := labels sourceLabel (List.mem_of_getElem? finStart)
+  have labelOther : LiftEffectFields.handlerOpcode labelIns.opcode = false := by
+    rw [isLabel]; unfold beam.opcodes.OP_LABEL; decide
+  have labelGoes : LiftCloseFields.terminatorOpcode labelIns.opcode = false := by
+    rw [isLabel]; unfold beam.opcodes.OP_LABEL; decide
+  have finStop : fin.bend.val[site.block.val]? = some stop := by rw [← ends]; exact sourceStop
+  -- The emission walk starts after the label, so the label is inside the block.
+  have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
+  obtain ⟨_, start, _, _, startIdx, _, walk⟩ := LiftHandlerStack.emission_stack site.lifted site.emission open'
+  have startI : start.2.val = sourceLabel.val + 1 :=
+    startIdx sourceLabel (by rw [← siteStarts]; exact sourceStart)
+  have reach := LiftHandlerEntry.walk_index_le walk
+  change start.2.val ≤ site.bytecode.val at reach
+  -- The analysis read the label's effect: it is `effect_of` of a label.
+  obtain ⟨_, done⟩ := analysed _ _ recorded
+  obtain ⟨eLabel, _, readLabel, _⟩ := (done st0 sourceLabel stop recorded finStart finStop st0 sourceLabel (.refl _)
+    (by omega)).1
+  obtain ⟨e0, effectRun, term, push, pop, trim, _⟩ := rows sourceLabel eLabel readLabel
+  have labelIndexed := LiftRegisters.indexed_of_getElem? _ _ _ labelRead
+  have handlerDefault := LiftEffectFields.Worker.effect_of layout site.lifted.input sourceLabel labelIndexed
+    labelOther _ effectRun
+  have termDefault := LiftTerminatorFields.Worker.effect_of layout site.lifted.input sourceLabel labelIndexed
+    labelGoes _ effectRun
+  have labelPlain : Plain fin sourceLabel := by
+    refine ⟨eLabel, readLabel, ?_, ?_⟩
+    · simp only [LiftEffectFields.resultFields, LiftEffectFields.fieldsOf, LiftEffectFields.defaultFields] at handlerDefault
+      unfold LiftEffectFields.fieldsOf LiftEffectFields.defaultFields
+      rw [push, pop, trim]
+      exact handlerDefault
+    · simp only [LiftTerminatorFields.resultFields, LiftTerminatorFields.fieldsOf,
+        LiftTerminatorFields.defaultFields] at termDefault
+      rw [term]
+      exact termDefault
+  -- Each instruction before the site that does not end the block has an
+  -- analysed effect that does not either.
+  have continues : ∀ (j : Usize) (e' : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      sourceLabel.val < j.val → j.val < site.bytecode.val → FnLift.eff fin j = ok e' →
+      site.lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e'.terminator = false := by
+    intro j e' ins _ _ read' atIndex goes
+    obtain ⟨e1, run1, term1, _, _, _, _⟩ := rows j e' read'
+    have flag := LiftTerminatorFields.Worker.effect_of layout site.lifted.input j
+      (LiftRegisters.indexed_of_getElem? _ _ _ atIndex) goes _ run1
+    simp only [LiftTerminatorFields.resultFields, LiftTerminatorFields.fieldsOf,
+      LiftTerminatorFields.defaultFields] at flag
+    rw [term1]
+    exact flag
+  -- The site's analysed effect is `effect_of`'s, which names the destination.
+  have siteEdge : ∀ e', FnLift.eff fin site.bytecode = ok e' →
+      LiftEffectFields.fieldsOf e' = LiftEffectFields.defaultFields ∧ ∃ k : Nat, e'.edges.val[k]? = some destLabel := by
+    intro e' read'
+    obtain ⟨e0, run0, _, push0, pop0, trim0, kept, bifType, good⟩ := rows site.bytecode e' read'
+    have siteIndexed := LiftRegisters.indexed_of_getElem? _ _ _ siteRead
+    have defaults := LiftEffectFields.Worker.effect_of layout site.lifted.input site.bytecode
+      siteIndexed siteOther _ run0
+    have bifFields := LiftBifFields.Worker.effect_of layout site.lifted.input site.bytecode siteIndexed siteBif _ run0
+    simp only [LiftBifFields.resultFields, LiftBifFields.fieldsOf, LiftBifFields.defaultFields,
+      Prod.mk.injEq] at bifFields
+    simp only [LiftEffectFields.resultFields, LiftEffectFields.fieldsOf, LiftEffectFields.defaultFields] at defaults
+    refine ⟨?_, ?_⟩
+    · unfold LiftEffectFields.fieldsOf LiftEffectFields.defaultFields
+      rw [push0, pop0, trim0]
+      exact defaults
+    · have edges := kept (good (bifType.trans bifFields.1))
+      obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp (listed layout e0 run0)
+      exact ⟨k, by rw [edges]; exact hk⟩
+  exact LiftHandlerEntry.edge_label_analysed site fits edge destEmission labelAt atLabel numbered fresh empty
+    originalAt reached analysed (handlers_tables same).symm entries starts recorded finStart finStop labelPlain
+    continues inside siteEdge (label_tables same named) destSized
+    distinctParams arity read labelPc nextPc labelCode labelOp sourceFrame sourceMod landing landingFrame landingRegs
 
 end BeamcProofs.Sim.BeamToSsa.LiftEdgeProduction
