@@ -94,6 +94,7 @@ inductive Block where
   | caughtCall (call : FullSsa.Term) (handler : ExceptionTarget)
   | select (kind : ssa.SwitchKind) (value : FullSsa.Operand)
     (cases : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge)
+  | recvPeek (message flag : Nat)
 
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -196,6 +197,8 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
       | .MakeCons dst head tail =>
         some (.primitive .makeCons [CoreToFullSsa.operand entry head, CoreToFullSsa.operand entry tail]
           [CoreToFullSsa.slot entry dst] none)
+      | .RecvPeek msg flag =>
+        some (.recvPeek (CoreToFullSsa.slot entry msg) (CoreToFullSsa.slot entry flag))
       | .Prim dsts op args fail => do
         let writes := dsts.val.map (CoreToFullSsa.slot entry)
         match op, args.val, fail with
@@ -1063,6 +1066,14 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     match operand.read s.frame.regs with
     | none => .stuck
     | some value => FullSsa.execEdge runtime s (selectDestination kind value cases fallback)
+  | .recvPeek message flag =>
+    let peeked := s.process.mailbox.peek
+    -- An empty peek has no BEAM value. The emitted branch tests the flag
+    -- before control can reach a block that uses the message slot.
+    let regs : RegFile := fun slot =>
+      if message = slot then peeked.map (·.value) else s.frame.regs slot
+    .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
+      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
