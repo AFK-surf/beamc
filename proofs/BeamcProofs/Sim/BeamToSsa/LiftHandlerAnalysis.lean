@@ -526,17 +526,20 @@ theorem AnalysisWalk.passes {s : FnLift} {stop : Usize} {start : Stack × Usize}
       exact ⟨st, e, prior, read, term⟩
     · exact ih (by omega) rfl
 
-/-- The edges of instruction `j`, after its effect applied to `st`, are
-recorded in `s` at their blocks. -/
+/-- Instruction `j`'s effect fits `st`, and its edges, after the effect
+applied to `st`, are recorded in `s` at their blocks. -/
 def EdgesRecorded (base s : FnLift) (st : Stack) (j : Usize) : Prop :=
-  ∀ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e →
-    FnLift.apply_stack st e = ok (true, st') →
-    ∀ (k : Nat) (label : U32) (target : Usize), e.edges.val[k]? = some label →
-      LabelBlock base label target → Recorded s target.val st'
+  (∃ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e ∧
+      FnLift.apply_stack st e = ok (true, st')) ∧
+    ∀ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e →
+      FnLift.apply_stack st e = ok (true, st') →
+      ∀ (k : Nat) (label : U32) (target : Usize), e.edges.val[k]? = some label →
+        LabelBlock base label target → Recorded s target.val st'
 
 theorem EdgesRecorded.mono {base s t : FnLift} {st : Stack} {j : Usize} (held : EdgesRecorded base s st j)
     (grows : Grows s t) : EdgesRecorded base t st j :=
-  fun e st' read apply k label target at' named => grows.kept _ _ (held e st' read apply k label target at' named)
+  ⟨held.1, fun e st' read apply k label target at' named =>
+    grows.kept _ _ (held.2 e st' read apply k label target at' named)⟩
 
 theorem eff_frozen {s t : FnLift} (grows : Grows s t) (j : Usize) : FnLift.eff t j = FnLift.eff s j := by
   rw [grows.frozen]
@@ -596,7 +599,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
           by_cases here : j.val = ic.val
           · obtain rfl : j = ic := UScalar.eq_of_val_eq here
             obtain rfl := walkJ.unique walk
-            intro e' st' read' apply' k label target at' named
+            refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' k label target at' named => ?_⟩
             obtain rfl := Result.ok_injective (selfRead.symm.trans read')
             obtain rfl := (Prod.mk.inj (Result.ok_injective (apply.symm.trans apply'))).2
             have frozen : cur = { self with entry_state := cur.entry_state } := keeps.grows.frozen
@@ -634,7 +637,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
             · by_cases here : j.val = ic.val
               · obtain rfl : j = ic := UScalar.eq_of_val_eq here
                 obtain rfl := walkJ.unique walk
-                intro e' st' read' apply' k label target at' named
+                refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' k label target at' named => ?_⟩
                 obtain rfl := Result.ok_injective (selfRead.symm.trans read')
                 obtain rfl := (Prod.mk.inj (Result.ok_injective (apply.symm.trans apply'))).2
                 have frozen : cur = { self with entry_state := cur.entry_state } := keeps.grows.frozen
@@ -670,9 +673,10 @@ def BlockDone (s : FnLift) (b : Nat) : Prop :=
 
 theorem EdgesRecorded.frozen {base base' s : FnLift} {st : Stack} {j : Usize} (grows : Grows base base')
     (held : EdgesRecorded base s st j) : EdgesRecorded base' s st j := by
-  intro e st' read apply k label target at' named
+  obtain ⟨⟨e0, st0, read0, apply0⟩, edges⟩ := held
+  refine ⟨⟨e0, st0, (eff_frozen grows j).trans read0, apply0⟩, fun e st' read apply k label target at' named => ?_⟩
   have frozen := grows.frozen
-  exact held e st' ((eff_frozen grows j).symm.trans read) apply k label target at'
+  exact edges e st' ((eff_frozen grows j).symm.trans read) apply k label target at'
     (by rw [frozen] at named; exact named)
 
 theorem BlockDone.mono {s t : FnLift} {b : Nat} (done : BlockDone s b) (grows : Grows s t) : BlockDone t b := by
