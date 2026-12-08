@@ -17,7 +17,7 @@ open scoped Evaluation
 open Evaluation (replicateValTypes)
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 set_option pp.maxSteps 450
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
