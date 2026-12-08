@@ -43,6 +43,78 @@ if grep -rnE '(^|[^a-zA-Z0-9_])(f32|f64)([^a-zA-Z0-9_]|$)' "$CORE_SRC" | grep -v
   fail "Found raw f32/f64 type in $CORE_SRC (use u64 IEEE-754 bit patterns)"
 fi
 
+# Check the extraction regressions in the kernels that exhibited them (#723).
+# Other selectors use short-circuit tests and mutable state successfully.
+if ! python3 - "$CORE_SRC" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+ok = True
+
+
+def loops(body):
+    for loop in re.finditer(r"\b(?:while|loop|for)\b[^{}]*\{", body):
+        depth = 1
+        for brace in re.finditer(r"[{}]", body[loop.end():]):
+            depth += 1 if brace[0] == "{" else -1
+            if depth == 0:
+                yield loop.end(), body[loop.end():loop.end() + brace.start()]
+                break
+
+
+def check(file, function, rules, loop_rules=()):
+    global ok
+    source = (root / file).read_text()
+    # Blank out literals and comments while retaining source line numbers.
+    source = re.sub(
+        r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"',
+        lambda match: re.sub(r"[^\n]", " ", match[0]),
+        source,
+        flags=re.S,
+    )
+    body = re.search(rf"(?ms)^(?:pub )?fn {function}\b.*?\{{(.*?)^\}}", source)
+    if not body:
+        return
+    def check_region(offset, region, rules):
+        global ok
+        for pattern, explanation in rules:
+            for match in re.finditer(pattern, region):
+                line = source.count("\n", 0, body.start(1) + offset + match.start()) + 1
+                print(f"{root / file}:{line}: {explanation}", file=sys.stderr)
+                ok = False
+
+    check_region(0, body[1], rules)
+    if loop_rules:
+        for offset, region in loops(body[1]):
+            check_region(offset, region, loop_rules)
+
+
+check("mach.rs", "lit_tuple_immed_elems", [
+    (r"\.get\s*\(", "Use a bounds check plus indexing for borrowed literal nodes"),
+], loop_rules=[
+    (r"\?", "Return an Option from the element helper; break on None in the tuple loop"),
+])
+check("mach.rs", "emit_const_immed_tuple_eq", [], loop_rules=[
+    (r"\bemit\s*\(\s*s\b", "Pass the selected buffer and propagation flag to the tuple emission loop"),
+])
+check("mach.rs", "sel_int_bitop", [
+    (r"\brequire\s*\([^;]*?(?:&&|\|\|)", "Use separate require calls for IntBitOp operand types"),
+    (r"IntBitOp::(?:Shl|Sar)\(\s*\w+\s*\)\s*\|\s*(?:\w+::)*IntBitOp::(?:Shl|Sar)\(",
+     "Use separate shift arms that pass the opcode to a shared helper"),
+])
+check("ssa/bifs.rs", "is_direct_fast_bif", [
+    (r"\bDIRECT_FAST_BIFS\s*\.\s*len\s*\(", "Use the named array length in the binary search"),
+], loop_rules=[
+    (r"\bDIRECT_FAST_BIFS\s*\[", "Index the constant BIF table in the comparison helper"),
+])
+sys.exit(0 if ok else 1)
+PY
+then
+  fail "Found a known extraction regression in a Mach or BIF kernel"
+fi
+
 if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi
