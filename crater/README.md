@@ -98,7 +98,12 @@ variables. Shard JSON is rewritten atomically after every package.
 smoke packages carry the exact OTP 29 pass count), `has_nif`, optional `subdir`,
 `keep_apps`, `keep_modules`, `extra_env`, `skip_tests` (`{test, reason}`: a whole EUnit
 module, or an ExUnit test's full name excluded via `exclude: [test: Name]`; applied to
-the OTP run and the beamc run alike), `notes`.
+the OTP run and the beamc run alike), `exclude_tags` (`{tag, reason}`: an ExUnit tag
+excluded before the test helper on both engines), `notes`.
+
+Use `keep_apps` for applications started by the tests that are absent from the package
+application resource. Crater follows the dependency lists in application resources to
+select the installed libraries it provides to both engines.
 
 `run --shard-budget-sec N` bounds a shard's wall time: packages that cannot start with
 `--min-package-sec` (default 600) left are recorded as `timeout` (`shard_budget_exhausted`).

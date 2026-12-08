@@ -330,7 +330,7 @@ class KernelTests(unittest.TestCase):
         argv = rc.run_argv("exe")
         # The script the executable carries, then the same -eval as `erl -noshell -eval`.
         self.assertEqual(argv[:3], ["exe", "-boot", "/__beamrt__/bin/start"])
-        self.assertEqual(argv[3:], ["-noshell", "-eval", rc.ENTRY_EVAL])
+        self.assertEqual(argv[3:], ["-progname", "erl", "-noshell", "-eval", rc.ENTRY_EVAL])
         self.assertIn("beamc_crater_entry:main([])", rc.ENTRY_EVAL)
 
     def test_boot_script_is_the_host_installation_s(self):
@@ -347,6 +347,30 @@ class KernelTests(unittest.TestCase):
 
 
 class AdapterUnitTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("erl"), "OTP not on PATH")
+    def test_otp_application_closure_uses_package_specs_first(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            specs = {
+                "package/ebin/fx.app": "{application, fx, [{applications, [direct]}]}.",
+                "package/ebin/direct.app": "{application, direct, [{included_applications, ['leaf-app']} ]}.",
+                "lib/direct-1/ebin/direct.app": "{application, direct, [{applications, [unrelated]}]}.",
+                "lib/leaf-app-1/ebin/leaf-app.app":
+                    "{application, 'leaf-app', [{applications, [fx]}, "
+                    "{optional_applications, [present, absent]}]}.",
+                "lib/present-1/ebin/present.app": "{application, present, []}.",
+                "lib/unrelated-1/ebin/unrelated.app": "{application, unrelated, []}.",
+            }
+            for rel, spec in specs.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(spec)
+            tools = rc.Tools(None)
+            tools.otp_root = root
+            tools.elixir = None
+            self.assertEqual(tools.app_closure_dirs([root / "package/ebin"], ["fx"]),
+                             [root / "lib/leaf-app-1/ebin", root / "lib/present-1/ebin"])
+
     def test_eunit_dedup(self):
         lines = ["foo\tx_test", "foo_tests\ty_test", "bar_tests\tz_test", "CRATER_INDEX_DONE"]
         self.assertEqual(rc.eunit_test_modules(lines, None), ["bar_tests", "foo"])
@@ -432,11 +456,20 @@ EX_APP = {
         defmodule Fx.MixProject do
           use Mix.Project
           def project, do: [app: :fx, version: "0.1.0", deps: []]
+              def application, do: [mod: {Fx.Application, []}]
         end
         """),
     "lib/fx.ex": "defmodule Fx do\n  def add(a, b), do: a + b\nend\n",
+    "lib/fx/application.ex": textwrap.dedent("""\
+        defmodule Fx.Application do
+          use Application
+          def start(_, _), do: Supervisor.start_link([], strategy: :one_for_one, name: Fx.Supervisor)
+        end
+        """),
     # The put_env is a test_helper side effect the suite relies on (replayed by crater).
     "test/test_helper.exs": ('Code.require_file("support/helper.exs", __DIR__)\n'
+                             'unless Process.whereis(Fx.Supervisor), do: raise("application not started")\n'
+                             'unless :clustered in ExUnit.configuration()[:exclude], do: raise("missing exclusion")\n'
                              'ExUnit.start(exclude: [:slow])\n'
                              'Application.put_env(:fx, :from_helper, 3)\n'),
     "test/support/helper.exs": "defmodule FxHelper do\n  def three, do: 3\nend\n",
@@ -469,27 +502,27 @@ class AntiFalseGreenTests(unittest.TestCase):
             p.write_text(text)
         return root
 
-    def outcome(self, eco, files, expected_min):
+    def outcome(self, eco, files, expected_min, **manifest):
         root = self.project(files)
         work = self.tmp / "work"
         if work.exists():
             shutil.rmtree(work)
         work.mkdir()
-        p = pkg("fx", eco=eco, expected_min_tests=expected_min)
+        p = pkg("fx", eco=eco, expected_min_tests=expected_min, **manifest)
         prep = rc.prepare(p, work, self.tools, work / "prep.log", local_src=root)
         self.assertNotIn("error", prep, rc.tail(work / "prep.log"))
         out, text = rc.otp_run(prep, self.tools, work / "otp.log")
         return rc.classify_run(out, text, expected_min)
 
-    def check(self, eco, good, bad, n_good):
-        cat, cnt = self.outcome(eco, good, n_good)
+    def check(self, eco, good, bad, n_good, **manifest):
+        cat, cnt = self.outcome(eco, good, n_good, **manifest)
         self.assertEqual(cat, "pass", cnt)
         self.assertEqual(cnt["tests_passed"], n_good)
-        cat, cnt = self.outcome(eco, bad, n_good)
+        cat, cnt = self.outcome(eco, bad, n_good, **manifest)
         self.assertEqual(cat, "test_fail", cnt)
         self.assertEqual(cnt["tests_failed"], 1)
         # Same suite but the manifest expects one more test than exists: red.
-        cat, _ = self.outcome(eco, good, n_good + 1)
+        cat, _ = self.outcome(eco, good, n_good + 1, **manifest)
         self.assertEqual(cat, "zero_tests")
 
     @unittest.skipUnless(have("rebar3"), "rebar3 not on PATH")
@@ -515,6 +548,8 @@ class AntiFalseGreenTests(unittest.TestCase):
               test "helper side effect", do: assert Application.get_env(:fx, :from_helper) == 3
               @tag :slow
               test "excluded by test_helper", do: assert false
+              @tag :clustered
+              test "excluded by manifest", do: assert false
               describe "group" do
                 test "two", do: assert Fx.add(1, 1) == 2
               end
@@ -523,9 +558,10 @@ class AntiFalseGreenTests(unittest.TestCase):
         good = dict(EX_APP, **{"test/fx_test.exs": tests})
         bad = dict(EX_APP, **{"test/fx_test.exs": tests.replace(
             "end\nend\n", "end\n  test \"bad\", do: assert Fx.add(1, 1) == 3\nend\n")})
-        self.check("elixir", good, bad, 3)
+        exclude_tags = [{"tag": "clustered", "reason": "fixture requiring peer nodes"}]
+        self.check("elixir", good, bad, 3, exclude_tags=exclude_tags)
         empty = dict(EX_APP, **{"test/fx_test.exs": "defmodule FxTest do\n  use ExUnit.Case\nend\n"})
-        self.assertEqual(self.outcome("elixir", empty, 1)[0], "zero_tests")
+        self.assertEqual(self.outcome("elixir", empty, 1, exclude_tags=exclude_tags)[0], "zero_tests")
 
     @unittest.skipUnless(have("gleam"), "gleam not on PATH")
     def test_gleam(self):

@@ -1,10 +1,11 @@
-# Host-side ExUnit pre-compilation for beamc crater (run as `mix run --no-start <this> OUTDIR TERMFILE`
+# Host-side ExUnit pre-compilation for beamc crater (run as `mix run <this> OUTDIR TERMFILE [EXCLUDE_TAG...]`
 # with MIX_ENV=test inside the package checkout). Evaluates test/test_helper.exs once to
 # capture its ExUnit configuration, then compiles every test/**/*_test.exs into .beam files
 # so the closed-world entry never loads .exs at runtime.
-[outdir, term_file] = System.argv()
+[outdir, term_file | exclude_tags] = System.argv()
+exclude_tags = Enum.map(exclude_tags, &String.to_atom/1)
 File.mkdir_p!(outdir)
-ExUnit.start(autorun: false)
+ExUnit.start(autorun: false, exclude: exclude_tags)
 before = MapSet.new(for {m, _} <- :code.all_loaded(), do: m)
 helper = "test/test_helper.exs"
 # Compile (not just evaluate) the helper: modules it defines (e.g. StreamData generators,
@@ -88,6 +89,7 @@ config =
   ExUnit.configuration()
   |> Keyword.take([:exclude, :include, :timeout, :assert_receive_timeout,
                    :refute_receive_timeout, :capture_log, :max_cases])
+  |> Keyword.update(:exclude, exclude_tags, &Enum.uniq(List.wrap(&1) ++ exclude_tags))
 
 # Files test_helper.exs pulled in with Code.require_file (shared generators, case templates)
 # only exist in memory: compile them to .beam too so the closed world is complete.
