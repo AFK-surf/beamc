@@ -1,4 +1,9 @@
 import BeamcProofs.Opt.FullPassSound.All12.ClosedDriverAndArithWitness
+import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRunSetup
+import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRunScalar
+import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRunScalarPre
+import BeamcProofs.Opt.FullPassSound.All12.OptimizerFixture
+import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRunFinish
 import BeamcProofs.Opt.Extracted.PipelineDriver
 import BeamcProofs.Opt.Extracted.PipelineDriverLinks
 
@@ -1336,181 +1341,31 @@ theorem beam_bytes_after_real_optimize_program_error_passthrough_to_x86_charging
 
 /-! ## Section 3: Concrete Real Parameter-Free `opt.optimize_program` Evaluations (Adopt, Fallback, Input-Rejection) -/
 
-/-- Empty `ProgramWitness` used to drive the real parameter-free
-`opt.optimize_program` on `arithFoldBeforeProg`. -/
-def emptyProgramWitness : witness.ProgramWitness where
-  type_hints := alloc.vec.Vec.new _
-  inline_sites := alloc.vec.Vec.new _
-  escape_hints := alloc.vec.Vec.new _
-  regalloc := alloc.vec.Vec.new _
-  value_facts := alloc.vec.Vec.new _
-  sroa_returns := alloc.vec.Vec.new _
-  noescape_params := alloc.vec.Vec.new _
-
-/-- Real ill-formed `ssa.SsaProgram`: exports `(25, 26, 2, 99)` referring to an
-out-of-range function id `99` (with `functions := []`), rejected directly by the
-real Aeneas-extracted production validator `opt.wf.check_program`. -/
-def illFormedExportProg : ssa.SsaProgram :=
-  { arithFoldBeforeProg with
-    functions := alloc.vec.Vec.new _
-    exports := alloc.vec.Vec.from [(25#u32, 26#u32, 2#u32, 99#u32)] (by scalar_tac) }
-
-section RealOptCbvEval
-
-set_option maxHeartbeats 160000000
-set_option cbv.maxSteps 4000000
-set_option maxRecDepth 4096
-
-attribute [local cbv_opaque] Result.ok Result.fail Aeneas.Std.bind Aeneas.Std.loop
-attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok Aeneas.Std.bind_fail
-
-open Lean Meta in
-local cbv_simproc ↓ resolveRealOptBits (System.Platform.numBits) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-open Lean Meta in
-local cbv_simproc ↓ resolveRealOptBitsProj ((System.Platform.getNumBits ()).val) := fun _ => do
-  for decl in ← getLCtx do
-    let some (_, lhs, rhs) := decl.type.eq? | continue
-    if lhs.isConstOf ``System.Platform.numBits then
-      return .step rhs decl.toExpr (contextDependent := true)
-  return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits U32.max Usize.max Slice.clone
-  alloc.vec.Vec.extend_from_slice
-
-private def realOptCloneList {T : Type} (c : T → Result T) : List T → Result (List T)
-  | [] => ok []
-  | a :: xs =>
-    Aeneas.Std.bind (realOptCloneList c xs) (fun xs' =>
-      Aeneas.Std.bind (c a) (fun a' => ok (a' :: xs')))
-
-private theorem realOptCloneList_eq_mapM_with_length {T : Type} (c : T → Result T) (l : List T) :
-    realOptCloneList c l = Aeneas.Std.bind (List.mapM_with_length c l) (fun l' => ok l'.val) := by
-  have hpure : ∀ {α : Type} (x : α), (pure x : Result α) = ok x := fun _ => rfl
-  induction l with
-  | nil => simp [realOptCloneList, List.mapM_with_length, hpure, Aeneas.Std.bind_ok]
-  | cons a xs ih =>
-    simp only [realOptCloneList, List.mapM_with_length, ih, bind_tc_eq, hpure, Aeneas.Std.bind_assoc,
-      Aeneas.Std.bind_ok]
-
-@[local cbv_eval] private theorem realOptSliceClone {T : Type} (c : T → Result T) (s : Slice T) :
-    Slice.clone c s =
-      Aeneas.Std.bind (realOptCloneList c s.val) (fun l' =>
-        if h : l'.length ≤ Usize.max then ok (Slice.from l' h) else fail .panic) := by
-  unfold Slice.clone List.clone
-  rw [bind_tc_eq, realOptCloneList_eq_mapM_with_length, Aeneas.Std.bind_assoc]
-  congr 1; funext l'
-  have hlen : l'.val.length ≤ Usize.max := by rw [l'.property]; exact s.property
-  simp [Aeneas.Std.bind_ok, hlen]
-@[local cbv_eval] private theorem realOptExtendFromSlice {T : Type}
-    (inst : core.clone.Clone T) (v : alloc.vec.Vec T) (s : Slice T) :
-    alloc.vec.Vec.extend_from_slice inst v s =
-      if _h : v.length + s.length ≤ Usize.max then
-        Aeneas.Std.bind (realOptCloneList inst.clone s.val) (fun l' =>
-          if h' : v.val.length + l'.length ≤ Usize.max then
-            ok (alloc.vec.Vec.from (v.val ++ l') (by simpa [List.length_append] using h'))
-          else fail .panic)
-      else fail .panic := by
-  unfold alloc.vec.Vec.extend_from_slice List.clone
-  split
-  · rename_i h
-    rw [bind_tc_eq, realOptCloneList_eq_mapM_with_length, Aeneas.Std.bind_assoc]
-    congr 1; funext l'
-    have hlen : v.val.length + l'.val.length ≤ Usize.max := by simpa [l'.property] using h
-    simp [Aeneas.Std.bind_ok, hlen]
-  · rfl
-@[local cbv_eval] private theorem realOptPureEq {α : Type} (x : α) :
-    (pure x : Result α) = ok x := rfl
-@[local cbv_eval] private theorem realOptBindTcEq {α β : Type} (x : Result α) (f : α → Result β) :
-    (x >>= f) = Aeneas.Std.bind x f := rfl
-@[local cbv_eval] private theorem realOptMonadBindOk {α β : Type} (x : α) (f : α → Result β) :
-    (@Bind.bind Result Monad.toBind α β (ok x) f) = f x := Aeneas.Std.bind_ok x f
-@[local cbv_eval] private theorem realOptUsizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by
-  simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem realOptU32Max : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem realOptScalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
-  simp [UScalar.max]
-@[local cbv_eval] private theorem realOptScalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
-  simp [UScalar.size]
-@[local cbv_eval] private theorem realOptIntMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
-  simp [IScalar.max]
-@[local cbv_eval] private theorem realOptIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
-  simp [IScalar.min]
-@[local cbv_eval] private theorem realOptScalarRounds : opt.SCALAR_ROUNDS = 3#u32 := by
-  unfold opt.SCALAR_ROUNDS; rfl
-@[local cbv_eval] private theorem realOptIsizeNumBits : IScalarTy.Isize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem realOptI64NumBits : IScalarTy.I64.numBits = 64 := rfl
-@[local cbv_eval] private theorem realOptI32NumBits : IScalarTy.I32.numBits = 32 := rfl
-@[local cbv_eval] private theorem realOptI16NumBits : IScalarTy.I16.numBits = 16 := rfl
-@[local cbv_eval] private theorem realOptI8NumBits : IScalarTy.I8.numBits = 8 := rfl
-@[local cbv_eval] private theorem realOptI128NumBits : IScalarTy.I128.numBits = 128 := rfl
-@[local cbv_eval] private theorem realOptUsizeNumBits : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-@[local cbv_eval] private theorem realOptU64NumBits : UScalarTy.U64.numBits = 64 := rfl
-@[local cbv_eval] private theorem realOptU32NumBits : UScalarTy.U32.numBits = 32 := rfl
-@[local cbv_eval] private theorem realOptU16NumBits : UScalarTy.U16.numBits = 16 := rfl
-@[local cbv_eval] private theorem realOptU8NumBits : UScalarTy.U8.numBits = 8 := rfl
-@[local cbv_eval] private theorem realOptU128NumBits : UScalarTy.U128.numBits = 128 := rfl
-attribute [local cbv_opaque] Aeneas.Std.instDecidableEqIScalar_1 Aeneas.Std.instDecidableEqUScalar_1
-@[local cbv_eval] private theorem realOptIScalarDecEqInst (ty : IScalarTy) (a b : IScalar ty) :
-    Aeneas.Std.instDecidableEqIScalar_1 ty a b =
-      if h : a.bv.toNat = b.bv.toNat then
-        isTrue (by cases a; cases b; congr; exact BitVec.eq_of_toNat_eq h)
-      else
-        isFalse (by intro heq; subst heq; exact h rfl) :=
-  Subsingleton.elim _ _
-@[local cbv_eval] private theorem realOptUScalarDecEqInst (ty : UScalarTy) (a b : UScalar ty) :
-    Aeneas.Std.instDecidableEqUScalar_1 ty a b =
-      if h : a.bv.toNat = b.bv.toNat then
-        isTrue (by cases a; cases b; congr; exact BitVec.eq_of_toNat_eq h)
-      else
-        isFalse (by intro heq; subst heq; exact h rfl) :=
-  Subsingleton.elim _ _
-attribute [local cbv_opaque] Aeneas.Std.Option.ofResult
-@[local cbv_eval] private theorem realOptOptionOfResultOk {α : Type} (x : α) :
-    Aeneas.Std.Option.ofResult (ok x) = some x := by
-  simp [Aeneas.Std.Option.ofResult]
-@[local cbv_eval] private theorem realOptOptionOfResultFail {α : Type} (e : Error) :
-    Aeneas.Std.Option.ofResult (Result.fail e : Result α) = none := by
-  simp [Aeneas.Std.Option.ofResult]
-
-/-- Real Aeneas-extracted production validator `opt.wf.check_program` accepts
-the well-formed `arithFoldBeforeProg` inside Lean via `cbv`. -/
-theorem realWfCheck_accepts_arithFoldBefore :
-    opt.wf.check_program arithFoldBeforeProg = ok (core.result.Result.Ok ()) := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-/-- Real Aeneas-extracted production validator `opt.wf.check_program` rejects
-`illFormedExportProg` (out-of-range export function id `99`) inside Lean via `cbv`. -/
-theorem realWfCheck_rejects_illFormedExport_isErr :
-    (do
-      let r ← opt.wf.check_program illFormedExportProg
-      match r with
-      | .Ok () => ok false
-      | .Err _ => ok true) = ok true := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-/-- Real Aeneas-extracted parameter-free top-level `opt.optimize_program_with_stats`
-evaluated inside Lean via `cbv` on `arithFoldBeforeProg`: runs the complete
-production optimizer driver (including real `opt.wf.check_program`, real
-`opt.facts.check`, `opt_begin`, `opt_fold`, all three `opt_checkpoint`s,
-`opt_inline_tco`, `opt_sroa_dualabi`, `opt_prepare_rounds`, all 3 `scalar_round`s,
-`opt_finish` + `opt_verify_final` + `opt_result`), adopts the constant-folded
-`arithFoldAfterProg` (`arithFoldAfterProg ≠ arithFoldBeforeProg`), and confirms
-`stats.fell_back = false`. -/
+open ArithmeticRun BeamcProofs.Opt.FullPassSound.OptimizerFixture in
+/-- The extracted optimizer adopts the folded arithmetic program. The stage
+equations certify the input check, each checkpoint, all three scalar rounds,
+and the final verification and adoption. -/
 theorem realOptAdopt_withStats_not_fell_back :
     (do
       let r ← opt.optimize_program_with_stats arithFoldBeforeProg emptyProgramWitness
       match r with
       | .Ok (q, st) => ok (some (q, st.fell_back))
       | .Err _ => ok none) = ok (some (arithFoldAfterProg, false)) := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-end RealOptCbvEval
+  have accepted : opt.opt_checkpoint foldedRun = ok foldedRun :=
+    checkpointOfCheck realWfCheck_accepts_arithFoldAfter
+  have active : opt.rounds_enabled readyRun = ok true := by
+    have skip : opt.skip readyRun = ok false := rfl
+    simp [opt.rounds_enabled, skip, bind_ok]
+  have one : readyRun.p.functions.length = 1 := rfl
+  have stable (round : U32) : opt.scalar_round readyRun round = ok readyRun :=
+    singleStableRound _ _ one scalarPreEval (fun _ => scalarSpecEval) scalarPostEval
+      (roundEpilogueEval round)
+  have rounds := threeRounds (stable 0#u32) (stable 1#u32) (stable 2#u32)
+  have driver := optimizeProgramOfStages realWfCheck_accepts_arithFoldBefore
+    beginEval foldEval accepted inlineEval accepted sroaEval accepted prepareEval
+    active rounds finishEval
+  simp only [driver, bind_ok]
+  rfl
 
 /-- Extract the concrete `CompileError` returned by the real production validator
 `opt.wf.check_program` on `illFormedExportProg`. -/
