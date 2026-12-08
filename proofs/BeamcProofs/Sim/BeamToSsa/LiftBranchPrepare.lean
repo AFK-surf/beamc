@@ -1,4 +1,5 @@
-import BeamcProofs.Sim.BeamToSsa.LiftFixtureFacts
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureAtomTable32
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureAtomTable64
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture
 
@@ -11,7 +12,7 @@ open scoped Evaluation
 open Evaluation (replicateValTypes)
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 15000000
+set_option maxHeartbeats 4000000
 set_option maxRecDepth 8192
 set_option pp.maxSteps 450
 
@@ -66,11 +67,51 @@ structure PreparedBranch where
   atoms : plan.ctx.atoms.names.val = echoAtoms
   literals : plan.literals.val = []
 
-noncomputable def prepareBranch32 (bits : System.Platform.numBits = 32) : PreparedBranch := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
+/-- Collecting the module's atoms is collecting `fixture`'s. -/
+theorem collect32 (bits : System.Platform.numBits = 32) :
+    collect_input_modules beamProgram (LiftFixtureAtoms.seeded32 bits).1.2 =
+      ok (LiftFixtureAtoms.collected32 bits).1 := by
+  rw [← (LiftFixtureAtoms.collected32 bits).2]
+  conv_lhs => cbv
+  conv_rhs => cbv
 
-noncomputable def prepareBranch64 (bits : System.Platform.numBits = 64) : PreparedBranch := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
+/-- The plan, from the shared atom table and the evaluated code phases. -/
+noncomputable def prepareBranch32 (bits : System.Platform.numBits = 32) : PreparedBranch :=
+  ⟨_, _, by
+    unfold lift_prepare lift_prepare_with_on_load
+    dsimp only
+    obtain ⟨c0, fresh, seeded⟩ := LiftFixtureAtoms.seed32 bits
+    simp only [fresh, seeded, bind_ok]
+    show (collect_input_modules beamProgram (LiftFixtureAtoms.seeded32 bits).1.2 >>= _) = _
+    simp only [collect32 bits, bind_tc_ok]
+    show (core.result.Result.Insts.CoreOpsTry.branch (LiftFixtureAtoms.collected32 bits).1.1 >>= _) = _
+    simp only [(LiftFixtureAtoms.collectedOk32 bits).2, core.result.Result.Insts.CoreOpsTry.branch, bind_tc_ok]
+    show (ssa.atoms.AtomCollector.finish (LiftFixtureAtoms.collected32 bits).1.2 >>= _) = _
+    simp only [LiftFixtureAtoms.table32 bits, bind_tc_ok]
+    conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Collecting the module's atoms is collecting `fixture`'s. -/
+theorem collect64 (bits : System.Platform.numBits = 64) :
+    collect_input_modules beamProgram (LiftFixtureAtoms.seeded64 bits).1.2 =
+      ok (LiftFixtureAtoms.collected64 bits).1 := by
+  rw [← (LiftFixtureAtoms.collected64 bits).2]
+  conv_lhs => cbv
+  conv_rhs => cbv
+
+/-- The plan, from the shared atom table and the evaluated code phases. -/
+noncomputable def prepareBranch64 (bits : System.Platform.numBits = 64) : PreparedBranch :=
+  ⟨_, _, by
+    unfold lift_prepare lift_prepare_with_on_load
+    dsimp only
+    obtain ⟨c0, fresh, seeded⟩ := LiftFixtureAtoms.seed64 bits
+    simp only [fresh, seeded, bind_ok]
+    show (collect_input_modules beamProgram (LiftFixtureAtoms.seeded64 bits).1.2 >>= _) = _
+    simp only [collect64 bits, bind_tc_ok]
+    show (core.result.Result.Insts.CoreOpsTry.branch (LiftFixtureAtoms.collected64 bits).1.1 >>= _) = _
+    simp only [(LiftFixtureAtoms.collectedOk64 bits).2, core.result.Result.Insts.CoreOpsTry.branch, bind_tc_ok]
+    show (ssa.atoms.AtomCollector.finish (LiftFixtureAtoms.collected64 bits).1.2 >>= _) = _
+    simp only [LiftFixtureAtoms.table64 bits, bind_tc_ok]
+    conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Branch
 

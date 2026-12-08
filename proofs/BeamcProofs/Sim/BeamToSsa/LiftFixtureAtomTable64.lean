@@ -9,6 +9,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftFixtureAtoms
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Lift
 open beamc_core
+open BeamcCore.Lift.ssa.program
 open LiftOptimizedEcho.Fixture
 open scoped LiftOptimizedEcho.Fixture.Evaluation
 
@@ -46,5 +47,16 @@ theorem table64 (bits : System.Platform.numBits = 64) :
       (alloc.vec.Vec.len (collected64 bits).1.2.appearances) { slice := (passDone64 bits).1 } (marks64 bits).1
       0#usize (named64 bits).1.1 (alloc.vec.Vec.with_capacity Std.U32 (alloc.vec.Vec.len (named64 bits).1.2))); _) = _
   simp only [(ranked64 bits).2, bind_tc_ok]
+
+/-- Seeding from a fresh collector. -/
+theorem seed64 (bits : System.Platform.numBits = 64) :
+    ∃ c0, ssa.atoms.AtomCollector.new = ok c0 ∧ seed_atom_names c0 = ok (seeded64 bits).1 := by
+  have run := (seeded64 bits).2
+  simp only [ssa.atoms.AtomCollector.new, bind_ok] at run
+  exact ⟨_, rfl, run⟩
+
+/-- Collection succeeds. -/
+noncomputable def collectedOk64 (bits : System.Platform.numBits = 64) :
+    Σ' v, (collected64 bits).1.1 = .Ok v := ⟨_, rfl⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftFixtureAtoms
