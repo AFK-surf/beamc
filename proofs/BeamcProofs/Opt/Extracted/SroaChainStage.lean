@@ -39,6 +39,18 @@ theorem program_reexport {p : ssa.SsaProgram} {external : Exports} {code : Progr
   rw [found]
   exact ⟨_, rfl⟩
 
+/-- External entries that never name a PC of the program. -/
+def NoFunctionEntries (external : Exports) : Prop := ∀ m n arity pc, external m n arity ≠ .function pc
+
+/-- **Moving such entries by any layout keeps them.** -/
+theorem PcLayout.exports_fixed {external : Exports} (none_ : NoFunctionEntries external) (layout : PcLayout) :
+    layout.exports external = external := by
+  funext m n arity
+  unfold PcLayout.exports
+  cases found : external m n arity with
+  | function pc => exact (none_ m n arity pc found).elim
+  | _ => rfl
+
 /-- Substituting uses keeps a terminator without tail calls. -/
 theorem no_tail_subst {term term' : ssa.SsaTerm} {table : Slice ssa.ValId}
     (rewrite : opt.ir.term_subst_uses term table = ok term')
@@ -188,36 +200,42 @@ theorem AppliedOne.scan_sound {gi : Usize} {g0 : ssa.SsaFunction} {a c : Functio
     {external : Exports} {source : Program} (lowS : CoreToFullSsa.program { p with functions := a } external = some source)
     (ready : out.EditReady external a) (room : Room c) :
     ∃ (external' : Exports) (target : Program), CoreToFullSsa.program { p with functions := c } external' = some target ∧
-      ProgramPipelineSound runtime source target ∧ out.EditReady external' c := by
+      ProgramPipelineSound runtime source target ∧ out.EditReady external' c ∧
+      (NoFunctionEntries external → external' = external) := by
   revert room
   induction scan with
-  | refl => exact fun _ => ⟨external, source, lowS, .refl runtime source, ready⟩
+  | refl => exact fun _ => ⟨external, source, lowS, .refl runtime source, ready, fun _ => rfl⟩
   | @edit b c t prior edit site ih =>
     intro room
     have roomB := room.of_grows edit.grows
-    obtain ⟨external₁, middle, lowM, soundM, readyB⟩ := ih roomB
+    obtain ⟨external₁, middle, lowM, soundM, readyB, fixed₁⟩ := ih roomB
     obtain ⟨_, h, atH, _, recordedH⟩ := prior.scope_ready start ready.scope roomB
     rw [edit.callerAt] at atH
     cases Option.some.inj atH
     obtain ⟨target, lowT, soundT, readyC⟩ :=
       out.edit_step runtime fits entryArity edit other lowM readyB (recordedH t site) room
-    exact ⟨_, target, lowT, soundM.trans soundT, readyC⟩
+    refine ⟨_, target, lowT, soundM.trans soundT, readyC, fun none_ => ?_⟩
+    rw [fixed₁ none_]
+    exact PcLayout.exports_fixed none_ _
 
 /-- **The chain of caller scans is a stage.** -/
 theorem AppliedOne.chain_sound {a c : Functions} (scans : ScanChain fi p.functions.len arity a c)
     {external : Exports} {source : Program} (lowS : CoreToFullSsa.program { p with functions := a } external = some source)
     (ready : out.EditReady external a) (room : Room c) :
     ∃ (external' : Exports) (target : Program), CoreToFullSsa.program { p with functions := c } external' = some target ∧
-      ProgramPipelineSound runtime source target ∧ out.EditReady external' c := by
+      ProgramPipelineSound runtime source target ∧ out.EditReady external' c ∧
+      (NoFunctionEntries external → external' = external) := by
   revert room
   induction scans with
-  | refl => exact fun _ => ⟨external, source, lowS, .refl runtime source, ready⟩
+  | refl => exact fun _ => ⟨external, source, lowS, .refl runtime source, ready, fun _ => rfl⟩
   | scan _ start scan other ih =>
     intro room
-    obtain ⟨external₁, middle, lowM, soundM, readyB⟩ := ih (room.of_grows (scan.chain other).grows)
-    obtain ⟨external₂, target, lowT, soundT, readyC⟩ :=
+    obtain ⟨external₁, middle, lowM, soundM, readyB, fixed₁⟩ := ih (room.of_grows (scan.chain other).grows)
+    obtain ⟨external₂, target, lowT, soundT, readyC, fixed₂⟩ :=
       out.scan_sound runtime fits entryArity scan start other lowM readyB room
-    exact ⟨external₂, target, lowT, soundM.trans soundT, readyC⟩
+    refine ⟨external₂, target, lowT, soundM.trans soundT, readyC, fun none_ => ?_⟩
+    have none' : NoFunctionEntries external₁ := by rw [fixed₁ none_]; exact none_
+    rw [fixed₂ none', fixed₁ none_]
 
 end Chain
 
@@ -295,7 +313,8 @@ theorem AppliedOne.application_sound {World : Type} (runtime : Runtime World) (o
     (scope : AllScopeReady p.functions) (room : Room q.functions) {external : Exports} {source : Program}
     (entries : ReferenceExternalEntries p external) (lowP : CoreToFullSsa.program p external = some source) :
     ∃ (external' : Exports) (final : Program), CoreToFullSsa.program q external' = some final ∧
-      ProgramPipelineSound runtime source final ∧ ReferenceExternalEntries q external' := by
+      ProgramPipelineSound runtime source final ∧ ReferenceExternalEntries q external' ∧ FunctionIds q ∧
+      (NoFunctionEntries external → external' = external) := by
   have originalIn := List.mem_of_getElem? out.originalAt
   have entryArity := ready.entryArity _ originalIn
   obtain ⟨middle, lowS, -, -, -, -⟩ := out.appended_lowering ready.fits ready.exportsKnown lowP
@@ -304,12 +323,17 @@ theorem AppliedOne.application_sound {World : Type} (runtime : Runtime World) (o
   have wrapperRoom := room _ (List.mem_of_getElem? out.wrapperAt)
   have head := out.append_install_sound runtime ready ids wrapperRoom (scope _ originalIn) consistent entries lowP
     lowS lowT
-  obtain ⟨external', final, lowQ, edits, readyQ⟩ :=
+  obtain ⟨external', final, lowQ, edits, readyQ, fixed⟩ :=
     out.chain_sound runtime ready.fits entryArity out.scans lowT installedReady room
   rw [← out.metadata] at lowQ
   have entriesQ := readyQ.entries
   rw [← out.metadata] at entriesQ
-  exact ⟨external', final, lowQ, head.trans edits, entriesQ⟩
+  have idsQ := readyQ.ids
+  rw [← out.metadata] at idsQ
+  refine ⟨external', final, lowQ, head.trans edits, entriesQ, idsQ, fun none_ => ?_⟩
+  have installedFixed := PcLayout.exports_fixed none_ out.layout
+  have none' : NoFunctionEntries (out.layout.exports external) := by rw [installedFixed]; exact none_
+  rw [fixed none', installedFixed]
 
 /-- **Every production application is a program stage.** Along the actual
 plan sequence of `sroa`, each plan step leaves the program unchanged or is
@@ -329,7 +353,8 @@ theorem sroa_application_stages {World : Type} {p q : ssa.SsaProgram} {facts upd
             ∀ {external : Exports} {source : Program}, ReferenceExternalEntries s external →
               CoreToFullSsa.program s external = some source →
               ∃ (external' : Exports) (final : Program), CoreToFullSsa.program s' external' = some final ∧
-                ProgramPipelineSound runtime source final ∧ ReferenceExternalEntries s' external' := by
+                ProgramPipelineSound runtime source final ∧ ReferenceExternalEntries s' external' ∧
+                FunctionIds s' ∧ (NoFunctionEntries external → external' = external) := by
   obtain ⟨_, callers, _, sequence⟩ := production_sequence run
   refine ⟨callers, sequence, fun step => ?_⟩
   cases step with
