@@ -19,7 +19,7 @@ namespace BeamcProofs.Opt.Extracted.Sroa
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
-open MergeBlocksPreds (sideExit exitTargets armTargets blockTargets)
+open MergeBlocksPreds (armTargets)
 open SinkLayout (UniqueDefs Defines)
 
 /-- Two functions with the same rows, up to fewer edges. -/
