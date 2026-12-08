@@ -2,7 +2,7 @@ import BeamcProofs.Opt.Extracted.PipelineDriverProjection
 import BeamcProofs.Opt.Extracted.RematConsts
 import BeamcProofs.Opt.Extracted.ScheduleArithmetic
 import BeamcProofs.Opt.Extracted.UnrollBitstring
-import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
+import BeamcProofs.Opt.Extracted.DceStage
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -64,6 +64,27 @@ structure DceSite (ctx : DriverProjection World) (runtime : Runtime World)
   entry : RelatedExecution
     (edit.reference domain (ctx.external p) source (dce_target_translation domain source targetExports) exports)
     runtime (ctx.initial p) (ctx.initial q)
+
+/-- The DCE position in cleanup can use the checked omission shapes and
+the two exported entries directly. -/
+theorem DceSite.of_static {p q : ssa.SsaProgram} {i : Usize} {edit : Dce.DceExecution p q i}
+    (checked : Dce.StaticInput edit (ctx.program p))
+    (source : CoreToFullSsa.program p (ctx.external p) = some (ctx.program p))
+    (targetExports : ctx.external q = edit.edit.pcLayout.exports (ctx.external p))
+    (exports : Gvn.ReferenceExternalEntries p (ctx.external p))
+    (call : ExportedCall) (process : Process World) {original optimized : Point}
+    (valid : call.ValidFor (ctx.program p))
+    (originalEntry : call.entry (ctx.program p) = some original)
+    (optimizedEntry : call.entry (ctx.program q) = some optimized)
+    (originalState : ctx.initial p = State.initial original process call.args)
+    (optimizedState : ctx.initial q = State.initial optimized process call.args) :
+    Nonempty (DceSite ctx runtime edit) := by
+  have domain := checked.domain
+  have lowered := dce_target_translation domain source targetExports
+  have entry := (edit.reference domain (ctx.external p) source lowered exports).initial
+    (runtime := runtime) call process valid originalEntry optimizedEntry
+  rw [← originalState, ← optimizedState] at entry
+  exact ⟨⟨domain, source, targetExports, exports, entry⟩⟩
 
 private theorem dce_has_entry {f g : ssa.SsaFunction} (ran : opt.rewrite.dce f = ok g)
     (changed : f ≠ g) : ∃ entry, f.blocks.val[0]? = some entry := by
