@@ -526,6 +526,8 @@ pub struct Process {
     pub monitors: Vec<MonEntry>,
     pub trap_exit: bool,
     pub(crate) async_dist: bool,
+    /// `process_flag(error_handler, Module)`: the module undefined calls go to.
+    pub(crate) error_handler: Eterm,
     /// Final exit reason (owned off-heap so it survives heap release).
     pub exit_reason: Option<OwnedTerm>,
     /// Set when an exit signal killed the process; acted upon at the next safe point.
@@ -708,6 +710,7 @@ impl Process {
             monitors: Vec::new(),
             trap_exit: false,
             async_dist: false,
+            error_handler: crate::atom!("error_handler"),
             exit_reason: None,
             pending_exit: PendingExit::None,
             name: None,

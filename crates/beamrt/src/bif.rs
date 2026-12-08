@@ -2166,6 +2166,12 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         let new = bool_arg(a[1])?;
         return Ok(Eterm::from_bool(std::mem::replace(&mut p.async_dist, new)));
     }
+    if flag == crate::atom!("error_handler") {
+        if !a[1].is_atom() {
+            return Err(Exc::badarg());
+        }
+        return Ok(std::mem::replace(&mut p.error_handler, a[1]));
+    }
     if flag == crate::atom!("trap_exit") {
         let new = bool_arg(a[1])?;
         return Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, new)));
