@@ -12,7 +12,7 @@
 use crate::asm_ctx::{self, beamrt_ctx_switch_in, beamrt_ctx_switch_out, BLOCK};
 use crate::ets::pterm;
 use crate::heap::{self, HeapFrag, OwnedTerm};
-use crate::mailbox::{ExitKind, Signal};
+use crate::mailbox::{ExitKind, InlineMessage, MessageQueueData, Signal};
 use crate::process::*;
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -2943,6 +2943,8 @@ fn send_untraced(
     if dest.is_local_pid() {
         if msg.is_immed() {
             deliver_to_pid(dest.pid_id(), Signal::Msg(OwnedTerm::immediate(msg)), false);
+        } else if let Some(msg) = InlineMessage::from_term(msg) {
+            deliver_to_pid(dest.pid_id(), Signal::InlineMsg(msg), false);
         } else {
             deliver_local_term(dest.pid_id(), false, msg, Signal::Msg);
         }
@@ -3401,6 +3403,21 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::Msg(m) => {
             if p.pending_exit.is_none() {
                 p.enqueue_msg(m, false)
+            }
+        }
+        Signal::InlineMsg(msg) => {
+            if p.pending_exit.is_none() {
+                let avail = (p.ctx.heap_limit as usize).saturating_sub(p.ctx.heap_top as usize);
+                let words = msg.words();
+                let owned = if p.mbox.data() == MessageQueueData::OnHeap
+                    && p.max_heap.size() == 0
+                    && words * size_of::<u64>() <= avail
+                {
+                    OwnedTerm::on_receiver_heap(msg.materialize(p))
+                } else {
+                    OwnedTerm::build_with_capacity(words, |frag| msg.materialize(frag))
+                };
+                p.enqueue_msg(owned, false);
             }
         }
         Signal::MsgBatch { frag, terms } => {
@@ -5530,15 +5547,14 @@ mod tests {
         assert_eq!(deadlines, vec![d1, d2]);
     }
 
-    #[test]
-    fn try_deliver_self_direct_respects_on_heap_and_inbound_ordering() {
+    fn local_message_test_cell() -> ProcCell {
         let proc = Process::new(
             990_001,
             crate::process::Entry::Rust(None),
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
-        let cell = Arc::new(ProcCell {
+        ProcCell {
             p: UnsafeCell::new(proc),
             sh: Shared {
                 id: 990_001,
@@ -5556,7 +5572,145 @@ mod tests {
                 group_leader: Mutex::new(None),
                 trace: Default::default(),
             },
-        });
+        }
+    }
+
+    #[test]
+    fn inline_local_message_uses_the_young_heap_or_falls_back_to_a_fragment() {
+        let mut source = HeapFrag::new();
+        let bytes = [42; 128];
+        let binary = heap::make_binary(&mut source, &bytes);
+        let message = heap::make_tuple(&mut source, &[Eterm::OK, binary]);
+
+        for (mode, has_space, has_max_heap) in [
+            (MessageQueueData::OnHeap, true, false),
+            (MessageQueueData::OnHeap, false, false),
+            (MessageQueueData::OffHeap, true, false),
+            (MessageQueueData::OnHeap, true, true),
+        ] {
+            let cell = local_message_test_cell();
+            let p = unsafe { cell.proc_mut() };
+            p.mbox.set_data(mode);
+            p.heap.set_binary_heap_floor(1);
+            if has_max_heap {
+                crate::max_heap::process_flag(p, Eterm::small(1000)).unwrap();
+            }
+            if !has_space {
+                p.ctx.heap_limit = p.ctx.heap_top;
+            }
+            let direct = mode == MessageQueueData::OnHeap && has_space && !has_max_heap;
+            let before = p.ctx.heap_top;
+            handle_signal(
+                p,
+                Signal::InlineMsg(InlineMessage::from_term(message).unwrap()),
+            );
+            let received = p.mbox.peek().expect("queued message");
+            let [tag, binary] = received.tuple_elems() else {
+                panic!("expected a two-element tuple");
+            };
+            assert_eq!(*tag, Eterm::OK);
+            assert_eq!(crate::binary::as_bytes(*binary), Some(bytes.as_slice()));
+            let owned = p.mbox.remove().unwrap();
+            assert_eq!(owned.frag.is_empty(), direct);
+            assert!(p.heap.overflow.is_empty());
+            if direct {
+                assert_eq!(p.ctx.heap_top, unsafe { before.add(6) });
+                assert_eq!(p.heap.mso.len(), 1);
+                assert!(p.heap.binary_gc_due());
+            } else {
+                assert_eq!(p.ctx.heap_top, before);
+                assert!(p.heap.mso.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn inline_local_message_releases_the_unread_binary_on_process_drop() {
+        use crate::binary::RcBinary;
+        use crate::term::OffHeapHeader;
+
+        static DESTROY: OnceLock<unsafe fn(*mut OffHeapHeader)> = OnceLock::new();
+        static RELEASES: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe fn count_destroy(blob: *mut OffHeapHeader) {
+            unsafe { (DESTROY.get().unwrap())(blob) };
+            RELEASES.fetch_add(1, Ordering::Relaxed);
+        }
+
+        let blob = RcBinary::from_static(&[7; 128]);
+        unsafe {
+            DESTROY.set((*blob).hdr.destroy).unwrap();
+            (*blob).hdr.destroy = count_destroy;
+        }
+        let mut source = HeapFrag::new();
+        let binary = heap::make_refc_binary(&mut source, blob, 96);
+        let msg = InlineMessage::from_term(binary).unwrap();
+        let cell = local_message_test_cell();
+        cell.sh.inbound.push(Signal::InlineMsg(msg));
+        drop(source);
+        assert_eq!(unsafe { RcBinary::refcount(blob) }, 1);
+        drop(cell);
+        assert_eq!(RELEASES.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn inline_local_message_does_not_change_fifo_priority_or_alias_order() {
+        let mut source = HeapFrag::new();
+        let binary = heap::make_binary(&mut source, &[11; 128]);
+        let slice = heap::make_sub_binary(&mut source, binary, 8, 96);
+        let with_sub_binary = heap::make_tuple(&mut source, &[Eterm::OK, slice]);
+        assert!(InlineMessage::from_term(slice).is_none());
+        assert!(InlineMessage::from_term(with_sub_binary).is_none());
+
+        let first = heap::make_tuple(&mut source, &[Eterm::small(1)]);
+        let last = heap::make_tuple(&mut source, &[binary, Eterm::small(4)]);
+        let cell = local_message_test_cell();
+        let p = unsafe { cell.proc_mut() };
+        p.aliases.extend([(17, false), (42, true)]);
+        for sig in [
+            Signal::InlineMsg(InlineMessage::from_term(first).unwrap()),
+            Signal::AliasMsg {
+                alias: 17,
+                msg: OwnedTerm::immediate(Eterm::small(2)),
+            },
+            Signal::Msg(OwnedTerm::copy_of(with_sub_binary)),
+            Signal::PrioMsg {
+                alias: 42,
+                msg: OwnedTerm::immediate(Eterm::small(3)),
+            },
+            Signal::InlineMsg(InlineMessage::from_term(last).unwrap()),
+        ] {
+            p.shared().inbound.push(sig);
+        }
+        drop(source);
+        fetch_signals(p);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(3)));
+        assert_eq!(recv_remove(p), Eterm::small(3));
+        assert_eq!(p.mbox.peek().unwrap().tuple_elems(), &[Eterm::small(1)]);
+        recv_remove(p);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(2)));
+        assert_eq!(recv_remove(p), Eterm::small(2));
+        let sub_binary = p.mbox.peek().unwrap().tuple_elems()[1];
+        assert_eq!(
+            crate::binary::as_bytes(sub_binary),
+            Some([11; 12].as_slice())
+        );
+        recv_remove(p);
+        let [payload, tag] = p.mbox.peek().unwrap().tuple_elems() else {
+            panic!("expected a two-element tuple");
+        };
+        assert_eq!(*tag, Eterm::small(4));
+        assert_eq!(
+            crate::binary::as_bytes(*payload),
+            Some([11; 128].as_slice())
+        );
+        recv_remove(p);
+        assert!(p.mbox.is_empty());
+    }
+
+    #[test]
+    fn try_deliver_self_direct_respects_on_heap_and_inbound_ordering() {
+        let cell = local_message_test_cell();
         let p = unsafe { cell.proc_mut() };
         assert_eq!(p.mbox.data(), crate::mailbox::MessageQueueData::OnHeap);
 

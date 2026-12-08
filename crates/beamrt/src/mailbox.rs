@@ -14,7 +14,8 @@
 //!   ordinary messages in O(1), and OTP 28/29 `recv_marker` reserve/bind/use/clear place the
 //!   cursors at a marker node in O(1) (fixed 8-slot cursor table, oldest evicted).
 
-use crate::heap::{HeapFrag, OwnedTerm};
+use crate::binary::OwnedRcBinary;
+use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::term::Eterm;
 use std::alloc::{alloc, dealloc, Layout};
 use std::cell::{RefCell, UnsafeCell};
@@ -31,9 +32,82 @@ pub enum ExitKind {
     Alias { id: u64, priority: bool },
 }
 
+/// A local message with no pointers into the sender's heap. It becomes a canonical
+/// BEAM term when the receiver drains the signal queue.
+pub struct InlineMessage(InlineMessageKind);
+
+enum InlineMessageKind {
+    Tuple1(Eterm),
+    Tuple2(Eterm, Eterm),
+    Tuple3(Eterm, Eterm, Eterm),
+    Binary(OwnedRcBinary, usize),
+    BinaryFirst(OwnedRcBinary, usize, Eterm),
+    BinaryLast(OwnedRcBinary, usize, Eterm),
+}
+
+// SAFETY: tuple fields are immediates, and each binary owns the same independent
+// off-heap reference as a copied ProcBin in an ordinary message fragment.
+unsafe impl Send for InlineMessage {}
+
+impl InlineMessage {
+    pub(crate) fn from_term(term: Eterm) -> Option<Self> {
+        use InlineMessageKind::*;
+        if !term.is_boxed() || heap::is_literal(term.ptr_addr()) {
+            return None;
+        }
+        let inline = if term.is_tuple() {
+            match *term.tuple_elems() {
+                [a] if a.is_immed() => Tuple1(a),
+                [a, b] if a.is_immed() && b.is_immed() => Tuple2(a, b),
+                [a, b] if a.is_immed() => {
+                    let (binary, bytes) = OwnedRcBinary::retain_term(b)?;
+                    BinaryLast(binary, bytes, a)
+                }
+                [a, b] if b.is_immed() => {
+                    let (binary, bytes) = OwnedRcBinary::retain_term(a)?;
+                    BinaryFirst(binary, bytes, b)
+                }
+                [a, b, c] if a.is_immed() && b.is_immed() && c.is_immed() => Tuple3(a, b, c),
+                _ => return None,
+            }
+        } else {
+            let (binary, bytes) = OwnedRcBinary::retain_term(term)?;
+            Binary(binary, bytes)
+        };
+        Some(Self(inline))
+    }
+
+    pub(crate) fn words(&self) -> usize {
+        use InlineMessageKind::*;
+        match self.0 {
+            Tuple1(_) => 2,
+            Tuple2(..) | Binary(..) => 3,
+            Tuple3(..) => 4,
+            BinaryFirst(..) | BinaryLast(..) => 6,
+        }
+    }
+
+    pub(crate) fn materialize(self, alloc: &mut impl TermAlloc) -> Eterm {
+        use InlineMessageKind::*;
+        match self.0 {
+            Tuple1(a) => heap::make_tuple(alloc, &[a]),
+            Tuple2(a, b) => heap::make_tuple(alloc, &[a, b]),
+            Tuple3(a, b, c) => heap::make_tuple(alloc, &[a, b, c]),
+            Binary(binary, bytes) => heap::make_refc_binary(alloc, binary.into_raw(), bytes),
+            BinaryFirst(binary, bytes, immediate) => {
+                heap::make_refc_binary_pair(alloc, binary, bytes, immediate, true)
+            }
+            BinaryLast(binary, bytes, immediate) => {
+                heap::make_refc_binary_pair(alloc, binary, bytes, immediate, false)
+            }
+        }
+    }
+}
+
 /// Signals delivered to a process.
 pub enum Signal {
     Msg(OwnedTerm),
+    InlineMsg(InlineMessage),
     /// Multiple ordinary messages sharing a single `HeapFrag` (e.g. batched TCP frames
     /// from one `pump_read` call), preserving exact FIFO order with 1 `attach_frag`.
     MsgBatch {

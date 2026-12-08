@@ -1304,8 +1304,19 @@ impl BsSegment {
 pub(crate) struct OwnedRcBinary(*mut RcBinary);
 
 impl OwnedRcBinary {
+    /// Retains a ProcBin independently of the sender's boxed term.
+    pub(crate) fn retain_term(term: Eterm) -> Option<(Self, usize)> {
+        if !term.is_boxed() || term.subtag() != abi::HDR_REFC_BIN {
+            return None;
+        }
+        let rc = term.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+        // SAFETY: the ProcBin still owns a live reference while the sender copies it.
+        unsafe { RcBinary::inc(rc) };
+        Some((Self(rc), term.word(0) as usize))
+    }
+
     #[inline(always)]
-    fn into_raw(self) -> *mut RcBinary {
+    pub(crate) fn into_raw(self) -> *mut RcBinary {
         let p = self.0;
         core::mem::forget(self);
         p
