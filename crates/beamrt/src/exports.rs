@@ -1400,6 +1400,10 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
     }
 }
 
+/// A call to an export whose module is not available yet (`on_load` pending): it goes to the
+/// process's error handler (`process_flag(error_handler, M)`), as in ERTS. A call to a
+/// function that does not exist at all is `undef` without consulting the handler: no code
+/// is loaded at run time, so the handler could not supply it.
 #[cold]
 fn resolve_unloaded_export(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
     let handler = lookup_export(p.error_handler, crate::atom!("undefined_function"), 3);

@@ -86,6 +86,11 @@ struct Node {
     sig: Signal,
 }
 
+// A new signal variant must not grow the signal or its queue node (both stay within one
+// cache line).
+const _: () = assert!(core::mem::size_of::<Signal>() == 40);
+const _: () = assert!(core::mem::size_of::<Node>() == 48);
+
 const NODE_POOL_MAX: usize = 256;
 const NODE_DEPOT_MAX: usize = 4096;
 
