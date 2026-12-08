@@ -94,8 +94,13 @@ const REUSEPORT: u8 = 17;
 /// at the high mark and frees it at the low one (`INET_HIGH_WATERMARK` / `_LOW_`).
 const HIGH_WATERMARK: u8 = 27;
 const LOW_WATERMARK: u8 = 28;
+const UDP_READ_PACKETS: u8 = 33;
+const SHOW_ECONNRESET: u8 = 39;
+const READ_AHEAD: u8 = 49;
 const DEFAULT_HIGH_WATERMARK: u32 = 8192;
 const DEFAULT_LOW_WATERMARK: u32 = 4096;
+/// inet_drv's limit on a TCP_REQ_RECV with an explicit length.
+const MAX_TCP_RECV_LEN: u32 = 64 * 1024 * 1024;
 /// `INET_LOPT_TCP_SEND_TIMEOUT_CLOSE`.
 const SEND_TIMEOUT_CLOSE: u8 = 35;
 /// `INET_BUFFER_TCP_DEFAULT`: what `getopts(buffer)` reports while unset. Reads do not
@@ -1374,7 +1379,7 @@ impl Driver {
                                 | SEND_TIMEOUT
                                 | DELAY_SEND
                                 | SEND_TIMEOUT_CLOSE
-                                | 39
+                                | SHOW_ECONNRESET
                         );
                     }
                     // Always sync any earlier write-side options applied before a later option failed.
@@ -1471,22 +1476,37 @@ impl Driver {
                     read_watch = self.prepare_schedule_read(&mut st);
                 }
                 TCP_RECV | UDP_RECV => {
-                    if st.opts.active != Active::No || st.recv.is_some() {
-                        return Err("einval");
-                    }
                     if !st.can_read(self.protocol) {
                         return Err("enotconn");
                     }
+                    if st.opts.active != Active::No || bytes.len() != 8 {
+                        return Err("einval");
+                    }
                     let time = b.u32()?;
-                    let length = b.u32()? as usize;
-                    let op = Self::reserve_operation(&mut st, caller, length)?;
+                    let length = b.u32()?;
+                    if command == TCP_RECV {
+                        if st.packet() != Ty::Raw && length != 0 {
+                            return Err("einval");
+                        }
+                        if length > MAX_TCP_RECV_LEN {
+                            return Err("enomem");
+                        }
+                    }
+                    if st.recv.is_some() {
+                        return Err("ealready");
+                    }
+                    let op = Self::reserve_operation(&mut st, caller, length as usize)?;
                     out.extend(op.reference.to_be_bytes());
                     caller_op_serial = Some(op.serial);
                     st.recv = Some(op);
                     // Buffered frames and the nonblocking read can complete the
                     // receive without touching the timer or readiness queues.
                     self.pump_read(&mut st, caller_proc);
-                    if let Some(op) = st.recv.as_mut() {
+                    if command == TCP_RECV && time == 0 {
+                        if let Some(op) = st.recv.take() {
+                            op.error(self.port, "timeout");
+                        }
+                    } else if let Some(op) = st.recv.as_mut() {
                         if let Err(reason) = self.arm_timeout(op, time) {
                             st.recv = None;
                             return Err(reason);
@@ -2589,7 +2609,7 @@ impl Driver {
         let reason = if self.protocol == Protocol::Tcp
             && (reason == "epipe"
                 || (reason == "econnreset"
-                    && st.opts.numeric.get(&39).copied().unwrap_or(0) == 0))
+                    && st.opts.numeric.get(&SHOW_ECONNRESET).copied().unwrap_or(0) == 0))
         {
             "closed"
         } else {
@@ -3461,12 +3481,20 @@ impl Driver {
             MODE | PACKET => return Err("einval"),
             LINGER => {
                 let linger = (value, b.u32()?);
-                if let Some(fd) = &st.fd {
-                    socket_result(fd.set_linger(linger.0 != 0, linger.1 as i32))?;
+                if st
+                    .fd
+                    .as_ref()
+                    .is_some_and(|fd| fd.set_linger(linger.0 != 0, linger.1 as i32).is_err())
+                {
+                    // inet_drv ignores failures for SO_LINGER.
+                    return Ok(());
                 }
                 st.opts.linger = linger;
             }
             key if kernel_opt(key).is_some() || local_opt(key).is_some() => {
+                if !local_opt_applies(self.protocol, key) {
+                    return Ok(());
+                }
                 if st.family == 5
                     && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
                 {
@@ -3497,7 +3525,7 @@ impl Driver {
                     RCVBUF if !st.opts.numeric.contains_key(&BUFFER) => {
                         if self.protocol == Protocol::Udp {
                             let capped = value.min(65536);
-                            let cur = st.opts.auto_buffer.unwrap_or(8192);
+                            let cur = st.opts.auto_buffer.unwrap_or(DEFAULT_TCP_BUFFER);
                             if capped > cur {
                                 st.opts.auto_buffer = Some(capped);
                             }
@@ -3517,7 +3545,7 @@ impl Driver {
 impl WriteState {
     fn sync_opts(&mut self, opts: &Options) {
         self.packet = opts.packet;
-        self.show_econnreset = opts.numeric.get(&39).copied().unwrap_or(0) != 0;
+        self.show_econnreset = opts.numeric.get(&SHOW_ECONNRESET).copied().unwrap_or(0) != 0;
         self.delay_send = opts.numeric.get(&DELAY_SEND).copied().unwrap_or(0) != 0;
         self.send_timeout = opts.numeric.get(&SEND_TIMEOUT).copied().unwrap_or(u32::MAX);
         self.has_send_timeout = self.send_timeout != u32::MAX;
@@ -3672,8 +3700,18 @@ impl State {
         out: &mut ControlReply,
         resolve_kernel_opt: fn(u8) -> Option<(i32, i32)>,
     ) -> Result<()> {
+        if !local_opt_applies(proto, key) {
+            return Ok(());
+        }
+        if key == LINGER {
+            if let Some(linger) = self.fd.as_ref().and_then(|fd| fd.get_linger().ok()) {
+                out.push(key);
+                out.extend(linger.l_onoff.to_be_bytes());
+                out.extend(linger.l_linger.to_be_bytes());
+            }
+            return Ok(());
+        }
         let value = match key {
-            LINGER => self.opts.linger.0,
             ACTIVE => match self.opts.active {
                 Active::No => 0,
                 Active::Yes => 1,
@@ -3683,30 +3721,25 @@ impl State {
             MODE => u32::from(self.opts.binary),
             PACKET => self.opts.packet,
             key => {
-                if self.family == 5
-                    && resolve_kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
-                {
-                    return Ok(());
-                }
-                if let Some(&value) = self.opts.numeric.get(&key) {
-                    value
-                } else if key == BUFFER {
-                    self.opts.auto_buffer.unwrap_or(if proto == Protocol::Udp {
-                        8192
-                    } else {
-                        DEFAULT_TCP_BUFFER
-                    })
-                } else if let Some(value) = local_opt(key) {
-                    value
-                } else if let Some((level, option)) = resolve_kernel_opt(key) {
+                if let Some((level, option)) = resolve_kernel_opt(key) {
+                    if self.family == 5 && level != libc::SOL_SOCKET {
+                        return Ok(());
+                    }
                     // Match OTP `inet_drv.c:inet_fill_opts`: if `getsockopt` fails (or the
-                    // socket is not open yet), omit the option rather than fabricating `0`
-                    // that `prim_inet:accept_opts` would later feed back into `setopts`.
+                    // socket is not open yet), omit the option. Read the effective value
+                    // from the kernel, since it can differ from the value passed to SETOPTS.
                     let Some(value) = self.fd.as_ref().and_then(|fd| fd.get_int(level, option).ok())
                     else {
                         return Ok(());
                     };
                     value as u32
+                } else if let Some(default) = local_opt(key) {
+                    let default = if key == BUFFER {
+                        self.opts.auto_buffer.unwrap_or(DEFAULT_TCP_BUFFER)
+                    } else {
+                        default
+                    };
+                    self.opts.numeric.get(&key).copied().unwrap_or(default)
                 } else if omitted_unsupported_opt(key) {
                     // Match OTP `inet_drv.c:inet_fill_opts` (`TRUNCATE_TO(0, ptr); continue`):
                     // platform-unsupported IP/IPv6 options (e.g. `IP_RECVTOS` on OpenBSD) are
@@ -3719,9 +3752,7 @@ impl State {
         };
         out.push(key);
         out.extend(value.to_be_bytes());
-        if key == LINGER {
-            out.extend(self.opts.linger.1.to_be_bytes());
-        } else if key == ACTIVE {
+        if key == ACTIVE {
             if let Active::Count(n) = self.opts.active {
                 out.extend(n.to_be_bytes());
             }
@@ -3807,25 +3838,19 @@ fn socket_result<T>(r: io::Result<T>) -> Result<T> {
     r.map_err(|e| errno(&e))
 }
 
-/// Sets `key` on a new or open socket of `family`. A local (`AF_UNIX`) socket skips the
-/// options of IP levels, and the kernel's refusal of `SO_REUSEPORT`, as `inet_drv` does:
-/// `gen_tcp:listen` with `{ip, {local, Path}}` and `reuseport` binds as without it.
+/// Apply a supported kernel option. inet_drv's SETOPTS propagates errors for
+/// selected IP options and SO_PRIORITY as EINVAL, and ignores the rest.
 fn apply_family_opt(fd: &SocketFd, family: u8, key: u8, value: u32) -> Result<()> {
-    if family != 5 {
-        return apply_opt(fd, key, value);
-    }
-    if kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET) {
+    let Some((level, option)) = kernel_opt(key) else {
+        return Ok(());
+    };
+    if family == 5 && level != libc::SOL_SOCKET {
         return Ok(());
     }
-    match apply_opt(fd, key, value) {
-        Err("eopnotsupp" | "enotsup") if key == REUSEPORT => Ok(()),
-        result => result,
-    }
-}
-
-fn apply_opt(fd: &SocketFd, key: u8, value: u32) -> Result<()> {
-    if let Some((level, option)) = kernel_opt(key) {
-        socket_result(fd.set_int(level, option, value as i32))?;
+    if fd.set_int(level, option, value as i32).is_err()
+        && matches!(key, 8 | 9 | 16 | 41 | 43 | 44 | 46 | 47)
+    {
+        return Err("einval");
     }
     Ok(())
 }
@@ -3846,7 +3871,7 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         12 => (libc::IPPROTO_IP, libc::IP_MULTICAST_TTL),
         13 => (libc::IPPROTO_IP, libc::IP_MULTICAST_LOOP),
         16 => (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
-        17 => (libc::SOL_SOCKET, libc::SO_REUSEPORT),
+        REUSEPORT => (libc::SOL_SOCKET, libc::SO_REUSEPORT),
         41 => (libc::IPPROTO_IPV6, libc::IPV6_TCLASS),
         #[cfg(not(target_os = "openbsd"))]
         43 => (libc::IPPROTO_IP, libc::IP_RECVTOS),
@@ -3875,18 +3900,28 @@ fn omitted_unsupported_opt(key: u8) -> bool {
     matches!(key, 16 | 41 | 43 | 44 | 46 | 47)
 }
 
+fn local_opt_applies(proto: Protocol, key: u8) -> bool {
+    match key {
+        HIGH_WATERMARK | LOW_WATERMARK | SEND_TIMEOUT | DELAY_SEND | SEND_TIMEOUT_CLOSE
+        | SHOW_ECONNRESET | READ_AHEAD => proto == Protocol::Tcp,
+        UDP_READ_PACKETS => proto == Protocol::Udp,
+        _ => true,
+    }
+}
+
 fn local_opt(key: u8) -> Option<u32> {
     Some(match key {
         #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         8 => 0,
         20 => DEFAULT_TCP_BUFFER,
         28 => DEFAULT_LOW_WATERMARK,
-        21 | 31 | 32 | 35 | 39 | 49 | 50 | 99 => 0,
+        21 | 31 | 32 | 35 | SHOW_ECONNRESET | 50 | 99 => 0,
         25 | 26 => 1,
+        READ_AHEAD => 1,
         27 | 36 => 8192,
         37 => 4096,
         30 => u32::MAX,
-        33 => 5,
+        UDP_READ_PACKETS => 5,
         40 => 10,
         _ => return None,
     })
@@ -7018,7 +7053,7 @@ mod tests {
             let mut wr = driver.wr();
             let fd = Arc::new(SocketFd::from_existing(client.into_raw_fd(), false).unwrap());
             // Shrink SO_SNDBUF so a large write reliably triggers a partial kernel write.
-            let _ = apply_opt(&fd, 7, 16 * 1024);
+            let _ = apply_family_opt(&fd, 1, RCVBUF, 16 * 1024);
             st.fd = Some(Arc::clone(&fd));
             wr.fd = Some(fd);
             st.phase = Phase::Connected;

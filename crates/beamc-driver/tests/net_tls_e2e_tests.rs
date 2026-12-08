@@ -27,7 +27,46 @@ run_inet() ->
     concurrent(),
     acceptor_exit(1),
     acceptor_exit(2),
+    control_options(),
     erlang:display(ok).
+
+control_options() ->
+    Opts = [{inet_backend,inet},inet,binary,{active,false}],
+    {ok,L} = gen_tcp:listen(0, Opts),
+    {ok,Port} = inet:port(L),
+    {ok,C} = gen_tcp:connect({127,0,0,1}, Port, Opts, 5000),
+    {ok,S} = gen_tcp:accept(L, 5000),
+    ok = inet:setopts(S, [{recbuf,16384},{sndbuf,24576}]),
+    case os:type() of
+        {unix,linux} ->
+            {ok,[{recbuf,32768},{sndbuf,49152},{buffer,16384}]} =
+                inet:getopts(S, [recbuf,sndbuf,buffer]),
+            {error,einval} = inet:setopts(S, [{tclass,16}]);
+        _ -> ok
+    end,
+    {ok,[{active,false},{read_ahead,true}]} =
+        inet:getopts(S, [read_packets,active,read_ahead]),
+    {ok,U} = gen_udp:open(0, Opts),
+    ok = inet:setopts(U, [{nodelay,true}]),
+    {ok,[{active,false}]} =
+        inet:getopts(U, [active,nodelay,high_watermark,low_watermark,
+                         send_timeout,send_timeout_close,delay_send,show_econnreset,read_ahead]),
+    ok = gen_udp:close(U),
+    ok = inet:setopts(S, [{packet,4}]),
+    {error,einval} = gen_tcp:recv(S, 1, 0),
+    ok = inet:setopts(S, [{packet,raw}]),
+    {error,enomem} = gen_tcp:recv(S, 16#4000001, 0),
+    {ok,Ref} = prim_inet:async_recv(S, 1, -1),
+    {error,ealready} = gen_tcp:recv(S, 1, 0),
+    ok = gen_tcp:send(C, <<1,2>>),
+    receive {inet_async,S,Ref,{ok,<<1>>}} -> ok
+    after 5000 -> error(pending_recv_timeout)
+    end,
+    {ok,<<2>>} = gen_tcp:recv(S, 1, 5000),
+    {error,timeout} = gen_tcp:recv(S, 1, 0),
+    ok = gen_tcp:close(S),
+    ok = gen_tcp:close(C),
+    ok = gen_tcp:close(L).
 
 acceptor_exit(Count) ->
     Opts = [{inet_backend,inet},inet,binary,{active,false}],
