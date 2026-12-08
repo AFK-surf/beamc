@@ -4,11 +4,11 @@ import BeamcProofs.Opt.Extracted.SroaScopeChain
   scope-ready.
 
   The worker has the original's rows with some terminators turned into
-  returns: the same definitions and instruction reads, and no more edges, so
-  it keeps the original's readiness (`SameRows.scope_ready`). A converted
-  return reads the operands of the tuple constructor defining the returned
-  value, which comes before the return and reads them in scope
-  (`AppliedOne.worker_term_scoped`). The wrapper defines its parameters, the
+  returns: the same definitions and instruction reads, and no more position
+  edges, so it keeps the original's readiness (`SameRows.scope_ready`). A
+  converted return reads the operands of the tuple constructor defining the
+  returned value, whose site dominates the return and which reads them in
+  scope (`AppliedOne.worker_term_scoped`). The wrapper defines its parameters, the
   call's results and the boxed tuple, as the values counted in order from
   zero; its call reads the parameters, its box reads the results, and its
   return reads the box (`TupleWrapper.scope_ready`).
@@ -20,14 +20,14 @@ open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
 open MergeBlocksPreds (sideExit exitTargets armTargets blockTargets)
-open SinkLayout (UniqueDefs Defines DefBefore Scoped BlockEdge Reach Dom)
+open SinkLayout (UniqueDefs Defines)
 
 /-- Two functions with the same rows, up to fewer edges. -/
 structure SameRows (f g : ssa.SsaFunction) : Prop where
   length : g.blocks.val.length = f.blocks.val.length
   rows : ∀ (j : Nat) (rg : ssa.SsaBlock), g.blocks.val[j]? = some rg →
     ∃ rf, f.blocks.val[j]? = some rf ∧ rg.params = rf.params ∧ rg.instrs = rf.instrs
-  edges : ∀ x y, BlockEdge g x y → BlockEdge f x y
+  edges : ∀ u w, PosEdge g u w → PosEdge f u w
   types : g.val_types = f.val_types
 
 theorem SameRows.row {f g : ssa.SsaFunction} (same : SameRows f g) {j : Nat} {rf : ssa.SsaBlock}
@@ -51,16 +51,19 @@ theorem SameRows.defines {f g : ssa.SsaFunction} (same : SameRows f g) {v : ssa.
     obtain ⟨rg, atG, _, instrs⟩ := same.row at_
     exact ⟨rg, x, atG, instrs ▸ atK, member⟩
 
-theorem SameRows.def_before {f g : ssa.SsaFunction} (same : SameRows f g) {v : ssa.ValId} {b k : Nat}
-    (before : DefBefore f v b k) : DefBefore g v b k := by
-  obtain ⟨b', p, defines, order⟩ := before
-  refine ⟨b', p, same.defines defines, ?_⟩
-  rcases order with near | ⟨different, dominates⟩
-  · exact .inl near
-  · refine .inr ⟨different, ?_⟩
-    rcases dominates with root | blocked
-    · exact .inl root
-    · exact .inr fun avoids => blocked (path_mono (fun _ _ step => ⟨same.edges _ _ step.1, step.2⟩) avoids)
+theorem SameRows.preach {f g : ssa.SsaFunction} (same : SameRows f g) {u : Pos} (reached : PReach g u) :
+    PReach f u := rtg_mono same.edges reached
+
+theorem SameRows.pdom {f g : ssa.SsaFunction} (same : SameRows f g) {a u : Pos} (dominates : PDom f a u) :
+    PDom g a u := by
+  rcases dominates with root | blocked
+  · exact .inl root
+  · exact .inr fun avoids => blocked (rtg_mono (fun _ _ step => ⟨same.edges _ _ step.1, step.2⟩) avoids)
+
+theorem SameRows.pdef_before {f g : ssa.SsaFunction} (same : SameRows f g) {v : ssa.ValId} {u : Pos}
+    (before : PDefBefore f v u) : PDefBefore g v u := by
+  obtain ⟨b', p, defines, dom⟩ := before
+  exact ⟨b', p, same.defines defines, same.pdom dom⟩
 
 theorem SameRows.small {f g : ssa.SsaFunction} (same : SameRows f g) (small : Small f) : Small g := by
   refine ⟨same.length ▸ small.1, fun rg member => ?_⟩
@@ -72,7 +75,7 @@ theorem SameRows.small {f g : ssa.SsaFunction} (same : SameRows f g) (small : Sm
 /-- **Same rows, fewer edges: unique definitions, value bounds and
 instruction scope carry over.** -/
 theorem SameRows.scope_ready {f g : ssa.SsaFunction} (same : SameRows f g)
-    (ready : UniqueDefs f ∧ DefsBelow f ∧ Scoped f) : UniqueDefs g ∧ DefsBelow g ∧ Scoped g := by
+    (ready : UniqueDefs f ∧ DefsBelow f ∧ PScoped f) : UniqueDefs g ∧ DefsBelow g ∧ PScoped g := by
   obtain ⟨unique, below, inScope⟩ := ready
   have defsEq : g.blocks.val.flatMap verifierBlockDefinitions = f.blocks.val.flatMap verifierBlockDefinitions := by
     apply flatMap_of_map
@@ -96,10 +99,9 @@ theorem SameRows.scope_ready {f g : ssa.SsaFunction} (same : SameRows f g)
     obtain ⟨rf, atF, params, instrs⟩ := same.rows j rg atG
     rw [same.types]
     exact below rf (List.mem_of_getElem? atF) v (by simpa [verifierBlockDefinitions, params, instrs] using defined)
-  · intro b rg atG reached k x us atK listed v member
-    have reachedF : Reach f b := path_mono same.edges reached
+  · intro b rg atG k x us atK reached listed v member
     obtain ⟨rf, atF, _, instrs⟩ := same.rows b rg atG
-    exact same.def_before (inScope b rf atF reachedF k x us (instrs ▸ atK) listed v member)
+    exact same.pdef_before (inScope b rf atF k x us (instrs ▸ atK) (same.preach reached) listed v member)
 
 theorem armTargets_return (values : alloc.vec.Vec ssa.ValId) : armTargets (.Return values) = [] := by
   rw [MergeBlocksPreds.armTargets_eq (arms := alloc.vec.Vec.new _) rfl]
@@ -110,19 +112,20 @@ variable {p q : ssa.SsaProgram} {fi : Usize} {arity : U32}
 /-- The worker has the original's rows, up to returns. -/
 theorem AppliedOne.worker_same (out : AppliedOne p q fi arity) : SameRows out.original out.worker := by
   have rows := out.worker_rows
-  refine ⟨out.workerLength, fun j rg at_ => ?_, fun x y edge => ?_, by rw [out.workerHeader]⟩
+  refine ⟨out.workerLength, fun j rg at_ => ?_, fun u w edge => ?_, by rw [out.workerHeader]⟩
   · obtain ⟨rf, atF, params, instrs, _⟩ := rows.rows j rg at_
     exact ⟨rf, atF, params, instrs⟩
-  · obtain ⟨rg, atG, target⟩ := edge
-    obtain ⟨rf, atF, _, instrs, term⟩ := rows.rows x rg atG
+  · obtain ⟨rg, atG, step⟩ := edge
+    obtain ⟨rf, atF, _, instrs, term⟩ := rows.rows u.1 rg atG
     refine ⟨rf, atF, ?_⟩
-    unfold blockTargets exitTargets at target ⊢
-    rw [instrs] at target
-    rcases List.mem_append.mp target with exit | arm
-    · exact List.mem_append_left _ exit
-    · rcases term with same | ⟨values, isReturn⟩
-      · rw [same] at arm
-        exact List.mem_append_right _ arm
+    rw [instrs] at step
+    rw [← out.workerLength]
+    rcases step with fall | exit | ⟨atEnd, arm, zero, inside⟩
+    · exact .inl fall
+    · exact .inr (.inl exit)
+    · refine .inr (.inr ⟨atEnd, ?_, zero, inside⟩)
+      rcases term with same | ⟨values, isReturn⟩
+      · rwa [same] at arm
       · rw [isReturn, armTargets_return] at arm
         cases arm
 
@@ -133,48 +136,21 @@ theorem push_all_new (args : alloc.vec.Vec ssa.ValId) :
     (by simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val])
   exact ⟨r, by unfold opt.ir.push_all; exact run, by simpa [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] using val⟩
 
-/-- A definition before a site before a position is before the position. -/
-theorem DefBefore.trans_site {g : ssa.SsaFunction} {e : ssa.ValId} {m km b k : Nat} (reached : Reach g b)
-    (first : DefBefore g e m km) (second : (m = b ∧ km < k) ∨ (m ≠ b ∧ Dom g m b)) : DefBefore g e b k := by
-  obtain ⟨b', p, defines, order⟩ := first
-  refine ⟨b', p, defines, ?_⟩
-  cases p with
-  | none =>
-    have order' : (b' = m ∧ 0 < km + 1) ∨ (b' ≠ m ∧ Dom g b' m) := by
-      rcases order with ⟨same, _⟩ | far
-      · exact .inl ⟨same, by omega⟩
-      · exact .inr far
-    have second' : (m = b ∧ km + 1 < k + 1) ∨ (m ≠ b ∧ Dom g m b) := by
-      rcases second with ⟨same, lt⟩ | far
-      · exact .inl ⟨same, by omega⟩
-      · exact .inr far
-    rcases order_trans reached order' second' with ⟨same, _⟩ | far
-    · exact .inl ⟨same, fun _ none => by cases none⟩
-    · exact .inr far
-  | some kd =>
-    have order' : (b' = m ∧ kd < km) ∨ (b' ≠ m ∧ Dom g b' m) := by
-      rcases order with ⟨same, lt⟩ | far
-      · exact .inl ⟨same, lt kd rfl⟩
-      · exact .inr far
-    rcases order_trans reached order' second with ⟨same, lt⟩ | far
-    · exact .inl ⟨same, fun _ found => by cases found; exact lt⟩
-    · exact .inr far
-
 /-- **The worker keeps terminator reads in scope.** A converted return reads
-the operands of the tuple constructor that defines the returned value, which
-comes before the return and reads them in scope. -/
+the operands of the tuple constructor that defines the returned value: its
+site dominates the return, and it reads them in scope. -/
 theorem AppliedOne.worker_term_scoped (out : AppliedOne p q fi arity) (ready : ScopeReady out.original) :
-    TermScoped out.worker := by
+    PTermScoped out.worker := by
   obtain ⟨unique, _, inScope, termScoped, small⟩ := ready
   have same := out.worker_same
   intro b rg atG reachedW us listed v member
-  have reached : Reach out.original b := path_mono same.edges reachedW
+  have reached := same.preach reachedW
   obtain ⟨rf, atF, _, instrs⟩ := same.rows b rg atG
   obtain ⟨edited, atE, ret⟩ := out.returnRows b rf atF
   rw [atG] at atE
   cases Option.some.inj atE
-  rw [instrs]
-  apply same.def_before
+  rw [instrs] at reached ⊢
+  apply same.pdef_before
   cases ret with
   | retained _ => exact termScoped b _ atF reached us listed v member
   | @elements value values elems isReturn single lookup _ =>
@@ -182,7 +158,7 @@ theorem AppliedOne.worker_term_scoped (out : AppliedOne p q fi arity) (ready : S
     rw [FactOperands.append_uses listed] at member
     simp only [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] at member
     obtain ⟨us0, listed0, val0⟩ := push_all_new values
-    have readsValue : DefBefore out.original value b rf.instrs.val.length :=
+    have readsValue : PDefBefore out.original value (b, rf.instrs.val.length) :=
       termScoped b rf atF reached us0 (by rw [isReturn]; exact listed0) value (by rw [val0, single]; simp)
     obtain ⟨block, index, row, dst, stack, entry, rowAt, instrAt⟩ := tuple_elems_sound lookup
     obtain ⟨bb, ii, row', x, bVal, iVal, rowAt', instrAt', defined⟩ :=
@@ -205,20 +181,14 @@ theorem AppliedOne.worker_term_scoped (out : AppliedOne p q fi arity) (ready : S
     subst defined
     have definesT : Defines out.original value block.val (some index.val) :=
       ⟨row, _, rowAt, instrAt, by simp [verifierDestinations]⟩
-    obtain ⟨b', p, defines, order⟩ := readsValue
-    obtain ⟨rfl, rfl⟩ := SinkLayout.Defines.unique unique defines definesT
-    have orderT : (block.val = b ∧ index.val < rf.instrs.val.length) ∨ (block.val ≠ b ∧ Dom out.original block.val b) := by
-      rcases order with ⟨same, lt⟩ | far
-      · exact .inl ⟨same, lt _ rfl⟩
-      · exact .inr far
-    have reachedT : Reach out.original block.val := by
-      rcases orderT with ⟨same, _⟩ | ⟨_, dom⟩
-      · exact same ▸ reached
-      · exact reach_of_dom reached dom
+    obtain ⟨b', p, defines, dom⟩ := readsValue
+    obtain ⟨sameB, sameP⟩ := SinkLayout.Defines.unique unique defines definesT
+    subst sameB sameP
+    have reachedT : PReach out.original (block.val, index.val) := (reached.of_dom dom).pred
     obtain ⟨usT, listedT, valT⟩ := push_all_new elems
-    have readsElem := inScope block.val row rowAt reachedT index.val _ usT instrAt
+    obtain ⟨b'', p'', definesE, domE⟩ := inScope block.val row rowAt index.val _ usT instrAt reachedT
       (by simp only [opt.ir.instr_uses]; exact listedT) v (by rw [valT]; exact member)
-    exact DefBefore.trans_site reached readsElem orderT
+    exact ⟨b'', p'', definesE, (dom_succ domE).trans dom⟩
 
 /-- **The installed wrapper is scope-ready**, given room for its values. -/
 theorem TupleWrapper.scope_ready {original wrapper : ssa.SsaFunction} {wid : Usize}
@@ -264,7 +234,7 @@ theorem TupleWrapper.scope_ready {original wrapper : ssa.SsaFunction} {wid : Usi
     exact List.nodup_range
   · intro row rowMember v defined
     exact member v (defsIs ▸ List.mem_flatMap.mpr ⟨row, rowMember, defined⟩)
-  · intro b row at_ _ k x us atK listed v used
+  · intro b row at_ k x us atK _ listed v used
     rw [code.blockShape] at at_
     have b0 : b = 0 := by
       have := (List.getElem?_eq_some_iff.mp at_).1
@@ -281,7 +251,7 @@ theorem TupleWrapper.scope_ready {original wrapper : ssa.SsaFunction} {wid : Usi
       simp only [opt.ir.instr_uses] at listed
       rw [FactOperands.append_uses listed] at used
       simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] at used
-      exact ⟨0, none, ⟨_, entry, used⟩, .inl ⟨rfl, fun _ none => by cases none⟩⟩
+      exact ⟨0, none, ⟨_, entry, used⟩, dom_refl _⟩
     | 1, atK =>
       simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at atK
       subst atK
@@ -295,7 +265,7 @@ theorem TupleWrapper.scope_ready {original wrapper : ssa.SsaFunction} {wid : Usi
       rw [FactOperands.append_uses listed] at used
       simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] at used
       refine ⟨0, some 0, ⟨_, .CallDirect code.results (UScalar.cast .U32 wid) code.params none, entry, ?_, ?_⟩,
-        .inl ⟨rfl, fun _ found => by cases found; omega⟩⟩
+        dom_pred⟩
       · simp [code.instructionsShape]
       · simpa [verifierDestinations] using used
     | k + 3, atK => simp at atK
@@ -312,9 +282,11 @@ theorem TupleWrapper.scope_ready {original wrapper : ssa.SsaFunction} {wid : Usi
     rw [FactOperands.append_uses listed] at used
     simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val, code.retShape] at used
     subst used
-    refine ⟨0, some 2, ⟨_, .MakeTuple code.boxedId code.results false, entry, ?_, by simp [verifierDestinations]⟩,
-      .inl ⟨rfl, fun _ found => by cases found; simp [code.instructionsShape]⟩⟩
-    simp [code.instructionsShape]
+    have three : code.instructions.val.length = 3 := by simp [code.instructionsShape]
+    refine ⟨0, some 2, ⟨_, .MakeTuple code.boxedId code.results false, entry, ?_, by simp [verifierDestinations]⟩, ?_⟩
+    · simp [code.instructionsShape]
+    · simp only [three, site]
+      exact dom_refl _
   · refine ⟨by rw [code.blockShape]; simp, fun row member => ?_⟩
     rw [code.blockShape] at member
     simp only [List.mem_singleton] at member

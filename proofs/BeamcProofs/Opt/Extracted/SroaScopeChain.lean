@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.Extracted.SroaDefSites
+import BeamcProofs.Opt.Extracted.SroaPosEditScope
 /-
   The call edits of one application keep definitions unique and reads in
   scope.
@@ -18,17 +18,17 @@ namespace BeamcProofs.Opt.Extracted.Sroa
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
-open SinkLayout (UniqueDefs Scoped)
+open SinkLayout (UniqueDefs)
 
 /-- A function's rows and instructions are indexed within `u32`. -/
 def Small (g : ssa.SsaFunction) : Prop :=
   g.blocks.val.length < 2 ^ 32 ∧ ∀ blk ∈ g.blocks.val, blk.instrs.val.length < 2 ^ 32
 
 /-- A function's definitions are unique and below its value count, its
-instruction and terminator reads are in scope, and it is indexed within
-`u32`. -/
+instruction and terminator reads are in scope at positions, and it is
+indexed within `u32`. -/
 def ScopeReady (g : ssa.SsaFunction) : Prop :=
-  UniqueDefs g ∧ DefsBelow g ∧ Scoped g ∧ TermScoped g ∧ Small g
+  UniqueDefs g ∧ DefsBelow g ∧ PScoped g ∧ PTermScoped g ∧ Small g
 
 /-- Every function of the table is scope-ready. -/
 def AllScopeReady (fs : Functions) : Prop := ∀ g ∈ fs.val, ScopeReady g
@@ -69,8 +69,8 @@ theorem CallEdit.scope_ready {before after : Functions} {tuple : ssa.ValId}
   intro g member
   rcases edit.after_member member with rfl | old
   · exact ⟨edit.unique_defs unique below room, edit.defs_below below room,
-      edit.scoped unique below room recorded inScope,
-      edit.term_scoped unique below room recorded inScope termScoped, edit.small small⟩
+      edit.pos_scoped unique below room recorded inScope,
+      edit.pos_term_scoped unique below room recorded inScope termScoped, edit.small small⟩
   · exact ready g old
 
 /-- **A caller scan keeps the table scope-ready.** -/
