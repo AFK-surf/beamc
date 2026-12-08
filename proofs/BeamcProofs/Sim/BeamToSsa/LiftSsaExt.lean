@@ -26,6 +26,15 @@ def exceptionClass (tag : U64) : Option ExcClass :=
   | 3 => some .exit
   | _ => none
 
+/-- Integer and bitstring construction segments take a value and an explicit
+size operand. The native flag is left outside this endian-independent bridge. -/
+private def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
+  match segment.kind, segment.flags.val with
+  | .Integer, 0 => some (.integer (.fromOperand segment.unit.val) .big)
+  | .Integer, 2 => some (.integer (.fromOperand segment.unit.val) .little)
+  | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
+  | _, _ => none
+
 def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
   match CoreToFullSsa.prim op with
   | some old => some (.reference old)
@@ -37,6 +46,8 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TypeTest .NonEmptyList => some .isCons
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
+    | .BsCreateBin _ segments =>
+      (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
 
