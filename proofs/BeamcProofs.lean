@@ -94,6 +94,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftTryClosure
 import BeamcProofs.Sim.BeamToSsa.LiftSelectApply
 import BeamcProofs.Sim.BeamToSsa.LiftCatchArity
 import BeamcProofs.Sim.BeamToSsa.LiftMapUpdate
+import BeamcProofs.Sim.BeamToSsa.LiftMapMulti
 import BeamcProofs.Sim.BeamToSsa.LiftMapExact
 import BeamcProofs.Sim.BeamToSsa.LiftNestedRaise
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryMatch
