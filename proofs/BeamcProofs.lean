@@ -341,6 +341,7 @@ import BeamcProofs.Opt.FullPassSound.All12.DceStageExample
 import BeamcProofs.Opt.FullPassSound.All12.LicmStageExample
 import BeamcProofs.Opt.FullPassSound.All12.PeepholeStageExample
 import BeamcProofs.Opt.FullPassSound.All12.SinkLiteralStageExample
+import BeamcProofs.Opt.FullPassSound.All12.UnboxStaticStageExample
 import BeamcProofs.Opt.Extracted.SinkLowering
 import BeamcProofs.Opt.Extracted.SinkVerified
 import BeamcProofs.Opt.Extracted.SinkReads
