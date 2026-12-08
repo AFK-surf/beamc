@@ -79,9 +79,7 @@ theorem ScannedKeySite.cached_match {firstRow firstColumn : Std.U32} {representa
     (accepted : ssa.verify.verify_code f = ok 0#u8)
     (built : opt.cfg.build_seg f = ok segments)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize segments.total) starts.deref edges.deref =
-        ok (segments.dom_pre, segments.dom_last) → edges.val.length < 2 ^ 32)
+    (gvnEdgesFit : SegmentEdgesFit f segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (available : segments.available f (.Instr firstRow firstColumn) row column = ok true)
     {process : Process World} {args : List FullVal} {callers : List Continuation} {previous : State World}
@@ -130,9 +128,7 @@ theorem ScannedKeySite.alias_of_match {firstRow firstColumn : Std.U32} {represen
     (accepted : ssa.verify.verify_code f = ok 0#u8)
     (built : opt.cfg.build_seg f = ok segments)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize segments.total) starts.deref edges.deref =
-        ok (segments.dom_pre, segments.dom_last) → edges.val.length < 2 ^ 32)
+    (gvnEdgesFit : SegmentEdgesFit f segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (available : segments.available f (.Instr firstRow firstColumn) row column = ok true) :
     ReferenceValueAlias code runtime destination representative := by

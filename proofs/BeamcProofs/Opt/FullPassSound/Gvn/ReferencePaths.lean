@@ -399,16 +399,13 @@ theorem ReferenceFunctionCode.checked_dominates {program : Program} {f : ssa.Ssa
     (code : ReferenceFunctionCode program f base)
     (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (edgesFit : SegmentEdgesFit f graph)
     (checked : graph.dominates (UScalar.cast .Usize definition) (UScalar.cast .Usize use) = ok true)
     (useAt : referenceSegment f base pc use) :
     definition = 0#u32 ∨ ¬Relation.ReflTransGen
       (fun source target => (∃ writes, code.cfg.edge source target writes) ∧
         ¬referenceSegment f base target definition) base pc := by
-  obtain ⟨starts, edges, numbered, describes⟩ := production_checked_source_dominates built checked
-  rcases describes (edgesFit starts edges numbered) with root | dominates
+  rcases production_checked_source_dominates_bounded built edgesFit checked with root | dominates
   · exact .inl root
   · refine .inr fun avoids => ?_
     obtain ⟨last, assigned, path⟩ := code.project_avoiding built fits avoids
@@ -455,9 +452,7 @@ theorem ReferenceFunctionCode.checked_run_visits {program : Program} {f : ssa.Ss
     (code : ReferenceFunctionCode program f base)
     (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (edgesFit : SegmentEdgesFit f graph)
     (checked : graph.dominates (UScalar.cast .Usize definition) (UScalar.cast .Usize use) = ok true)
     (useAt : referenceSegment f base state.frame.point.pc use)
     (run : FunctionRun code.cfg runtime program process args callers state) :
@@ -962,9 +957,7 @@ theorem ReferenceFunctionCode.available_run_step {program : Program} {f : ssa.Ss
     (code : ReferenceFunctionCode program f base)
     (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (edgesFit : SegmentEdgesFit f graph)
     (atUse : f.blocks.val[useRow.val]? = some useBlock)
     (inside : useIndex.val < useBlock.instrs.val.length)
     (observed : state.frame.point.pc = blockPc f base useRow.val + useIndex.val)
@@ -1320,9 +1313,7 @@ theorem ReferenceFunctionCode.available_dominates_pc {program : Program} {f : ss
     (code : ReferenceFunctionCode program f base)
     (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (edgesFit : SegmentEdgesFit f graph)
     (atUse : f.blocks.val[useRow.val]? = some useBlock)
     (inside : useIndex.val < useBlock.instrs.val.length)
     (available : graph.available f (.Instr defRow defIndex) useRow useIndex = ok true) :

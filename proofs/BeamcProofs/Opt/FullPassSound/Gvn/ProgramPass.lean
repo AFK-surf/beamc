@@ -20,9 +20,7 @@ variable {input optimized : ssa.SsaProgram} {index : Usize} {removed : U32}
 structure GvnInputDomain (run : GvnExecution input optimized index removed) : Prop where
   checked : ssa.verify.verify_code run.original = .ok 0#u8
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
-  gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
-    opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
-      .ok (run.segments.dom_pre, run.segments.dom_last) → edges.val.length < 2 ^ 32
+  gvnEdgesFit : SegmentEdgesFit run.original run.segments
   verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = .ok graph →
     graph.slist.val.length < 2 ^ 32
 

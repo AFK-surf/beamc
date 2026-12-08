@@ -3,7 +3,7 @@ import BeamcProofs.Opt.Extracted.PipelineDriverChecks
 import BeamcProofs.Opt.Extracted.WellFormed
 import BeamcProofs.Opt.Extracted.FactReadScope
 import BeamcProofs.Opt.Extracted.SinkSimulation
-import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPass
+import BeamcProofs.Opt.Extracted.GvnStage
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 
@@ -60,15 +60,13 @@ theorem GvnDriverSite.of_checked {World : Type} {ctx : DriverProjection World}
     (after : CoreToFullSsa.program q (run.pcLayout.exports (ctx.external p)) = some (ctx.program q))
     (exports : ReferenceExternalEntries p (ctx.external p))
     (verified : opt.verify_all p = ok true) (bounds : FactReadScope.IndexBounds p)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
-        ok (run.segments.dom_pre, run.segments.dom_last) → edges.val.length < 2 ^ 32)
+    (gvnEdgesFit : FullPassSound.Gvn.SegmentEdgesFit run.original run.segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph →
       graph.slist.val.length < 2 ^ 32)
     (runtimeLink : (ctx.program p).RuntimeLinked runtime) (entry : DriverCall ctx p q) :
     Nonempty (GvnDriverSite ctx runtime run) := by
-  obtain ⟨selected⟩ := run.selected_code before after
-  exact ⟨⟨⟨ctx.external p, before, after, exports, selected⟩,
+  obtain ⟨linked⟩ := run.linked_after before after exports
+  exact ⟨⟨linked,
     ⟨verify_all_function verified run.sourceAt, bounds.instructions _ (List.mem_of_getElem? run.sourceAt),
       gvnEdgesFit, verifierEdgesFit⟩, runtimeLink, entry⟩⟩
 

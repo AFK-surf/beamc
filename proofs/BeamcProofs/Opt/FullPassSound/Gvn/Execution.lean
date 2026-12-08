@@ -129,9 +129,7 @@ theorem GvnExecution.marked_definition_step {input optimized : ssa.SsaProgram} {
     (observed : state.frame.point.pc = blockPc gvn.original base row.val + column.val)
     (run : FunctionRun code.cfg runtime program process args callers state)
     (fits : instructionCount gvn.original.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize gvn.segments.total) starts.deref edges.deref =
-        ok (gvn.segments.dom_pre, gvn.segments.dom_last) → edges.val.length < 2 ^ 32) :
+    (edgesFit : SegmentEdgesFit gvn.original gvn.segments) :
     ∃ (entry : opt.gvn.Entry) (previous continuation : State World) (writes : List Nat),
       EntryOrigin gvn.original entry ∧
       FunctionRun code.cfg runtime program process args callers previous ∧
@@ -191,9 +189,7 @@ theorem GvnExecution.marked_representative_defined {input optimized : ssa.SsaPro
     (observed : state.frame.point.pc = blockPc gvn.original base row.val + column.val)
     (run : FunctionRun code.cfg runtime program process args callers state)
     (fits : instructionCount gvn.original.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize gvn.segments.total) starts.deref edges.deref =
-        ok (gvn.segments.dom_pre, gvn.segments.dom_last) → edges.val.length < 2 ^ 32) :
+    (edgesFit : SegmentEdgesFit gvn.original gvn.segments) :
     ∃ (entry : opt.gvn.Entry) (value : FullVal), EntryOrigin gvn.original entry ∧
       state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val entry.val) = some value := by
   obtain ⟨entry, previous, fresh, writes, origin, _, atPrevious, advance, didWrite, edge, suffix⟩ :=
@@ -223,9 +219,7 @@ theorem GvnExecution.marked_representative_available {input optimized : ssa.SsaP
     (observed : state.frame.point.pc = blockPc gvn.original base row.val + column.val)
     (run : ReferenceRun code.cfg runtime program process args callers state)
     (fits : instructionCount gvn.original.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize gvn.segments.total) starts.deref edges.deref =
-        ok (gvn.segments.dom_pre, gvn.segments.dom_last) → edges.val.length < 2 ^ 32)
+    (gvnEdgesFit : SegmentEdgesFit gvn.original gvn.segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments gvn.original = ok graph →
       graph.slist.val.length < 2 ^ 32) :
     ∃ (entry : opt.gvn.Entry) (body : PrimBlock),

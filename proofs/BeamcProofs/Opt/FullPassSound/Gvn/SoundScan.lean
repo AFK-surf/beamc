@@ -62,9 +62,7 @@ private structure ScanHypotheses (f : ssa.SsaFunction) (segments : opt.cfg.SegCf
   verified : ssa.verify.verify_code f = ok 0#u8
   built : opt.cfg.build_seg f = ok segments
   instructionsFit : instructionCount f.blocks.val < 2 ^ 32
-  gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-    opt.cfg.dom_intervals (UScalar.cast .Usize segments.total) starts.deref edges.deref =
-      ok (segments.dom_pre, segments.dom_last) → edges.val.length < 2 ^ 32
+  gvnEdgesFit : SegmentEdgesFit f segments
   verifierEdgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32
 
 open Extracted.CoreToFullSsa (blockPc slot)
@@ -398,9 +396,7 @@ theorem GvnExecution.scan_certified {program : Program} {base : Nat} {runtime : 
     (code : ReferenceFunctionCode program execution.original base)
     (checked : ssa.verify.verify_code execution.original = ok 0#u8)
     (fits : instructionCount execution.original.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize execution.segments.total) starts.deref edges.deref =
-        ok (execution.segments.dom_pre, execution.segments.dom_last) → edges.val.length < 2 ^ 32)
+    (gvnEdgesFit : SegmentEdgesFit execution.original execution.segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments execution.original = ok graph →
       graph.slist.val.length < 2 ^ 32) :
     ScopedAliases code runtime execution.resolved ∧ CachedDeletionMarks code runtime execution.marks ∧
