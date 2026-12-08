@@ -451,7 +451,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
                   rcases hregs.boxShadowInv arg sArg hknA hka (havFn sArg (env.boxDef_of_kind_box haLt hka)) with hnone | ⟨a', ht', hs'⟩
                   · rw [hnone] at htA; cases htA
                   · rw [ht'] at htA; cases Option.some.inj htA; exact hs'
-                | No | Const _ | Arith _ _ _ | Param =>
+                | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
                   have hnbA : ∀ r0, edit.analysis.kinds.val[arg.val]? ≠ some (.Box r0) := by
                     intro r0 h; rw [hka] at h; cases h
                   rcases hregs.shadowInv arg sArg hknA hnbA hsA with hnone | ⟨a', ht', hs'⟩

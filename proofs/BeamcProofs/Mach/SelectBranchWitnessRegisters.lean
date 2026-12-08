@@ -9,8 +9,6 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2500000
 set_option cbv.maxSteps 2400000
 
-private def phantoms : alloc.vec.Vec Bool := vec [false, false, false, false]
-
 theorem phantomRun : mach.phantom_values subtractFunc plan = ok phantoms := by
   selector_eval
 

@@ -56,6 +56,7 @@ theorem local_candidate_activation
     (seeds : ∀ id ∈ code.entry.params.val,
       ∃ seed learned, opt.facts.Facts.val installed fi id = ok seed ∧
         candidate.val[id.val]? = some learned ∧ opt.facts.leq seed learned = ok true)
+    (candidateFits : ∀ fact ∈ candidate.val, FactWellFormed fact)
     (reached : ProgramReachable runtime program state)
     (history : ReachableReferenceRun code.cfg runtime program process args callers state) :
     Nonempty (CheckedActivation code candidate.deref defs.deref state) := by
@@ -70,7 +71,7 @@ theorem local_candidate_activation
     opcode found checked adjacent id value scope read
   exact ScopedFacts.commit_checked_instruction verified fits rows edgesFit found link
     active.pc.symm adjacent prior edge transfer observed beforeReached afterReached (fun {_ _} => active.known)
-    checked domain builtins
+    candidateFits checked domain builtins
     (fun same destination scope read => returned active.point.atRow (same ▸ found) destination
       ⟨rfl, _, process, args, callers, after, rfl, afterReached,
         .take prior beforeReached transfer observed edge, scope, read⟩)

@@ -48,7 +48,8 @@ theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
     (hcheck : opt.facts.check p w = ok facts)
     (hclosed : Fold.FoldExternalEntries p external)
     (hchecks : ∀ {World : Type} (runtime : Runtime World), contract runtime →
-      FactSoundness.RuntimeReplayInputs p w facts runtime source) :
+      FactSoundness.RuntimeReplayInputs p w facts runtime source)
+    (noBitOrFix : ∀ f, p.functions.val[fi.val]? = some f → NoBitOrFix f facts fi) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofUnboxIntsRuntime run hsrc htgt {
     idMatchesIndex := fun _ _ hf => FactSoundness.program_function_indices bounds hwf hf,
@@ -63,6 +64,7 @@ theorem ProductionOptStage.ofUnboxIntsVerified {contract : ProgramPassContract}
     usesInBounds := fun f hf => Unbox.verified_operands_in_bounds (hverify f hf)
     boxReuseDom := fun f hf =>
       ⟨IntBoxReuseDom.ofVerifyCode (hverify f hf) (hinstrSumBound f hf) (defsUnique f hf)⟩
+    noBitOrFix
   } (fun runtime hc edit env => by
     have hfid : edit.analysis.original.id.val = fi.val :=
       FactSoundness.program_function_indices bounds hwf edit.analysis.originalAt
@@ -154,7 +156,8 @@ theorem ProductionOptStage.ofUnboxIntsCheckFn {contract : ProgramPassContract}
           ∃ vfA loA hiA,
             opt.facts.Facts.val facts fi arg = ok vfA ∧
             opt.facts.int_range vfA = ok (some (loA, hiA)) ∧
-            loR.val ≤ loA.val ∧ hiA.val ≤ hiR.val) :
+            loR.val ≤ loA.val ∧ hiA.val ≤ hiR.val)
+    (noBitOrFix : ∀ f, p.functions.val[fi.val]? = some f → NoBitOrFix f facts fi) :
     ProductionOptStage contract source target :=
   ProductionOptStage.ofUnboxIntsConcrete run hsrc htgt {
     idMatchesIndex, entryParamLenEq, exportArityFi, externalNoMod,
@@ -168,6 +171,7 @@ theorem ProductionOptStage.ofUnboxIntsCheckFn {contract : ProgramPassContract}
     usesInBounds := fun f hf => Unbox.verified_operands_in_bounds (hverify f hf)
     boxReuseDom := fun f hf =>
       ⟨IntBoxReuseDom.ofVerifyCode (hverify f hf) (hinstrSumBound f hf) (defsUnique f hf)⟩,
+    noBitOrFix,
     factsInductive := fun f hf => by
       obtain ⟨defs, vals, bits, bad, bad', hdefs, hvals, hbits, hacc, hrun, hcf⟩ := hcheckFn f hf
       exact ⟨IntFactsInductive.ofCheckFunction hf hdefs hvals hbits hacc hrun hcf
@@ -207,6 +211,7 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     (hclosed : Fold.FoldExternalEntries p external)
     (hchecks : ∀ {World : Type} (runtime : Runtime World), contract runtime →
       FactSoundness.RuntimeReplayInputs p w facts runtime source)
+    (noBitOrFix : ∀ f, p.functions.val[fi.val]? = some f → NoBitOrFix f facts fi)
     (hmid : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
       ∃ mid : FullSsa.Program,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.program stages.ints external = some mid ∧
@@ -242,7 +247,7 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     .ofUnboxIntsVerified stages.intRun sourceLink hmidLink
       entryParamLenEq exportArityFi externalNoMod
       valTypesBound defsUnique hverify hinstrSumBound
-      bounds hwf hcheck hclosed hchecks
+      bounds hwf hcheck hclosed hchecks noBitOrFix
   have s2 : ProductionOptStage contract mid target :=
     .ofUnboxFloatsVerified stages.floatRun (by rw [heq]; exact hmidLink) targetLink
       (by rw [heq]; exact midId) (by rw [heq]; exact midEntry)

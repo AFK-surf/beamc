@@ -29,7 +29,8 @@ structure ArithmeticEdit (fi : Usize) (facts : opt.facts.Facts) (shadow : Values
     [arithmeticRow op raw lhs rhs (if proven then none else some deopt), .BoxI64 boxed raw]
 
 set_option maxHeartbeats 1200000 in
-theorem emit_arithmetic {fi i j : Usize} {facts : opt.facts.Facts} {kinds : alloc.vec.Vec opt.spec.Kind}
+theorem emit_arithmetic {fi i j : Usize} {facts facts' : opt.facts.Facts} {fn fn' : ssa.SsaFunction}
+    {kinds : alloc.vec.Vec opt.spec.Kind}
     {speculated : opt.util.BitSet} {shadow subst : Values} {deopt : ssa.BlockId} {input before after : Instructions}
     {instr : ssa.SsaInstr} {defs : Values} {op : U8} {boxed lhs rhs : ssa.ValId}
     (row : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) input i = ok instr)
@@ -38,8 +39,8 @@ theorem emit_arithmetic {fi i j : Usize} {facts : opt.facts.Facts} {kinds : allo
     (member : opt.util.BitSet.contains speculated (UScalar.cast .Usize boxed) = ok true)
     (classified : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice opt.spec.Kind) kinds
       (UScalar.cast .Usize boxed) = ok (.Arith op lhs rhs))
-    (run : opt.spec.spec_one_loop18_loop1.body fi facts kinds speculated shadow deopt subst input before i =
-      ok (.cont (after, j))) : Nonempty (ArithmeticEdit fi facts shadow deopt op boxed lhs rhs before after) := by
+    (run : opt.spec.spec_one_loop18_loop1.body fi kinds speculated shadow deopt subst input facts fn before i =
+      ok (.cont (facts', fn', after, j))) : Nonempty (ArithmeticEdit fi facts shadow deopt op boxed lhs rhs before after) := by
   have size : defs.len = 1#usize := by
     apply UScalar.eq_of_val_eq
     simp [singleton]
@@ -50,7 +51,7 @@ theorem emit_arithmetic {fi i j : Usize} {facts : opt.facts.Facts} {kinds : allo
     member, classified, ↓reduceIte] at run
   split at run
   · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨_, _⟩, edit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _, _, _⟩, edit, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, finalized, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     cases Result.ok_injective run
@@ -102,7 +103,8 @@ set_option maxHeartbeats 1200000 in
 /-- A fact-classified fixnum producer still executes its original row
 with substituted operands. Its extra unbox has the same deopt target as
 the checked arithmetic in the fast loop. -/
-theorem emit_fixed {fi i j : Usize} {facts : opt.facts.Facts} {kinds : alloc.vec.Vec opt.spec.Kind}
+theorem emit_fixed {fi i j : Usize} {facts facts' : opt.facts.Facts} {fn fn' : ssa.SsaFunction}
+    {kinds : alloc.vec.Vec opt.spec.Kind}
     {speculated : opt.util.BitSet} {shadow subst : Values} {deopt : ssa.BlockId} {input before after : Instructions}
     {instr : ssa.SsaInstr} {defs : Values} {boxed : ssa.ValId}
     (row : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) input i = ok instr)
@@ -111,8 +113,8 @@ theorem emit_fixed {fi i j : Usize} {facts : opt.facts.Facts} {kinds : alloc.vec
     (member : opt.util.BitSet.contains speculated (UScalar.cast .Usize boxed) = ok true)
     (classified : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice opt.spec.Kind) kinds
       (UScalar.cast .Usize boxed) = ok .Fix)
-    (run : opt.spec.spec_one_loop18_loop1.body fi facts kinds speculated shadow deopt subst input before i =
-      ok (.cont (after, j))) :
+    (run : opt.spec.spec_one_loop18_loop1.body fi kinds speculated shadow deopt subst input facts fn before i =
+      ok (.cont (facts', fn', after, j))) :
     ∃ copied raw, opt.ir.instr_subst_uses instr subst.deref = ok copied ∧
       shadow.val[(UScalar.cast .Usize boxed).val]? = some raw ∧
       after.val = before.val ++ [copied, .UnboxI64 raw boxed deopt] := by
@@ -126,7 +128,7 @@ theorem emit_fixed {fi i j : Usize} {facts : opt.facts.Facts} {kinds : alloc.vec
     member, classified, ↓reduceIte] at run
   split at run
   · obtain ⟨copied, substituted, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨_, _⟩, edit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _, _, _⟩, edit, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, finalized, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     cases Result.ok_injective run
@@ -142,15 +144,16 @@ theorem emit_fixed {fi i j : Usize} {facts : opt.facts.Facts} {kinds : alloc.vec
 
 /-- The fast rewrite copies the actual reduction check, including its
 requested charge. The generic clone also leaves it unchanged on remapping. -/
-theorem emit_reds_check {fi i j : Usize} {facts : opt.facts.Facts} {kinds : alloc.vec.Vec opt.spec.Kind}
+theorem emit_reds_check {fi i j : Usize} {facts facts' : opt.facts.Facts} {fn fn' : ssa.SsaFunction}
+    {kinds : alloc.vec.Vec opt.spec.Kind}
     {speculated : opt.util.BitSet} {shadow subst : Values} {deopt : ssa.BlockId} {input before after : Instructions}
     {count : U32}
     (row : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) input i = ok (.RedsCheck count))
-    (run : opt.spec.spec_one_loop18_loop1.body fi facts kinds speculated shadow deopt subst input before i =
-      ok (.cont (after, j))) : after.val = before.val ++ [.RedsCheck count] := by
+    (run : opt.spec.spec_one_loop18_loop1.body fi kinds speculated shadow deopt subst input facts fn before i =
+      ok (.cont (facts', fn', after, j))) : after.val = before.val ++ [.RedsCheck count] := by
   have size : (alloc.vec.Vec.new ssa.ValId).len ≠ 1#usize := by decide
   simp only [opt.spec.spec_one_loop18_loop1.body, row, clone_instr, opt.ir.instr_subst_uses,
-    opt.ir.instr_defs, bind_ok, size, ↓reduceIte] at run
+    opt.ir.instr_defs, opt.spec.rewrite_spec_cmp, bind_ok, size, ↓reduceIte] at run
   split at run
   · obtain ⟨_, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run

@@ -6,6 +6,8 @@ open Aeneas Aeneas.Std BeamcCore.Mach BeamcCore.Opt beamc_core
 
 def offsets : Slice U32 := Slice.from [0#u32, 0#u32, 0#u32, 0#u32] (by scalar_tac)
 
+def phantoms : alloc.vec.Vec Bool := vec [false, false, false, false]
+
 def initial : mach.Sel :=
   { prog := subtractProgram, f := subtractFunc, ri := mach.X86_REGS,
     nothrow := flags, target := .LinuxX86_64, locs := subtractLocs, plan

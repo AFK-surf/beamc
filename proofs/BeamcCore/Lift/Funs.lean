@@ -3307,33 +3307,42 @@ def ssa.bifs.BIF_ROWS : Array ssa.bifs.BifEntry 559#usize :=
      } : ssa.bifs.BifEntry)
     ]
 
-/-- [beamc_core::ssa::bifs::compare_bif]:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 611:0-628:1 -/
-def ssa.bifs.compare_bif
-  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.U32) :
+/-- [beamc_core::ssa::bifs::compare_bif_row]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 658:0-674:1 -/
+def ssa.bifs.compare_bif_row
+  (entry : ssa.bifs.BifEntry) (module : Str) (function : Str) (arity : Std.U32)
+  :
   Result Std.I32
   := do
-  let be ← Array.index_usize ssa.bifs.BIF_ROWS index
-  let s ← core.str.Str.as_bytes be.module
+  let s ← core.str.Str.as_bytes entry.module
   let s1 ← core.str.Str.as_bytes module
   let order ← ssa.atoms.cmp_bytes s s1
   if order != 0#i32
   then ok order
   else
-    let s2 ← core.str.Str.as_bytes be.function
+    let s2 ← core.str.Str.as_bytes entry.function
     let s3 ← core.str.Str.as_bytes function
     let order1 ← ssa.atoms.cmp_bytes s2 s3
     if order1 != 0#i32
     then ok order1
     else
-      let i ← lift (UScalar.cast .U32 be.arity)
+      let i ← lift (UScalar.cast .U32 entry.arity)
       if i < arity
       then ok (-1)#i32
       else
-        let i1 ← lift (UScalar.cast .U32 be.arity)
+        let i1 ← lift (UScalar.cast .U32 entry.arity)
         if i1 > arity
         then ok 1#i32
         else ok 0#i32
+
+/-- [beamc_core::ssa::bifs::compare_bif]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 676:0-678:1 -/
+def ssa.bifs.compare_bif
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.U32) :
+  Result Std.I32
+  := do
+  let be ← Array.index_usize ssa.bifs.BIF_ROWS index
+  ssa.bifs.compare_bif_row be module function arity
 
 /-- [beamc_core::ssa::bifs::is_otp_bif]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 595:4-609:1
@@ -3375,6 +3384,127 @@ def ssa.bifs.is_otp_bif_loop
 @[reducible]
 def ssa.bifs.is_otp_bif (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
   ssa.bifs.is_otp_bif_loop m f a 0#usize ssa.bifs.BIF_COUNT
+
+/-- [beamc_core::ssa::bifs::DIRECT_FAST_BIF_COUNT]
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 617:0-617:40 -/
+@[global_simps, irreducible]
+def ssa.bifs.DIRECT_FAST_BIF_COUNT : Std.Usize := 14#usize
+
+/-- [beamc_core::ssa::bifs::DIRECT_FAST_BIFS]
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 619:0-634:2 -/
+@[global_simps, irreducible]
+def ssa.bifs.DIRECT_FAST_BIFS : Array ssa.bifs.BifEntry 14#usize :=
+  Array.make 14#usize [
+    ({
+       module := (toStr "binary"),
+       function := (toStr "bin_to_list"),
+       arity := 1#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "bin_to_list"),
+       arity := 2#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "bin_to_list"),
+       arity := 3#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "atom_to_binary"),
+       arity := 1#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_atom"),
+       arity := 1#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_existing_atom"),
+       arity := 1#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_integer"),
+       arity := 1#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "binary_to_integer"),
+       arity := 2#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_integer"),
+       arity := 1#u8
+     } : ssa.bifs.BifEntry),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_integer"),
+       arity := 2#u8
+     } : ssa.bifs.BifEntry),
+    ({ module := (toStr "maps"), function := (toStr "get"), arity := 3#u8 } :
+    ssa.bifs.BifEntry),
+    ({ module := (toStr "maps"), function := (toStr "new"), arity := 0#u8 } :
+    ssa.bifs.BifEntry),
+    ({ module := (toStr "maps"), function := (toStr "size"), arity := 1#u8 } :
+    ssa.bifs.BifEntry),
+    ({ module := (toStr "maps"), function := (toStr "to_list"), arity := 1#u8 }
+    : ssa.bifs.BifEntry)
+    ]
+
+/-- [beamc_core::ssa::bifs::compare_direct_fast_bif]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 680:0-682:1 -/
+def ssa.bifs.compare_direct_fast_bif
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.U32) :
+  Result Std.I32
+  := do
+  let be ← Array.index_usize ssa.bifs.DIRECT_FAST_BIFS index
+  ssa.bifs.compare_bif_row be module function arity
+
+/-- [beamc_core::ssa::bifs::is_direct_fast_bif]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 642:4-656:1
+    Visibility: public -/
+@[rust_loop_body]
+def ssa.bifs.is_direct_fast_bif_loop.body
+  (m : Str) (f : Str) (a : Std.U32) (lo : Std.Usize) (hi : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Bool)
+  := do
+  if lo >= hi
+  then ok (done false)
+  else
+    let i ← hi - lo
+    let i1 ← i / 2#usize
+    let mid ← lo + i1
+    let c ← ssa.bifs.compare_direct_fast_bif mid m f a
+    if c < 0#i32
+    then let lo1 ← mid + 1#usize
+         ok (cont (lo1, hi))
+    else if c > 0#i32
+         then ok (cont (lo, mid))
+         else ok (done true)
+
+/-- [beamc_core::ssa::bifs::is_direct_fast_bif]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 642:4-656:1
+    Visibility: public -/
+@[rust_loop]
+def ssa.bifs.is_direct_fast_bif_loop
+  (m : Str) (f : Str) (a : Std.U32) (lo : Std.Usize) (hi : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (lo1, hi1) => ssa.bifs.is_direct_fast_bif_loop.body m f a lo1 hi1)
+    (lo, hi)
+
+/-- [beamc_core::ssa::bifs::is_direct_fast_bif]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 639:0-656:1
+    Visibility: public -/
+@[reducible]
+def ssa.bifs.is_direct_fast_bif
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  ssa.bifs.is_direct_fast_bif_loop m f a 0#usize ssa.bifs.DIRECT_FAST_BIF_COUNT
 
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
     Source: 'crates/beamc-core/src/ssa/lift.rs', lines 30:9-30:14
@@ -5883,7 +6013,7 @@ def ssa.lift.FnLift.lift_map_or_record
   | _ => fail panic
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BsKind> for beamc_core::ssa::BsKind}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 545:29-545:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 562:29-562:38
     Visibility: public -/
 def ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
   (self : ssa.BsKind) (other : ssa.BsKind) : Result Bool := do
@@ -5892,12 +6022,12 @@ def ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
   ok (self1 = other1)
 
 /-- [beamc_core::ssa::BS_FLAG_NATIVE]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 564:0-564:37
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 581:0-581:37
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BS_FLAG_NATIVE : Std.U32 := 16#u32
 
 /-- [beamc_core::ssa::BS_FLAG_LITTLE]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 562:0-562:37
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 579:0-579:37
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BS_FLAG_LITTLE : Std.U32 := 2#u32
 
@@ -25388,28 +25518,33 @@ def ssa.program.resolve_import
   if b
   then ok (core.result.Result.Ok (ssa.program.Callee.Bif mg fg))
   else
-    let b1 ← abi_names.is_closed_world_override s s1 im.arity
+    let b1 ← ssa.bifs.is_direct_fast_bif s s1 im.arity
     if b1
-    then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
+    then ok (core.result.Result.Ok (ssa.program.Callee.Bif mg fg))
     else
-      let i4 ← lift (UScalar.cast .U64 mg)
-      let o ← ssa.atoms.find_pair deferred_modules i4
-      let b2 := core.option.Option.is_some o
+      let b2 ← abi_names.is_closed_world_override s s1 im.arity
       if b2
       then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
       else
-        let r ← ssa.program.pack_mfa mg fg im.arity
-        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-        match cf with
-        | core.ops.control_flow.ControlFlow.Continue val =>
-          let o1 ← ssa.atoms.find_pair exp_keys val
-          match o1 with
-          | none => ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
-          | some fid =>
-            ok (core.result.Result.Ok (ssa.program.Callee.Direct fid))
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            ssa.program.Callee (core.convert.FromSame CompileError) residual
+        let i4 ← lift (UScalar.cast .U64 mg)
+        let o ← ssa.atoms.find_pair deferred_modules i4
+        let b3 := core.option.Option.is_some o
+        if b3
+        then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
+        else
+          let r ← ssa.program.pack_mfa mg fg im.arity
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let o1 ← ssa.atoms.find_pair exp_keys val
+            match o1 with
+            | none =>
+              ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
+            | some fid =>
+              ok (core.result.Result.Ok (ssa.program.Callee.Direct fid))
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              ssa.program.Callee (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::resolve_imports]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs', lines 496:4-501:1 -/

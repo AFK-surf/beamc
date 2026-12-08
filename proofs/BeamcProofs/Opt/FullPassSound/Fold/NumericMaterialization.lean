@@ -61,8 +61,11 @@ private theorem arith_proven_small_operands {op : U8} {left right res : witness.
   cases left <;> simp only [FactsProofs.int_range_eq, bind_ok] at proven
   all_goals try solve | cases Result.ok_injective proven
   case SmallInt al ah =>
-    cases right <;> try (simp only [FactsProofs.int_range_eq, bind_ok] at proven; cases Result.ok_injective proven)
+    cases right
     case SmallInt bl bh => exact ⟨⟨al, ah, rfl⟩, ⟨bl, bh, rfl⟩⟩
+    all_goals
+      simp only [FactsProofs.int_range_eq, bind_ok] at proven
+      cases Result.ok_injective proven
 
 private theorem cleared_overflow_operands {fi : Usize} {facts : opt.facts.Facts}
     {op : I64Op} {dst lhs rhs : ssa.ValId} {failure : ssa.BlockId} {new : ssa.SsaInstr}

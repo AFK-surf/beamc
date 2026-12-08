@@ -81,38 +81,92 @@ structure lower_rt.LowProgram where
   on_load : alloc.vec.Vec ssa.FuncId
   records : alloc.vec.Vec ssa.SsaRecordDef
 
-/-- [beamc_core::mach::SwitchValKind]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11136:0-11143:1
+/-- [beamc_core::mach::TermCmp]
+    Source: 'crates/beamc-core/src/mach.rs', lines 4012:0-4019:1 -/
+@[discriminant isize]
+inductive mach.TermCmp where
+| Exact : mach.TermCmp
+| Arith : mach.TermCmp
+| Lt : mach.TermCmp
+
+/-- [beamc_core::mach::type_guard::GuardTest]
+    Source: 'crates/beamc-core/src/mach/type_guard.rs', lines 118:0-122:1 -/
+@[discriminant isize]
+inductive mach.type_guard.GuardTest where
+| «Type» : ssa.TypeTest → mach.type_guard.GuardTest
+| TupleArity : Std.U32 → mach.type_guard.GuardTest
+| TaggedTuple : Std.U32 → Std.U32 → mach.type_guard.GuardTest
+
+/-- [beamc_core::mach::RegAllocSource]
+    Source: 'crates/beamc-core/src/mach.rs', lines 403:0-410:1
     Visibility: public -/
 @[discriminant isize]
-inductive mach.SwitchValKind where
-| U32 : mach.SwitchValKind
-| I32 : mach.SwitchValKind
-| U64 : mach.SwitchValKind
+inductive mach.RegAllocSource where
+| Witness : mach.RegAllocSource
+| Baseline : mach.RegAllocSource
+| BaselineAfterRejectedWitness : mach.RegAllocSource
 
-/-- [beamc_core::mach::SwitchTableKind]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11146:0-11158:1
+/-- [beamc_core::mach::MachSafepoint]
+    Source: 'crates/beamc-core/src/mach.rs', lines 413:0-416:1
+    Visibility: public -/
+structure mach.MachSafepoint where
+  line : Std.U32
+  roots : alloc.vec.Vec beamc_core.abi.StackMapRoot
+
+/-- [beamc_core::mach::Intervals]
+    Source: 'crates/beamc-core/src/mach.rs', lines 641:0-646:1 -/
+structure mach.Intervals where
+  start : alloc.vec.Vec Std.U32
+  «end» : alloc.vec.Vec Std.U32
+  forced : alloc.vec.Vec Bool
+  max_point : Std.U32
+
+/-- [beamc_core::mach::ScanState]
+    Source: 'crates/beamc-core/src/mach.rs', lines 737:0-750:1 -/
+structure mach.ScanState where
+  reg_busy : alloc.vec.Vec Bool
+  reg_free_from : alloc.vec.Vec Std.U32
+  slot_busy : alloc.vec.Vec Bool
+  slot_free_from : alloc.vec.Vec Std.U32
+  kind : alloc.vec.Vec Std.U8
+  idx : alloc.vec.Vec Std.U32
+  active : alloc.vec.Vec Std.U32
+  track_slots : Bool
+
+/-- [beamc_core::mach::Stamp]
+    Source: 'crates/beamc-core/src/mach.rs', lines 1166:0-1169:1 -/
+structure mach.Stamp where
+  marks : alloc.vec.Vec Std.U32
+  cur : Std.U32
+
+/-- [beamc_core::mach::MLoc]
+    Source: 'crates/beamc-core/src/mach.rs', lines 1418:0-1426:1
     Visibility: public -/
 @[discriminant isize]
-inductive mach.SwitchTableKind where
-| Dense : mach.SwitchTableKind
-| BSearch : Bool → mach.SwitchTableKind
-| Value : Bool → mach.SwitchValKind → mach.SwitchTableKind
+inductive mach.MLoc where
+| Reg : Std.U8 → mach.MLoc
+| Slot : Std.I32 → mach.MLoc
+| Ctx : Std.I32 → mach.MLoc
+| XExtra : Std.I32 → mach.MLoc
 
-/-- [beamc_core::mach::JumpTable]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11161:0-11173:1
-    Visibility: public -/
-structure mach.JumpTable where
-  dispatch : Std.U32
-  kind : mach.SwitchTableKind
-  keys : alloc.vec.Vec Std.U32
-  values : alloc.vec.Vec Std.U64
-  targets : alloc.vec.Vec Std.U32
+/-- [beamc_core::mach::RtArg]
+    Source: 'crates/beamc-core/src/mach.rs', lines 1429:0-1441:1 -/
+@[discriminant isize]
+inductive mach.RtArg where
+| Val : ssa.ValId → mach.RtArg
+| Imm : Std.U64 → mach.RtArg
+| Ctx : mach.RtArg
+| Sym : mach.SymRef → mach.RtArg
+| Desc : Std.U32 → mach.RtArg
+| FrameAddr : Std.I32 → mach.RtArg
+| XReg : Std.U32 → mach.RtArg
+| Reg : Std.U8 → mach.RtArg
 
 /-- [beamc_core::mach::Plan]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1642:0-1662:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 1667:0-1689:1 -/
 structure mach.Plan where
   consts : alloc.vec.Vec (Option Std.U64)
+  lit_idx : alloc.vec.Vec (Option Std.U32)
   skip_def : alloc.vec.Vec Bool
   small : alloc.vec.Vec Bool
   bs_raw_into : alloc.vec.Vec ssa.ValId
@@ -122,8 +176,43 @@ structure mach.Plan where
   npred : alloc.vec.Vec Std.U32
   last_pred : alloc.vec.Vec Std.Usize
 
+/-- [beamc_core::mach::MatchPlan]
+    Source: 'crates/beamc-core/src/mach.rs', lines 1976:0-1980:1 -/
+structure mach.MatchPlan where
+  bs_raw_into : alloc.vec.Vec ssa.ValId
+  unbox_noop : alloc.vec.Vec Bool
+  raw_pos : alloc.vec.Vec Bool
+
+/-- [beamc_core::mach::SwitchValKind]
+    Source: 'crates/beamc-core/src/mach.rs', lines 11597:0-11604:1
+    Visibility: public -/
+@[discriminant isize]
+inductive mach.SwitchValKind where
+| U32 : mach.SwitchValKind
+| I32 : mach.SwitchValKind
+| U64 : mach.SwitchValKind
+
+/-- [beamc_core::mach::SwitchTableKind]
+    Source: 'crates/beamc-core/src/mach.rs', lines 11607:0-11619:1
+    Visibility: public -/
+@[discriminant isize]
+inductive mach.SwitchTableKind where
+| Dense : mach.SwitchTableKind
+| BSearch : Bool → mach.SwitchTableKind
+| Value : Bool → mach.SwitchValKind → mach.SwitchTableKind
+
+/-- [beamc_core::mach::JumpTable]
+    Source: 'crates/beamc-core/src/mach.rs', lines 11622:0-11634:1
+    Visibility: public -/
+structure mach.JumpTable where
+  dispatch : Std.U32
+  kind : mach.SwitchTableKind
+  keys : alloc.vec.Vec Std.U32
+  values : alloc.vec.Vec Std.U64
+  targets : alloc.vec.Vec Std.U32
+
 /-- [beamc_core::mach::Sel]
-    Source: 'crates/beamc-core/src/mach.rs', lines 2100:8-2106:9; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2128:0-2177:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2167:8-2173:9; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2244:1 -/
 structure mach.Sel where
   prog : lower_rt.LowProgram
   f : ssa.SsaFunction
@@ -162,81 +251,50 @@ structure mach.Sel where
   compact_cold : Bool
   elide_entry_reds : Bool
 
-/-- [beamc_core::mach::MLoc]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1418:0-1426:1
-    Visibility: public -/
-@[discriminant isize]
-inductive mach.MLoc where
-| Reg : Std.U8 → mach.MLoc
-| Slot : Std.I32 → mach.MLoc
-| Ctx : Std.I32 → mach.MLoc
-| XExtra : Std.I32 → mach.MLoc
-
-/-- [beamc_core::mach::TermCmp]
-    Source: 'crates/beamc-core/src/mach.rs', lines 3944:0-3951:1 -/
-@[discriminant isize]
-inductive mach.TermCmp where
-| Exact : mach.TermCmp
-| Arith : mach.TermCmp
-| Lt : mach.TermCmp
-
 /-- [beamc_core::mach::MoveRegs]
-    Source: 'crates/beamc-core/src/mach.rs', lines 2440:0-2445:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2507:0-2512:1 -/
 structure mach.MoveRegs where
   sp : Std.U8
   ctx : Std.U8
   s0 : Std.U8
   s1 : Std.U8
 
-/-- [beamc_core::mach::RtArg]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1429:0-1441:1 -/
+/-- [beamc_core::mach::RecolorState]
+    Source: 'crates/beamc-core/src/mach.rs', lines 9708:0-9712:1 -/
+structure mach.RecolorState where
+  witness : BeamcCore.Opt.witness.FuncRegAllocWitness
+  locations : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)
+  tries : Std.Usize
+
+/-- [beamc_core::mach::match_read::Read]
+    Source: 'crates/beamc-core/src/mach/match_read.rs', lines 223:0-228:1 -/
+structure mach.match_read.Read where
+  bits : Std.U8
+  ascii : Bool
+  little : Bool
+  signed : Bool
+
+/-- [beamc_core::mach::bs_bits_ensured::{closure}]
+    Source: 'crates/beamc-core/src/mach.rs', lines 7412:27-7412:86 -/
+def mach.bs_bits_ensured.closure := mach.Sel × ssa.ValId × Std.U64
+
+/-- [beamc_core::mach::match_segment::Size]
+    Source: 'crates/beamc-core/src/mach/match_segment.rs', lines 13:0-17:1 -/
 @[discriminant isize]
-inductive mach.RtArg where
-| Val : ssa.ValId → mach.RtArg
-| Imm : Std.U64 → mach.RtArg
-| Ctx : mach.RtArg
-| Sym : mach.SymRef → mach.RtArg
-| Desc : Std.U32 → mach.RtArg
-| FrameAddr : Std.I32 → mach.RtArg
-| XReg : Std.U32 → mach.RtArg
-| Reg : Std.U8 → mach.RtArg
+inductive mach.match_segment.Size where
+| Bits : Std.U64 → mach.match_segment.Size
+| Rest : Std.U32 → mach.match_segment.Size
+| Variable : Std.U32 → mach.match_segment.Size
 
-/-- [beamc_core::mach::match_read::SmallRange]
-    Source: 'crates/beamc-core/src/mach/match_read.rs', lines 8:0-11:1 -/
-structure mach.match_read.SmallRange where
-  min : Std.I64
-  max : Std.I64
+/-- [beamc_core::mach::match_segment::{beamc_core::mach::match_segment::Size}::of::{closure}::{closure}]
+    Source: 'crates/beamc-core/src/mach/match_segment.rs', lines 39:37-39:57 -/
+@[reducible]
+def mach.match_segment.Size.of.closure.closure := Unit
 
-/-- [beamc_core::mach::byte_scan::ByteClass]
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 20:0-26:1 -/
-structure mach.byte_scan.ByteClass where
-  lower : Std.U8
-  upper : Std.U8
-  omitted : alloc.vec.Vec Std.U8
-  ranges : alloc.vec.Vec (Std.U8 × Std.U8)
-
-/-- [beamc_core::mach::byte_scan::Scan]
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 13:0-18:1 -/
-structure mach.byte_scan.Scan where
-  source : ssa.ValId
-  counter : ssa.ValId
-  reductions : Std.I32
-  «class» : mach.byte_scan.ByteClass
-
-/-- [beamc_core::mach::byte_scan::ScanExit]
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 57:0-61:1 -/
-structure mach.byte_scan.ScanExit where
-  advance : Std.U32
-  scalar : Std.U32
-  full_batch : Option Std.U32
-
-/-- [beamc_core::mach::byte_scan::ScanScratch]
-    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 63:0-68:1 -/
-structure mach.byte_scan.ScanScratch where
-  data : Std.U8
-  temp : Std.U8
-  retained_base : Option Std.U8
-  aux : Option Std.U8
+/-- [beamc_core::mach::match_segment::{beamc_core::mach::match_segment::Size}::of::{closure}]
+    Source: 'crates/beamc-core/src/mach/match_segment.rs', lines 34:32-40:13 -/
+@[reducible]
+def mach.match_segment.Size.of.closure := lower_rt.LowProgram
 
 /-- [beamc_core::mach::match_read::facts::Request]
     Source: 'crates/beamc-core/src/mach/match_facts.rs', lines 12:0-19:1 -/
@@ -271,8 +329,24 @@ inductive mach.match_read.facts.Check where
 | Unknown : mach.match_read.facts.Check
 | Incoming : mach.match_read.facts.Request → mach.match_read.facts.Check
 
+/-- [beamc_core::mach::hot_path::HeapCursor]
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 176:0-182:1 -/
+structure mach.hot_path.HeapCursor where
+  context : Std.U8
+  position : Std.U8
+  remaining : Std.U8
+  base : Std.U8
+  index : Std.U8
+
+/-- [beamc_core::mach::hot_path::HeapRead]
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 257:0-261:1 -/
+structure mach.hot_path.HeapRead where
+  read : mach.match_read.Read
+  dst : ssa.ValId
+  raw : Bool
+
 /-- [beamc_core::mach::MachEmission]
-    Source: 'crates/beamc-core/src/mach.rs', lines 2195:0-2202:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2262:0-2269:1 -/
 structure mach.MachEmission where
   hot : alloc.vec.Vec mach.MachOp
   cold : alloc.vec.Vec mach.MachOp
@@ -280,6 +354,21 @@ structure mach.MachEmission where
   next_label : Std.U32
   propagate : Std.U32
   propagate_used : Bool
+
+/-- [beamc_core::mach::match_read::SmallRange]
+    Source: 'crates/beamc-core/src/mach/match_read.rs', lines 8:0-11:1 -/
+structure mach.match_read.SmallRange where
+  min : Std.I64
+  max : Std.I64
+
+/-- [beamc_core::mach::hot_path::sel_heap_bs::{closure#1}]
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 515:38-515:90 -/
+def mach.hot_path.sel_heap_bs.closure_1 := mach.Sel × Slice ssa.ValId
+
+/-- [beamc_core::mach::hot_path::sel_heap_bs::{closure}]
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 513:22-513:49 -/
+@[reducible]
+def mach.hot_path.sel_heap_bs.closure := Unit
 
 /-- [beamc_core::mach::flatmap::RetryScan]
     Source: 'crates/beamc-core/src/mach/flatmap.rs', lines 324:0-327:1 -/
@@ -313,61 +402,6 @@ structure mach.flatmap.StaticMapKeys where
   keys : Array (Std.U64 × Std.Usize) 8#usize
   wide : Bool
 
-/-- [beamc_core::mach::match_segment::Size]
-    Source: 'crates/beamc-core/src/mach/match_segment.rs', lines 13:0-17:1 -/
-@[discriminant isize]
-inductive mach.match_segment.Size where
-| Bits : Std.U64 → mach.match_segment.Size
-| Rest : Std.U32 → mach.match_segment.Size
-| Variable : Std.U32 → mach.match_segment.Size
-
-/-- [beamc_core::mach::match_segment::{beamc_core::mach::match_segment::Size}::of::{closure}::{closure}]
-    Source: 'crates/beamc-core/src/mach/match_segment.rs', lines 39:37-39:57 -/
-@[reducible]
-def mach.match_segment.Size.of.closure.closure := Unit
-
-/-- [beamc_core::mach::match_segment::{beamc_core::mach::match_segment::Size}::of::{closure}]
-    Source: 'crates/beamc-core/src/mach/match_segment.rs', lines 34:32-40:13 -/
-@[reducible]
-def mach.match_segment.Size.of.closure := lower_rt.LowProgram
-
-/-- [beamc_core::mach::hot_path::HeapCursor]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 172:0-178:1 -/
-structure mach.hot_path.HeapCursor where
-  context : Std.U8
-  position : Std.U8
-  remaining : Std.U8
-  base : Std.U8
-  index : Std.U8
-
-/-- [beamc_core::mach::match_read::Read]
-    Source: 'crates/beamc-core/src/mach/match_read.rs', lines 223:0-228:1 -/
-structure mach.match_read.Read where
-  bits : Std.U8
-  ascii : Bool
-  little : Bool
-  signed : Bool
-
-/-- [beamc_core::mach::hot_path::HeapRead]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 253:0-257:1 -/
-structure mach.hot_path.HeapRead where
-  read : mach.match_read.Read
-  dst : ssa.ValId
-  raw : Bool
-
-/-- [beamc_core::mach::hot_path::sel_heap_bs::{closure#1}]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 511:38-511:90 -/
-def mach.hot_path.sel_heap_bs.closure_1 := mach.Sel × Slice ssa.ValId
-
-/-- [beamc_core::mach::hot_path::sel_heap_bs::{closure}]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 509:22-509:49 -/
-@[reducible]
-def mach.hot_path.sel_heap_bs.closure := Unit
-
-/-- [beamc_core::mach::hot_path::sel_heap_bs_branch::{closure}]
-    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 685:38-685:90 -/
-def mach.hot_path.sel_heap_bs_branch.closure := mach.Sel × Slice ssa.ValId
-
 /-- [beamc_core::mach::type_guard::function_arity_inner::{closure}]
     Source: 'crates/beamc-core/src/mach/type_guard.rs', lines 54:28-54:69 -/
 @[reducible]
@@ -384,14 +418,21 @@ structure mach.hot_path.record_update.RecordRegisters where
   sp : Std.U8
 
 /-- [beamc_core::mach::inline_bif::InlineCall]
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 16:0-30:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 20:0-41:1 -/
 @[discriminant isize]
 inductive mach.inline_bif.InlineCall where
+| SelfPid : mach.inline_bif.InlineCall
+| Hd : mach.inline_bif.InlineCall
+| Tl : mach.inline_bif.InlineCall
+| Not : mach.inline_bif.InlineCall
 | MapSize : mach.inline_bif.InlineCall
 | BinaryPart : mach.inline_bif.InlineCall
+| IntegerToBinary1 : mach.inline_bif.InlineCall
+| BinaryToInteger1 : mach.inline_bif.InlineCall
 | Element : mach.inline_bif.InlineCall
 | TupleSize : mach.inline_bif.InlineCall
 | IsMapKey : mach.inline_bif.InlineCall
+| MapFind : mach.inline_bif.InlineCall
 | MapGet2 : mach.inline_bif.InlineCall
 | MapGet3 : mach.inline_bif.InlineCall
 | MapPut3 : mach.inline_bif.InlineCall
@@ -402,15 +443,11 @@ inductive mach.inline_bif.InlineCall where
 | SmallCmp : mach.Cond → mach.inline_bif.InlineCall
 
 /-- [beamc_core::mach::inline_bif::ResultDest]
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 33:0-36:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 44:0-47:1 -/
 @[discriminant isize]
 inductive mach.inline_bif.ResultDest where
 | Val : ssa.ValId → mach.inline_bif.ResultDest
 | Tail : mach.inline_bif.ResultDest
-
-/-- [beamc_core::mach::bs_bits_ensured::{closure}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 7005:27-7005:86 -/
-def mach.bs_bits_ensured.closure := mach.Sel × ssa.ValId × Std.U64
 
 /-- [beamc_core::mach::peephole::SlotFact]
     Source: 'crates/beamc-core/src/mach/peephole.rs', lines 468:0-475:1 -/
@@ -467,6 +504,54 @@ structure mach.peephole.PeepholeRegs where
   s1 : Std.U8
   first_arg : Std.U8
 
+/-- [beamc_core::mach::SpillRestore]
+    Source: 'crates/beamc-core/src/mach.rs', lines 8822:0-8827:1 -/
+structure mach.SpillRestore where
+  reg : Std.U8
+  offset : Std.I32
+  previous : Std.Usize
+  used : Bool
+
+/-- [beamc_core::mach::JumpTableUses]
+    Source: 'crates/beamc-core/src/mach.rs', lines 8872:0-8875:1 -/
+structure mach.JumpTableUses where
+  targeted : alloc.vec.Vec Bool
+  poisoned : alloc.vec.Vec Bool
+
+/-- [beamc_core::mach::SpillCopies]
+    Source: 'crates/beamc-core/src/mach.rs', lines 8877:0-8887:1 -/
+structure mach.SpillCopies where
+  held : Array Std.I64 64#usize
+  previous : Array Std.Usize 64#usize
+  restores : alloc.vec.Vec mach.SpillRestore
+  ranges : alloc.vec.Vec (Option (Std.Usize × Std.Usize))
+  rejoin_index : alloc.vec.Vec Std.Usize
+  targeted : alloc.vec.Vec Bool
+  poisoned : alloc.vec.Vec Bool
+  jumps : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::mach::EntryValue]
+    Source: 'crates/beamc-core/src/mach.rs', lines 10637:0-10640:1 -/
+@[discriminant isize]
+inductive mach.EntryValue where
+| Arg : Std.U8 → mach.EntryValue
+| Imm : Std.U64 → mach.EntryValue
+
+/-- [beamc_core::mach::EntryGuard]
+    Source: 'crates/beamc-core/src/mach.rs', lines 10643:0-10646:1 -/
+@[discriminant isize]
+inductive mach.EntryGuard where
+| Compare :
+  mach.EntryValue →
+  mach.EntryValue →
+  mach.Cond →
+  mach.EntryGuard
+| Guard : mach.type_guard.GuardTest → Std.U8 → mach.EntryGuard
+
+/-- [beamc_core::mach::hot_path::sel_heap_bs_branch::{closure}]
+    Source: 'crates/beamc-core/src/mach/hot_path.rs', lines 689:38-689:90 -/
+def mach.hot_path.sel_heap_bs_branch.closure := mach.Sel × Slice ssa.ValId
+
 /-- [beamc_core::mach::switch_opt::Run]
     Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 7:0-11:1 -/
 structure mach.switch_opt.Run where
@@ -497,29 +582,52 @@ def mach.switch_opt.select.closure_1 := Std.I32 × Std.U32
     Source: 'crates/beamc-core/src/mach/switch_opt.rs', lines 199:53-199:91 -/
 def mach.switch_opt.select.closure := Std.I32 × Std.U32
 
-/-- [beamc_core::mach::type_guard::GuardTest]
-    Source: 'crates/beamc-core/src/mach/type_guard.rs', lines 118:0-122:1 -/
+/-- [beamc_core::mach::FusedBranch]
+    Source: 'crates/beamc-core/src/mach.rs', lines 8431:0-8438:1 -/
 @[discriminant isize]
-inductive mach.type_guard.GuardTest where
-| «Type» : ssa.TypeTest → mach.type_guard.GuardTest
-| TupleArity : Std.U32 → mach.type_guard.GuardTest
-| TaggedTuple : Std.U32 → Std.U32 → mach.type_guard.GuardTest
+inductive mach.FusedBranch where
+| Guard : mach.type_guard.GuardTest → ssa.ValId → mach.FusedBranch
+| RecvPeek : ssa.ValId → mach.FusedBranch
+| Equality :
+  ssa.ValId →
+  ssa.ValId →
+  mach.TermCmp →
+  Bool →
+  mach.FusedBranch
+| Primitive : mach.FusedBranch
+| TermOrder : mach.FusedBranch
+| Compare : mach.FusedBranch
 
-/-- [beamc_core::mach::RegAllocSource]
-    Source: 'crates/beamc-core/src/mach.rs', lines 403:0-410:1
-    Visibility: public -/
-@[discriminant isize]
-inductive mach.RegAllocSource where
-| Witness : mach.RegAllocSource
-| Baseline : mach.RegAllocSource
-| BaselineAfterRejectedWitness : mach.RegAllocSource
+/-- [beamc_core::mach::byte_scan::ByteClass]
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 20:0-26:1 -/
+structure mach.byte_scan.ByteClass where
+  lower : Std.U8
+  upper : Std.U8
+  omitted : alloc.vec.Vec Std.U8
+  ranges : alloc.vec.Vec (Std.U8 × Std.U8)
 
-/-- [beamc_core::mach::MachSafepoint]
-    Source: 'crates/beamc-core/src/mach.rs', lines 413:0-416:1
-    Visibility: public -/
-structure mach.MachSafepoint where
-  line : Std.U32
-  roots : alloc.vec.Vec beamc_core.abi.StackMapRoot
+/-- [beamc_core::mach::byte_scan::Scan]
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 13:0-18:1 -/
+structure mach.byte_scan.Scan where
+  source : ssa.ValId
+  counter : ssa.ValId
+  reductions : Std.I32
+  «class» : mach.byte_scan.ByteClass
+
+/-- [beamc_core::mach::byte_scan::ScanExit]
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 57:0-61:1 -/
+structure mach.byte_scan.ScanExit where
+  advance : Std.U32
+  scalar : Std.U32
+  full_batch : Option Std.U32
+
+/-- [beamc_core::mach::byte_scan::ScanScratch]
+    Source: 'crates/beamc-core/src/mach/byte_scan.rs', lines 63:0-68:1 -/
+structure mach.byte_scan.ScanScratch where
+  data : Std.U8
+  temp : Std.U8
+  retained_base : Option Std.U8
+  aux : Option Std.U8
 
 /-- [beamc_core::mach::PhysMachFunction]
     Source: 'crates/beamc-core/src/mach.rs', lines 429:0-450:1
@@ -552,41 +660,8 @@ structure mach.PhysMachProgram where
   on_load : alloc.vec.Vec ssa.FuncId
   records : alloc.vec.Vec ssa.SsaRecordDef
 
-/-- [beamc_core::mach::Intervals]
-    Source: 'crates/beamc-core/src/mach.rs', lines 641:0-646:1 -/
-structure mach.Intervals where
-  start : alloc.vec.Vec Std.U32
-  «end» : alloc.vec.Vec Std.U32
-  forced : alloc.vec.Vec Bool
-  max_point : Std.U32
-
-/-- [beamc_core::mach::ScanState]
-    Source: 'crates/beamc-core/src/mach.rs', lines 737:0-750:1 -/
-structure mach.ScanState where
-  reg_busy : alloc.vec.Vec Bool
-  reg_free_from : alloc.vec.Vec Std.U32
-  slot_busy : alloc.vec.Vec Bool
-  slot_free_from : alloc.vec.Vec Std.U32
-  kind : alloc.vec.Vec Std.U8
-  idx : alloc.vec.Vec Std.U32
-  active : alloc.vec.Vec Std.U32
-  track_slots : Bool
-
-/-- [beamc_core::mach::Stamp]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1166:0-1169:1 -/
-structure mach.Stamp where
-  marks : alloc.vec.Vec Std.U32
-  cur : Std.U32
-
-/-- [beamc_core::mach::MatchPlan]
-    Source: 'crates/beamc-core/src/mach.rs', lines 1936:0-1940:1 -/
-structure mach.MatchPlan where
-  bs_raw_into : alloc.vec.Vec ssa.ValId
-  unbox_noop : alloc.vec.Vec Bool
-  raw_pos : alloc.vec.Vec Bool
-
 /-- [beamc_core::mach::SelectionInputs]
-    Source: 'crates/beamc-core/src/mach.rs', lines 2084:0-2090:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2151:0-2157:1 -/
 structure mach.SelectionInputs where
   prog : lower_rt.LowProgram
   f : ssa.SsaFunction
@@ -594,7 +669,7 @@ structure mach.SelectionInputs where
   nothrow : Slice Bool
 
 /-- [beamc_core::mach::SelectionState]
-    Source: 'crates/beamc-core/src/mach.rs', lines 2096:8-2098:9; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2128:0-2177:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 2163:8-2165:9; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2244:1 -/
 structure mach.SelectionState where
   target : Target
   locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)
@@ -630,83 +705,16 @@ structure mach.SelectionState where
   elide_entry_reds : Bool
 
 /-- [beamc_core::mach::update_bs_bound::{closure}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 7018:39-7018:57 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 7425:39-7425:57 -/
 @[reducible]
 def mach.update_bs_bound.closure := Std.U32
 
-/-- [beamc_core::mach::FusedBranch]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8024:0-8031:1 -/
-@[discriminant isize]
-inductive mach.FusedBranch where
-| Guard : mach.type_guard.GuardTest → ssa.ValId → mach.FusedBranch
-| RecvPeek : ssa.ValId → mach.FusedBranch
-| Equality :
-  ssa.ValId →
-  ssa.ValId →
-  mach.TermCmp →
-  Bool →
-  mach.FusedBranch
-| Primitive : mach.FusedBranch
-| TermOrder : mach.FusedBranch
-| Compare : mach.FusedBranch
-
-/-- [beamc_core::mach::SpillRestore]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8415:0-8420:1 -/
-structure mach.SpillRestore where
-  reg : Std.U8
-  offset : Std.I32
-  previous : Std.Usize
-  used : Bool
-
-/-- [beamc_core::mach::JumpTableUses]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8465:0-8468:1 -/
-structure mach.JumpTableUses where
-  targeted : alloc.vec.Vec Bool
-  poisoned : alloc.vec.Vec Bool
-
-/-- [beamc_core::mach::SpillCopies]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8470:0-8480:1 -/
-structure mach.SpillCopies where
-  held : Array Std.I64 64#usize
-  previous : Array Std.Usize 64#usize
-  restores : alloc.vec.Vec mach.SpillRestore
-  ranges : alloc.vec.Vec (Option (Std.Usize × Std.Usize))
-  rejoin_index : alloc.vec.Vec Std.Usize
-  targeted : alloc.vec.Vec Bool
-  poisoned : alloc.vec.Vec Bool
-  jumps : alloc.vec.Vec Std.U32
-
 /-- [beamc_core::mach::layout_next::{closure}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 9030:13-9030:80 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 9437:13-9437:80 -/
 def mach.layout_next.closure := ssa.SsaFunction × Slice Bool
 
-/-- [beamc_core::mach::RecolorState]
-    Source: 'crates/beamc-core/src/mach.rs', lines 9301:0-9305:1 -/
-structure mach.RecolorState where
-  witness : BeamcCore.Opt.witness.FuncRegAllocWitness
-  locations : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)
-  tries : Std.Usize
-
-/-- [beamc_core::mach::EntryValue]
-    Source: 'crates/beamc-core/src/mach.rs', lines 10219:0-10222:1 -/
-@[discriminant isize]
-inductive mach.EntryValue where
-| Arg : Std.U8 → mach.EntryValue
-| Imm : Std.U64 → mach.EntryValue
-
-/-- [beamc_core::mach::EntryGuard]
-    Source: 'crates/beamc-core/src/mach.rs', lines 10225:0-10228:1 -/
-@[discriminant isize]
-inductive mach.EntryGuard where
-| Compare :
-  mach.EntryValue →
-  mach.EntryValue →
-  mach.Cond →
-  mach.EntryGuard
-| Guard : mach.type_guard.GuardTest → Std.U8 → mach.EntryGuard
-
 /-- [beamc_core::mach::CompactColdSummary]
-    Source: 'crates/beamc-core/src/mach.rs', lines 10806:0-10811:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11241:0-11246:1
     Visibility: public -/
 structure mach.CompactColdSummary where
   small : Bool

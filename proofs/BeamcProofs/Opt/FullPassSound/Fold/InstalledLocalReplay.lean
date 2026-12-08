@@ -111,7 +111,7 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
       same.symm ▸ returned, same.symm ▸ known, ranges, smallLiterals, same.symm ▸ unknownInput⟩
   · exact FoldReplayInput.of_local_fixpoint solved disabled known
       (fun _ read => fact_lookup_ranges inputRanges.1 read)
-      candidateFloat closed localChecks readsDefined rowsFit orderFit transfers float builtins returned ranges smallLiterals unknownInput
+      candidateFloat closed localChecks readsDefined rowsFit orderFit transfers float builtins returned ranges inputRanges smallLiterals unknownInput
 
 /-- The table consumed by an actual Fold execution is either the cleaned
 installed table or the result of the local solver with bitmap pruning disabled. -/

@@ -133,6 +133,7 @@ selected += select(functions, "def", float_names)
 # The remaining heap helpers and SSA types are already extracted in Opt.
 heap_names = [
     "lower_rt.MAX_HEAP_CHECK_WORDS", "lower_rt.imm32", "lower_rt.term_immediate",
+    "lower_rt.term_non_numeric_immediate",
     "lower_rt.term_eq_is_pure", "lower_rt.prim_class", "lower_rt.instr_safepoint_count_w",
     "lower_rt.instr_is_safepoint_w", "lower_rt.alloc_words",
     "lower_rt.rebuild_heap_block_loop.body", "lower_rt.rebuild_heap_block_loop",
@@ -144,7 +145,11 @@ heap_names = [
     "lower_rt.verify_heap_checks_w",
 ]
 selected += [
-    re.sub(r"\babi\.(TAG_PRIMARY_MASK|TAG_PRIMARY_IMMED)\b", r"beamc_core.abi.\1", chunk)
+    re.sub(
+        r"\babi\.(TAG_PRIMARY_MASK|TAG_PRIMARY_IMMED|TAG_SMALL_MASK|TAG_SMALL)\b",
+        r"beamc_core.abi.\1",
+        chunk,
+    )
     for chunk in select(functions, "def", heap_names)
 ]
 pool = "lower_rt.literal_placement.has_large_pool"

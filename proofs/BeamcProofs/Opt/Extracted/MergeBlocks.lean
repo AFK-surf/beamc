@@ -54,7 +54,8 @@ private theorem clone_prim (op : ssa.PrimOp) : ssa.PrimOp.Insts.CoreCloneClone.c
   have records := clone_opt ssa.RecordRef.Insts.CoreCloneClone (fun _ => rfl)
   cases op <;> simp [ssa.PrimOp.Insts.CoreCloneClone.clone,
     ssa.FloatOp.Insts.CoreCloneClone.clone, ssa.CmpOp.Insts.CoreCloneClone.clone,
-    ssa.BsKind.Insts.CoreCloneClone.clone, ssa.InlineBif.Insts.CoreCloneClone.clone,
+    ssa.BsKind.Insts.CoreCloneClone.clone, ssa.IntBitOp.Insts.CoreCloneClone.clone,
+    ssa.InlineBif.Insts.CoreCloneClone.clone,
     ssa.TypeTest.Insts.CoreCloneClone.clone, core.clone.impls.CloneU64.clone,
     core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone,
     ssa.RecordRef.Insts.CoreCloneClone.clone, bytes, segments, indices, records, lift, bind_ok]

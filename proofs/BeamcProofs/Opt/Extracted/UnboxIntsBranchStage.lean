@@ -926,7 +926,7 @@ private theorem intBranchUnbox_runtimeReplayInputs {World : Type} (runtime : Run
       · simp [intBranchUnboxBlk2] at hcol
     · intro id elems hlit; simp [intBranchUnboxProg] at hlit
   builtins := by
-    intro fi f base code hf row col blk dsts args intr m fa fail dst val hrow hcol
+    intro fi f base code hf row col blk dsts args intr m fa fail dst hrow hcol
     have hfi : fi.val = 0 := by
       have hlt := (List.getElem?_eq_some_iff.mp hf).1
       simp [intBranchUnboxProg] at hlt; omega
@@ -979,6 +979,7 @@ theorem intBranchUnbox_productionOptStage_verified (contract : ProgramPassContra
     intBranchUnbox_facts_check
     ?_
     (fun runtime _ => intBranchUnbox_runtimeReplayInputs runtime)
+    ?_
   · intro f eb hf heb
     simp [intBranchUnboxProg] at hf; subst hf
     simp [intBranchUnboxFn] at heb; subst heb
@@ -1005,5 +1006,17 @@ theorem intBranchUnbox_productionOptStage_verified (contract : ProgramPassContra
     simp [intBranchUnboxFn, intBranchUnboxBlk0, intBranchUnboxBlk1, intBranchUnboxBlk2]
   · intro m n a pc hpc
     simp [noExtBranch] at hpc
+  · intro f hf
+    simp [intBranchUnboxProg] at hf; subst hf
+    refine ⟨?_, ?_⟩
+    · intro eb p heb hp; simp [intBranchUnboxFn] at heb; subst heb; simp [intBranchUnboxBlk0] at hp
+    · intro blk hblk ins hins dsts op args fail heq
+      simp [intBranchUnboxFn] at hblk
+      rcases hblk with rfl | rfl | rfl
+      · simp [intBranchUnboxBlk0] at hins
+        rcases hins with rfl | rfl | rfl <;> cases heq
+      · simp [intBranchUnboxBlk1] at hins
+        rcases hins with rfl | rfl | rfl | rfl <;> cases heq
+      · simp [intBranchUnboxBlk2] at hins
 
 end BeamcProofs.Opt.Extracted.UnboxScalar

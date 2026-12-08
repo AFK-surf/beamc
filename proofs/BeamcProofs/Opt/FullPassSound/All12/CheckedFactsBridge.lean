@@ -297,7 +297,7 @@ theorem checked_fold_replay_input_of_local_fixpoint {World : Type}
   · exact FoldReplayInput.of_local_fixpoint solved disabled known
       (fun _ read => fact_lookup_ranges inputRanges.1 read)
       candidateFloat closed localChecks readsDefined rowsFit orderFit transfers float builtins returned
-      ranges smallLiterals unknownInput
+      ranges inputRanges smallLiterals unknownInput
 
 /-! ## Section 2: Zero-`ValueFacts` `ProductionOptStage` & Pipeline Combinators -/
 

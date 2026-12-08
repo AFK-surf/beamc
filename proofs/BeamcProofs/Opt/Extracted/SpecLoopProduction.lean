@@ -118,7 +118,9 @@ structure Version (prepared target : ssa.SsaProgram) (fi h worker : Usize)
   firstBox : Usize
   fast : Edit
   fastRows : opt.spec.spec_one_loop18 fi guarded.1 body source.blocks.len 0#usize kinds selected firstBox
-    rewired fastShadow deopt subst = ok fast.function.blocks
+    guarded.function.id guarded.function.mod_atom guarded.function.fun_atom guarded.function.arity
+    guarded.function.conv guarded.function.param_types guarded.function.ret_types rewired
+    guarded.function.val_types fastShadow deopt subst = ok fast
   rewound : Edit
   rewind : fast.rewind fi h restore deopt = ok rewound
   recovered : Edit
@@ -237,7 +239,8 @@ theorem production_attempt {p q : ssa.SsaProgram} {fi h : Usize} {facts updated 
         obtain ⟨rewired, edgeEdit, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨identity, identitySubst, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨subst, assignedSubst, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨fastBlocks, fastRows, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨fx₀, id₀, mod₀, fun₀, arity₀, conv₀, params₀, rets₀, fastBlocks, types₀⟩, fastRows, run⟩ :=
+          (bind_eq_ok _ _ _).mp run
         obtain ⟨⟨fx₁, id₁, mod₁, fun₁, arity₁, conv₁, params₁, rets₁, blocks₁, types₁⟩, rewind, run⟩ :=
           (bind_eq_ok _ _ _).mp run
         obtain ⟨⟨fx₂, id₂, mod₂, fun₂, arity₂, conv₂, params₂, rets₂, blocks₂, types₂⟩, recover, run⟩ :=
@@ -263,7 +266,7 @@ theorem production_attempt {p q : ssa.SsaProgram} {fi h : Usize} {facts updated 
           guarded := (fx, id, modAtom, funAtom, arity, conv, params, rets, guardedBlocks, types)
           fastShadow, substitutions := pairs, guardEdit
           rewired, edgeEdit, identity, identitySubst, subst, assignedSubst, firstBox
-          fast := (fx, id, modAtom, funAtom, arity, conv, params, rets, fastBlocks, types)
+          fast := (fx₀, id₀, mod₀, fun₀, arity₀, conv₀, params₀, rets₀, fastBlocks, types₀)
           fastRows
           rewound := (fx₁, id₁, mod₁, fun₁, arity₁, conv₁, params₁, rets₁, blocks₁, types₁)
           rewind

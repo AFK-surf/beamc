@@ -4102,12 +4102,35 @@ fn equality_tests(
 /// Maximum arity of a constant literal immediate-tuple matched inline without `BifCmp`.
 const INLINE_CONST_TUPLE_MAX_ARITY: usize = 4;
 
+fn lit_immed_elem(literals: &[LitNode], idx: u32, allow_small: bool) -> Option<i32> {
+    let idx = idx as usize;
+    if idx >= literals.len() {
+        return None;
+    }
+    match &literals[idx] {
+        LitNode::Atom(id) => imm32(Some(encode_atom(*id))),
+        LitNode::Nil => imm32(Some(TERM_NIL)),
+        LitNode::Small(n) => {
+            if allow_small {
+                imm32(encode_small(*n))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn lit_tuple_immed_elems(
     literals: &[LitNode],
     idx: u32,
     allow_small: bool,
 ) -> Option<Vec<i32>> {
-    let LitNode::Tuple(children) = literals.get(idx as usize)? else {
+    let idx = idx as usize;
+    if idx >= literals.len() {
+        return None;
+    }
+    let LitNode::Tuple(children) = &literals[idx] else {
         return None;
     };
     if children.is_empty() || children.len() > INLINE_CONST_TUPLE_MAX_ARITY {
@@ -4116,24 +4139,19 @@ fn lit_tuple_immed_elems(
     let mut elems: Vec<i32> = Vec::new();
     let mut i = 0;
     while i < children.len() {
-        let node = literals.get(children[i] as usize)?;
-        let bits = match node {
-            LitNode::Atom(id) => Some(encode_atom(*id)),
-            LitNode::Nil => Some(TERM_NIL),
-            LitNode::Small(n) => {
-                if allow_small {
-                    encode_small(*n)
-                } else {
-                    None
-                }
+        match lit_immed_elem(literals, children[i], allow_small) {
+            Some(imm) => {
+                elems.push(imm);
+                i += 1;
             }
-            _ => None,
-        };
-        let imm = imm32(bits)?;
-        elems.push(imm);
-        i += 1;
+            None => break,
+        }
     }
-    Some(elems)
+    if i == children.len() {
+        Some(elems)
+    } else {
+        None
+    }
 }
 
 fn try_const_immed_tuple_side(
@@ -4239,6 +4257,41 @@ fn const_immed_tuple_eq(
     }
 }
 
+fn emit_const_immed_tuple_elems(
+    ops: &mut Vec<MachOp>,
+    propagate: u32,
+    propagate_used: &mut bool,
+    s0: u8,
+    s1: u8,
+    elems: &[i32],
+    lfalse: u32,
+) {
+    let mut i = 0;
+    while i < elems.len() {
+        let elem = elems[i];
+        let off = ((i + 1) as i32) * 8 - (TAG_PRIMARY_BOXED as i32);
+        emit_with_propagation(
+            ops,
+            MachOp::Load { dst: s0, base: s1, off },
+            propagate,
+            propagate_used,
+        );
+        emit_with_propagation(
+            ops,
+            MachOp::CmpRI { a: s0, imm: elem },
+            propagate,
+            propagate_used,
+        );
+        emit_with_propagation(
+            ops,
+            MachOp::Jcc { cond: Cond::Ne, label: lfalse },
+            propagate,
+            propagate_used,
+        );
+        i += 1;
+    }
+}
+
 /// Emit inline checks that `val` is a boxed tuple with header `(HDR_TUPLE, elems.len())`
 /// whose elements equal `elems[0..]` word-for-word. Jumps to `lfalse` on any mismatch,
 /// otherwise falls through (matched).
@@ -4258,13 +4311,27 @@ fn emit_const_immed_tuple_eq(
     let hdr = make_header(HDR_TUPLE, elems.len() as u64) as i32;
     emit(s, MachOp::CmpRI { a: s0, imm: hdr });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfalse });
-    let mut i = 0;
-    while i < elems.len() {
-        let off = ((i + 1) as i32) * 8 - (TAG_PRIMARY_BOXED as i32);
-        emit(s, MachOp::Load { dst: s0, base: s1, off });
-        emit(s, MachOp::CmpRI { a: s0, imm: elems[i] });
-        emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfalse });
-        i += 1;
+    let propagate = s.propagate;
+    if s.in_cold {
+        emit_const_immed_tuple_elems(
+            &mut s.cold,
+            propagate,
+            &mut s.propagate_used,
+            s0,
+            s1,
+            elems,
+            lfalse,
+        );
+    } else {
+        emit_const_immed_tuple_elems(
+            &mut s.ops,
+            propagate,
+            &mut s.propagate_used,
+            s0,
+            s1,
+            elems,
+            lfalse,
+        );
     }
     Ok(())
 }
@@ -5884,10 +5951,8 @@ fn sel_int_bitop(
         | crate::ssa::IntBitOp::Bxor => {
             require(args.len() == 2, "binary IntBitOp arity")?;
             let (lhs, rhs) = (args[0], args[1]);
-            require(
-                vtype(s, lhs) == ValType::I64 && vtype(s, rhs) == ValType::I64,
-                "IntBitOp operands must be I64",
-            )?;
+            require(vtype(s, lhs) == ValType::I64, "IntBitOp operands must be I64")?;
+            require(vtype(s, rhs) == ValType::I64, "IntBitOp operands must be I64")?;
             let alu = match bop {
                 crate::ssa::IntBitOp::Band => AluOp::And,
                 crate::ssa::IntBitOp::Bor => AluOp::Or,
@@ -5928,22 +5993,29 @@ fn sel_int_bitop(
             emit(s, MachOp::AluRI { op: AluOp::Xor, dst: d, imm: -1 });
             put(s, dst, d)
         }
-        crate::ssa::IntBitOp::Shl(amt) | crate::ssa::IntBitOp::Sar(amt) => {
-            require(args.len() == 1, "shift IntBitOp arity")?;
-            require(vtype(s, args[0]) == ValType::I64, "shift operand must be I64")?;
-            require(amt <= 63, "IntBitOp shift out of range")?;
-            let d = dst_reg(s, dst, s0)?;
-            get_into(s, args[0], d)?;
-            if amt > 0 {
-                let sop = match bop {
-                    crate::ssa::IntBitOp::Shl(_) => ShiftOp::Shl,
-                    _ => ShiftOp::Sar,
-                };
-                emit(s, MachOp::Shift { op: sop, dst: d, amt });
-            }
-            put(s, dst, d)
-        }
+        crate::ssa::IntBitOp::Shl(amt) => sel_int_shift(s, dst, args, ShiftOp::Shl, amt),
+        crate::ssa::IntBitOp::Sar(amt) => sel_int_shift(s, dst, args, ShiftOp::Sar, amt),
     }
+}
+
+fn sel_int_shift(
+    s: &mut Sel,
+    dst: ValId,
+    args: &[ValId],
+    sop: ShiftOp,
+    amt: u8,
+) -> Result<(), CompileError> {
+    require(args.len() == 1, "shift IntBitOp arity")?;
+    require(vtype(s, args[0]) == ValType::I64, "shift operand must be I64")?;
+    require(amt <= 63, "IntBitOp shift out of range")?;
+    let s0 = s.ri.s0;
+    let d = dst_reg(s, dst, s0)?;
+    get_into(s, args[0], d)?;
+    if amt == 0 {
+        return put(s, dst, d);
+    }
+    emit(s, MachOp::Shift { op: sop, dst: d, amt });
+    put(s, dst, d)
 }
 
 fn emit_bif_bit_shift(

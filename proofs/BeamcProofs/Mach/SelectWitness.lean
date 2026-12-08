@@ -428,6 +428,7 @@ private def answerBlockSel : mach.Sel :=
     target := .LinuxX86_64, locs := locations
     plan := {
       consts := alloc.vec.Vec.from [some 687#u64] (by scalar_tac)
+      lit_idx := alloc.vec.Vec.from [none] (by scalar_tac)
       skip_def := alloc.vec.Vec.from [false] (by scalar_tac)
       small := alloc.vec.Vec.from [true] (by scalar_tac)
       bs_raw_into := alloc.vec.Vec.from [core.num.U32.MAX] (by scalar_tac)
@@ -1032,11 +1033,13 @@ theorem subtract_if_selected_returns (m : MState) (entry : m.pc = 0) :
   exact ⟨subtractMach, last, select_subtract_if, trace, retAt, value⟩
 
 private theorem subtractPlanSucceeds :
-    (Aeneas.Std.Option.ofResult (mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64)).isSome := by
+    (Aeneas.Std.Option.ofResult (mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64
+      subtractProgram.literals.deref false)).isSome := by
   rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
 
 private def subtractPlan : mach.Plan :=
-  (Aeneas.Std.Option.ofResult (mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64)).get
+  (Aeneas.Std.Option.ofResult (mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64
+    subtractProgram.literals.deref false)).get
     subtractPlanSucceeds
 
 private def subtractBlockStart : mach.Sel :=
@@ -1824,6 +1827,7 @@ private def fixtureState (types resultTypes : List ssa.ValType) (ins : ssa.SsaIn
     locs := fixtureVec [some (.Reg 6#u8), some (.Reg 2#u8), some (.Reg 0#u8)]
     plan := { answerBlockSel.plan with
       consts := fixtureVec [none, none, none]
+      lit_idx := fixtureVec [none, none, none]
       skip_def := fixtureVec [false, false, false]
       raw_pos := fixtureVec [false, false, false] } }
 
@@ -2627,11 +2631,13 @@ private def switchRun := mach.select_function switchProgram 0#usize .LinuxX86_64
   switchWitnesses switchNothrow false
 
 private theorem switchPlanSucceeds :
-    (Aeneas.Std.Option.ofResult (mach.make_plan switchFunc webs switchLocs .LinuxX86_64)).isSome := by
+    (Aeneas.Std.Option.ofResult (mach.make_plan switchFunc webs switchLocs .LinuxX86_64
+      switchProgram.literals.deref false)).isSome := by
   rcases System.Platform.numBits_eq with h | h <;> conv_lhs => cbv
 
 private def switchPlan :=
-  (Aeneas.Std.Option.ofResult (mach.make_plan switchFunc webs switchLocs .LinuxX86_64)).get
+  (Aeneas.Std.Option.ofResult (mach.make_plan switchFunc webs switchLocs .LinuxX86_64
+    switchProgram.literals.deref false)).get
     switchPlanSucceeds
 
 private def switchStart : mach.Sel :=
@@ -3259,6 +3265,7 @@ private def heapTupleStart : mach.Sel :=
     ops := fixtureVec [.FrameEnter 8#u32, .MovRR 0#u8 7#u8, .Label 0#u32]
     plan := { answerBlockSel.plan with
       consts := fixtureVec [none, none]
+      lit_idx := fixtureVec [none, none]
       skip_def := fixtureVec [false, false] }
     det := ⟨2#usize, fixtureVec [0#u32, 1#u32, 2#u32, 3#u32],
       fixtureVec [1#u32, 0#u32, 0#u32], fixtureVec [0#u32, 1#u32, 2#u32],

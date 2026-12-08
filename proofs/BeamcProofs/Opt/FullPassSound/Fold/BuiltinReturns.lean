@@ -16,7 +16,7 @@ def BuiltinReturns (atoms : Slice String) : ProgramPassContract :=
     arity.val = arguments.length →
     runtime.invokeBif world (BifRequest.at runtime.atoms caller moduleName.val functionName.val arguments) =
       (.returned value, nextWorld) →
-    BifFactResult intrinsic value
+    BifCallResult intrinsic arguments value
 
 theorem BuiltinReturns.callBif {atoms : Slice String} {runtime : Runtime World}
     (contract : BuiltinReturns atoms runtime)
@@ -25,7 +25,7 @@ theorem BuiltinReturns.callBif {atoms : Slice String} {runtime : Runtime World}
     (builtin : opt.fold.inline_bif_of atoms moduleName functionName arity = ok (some intrinsic))
     (width : arity.val = arguments.length)
     (returns : runtime.callBif before caller moduleName.val functionName.val arguments = (.returned value, after, event)) :
-    BifFactResult intrinsic value := by
+    BifCallResult intrinsic arguments value := by
   have outcomeAt : (runtime.invokeBif before.world
       (BifRequest.at runtime.atoms caller moduleName.val functionName.val arguments)).1 = .returned value :=
     congrArg Prod.fst returns
@@ -48,7 +48,10 @@ theorem BuiltinReturns.loaded_step {atoms : Slice String} {runtime : Runtime Wor
     (loaded : (program.blocks before.currentModule)[before.frame.point.pc]? =
       some (.control (.callImport moduleName.val functionName.val operands (.keep dst))))
     (ran : step runtime program before = .next trace after) :
-    ∃ value, after.frame.regs dst = some value ∧ BifFactResult intrinsic value := by
+    ∃ values value,
+      operands.mapM (Operand.read before.frame.regs) = some values ∧
+      after.frame.regs dst = some value ∧
+      BifCallResult intrinsic values value := by
   rw [step, loaded] at ran
   change execTerm runtime program before (.callImport moduleName.val functionName.val operands (.keep dst)) = _ at ran
   cases read : operands.mapM (Operand.read before.frame.regs) with
@@ -72,7 +75,7 @@ theorem BuiltinReturns.loaded_step {atoms : Slice String} {runtime : Runtime Wor
       cases outcome with
       | returned value =>
         obtain ⟨_, rfl⟩ := TracedStep.next.inj ran
-        exact ⟨value, by simp [State.withRegs, RegFile.write], contract.callBif builtin argsWidth returns⟩
+        exact ⟨values, value, rfl, by simp [State.withRegs, RegFile.write], contract.callBif builtin argsWidth returns⟩
       | raised exception =>
         have noRaise : ({charged with process} : State World).raise exception =
             .done [.evExit exception] (.exited exception) := by
@@ -83,13 +86,7 @@ theorem BuiltinReturns.loaded_step {atoms : Slice String} {runtime : Runtime Wor
         rw [noRaise] at ran
         cases ran
 
-/-- Exactly the tags whose production fact transfer depends on the
-successful returned value's class. -/
-def UsesBuiltinResultFact : ssa.InlineBif → Prop
-  | .TupleSize | .ByteSize | .BitSize | .MathSqrt => True
-  | _ => False
-
-/-- The machine selector gives the four informative inline BIFs a
+/-- The machine selector gives the informative inline BIFs a
 single boxed destination. The generic CoreSSA WF check only bounds its
 index. Other inline BIFs supply no result fact to Fold. -/
 def BuiltinFactResultSlots (input : ssa.SsaProgram) : Prop :=
@@ -115,6 +112,48 @@ def BuiltinFactImports (atoms : Slice String)
     opt.fold.inline_bif_of atoms m n args.len = ok (some intrinsic) ∧
       program.exports m.val n.val args.val.length = .builtin
 
+private theorem instruction_result_with_prior {program : Program} {f : ssa.SsaFunction}
+    {base row column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr} {id : ssa.ValId}
+    {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
+    {state : State World} (code : ReferenceFunctionCode program f base)
+    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (rowAt : f.blocks.val[row]? = some block) (atInstruction : block.instrs.val[column]? = some instruction)
+    (defines : id ∈ verifierDestinations instruction)
+    (history : ReachableReferenceRun code.cfg runtime program initial args callers state)
+    (inScope : ReferenceValueInScope code id state.frame.point.pc)
+    (accept : Option FullVal → Prop)
+    (validWrite : ∀ {before after : State World},
+      ReachableReferenceRun code.cfg runtime program initial args callers before →
+      ProgramReachable runtime program before → before.currentModule = f.mod_atom.val →
+      before.frame.point.pc = CoreToFullSsa.blockPc f base row + column →
+      ReferenceBuiltinTransition runtime program before after →
+      accept (after.frame.regs (CoreToFullSsa.slot code.entry.params.val id))) :
+    accept (state.frame.regs (CoreToFullSsa.slot code.entry.params.val id)) := by
+  let continuation := CoreToFullSsa.blockPc f base row + (column + 1)
+  have site : ReferenceWriteSite f base id continuation :=
+    ReferenceWriteSite.instruction rowAt atInstruction defines
+  have aboveEntry : base < continuation :=
+    instruction_continuation_after_base (List.getElem?_eq_some_iff.mp rowAt).1
+  obtain ⟨writer, written, dominates⟩ := inScope
+  rw [written.unique (verified_unique_destinations verified fits) site] at dominates
+  have permanent : PathAvoids (CfgSuccessor code.cfg) continuation base state.frame.point.pc → False :=
+    dominates.elim (fun atEntry => (Nat.ne_of_gt aboveEntry atEntry).elim) (fun impossible => impossible)
+  clear dominates
+  induction history with
+  | entry => exact (permanent .refl).elim
+  | @take before after writes prior reachable transfer observed edge ih =>
+    have previous := prior.run.functionRun.inFunction code.closed
+    by_cases definedNow : after.frame.point.pc = continuation
+    · have exactEdge : code.cfg.edge before.frame.point.pc (CoreToFullSsa.blockPc f base row + (column + 1)) writes :=
+        by simpa only [definedNow] using edge
+      have executed := code.instruction_predecessor rowAt (List.getElem?_eq_some_iff.mp atInstruction).1
+        previous exactEdge
+      exact validWrite prior reachable prior.run.functionRun.inModule executed observed
+    · have unchanged := transfer.registers.registers.unchanged (CoreToFullSsa.slot code.entry.params.val id) (fun write =>
+        definedNow (code.write_only_at verified fits site previous edge write))
+      rw [unchanged]
+      exact ih (fun route => permanent (route.tail ⟨⟨writes, edge⟩, definedNow⟩))
+
 /-- The returned oracle value reaches the original result register through
 the last actual import execution in this activation. -/
 theorem BuiltinReturns.destination_facts {atoms : Slice String}
@@ -124,12 +163,16 @@ theorem BuiltinReturns.destination_facts {atoms : Slice String}
     (translated : ∃ input external, CoreToFullSsa.program input external = some program)
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (imports : BuiltinFactImports atoms code runtime) :
     BifDestinationFacts code runtime fi := by
-  intro row column block dsts args intrinsic m n fail dst value rowAt atInstruction single realizes
+  intro row column block dsts args intrinsic m n fail dst rowAt atInstruction single
   by_cases used : UsesBuiltinResultFact intrinsic
   swap
-  · cases intrinsic <;> first | exact True.intro | exact (used True.intro).elim
+  · have htriv : ∀ argVals value, BifCallResult intrinsic argVals value := by
+      intro argVals value
+      cases intrinsic <;> first | exact True.intro | exact (used True.intro).elim
+    exact ⟨fun _ => ⟨[], htriv _ _, fun _ h => by cases h⟩, fun h => (used h).elim⟩
   obtain ⟨compiled, loaded, lowers⟩ := code.instruction_at rowAt atInstruction
   cases fail with
   | some exit => cases lowers
@@ -140,27 +183,66 @@ theorem BuiltinReturns.destination_facts {atoms : Slice String}
       simp only [CoreToFullSsa.instr, single] at lowers
       exact (Option.some.inj lowers).symm
     subst compiled
-    obtain ⟨_, seenId, process, inputs, callers, current, indexAt, _, history, available, read⟩ := realizes
-    have seen : seenId = dst := UScalar.eq_of_val_eq indexAt
-    subst seenId
-    have defines : dst ∈ verifierDestinations (.Prim dsts (.Bif intrinsic m n) args none) := by
-      simp only [verifierDestinations, single, List.mem_cons_self]
-    have atResult := history.instruction_result code verified fits rowAt atInstruction defines available
-      (fun result => ∃ returned, result = some returned ∧ BifFactResult intrinsic returned) (by
-        intro before after reachable moduleAt pc observed
-        obtain ⟨registered, resolves⟩ := imports rowAt atInstruction single used reachable moduleAt pc
-        have width : args.len.val = operands.length := by simp [operands]
-        have dispatch : program.exports m.val n.val operands.length = .builtin := by
-          simpa only [operands, List.length_map] using resolves
-        have callAt : (program.blocks before.currentModule)[before.frame.point.pc]? =
-            some (.control (.callImport m.val n.val operands (.keep register))) := by rwa [moduleAt, pc]
-        obtain ⟨trace, stepped⟩ := observed callAt dispatch
-        obtain ⟨input, external, lowered⟩ := translated
-        have noHandlers := empty_reference_handlers lowered reachable
-        exact contract.loaded_step registered width
-          (by rw [width]; exact dispatch) noHandlers callAt stepped)
-    obtain ⟨returned, known, valid⟩ := atResult
-    change current.frame.regs register = some value at read
-    exact (Option.some.inj (known.symm.trans read)) ▸ valid
+    have stepCall : ∀ {before after : State World},
+        ProgramReachable runtime program before →
+        before.currentModule = f.mod_atom.val →
+        before.frame.point.pc = CoreToFullSsa.blockPc f base row + column →
+        ReferenceBuiltinTransition runtime program before after →
+        ∃ argVals returned,
+          operands.mapM (Operand.read before.frame.regs) = some argVals ∧
+          after.frame.regs register = some returned ∧
+          BifCallResult intrinsic argVals returned := by
+      intro before after reachable moduleAt pc observed
+      obtain ⟨registered, resolves⟩ := imports rowAt atInstruction single used reachable moduleAt pc
+      have width : args.len.val = operands.length := by simp [operands]
+      have dispatch : program.exports m.val n.val operands.length = .builtin := by
+        simpa only [operands, List.length_map] using resolves
+      have callAt : (program.blocks before.currentModule)[before.frame.point.pc]? =
+          some (.control (.callImport m.val n.val operands (.keep register))) := by rwa [moduleAt, pc]
+      obtain ⟨trace, stepped⟩ := observed callAt dispatch
+      obtain ⟨input, external, lowered⟩ := translated
+      have noHandlers := empty_reference_handlers lowered reachable
+      exact contract.loaded_step registered width
+        (by rw [width]; exact dispatch) noHandlers callAt stepped
+    constructor
+    · intro value realizes
+      obtain ⟨_, seenId, process, inputs, callers, current, indexAt, _, history, available, read⟩ := realizes
+      have seen : seenId = dst := UScalar.eq_of_val_eq indexAt
+      subst seenId
+      have defines : dst ∈ verifierDestinations (.Prim dsts (.Bif intrinsic m n) args none) := by
+        simp only [verifierDestinations, single, List.mem_cons_self]
+      have atResult := instruction_result_with_prior code verified fits rowAt atInstruction defines history available
+        (fun result => ∃ argVals returned, result = some returned ∧ BifCallResult intrinsic argVals returned ∧
+          ∀ {j : Nat} {arg : ssa.ValId} {argVal : FullVal},
+            args.val[j]? = some arg → argVals[j]? = some argVal →
+            ReferenceSlotValues code runtime fi fi.val arg.val argVal) (by
+          intro before after prior reachable moduleAt pc observed
+          obtain ⟨argVals, returned, hmapM, hreg, hcall⟩ := stepCall reachable moduleAt pc observed
+          refine ⟨argVals, returned, hreg, hcall, ?_⟩
+          intro j arg argVal harg hval
+          have hargMem : arg ∈ args.val := List.mem_of_getElem? harg
+          have hargScope : ReferenceValueInScope code arg before.frame.point.pc := by
+            rw [pc]
+            exact code.instruction_reads_scope verified fits edgesFit rowAt atInstruction lowers
+              (by simp [Compaction.blockOperands, controlOperands, operands]; exact ⟨arg, hargMem, rfl⟩)
+          have hargRead : (CoreToFullSsa.operand code.entry.params.val arg).read before.frame.regs = some argVal := by
+            have hforall := List.mapM_eq_some_iff_forall₂.mp hmapM
+            have hrel := List.forall₂_iff_get.mp hforall
+            have hjLt : j < operands.length := by
+              simp only [operands, List.length_map]; exact (List.getElem?_eq_some_iff.mp harg).1
+            have hjLt2 : j < argVals.length := hrel.1 ▸ hjLt
+            have hgetOp : operands[j] = CoreToFullSsa.operand code.entry.params.val arg := by
+              simp [operands, List.getElem_map, (List.getElem?_eq_some_iff.mp harg).2]
+            have hgetVal : argVals[j] = argVal := (List.getElem?_eq_some_iff.mp hval).2
+            have hstep := hrel.2 j hjLt hjLt2
+            simpa only [List.get_eq_getElem, hgetOp, hgetVal] using hstep
+          exact ⟨rfl, arg, process, inputs, callers, before, rfl, reachable, prior, hargScope, hargRead⟩)
+      obtain ⟨argVals, returned, known, valid, hargs⟩ := atResult
+      change current.frame.regs register = some value at read
+      exact ⟨argVals, (Option.some.inj (known.symm.trans read)) ▸ valid, hargs⟩
+    · intro before after value _ reachable moduleAt pc observed read
+      obtain ⟨argVals, returned, hmapM, hreg, hcall⟩ := stepCall reachable moduleAt pc observed
+      change after.frame.regs register = some value at read
+      exact ⟨argVals, hmapM, (Option.some.inj (hreg.symm.trans read)) ▸ hcall⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -148,6 +148,7 @@ theorem InstalledActivation.resume_non_direct {caller returning after : State Wo
       cases Option.some.inj (currentAt.symm.trans atCall)
       refine ScopedFacts.commit_checked_instruction verified fits rows edgesFit atCall active.codeLink
         atPc.symm adjacent active.history edge transfer observed reached afterReached (fun {_ _} => current.known)
+        checked.tableFits
         (LocalDefinitionFacts.of_instr_ok checkedStep checked.functionAt checked.tableAt checked.accepted)
         domain builtins ?_ float scope valueRead
       intro dsts args callee failure _ _ _ isDirect _ _ _

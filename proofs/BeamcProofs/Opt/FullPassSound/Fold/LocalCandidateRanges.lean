@@ -138,4 +138,60 @@ theorem production_local_fixpoint_ranges {core : ssa.SsaProgram} {fi : Usize}
     · cases Result.ok_injective run
       exact ranges
 
+/-- Like `local_candidate_keeps_entry`, additionally certifying that every fact in
+the finalized candidate table satisfies `FactWellFormed`. -/
+theorem local_candidate_keeps_entry_with_ranges
+    {core : ssa.SsaProgram} {fi : Usize} {input output : opt.facts.Facts}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    (code : ReferenceFunctionCode program f base)
+    (atFunction : core.functions.val[fi.val]? = some f)
+    (literal : EncodableSmallLiterals f)
+    (ranges : FactsWellFormed input)
+    (ran : opt.fold.local_fixpoint core fi input = ok (true, output)) :
+    ∃ (defs : alloc.vec.Vec opt.cfg.DefSite) (candidate : alloc.vec.Vec witness.ValFact)
+      (beforeMeet : opt.facts.Facts),
+      beforeMeet = input ∧ opt.cfg.def_sites f = ok defs ∧
+      opt.fold.local_inductive f core.literals.deref defs.deref candidate.deref beforeMeet.rets.deref = ok true ∧
+      opt.fold.local_fixpoint_loop3 fi beforeMeet.vals f.val_types.len candidate 0#usize = ok output.vals ∧
+      output.rets = beforeMeet.rets ∧ output.exec = beforeMeet.exec ∧ output.accepted = beforeMeet.accepted ∧
+      (∀ id ∈ code.entry.params.val, ∃ seed learned, opt.facts.Facts.val input fi id = ok seed ∧
+        candidate.val[id.val]? = some learned ∧ opt.facts.leq seed learned = ok true) ∧
+      (∀ fact ∈ candidate.val, FactWellFormed fact) := by
+  have atEntry : f.blocks.val[0]? = some code.entry := by
+    simpa only [List.head?_eq_getElem?] using code.entryRead
+  unfold opt.fold.local_fixpoint at ran
+  rw [vector_index.mpr atFunction, bind_ok] at ran
+  change (if f.blocks.len = 0#usize then _ else _) = _ at ran
+  split at ran
+  · cases Result.ok_injective ran
+  · simp only [bind_eq_ok] at ran
+    obtain ⟨cfg, _, defs, defined, seeds, resized, known, _, count, _, bits, _, ⟨added, marked⟩, _, ran⟩ := ran
+    change Std.bind (opt.fold.local_fixpoint_loop0 fi input f.blocks seeds known 0#usize) _ = _ at ran
+    simp only [bind_eq_ok] at ran
+    obtain ⟨⟨seeded, alreadyKnown⟩, prepared, ran⟩ := ran
+    change Std.bind (opt.fold.local_thresholds f) _ = _ at ran
+    simp only [bind_eq_ok] at ran
+    obtain ⟨thresholds, _, ⟨beforeMeet, solved, knownSolved⟩, solvedTable, ran⟩ := ran
+    change Std.bind (opt.fold.local_fixpoint_loop2 f.val_types.len solved knownSolved 0#usize) _ = _ at ran
+    simp only [bind_eq_ok] at ran
+    obtain ⟨candidate, finalized, checked, validated, ran⟩ := ran
+    split at ran
+    · rename_i accepted
+      simp only [bind_eq_ok] at ran
+      obtain ⟨_, merged, ran⟩ := ran
+      cases Result.ok_injective ran
+      have seededRanges := local_entry_seed_ranges atEntry ranges.1 (resize_any_ranges resized) prepared
+      obtain ⟨same, candidateRanges⟩ := local_solver_invariant (f := f)
+        (local_range_invariant code literal ranges.2) seededRanges solvedTable
+      refine ⟨defs, candidate, beforeMeet, same, defined, by rwa [accepted] at validated, merged, rfl, rfl, rfl, ?_,
+        local_finalize_ranges candidateRanges finalized⟩
+      intro id member
+      obtain ⟨hasMark, seed, fetched, stored⟩ := local_entry_seeds atEntry prepared member
+      have checked := local_solver_keeps_entry (f := f) (id := id) (track := True)
+        (fact_lookup_ranges ranges.1 fetched)
+        (fun _ => ⟨hasMark, seed, stored, FactsProofs.leq_refl seed⟩) solvedTable
+      obtain ⟨known, fact, tracked, covered⟩ := checked.2 trivial
+      exact ⟨seed, fact, fetched, local_finalize_keeps_known finalized known tracked, covered⟩
+    · cases Result.ok_injective ran
+
 end BeamcProofs.Opt.FullPassSound.Fold

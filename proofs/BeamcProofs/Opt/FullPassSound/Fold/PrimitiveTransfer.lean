@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceTransfers
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedPrimitiveCommit
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedUnknownCommit
+import BeamcProofs.Opt.FullPassSound.Fold.BitwiseFacts
 import BeamcProofs.Opt.FullPassSound.Dce.DefinitionSites
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -98,25 +99,60 @@ def BifDestinationFacts (code : ReferenceFunctionCode program f base) (runtime :
     (fi : Usize) : Prop :=
   ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
     {intrinsic : ssa.InlineBif} {modAtom funAtom : U32} {fail : Option ssa.BlockId}
-    {dst : ssa.ValId} {value : FullVal},
+    {dst : ssa.ValId},
     f.blocks.val[row]? = some block →
     block.instrs.val[column]? = some (.Prim dsts (.Bif intrinsic modAtom funAtom) args fail) →
-    dsts.val = [dst] → ReferenceSlotValues code runtime fi fi.val dst.val value →
-    BifFactResult intrinsic value
+    dsts.val = [dst] →
+    (∀ {value : FullVal}, ReferenceSlotValues code runtime fi fi.val dst.val value →
+      ∃ argVals, BifCallResult intrinsic argVals value ∧
+        ∀ {j : Nat} {arg : ssa.ValId} {argVal : FullVal},
+          args.val[j]? = some arg → argVals[j]? = some argVal →
+          ReferenceSlotValues code runtime fi fi.val arg.val argVal) ∧
+    (∀ {before after : State World} {value : FullVal},
+      UsesBuiltinResultFact intrinsic →
+      ProgramReachable runtime program before →
+      before.currentModule = f.mod_atom.val →
+      before.frame.point.pc = blockPc f base row + column →
+      ReferenceBuiltinTransition runtime program before after →
+      (operand code.entry.params.val dst).read after.frame.regs = some value →
+      ∃ argVals,
+        (args.val.map (operand code.entry.params.val)).mapM (Operand.read before.frame.regs) = some argVals ∧
+        BifCallResult intrinsic argVals value)
 
-theorem bif_fact_result_valid {intrinsic : ssa.InlineBif} {modAtom funAtom : U32}
+private theorem slice_index_getElem? {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
+  simp only [Slice.index_usize, Slice.getElem?_Usize_eq] at h
+  cases hget : s.val[i.val]? with
+  | none => simp [hget] at h
+  | some y => simp [hget] at h; subst h; rfl
+
+private theorem get_fact_range {table : Slice witness.ValFact} {id : ssa.ValId} {fact : witness.ValFact}
+    (tableFits : ∀ item ∈ table.val, FactWellFormed item)
+    (hget : opt.facts.get table id = ok fact) : FactWellFormed fact := by
+  rw [FactsCheckProofs.get_eq, FactsCheckProofs.getP, List.getD_eq_getElem?_getD] at hget
+  cases h : table.val[id.val]? with
+  | none => rw [h] at hget; cases Result.ok_injective hget; trivial
+  | some v => rw [h] at hget; cases Result.ok_injective hget; exact tableFits v (List.mem_of_getElem? h)
+
+theorem bif_call_result_valid {intrinsic : ssa.InlineBif} {modAtom funAtom : U32}
     {arguments : Slice ssa.ValId} {table : Slice witness.ValFact} {fact : witness.ValFact}
-    {value : FullVal} (correct : BifFactResult intrinsic value)
+    {argVals : List FullVal} {value : FullVal}
+    (tableFits : ∀ f ∈ table.val, FactWellFormed f)
+    (argFacts : ∀ {j : Nat} {arg : ssa.ValId} {argVal : FullVal} {vf : witness.ValFact},
+      arguments.val[j]? = some arg → argVals[j]? = some argVal →
+      opt.facts.get table arg = ok vf → gamma vf (factValue argVal))
+    (correct : BifCallResult intrinsic argVals value)
     (learned : opt.facts.prim_fact (.Bif intrinsic modAtom funAtom) arguments table = ok fact) :
     gamma fact (factValue value) := by
-  cases intrinsic <;> simp only [opt.facts.prim_fact] at learned
-  all_goals try solve | cases Result.ok_injective learned; trivial
-  case MathSqrt =>
+  cases intrinsic with
+  | Element | Hd | Tl | Trunc | Rem | Div =>
+    cases Result.ok_injective learned; trivial
+  | MathSqrt =>
     obtain ⟨_, rfl⟩ := correct
     cases Result.ok_injective learned
     trivial
-  all_goals
-    rw [bind_eq_ok] at learned
+  | TupleSize | ByteSize | BitSize =>
+    simp only [opt.facts.prim_fact, bind_eq_ok] at learned
     obtain ⟨upper, bound, learned⟩ := learned
     cases Result.ok_injective learned
     obtain ⟨n, rfl, low, high⟩ := correct
@@ -124,6 +160,70 @@ theorem bif_fact_result_valid {intrinsic : ssa.InlineBif} {modAtom funAtom : U32
     change 0 ≤ n ∧ n ≤ upper.val
     rw [maxValue]
     exact ⟨low, high⟩
+  | Band =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hbit⟩ := learned
+      obtain ⟨x, y, rfl, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgy := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      simpa [factValue] using bit_binary_fact_sound (get_fact_range tableFits hvf0)
+        (get_fact_range tableFits hvf1) hgx hgy hbit
+    · cases Result.ok_injective learned; trivial
+  | Bor =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hbit⟩ := learned
+      obtain ⟨x, y, rfl, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgy := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      simpa [factValue] using bit_binary_fact_sound (get_fact_range tableFits hvf0)
+        (get_fact_range tableFits hvf1) hgx hgy hbit
+    · cases Result.ok_injective learned; trivial
+  | Bxor =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hbit⟩ := learned
+      obtain ⟨x, y, rfl, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgy := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      simpa [factValue] using bit_binary_fact_sound (get_fact_range tableFits hvf0)
+        (get_fact_range tableFits hvf1) hgx hgy hbit
+    · cases Result.ok_injective learned; trivial
+  | Bsl =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hsh⟩ := learned
+      obtain ⟨x, k, rfl, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgk := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      simpa [factValue] using shift_fact_sound (get_fact_range tableFits hvf0)
+        (get_fact_range tableFits hvf1) hgx hgk hsh
+    · cases Result.ok_injective learned; trivial
+  | Bsr =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hsh⟩ := learned
+      obtain ⟨x, k, rfl, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgk := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      simpa [factValue] using shift_fact_sound (get_fact_range tableFits hvf0)
+        (get_fact_range tableFits hvf1) hgx hgk hsh
+    · cases Result.ok_injective learned; trivial
+  | Bnot =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, hbnot⟩ := learned
+      obtain ⟨x, rfl, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      exact bnot_fact_sound (get_fact_range tableFits hvf0) hgx hbnot
+    · cases Result.ok_injective learned; trivial
 
 
 private theorem compiled_reference_primitive {actual : Block}
@@ -162,6 +262,7 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
     (atInstruction : block.instrs.val[column]? = some (.Prim dsts op args fail))
     (known : ValueFacts (ReferenceSlotValues code runtime fi) facts.vals)
     (stored : facts.vals.val[fi.val]? = some table)
+    (tableFits : ∀ fact ∈ table.val, FactWellFormed fact)
     (boxed : op = .TypeTest .Float → FloatTestOperandIsBoxed code runtime row column args table)
     (builtins : BifDestinationFacts code runtime fi)
     (transfer : opt.facts.transfer f lits.deref (.Prim dsts op args fail) table.deref facts.rets.deref
@@ -183,7 +284,19 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
     exact hasOnly.trans (congrArg (fun a => [a]) eq.symm)
   by_cases b : ∃ intrinsic modAtom funAtom, op = .Bif intrinsic modAtom funAtom
   · obtain ⟨_, _, _, rfl⟩ := b
-    exact bif_fact_result_valid (builtins atRow atInstruction definesOne observed) outs
+    obtain ⟨argVals, hcall, hargObs⟩ := (builtins atRow atInstruction definesOne).1 observed
+    refine bif_call_result_valid
+      (fun x hx => tableFits x (by simpa only [FactsCheckProofs.deref_val] using hx))
+      (fun {j arg argVal vf} harg hval hget => ?_) hcall outs
+    have harg' : args.val[j]? = some arg := by simpa only [FactsCheckProofs.deref_val] using harg
+    have hobs := hargObs harg' hval
+    rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val, FactsCheckProofs.getP,
+      List.getD_eq_getElem?_getD] at hget
+    cases hslot : table.val[arg.val]? with
+    | none => rw [hslot] at hget; cases Result.ok_injective hget; trivial
+    | some claimed =>
+      rw [hslot] at hget; cases Result.ok_injective hget
+      exact known stored hslot hobs
   obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
   obtain ⟨semantic, exit, selected, rfl⟩ :=
     compiled_reference_primitive (fun intrinsic modAtom funAtom equal => b ⟨intrinsic, modAtom, funAtom, equal⟩) lowered
@@ -355,16 +468,21 @@ theorem ScopedFacts.commit_builtin
     {intrinsic : ssa.InlineBif} {m n : U32}
     {table : alloc.vec.Vec witness.ValFact}
     {runtime : Runtime World} {before after : State World}
-    {initial : Process World} {initialArgs : List FullVal} {callers : List Continuation}
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
     (rows : f.blocks.val.length ≤ 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (found : site.block.instrs.val[site.column]? = some (.Prim dsts (.Bif intrinsic m n) args fail))
+    (current : before.frame.point.pc = site.pc base)
+    (inModule : before.currentModule = f.mod_atom.val)
     (adjacent : after.frame.point.pc = site.pc base + 1)
     (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
       (dsts.val.map (slot code.entry.params.val)))
     (transfer : ReferenceTransfer runtime program before after (dsts.val.map (slot code.entry.params.val)))
-    (reached : ProgramReachable runtime program after)
-    (history : ReachableReferenceRun code.cfg runtime program initial initialArgs callers after)
+    (observed : ReferenceBuiltinTransition runtime program before after)
+    (beforeReached : ProgramReachable runtime program before)
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
+    (tableFits : ∀ fact ∈ table.val, FactWellFormed fact)
     (checked : LocalDefinitionFacts f literals table.deref returns (.Prim dsts (.Bif intrinsic m n) args fail))
     (builtins : BifDestinationFacts code runtime fi) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
@@ -390,8 +508,46 @@ theorem ScopedFacts.commit_builtin
   obtain ⟨first, single⟩ := List.length_eq_one_iff.mp singleton
   have atDst : dst = first := List.mem_singleton.mp (single ▸ member)
   subst first
-  have actual : ReferenceSlotValues code runtime fi fi.val dst.val value :=
-    ⟨rfl, dst, initial, initialArgs, callers, after, rfl, reached, history, scope, read⟩
-  exact bif_fact_result_valid (builtins site.atRow found single actual) rule
+  by_cases used : UsesBuiltinResultFact intrinsic
+  swap
+  · have hany : fact = .Any := by
+      cases intrinsic <;> first | exact (used True.intro).elim | exact (Result.ok_injective rule).symm
+    rw [hany]; trivial
+  obtain ⟨argVals, hmapM, hcall⟩ :=
+    (builtins site.atRow found single).2 used beforeReached inModule current observed read
+  obtain ⟨compiled, _, lowers⟩ := code.instruction_at site.atRow found
+  have hlowersFail : fail = none := by
+    cases fail with
+    | none => rfl
+    | some _ => cases lowers
+  subst hlowersFail
+  have hcompiled : compiled = .control (.callImport m.val n.val
+      (args.val.map (operand code.entry.params.val)) (.keep (slot code.entry.params.val dst))) := by
+    simp only [CoreToFullSsa.instr, single] at lowers
+    exact (Option.some.inj lowers).symm
+  subst compiled
+  refine bif_call_result_valid
+    (fun x hx => tableFits x (by simpa only [FactsCheckProofs.deref_val] using hx))
+    (fun {j arg argVal vf} harg hval hget => ?_) hcall rule
+  have harg' : args.val[j]? = some arg := by simpa only [FactsCheckProofs.deref_val] using harg
+  have hargMem : arg ∈ args.val := List.mem_of_getElem? harg'
+  have hargScope : ReferenceValueInScope code arg before.frame.point.pc := by
+    rw [current]
+    exact code.instruction_reads_scope verified fits edgesFit site.atRow found lowers
+      (by simp [Compaction.blockOperands, controlOperands]; exact ⟨arg, hargMem, rfl⟩)
+  have hargRead : (operand code.entry.params.val arg).read before.frame.regs = some argVal := by
+    have hforall := List.mapM_eq_some_iff_forall₂.mp hmapM
+    have hrel := List.forall₂_iff_get.mp hforall
+    have hjLt : j < (args.val.map (operand code.entry.params.val)).length := by
+      rw [List.length_map]; exact (List.getElem?_eq_some_iff.mp harg').1
+    have hjLt2 : j < argVals.length := hrel.1 ▸ hjLt
+    have hgetOp : (args.val.map (operand code.entry.params.val))[j] = operand code.entry.params.val arg := by
+      simp [List.getElem_map, (List.getElem?_eq_some_iff.mp harg').2]
+    have hgetVal : argVals[j] = argVal := (List.getElem?_eq_some_iff.mp hval).2
+    have hstep := hrel.2 j hjLt hjLt2
+    simpa only [List.get_eq_getElem, hgetOp, hgetVal] using hstep
+  have hkn := known hargScope hargRead
+  rw [FactsCheckProofs.get_eq] at hget
+  rwa [← Result.ok_injective hget]
 
 end BeamcProofs.Opt.FullPassSound.Fold
