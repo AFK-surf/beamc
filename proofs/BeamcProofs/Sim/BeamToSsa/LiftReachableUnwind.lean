@@ -109,7 +109,7 @@ theorem landing_agreement {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     (sourceProcess targetProcess : Process World) (exc : Exception)
     (process : { sourceProcess with reds := 0 } = { targetProcess with reds := 0 }) :
     StatesAgree core program (site.sourceLanding sourceProcess exc) (site.targetLanding targetProcess exc) :=
-  ⟨.inr (.inl ⟨site.sourceHandler, site.targetHandler, exc, rfl, rfl, site.kind, rfl, rfl, rfl⟩),
+  ⟨.inr (.inl ⟨site.sourceHandler, site.targetHandler, exc, rfl, rfl, site.kind, .inl rfl, rfl, rfl⟩),
     site.rest, process⟩
 
 end SavedHandlerSite

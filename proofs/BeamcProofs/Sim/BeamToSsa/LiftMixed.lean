@@ -1097,11 +1097,13 @@ inductive SavedCallProtection (source target : Continuation) : Prop
       beam.kind = ssa.kind → SavedCallProtection source target
 
 /-- An exception arriving at a linked landing can still be in a synthetic
-catch row, before the usual paired bytecode and compiler cursor resumes. -/
+catch row, before the usual paired bytecode and compiler cursor resumes. The
+source is at its handler's label or, after passing it, just past it. -/
 def PendingLanding (source target : Frame) : Prop :=
   ∃ (beam ssa : Handler) (exc : Exception),
     source.caught = some (beam, exc) ∧ target.caught = some (ssa, exc) ∧
-      beam.kind = ssa.kind ∧ source.point.pc = beam.target ∧ target.point.pc = ssa.target ∧ target.handlers = []
+      beam.kind = ssa.kind ∧ (source.point.pc = beam.target ∨ source.point.pc = beam.target + 1) ∧
+      target.point.pc = ssa.target ∧ target.handlers = []
 
 /-- A saved caller stores both its resume PCs and the respective result
 slots. The register agreement holds after placing any returned value. -/
@@ -1164,7 +1166,7 @@ theorem paired_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Progra
         ssaRest ssa ssaHandler [] targetClear (by simp) ssaHandlers
       simp only [List.nil_append] at beamRun ssaRun
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran beamRun
-      exact ⟨_, ssaRun, ⟨beamHandler, ssaHandler, exception, rfl, rfl, kind, rfl, rfl, rfl⟩,
+      exact ⟨_, ssaRun, ⟨beamHandler, ssaHandler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩,
         tail, rfl, rfl⟩
 
 inductive CallContinuationsAgree (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (s t : State World) : CallMode → CallMode → Prop
@@ -1614,7 +1616,7 @@ theorem matched_protected_builtin {runtime : Runtime World} {core : ssa.SsaProgr
       simpa [LiftSsaExt.exceptionEdge, LiftSsaExt.handlerLanding, LiftSsaExt.ExceptionTarget.handler,
         State.atPc, TracedStep.prepend, targetClear, arrived] using targetRun
     exact ⟨next, arrived, ran, site.observe agreement (.inr ⟨edge, fetched⟩) observedEvent ran landed, .single landed,
-      .inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, rfl, rfl, rfl⟩), agreement.saved, process⟩
+      .inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, process⟩
 
 /-- A synchronous non-tail BIF takes the same fallthrough on both sides,
 writing to X0 and the actual SSA result slot respectively. A named
@@ -3170,7 +3172,7 @@ theorem matched_raise_site {runtime : Runtime World} {source : LiftGuard.SourceP
     refine ⟨setupEvents, targetNext, .ordinary (.next beam (.refl _)) ?_ setup.silent.symm, ?_, ?_⟩
     · simpa only [List.append_nil] using setup.steps.append (Steps.next targetStep (.refl _))
     · simpa only [List.append_nil] using EmissionSpan.before setup.steps setup.silent (.single targetStep)
-    · refine ⟨.inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, rfl, rfl, ?_⟩), ?_, ?_⟩
+    · refine ⟨.inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, ?_⟩), ?_, ?_⟩
       · exact setup.handlers.trans targetClear
       · change List.Forall₂ _ s.stack ready.stack
         rw [setup.stack]
@@ -3268,7 +3270,7 @@ theorem matched_indirect_caught_fault {runtime : Runtime World} {core : ssa.SsaP
       State.atPc, State.charge, TracedStep.prepend, LiftIndirect.Callee.faultTrace, clear, ssaNext]
   obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
   exact ⟨_, ssaNext, ObservedSteps.pair_charged_step beam ssa, .single ssa,
-    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
+    .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
 
 /-- Tail BIF execution shares the actual exported invocation. On success it
 pops and restores the paired caller, removing only the suspended call edge. -/
@@ -3341,6 +3343,11 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       LocalStepSite runtime source program s t site width → ContinuingSite runtime source program core s t width
   | blockLabel :
       PendingBlockLabel core s.frame t.frame →
+      source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
+      ContinuingSite runtime source program core s t (some 0)
+  | landingLabel {handler : Handler} {exc : Exception} :
+      PendingLanding s.frame t.frame → s.frame.caught = some (handler, exc) →
+      s.frame.point.pc = handler.target →
       source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
       ContinuingSite runtime source program core s t (some 0)
   | protectedCall {edge : LiftSsaExt.ExceptionTarget} {values : List FullVal}
@@ -3555,6 +3562,19 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     cases step
     exact ⟨[], t, .ordinary (.next ran (.refl _)) (.refl _) rfl, .erased ⟨⟨_, fetched⟩, rfl⟩,
       ⟨.inl ⟨body⟩, agreement.saved, agreement.process⟩, .nil _⟩
+  | landingLabel pending caught atLabel fetched =>
+    have ran : LiftGuard.sourceStep runtime source s = .next [] s.advance := by
+      rw [LiftGuard.source_fetch_reference runtime source s fetched]
+      simp [FullBeam.exec, jump, State.advance]
+    rw [ran] at step
+    cases step
+    obtain ⟨beam, ssa, raised, sourceCaught, targetCaught, kind, _, targetPc, targetClear⟩ := pending
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (sourceCaught.symm.trans caught))
+    have passed : PendingLanding s.advance.frame t.frame :=
+      ⟨beam, ssa, raised, sourceCaught, targetCaught, kind, .inr (by simp [State.advance, State.atPc, atLabel]),
+        targetPc, targetClear⟩
+    exact ⟨[], t, .ordinary (.next ran (.refl _)) (.refl _) rfl, .erased ⟨⟨_, fetched⟩, rfl⟩,
+      ⟨.inr (.inl passed), agreement.saved, agreement.process⟩, .nil _⟩
   | protectedCall site clear saved callee =>
     obtain ⟨ran, raw, final, matched, span, next⟩ := matched_protected_call_from_entry site clear agreement saved callee
     rw [ran] at step

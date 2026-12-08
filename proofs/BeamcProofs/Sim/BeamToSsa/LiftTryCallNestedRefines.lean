@@ -110,7 +110,7 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
   obtain ⟨left, right, _⟩ := reached_by ((entry_to_fault stage value extra).append rfl (unwind_chain stage value extra))
   refine ⟨⟨[], [], left, right, rfl⟩, ?_, rfl, ?_⟩
-  · exact ⟨.inr (.inl ⟨sourceHandler, stage.callEdge.handler, badarith, rfl, rfl, rfl, rfl, rfl, rfl⟩), .nil, rfl⟩
+  · exact ⟨.inr (.inl ⟨sourceHandler, stage.callEdge.handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩), .nil, rfl⟩
   · rw [← Option.some.inj (congrArg List.head? (unwind_reads stage value extra))]
     rfl
 
