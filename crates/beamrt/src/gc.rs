@@ -1464,6 +1464,26 @@ fn compute_new_old_words(
     }
 }
 
+/// Reclaim an overestimated nursery mapping without moving the live prefix.
+#[cold]
+#[inline(never)]
+fn trim_stale_young_mapping(
+    p: &Process,
+    block: &mut Block,
+    size: usize,
+    live: usize,
+    need: usize,
+) {
+    let retained = p
+        .heap
+        .min_heap
+        .max(p.heap.young_target)
+        .max(live.saturating_mul(2).saturating_add(need));
+    if retained <= size / 2 {
+        block.shrink_mapped(retained);
+    }
+}
+
 fn collect_inner(
     p: &mut Process,
     need: usize,
@@ -1801,7 +1821,7 @@ fn collect_inner(
         p.mbox.reset_old_prefix();
     }
     let ToSpace {
-        block,
+        mut block,
         top,
         end: _,
         spill,
@@ -1812,6 +1832,10 @@ fn collect_inner(
     p.heap.gc_from = c.from;
     let young_live = (top as usize - block.start() as usize) / 8;
     let spill_words = spill.used_words();
+    let live = young_live + spill_words;
+    if size > YOUNG_ADAPT_MAX {
+        trim_stale_young_mapping(p, &mut block, size, live, need);
+    }
     if major {
         if let Some(old_block) = p.heap.old.take() {
             old_block.drop_large_now();
@@ -1848,7 +1872,6 @@ fn collect_inner(
     } else {
         drop(prev_young);
     }
-    let live = young_live + spill_words;
     p.heap.last_live = live;
     p.heap.gc_count += 1;
     let reclaimed = before_words.saturating_sub(copied) as u64;
@@ -2202,6 +2225,26 @@ mod mailbox_collection_tests {
             t = t.tail();
         }
         assert!(t.is_nil());
+    }
+
+    #[test]
+    fn collection_releases_a_stale_young_reservation() {
+        let mut p = test_process();
+        let old_root = heap::make_list(&mut p, &vec![Eterm::TRUE; 50_000]);
+        p.roots.push(old_root);
+        collect(&mut p, 0, true);
+        assert!(p.heap.last_live >= 100_000);
+
+        let young_root = heap::make_list(&mut p, &[Eterm::FALSE; 3]);
+        p.roots[0] = young_root;
+        let need = 1_000;
+        collect(&mut p, need, false);
+
+        assert!(p.heap.young.words() <= YOUNG_ADAPT_MAX);
+        assert!(p.heap_free() >= need);
+        assert_eq!(p.ctx.heap_limit, p.heap.young.end());
+        assert_eq!(p.roots[0].proper_list_len(), Some(3));
+        assert!(p.roots[0].list_iter().all(|term| term == Eterm::FALSE));
     }
 
     #[test]
