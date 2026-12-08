@@ -5,7 +5,9 @@ use super::ffi::*;
 use super::sys;
 use crate::term::OffHeapHeader;
 use core::ffi::{c_int, c_void};
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -17,6 +19,7 @@ pub struct ResourceType {
     pub name: String,
     pub(crate) init: RwLock<ErlNifResourceTypeInit>,
     pub(crate) live: AtomicUsize,
+    pub(crate) reuse_small_payload: bool,
 }
 
 impl ResourceType {
@@ -54,6 +57,29 @@ pub struct ResourceHdr {
 pub const HDR_SIZE: usize = core::mem::size_of::<ResourceHdr>();
 const _: () = assert!(HDR_SIZE.is_multiple_of(16));
 const _: () = assert!(core::mem::offset_of!(ResourceHdr, offheap) == 0);
+
+const SMALL_PAYLOAD_BYTES: usize = size_of::<usize>();
+const SMALL_RESOURCE_LIMIT: usize = 4096;
+
+struct SmallResourcePool(Vec<NonNull<ResourceHdr>>);
+
+impl Drop for SmallResourcePool {
+    fn drop(&mut self) {
+        for block in self.0.drain(..) {
+            // SAFETY: A cached block has no live references or callbacks.
+            unsafe { sys::free(block.as_ptr().cast()) };
+        }
+    }
+}
+
+thread_local! {
+    static SMALL_RESOURCES: RefCell<SmallResourcePool> =
+        const { RefCell::new(SmallResourcePool(Vec::new())) };
+}
+
+fn can_reuse_small(rtype: &ResourceType, size: usize) -> bool {
+    rtype.reuse_small_payload && size <= SMALL_PAYLOAD_BYTES
+}
 
 struct Registry {
     types: HashMap<(String, String), usize>,
@@ -110,6 +136,7 @@ pub fn open_type(
                 name: name.to_owned(),
                 init: RwLock::new(init),
                 live: AtomicUsize::new(0),
+                reuse_small_payload: false,
             }));
             r.types.insert(key, ty as *const ResourceType as usize);
             if let Some(t) = tried {
@@ -128,7 +155,18 @@ pub fn open_type(
 pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
     // SAFETY: malloc returns 16-byte aligned memory on LP64 Linux/macOS.
     unsafe {
-        let p = sys::malloc(HDR_SIZE + size.max(1)) as *mut ResourceHdr;
+        let p: *mut ResourceHdr = if can_reuse_small(&*rtype, size) {
+            SMALL_RESOURCES
+                .try_with(|pool| pool.try_borrow_mut().ok()?.0.pop())
+                .ok()
+                .flatten()
+                .map_or_else(
+                    || sys::malloc(HDR_SIZE + SMALL_PAYLOAD_BYTES).cast(),
+                    NonNull::as_ptr,
+                )
+        } else {
+            sys::malloc(HDR_SIZE + size.max(1)).cast()
+        };
         if p.is_null() {
             return core::ptr::null_mut();
         }
@@ -256,6 +294,22 @@ unsafe fn destroy_resource(h: *mut OffHeapHeader) {
             }
         }
         rtype.live.fetch_sub(1, Ordering::AcqRel);
+        if can_reuse_small(rtype, (*hdr).size)
+            && SMALL_RESOURCES
+                .try_with(|pool| {
+                    let Ok(mut pool) = pool.try_borrow_mut() else {
+                        return false;
+                    };
+                    if pool.0.len() == SMALL_RESOURCE_LIMIT || pool.0.try_reserve(1).is_err() {
+                        return false;
+                    }
+                    pool.0.push(NonNull::new_unchecked(hdr));
+                    true
+                })
+                .unwrap_or(false)
+        {
+            return;
+        }
         sys::free(hdr.cast());
     }
 }

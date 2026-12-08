@@ -123,9 +123,16 @@ impl<T: Send + Sync> MagicRef<T> {
                 name: name.into(),
                 init: RwLock::new(resource_init::<T>()),
                 live: AtomicUsize::new(0),
+                reuse_small_payload: false,
             },
             payload: PhantomData,
         }
+    }
+
+    pub(crate) fn new_with_small_pool(name: &str) -> Self {
+        let mut kind = Self::new(name);
+        kind.ty.reuse_small_payload = true;
+        kind
     }
 
     pub fn make(&'static self, p: &mut Process, value: T) -> std::result::Result<Eterm, Exc> {
@@ -210,3 +217,39 @@ macro_rules! entry {
 }
 
 pub(crate) use entry;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::sync::LazyLock;
+
+    #[test]
+    fn pooled_magic_ref_keeps_distinct_identity_and_runs_each_destructor() {
+        static DROPPED: AtomicUsize = AtomicUsize::new(0);
+        struct Payload(&'static AtomicUsize);
+        impl Drop for Payload {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        static KIND: LazyLock<MagicRef<Payload>> =
+            LazyLock::new(|| MagicRef::new_with_small_pool("pooled_magic_ref_test"));
+
+        std::thread::spawn(|| unsafe {
+            let first = allocate(&KIND.ty, Payload(&DROPPED)).unwrap();
+            let first_id = (*first).ref_id;
+            resource::release(first);
+            assert_eq!(DROPPED.load(Ordering::Relaxed), 1);
+
+            let second = allocate(&KIND.ty, Payload(&DROPPED)).unwrap();
+            assert_eq!(first, second, "the vacant block should be reused");
+            assert_ne!(first_id, (*second).ref_id);
+            resource::release(second);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(DROPPED.load(Ordering::Relaxed), 2);
+        assert_eq!(KIND.ty.live_objects(), 0);
+    }
+}

@@ -427,6 +427,7 @@ fn session_type() -> &'static resource::ResourceType {
             dyncall: None,
         }),
         live: AtomicUsize::new(0),
+        reuse_small_payload: false,
     })
 }
 

@@ -302,7 +302,7 @@ const MAGIC: &[u8; 8] = b"beamrtRE";
 
 fn pattern_type() -> &'static MagicRef<Arc<Compiled>> {
     static TYPE: OnceLock<MagicRef<Arc<Compiled>>> = OnceLock::new();
-    TYPE.get_or_init(|| MagicRef::new("re_pattern"))
+    TYPE.get_or_init(|| MagicRef::new_with_small_pool("re_pattern"))
 }
 
 /// `{re_pattern, NumGroups, Unicode, UseCRLF, Ref}` -> the compiled pattern.
