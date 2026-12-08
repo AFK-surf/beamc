@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Lift beamc_core
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 15000000
+set_option maxHeartbeats 4000000
 set_option maxRecDepth 8192
 
 /-- Atom appearances before deduplication, including the seeded and module occurrences. -/

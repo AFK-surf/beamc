@@ -8,7 +8,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Lift BeamcCore.Opt beamc_core BeamcCore.
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 15000000
+set_option maxHeartbeats 4000000
 set_option maxRecDepth 8192
 
 private theorem resolved_loop : resolve_module_tables_loop beamProgram plan.exports_in_order.deref
