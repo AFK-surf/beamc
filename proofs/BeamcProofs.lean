@@ -348,3 +348,4 @@ import BeamcProofs.Opt.Extracted.SinkWindow
 import BeamcProofs.Opt.Extracted.SinkRefine
 import BeamcProofs.Opt.Extracted.SinkTransport
 import BeamcProofs.Opt.Extracted.SinkStage
+import BeamcProofs.Sim.BeamToSsa.LiftTupleConstruction
