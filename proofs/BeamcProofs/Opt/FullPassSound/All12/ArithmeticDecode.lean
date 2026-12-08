@@ -5,7 +5,7 @@ namespace BeamcProofs.Opt.FullPassSound.ProductionDriverStages
 open Aeneas Aeneas.Std Result beamc_core
 open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 
@@ -45,19 +45,13 @@ private theorem readEmptyStrings :
       ok (some (Slice.from [] (by scalar_tac))) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-attribute [local cbv_opaque] beam.validate.validate_module arithConstBytes
+attribute [local cbv_opaque] arithConstBytes
 
-open Lean Meta in
-local cbv_simproc ↓ validateArithmeticModule (beam.validate.validate_module _) := fun e => do
-  let proof := mkConst ``arithConstModuleValid
-  let some (_, lhs, rhs) := (← inferType proof).eq? | return .rfl
-  if ← withTransparency .all (isDefEq lhs.appArg! e.appArg!) then
-    return .step rhs proof
-  return .rfl
-
+open scoped BeamcProofs.Opt.FullPassSound.WitnessDecode.Validation in
 /-- Decode the chunks and use the checked arithmetic code and validator equations. -/
 theorem arithConstBytes_decode :
     beam.decode_module arithConstBytes = ok (.Ok arithConstBeamModule) := by
+  have valid : beam.validate.validate_module arithConstBeamModule = ok (.Ok ()) := arithConstModuleValid
   have hasImports : core.option.Option.is_none arithConstChunks.impt = false := rfl
   have hasExports : core.option.Option.is_none arithConstChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some arithConstChunks.line = false := rfl
@@ -66,9 +60,6 @@ theorem arithConstBytes_decode :
     arithConstCodeEval, readExports, parseExports, readLocalEmpty, parseLocalEmpty,
     readImports, parseImports, readEmptyStrings,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
-  rcases System.Platform.numBits_eq with h | h
-  all_goals
-    cbv
-    cbv
+  rcases System.Platform.numBits_eq with h | h <;> cbv
 
 end BeamcProofs.Opt.FullPassSound.ProductionDriverStages

@@ -16,7 +16,7 @@ attribute [local cbv_opaque] opt.sink.sinkable_dst
 @[local cbv_eval] private theorem constantHasNoBoxDestination (v : ssa.ValId) (n : I64) :
     opt.sink.sinkable_dst (.ConstSmall v n) = ok none := rfl
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 

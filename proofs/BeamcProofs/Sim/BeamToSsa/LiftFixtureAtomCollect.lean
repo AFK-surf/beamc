@@ -8,7 +8,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Lift beamc_core
 open LiftOptimizedEcho.Fixture
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 
 open BeamcCore.Lift.ssa.program
 

@@ -19,7 +19,7 @@ attribute [local cbv_opaque] opt.unbox.float_cmp_operands
     (fi : Usize) :
     opt.unbox.float_cmp_operands (.ConstSmall v n) kinds flags facts fi = ok none := rfl
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 

@@ -8,7 +8,7 @@ open BeamcProofs.Opt.FullPassSound.ProductionDriverStages (arithConstBeamModule 
 open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
   BeamcProofs.Opt.FullPassSound.WitnessDecode
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 600000
 set_option maxRecDepth 4096
 
