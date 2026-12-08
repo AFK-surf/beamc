@@ -433,6 +433,16 @@ fn otp29_inet() {
 }
 
 #[test]
+fn otp29_inet_send() {
+    otp29_differential(
+        "otp29_inet_send",
+        include_str!("../../beamrt/tests/otp29/otp29_inet_send.erl"),
+        &[("erts", "prim_inet"), ("stdlib", "lists")],
+        false,
+    );
+}
+
+#[test]
 fn otp29_trace() {
     otp29_differential(
         "otp29_trace",

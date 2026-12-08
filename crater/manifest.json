@@ -416,7 +416,25 @@
       "runner": "exunit",
       "weight": 2,
       "expected_min_tests": 1,
-      "has_nif": false
+      "has_nif": false,
+      "skip_tests": [
+        {
+          "test": "test handle_enqueue executes handle_enqueue/2 when defined",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test skip skips checkout and does not restart worker when handle_checkout returns :skip tuple",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test skip handle_checkout will not be called and worker will not restart if handle_enqueue returns :skip tuple",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test handle_pool_cast terminates the pool once idle for 1 second",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        }
+      ]
     },
     {
       "id": "phoenix_html",
