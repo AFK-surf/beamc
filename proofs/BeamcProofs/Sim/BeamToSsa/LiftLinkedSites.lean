@@ -619,6 +619,65 @@ theorem linked_try_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {extern
   rw [point]
   exact linked_reader padBody (kind := .tryHandler) (shape.trans (congrArg (header ++ ·) reader))
 
+private theorem linked_catch_landing_from_rows {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {program : LiftSsaExt.Program} {base : Nat} {edge pad : ssa.BlockId} {row body : ssa.SsaBlock}
+    {args dsts : alloc.vec.Vec ssa.ValId}
+    (rows : ∀ index block, f.blocks.val[index]? = some block →
+      ∃ (entry : ssa.SsaBlock) (term : LiftSsaExt.Block),
+        f.blocks.val.head? = some entry ∧
+        LiftSsaExt.termBlock f base entry.params.val block.term (CoreToFullSsa.programLink core) = some term ∧
+        program.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + block.instrs.val.length⟩ = some term ∧
+        LinkedBody program core f base index entry block)
+    (rowAt : f.blocks.val[edge.val]? = some row)
+    (bodyAt : f.blocks.val[pad.val]? = some body)
+    (reader : LiftSsaExt.afterReductionHeader row.instrs.val =
+      [.Prim dsts .CatchValue (alloc.vec.Vec.new ssa.ValId) none])
+    (jump : row.term = .Jump pad args) :
+    ∃ (entry : ssa.SsaBlock) (dest : FullSsa.Edge),
+      f.blocks.val.head? = some entry ∧
+      CoreToFullSsa.edge f base entry.params.val pad args.val = some dest ∧
+      LiftSsaExt.exceptionTarget f base edge = some ⟨CoreToFullSsa.blockPc f base edge.val, .catchHandler⟩ ∧
+      (∀ frame : Frame, frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base edge.val⟩ →
+        ∃ reached, LandingPrefix program frame reached ∧
+          program.fetch reached.point = some (.landing .catchHandler (dsts.val.map (CoreToFullSsa.slot entry.params.val))) ∧
+          program.fetch { reached.point with pc := reached.point.pc + 1 } =
+            some (.reference (.control (.condBr (.constant (.bool true)) dest dest))) ∧
+          reached.regs = frame.regs ∧ reached.point.modAtom = frame.point.modAtom) ∧
+      ∃ header : List ssa.SsaInstr,
+        body.instrs.val = header ++ LiftSsaExt.afterReductionHeader body.instrs.val ∧
+        ∀ frame : Frame, frame.point = ⟨f.mod_atom.val, dest.target⟩ →
+          LandingPrefix program frame
+            { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ } := by
+  obtain ⟨entry, linkedTail, head, lowered, fetched, linked⟩ := rows _ _ rowAt
+  obtain ⟨bodyEntry, _, bodyHead, _, _, linkedBody⟩ := rows _ _ bodyAt
+  have sameEntry := Option.some.inj (bodyHead.symm.trans head)
+  subst bodyEntry
+  rw [jump] at lowered
+  simp only [LiftSsaExt.termBlock] at lowered
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp lowered
+  change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
+    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
+  obtain ⟨dest, translated, equality⟩ := Option.bind_eq_some_iff.mp refRun
+  rw [← refBlock, ← Option.some.inj equality] at fetched
+  obtain ⟨hdr, shape, check⟩ := split_landing_header row.instrs.val
+  have size : row.instrs.val.length = hdr.length + 1 := by
+    rw [shape, reader, List.length_append, List.length_singleton]
+  refine ⟨entry, dest, head, translated, LiftSsaExt.catch_trampoline_target rowAt reader, ?_, ?_⟩
+  · intro frame atEdge
+    exact ⟨_, linked_header_path linked shape check frame atEdge,
+      linked_reader linked (kind := .catchHandler) (shape.trans (congrArg (hdr ++ ·) reader)),
+      by simpa only [size, Nat.add_assoc] using fetched, rfl,
+      (congrArg Point.modAtom atEdge).symm⟩
+  · obtain ⟨bodyHeader, bodyShape, bodyCheck⟩ := split_landing_header body.instrs.val
+    have targetPc : dest.target = CoreToFullSsa.blockPc f base pad.val := by
+      by_cases arity : body.params.val.length = args.val.length
+      · have physical := translated
+        simp [CoreToFullSsa.edge, bodyAt, arity] at physical
+        rw [← physical]
+      · simp [CoreToFullSsa.edge, bodyAt, arity] at translated
+    refine ⟨bodyHeader, bodyShape, fun frame starts => ?_⟩
+    exact linked_header_path linkedBody bodyShape bodyCheck frame (by rwa [targetPc] at starts)
+
 /-- Both the catch trampoline and the block it jumps to may have inserted
 reduction checks. Their readers, terminators, and parameters share the same
 function base and entry layout. -/
@@ -648,34 +707,43 @@ theorem linked_catch_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {exte
           LandingPrefix program frame
             { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ } := by
   obtain ⟨base, rows⟩ := LiftSsaExt.linked_rows projected member
-  obtain ⟨entry, linkedTail, head, lowered, fetched, linked⟩ := rows _ _ rowAt
-  obtain ⟨bodyEntry, _, bodyHead, _, _, linkedBody⟩ := rows _ _ bodyAt
-  have sameEntry := Option.some.inj (bodyHead.symm.trans head)
-  subst bodyEntry
-  rw [jump] at lowered
-  simp only [LiftSsaExt.termBlock] at lowered
-  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp lowered
-  change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
-    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
-  obtain ⟨dest, translated, equality⟩ := Option.bind_eq_some_iff.mp refRun
-  rw [← refBlock, ← Option.some.inj equality] at fetched
-  obtain ⟨hdr, shape, check⟩ := split_landing_header row.instrs.val
-  have size : row.instrs.val.length = hdr.length + 1 := by
-    rw [shape, reader, List.length_append, List.length_singleton]
-  refine ⟨base, entry, dest, head, translated, LiftSsaExt.catch_trampoline_target rowAt reader, ?_, ?_⟩
-  · intro frame atEdge
-    exact ⟨_, linked_header_path linked shape check frame atEdge,
-      linked_reader linked (kind := .catchHandler) (shape.trans (congrArg (hdr ++ ·) reader)),
-      by simpa only [size, Nat.add_assoc] using fetched, rfl⟩
-  · obtain ⟨bodyHeader, bodyShape, bodyCheck⟩ := split_landing_header body.instrs.val
-    have targetPc : dest.target = CoreToFullSsa.blockPc f base pad.val := by
-      by_cases arity : body.params.val.length = args.val.length
-      · have physical := translated
-        simp [CoreToFullSsa.edge, bodyAt, arity] at physical
-        rw [← physical]
-      · simp [CoreToFullSsa.edge, bodyAt, arity] at translated
-    refine ⟨bodyHeader, bodyShape, fun frame starts => ?_⟩
-    exact linked_header_path linkedBody bodyShape bodyCheck frame (by rwa [targetPc] at starts)
+  obtain ⟨entry, dest, head, translated, target, landing, landingBody⟩ :=
+    linked_catch_landing_from_rows rows rowAt bodyAt reader jump
+  refine ⟨base, entry, dest, head, translated, target, ?_, landingBody⟩
+  intro frame atEdge
+  obtain ⟨reached, path, fetched, jumped, regs, _⟩ := landing frame atEdge
+  exact ⟨reached, path, fetched, jumped, regs⟩
+
+/-- Both the catch trampoline and the block it jumps to may have inserted
+reduction checks. Their readers, terminators, and parameters share the same
+function base and entry layout. -/
+theorem linked_catch_landing_at {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
+    {program : LiftSsaExt.Program} {base : Nat} {edge pad : ssa.BlockId} {row body : ssa.SsaBlock}
+    {args dsts : alloc.vec.Vec ssa.ValId}
+    (projected : LiftSsaExt.program core external = some program)
+    (member : f ∈ core.functions.val)
+    (placed : CoreToFullSsa.ModuleFunctionAt core f base)
+    (rowAt : f.blocks.val[edge.val]? = some row)
+    (bodyAt : f.blocks.val[pad.val]? = some body)
+    (reader : LiftSsaExt.afterReductionHeader row.instrs.val =
+      [.Prim dsts .CatchValue (alloc.vec.Vec.new ssa.ValId) none])
+    (jump : row.term = .Jump pad args) :
+    ∃ (entry : ssa.SsaBlock) (dest : FullSsa.Edge),
+      f.blocks.val.head? = some entry ∧
+      CoreToFullSsa.edge f base entry.params.val pad args.val = some dest ∧
+      LiftSsaExt.exceptionTarget f base edge = some ⟨CoreToFullSsa.blockPc f base edge.val, .catchHandler⟩ ∧
+      (∀ frame : Frame, frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base edge.val⟩ →
+        ∃ reached, LandingPrefix program frame reached ∧
+          program.fetch reached.point = some (.landing .catchHandler (dsts.val.map (CoreToFullSsa.slot entry.params.val))) ∧
+          program.fetch { reached.point with pc := reached.point.pc + 1 } =
+            some (.reference (.control (.condBr (.constant (.bool true)) dest dest))) ∧
+          reached.regs = frame.regs ∧ reached.point.modAtom = frame.point.modAtom) ∧
+      ∃ header : List ssa.SsaInstr,
+        body.instrs.val = header ++ LiftSsaExt.afterReductionHeader body.instrs.val ∧
+        ∀ frame : Frame, frame.point = ⟨f.mod_atom.val, dest.target⟩ →
+          LandingPrefix program frame
+            { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ } :=
+  linked_catch_landing_from_rows (LiftSsaExt.linked_rows_at projected member placed) rowAt bodyAt reader jump
 
 /-- A physical reduction check at the start of a linked row is fetched
 directly from the extended whole program. -/
