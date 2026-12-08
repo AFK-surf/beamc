@@ -198,7 +198,10 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
         some (.primitive .makeCons [CoreToFullSsa.operand entry head, CoreToFullSsa.operand entry tail]
           [CoreToFullSsa.slot entry dst] none)
       | .RecvPeek msg flag =>
-        some (.recvPeek (CoreToFullSsa.slot entry msg) (CoreToFullSsa.slot entry flag))
+        match f.val_types.val[msg.val]?, f.val_types.val[flag.val]? with
+        | some .Term, some .Bool =>
+          some (.recvPeek (CoreToFullSsa.slot entry msg) (CoreToFullSsa.slot entry flag))
+        | _, _ => none
       | .Prim dsts op args fail => do
         let writes := dsts.val.map (CoreToFullSsa.slot entry)
         match op, args.val, fail with

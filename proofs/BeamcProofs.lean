@@ -87,6 +87,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftMixed
 import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
 import BeamcProofs.Sim.BeamToSsa.LiftCatchLandingExample
 import BeamcProofs.Sim.BeamToSsa.LiftReceive
+import BeamcProofs.Sim.BeamToSsa.LiftClosure
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerStack
 import BeamcProofs.Sim.BeamToSsa.LiftEdgeLandings
 import BeamcProofs.Sim.BeamToSsa.LiftParallel

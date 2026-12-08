@@ -1,0 +1,105 @@
+import BeamcProofs.Sim.BeamToSsa.LiftClosureFixture
+import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.ClosureCall
+
+open Spec FullMachine BeamcCore.Opt BeamcCore.Lift
+
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 8192
+set_option cbv.maxSteps 600000
+
+def runtime : Runtime Unit where
+  atoms := ⟨25, 34⟩
+  tryClauseAtom := 27
+  exceptionExitAtom := 21
+  infinityAtom := 0
+  timeoutValueAtom := 0
+  allAtom := 28
+  invokeBif := fun world _ => (.returned .nil, world)
+  send := fun world _ _ value => (.returned value, world)
+  wait := fun world _ _ => (.blocked, world)
+
+private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
+
+def linkage : Frontend.Linkage := ⟨TailCall.atoms, fun _ _ _ => false⟩
+def external : Exports := fun _ _ _ => .undefined
+def literals : Nat → List (Option FullVal) := fun _ => []
+
+def decoded (table : ssa.atoms.AtomTable) : LiftGuard.SourceProgram × LiftSourceNames.ModuleNames :=
+  (LiftSourceNames.projectModules linkage (planFromAtoms table) literals).get (by with_unfolding_all rfl)
+
+def source (table : ssa.atoms.AtomTable) : LiftGuard.SourceProgram :=
+  LiftSourceNames.canonicalModules (decoded table).2 (decoded table).1
+
+def target : LiftSsaExt.Program :=
+  (LiftSsaExt.program compiledProgram external).get (by with_unfolding_all rfl)
+
+theorem source_projected (table : ssa.atoms.AtomTable) :
+    LiftSourceNames.projectModules linkage (planFromAtoms table) literals = some (decoded table) := by
+  with_unfolding_all rfl
+
+theorem target_projected : LiftSsaExt.program compiledProgram external = some target := by
+  with_unfolding_all rfl
+
+def initial (entry : Nat) (capture : Int) : State Unit :=
+  State.initial ⟨31, entry⟩ process [.int capture]
+
+def answer (capture : Int) : FullVal := .tuple [.int capture, .int 7]
+
+def callTrace (index : Nat) : Trace := [.evFunCall (.local 31 index 0) []]
+
+def result (index : Nat) (capture : Int) : Trace × Option (Final ⊕ State Unit) :=
+  (callTrace index ++ [.evReturn (answer capture)], some (.inl (.returned (answer capture))))
+
+/-- The first continuing state after CALL_FUN has the captured value as the
+lambda's sole parameter and a saved continuation for the caller. -/
+def Entered (step : State Unit → TracedStep (State Unit)) (fuel entry lambda resume : Nat)
+    (capture : Int) : Prop :=
+  ∃ callee, TracedStep.run step fuel (initial entry capture) = (callTrace 1, some (.inr callee)) ∧
+    callee.frame.point = ⟨31, lambda⟩ ∧ callee.frame.regs 0 = some (.int capture) ∧
+    callee.stack.length = 1 ∧
+    (callee.stack.head?.map fun saved => saved.frame.point) = some ⟨31, resume⟩
+
+theorem source_entries (table : ssa.atoms.AtomTable) :
+    (source table).tables.exports 31 32 1 = .function 2 ∧
+    (decoded table).2 31 = [(0, 1)] ∧
+    ((source table).tables.funs 31 1).map (fun entry => (entry.pc, entry.signature)) =
+      some (9, ⟨0, 1⟩) := by
+  exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+
+theorem target_entries :
+    target.tables.exports 31 32 1 = .function 0 ∧
+    (target.tables.funs 31 1).map (fun entry => (entry.pc, entry.signature)) = some (7, ⟨0, 1⟩) := by
+  exact ⟨by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+
+theorem raw_returns (table : ssa.atoms.AtomTable) (capture : Int) :
+    TracedStep.run (LiftGuard.sourceStep runtime (decoded table).1) 7 (initial 2 capture) =
+      result 0 capture := by
+  conv_lhs => cbv
+  with_unfolding_all rfl
+
+theorem source_enters (table : ssa.atoms.AtomTable) (capture : Int) :
+    Entered (LiftGuard.sourceStep runtime (source table)) 3 2 9 5 capture := by
+  exact ⟨_, by
+    conv_lhs => cbv
+    with_unfolding_all rfl, rfl, rfl, rfl, rfl⟩
+
+theorem source_returns (table : ssa.atoms.AtomTable) (capture : Int) :
+    TracedStep.run (LiftGuard.sourceStep runtime (source table)) 7 (initial 2 capture) =
+      result 1 capture := by
+  conv_lhs => cbv
+  with_unfolding_all rfl
+
+theorem target_enters (capture : Int) :
+    Entered (LiftSsaExt.step runtime target) 4 0 7 4 capture := by
+  exact ⟨_, by
+    conv_lhs => cbv
+    with_unfolding_all rfl, rfl, rfl, rfl, rfl⟩
+
+theorem target_returns (capture : Int) :
+    TracedStep.run (LiftSsaExt.step runtime target) 10 (initial 0 capture) = result 1 capture := by
+  conv_lhs => cbv
+  with_unfolding_all rfl
+
+end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.ClosureCall
