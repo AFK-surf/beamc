@@ -3596,6 +3596,16 @@ impl State {
     }
 
     fn option(&self, proto: Protocol, key: u8, out: &mut ControlReply) -> Result<()> {
+        self.option_with(proto, key, out, kernel_opt)
+    }
+
+    fn option_with(
+        &self,
+        proto: Protocol,
+        key: u8,
+        out: &mut ControlReply,
+        resolve_kernel_opt: fn(u8) -> Option<(i32, i32)>,
+    ) -> Result<()> {
         let value = match key {
             LINGER => self.opts.linger.0,
             ACTIVE => match self.opts.active {
@@ -3608,7 +3618,7 @@ impl State {
             PACKET => self.opts.packet,
             key => {
                 if self.family == 5
-                    && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                    && resolve_kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
                 {
                     return Ok(());
                 }
@@ -3622,11 +3632,20 @@ impl State {
                     })
                 } else if let Some(value) = local_opt(key) {
                     value
-                } else if let Some((level, option)) = kernel_opt(key) {
-                    self.fd
-                        .as_ref()
-                        .and_then(|fd| fd.get_int(level, option).ok())
-                        .unwrap_or(0) as u32
+                } else if let Some((level, option)) = resolve_kernel_opt(key) {
+                    // Match OTP `inet_drv.c:inet_fill_opts`: if `getsockopt` fails (or the
+                    // socket is not open yet), omit the option rather than fabricating `0`
+                    // that `prim_inet:accept_opts` would later feed back into `setopts`.
+                    let Some(value) = self.fd.as_ref().and_then(|fd| fd.get_int(level, option).ok())
+                    else {
+                        return Ok(());
+                    };
+                    value as u32
+                } else if omitted_unsupported_opt(key) {
+                    // Match OTP `inet_drv.c:inet_fill_opts` (`TRUNCATE_TO(0, ptr); continue`):
+                    // platform-unsupported IP/IPv6 options (e.g. `IP_RECVTOS` on OpenBSD) are
+                    // omitted from `GETOPTS` instead of failing the whole call with `einval`.
+                    return Ok(());
                 } else {
                     return Err("einval");
                 }
@@ -3769,6 +3788,8 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         46 => (libc::IPPROTO_IP, libc::IP_TTL),
         #[cfg(not(target_os = "openbsd"))]
         47 => (libc::IPPROTO_IP, libc::IP_RECVTTL),
+        #[cfg(target_os = "openbsd")]
+        47 => (libc::IPPROTO_IP, super::OPENBSD_IP_RECVTTL),
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         51 => (libc::IPPROTO_TCP, libc::TCP_KEEPCNT),
         #[cfg(target_os = "linux")]
@@ -3779,6 +3800,13 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         53 => (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL),
         _ => return None,
     })
+}
+
+/// IP/IPv6 options that OTP's `inet_drv.c:inet_fill_opts` omits (`TRUNCATE_TO(0, ptr); continue`)
+/// when unsupported by the target OS (`v6only`, `tclass`, `recvtos`, `recvtclass`, `ttl`,
+/// `recvttl`). `TCP_OPT_KEEP*` (51..=53) and unknown keys fall through to `einval` as in OTP.
+fn omitted_unsupported_opt(key: u8) -> bool {
+    matches!(key, 16 | 41 | 43 | 44 | 46 | 47)
 }
 
 fn local_opt(key: u8) -> Option<u32> {
@@ -6949,5 +6977,128 @@ mod tests {
         assert!(res.is_err() && res.unwrap_err().is_fallback());
 
         driver.close();
+    }
+
+    #[test]
+    fn getopts_omits_platform_unsupported_ip_options_and_roundtrips_accept_opts() {
+        use std::net::{TcpListener, TcpStream};
+        use std::os::fd::IntoRawFd;
+
+        // Simulate OpenBSD, where `IP_RECVTOS` (43) and `TCP_KEEP*` (51..=53) are absent
+        // from `kernel_opt`.
+        fn openbsd_like_kernel_opt(key: u8) -> Option<(i32, i32)> {
+            match key {
+                43 | 51 | 52 | 53 => None,
+                other => kernel_opt(other),
+            }
+        }
+
+        let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listen.local_addr().unwrap();
+        let _client = TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listen.accept().unwrap();
+
+        let listen_drv = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = listen_drv.state();
+            st.family = 1;
+            st.fd = Some(Arc::new(
+                SocketFd::from_existing(listen.into_raw_fd(), false).unwrap(),
+            ));
+            st.phase = Phase::Listen;
+        }
+
+        // Exact key list queried by OTP `prim_inet:accept_opts` + `inet_tcp:accept_family_opts`:
+        // [active, nodelay, keepalive, delay_send, priority, linger, reuseaddr, tos, ttl, recvtos, recvttl]
+        let accept_keys: &[u8] = &[ACTIVE, 10, 1, DELAY_SEND, 8, LINGER, 0, 9, 46, 43, 47];
+        let mut reply = ControlReply::empty();
+        {
+            let st = listen_drv.state();
+            for &key in accept_keys {
+                st.option_with(Protocol::Tcp, key, &mut reply, openbsd_like_kernel_opt)
+                    .expect("accept_opts getopts must not fail with einval");
+            }
+        }
+        // `recvtos` (43) must be omitted, not cause einval or emit a bogus entry.
+        let mut returned_keys = Vec::new();
+        let mut b = Bytes(&reply);
+        while !b.0.is_empty() {
+            let key = b.byte().unwrap();
+            let _val = b.u32().unwrap();
+            if key == LINGER {
+                let _secs = b.u32().unwrap();
+            }
+            returned_keys.push(key);
+        }
+        assert!(
+            !returned_keys.contains(&43),
+            "unsupported IP_RECVTOS (43) must be omitted from GETOPTS reply: {returned_keys:?}"
+        );
+        for &required in &[ACTIVE, 10, 1, DELAY_SEND, 8, LINGER, 0, 9, 46, 47] {
+            assert!(
+                returned_keys.contains(&required),
+                "expected supported key {required} in reply: {returned_keys:?}"
+            );
+        }
+
+        // Round-trip the GETOPTS payload directly into SETOPTS on the accepted socket, as
+        // `prim_inet:accept_opts/3` does.
+        let accept_drv = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        {
+            let mut st = accept_drv.state();
+            st.family = 1;
+            st.fd = Some(Arc::new(
+                SocketFd::from_existing(accepted.into_raw_fd(), false).unwrap(),
+            ));
+            st.phase = Phase::Connected;
+        }
+        let set_reply = accept_drv.control_with_proc(
+            Eterm::NIL,
+            None,
+            CONTROL_MAGIC + SETOPTS,
+            &reply,
+        );
+        assert_eq!(set_reply, [1], "SETOPTS on accepted socket must succeed");
+
+        // Unsupported non-omitted options (e.g. TCP_KEEPIDLE=52 on OpenBSD) and unknown keys
+        // still return `einval` as in OTP `inet_drv.c:inet_fill_opts`.
+        {
+            let st = listen_drv.state();
+            let mut tmp = ControlReply::empty();
+            assert_eq!(
+                st.option_with(Protocol::Tcp, 52, &mut tmp, openbsd_like_kernel_opt),
+                Err("einval")
+            );
+            assert_eq!(
+                st.option_with(Protocol::Tcp, 255, &mut tmp, openbsd_like_kernel_opt),
+                Err("einval")
+            );
+        }
+
+        // Cross-family `getsockopt` failures (IPv6 tclass/recvtclass on an IPv4 socket) must
+        // be omitted rather than fabricating `0` (matching OTP `inet_fill_opts`).
+        let cross_reply = listen_drv.control_with_proc(
+            Eterm::NIL,
+            None,
+            CONTROL_MAGIC + GETOPTS,
+            &[41, 44, 1],
+        );
+        assert_eq!(cross_reply.len(), 6, "only SO_KEEPALIVE (1) should be returned: {cross_reply:?}");
+        assert_eq!(cross_reply[0], 1);
+        assert_eq!(cross_reply[1], 1);
+
+        // Unopened socket omits unset kernel options instead of fabricating `0`.
+        let unopened = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        let unopened_reply = unopened.control_with_proc(
+            Eterm::NIL,
+            None,
+            CONTROL_MAGIC + GETOPTS,
+            &[9, 46, ACTIVE],
+        );
+        assert_eq!(unopened_reply, [1, ACTIVE, 0, 0, 0, 0]);
+
+        accept_drv.close();
+        listen_drv.close();
+        unopened.close();
     }
 }

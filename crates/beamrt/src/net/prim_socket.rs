@@ -1225,6 +1225,8 @@ const LEVELS: &[SockOptLevel] = &[
             (libc::IP_PKTINFO, "pktinfo", true),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             (libc::IP_RECVTTL, "recvttl", true),
+            #[cfg(target_os = "openbsd")]
+            (super::OPENBSD_IP_RECVTTL, "recvttl", true),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             (libc::IP_RECVTOS, "recvtos", true),
         ],

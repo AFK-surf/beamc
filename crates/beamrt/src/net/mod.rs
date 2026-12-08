@@ -14,6 +14,11 @@ pub(crate) mod prim_inet;
 pub(crate) mod prim_net;
 pub(crate) mod prim_socket;
 
+/// OpenBSD `<netinet/in.h>` defines `IP_RECVTTL = 31` (supported by `ip_ctloutput` for both
+/// `getsockopt` and `setsockopt`), but `libc 0.2.191` does not export it on OpenBSD.
+#[cfg(target_os = "openbsd")]
+pub(super) const OPENBSD_IP_RECVTTL: libc::c_int = 31;
+
 enum Descriptor {
     Owned(OwnedFd),
     Borrowed(RawFd),
