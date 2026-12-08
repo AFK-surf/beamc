@@ -1053,6 +1053,29 @@ def SegmentDominates (f : ssa.SsaFunction) (graph : opt.cfg.SegCfg)
       (fun source target => SegmentSuccessor f graph source target ∧ target ≠ definition)
       0#u32 use
 
+private theorem segmentDominates_of_csr {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
+    {starts edges : Slice Std.U32} {definition use : Std.U32}
+    (layout : ∀ source target, CsrSuccessor starts edges source target ↔ SegmentSuccessor f graph source target)
+    (dominates : CsrDominates starts edges definition use) :
+    SegmentDominates f graph definition use := by
+  rcases dominates with entry | every
+  · exact Or.inl entry
+  · refine Or.inr (fun avoided => every ?_)
+    clear every
+    induction avoided with
+    | refl => exact .refl
+    | tail _ step prior => exact prior.tail ⟨(layout _ _).mpr step.1, step.2⟩
+
+/-- The positive production test proves dominance using the edge buffer
+constructed by this graph build. -/
+theorem production_checked_source_dominates_bounded {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
+    (built : opt.cfg.build_seg f = ok graph) (fits : SegmentEdgesFit f graph)
+    {definition use : Std.U32}
+    (checked : graph.dominates (UScalar.cast .Usize definition) (UScalar.cast .Usize use) = ok true) :
+    SegmentDominates f graph definition use := by
+  obtain ⟨_, _, _, _, layout, dominates⟩ := production_segment_csr_bounded built fits
+  exact segmentDominates_of_csr layout (dominates _ _ checked)
+
 /-- If the stored edge offsets fit their U32 representation, the positive
 production test also proves dominance in the source segment layout. -/
 theorem production_checked_source_dominates {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
@@ -1064,14 +1087,8 @@ theorem production_checked_source_dominates {f : ssa.SsaFunction} {graph : opt.c
         ok (graph.dom_pre, graph.dom_last) ∧
       (edges.val.length < 2 ^ 32 → SegmentDominates f graph definition use) := by
   obtain ⟨starts, edges, numbered, sized, layout⟩ := production_segment_csr built
-  refine ⟨starts, edges, numbered, fun fits => ?_⟩
-  rcases checked_solver_dominates numbered sized checked with entry | every
-  · exact Or.inl entry
-  · refine Or.inr (fun avoided => every ?_)
-    clear checked every
-    induction avoided with
-    | refl => exact .refl
-    | tail _ step prior => exact prior.tail ⟨(layout fits _ _).mpr step.1, step.2⟩
+  exact ⟨starts, edges, numbered, fun fits =>
+    segmentDominates_of_csr (layout fits) (checked_solver_dominates numbered sized checked)⟩
 
 private theorem functionRows_append (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) (earlier later : List ssa.SsaBlock) :

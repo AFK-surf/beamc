@@ -466,9 +466,7 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
     (accepted : ssa.verify.verify_code f = ok 0#u8)
     (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (gvnEdgesFit : SegmentEdgesFit f graph)
     (verifierEdgesFit : ∀ verifierGraph, ssa.verify.build_segments f = ok verifierGraph →
       verifierGraph.slist.val.length < 2 ^ 32)
     (atRepresentative : f.blocks.val[repRow.val]? = some repBlock)
