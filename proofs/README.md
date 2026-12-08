@@ -10,6 +10,33 @@ cd proofs && lake build BeamcProofs.Abi   # one module (incremental, seconds whe
 bash proofs/scripts/audit.sh          # static scan + full build + `#print axioms` of every constant
 ```
 
+## Import preflight
+
+Before cold-building an import refactor, compare the worktree with its merge base.
+Run these commands from the repository root.
+
+```sh
+base=$(git merge-base HEAD origin/main)
+python3 proofs/scripts/lean-import-impact.py "$base"
+```
+
+The JSON report lists changed and removed modules, unchanged direct clients, imports
+those clients lose, and imports of missing local modules. The check includes staged,
+unstaged, and untracked Lean source files. It exits 1 for an import gap and 2 for an
+input or execution error.
+
+For a passing preflight, send the changed proof-library modules and their direct
+clients to the cold gate.
+
+```sh
+targets=$(python3 proofs/scripts/lean-import-impact.py "$base" --format targets) &&
+  printf '%s\n' "$targets" | xargs -r bash proofs/scripts/gate-targeted.sh
+```
+
+The JSON report also includes any `DiffFuzzMain` runner targets. Build those with
+`lake build` from `proofs/` when affected. The preflight compares module headers.
+Lake verifies declaration availability, elaboration, and the actual build.
+
 ## Layout
 
 | Path | Content |
