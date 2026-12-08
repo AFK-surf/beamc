@@ -181,33 +181,18 @@ theorem first_arrival {R : Nat → Nat → Prop} {s y : Nat} (path : Relation.Re
     · exact (last rfl).elim
   · exact found
 
-/-- **A verified function keeps its instruction reads in scope.** -/
-theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    (code : ReferenceFunctionCode program f base) (accepted : ssa.verify.verify_code f = ok 0#u8)
-    (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
-    Scoped f := by
-  intro b blk atB reached k x us atK listed v member
+/-- A verified write site whose writer comes before a position of a reached
+block, on every path from the entry, is a block-level definition before
+that position. -/
+theorem def_before_of_writer {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    (code : ReferenceFunctionCode program f base) {b k : Nat} {blk : ssa.SsaBlock}
+    (atB : f.blocks.val[b]? = some blk) (kWithin : k ≤ blk.instrs.val.length) (reached : Reach f b)
+    {v : ssa.ValId} {writer : Nat} (written : ReferenceWriteSite f base v writer)
+    (scope : writer = base ∨ ¬Relation.ReflTransGen (fun before next =>
+      (∃ writes, code.cfg.edge before next writes) ∧ next ≠ writer) base (blockPc f base b + k)) :
+    DefBefore f v b k := by
   have bInside := (List.getElem?_eq_some_iff.mp atB).1
   have bIs := (List.getElem?_eq_some_iff.mp atB).2
-  have kInside := (List.getElem?_eq_some_iff.mp atK).1
-  have kIs := (List.getElem?_eq_some_iff.mp atK).2
-  obtain ⟨vuses, verifierRun, _⟩ :=
-    (VerifyBounds.verify_code_use_lists accepted blk (List.mem_of_getElem? atB)).1 x (List.mem_of_getElem? atK)
-  have sameUses := Result.ok_injective (listed.symm.trans (Dce.production_instruction_uses verifierRun))
-  subst sameUses
-  let r : Std.Usize := UScalar.ofNatCore b (vector_index_fits bInside)
-  let c : Std.Usize := UScalar.ofNatCore k (vector_index_fits (values := blk.instrs) kInside)
-  have rVal : r.val = b := UScalar.ofNatCore_val_eq ..
-  have cVal : c.val = k := UScalar.ofNatCore_val_eq ..
-  have rInside : r.val < f.blocks.val.length := rVal.symm ▸ bInside
-  have cInside : c.val < f.blocks.val[r.val].instrs.val.length := by
-    simp only [rVal, bIs, cVal]; exact kInside
-  have reads : ssa.verify.instr_uses f.blocks.val[r.val].instrs.val[c.val] (alloc.vec.Vec.new ssa.ValId) =
-      ok us := by
-    simp only [rVal, cVal, bIs, kIs]; exact verifierRun
-  obtain ⟨writer, written, scope⟩ := code.verified_operand_writer accepted fits edgesFit r rInside c cInside reads member
-  rw [rVal, cVal] at scope
   obtain ⟨row, offset, block, dests, rowAt, atOffset, isDest, writerAt⟩ := written
   change (block.params.val :: block.instrs.val.map verifierDestinations)[offset]? = some dests at atOffset
   have offsetWithin := definition_site_width atOffset
@@ -261,7 +246,7 @@ theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
         · subst entry
           have start : blockPc f base 0 + 0 = base := by simp [blockPc]
           have path := walk_block code rowAt (i := 0) (j := k) (avoided := writer) (Nat.zero_le _)
-            (Nat.le_of_lt kInside) (fun t _ below => clearBlock t below)
+            kWithin (fun t _ below => clearBlock t below)
           rw [start] at path
           exact path
         · obtain ⟨x, prior, ⟨blkX, atX, memberX⟩⟩ := first_arrival reached entry
@@ -279,7 +264,7 @@ theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
             have := clearBlock 0 (Nat.zero_le _)
             simpa using this
           have walkRow := walk_block code rowAt (i := 0) (j := k) (avoided := writer) (Nat.zero_le _)
-            (Nat.le_of_lt kInside) (fun t _ below => clearBlock t below)
+            kWithin (fun t _ below => clearBlock t below)
           simp only [Nat.add_zero] at walkX walkRow
           exact ((intoX.trans walkX).tail ⟨⟨writes, edge⟩, entered⟩).trans walkRow
     · refine ⟨row, _, defines, .inr ⟨sameRow, ?_⟩⟩
@@ -288,10 +273,39 @@ theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
       · refine .inr fun blockPath => forced ?_
         have intoB := lift_avoiding code entry (inC row rfl) blockPath
         have walkB := walk_block code atB (i := 0) (j := k) (avoided := writer) (Nat.zero_le _)
-          (Nat.le_of_lt kInside)
+          kWithin
           (fun t _ within => fun same => sameRow (inC row rfl b bInside t (by rw [bIs]; omega) same).symm)
         simp only [Nat.add_zero] at walkB
         exact intoB.trans walkB
+
+/-- **A verified function keeps its instruction reads in scope.** -/
+theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    (code : ReferenceFunctionCode program f base) (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
+    Scoped f := by
+  intro b blk atB reached k x us atK listed v member
+  have bInside := (List.getElem?_eq_some_iff.mp atB).1
+  have bIs := (List.getElem?_eq_some_iff.mp atB).2
+  have kInside := (List.getElem?_eq_some_iff.mp atK).1
+  have kIs := (List.getElem?_eq_some_iff.mp atK).2
+  obtain ⟨vuses, verifierRun, _⟩ :=
+    (VerifyBounds.verify_code_use_lists accepted blk (List.mem_of_getElem? atB)).1 x (List.mem_of_getElem? atK)
+  have sameUses := Result.ok_injective (listed.symm.trans (Dce.production_instruction_uses verifierRun))
+  subst sameUses
+  let r : Std.Usize := UScalar.ofNatCore b (vector_index_fits bInside)
+  let c : Std.Usize := UScalar.ofNatCore k (vector_index_fits (values := blk.instrs) kInside)
+  have rVal : r.val = b := UScalar.ofNatCore_val_eq ..
+  have cVal : c.val = k := UScalar.ofNatCore_val_eq ..
+  have rInside : r.val < f.blocks.val.length := rVal.symm ▸ bInside
+  have cInside : c.val < f.blocks.val[r.val].instrs.val.length := by
+    simp only [rVal, bIs, cVal]; exact kInside
+  have reads : ssa.verify.instr_uses f.blocks.val[r.val].instrs.val[c.val] (alloc.vec.Vec.new ssa.ValId) =
+      ok us := by
+    simp only [rVal, cVal, bIs, kIs]; exact verifierRun
+  obtain ⟨writer, written, scope⟩ := code.verified_operand_writer accepted fits edgesFit r rInside c cInside reads member
+  rw [rVal, cVal] at scope
+  exact def_before_of_writer code atB (Nat.le_of_lt kInside) reached written scope
 
 /-- Every function in a sweep history keeps its instruction reads in scope. -/
 theorem Sweeps.scoped {start g : ssa.SsaFunction} {count : U32} (history : Sweeps start g count)

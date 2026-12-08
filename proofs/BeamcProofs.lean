@@ -221,6 +221,17 @@ import BeamcProofs.Opt.Extracted.SroaChainLowering
 import BeamcProofs.Opt.Extracted.SroaApplicationLowering
 import BeamcProofs.Opt.Extracted.SroaChainInvariants
 import BeamcProofs.Opt.Extracted.SroaPlanLowering
+import BeamcProofs.Opt.Extracted.SroaSubstReads
+import BeamcProofs.Opt.Extracted.SroaTermReads
+import BeamcProofs.Opt.Extracted.SroaSubstTable
+import BeamcProofs.Opt.Extracted.SroaEditLookup
+import BeamcProofs.Opt.Extracted.SroaScope
+import BeamcProofs.Opt.Extracted.SroaScopeEdit
+import BeamcProofs.Opt.Extracted.SroaTermScope
+import BeamcProofs.Opt.Extracted.SroaDefSites
+import BeamcProofs.Opt.Extracted.SroaScopeChain
+import BeamcProofs.Opt.Extracted.SroaScopeInstall
+import BeamcProofs.Opt.Extracted.SroaScopePlan
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain

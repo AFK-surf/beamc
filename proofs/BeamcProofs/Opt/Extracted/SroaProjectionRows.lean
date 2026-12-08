@@ -91,19 +91,21 @@ def FilteredUpTo (t : ssa.ValId) (source current : Blocks) (cursor : Nat) : Prop
     (j < cursor → row' = { row with instrs := row'.instrs } ∧ row'.instrs.val = row.instrs.val.filter (KeptBy t)) ∧
     (cursor ≤ j → row' = row)
 
-/-- **The projection pass filters every row** and keeps the table typed. -/
-theorem projection_rows {α : Type} (values : ssa.ValId → α) {t : ssa.ValId} {elements initial final : Values}
-    {source out : Blocks}
+/-- **The projection pass filters every row**, and keeps any table invariant
+that each row's scan keeps. -/
+theorem projection_rows_with {t : ssa.ValId} {elements initial final : Values}
+    {source out : Blocks} (Inv : Values → Nat → Prop)
     (run : opt.sroa.rewrite_calls_loop1_loop1 t elements source initial 0#usize = ok (out, final))
-    (start : TableRespects values initial)
-    (erased : ∀ dst index value, (∃ row ∈ source.val, ssa.SsaInstr.TupleGet dst t index ∈ row.instrs.val) →
-      elements.val[index.val]? = some value → values dst = values value) :
-    FilteredUpTo t source out source.val.length ∧ TableRespects values final := by
+    (start : Inv initial 0)
+    (step : ∀ (bb : Nat) (row : ssa.SsaBlock) (table table' : Values) (emitted kept : Instructions),
+      Inv table bb → source.val[bb]? = some row →
+      ProjectionScan t elements row.instrs table emitted row.instrs.len table' kept → Inv table' (bb + 1)) :
+    FilteredUpTo t source out source.val.length ∧ Inv final source.val.length := by
   unfold opt.sroa.rewrite_calls_loop1_loop1 at run
   refine loop_partial _
     (fun (current, table, bb) => bb.val ≤ source.val.length ∧ FilteredUpTo t source current bb.val ∧
-      TableRespects values table)
-    (fun (current, table) => FilteredUpTo t source current source.val.length ∧ TableRespects values table)
+      Inv table bb.val)
+    (fun (current, table) => FilteredUpTo t source current source.val.length ∧ Inv table source.val.length)
     ?_ _ ⟨by simp, ⟨rfl, fun j row at_ => ⟨row, at_, fun h => (Nat.not_lt_zero _ h).elim, fun _ => rfl⟩⟩,
       start⟩ _ run
   rintro ⟨current, table, bb⟩ ⟨bound, filtered, typed⟩
@@ -119,7 +121,7 @@ theorem projection_rows {α : Type} (values : ssa.ValId → α) {t : ssa.ValId} 
         simp only [alloc.vec.Vec.len, not_lt] at beyond
         have : current.val.length ≤ bb.val := by scalar_tac
         omega
-      exact ⟨atEnd ▸ filtered, typed⟩
+      exact ⟨atEnd ▸ filtered, atEnd ▸ typed⟩
   · rintro ⟨next, nextTable, bb'⟩ advance
     simp only [opt.sroa.rewrite_calls_loop1_loop1.body] at advance
     split at advance
@@ -153,8 +155,7 @@ theorem projection_rows {α : Type} (values : ssa.ValId → α) {t : ssa.ValId} 
         have inCurrent : bb.val < current.val.length := by rw [filtered.1]; exact inside
         rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_self (by simpa using inCurrent)] at rowAt'
         exact (Option.some.inj rowAt').symm
-      refine ⟨by omega, ⟨?_, ?_⟩, scan.typed typed (fun dst index value member found =>
-        erased dst index value ⟨original, List.mem_of_getElem? originalAt, member⟩ found)⟩
+      refine ⟨by omega, ⟨?_, ?_⟩, bbVal ▸ step bb.val original table table' _ kept typed originalAt scan⟩
       · simp [filtered.1]
       · intro j row at_
         obtain ⟨rowJ, atJ, earlier, later⟩ := filtered.2 j row at_
@@ -167,11 +168,23 @@ theorem projection_rows {α : Type} (values : ssa.ValId → α) {t : ssa.ValId} 
               List.getElem?_set_self (by simpa [filtered.1] using inside)]
           · rw [row'Eq]
           · rw [scan.kept_rows]
-            simp [alloc.vec.Vec.with_capacity, core.mem.replace]
+            simp [alloc.vec.Vec.with_capacity]
         · refine ⟨rowJ, ?_, fun h => earlier (by omega), fun h => later (by omega)⟩
           rw [alloc.vec.Vec.set_val_eq, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (Ne.symm atBb),
             List.getElem?_set_ne (Ne.symm atBb)]
           exact atJ
     · cases Result.ok_injective advance
+
+/-- **The projection pass filters every row** and keeps the table typed. -/
+theorem projection_rows {α : Type} (values : ssa.ValId → α) {t : ssa.ValId} {elements initial final : Values}
+    {source out : Blocks}
+    (run : opt.sroa.rewrite_calls_loop1_loop1 t elements source initial 0#usize = ok (out, final))
+    (start : TableRespects values initial)
+    (erased : ∀ dst index value, (∃ row ∈ source.val, ssa.SsaInstr.TupleGet dst t index ∈ row.instrs.val) →
+      elements.val[index.val]? = some value → values dst = values value) :
+    FilteredUpTo t source out source.val.length ∧ TableRespects values final :=
+  projection_rows_with (fun table _ => TableRespects values table) run start
+    fun _ row _ _ _ _ typed at_ scan => scan.typed typed (fun dst index value member found =>
+      erased dst index value ⟨row, List.mem_of_getElem? at_, member⟩ found)
 
 end BeamcProofs.Opt.Extracted.Sroa

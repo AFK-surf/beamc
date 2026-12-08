@@ -153,23 +153,26 @@ inductive CallIteration (before after : Functions) (gi fi wid : Usize) (arity : 
       CallIteration before after gi fi wid arity
 
 set_option maxHeartbeats 2400000 in
+/-- A production iteration either keeps the table or edits the call of the
+tuple its site recorded. -/
 theorem call_iteration {gi fi wid i : Usize} {arity n : U32}
     {sites : Sites} {before : Functions} {facts : opt.facts.Facts} {flow}
     (run : opt.sroa.rewrite_calls_loop1.body gi fi wid arity sites before facts n i =
       ok flow) :
     match flow with
-    | .cont (after, _, _, _) => CallIteration before after gi fi wid arity
+    | .cont (after, _, _, _) => after = before ∨
+        ∃ site, sites.val[i.val]? = some site ∧ Nonempty (CallEdit before after gi fi wid arity site.2.2)
     | .done (after, _, _) => after = before := by
   simp only [opt.sroa.rewrite_calls_loop1.body] at run
   split at run
-  · obtain ⟨⟨_, _, tuple⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  · obtain ⟨⟨siteBlock, siteIndex, tuple⟩, siteRead, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨originalFn, originalRead, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨found, locator, run⟩ := (bind_eq_ok _ _ _).mp run
     cases found with
     | none =>
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       cases Result.ok_injective run
-      exact .skip rfl
+      exact .inl rfl
     | some located =>
       obtain ⟨b, index⟩ := located
       obtain ⟨_, cast, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -211,7 +214,7 @@ theorem call_iteration {gi fi wid i : Usize} {arity n : U32}
       have aliasEq : aliasSlice = aliases.deref_mut.1 := by
         have read := Result.ok_injective (by simpa only [lift] using openedAliases)
         exact (congrArg Prod.fst read).symm
-      refine .replace (tuple := tuple) {
+      refine .inr ⟨(siteBlock, siteIndex, tuple), read_row siteRead, ⟨{
         caller := originalFn
         callerAt := oldFn
         block := b
@@ -241,11 +244,19 @@ theorem call_iteration {gi fi wid i : Usize} {arity n : U32}
         aliases := finalAliases
         substitute := by simpa only [aliasEq] using substitution
         finish := rfl
-      }
+      }⟩⟩
       · exact ⟨_, written_row openedRow, written_row openedInstr⟩
       · simpa only [idEq] using projection
   · cases Result.ok_injective run
     rfl
+
+theorem CallIteration.of_flow {before after : Functions} {gi fi wid : Usize} {arity : U32} {sites : Sites}
+    {i : Usize} (step : after = before ∨
+      ∃ site, sites.val[i.val]? = some site ∧ Nonempty (CallEdit before after gi fi wid arity site.2.2)) :
+    CallIteration before after gi fi wid arity := by
+  rcases step with same | ⟨_, _, ⟨edit⟩⟩
+  · exact .skip same
+  · exact .replace edit
 
 theorem CallIteration.other {before after : Functions} {gi fi wid : Usize} {arity : U32}
     (edit : CallIteration before after gi fi wid arity) {j : Nat} (other : j ≠ gi.val) :
@@ -276,7 +287,7 @@ theorem rewrite_calls_other {p q : ssa.SsaProgram} {facts updated : opt.facts.Fa
     have unchanged : out = fs := call_iteration stop
     exact unchanged ▸ prior
   · rintro ⟨fs', fx', n', i'⟩ advance
-    exact ((call_iteration advance).other other).trans prior
+    exact ((CallIteration.of_flow (call_iteration advance)).other other).trans prior
 
 /-- A finite sequence of single-call edits, none of them in the wrapper. -/
 inductive CallChain (fi wid : Usize) (arity : U32) : Functions → Functions → Prop where
@@ -297,26 +308,138 @@ theorem CallChain.wrapper {fi wid : Usize} {arity : U32} {a b : Functions} (chai
   | refl => rfl
   | tail _ edit other ih => exact (edit.other (Ne.symm other)).trans ih
 
-/-- **The call scan of one caller is a chain of single-call edits.** -/
-theorem rewrite_calls_chain {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
-    {gi fi wid : Usize} {arity count : U32} (other : gi.val ≠ fi.val)
+/-- Every use of the tuple in the function is an in-range projection. -/
+def Recorded (g : ssa.SsaFunction) (t : ssa.ValId) (arity : U32) : Prop :=
+  ∀ row ∈ g.blocks.val, BlockTupleUses row t arity
+
+/-- A recorded site: the tuple of a call of `fi`, used only by in-range
+projections. -/
+def RecordedSite (g : ssa.SsaFunction) (fi : Usize) (arity : U32) (t : ssa.ValId) : Prop :=
+  Recorded g t arity ∧ ∃ pos, Location g.blocks fi t pos
+
+private theorem record_row {fi b : Usize} {arity : U32} {g : ssa.SsaFunction} {sites out : Sites} {i : Usize}
+    (known : ∀ s ∈ sites.val, RecordedSite g fi arity s.2.2)
+    (run : opt.sroa.rewrite_calls_loop0_loop0 fi arity sites g.id g.mod_atom g.fun_atom g.arity g.conv
+      g.param_types g.ret_types g.blocks g.val_types b i = ok out) :
+    ∀ s ∈ out.val, RecordedSite g fi arity s.2.2 := by
+  unfold opt.sroa.rewrite_calls_loop0_loop0 at run
+  refine loop_partial _ (fun (cur, _) => ∀ s ∈ cur.val, RecordedSite g fi arity s.2.2)
+    (fun cur => ∀ s ∈ cur.val, RecordedSite g fi arity s.2.2) ?_ _ known _ run
+  rintro ⟨cur, j⟩ prior
+  constructor
+  · intro final stop
+    simp only [opt.sroa.rewrite_calls_loop0_loop0.body] at stop
+    obtain ⟨_, _, stop⟩ := (bind_eq_ok _ _ _).mp stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact prior
+  · rintro ⟨next, j'⟩ advance
+    simp only [opt.sroa.rewrite_calls_loop0_loop0.body] at advance
+    obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+    split at advance
+    · obtain ⟨recorded, record, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      cases Result.ok_injective advance
+      rcases record_site_sound record with same | ⟨t, shape, location, uses⟩
+      · rw [same]; exact prior
+      · intro s member
+        rw [shape] at member
+        rcases List.mem_append.mp member with old | new
+        · exact prior s old
+        · rw [List.mem_singleton] at new
+          subst new
+          exact ⟨uses, _, location⟩
+    · cases Result.ok_injective advance
+
+/-- **Every recorded site's tuple is used only by in-range projections.** -/
+theorem record_sites {fi : Usize} {arity : U32} {g : ssa.SsaFunction} {sites : Sites}
+    (run : opt.sroa.rewrite_calls_loop0 fi arity (alloc.vec.Vec.new _) g 0#usize = ok sites) :
+    ∀ s ∈ sites.val, RecordedSite g fi arity s.2.2 := by
+  unfold opt.sroa.rewrite_calls_loop0 at run
+  refine loop_partial _ (fun (cur, _) => ∀ s ∈ cur.val, RecordedSite g fi arity s.2.2)
+    (fun cur => ∀ s ∈ cur.val, RecordedSite g fi arity s.2.2) ?_ _ (by simp) _ run
+  rintro ⟨cur, b⟩ prior
+  constructor
+  · intro final stop
+    simp only [opt.sroa.rewrite_calls_loop0.body] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · cases Result.ok_injective stop
+      exact prior
+  · rintro ⟨next, b'⟩ advance
+    simp only [opt.sroa.rewrite_calls_loop0.body] at advance
+    split at advance
+    · obtain ⟨recorded, record, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      cases Result.ok_injective advance
+      exact record_row prior record
+    · cases Result.ok_injective advance
+
+/-- One caller's scan: edits of the caller `gi` of tuples recorded in its
+function `g` at the start of the scan. -/
+inductive CallScan (fi wid : Usize) (arity : U32) (gi : Usize) (g : ssa.SsaFunction) :
+    Functions → Functions → Prop where
+  | refl (fs : Functions) : CallScan fi wid arity gi g fs fs
+  | edit {a b c : Functions} {t : ssa.ValId} : CallScan fi wid arity gi g a b →
+      CallEdit b c gi fi wid arity t → RecordedSite g fi arity t → CallScan fi wid arity gi g a c
+
+theorem CallScan.chain {fi wid gi : Usize} {arity : U32} {g : ssa.SsaFunction} {a c : Functions}
+    (scan : CallScan fi wid arity gi g a c) (other : gi.val ≠ fi.val) : CallChain fi wid arity a c := by
+  induction scan with
+  | refl => exact .refl _
+  | edit _ edit _ ih => exact .tail ih (.replace edit) other
+
+/-- **The call scan of one caller edits only recorded tuples.** -/
+theorem rewrite_calls_scan {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {gi fi wid : Usize} {arity count : U32}
     (run : opt.sroa.rewrite_calls p facts gi fi wid arity = ok (count, q, updated)) :
-    CallChain fi wid arity p.functions q.functions := by
+    ∃ g, p.functions.val[gi.val]? = some g ∧ CallScan fi wid arity gi g p.functions q.functions := by
   simp only [opt.sroa.rewrite_calls] at run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨sites, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨g, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sites, recordedSites, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨output, _, _⟩, rewritten, run⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective run
+  have recorded := record_sites recordedSites
+  refine ⟨g, read_row read, ?_⟩
   unfold opt.sroa.rewrite_calls_loop1 at rewritten
-  refine loop_partial _ (fun (fs, _, _, _) => CallChain fi wid arity p.functions fs)
-    (fun (fs, _, _) => CallChain fi wid arity p.functions fs) ?_ _ (.refl _) _ rewritten
+  refine loop_partial _ (fun (fs, _, _, _) => CallScan fi wid arity gi g p.functions fs)
+    (fun (fs, _, _) => CallScan fi wid arity gi g p.functions fs) ?_ _ (.refl _) _ rewritten
   rintro ⟨fs, fx, n, i⟩ prior
   constructor
   · rintro ⟨out, _, _⟩ stop
     have unchanged : out = fs := call_iteration stop
     exact unchanged ▸ prior
   · rintro ⟨fs', fx', n', i'⟩ advance
-    exact .tail prior (call_iteration advance) other
+    rcases call_iteration advance with same | ⟨site, at_, ⟨edit⟩⟩
+    · exact same ▸ prior
+    · exact .edit prior edit (recorded site (List.mem_of_getElem? at_))
+
+/-- Caller scans, none of them of the wrapper, each from the caller's
+function at its start. -/
+inductive ScanChain (fi wid : Usize) (arity : U32) : Functions → Functions → Prop where
+  | refl (fs : Functions) : ScanChain fi wid arity fs fs
+  | scan {a b c : Functions} {gi : Usize} {g : ssa.SsaFunction} : ScanChain fi wid arity a b →
+      b.val[gi.val]? = some g → CallScan fi wid arity gi g b c → gi.val ≠ fi.val → ScanChain fi wid arity a c
+
+theorem ScanChain.trans {fi wid : Usize} {arity : U32} {a b c : Functions}
+    (first : ScanChain fi wid arity a b) (second : ScanChain fi wid arity b c) : ScanChain fi wid arity a c := by
+  induction second with
+  | refl => exact first
+  | scan _ at_ scan other ih => exact .scan ih at_ scan other
+
+theorem ScanChain.chain {fi wid : Usize} {arity : U32} {a c : Functions}
+    (scans : ScanChain fi wid arity a c) : CallChain fi wid arity a c := by
+  induction scans with
+  | refl => exact .refl _
+  | scan _ _ scan other ih => exact ih.trans (scan.chain other)
+
+theorem rewrite_calls_scans {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {gi fi wid : Usize} {arity count : U32} (other : gi.val ≠ fi.val)
+    (run : opt.sroa.rewrite_calls p facts gi fi wid arity = ok (count, q, updated)) :
+    ScanChain fi wid arity p.functions q.functions := by
+  obtain ⟨g, at_, scan⟩ := rewrite_calls_scan run
+  exact .scan (.refl _) at_ scan other
 
 /-- The call scan changes only the function table. -/
 theorem rewrite_calls_metadata {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
