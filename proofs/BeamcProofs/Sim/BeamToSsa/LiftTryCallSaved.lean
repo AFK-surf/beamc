@@ -11,7 +11,7 @@ open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option maxHeartbeats 2500000
 
-private def visited : alloc.vec.Vec U32 := vec [0#u32, ssa.verify.NONE, 1#u32, 2#u32, 3#u32]
+def visited : alloc.vec.Vec U32 := vec [0#u32, ssa.verify.NONE, 1#u32, 2#u32, 3#u32]
 
 private def successorIds : Nat → alloc.vec.Vec U32
   | 0 => vec [2#u32]
@@ -32,7 +32,7 @@ private theorem actual_successors (i : Nat) {row : ssa.SsaBlock} (atRow : rawRow
       conv_lhs => cbv
       with_unfolding_all rfl
 
-private theorem reachable_body : LiftReachability.Reachable rawRows 2 :=
+theorem reachable_body : LiftReachability.Reachable rawRows 2 :=
   .edge .entry ⟨echoRawEntry, successorIds 0, 2#u32, rfl, actual_successors 0 rfl, by simp [successorIds, vec], rfl⟩
 
 private theorem reachable_trampoline : LiftReachability.Reachable rawRows 4 :=
@@ -66,7 +66,7 @@ private theorem reachability (i : Nat) :
     · exact reachable_handler
     · exact reachable_trampoline
 
-private theorem visited_rows (i : Nat) :
+theorem visited_rows (i : Nat) :
     BeamcProofs.Ssa.marked visited.val i ↔ LiftReachability.Reachable rawRows i := by
   rw [reachability]
   rcases i with _ | _ | _ | _ | _ | i
@@ -82,7 +82,7 @@ private theorem visited_rows (i : Nat) :
     with_unfolding_all decide
   · simp [BeamcProofs.Ssa.marked, BeamcProofs.Ssa.slot, visited, vec]
 
-private def context : Frontend.Context :=
+def context : Frontend.Context :=
   (Frontend.moduleContext linkage beamModule []).get (by with_unfolding_all rfl)
 
 private def callCursor : BeamcCore.Lift.ssa.lift.FnLift := beforeCall
