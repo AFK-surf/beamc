@@ -7,7 +7,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Lift beamc_core BeamcCore.Lift.ssa.progr
 open scoped LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 open scoped PlusBifEvaluation
@@ -25,11 +25,15 @@ namespace ResolveImportsEvaluation
 attribute [scoped cbv_opaque] resolve_module_tables_loop
 
 open Lean Meta in
-scoped cbv_simproc ↓ useResolvedImports (resolve_module_tables_loop _ _ _ _ _ _ _) := fun call => do
-  let proof := mkConst ``resolved_tables
+/-- Replay a fixture's checked import resolution equation for the same call. -/
+def evalResolvedImports (equation : Name) : Sym.Simp.Simproc := fun call => do
+  let proof := mkConst equation
   let some (_, input, output) := (← inferType proof).eq? | return .rfl
   unless ← withTransparency .all (isDefEq call input) do return .rfl
   return .step output proof
+
+scoped cbv_simproc ↓ useResolvedImports (resolve_module_tables_loop _ _ _ _ _ _ _) :=
+  evalResolvedImports ``resolved_tables
 
 end ResolveImportsEvaluation
 

@@ -8,7 +8,7 @@ open LiftOptimizedEcho.Fixture
 open scoped LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 noncomputable def zeroIds (bits : System.Platform.numBits = 32) :

@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedAtoms
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedInput
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedTables
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallResolveImports
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 
@@ -8,7 +9,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Lift BeamcCore.Opt beamc_core BeamcCore.
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 private theorem resolved_loop : resolve_module_tables_loop beamProgram plan.exports_in_order.deref
@@ -17,12 +18,9 @@ private theorem resolved_loop : resolve_module_tables_loop beamProgram plan.expo
 
 attribute [local cbv_opaque] resolve_module_tables_loop
 
-open Lean Meta in
-local cbv_simproc ↓ useResolvedImports (resolve_module_tables_loop _ _ _ _ _ _ _) := fun call => do
-  let proof := mkConst ``resolved_loop
-  let some (_, input, output) := (← inferType proof).eq? | return .rfl
-  unless ← withTransparency .all (isDefEq call input) do return .rfl
-  return .step output proof
+local cbv_simproc ↓ useResolvedImports (resolve_module_tables_loop _ _ _ _ _ _ _) :=
+  BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.ResolveImportsEvaluation.evalResolvedImports
+    ``resolved_loop
 
 -- Keep the next preparation action at the head while reducing the tuple
 -- patterns of the preceding successful bind.

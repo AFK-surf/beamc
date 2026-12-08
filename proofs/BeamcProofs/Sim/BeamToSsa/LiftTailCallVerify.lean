@@ -7,7 +7,7 @@ open BeamcCore.Lift BeamcCore.Opt beamc_core BeamcCore.Lift.ssa.program
 open scoped LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 theorem verifyCaller : ssa.verify.verify_function caller = ok (.Ok ()) := by

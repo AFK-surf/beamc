@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Lift
 open scoped LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 local macro "bif_row" : tactic =>
