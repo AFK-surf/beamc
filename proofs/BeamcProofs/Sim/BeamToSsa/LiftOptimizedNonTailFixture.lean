@@ -289,7 +289,7 @@ private def linked (isCaller : Bool) (prep : Prepared) :
     ⟨functionInfo isCaller, analysis isCaller prep⟩, emitAll isCaller prep, compact isCaller,
     scheduled isCaller (input prep), rfl, 2#usize,
     .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl,
-    echoScheduledRowsNamed, slotsDistinct _ rfl twoRowsDistinct⟩
+    echoScheduledRowsNamed, slotsDistinct _ rfl twoRowsDistinct, rfl⟩
 
 /-- The caller's function entry state, its entry edge into the body block, and
 that block's initial cursor. -/

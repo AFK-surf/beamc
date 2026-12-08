@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftEmissionSchedule
 import BeamcProofs.Sim.BeamToSsa.LiftAnalysisGrowth
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
+import BeamcProofs.Sim.BeamToSsa.LiftStartTables
 
 /-!
 The production `lift_all` prefix only installs freshly allocated values as
@@ -513,6 +514,7 @@ theorem lift_all_start_named {state emitted : FnLift} {input : LiftInput}
     (run : FnLift.lift_all state input = ok (.Ok (), emitted)) (ready : ParamsBelow state)
     (empty : state.param_regs.val = []) :
     ∃ start, ParamsBelow start ∧ SlotsDistinct start ∧ LiftLiteral.HandlerEffects start = LiftLiteral.HandlerEffects state ∧
+      LiftMixed.analysisTables start = LiftMixed.analysisTables state ∧
       LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, alloc.vec.Vec.len state.bstart) := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, effects, walk⟩ := LiftLiteral.lift_all_start_run run
@@ -527,7 +529,8 @@ theorem lift_all_start_named {state emitted : FnLift} {input : LiftInput}
     rw [entry_frame allocated arguments installed, empty] at member
     cases member
   have scheduledSlots := schedule_slots slots planned
-  refine ⟨start, entry_jump (entry_schedule (install_entry formal fresh installed) planned) jump, ?_, effects, walk⟩
+  refine ⟨start, entry_jump (entry_schedule (install_entry formal fresh installed) planned) jump, ?_, effects,
+    LiftStartTables.lift_all_start_tables allocated arguments installed planned jump, walk⟩
   intro row member
   rw [entry_jump_frame jump] at member
   exact scheduledSlots row member
@@ -566,10 +569,10 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
   obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨start, named, slots, effects, schedule⟩ :=
+  obtain ⟨start, named, slots, effects, tables, schedule⟩ :=
     lift_all_start_named all (prepared_named prepared) (prepared_slots prepared)
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule, named, slots⟩⟩
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

@@ -1,11 +1,11 @@
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 
-/-! The handler analysis at the Branch example's select, by evaluation.
+/-! The effects at the Branch example's select, by evaluation.
 
 `LiftOptimizedBranchLanding.pendingLabel` derives the select destinations'
-entry stacks through `LiftHandlerEntry.edge_label_analysed`. Its analysis
-premises are evaluated here, apart from the landing proof, so the landing
-module does not pay for the evaluation. -/
+entry stacks through `LiftEdgeProduction.edge_label_production`. The
+effects it reads at the select cursor are evaluated here, apart from the
+landing proof, so the landing module does not pay for the evaluation. -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 
@@ -14,19 +14,6 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift)
 open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Branch
-
-open scoped LiftOptimizedEcho.Fixture.Evaluation in
-/-- The handler analysis, run on the select cursor's tables with an empty
-entry table, records the cursor's entry table. -/
-theorem selectAnalysis (plan : ssa.program.LiftPlan) (mc : ssa.program.ModCtx) :
-    FnLift.handler_analysis { Site.branch.frameState plan mc with entry_state := alloc.vec.Vec.new _ }
-      ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, beamModule, mc,
-        alloc.vec.Vec.deref plan.literals⟩ =
-      ok (.Ok (), Site.branch.frameState plan mc) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    first | with_unfolding_all rfl | finish_lift_reduction
 
 open scoped LiftOptimizedEcho.Fixture.Evaluation in
 /-- The source block's label instruction has the trivial effect. -/

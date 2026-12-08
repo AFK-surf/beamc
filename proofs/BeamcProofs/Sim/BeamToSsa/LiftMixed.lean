@@ -15,6 +15,11 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.FullPassSound (Segment eraseRuntimeEvents eraseRuntimeEvents_append)
 open ProgramSimulation (Steps)
 
+/-- The tables the handler analysis reads and writes: function start,
+effects, block bounds, label table and block entry stacks. -/
+def analysisTables (state : FnLift) :=
+  (state.fi.start, state.effs, state.bstart, state.bend, state.label_block, state.entry_state)
+
 /-- The compiled rows, including blocks with no emitted instructions, come
 from the original `lift_function` execution and the production compactor. -/
 structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
@@ -33,6 +38,8 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   startNamed : LiftLiteral.ParamsBelow start
   /-- Every block lists its parameter registers without repetition. -/
   startSlots : ∀ row ∈ start.param_regs.val, row.val.Nodup
+  /-- The schedule start has the analysed state's tables. -/
+  startTables : analysisTables start = analysisTables ready
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/
