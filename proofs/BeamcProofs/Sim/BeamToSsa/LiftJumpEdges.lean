@@ -2,12 +2,13 @@ import BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
 /-! The edge `effect_of` lists for a `jump`: its target label. -/
 
-namespace BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
+namespace BeamcProofs.Sim.BeamToSsa.LiftJumpEdges
 
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
+open scoped LiftSelectEdges
 
 /-- The `effect_of` of a `jump` lists its target label. -/
 theorem jump_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
@@ -36,4 +37,4 @@ theorem jump_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.Beam
   rw [BeamcProofs.Ssa.push_ok _ _ _ push]
   exact List.mem_append_right _ (List.mem_singleton_self _)
 
-end BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
+end BeamcProofs.Sim.BeamToSsa.LiftJumpEdges
