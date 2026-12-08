@@ -3,7 +3,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Receive
 
-open Spec FullMachine
+open Aeneas.Std Spec FullMachine
+open BeamcProofs.Opt.Extracted
 
 def runtime : Runtime Unit where
   atoms := ⟨25, 33⟩
@@ -49,6 +50,18 @@ theorem source_projected : Frontend.projectModule linkage beamModule [] = some s
 
 theorem target_projected : LiftSsaExt.program compiledProgram external = some target := by
   with_unfolding_all rfl
+
+theorem recvPeek_rejects_non_term_message :
+    LiftSsaExt.instr echoAtoms function 0 [] (.RecvPeek 4#u32 2#u32)
+      (CoreToFullSsa.programLink compiledProgram) = none := rfl
+
+theorem recvPeek_rejects_non_bool_flag :
+    LiftSsaExt.instr echoAtoms function 0 [] (.RecvPeek 1#u32 3#u32)
+      (CoreToFullSsa.programLink compiledProgram) = none := rfl
+
+theorem recvPeek_rejects_out_of_range_flag :
+    LiftSsaExt.instr echoAtoms function 0 [] (.RecvPeek 1#u32 6#u32)
+      (CoreToFullSsa.programLink compiledProgram) = none := rfl
 
 /-- The receive trace and mailbox are measured immediately before the actual
 return step. This checks both the value returned and which message survived. -/
