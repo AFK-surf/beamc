@@ -40,9 +40,10 @@ theorem SameHeaders.trans {p q r : ssa.SsaProgram} (first : SameHeaders p q) (se
   obtain ⟨g'', row'', sameId', sameMod', sameParams'⟩ := first.rows i g' row'
   exact ⟨g'', row'', sameId.trans sameId', sameMod.trans sameMod', sameParams.trans sameParams'⟩
 
-/-- Replacing a function by one with the same header keeps the headers. -/
-theorem SameHeaders.set {p : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunction}
-    (sourceAt : p.functions.val[fi.val]? = some f) (header : f' = { f with blocks := f'.blocks }) :
+theorem SameHeaders.of_set {p : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunction}
+    (sourceAt : p.functions.val[fi.val]? = some f)
+    (id : f'.id = f.id) (modAtom : f'.mod_atom = f.mod_atom)
+    (params : f'.param_types = f.param_types) :
     SameHeaders p { p with functions := p.functions.set fi f' } := by
   refine ⟨rfl, fun i g row => ?_⟩
   rw [alloc.vec.Vec.set_val_eq, List.getElem?_set] at row
@@ -51,9 +52,15 @@ theorem SameHeaders.set {p : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunctio
     split at row
     · cases Option.some.inj row
       subst here
-      refine ⟨f, sourceAt, ?_, ?_, ?_⟩ <;> rw [header]
+      exact ⟨f, sourceAt, id, modAtom, params⟩
     · cases row
   · exact ⟨g, row, rfl, rfl, rfl⟩
+
+/-- Replacing a function by one with the same header keeps the headers. -/
+theorem SameHeaders.set {p : ssa.SsaProgram} {fi : Usize} {f f' : ssa.SsaFunction}
+    (sourceAt : p.functions.val[fi.val]? = some f) (header : f' = { f with blocks := f'.blocks }) :
+    SameHeaders p { p with functions := p.functions.set fi f' } := by
+  refine .of_set sourceAt ?_ ?_ ?_ <;> rw [header]
 
 theorem SameHeaders.ids {p q : ssa.SsaProgram} (same : SameHeaders p q) (ids : Gvn.FunctionIds p) :
     Gvn.FunctionIds q := by
@@ -92,6 +99,11 @@ theorem ExternalOutside.at {p : ssa.SsaProgram} {external : Exports} (outside : 
     {fi : Usize} {f : ssa.SsaFunction} (row : p.functions.val[fi.val]? = some f) :
     ∀ n a pc, external f.mod_atom.val n a = .function pc → False :=
   outside f (List.mem_of_getElem? row)
+
+/-- A resolver without function entries is outside every program. -/
+theorem ExternalOutside.of_no_function_entries {p : ssa.SsaProgram} {external : Exports}
+    (none_ : ∀ m n a pc, external m n a ≠ .function pc) : ExternalOutside p external :=
+  fun _ _ _ _ _ found => none_ _ _ _ _ found
 
 /-- `remove_unreachable` keeps the function header. -/
 theorem remove_unreachable_header {f f' : ssa.SsaFunction} (run : opt.rewrite.remove_unreachable f = ok f') :

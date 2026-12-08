@@ -1,6 +1,8 @@
 import BeamcProofs.Opt.FullPassSound.All12.NativeRefinement
 import BeamcProofs.Sim.EndToEnd.A64
 import BeamcProofs.Sim.EndToEnd.X86
+import BeamcProofs.Sim.MachToIsa.A64Reds
+import BeamcProofs.Sim.MachToIsa.X86Reds
 
 namespace BeamcProofs.Opt.FullPassSound
 

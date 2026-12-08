@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.All12.DecodePipeline
-import BeamcProofs.Sim.EndToEnd.FullTrace
+import BeamcProofs.Sim.EndToEnd.TraceSelection
 
 
 namespace BeamcProofs.Opt.FullPassSound
