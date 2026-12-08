@@ -16,7 +16,7 @@ use crate::process::{Proc, Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
-use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, process_request};
+use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, net, process_request};
 use beamc_core::abi;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -25,6 +25,20 @@ use std::sync::{Mutex, OnceLock};
 pub const EXC_TRAP: u64 = 0x7F;
 pub const EXC_HIBERNATE: u64 = 0x7E;
 pub(crate) const EXC_WAIT: u64 = 0x7D;
+pub(crate) const EXC_FALLBACK: u64 = 0x7C;
+
+const _: () = {
+    assert!(EXC_TRAP != EXC_HIBERNATE);
+    assert!(EXC_TRAP != EXC_WAIT);
+    assert!(EXC_TRAP != EXC_FALLBACK);
+    assert!(EXC_HIBERNATE != EXC_WAIT);
+    assert!(EXC_HIBERNATE != EXC_FALLBACK);
+    assert!(EXC_WAIT != EXC_FALLBACK);
+    assert!(EXC_FALLBACK != abi::EXC_NONE);
+    assert!(EXC_FALLBACK != abi::EXC_THROW);
+    assert!(EXC_FALLBACK != abi::EXC_ERROR);
+    assert!(EXC_FALLBACK != abi::EXC_EXIT);
+};
 
 /// A raised exception (`class` is `abi::EXC_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +89,21 @@ impl Exc {
             class: EXC_HIBERNATE,
             reason: Eterm::NIL,
         }
+    }
+    /// Defer execution of a closed-world fast-path override to the compiled Erlang
+    /// definition of the same `{M, F, A}`.
+    ///
+    /// Contract: callers returning `Exc::fallback()` must not allocate on the process
+    /// heap / trigger GC and must leave `p.ctx.x_regs[0..arity]` unmodified.
+    pub(crate) fn fallback() -> Exc {
+        Exc {
+            class: EXC_FALLBACK,
+            reason: Eterm::NIL,
+        }
+    }
+    #[inline]
+    pub(crate) fn is_fallback(&self) -> bool {
+        self.class == EXC_FALLBACK
     }
     /// `{Tag, Value}` error reason built on the process heap.
     pub fn error2(p: &mut Process, tag: Eterm, v: Eterm) -> Exc {

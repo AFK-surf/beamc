@@ -1025,6 +1025,12 @@ pub(crate) fn bif_failure_with(
         bif::EXC_TRAP => p.yield_reason = Y_YIELD,
         bif::EXC_WAIT => p.yield_reason = Y_WAIT,
         bif::EXC_HIBERNATE => p.yield_reason = Y_HIBERNATE,
+        bif::EXC_FALLBACK => {
+            debug_assert!(false, "EXC_FALLBACK must be handled in run_bif_xregs");
+            let m = Eterm::from_atom(crate::atom::intern(entry.module));
+            let f = Eterm::from_atom(crate::atom::intern(entry.name));
+            return undef(p, m, f, argv.len() as u64);
+        }
         _ => {
             let r = fail(p, e);
             attach_bif_stacktrace(p, entry, argv, e);
@@ -1210,6 +1216,20 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
         Ok(t) => {
             p.set_x(0, t);
             xret_addr() as u64
+        }
+        Err(e) if e.is_fallback() => {
+            let entry = &bif::registered()[idx];
+            let m_id = crate::atom::intern(entry.module);
+            let f_id = crate::atom::intern(entry.name);
+            let m = Eterm::from_atom(m_id);
+            let f = Eterm::from_atom(f_id);
+            let key = (m_id, f_id, entry.arity as u32);
+            if crate::on_load::is_available(m) {
+                if let Some(code) = lookup_export_key(key) {
+                    return code as u64;
+                }
+            }
+            undef(p, m, f, arity as u64)
         }
         Err(e) => {
             let entry = &bif::registered()[idx];
@@ -2789,5 +2809,18 @@ mod resolve_call_tests {
         assert_eq!(format!("{got_new}"), "{10,20,30}");
         let got_old = map::get(p.x(0), existing_k).expect("existing_k preserved from x_regs[2]");
         assert_eq!(got_old, Eterm::small(77));
+    }
+
+    #[test]
+    fn run_bif_xregs_preserves_exc_wait_without_triggering_fallback() {
+        let guard = crate::scheduler::TestProcGuard::register(990_501);
+        let p = unsafe { guard.cell.proc_mut() };
+        let idx = bif::lookup(crate::atom!("erlang"), crate::atom!("hibernate"), 0)
+            .expect("erlang:hibernate/0 registered");
+        let entry = run_bif_xregs(p, idx, 0);
+        assert_eq!(entry, BLOCK);
+        assert_eq!(p.yield_reason, Y_WAIT);
+        assert!(p.hibernating);
+        assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
     }
 }
