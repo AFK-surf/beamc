@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
 import BeamcProofs.Opt.FullPassSound.Pipeline
+import BeamcProofs.Opt.FullPassSound.Gvn.PrimitiveReductions
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -325,56 +326,6 @@ theorem empty_reference_handlers {core : ssa.SsaProgram} {externals : Exports}
   | next _ taken ih => simpa only [taken, EmptyHandlersResult] using closed _ ih
   | blocked _ taken ih => simpa only [taken, EmptyHandlersResult] using closed _ ih
 
-
-local elab "primitiveHelper%" helper:ident : term => do
-  let moduleName := `BeamcProofs.Spec.FullPrim
-  let decl := Lean.mkPrivateNameCore moduleName ((`BeamcProofs.Spec).append helper.getId)
-  Lean.mkConstWithLevelParams decl
-
-open Lean Elab Tactic in
-local elab "simplifyPrimitive" "[" helpers:ident,* "]" : tactic => do
-  let decls := helpers.getElems.map fun helper => mkIdent
-    (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullPrim ((`BeamcProofs.Spec).append helper.getId))
-  evalTactic (← `(tactic| simp (config := {failIfUnchanged := false}) only [$[$decls:ident],*]))
-
-private abbrev mapPutManyImpl := primitiveHelper% mapPutMany
-
-private def KeepsReductions (reds : Nat) : PrimOutcome World → Prop
-  | .malformed => True
-  | .values _ process _ | .failed _ process _ => process.reds = reds
-
-
-private theorem map_put_keeps_reductions (exact : Bool) (process : Process World)
-    (entries : List (FullVal × FullVal)) (args : List FullVal) :
-    KeepsReductions process.reds (mapPutManyImpl exact process entries args) := by
-  cases args with
-  | nil => rfl
-  | cons key tail =>
-    cases tail with
-    | nil => exact True.intro
-    | cons value rest =>
-      simplifyPrimitive [mapPutMany]
-      split
-      · rfl
-      · exact map_put_keeps_reductions exact process _ rest
-termination_by args.length
-
-set_option maxHeartbeats 1200000 in
-/-- Primitive operations can change the heap, mailbox or oracle world.
-The charge instruction and control transfers own the reduction counter. -/
-theorem primitive_keeps_reductions (runtime : Runtime World) (actor : Nat)
-    (process : Process World) (op : Prim) (operands : List FullVal) :
-    KeepsReductions process.reds (op.eval runtime actor process operands) := by
-  cases op
-  all_goals
-    simp only [Prim.eval, Runtime.callBif]
-    simplifyPrimitive [evalIndependent, arithmetic, divRem, consume, mapGetMany]
-  all_goals
-    repeat' first
-      | exact True.intro
-      | exact map_put_keeps_reductions _ _ _ _
-      | rfl
-      | split
 
 private theorem jump_quiet_progress {runtime : Runtime World} {before after : State World}
     {pc : Nat} {trace : Trace}
