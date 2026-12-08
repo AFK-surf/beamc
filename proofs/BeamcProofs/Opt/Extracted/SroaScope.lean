@@ -6,10 +6,8 @@ import BeamcProofs.Opt.Extracted.SroaEditLookup
   with the call redirected, keeping exactly the instructions that are no
   projection of the tuple, in order (`CallEdit.row_shape`). So a kept
   instruction moves to the count of kept instructions before it
-  (`CallEdit.updated_instr`, `CallEdit.kept_instr`), the edges of the edited
-  caller are edges of the caller (`CallEdit.block_edge`), its values stay
-  below its value count (`CallEdit.defs_below`), and a tuple used only by
-  in-range projections in the caller still is (`CallEdit.recorded`).
+  (`CallEdit.updated_instr`, `CallEdit.kept_instr`), and the edited caller's
+  values stay below its value count (`CallEdit.defs_below`).
 -/
 
 namespace BeamcProofs.Opt.Extracted.Sroa
@@ -18,7 +16,7 @@ open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
 open MergeBlocksPreds (sideExit exitTargets armTargets blockTargets)
-open SinkLayout (UniqueDefs BlockEdge Reach Dom)
+open SinkLayout (UniqueDefs)
 
 variable {before after : Functions} {gi fi wid : Usize} {arity : U32} {tuple : ssa.ValId}
 
@@ -26,12 +24,6 @@ variable {before after : Functions} {gi fi wid : Usize} {arity : U32} {tuple : s
 def CallEdit.source (edit : CallEdit before after gi fi wid arity tuple) (j : Nat) (original : ssa.SsaBlock) :
     List ssa.SsaInstr :=
   if j = edit.block.val then original.instrs.val.set edit.index.val edit.newCall else original.instrs.val
-
-theorem path_mono {r p : Nat → Nat → Prop} (lift : ∀ a b, r a b → p a b) {a b : Nat}
-    (path : Relation.ReflTransGen r a b) : Relation.ReflTransGen p a b := by
-  induction path with
-  | refl => exact .refl
-  | tail _ step ih => exact ih.tail (lift _ _ step)
 
 section Edit
 
@@ -147,41 +139,6 @@ theorem CallEdit.kept_instr {j : Nat} {original : ssa.SsaBlock} (at_ : edit.call
   cases Option.some.inj originalAt'
   obtain ⟨x', at', subst⟩ := pointwise _ x (filter_at (KeptBy tuple) atK kept)
   exact ⟨row, x', rowAt, at', subst⟩
-
-/-- **The edges of the edited caller are edges of the caller.** -/
-theorem CallEdit.block_edge {x y : Nat} (edge : BlockEdge edit.updated x y) : BlockEdge edit.caller x y := by
-  obtain ⟨row, at_, target⟩ := edge
-  obtain ⟨original, originalAt, _, term, _, _⟩ := edit.row_shape at_
-  refine ⟨original, originalAt, ?_⟩
-  unfold blockTargets at target ⊢
-  rcases List.mem_append.mp target with exit | arm
-  · apply List.mem_append_left
-    obtain ⟨x', member, found⟩ := List.mem_filterMap.mp exit
-    obtain ⟨k', atK⟩ := List.getElem?_of_mem member
-    obtain ⟨original', x, k, originalAt', srcAt, _, _, subst⟩ := edit.updated_instr at_ atK
-    rw [originalAt] at originalAt'
-    cases Option.some.inj originalAt'
-    rw [(subst_shape subst).2] at found
-    rcases edit.source_member (List.mem_of_getElem? srcAt) with inOriginal | ⟨atBlock, rfl⟩
-    · exact List.mem_filterMap.mpr ⟨x, inOriginal, found⟩
-    · have oldAt := edit.oldAt
-      rw [← atBlock, originalAt] at oldAt
-      cases Option.some.inj oldAt
-      obtain ⟨ids, callee, _, shape⟩ := edit.onlyResult
-      refine List.mem_filterMap.mpr ⟨edit.original, List.mem_of_getElem? edit.originalAt, ?_⟩
-      rw [shape]
-      exact found
-  · apply List.mem_append_right
-    rwa [armTargets_subst term] at arm
-
-theorem CallEdit.reach {b : Nat} (reached : Reach edit.updated b) : Reach edit.caller b :=
-  path_mono (fun _ _ edge => edit.block_edge edge) reached
-
-theorem CallEdit.dom {a b : Nat} (dominates : Dom edit.caller a b) : Dom edit.updated a b := by
-  rcases dominates with root | blocked
-  · exact .inl root
-  · exact .inr fun avoids => blocked
-      (path_mono (fun _ _ step => ⟨edit.block_edge step.1, step.2⟩) avoids)
 
 /-- The redirected call reads what the call read. -/
 theorem CallEdit.new_call_uses :

@@ -1,17 +1,11 @@
 import BeamcProofs.Opt.Extracted.SroaScope
 /-
-  One call edit keeps definitions unique and reads in scope.
+  One call edit keeps definitions unique and recorded tuples so used.
 
   The edited caller defines the caller's values, except the tuple, which the
   redirected call replaces by fresh results, and the dropped projections'
   destinations. So its definitions stay unique (`CallEdit.unique_defs`). A
-  read of a kept instruction is either the caller's read, whose definition
-  is kept at the count of kept instructions before it, or a dropped
-  destination's result, defined by the redirected call: the call comes before
-  the projection, which reads its tuple, and the projection comes before the
-  read (`CallEdit.scoped`). The edited caller has no more edges than the
-  caller, so it keeps every dominance. A tuple used only by in-range
-  projections stays so (`CallEdit.recorded`).
+  tuple used only by in-range projections stays so (`CallEdit.recorded`).
 -/
 
 namespace BeamcProofs.Opt.Extracted.Sroa
@@ -19,7 +13,7 @@ namespace BeamcProofs.Opt.Extracted.Sroa
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open Specret (Values Blocks Functions Instructions)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions PathAvoids)
-open SinkLayout (UniqueDefs Defines DefBefore Scoped BlockEdge Reach Dom)
+open SinkLayout (UniqueDefs Defines)
 
 /-- Replacing one element of a list replaces its images in the flattening. -/
 theorem flatMap_set_count {α β : Type} [BEq β] {xs : List α} {i : Nat} {x y : α} (f : α → List β)
@@ -52,39 +46,12 @@ theorem flatMap_sublist_pointwise {α β γ : Type} {xs : List α} {ys : List β
       exact (each 0 x y rfl rfl).append
         (ih (by simpa using lengths) fun j x y at_ at' => each (j + 1) x y (by simpa using at_) (by simpa using at'))
 
-theorem avoid_of_unreached {g : ssa.SsaFunction} {a b : Nat} (unreached : ¬ Reach g a) (path : Reach g b) :
-    PathAvoids (BlockEdge g) a 0 b := by
-  induction path with
-  | refl => exact .refl
-  | tail earlier step ih => exact ih.tail ⟨step, fun same => unreached (same ▸ earlier.tail step)⟩
-
-/-- A dominator of a reached block is reached. -/
-theorem reach_of_dom {g : ssa.SsaFunction} {a b : Nat} (reached : Reach g b) (dominates : Dom g a b) : Reach g a := by
-  rcases dominates with root | blocked
-  · rw [root]
-    exact .refl
-  · by_contra unreached
-    exact blocked (avoid_of_unreached unreached reached)
-
 theorem keptBy_of_not_get {t : ssa.ValId} {x : ssa.SsaInstr} (notGet : ∀ d s i, x ≠ .TupleGet d s i) :
     KeptBy t x = true := by
   unfold KeptBy
   split
   next d s i => exact (notGet d s i rfl).elim
   next => rfl
-
-/-- Program order composes. -/
-theorem order_trans {g : ssa.SsaFunction} {a m b ka km k : Nat} (reached : Reach g b)
-    (first : (a = m ∧ ka < km) ∨ (a ≠ m ∧ Dom g a m)) (second : (m = b ∧ km < k) ∨ (m ≠ b ∧ Dom g m b)) :
-    (a = b ∧ ka < k) ∨ (a ≠ b ∧ Dom g a b) := by
-  rcases first with ⟨rfl, lt1⟩ | ⟨ne1, dom1⟩ <;> rcases second with ⟨rfl, lt2⟩ | ⟨ne2, dom2⟩
-  · exact .inl ⟨rfl, by omega⟩
-  · exact .inr ⟨ne2, dom2⟩
-  · exact .inr ⟨ne1, dom1⟩
-  · by_cases same : a = b
-    · subst same
-      exact (ne2 (SinkLayout.dom_antisymm reached dom2 dom1)).elim
-    · exact .inr ⟨same, FullPassSound.Gvn.DominatesFrom.trans dom1 dom2⟩
 
 variable {before after : Functions} {gi fi wid : Usize} {arity : U32} {tuple : ssa.ValId}
 
@@ -189,146 +156,6 @@ theorem CallEdit.unique_defs (unique : UniqueDefs edit.caller) (below : DefsBelo
   unfold verifierBlockDefinitions
   rw [params, sameDests, rShape, rSource]
   exact (List.Sublist.refl _).append ((List.filter_sublist).flatMap _)
-
-/-- A read the edit does not replace keeps a definition before it. -/
-theorem CallEdit.def_before_kept {b k : Nat} {original : ssa.SsaBlock} {v : ssa.ValId}
-    (originalAt : edit.caller.blocks.val[b]? = some original) (notTuple : v ≠ tuple)
-    (notDropped : ∀ i, ¬ Dropped edit.caller.blocks tuple v i)
-    (before : DefBefore edit.caller v b k) :
-    DefBefore edit.updated v b (keptBefore (KeptBy tuple) (edit.source b original) k) := by
-  obtain ⟨b', p, defines, order⟩ := before
-  cases p with
-  | none =>
-    obtain ⟨blk, atB', param⟩ := defines
-    obtain ⟨row', rowAt', params⟩ := edit.updated_row atB'
-    refine ⟨b', none, ⟨row', rowAt', params ▸ param⟩, ?_⟩
-    rcases order with ⟨same, _⟩ | ⟨different, dom⟩
-    · exact .inl ⟨same, fun _ none => by cases none⟩
-    · exact .inr ⟨different, edit.dom dom⟩
-  | some kd =>
-    obtain ⟨blk, y, atB', atKd, vIn⟩ := defines
-    have away : ¬ (b' = edit.block.val ∧ kd = edit.index.val) := by
-      rintro ⟨rfl, rfl⟩
-      rw [edit.oldAt] at atB'
-      cases Option.some.inj atB'
-      rw [edit.originalAt] at atKd
-      cases Option.some.inj atKd
-      obtain ⟨ids, callee, one, shape⟩ := edit.onlyResult
-      rw [shape] at vIn
-      simp [verifierDestinations, one] at vIn
-      exact notTuple vIn
-    have ySource := edit.source_at atKd away
-    have yKept : KeptBy tuple y = true := by
-      by_cases isGet : ∃ d i, y = .TupleGet d tuple i
-      · obtain ⟨d, i, rfl⟩ := isGet
-        simp only [verifierDestinations, List.mem_singleton] at vIn
-        subst vIn
-        exact (notDropped i ⟨blk, List.mem_of_getElem? atB', List.mem_of_getElem? atKd⟩).elim
-      · unfold KeptBy
-        split
-        · rename_i d s i
-          have different : s ≠ tuple := fun same => isGet ⟨d, i, by rw [same]⟩
-          simp [different]
-        · rfl
-    obtain ⟨row', y', rowAt', atY', substY⟩ := edit.kept_instr atB' ySource yKept
-    refine ⟨b', some (keptBefore (KeptBy tuple) (edit.source b' blk) kd),
-      ⟨row', y', rowAt', atY', (subst_shape substY).1 ▸ vIn⟩, ?_⟩
-    rcases order with ⟨same, lt⟩ | ⟨different, dom⟩
-    · subst same
-      rw [originalAt] at atB'
-      cases Option.some.inj atB'
-      exact .inl ⟨rfl, fun _ found => by
-        cases found
-        exact keptBefore_lt _ (lt kd rfl) ySource yKept⟩
-    · exact .inr ⟨different, edit.dom dom⟩
-
-/-- A dropped destination's result is defined, by the redirected call,
-before every read of the destination. -/
-theorem CallEdit.def_before_result (unique : UniqueDefs edit.caller) (inScope : Scoped edit.caller)
-    {b k : Nat} {original : ssa.SsaBlock} (originalAt : edit.caller.blocks.val[b]? = some original)
-    (reached : Reach edit.caller b) {v w : ssa.ValId} {i : U32}
-    (dropped : Dropped edit.caller.blocks tuple v i) (atI : edit.results.val[i.val]? = some w)
-    (before : DefBefore edit.caller v b k) :
-    DefBefore edit.updated w b (keptBefore (KeptBy tuple) (edit.source b original) k) := by
-  obtain ⟨rowG, memberG, getG⟩ := dropped
-  obtain ⟨bg, atBg⟩ := List.getElem?_of_mem memberG
-  obtain ⟨kg, atKg⟩ := List.getElem?_of_mem getG
-  have definesG : Defines edit.caller v bg (some kg) := ⟨rowG, _, atBg, atKg, by simp [verifierDestinations]⟩
-  obtain ⟨b', p, defines, order⟩ := before
-  obtain ⟨rfl, rfl⟩ := SinkLayout.Defines.unique unique defines definesG
-  have orderG : (b' = b ∧ kg < k) ∨ (b' ≠ b ∧ Dom edit.caller b' b) := by
-    rcases order with ⟨same, lt⟩ | far
-    · exact .inl ⟨same, lt kg rfl⟩
-    · exact .inr far
-  have reachedG : Reach edit.caller b' := by
-    rcases orderG with ⟨same, _⟩ | ⟨_, dom⟩
-    · exact same ▸ reached
-    · exact reach_of_dom reached dom
-  obtain ⟨usG, listedG, valG⟩ := tuple_get_uses v tuple i
-  obtain ⟨b'', p'', definesT, orderT⟩ :=
-    inScope b' rowG atBg reachedG kg _ usG atKg listedG tuple (by rw [valG]; simp)
-  obtain ⟨rfl, rfl⟩ := SinkLayout.Defines.unique unique definesT edit.defines_tuple
-  have orderC : (edit.block.val = b' ∧ edit.index.val < kg) ∨ (edit.block.val ≠ b' ∧ Dom edit.caller edit.block.val b') := by
-    rcases orderT with ⟨same, lt⟩ | far
-    · exact .inl ⟨same, lt _ rfl⟩
-    · exact .inr far
-  obtain ⟨row', y', rowAt', atY', substY⟩ := edit.kept_instr edit.oldAt edit.source_call rfl
-  refine ⟨edit.block.val, some (keptBefore (KeptBy tuple) (edit.source edit.block.val edit.old) edit.index.val),
-    ⟨row', y', rowAt', atY', ?_⟩, ?_⟩
-  · rw [(subst_shape substY).1]
-    exact List.mem_of_getElem? atI
-  · rcases order_trans reached orderC orderG with ⟨same, lt⟩ | ⟨different, dom⟩
-    · subst same
-      rw [edit.oldAt] at originalAt
-      cases Option.some.inj originalAt
-      exact .inl ⟨rfl, fun _ found => by
-        cases found
-        exact keptBefore_lt _ lt edit.source_call rfl⟩
-    · exact .inr ⟨different, edit.dom dom⟩
-
-/-- **A call edit keeps reads in scope.** -/
-theorem CallEdit.scoped (unique : UniqueDefs edit.caller) (below : DefsBelow edit.caller) (room : Room after)
-    (recorded : Recorded edit.caller tuple arity) (inScope : Scoped edit.caller) : Scoped edit.updated := by
-  intro b row at_ reachedU k' x' us' atK' listed v' member
-  have reached := edit.reach reachedU
-  obtain ⟨original, x, k, originalAt, srcAt, kept, rfl, subst⟩ := edit.updated_instr at_ atK'
-  obtain ⟨xc, us, xcAt, listedX, listedXc, absent⟩ : ∃ xc us, original.instrs.val[k]? = some xc ∧
-      opt.ir.instr_uses x (alloc.vec.Vec.new _) = ok us ∧ opt.ir.instr_uses xc (alloc.vec.Vec.new _) = ok us ∧
-      tuple ∉ us.val := by
-    by_cases atCall : b = edit.block.val ∧ k = edit.index.val
-    · obtain ⟨rfl, rfl⟩ := atCall
-      rw [edit.oldAt] at originalAt
-      cases Option.some.inj originalAt
-      rw [edit.source_call] at srcAt
-      cases Option.some.inj srcAt
-      have callKept : KeptBy tuple edit.original = true := by
-        obtain ⟨ids, callee, _, shape⟩ := edit.onlyResult
-        rw [shape]
-        rfl
-      obtain ⟨us, listedC, absent⟩ := recorded.reads (List.mem_of_getElem? edit.oldAt)
-        (List.mem_of_getElem? edit.originalAt) callKept
-      exact ⟨edit.original, us, edit.originalAt, by rw [edit.new_call_uses]; exact listedC, listedC, absent⟩
-    · have xAt : original.instrs.val[k]? = some x := by
-        unfold CallEdit.source at srcAt
-        split at srcAt
-        · rename_i atB
-          rwa [List.getElem?_set_ne (fun same => atCall ⟨atB, same.symm⟩)] at srcAt
-        · exact srcAt
-      obtain ⟨us, listedC, absent⟩ := recorded.reads (List.mem_of_getElem? originalAt) (List.mem_of_getElem? xAt) kept
-      exact ⟨x, us, xAt, listedC, listedC, absent⟩
-  have reads := inScope b original originalAt reached k xc us xcAt listedXc
-  obtain ⟨us'', listed'', mapped⟩ := SubstReads.instr_subst_uses_reads subst us listedX
-  rw [listed] at listed''
-  cases Result.ok_injective listed''
-  rw [mapped] at member
-  obtain ⟨v, vIn, rfl⟩ := List.mem_map.mp member
-  have before := reads v vIn
-  have notTuple : v ≠ tuple := fun same => absent (same ▸ vIn)
-  rcases edit.lookup_cases unique below room v with ⟨fixed, notDropped⟩ | ⟨i, w, dropped, atI, lookupW⟩
-  · rw [fixed]
-    exact edit.def_before_kept originalAt notTuple notDropped before
-  · rw [lookupW]
-    exact edit.def_before_result unique inScope originalAt reached dropped atI before
 
 /-- **A tuple used only by in-range projections stays so.** -/
 theorem CallEdit.recorded (unique : UniqueDefs edit.caller) (below : DefsBelow edit.caller) (room : Room after)

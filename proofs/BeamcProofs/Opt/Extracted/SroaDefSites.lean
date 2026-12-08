@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.Extracted.SroaTermScope
+import BeamcProofs.Opt.Extracted.SroaScopeEdit
 /-
   The definition-site table names defining instructions.
 
