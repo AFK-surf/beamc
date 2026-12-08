@@ -37,6 +37,23 @@ STOCK_EVAL = (
     "{module,_} = code:ensure_loaded(list_to_atom(lists:nth(2, Args))), "
     "beamc_ct_runner:main(Args), halt()."
 )
+# The native executable boots stock OTP (entry init:boot/1, OTP's own boot script carried in
+# it) and then evaluates STOCK_EVAL as erl does. It is given every module of these
+# applications and of erts; zstd is left out: its -on_load loads a static ERTS NIF beamrt
+# does not ship.
+NATIVE_APPS = ("kernel", "stdlib", "compiler", "eunit", "crypto", "sasl", "os_mon")
+# Applications suites start (file_SUITE starts sasl and os_mon): their modules are entered
+# through the application master, so they are kept whole.
+KEEP_APPS = ("sasl", "os_mon")
+NATIVE_OMIT = {"zstd.beam"}
+BOOT_SCRIPT = "no_dot_erlang.boot"
+# Entered only through proc_lib/apply (gen:start spawning gen_server:init_it/6, ...): kept
+# whole by the tree shaker, as crater does.
+BEHAVIOUR_KEEP = ("gen", "gen_server", "gen_statem", "gen_event", "supervisor",
+                  "supervisor_bridge", "proc_lib", "file_server", "inet_db",
+                  "erl_signal_handler")
+RUNNER_MODULES = ("beamc_ct_runner", "ct", "test_server")
+LINK_TIMEOUT = 900
 CASE_ID = re.compile(r'^\{beamc_ct,\{case_id,"([a-zA-Z0-9_@/-]+)"\}\}$')
 CASE_START = re.compile(r'^\{beamc_ct,\{start,"([a-zA-Z0-9_@/-]+)"\}\}$')
 CASE_RESULT = re.compile(
@@ -226,7 +243,7 @@ def make_dirs(source_file, run_dir):
     return str(data) + "/", str(priv) + "/"
 
 
-def compile_helpers(erl, erlc, adapters, source, source_file, beams, root, env, timeout):
+def compile_helpers(erl, erlc, runner, source, source_file, beams, root, env, timeout):
     directories = [
         source_file.parent,
         source / "erts/emulator/test",
@@ -240,7 +257,7 @@ def compile_helpers(erl, erlc, adapters, source, source_file, beams, root, env, 
     round_number = 0
     while pending:
         log = root / f"imports-{round_number}.log"
-        failure = run([*erl, "-pa", adapters, "-eval", eval_code, "-extra", *pending],
+        failure = run([*erl, "-pa", runner, "-eval", eval_code, "-extra", *pending],
                       log, root, env, timeout)
         if failure:
             return failure, tail_text(log), original_imports
@@ -270,7 +287,7 @@ def compile_helpers(erl, erlc, adapters, source, source_file, beams, root, env, 
     return None, None, original_imports
 
 
-def native_cases(exe, name, source_file, root, cases, selected, env, args):
+def native_cases(native_cmd, name, source_file, root, cases, selected, env, args):
     unsupported = CLOSED_WORLD.get(name, {})
     results = {
         case: {"status": "SKIP_CLOSED_WORLD", "reason": unsupported[case]}
@@ -288,7 +305,7 @@ def native_cases(exe, name, source_file, root, cases, selected, env, args):
         log = root / f"{label}.log"
         selection = pending if selected or len(pending) != len(cases) else []
         failure = run(
-            [exe, "run", name, data, priv, str(args.case_timeout_ms), *selection],
+            [*native_cmd, "run", name, data, priv, str(args.case_timeout_ms), *selection],
             log, run_dir, env, remaining, separate_output=True, stall_timeout=stall_limit,
         )
         outcomes_by_case, run_notes = outcomes(log, pending, failure)
@@ -303,7 +320,41 @@ def native_cases(exe, name, source_file, root, cases, selected, env, args):
     return results, notes
 
 
-def measure_suite(name, args, source, erl, erlc, env, adapters, native_adapter_dirs):
+def otp_beams(otp_root, apps):
+    """Every module of `apps` and of erts in the OTP installation at `otp_root`."""
+    lib = Path(otp_root) / "lib"
+    beams = []
+    for app in (*apps, "erts"):
+        ebin = sorted(lib.glob(f"{app}-*/ebin"))
+        if not ebin:
+            raise ValueError(f"no {app} application under {lib}")
+        beams += [b for b in sorted(ebin[-1].glob("*.beam")) if b.name not in NATIVE_OMIT]
+    return beams
+
+
+def native_build(args, beams, runner, shims, otp_root, exe):
+    """The beamc command of a suite's executable: the suite and its helpers, the runner,
+    the opt-in shims, then OTP (the first module of a name wins)."""
+    seen, inputs = set(), []
+    runner_beams = [runner / f"{m}.beam" for m in RUNNER_MODULES]
+    shim_beams = [b for d in shims for b in sorted(d.glob("*.beam"))]
+    for beam in [*sorted(beams.glob("*.beam")), *runner_beams, *args.extra_beam, *shim_beams,
+                 *otp_beams(otp_root, NATIVE_APPS)]:
+        if beam.name not in seen:
+            seen.add(beam.name)
+            inputs.append(beam)
+    keep = sorted({b.stem for b in beams.glob("*.beam")} | set(RUNNER_MODULES)
+                  | {b.stem for b in args.extra_beam} | set(BEHAVIOUR_KEEP))
+    app_dirs = [d for app in NATIVE_APPS for d in sorted((Path(otp_root) / "lib").glob(f"{app}-*/ebin"))[-1:]]
+    cmd = [args.beamc, "--emit", "exe", "--entry", "init:boot/1", "--runtime", args.runtime,
+           "-o", exe, "--tree-shake", "--keep-module", ",".join(keep),
+           "--keep-boot", Path(otp_root) / "bin" / BOOT_SCRIPT, "--keep-app", ",".join(KEEP_APPS)]
+    for d in app_dirs:
+        cmd += ["--app-dir", d]
+    return cmd + inputs
+
+
+def measure_suite(name, args, source, erl, erlc, env, runner, shims, otp_root):
     layer, path = SUITES[name]
     suite = {"name": name, "layer": int(layer), "source": str(path), "cases": {}}
     source_file = source / path
@@ -322,13 +373,13 @@ def measure_suite(name, args, source, erl, erlc, env, adapters, native_adapter_d
         return suite | {"stage": "ERLC_FAIL", "reason": failure, "detail": tail_text(erlc_log)}
 
     failure, detail, imports = compile_helpers(
-        erl, erlc, adapters, source, source_file, beams, root, env, args.build_timeout)
+        erl, erlc, runner, source, source_file, beams, root, env, args.build_timeout)
     suite["imports"] = imports
     if failure:
         return suite | {"stage": "HELPER_FAIL", "reason": failure, "detail": detail}
 
     def stock(mode, selected, log_name, timeout_sec):
-        return run([*erl, "-pa", adapters, beams, "-eval", STOCK_EVAL, "-extra",
+        return run([*erl, "-pa", runner, beams, "-eval", STOCK_EVAL, "-extra",
                     mode, name, data, priv, str(args.case_timeout_ms), *selected],
                    root / log_name, stock_dir, env, timeout_sec, separate_output=True)
 
@@ -350,24 +401,10 @@ def measure_suite(name, args, source, erl, erlc, env, adapters, native_adapter_d
     if args.stock_only:
         return suite | {"stage": "STOCK_ONLY"}
 
-    inputs = [*sorted(beams.glob("*.beam")), adapters / "beamc_ct_runner.beam", *args.extra_beam]
-    dep_log = root / "dependencies.log"
-    dep_eval = "beamc_ct_inventory:dependencies(init:get_plain_arguments()), halt()."
-    native_dirs_arg = ":".join(str(d) for d in native_adapter_dirs)
-    failure = run(
-        [*erl, "-pa", adapters, "-eval", dep_eval, "-extra", adapters, native_dirs_arg, *inputs],
-        dep_log, root, env, args.build_timeout,
-    )
-    if failure:
-        return suite | {"stage": "DEPENDENCY_FAIL", "reason": failure, "detail": tail_text(dep_log)}
-    dependencies = [Path(line) for line in read_lines(dep_log)
-                    if line.startswith("/") and line.endswith(".beam")]
-    inputs = [p for p in dependencies if p.name != "beamc_ct_inventory.beam"]
     exe = root / "run_suite"
     build_log = root / "beamc.log"
-    failure = run([args.beamc, "--emit", "exe", "--entry", "beamc_ct_runner:main/1",
-                   "--runtime", args.runtime, "-o", exe, *inputs],
-                  build_log, root, env, args.build_timeout)
+    failure = run(native_build(args, beams, runner, shims, otp_root, exe),
+                  build_log, root, env, max(args.build_timeout, LINK_TIMEOUT))
     if failure:
         stage = "LINK_FAIL" if exe.with_suffix(".beamc.o").is_file() else "COMPILE_FAIL"
         for rec in suite["cases"].values():
@@ -375,8 +412,11 @@ def measure_suite(name, args, source, erl, erlc, env, adapters, native_adapter_d
         return suite | {"stage": stage, "reason": failure, "detail": tail_text(build_log)}
 
     # Match stock's -pa directories for metadata lookup and BEAM inspection.
-    native_env = env | {"BEAMRT_CODE_PATH": os.pathsep.join(map(str, (beams, adapters)))}
-    native_results, notes = native_cases(exe, name, source_file, root, cases, args.case, native_env, args)
+    native_env = env | {"BEAMRT_CODE_PATH": os.pathsep.join(map(str, (beams, runner)))}
+    native_cmd = [exe, "-boot", "/__beamrt__/bin/start", "-noshell", "-pa", runner, beams,
+                  "-eval", STOCK_EVAL, "-extra"]
+    native_results, notes = native_cases(native_cmd, name, source_file, root, cases, args.case,
+                                         native_env, args)
     suite["notes"]["native"] = notes
     for key, rec in native_results.items():
         suite["cases"][key]["native"] = rec
@@ -459,14 +499,11 @@ def main():
         source = otp_source(args.otp_source, args.download)
         erl, erlc, env, otp_root = stock_tools(args.otp_bin)
         args.output.mkdir(parents=True)
-        adapters = compile_dir(erlc, TOOLS, args.output / "runner",
-                               args.output / "runner.log", args.output, env, args.build_timeout)
-        native_adapter_dirs = [
-            compile_dir(erlc, TOOLS / "native_adapters", args.output / "native_adapters",
-                        args.output / "native_adapters.log", args.output, env, args.build_timeout)
-        ]
+        runner = compile_dir(erlc, TOOLS, args.output / "runner",
+                             args.output / "runner.log", args.output, env, args.build_timeout)
+        shims = []
         if args.erts_debug_init_shim:
-            native_adapter_dirs.append(
+            shims.append(
                 compile_dir(erlc, TOOLS / "erts_debug_shim", args.output / "erts_debug_shim",
                             args.output / "erts_debug_shim.log", args.output, env, args.build_timeout)
             )
@@ -478,7 +515,7 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             tasks = [
                 pool.submit(measure_suite, name, args, source, erl, erlc, env,
-                            adapters, native_adapter_dirs)
+                            runner, shims, otp_root)
                 for name in names
             ]
             for future in as_completed(tasks):

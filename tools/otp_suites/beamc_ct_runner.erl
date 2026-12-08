@@ -47,6 +47,11 @@ plan_item({group, Group, Override, _SubGroupProps}, Groups, Path) ->
     end,
     GroupProps = case Override of default -> Props; _ -> Override end,
     [{group, Group, GroupProps, plan(Items, Groups, Path ++ [Group])}];
+%% A group defined in place, inside the tests of another group (cowboy's static_handler_SUITE).
+plan_item({Group, Props, Items}, Groups, Path)
+  when is_atom(Group), is_list(Props), is_list(Items) ->
+    false = lists:member(Group, Path),
+    [{group, Group, Props, plan(Items, Groups, Path ++ [Group])}];
 plan_item(Item, _, _) -> error({unsupported_ct_item, Item}).
 
 select(Tree, []) -> Tree;

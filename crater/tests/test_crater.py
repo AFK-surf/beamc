@@ -317,39 +317,21 @@ class ShardBudgetTests(unittest.TestCase):
 
 
 class KernelTests(unittest.TestCase):
-    """How the beamc executable gets its kernel."""
+    """How the beamc executable gets its kernel: it boots stock OTP."""
 
-    def test_default_is_stock_otp(self):
+    def test_no_kernel_choice(self):
         ap_args = ["run", "--plan", "p", "--beamc", "b", "--runtime", "r", "--work", "w",
                    "--output", "o"]
-        seen = {}
-        original = rc.cmd_run
-        rc.cmd_run = lambda args: seen.update(kernel=args.kernel) or 0
-        try:
-            self.assertEqual(rc.main(ap_args), 0)
-            self.assertEqual(seen["kernel"], "otp")
-            self.assertEqual(rc.main(ap_args + ["--kernel", "adapters"]), 0)
-            self.assertEqual(seen["kernel"], "adapters")
-            with self.assertRaises(SystemExit):
-                rc.main(ap_args + ["--kernel", "shadow"])
-        finally:
-            rc.cmd_run = original
+        with self.assertRaises(SystemExit):
+            rc.main(ap_args + ["--kernel", "adapters"])
 
-    def test_otp_kernel_boots_init_and_evaluates_what_the_truth_run_does(self):
-        self.assertEqual(rc.kernel_entry("otp"), "init:boot/1")
-        argv = rc.run_argv("exe", "otp")
+    def test_boots_init_and_evaluates_what_the_truth_run_does(self):
+        self.assertEqual(rc.KERNEL_ENTRY, "init:boot/1")
+        argv = rc.run_argv("exe")
         # The script the executable carries, then the same -eval as `erl -noshell -eval`.
         self.assertEqual(argv[:3], ["exe", "-boot", "/__beamrt__/bin/start"])
         self.assertEqual(argv[3:], ["-noshell", "-eval", rc.ENTRY_EVAL])
         self.assertIn("beamc_crater_entry:main([])", rc.ENTRY_EVAL)
-
-    def test_adapters_kernel_enters_the_test_entry_directly(self):
-        self.assertEqual(rc.kernel_entry("adapters"), "beamc_crater_entry:main/1")
-        self.assertEqual(rc.run_argv("exe", "adapters"), ["exe"])
-        # The stand-ins replace these OTP modules; the real kernel needs every one of them.
-        for module in ("application", "application_controller", "code", "kernel", "logger"):
-            self.assertIn(f"{module}.beam", rc.ADAPTERS_OMIT)
-            self.assertNotIn(f"{module}.beam", rc.OTP_OMIT)
 
     def test_boot_script_is_the_host_installation_s(self):
         class Tools:
@@ -734,8 +716,11 @@ class CommonTestTests(unittest.TestCase):
                                         "CT_OPTS += -pa test -ct_hooks ranch_ct_hook [] # x\n"
                                         "#CT_OPTS += -ct_hooks other []\ninclude erlang.mk\n")
             self.assertEqual(rc.ct_hooks_of(d), ["ranch_ct_hook"])
-            self.assertIn("'ranch_ct_hook':init('ranch_ct_hook', [])",
-                          rc.ct_eval(["ranch_ct_hook"]))
+            ev = rc.ct_eval(["ranch_ct_hook"])
+            self.assertIn("'ranch_ct_hook':init('ranch_ct_hook', [])", ev)
+            # As in Common Test, the hooks run before the suite is loaded.
+            self.assertLess(ev.index("'ranch_ct_hook':init("),
+                            ev.index("code:ensure_loaded(list_to_atom(lists:nth(2, Args)))"))
             (d / "Makefile").write_text("PROJECT = x\n")
             self.assertFalse(rc.is_erlang_mk(d))
 
