@@ -1965,6 +1965,68 @@ theorem LandingPrefix.append {program : LiftSsaExt.Program} {first middle last :
   | check atCheck _ ih => exact LandingPrefix.check atCheck (ih right)
   | jump atJump arguments _ ih => exact LandingPrefix.jump atJump arguments (ih right)
 
+theorem LandingPrefixAt.frame_fields {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
+    (path : LandingPrefixAt program frame final count) :
+    final.handlers = frame.handlers ∧ final.caught = frame.caught := by
+  induction path with
+  | done => exact ⟨rfl, rfl⟩
+  | check _ _ ih | jump _ _ _ ih => exact ih
+
+/-- A silent target prefix extended by a landing path stays silent and keeps
+the saved frames, the process world and the handler state. -/
+theorem prefix_landing {runtime : Runtime World} {program : LiftSsaExt.Program} {t next : State World}
+    {raw : Trace} {landing : Frame} {count : Nat}
+    (silentPrefix : LiftBranchTrace.Prefix runtime program t next raw)
+    (path : LandingPrefixAt program next.frame landing count) :
+    ∃ events finish, LiftBranchTrace.Prefix runtime program t finish (raw ++ events) ∧ finish.frame = landing ∧
+      Segment (LiftSsaExt.step runtime program) next count events finish ∧ eraseRuntimeEvents events = [] := by
+  obtain ⟨events, finish, ran, silent, frameAt, stack, process⟩ := path.run runtime next rfl
+  obtain ⟨handlers, caught⟩ := path.frame_fields
+  refine ⟨events, finish, ⟨silentPrefix.steps.append (steps_of_segment ran), ?_, ?_, ?_, ?_, ?_⟩, frameAt, ran, silent⟩
+  · rw [eraseRuntimeEvents_append, silentPrefix.silent, silent, List.nil_append]
+  · rw [stack, silentPrefix.stack]
+  · rw [silentPrefix.process] at process
+    exact process
+  · rw [frameAt, handlers, silentPrefix.handlers]
+  · rw [frameAt, caught, silentPrefix.caught]
+
+/-- A linked jump whose target then follows a landing path: the source takes
+one step, the target `count + 1`, and the two endpoints agree at the
+destination site or pending label. -/
+theorem matched_jump_landing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World} {pc : Nat}
+    {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {landing : Frame} {count : Nat}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.jump pc)))
+    (targetAt : program.fetch t.frame.point =
+      some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
+    (arguments : edge.arguments.mapM (fun (slot, value) => (value.read t.frame.regs).map (slot, ·)) = some writes)
+    (path : LandingPrefixAt program
+      ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
+        edge.target).frame landing count)
+    (destination : FrameSite core (s.atPc pc).frame landing ∨ PendingBlockLabel core (s.atPc pc).frame landing)
+    (agreement : StatesAgree core program s t) :
+    ∃ left right s' t', LiftGuard.sourceStep runtime source s = .next left s' ∧
+      ObservedSteps core runtime source program s t left right s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t right t' ∧
+      StatesAgree core program s' t' ∧ Segment (LiftSsaExt.step runtime program) t (count + 1) right t' := by
+  obtain ⟨left, first, s', next, beamRun, ssaRun, observe, sourceFrame, targetFrame,
+    sourceStack, targetStack, sourceProcess, targetProcess⟩ :=
+    jump_with_arguments runtime source program s t pc edge sourceAt targetAt arguments
+  obtain ⟨events, finish, ran, silent, frameAt, stack, process⟩ := path.run runtime next targetFrame
+  refine ⟨left, first ++ events, s', finish, beamRun,
+    .ordinary ?_ (.next ssaRun (steps_of_segment ran)) ?_, .emit ssaRun (steps_of_segment ran) silent,
+    ⟨?_, ?_, ?_⟩, .cons ssaRun ran⟩
+  · simpa only [List.append_nil] using Steps.next beamRun (.refl _)
+  · rw [eraseRuntimeEvents_append, silent, List.append_nil]
+    exact observe
+  · rw [sourceFrame, frameAt]
+    exact destination.elim .inl (fun label => .inr (.inr label))
+  · rw [sourceStack, stack, targetStack]
+    exact agreement.saved
+  · rw [targetProcess] at process
+    rw [sourceProcess, process]
+    exact agreement.process
+
 /-- A site with a fixed target width can synchronize an independent
 target execution at that exact step count. -/
 def SpanWidth (width : Option Nat) (step : State World → TracedStep (State World))
@@ -2849,7 +2911,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LocalStepSite runtime source program s t site
   | selectToLabel {instruction : LiftGuard.SourceSelect} {value : FullVal} {cases : List (FullVal × Nat)}
       {selector : FullSsa.Operand} {targetCases : List (FullVal × FullSsa.Edge)}
-      {fallback : FullSsa.Edge} {writes : List (Nat × FullVal)} :
+      {fallback : FullSsa.Edge} {writes : List (Nat × FullVal)} {landing : Frame} {count : Nat} :
       source.fetch s.frame.point = some (.select instruction) →
       instruction.operand.read s.frame.regs = some value →
       instruction.readCases s.frame.regs = some cases →
@@ -2858,11 +2920,21 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       List.Forall₂ (fun (beam : FullVal × Nat) (ssa : FullVal × FullSsa.Edge) => beam.1 = ssa.1)
         cases targetCases →
       LiftBranchTrace.EdgeWrites t (LiftSsaExt.selectDestination instruction.kind value targetCases fallback) writes →
+      LandingPrefixAt program ((LiftBranchTrace.writeEdge t writes).atPc
+        (LiftSsaExt.selectDestination instruction.kind value targetCases fallback).target).frame landing count →
       PendingBlockLabel core
-        (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame
-        ((LiftBranchTrace.writeEdge t writes).atPc
-          (LiftSsaExt.selectDestination instruction.kind value targetCases fallback).target).frame →
-      LocalStepSite runtime source program s t site (some 1)
+        (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame landing →
+      LocalStepSite runtime source program s t site (some (count + 1))
+  | jumpToLabel {pc : Nat} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {landing : Frame}
+      {count : Nat} :
+      source.fetch s.frame.point = some (.reference (.jump pc)) →
+      program.fetch t.frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
+      edge.arguments.mapM (fun (slot, value) => (value.read t.frame.regs).map (slot, ·)) = some writes →
+      LandingPrefixAt program
+        ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
+          edge.target).frame landing count →
+      (FrameSite core (s.atPc pc).frame landing ∨ PendingBlockLabel core (s.atPc pc).frame landing) →
+      LocalStepSite runtime source program s t site (some (count + 1))
   | literalMove {value : FullVal} {sourceDst targetDst : Nat} :
       source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [sourceDst])) →
       program.fetch t.frame.point = some (.reference
@@ -2983,20 +3055,29 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
-  | @selectToLabel instruction value cases selector targetCases fallback writes atSource read keys
-      fetched operand _ bound destination =>
+  | @selectToLabel instruction value cases selector targetCases fallback writes landing width atSource read keys
+      fetched operand _ bound landingPath destination =>
     have targetStep : LiftSsaExt.step runtime program t =
         FullSsa.execEdge runtime t (LiftSsaExt.selectDestination instruction.kind value targetCases fallback) := by
       rw [LiftSsaExt.step_of_fetch runtime program _ fetched]
       simp only [LiftSsaExt.exec, operand]
     obtain ⟨raw, next, path, frame, ranTarget⟩ := LiftBranchTrace.edge_execution bound targetStep
-    have length : SpanWidth (some 1) (LiftSsaExt.step runtime program) t raw next := by
-      simpa only [SpanWidth, List.append_nil] using Segment.cons ranTarget (.nil _)
-    obtain ⟨_, right, _, after, ran, observed, span, agrees, count⟩ := matched_select_path
-      atSource read keys ⟨raw, next, path, frame, .single ranTarget, length⟩ (.inr destination) agreement
+    rw [← frame] at landingPath
+    obtain ⟨events, finish, landed, finishFrame, segment, silent⟩ := prefix_landing path landingPath
+    have length : SpanWidth (some (width + 1)) (LiftSsaExt.step runtime program) t (raw ++ events) finish := by
+      simpa only [SpanWidth] using Segment.cons ranTarget segment
+    obtain ⟨_, right, _, after, ran, observed, span, agrees, count⟩ := matched_select_path atSource read keys
+      ⟨raw ++ events, finish, landed, finishFrame, .emit ranTarget (steps_of_segment segment) silent, length⟩
+      (.inr destination) agreement
     rw [ran] at step
     cases step
     exact ⟨right, after, observed, .emitted span, agrees, count⟩
+  | jumpToLabel sourceAt targetAt arguments path destination =>
+    obtain ⟨_, raw, _, after, ran, observed, span, agrees, length⟩ :=
+      matched_jump_landing sourceAt targetAt arguments path destination agreement
+    rw [ran] at step
+    cases step
+    exact ⟨raw, after, observed, .emitted span, agrees, length⟩
   | @literalMove value sourceDst targetDst atSource atTarget destination =>
     let beam := s.advance.withRegs (s.frame.regs.write sourceDst value)
     let ssa := t.advance.withRegs (t.frame.regs.write targetDst value)
