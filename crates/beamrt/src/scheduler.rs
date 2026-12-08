@@ -3205,6 +3205,12 @@ pub fn send_exit(from: Eterm, to: Eterm, reason: Eterm, link: bool) {
     deliver_exit(from, to, reason, kind);
 }
 
+/// The `normal` exit of a port a process closed, to a linked process (see
+/// [`ExitKind::PortClosed`]).
+pub(crate) fn send_port_closed(port: Eterm, to: Eterm) {
+    deliver_exit(port, to, Eterm::NORMAL, ExitKind::PortClosed);
+}
+
 pub(crate) fn send_exit_signal(
     from: Eterm,
     to: Eterm,
@@ -3239,7 +3245,7 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) {
         if let Some(c) = lookup(to.pid_id()) {
             let priority = matches!(
                 kind,
-                ExitKind::Link | ExitKind::Alias { priority: true, .. }
+                ExitKind::Link | ExitKind::PortClosed | ExitKind::Alias { priority: true, .. }
             );
             let signal = Signal::Exit {
                 from,
@@ -3433,8 +3439,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::Exit { from, reason, kind } => {
+            let port_closed = matches!(kind, ExitKind::PortClosed);
             let (linked, priority, kill_self_on_normal) = match kind {
-                ExitKind::Link => {
+                ExitKind::Link | ExitKind::PortClosed => {
                     let Some(link) = p.remove_link(from) else {
                         return;
                     };
@@ -3454,7 +3461,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
             let r = reason.term;
             if !linked && r == Eterm::KILL {
                 kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
-            } else if p.trap_exit || (linked && from.is_port() && r == Eterm::NORMAL) {
+            } else if p.trap_exit
+                || (linked && !port_closed && from.is_port() && r == Eterm::NORMAL)
+            {
                 p.enqueue_msg(exit_msg(from, r), priority);
             } else if r != Eterm::NORMAL || kill_self_on_normal {
                 kill_with(p, reason);

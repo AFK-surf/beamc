@@ -24,6 +24,9 @@ use std::sync::Mutex;
 
 pub enum ExitKind {
     Link,
+    /// The exit of a linked port that a process closed (`erlang:port_close/1`): unlike a
+    /// port ending by itself, its `normal` reason is ignored by a process not trapping exits.
+    PortClosed,
     Direct { kill_self_on_normal: bool },
     Alias { id: u64, priority: bool },
 }

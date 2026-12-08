@@ -1386,7 +1386,7 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
     }
     p.remove_link(port);
     p.ports.retain(|x| *x != pt.id);
-    close(&pt, Eterm::NORMAL);
+    close_with(&pt, Eterm::NORMAL, true);
     Ok(())
 }
 
@@ -1522,6 +1522,11 @@ pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
 
 /// Closes a port: pipes closed, child left to finish and be reaped, links notified.
 fn close(pt: &Arc<Port>, reason: Eterm) {
+    close_with(pt, reason, false);
+}
+
+/// `closed_by_process`: closed with `erlang:port_close/1` rather than ending by itself.
+fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
     let (links, monitors) = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed {
@@ -1561,7 +1566,11 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
     }
     crate::dist::control::owner_exited(me, reason);
     for l in links {
-        scheduler::send_exit(me, l, reason, true);
+        if closed_by_process && reason == Eterm::NORMAL && l.is_local_pid() {
+            scheduler::send_port_closed(me, l);
+        } else {
+            scheduler::send_exit(me, l, reason, true);
+        }
     }
     monitors.for_each(|id, pid| {
         scheduler::port_down(pid, id, me, reason);
