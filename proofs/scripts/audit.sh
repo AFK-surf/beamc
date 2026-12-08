@@ -2,7 +2,7 @@
 # Mechanical audit of the Lean proofs (`proofs/BeamcProofs.lean`, `proofs/BeamcProofs/**`).
 #
 #   bash proofs/scripts/audit.sh            # static scan + build + `#print axioms` audit
-#   bash proofs/scripts/audit.sh --static   # static scan only (no build)
+#   bash proofs/scripts/audit.sh --static [Module...] # no build; also cap explicit modules' heartbeats
 #   bash proofs/scripts/audit.sh --built [Module...] # audit existing build artifacts
 #   bash proofs/scripts/audit.sh --verbose  # also list every theorem with its axioms
 #
@@ -28,7 +28,7 @@ for a in "$@"; do
     --built) MODE=built ;;
     --verbose) VERBOSE=1 ;;
     *)
-      if [[ "$MODE" == built && "$a" =~ ^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$ ]]; then
+      if [[ "$MODE" != full && "$a" =~ ^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$ ]]; then
         modules+=("$a")
       else
         echo "audit.sh: unknown argument $a" >&2
@@ -37,9 +37,15 @@ for a in "$@"; do
   esac
 done
 
-python3 - "$HERE" <<'PY'
+heartbeat_modules=()
+if [ "$MODE" = static ]; then heartbeat_modules=("${modules[@]}"); fi
+python3 - "$HERE" "${heartbeat_modules[@]}" <<'PY'
 import json, os, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
+heartbeat_modules = set(sys.argv[2:])
+heartbeat_limit = 4_000_000
+heartbeat_option = re.compile(
+    r'(?<!\w)set_option\s+(?:maxHeartbeats|«maxHeartbeats»)\s+(0[xX][\da-fA-F_]+|\d[\d_]*)')
 
 def strip(src: str) -> str:
     """Drop comments (nested `/- -/`, `--`) and string literals, keep line structure."""
@@ -52,6 +58,7 @@ def strip(src: str) -> str:
                 j += 2 if src[j] == '\\' else 1
             out.append('""'); i = j + 1; continue
         if src.startswith('/-', i):
+            if depth == 0: out.append(' ')
             depth += 1; i += 2; continue
         if depth > 0 and src.startswith('-/', i):
             depth -= 1; i += 2; continue
@@ -77,14 +84,28 @@ known = set(files + models + runners)
 bad = 0
 imports = {}
 import_line = re.compile(r'^[ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+(?:all[ \t]+)?([^\n]+)', re.M)
-for unexpected in sorted(set(root.rglob('*.lean')) - known):
-    if unexpected.relative_to(root).parts[0] not in {'.lake', '.deps'}:
+for directory, subdirs, filenames in os.walk(root):
+    if pathlib.Path(directory) == root:
+        subdirs[:] = [name for name in subdirs if name not in {'.lake', '.deps'}]
+    for filename in sorted(filenames):
+        unexpected = pathlib.Path(directory) / filename
+        if unexpected.suffix != '.lean' or unexpected in known:
+            continue
         print(f'audit: unexpected Lean source {unexpected.relative_to(root)}')
         bad += 1
 for group, pat in ((files + runners, proof_bad), (models, model_bad)):
     for f in group:
         source = strip(f.read_text())
         module = '.'.join(f.relative_to(root).with_suffix('').parts)
+        if module in heartbeat_modules:
+            heartbeat_modules.remove(module)
+            for option in heartbeat_option.finditer(source):
+                literal = option[1].replace('_', '')
+                limit = int(literal, 16 if literal.lower().startswith('0x') else 10)
+                if limit == 0 or limit > heartbeat_limit:
+                    ln = source.count('\n', 0, option.start()) + 1
+                    print(f'audit: {f.relative_to(root.parent)}:{ln}: maxHeartbeats must be in 1..{heartbeat_limit}')
+                    bad += 1
         imports[module] = {name for line in import_line.findall(source) for name in line.split()}
         for ln, line in enumerate(source.splitlines(), 1):
             m = (mach_model_bad if f == mach_model else pat).search(line)
@@ -96,6 +117,9 @@ for module, dependencies in imports.items():
         if dep.startswith(('BeamcProofs', 'BeamcCore', 'DiffFuzzMain')):
             print(f'audit: {module} imports missing project module {dep}')
             bad += 1
+for module in sorted(heartbeat_modules):
+    print(f'audit: unknown module {module}')
+    bad += 1
 print(f'audit: static scan of {len(files)} proof files + {len(models)} model files + {len(runners)} runner files: '
       f'{"OK" if bad == 0 else f"{bad} violation(s)"}')
 reachable, pending = set(), ['BeamcProofs']

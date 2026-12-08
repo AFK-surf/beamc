@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Build and audit an explicit list of Lean modules using the existing Lake cache.
+# Cold-build the requested Lean modules on Linux while reusing their dependencies.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export PATH="$HOME/.elan/bin:$PATH"
 export LEAN_NUM_THREADS=1
+export LAKE_ARTIFACT_CACHE=false
 
 if [ "$#" -eq 0 ]; then
-  echo "usage: GATE_ENFORCE_LIMITS=1 gate-targeted.sh Module [Module...]" >&2
+  echo "usage: gate-targeted.sh Module [Module...]" >&2
   exit 2
 fi
 for module in "$@"; do
@@ -17,6 +18,12 @@ for module in "$@"; do
     exit 2
   fi
 done
+if [ "$(uname -s)" != Linux ] || [ ! -r /proc/self/status ]; then
+  echo "gate: Linux /proc is required for RssAnon and VmHWM measurements" >&2
+  exit 2
+fi
+
+bash scripts/audit.sh --static "$@"
 
 python3 - "$@" <<'PY'
 import os
@@ -26,23 +33,27 @@ import sys
 import time
 
 root = pathlib.Path.cwd()
+targets = dict.fromkeys(sys.argv[1:])
+anon_limit = 512 * 1024
+rss_limit = 13 * 1024**2 // 4
+interval = 0.02
 
 
 def descendants(pid):
-    pending = [pid]
+    pending = [str(pid)]
     seen = set()
     while pending:
         current = pending.pop()
         if current in seen:
             continue
         seen.add(current)
-        process = pathlib.Path("/proc") / str(current)
+        process = pathlib.Path("/proc") / current
         yield process
         try:
             for task in (process / "task").iterdir():
                 pending.extend((task / "children").read_text().split())
         except OSError:
-            pass  # The process may have exited between samples.
+            pass  # The process or thread may have exited between samples.
 
 
 def sample(process):
@@ -56,49 +67,57 @@ def sample(process):
                 continue
             if source.is_absolute():
                 source = source.relative_to(root)
-            if source.parts[0] not in {"BeamcCore", "BeamcProofs", "BeamcProofs.lean"}:
-                continue
-            status = (process / "status").read_text().splitlines()
-            rss = next(int(line.split()[1]) for line in status if line.startswith("VmHWM:"))
-            return ".".join(source.with_suffix("").parts), rss
-    except (OSError, ValueError, StopIteration):
+            module = ".".join(source.with_suffix("").parts)
+            if module not in targets:
+                return
+            fields = {}
+            for line in (process / "status").read_text().splitlines():
+                key, _, value = line.partition(":")
+                if key in ("RssAnon", "VmHWM"):
+                    fields[key] = int(value.split()[0])
+            if len(fields) == 2:
+                return module, fields["RssAnon"], fields["VmHWM"]
+            return
+    except (OSError, ValueError):
         return
 
 
-def report(module, elapsed, rss):
-    message = f"{module}: {elapsed:.1f}s, sampled peak RSS {rss / 1024**2:.2f} GiB"
-    exceeded = elapsed > 120 or rss > 3 * 1024**2
-    if exceeded:
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            print(f"::warning title=Lean module exceeded resource target::{message}")
-        print(f"\033[31mOVER LIMIT {message}\033[0m")
-    else:
-        print(message)
-    return exceeded
+# Invalidating only these traces forces fresh elaboration without deleting
+# dependency artifacts. Lake handles ordering and schedules independent targets.
+for module in targets:
+    trace = pathlib.Path(".lake/build/lib/lean", *module.split(".")).with_suffix(".trace")
+    trace.unlink(missing_ok=True)
 
-
-limit_exceeded = False
-for target in sys.argv[1:]:
-    print(f"gate: building {target}", flush=True)
-    start = time.monotonic()
-    job = subprocess.Popen(["lake", "--fail-fast", "build", target])
-    measurements = {}
+print("gate: cold-building " + ", ".join(targets), flush=True)
+start = time.monotonic()
+measurements = {}
+with subprocess.Popen([
+    "lake", "--no-cache", "--fail-fast", "build",
+    *[f"+{module}:elabArts" for module in targets],
+]) as job:
     while job.poll() is None:
         now = time.monotonic()
         for process in descendants(job.pid):
-            reading = sample(process)
-            if reading:
-                module, rss = reading
-                first, _, peak = measurements.get(module, (now, now, 0))
-                measurements[module] = (first, now, max(peak, rss))
-        time.sleep(0.15)
-    for module, (first, last, peak) in sorted(measurements.items()):
-        limit_exceeded |= report(module, last - first, peak)
-    print(f"gate: {target} Lake wall time {time.monotonic() - start:.1f}s", flush=True)
-    if job.returncode:
-        sys.exit(job.returncode if job.returncode > 0 else 128 - job.returncode)
-if limit_exceeded and os.environ.get("GATE_ENFORCE_LIMITS") == "1":
-    sys.exit(1)
+            if reading := sample(process):
+                module, anon, rss = reading
+                first, _, peak_anon, peak_rss = measurements.get(module, (now, now, 0, 0))
+                measurements[module] = (first, now, max(peak_anon, anon), max(peak_rss, rss))
+        time.sleep(interval)
+
+failed = job.returncode != 0
+for module in targets:
+    if module not in measurements:
+        print(f"gate: no Lean process measurements for {module}", file=sys.stderr)
+        failed = True
+        continue
+    first, last, anon, rss = measurements[module]
+    exceeded = anon > anon_limit or rss > rss_limit
+    prefix = "OVER LIMIT " if exceeded else ""
+    print(f"{prefix}{module}: {last - first + interval:.2f}s, "
+          f"sampled peak RssAnon {anon / 1024:.1f} MiB, VmHWM {rss / 1024**2:.3f} GiB")
+    failed |= exceeded
+print(f"gate: Lake wall time {time.monotonic() - start:.2f}s", flush=True)
+sys.exit(1 if failed else 0)
 PY
 
 bash scripts/audit.sh --built "$@"
