@@ -77,7 +77,16 @@ error_handler_flag() ->
     Bad = try process_flag(error_handler, "x") catch error:R -> R end,
     {Pid, Ref} = spawn_monitor(fun() -> exit(process_flag(error_handler, Old)) end),
     Child = receive {'DOWN', Ref, process, Pid, Why} -> Why after 5000 -> timeout end,
-    erlang:display({error_handler, Old, Now, Back, Bad, Child}).
+    erlang:display({error_handler, Old, Now, Back, Bad, Child}),
+    label_item().
+
+%% process_info(Pid, label): proc_lib:set_label/1 stores it in the dictionary.
+label_item() ->
+    Unset = process_info(self(), label),
+    put('$process_label', {worker, 7}),
+    Set = process_info(self(), label),
+    erase('$process_label'),
+    erlang:display({label, Unset, Set}).
 
 child(Parent) ->
     put({label, 1}, <<"conn">>),

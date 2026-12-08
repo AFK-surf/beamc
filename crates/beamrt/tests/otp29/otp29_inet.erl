@@ -31,4 +31,24 @@ closed_by_other() ->
     Ref = monitor(process, Closer),
     receive {'DOWN', Ref, process, Closer, _} -> ok end,
     Owner ! go,
-    receive {owner_mailbox, Box} -> erlang:display({port_closed_by_other, Box}) after 5000 -> erlang:error(no_mailbox) end.
+    receive {owner_mailbox, Box} -> erlang:display({port_closed_by_other, Box}) after 5000 -> erlang:error(no_mailbox) end,
+    closed_by_other_trapping().
+
+%% The same with an owner trapping exits: it gets {'EXIT', Port, normal}.
+closed_by_other_trapping() ->
+    Self = self(),
+    Owner = spawn(fun() ->
+        process_flag(trap_exit, true),
+        {ok, L} = prim_inet:open(tcp, inet, stream),
+        Self ! {port, L},
+        receive go -> ok end,
+        receive after 100 -> ok end,
+        {messages, Ms} = process_info(self(), messages),
+        Self ! {owner_mailbox, [{element(1, M), element(3, M)} || M <- Ms, is_tuple(M), tuple_size(M) =:= 3]}
+    end),
+    L = receive {port, P} -> P after 5000 -> erlang:error(no_port) end,
+    Closer = spawn(fun() -> erlang:port_close(L) end),
+    Ref = monitor(process, Closer),
+    receive {'DOWN', Ref, process, Closer, _} -> ok end,
+    Owner ! go,
+    receive {owner_mailbox, Box} -> erlang:display({port_closed_by_other_trapping, Box}) after 5000 -> erlang:error(no_mailbox) end.

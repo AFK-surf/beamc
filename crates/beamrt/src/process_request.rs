@@ -380,6 +380,11 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             heap::make_list(out, &links)
         }
         "dictionary" => dictionary_list(process, out),
+        // `proc_lib:set_label/1` keeps it in the dictionary (OTP 27+ `process_info/2` item).
+        "label" => process
+            .dict
+            .get(atom("$process_label"))
+            .map_or(Eterm::UNDEFINED, |label| heap::copy_term(label, out)),
         "async_dist" => Eterm::from_bool(process.async_dist),
         "trap_exit" => Eterm::from_bool(process.trap_exit),
         "monitors" => {
