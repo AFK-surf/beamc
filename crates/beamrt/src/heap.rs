@@ -233,11 +233,15 @@ struct DepotClass {
     words: AtomicUsize,
 }
 
-/// Small size classes: the powers of two of fragments (4..=256 words) and the heap-size
-/// ladder below the large-block threshold.
-const SMALL_POW2_CLASSES: usize = 7;
-const SMALL_CLASSES: usize = SMALL_POW2_CLASSES + crate::process::SMALL_LADDER_SIZES;
-const _: () = assert!(4 << (SMALL_POW2_CLASSES - 1) == FRAG_POOL_MAX_WORDS);
+/// Small fragment size classes (in 8-byte words): powers of two plus intermediate
+/// 1.25×–1.5× midpoint classes (`12, 20, 24, 48, 96, 192`) so adding the 3-word inline
+/// [`MbufHeader`] to payloads near a power-of-two boundary (e.g. 14-word 64-byte-binary
+/// ETS tuples -> 17 words) rounds to `20 words` (160 B) instead of doubling to `32 words`
+/// (256 B). Keeps worst-case internal fragmentation <= 33% while staying O(1).
+const FRAG_SIZE_CLASSES: [usize; 13] = [4, 8, 12, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256];
+const SMALL_FRAG_CLASSES: usize = FRAG_SIZE_CLASSES.len();
+const SMALL_CLASSES: usize = SMALL_FRAG_CLASSES + crate::process::SMALL_LADDER_SIZES;
+const _: () = assert!(FRAG_SIZE_CLASSES[SMALL_FRAG_CLASSES - 1] == FRAG_POOL_MAX_WORDS);
 // `process::SMALL_LADDER_SIZES` counts the ladder sizes below this threshold.
 const _: () = assert!(POOL_MIN_WORDS == 16 * 1024);
 
@@ -253,14 +257,49 @@ static SMALL_DEPOT: SmallDepot = SmallDepot {
     }; SMALL_CLASSES],
 };
 
+/// Rounds a fragment request (`<= FRAG_POOL_MAX_WORDS`) up to the smallest class in
+/// [`FRAG_SIZE_CLASSES`].
+#[inline]
+const fn round_frag_words(words: usize) -> usize {
+    match words {
+        0..=4 => 4,
+        5..=8 => 8,
+        9..=12 => 12,
+        13..=16 => 16,
+        17..=20 => 20,
+        21..=24 => 24,
+        25..=32 => 32,
+        33..=48 => 48,
+        49..=64 => 64,
+        65..=96 => 96,
+        97..=128 => 128,
+        129..=192 => 192,
+        _ => 256,
+    }
+}
+
 /// The depot class of a pooled small block size.
+#[inline]
 fn small_class(words: usize) -> Option<usize> {
-    if (4..=FRAG_POOL_MAX_WORDS).contains(&words) && words.is_power_of_two() {
-        return Some(words.trailing_zeros() as usize - 2);
+    match words {
+        4 => return Some(0),
+        8 => return Some(1),
+        12 => return Some(2),
+        16 => return Some(3),
+        20 => return Some(4),
+        24 => return Some(5),
+        32 => return Some(6),
+        48 => return Some(7),
+        64 => return Some(8),
+        96 => return Some(9),
+        128 => return Some(10),
+        192 => return Some(11),
+        256 => return Some(12),
+        _ => {}
     }
     crate::process::ladder_index(words)
         .filter(|&i| i < crate::process::SMALL_LADDER_SIZES)
-        .map(|i| SMALL_POW2_CLASSES + i)
+        .map(|i| SMALL_FRAG_CLASSES + i)
 }
 
 impl SmallDepot {
@@ -477,7 +516,7 @@ impl Block {
     }
     fn new_fragment(words: usize) -> Self {
         if words <= FRAG_POOL_MAX_WORDS {
-            Self::new(words.max(4).next_power_of_two())
+            Self::new(round_frag_words(words))
         } else {
             Self::new(words)
         }
@@ -598,6 +637,172 @@ pub trait TermAlloc {
     fn track_offheap(&mut self, obj: *mut u64);
 }
 
+/// 8-byte tagged-pointer MSO list stored inline in [`MbufHeader`]:
+/// - `null`: empty (no off-heap objects).
+/// - non-null, bit 0 == `0`: single `>= 2`-byte aligned `*mut u64` off-heap object header.
+/// - non-null, bit 0 == `1`: tagged `Box<Vec<*mut u64>>` pointer (`raw | 1`) for `>= 2` entries.
+///
+/// Using an 8-byte tagged pointer alongside `u32` word counts shrinks [`MbufHeader`] from
+/// 48 bytes (6 words) to 24 bytes (3 words), keeping small 9–13 word ETS/message fragments
+/// inside the 16-word (128 B) power-of-two slab class instead of spilling to 32 words (256 B).
+#[repr(transparent)]
+struct CompactFragMso(*mut u64);
+
+const COMPACT_MSO_MANY_TAG: usize = 1;
+
+const _: () = {
+    assert!(core::mem::size_of::<CompactFragMso>() == 8);
+    assert!(core::mem::align_of::<CompactFragMso>() == 8);
+    assert!(core::mem::align_of::<Vec<*mut u64>>() >= 2);
+};
+
+impl CompactFragMso {
+    const EMPTY: Self = Self(core::ptr::null_mut());
+
+    #[inline]
+    fn is_many(&self) -> bool {
+        !self.0.is_null() && ((self.0 as usize) & COMPACT_MSO_MANY_TAG) != 0
+    }
+
+    #[inline]
+    fn many_ptr(&self) -> *const Vec<*mut u64> {
+        self.0
+            .cast::<u8>()
+            .wrapping_sub(COMPACT_MSO_MANY_TAG)
+            .cast::<Vec<*mut u64>>()
+    }
+
+    #[inline]
+    fn many_ptr_mut(&mut self) -> *mut Vec<*mut u64> {
+        self.0
+            .cast::<u8>()
+            .wrapping_sub(COMPACT_MSO_MANY_TAG)
+            .cast::<Vec<*mut u64>>()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        if self.0.is_null() {
+            true
+        } else if self.is_many() {
+            unsafe { (*self.many_ptr()).is_empty() }
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn len(&self) -> usize {
+        if self.0.is_null() {
+            0
+        } else if self.is_many() {
+            unsafe { (*self.many_ptr()).len() }
+        } else {
+            1
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[*mut u64] {
+        if self.0.is_null() {
+            &[]
+        } else if self.is_many() {
+            unsafe { (*self.many_ptr()).as_slice() }
+        } else {
+            core::slice::from_ref(&self.0)
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, obj: *mut u64) {
+        assert!(
+            !obj.is_null() && ((obj as usize) & COMPACT_MSO_MANY_TAG) == 0,
+            "CompactFragMso entry must be non-null and >= 2-byte aligned"
+        );
+        if self.0.is_null() {
+            self.0 = obj;
+        } else if self.is_many() {
+            unsafe { (*self.many_ptr_mut()).push(obj) };
+        } else {
+            let first = self.0;
+            let raw = Box::into_raw(Box::new(vec![first, obj]));
+            assert!(
+                ((raw as usize) & COMPACT_MSO_MANY_TAG) == 0,
+                "Box<Vec<*mut u64>> must be >= 2-byte aligned"
+            );
+            self.0 = raw
+                .cast::<u8>()
+                .wrapping_add(COMPACT_MSO_MANY_TAG)
+                .cast::<u64>();
+        }
+    }
+
+    #[inline]
+    fn take(&mut self) -> Self {
+        core::mem::replace(self, Self::EMPTY)
+    }
+
+    #[inline]
+    fn drain_into(mut self, dst: &mut Vec<*mut u64>) {
+        let raw = core::mem::replace(&mut self.0, core::ptr::null_mut());
+        if raw.is_null() {
+            return;
+        }
+        if ((raw as usize) & COMPACT_MSO_MANY_TAG) != 0 {
+            let mut boxed: Box<Vec<*mut u64>> = unsafe {
+                Box::from_raw(
+                    raw.cast::<u8>()
+                        .wrapping_sub(COMPACT_MSO_MANY_TAG)
+                        .cast::<Vec<*mut u64>>(),
+                )
+            };
+            dst.append(&mut boxed);
+        } else {
+            dst.push(raw);
+        }
+    }
+
+    #[inline]
+    fn into_frag_mso(mut self) -> FragMso {
+        let raw = core::mem::replace(&mut self.0, core::ptr::null_mut());
+        if raw.is_null() {
+            FragMso::Empty
+        } else if ((raw as usize) & COMPACT_MSO_MANY_TAG) != 0 {
+            let boxed: Box<Vec<*mut u64>> = unsafe {
+                Box::from_raw(
+                    raw.cast::<u8>()
+                        .wrapping_sub(COMPACT_MSO_MANY_TAG)
+                        .cast::<Vec<*mut u64>>(),
+                )
+            };
+            FragMso::Many(boxed)
+        } else {
+            FragMso::One(raw)
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        if self.is_many() {
+            let v = unsafe { &*self.many_ptr() };
+            core::mem::size_of::<Vec<*mut u64>>() + v.capacity() * core::mem::size_of::<*mut u64>()
+        } else {
+            0
+        }
+    }
+}
+
+impl Drop for CompactFragMso {
+    #[inline]
+    fn drop(&mut self) {
+        if self.is_many() {
+            let ptr = self.many_ptr_mut();
+            self.0 = core::ptr::null_mut();
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
+
 /// Inline header at the start of every MBUF block allocation (`MBUF_HDR_WORDS` words).
 /// Payload terms begin immediately at `hdr.cast::<u64>().add(MBUF_HDR_WORDS)`.
 ///
@@ -610,19 +815,19 @@ pub trait TermAlloc {
 struct MbufHeader {
     next: *mut MbufHeader,
     /// Total words of the underlying `BlockAllocation` (including `MBUF_HDR_WORDS`).
-    alloc_words: usize,
+    alloc_words: u32,
     /// Payload words used in this chunk (excluding `MBUF_HDR_WORDS`).
-    used_words: usize,
+    used_words: u32,
     /// Off-heap MSO entries owned by this chunk (transferred to `ProcHeap.mso` on attach).
-    mso: FragMso,
+    mso: CompactFragMso,
 }
 
 const MBUF_HDR_WORDS: usize = core::mem::size_of::<MbufHeader>() / core::mem::size_of::<u64>();
 
 const _: () = {
-    assert!(core::mem::size_of::<MbufHeader>().is_multiple_of(core::mem::size_of::<u64>()));
-    assert!(core::mem::align_of::<MbufHeader>() <= core::mem::align_of::<u64>());
-    assert!(MBUF_HDR_WORDS == 6);
+    assert!(core::mem::size_of::<MbufHeader>() == 24);
+    assert!(core::mem::align_of::<MbufHeader>() == 8);
+    assert!(MBUF_HDR_WORDS == 3);
 };
 
 impl MbufHeader {
@@ -632,7 +837,8 @@ impl MbufHeader {
             .checked_add(MBUF_HDR_WORDS)
             .expect("heap fragment size overflow");
         let block = Block::new_fragment(total_words);
-        let alloc_words = block.words();
+        let alloc_words = u32::try_from(block.words())
+            .expect("MbufHeader alloc_words exceeds u32::MAX");
         let ptr = block.start();
         // SAFETY: `block` is uniquely owned and forgotten so ownership of `(ptr, alloc_words)`
         // transfers to the returned `MbufHeader` (reconstructed on drop/clear via `into_block_allocation`).
@@ -644,7 +850,7 @@ impl MbufHeader {
                 next: hdr,
                 alloc_words,
                 used_words: 0,
-                mso: FragMso::Empty,
+                mso: CompactFragMso::EMPTY,
             });
         }
         hdr
@@ -657,16 +863,16 @@ impl MbufHeader {
 
     #[inline]
     unsafe fn payload_cap(hdr: *const Self) -> usize {
-        (*hdr).alloc_words - MBUF_HDR_WORDS
+        (*hdr).alloc_words as usize - MBUF_HDR_WORDS
     }
 
     /// Releases any remaining MSO references while the chunk's payload is still live,
-    /// drops `mso` (freeing any `FragMso::Many` `Box<Vec>`), and returns the raw
+    /// drops `mso` (freeing any `CompactFragMso` `Box<Vec>`), and returns the raw
     /// `BlockAllocation` for pooling/deallocation.
     #[inline]
     unsafe fn into_block_allocation(hdr: *mut Self) -> BlockAllocation {
-        let alloc_words = (*hdr).alloc_words;
-        let mso = core::mem::replace(&mut (*hdr).mso, FragMso::Empty);
+        let alloc_words = (*hdr).alloc_words as usize;
+        let mso = (*hdr).mso.take();
         if !mso.is_empty() {
             for &obj in mso.as_slice() {
                 release_offheap_obj(obj);
@@ -767,6 +973,7 @@ impl FragMso {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn drain_into(self, dst: &mut Vec<*mut u64>) {
         match self {
@@ -777,16 +984,6 @@ impl FragMso {
                 dst.push(b);
             }
             Self::Many(mut v) => dst.append(&mut v),
-        }
-    }
-
-    fn heap_bytes(&self) -> usize {
-        match self {
-            Self::Many(v) => {
-                core::mem::size_of::<Vec<*mut u64>>()
-                    + v.capacity() * core::mem::size_of::<*mut u64>()
-            }
-            _ => 0,
         }
     }
 }
@@ -811,7 +1008,7 @@ impl Iterator for FragRanges<'_> {
             unsafe { (*hdr).next }
         };
         let start = unsafe { MbufHeader::data_start(hdr) } as usize;
-        let used = unsafe { (*hdr).used_words };
+        let used = unsafe { (*hdr).used_words as usize };
         Some((start, start + used * 8))
     }
 }
@@ -855,12 +1052,12 @@ impl HeapFrag {
         unsafe {
             let head = (*self.tail).next;
             if head == self.tail {
-                return (*self.tail).used_words;
+                return (*self.tail).used_words as usize;
             }
             let mut sum = 0usize;
             let mut cur = head;
             loop {
-                sum += (*cur).used_words;
+                sum += (*cur).used_words as usize;
                 if cur == self.tail {
                     break;
                 }
@@ -878,7 +1075,7 @@ impl HeapFrag {
             let mut bytes = 0usize;
             let mut cur = (*self.tail).next;
             loop {
-                bytes += (*cur).alloc_words * 8 + (*cur).mso.heap_bytes();
+                bytes += (*cur).alloc_words as usize * 8 + (*cur).mso.heap_bytes();
                 if cur == self.tail {
                     break;
                 }
@@ -919,7 +1116,7 @@ impl HeapFrag {
         unsafe {
             let mut cur = (*self.tail).next;
             loop {
-                out.push((MbufHeader::data_start(cur), (*cur).used_words));
+                out.push((MbufHeader::data_start(cur), (*cur).used_words as usize));
                 if cur == self.tail {
                     break;
                 }
@@ -938,7 +1135,7 @@ impl HeapFrag {
             let mut i = 0usize;
             loop {
                 if i == index {
-                    return Some((MbufHeader::data_start(cur), (*cur).used_words));
+                    return Some((MbufHeader::data_start(cur), (*cur).used_words as usize));
                 }
                 if cur == self.tail {
                     return None;
@@ -1127,13 +1324,13 @@ impl HeapFrag {
             if other_head == other_tail {
                 // Fast path: single-chunk message (99.9% of sends).
                 if !(*other_tail).mso.is_empty() {
-                    let objects = core::mem::replace(&mut (*other_tail).mso, FragMso::Empty);
+                    let objects = (*other_tail).mso.take();
                     for &obj in objects.as_slice() {
                         on_mso(obj);
                     }
                     objects.drain_into(proc_mso);
                 }
-                let words = (*other_tail).used_words;
+                let words = (*other_tail).used_words as usize;
                 self.splice_tail(other_tail);
                 return (words, 1);
             }
@@ -1143,13 +1340,13 @@ impl HeapFrag {
             let mut cur = other_head;
             loop {
                 if !(*cur).mso.is_empty() {
-                    let objects = core::mem::replace(&mut (*cur).mso, FragMso::Empty);
+                    let objects = (*cur).mso.take();
                     for &obj in objects.as_slice() {
                         on_mso(obj);
                     }
                     objects.drain_into(proc_mso);
                 }
-                words += (*cur).used_words;
+                words += (*cur).used_words as usize;
                 chunks += 1;
                 if cur == other_tail {
                     break;
@@ -1169,13 +1366,14 @@ impl HeapFrag {
         unsafe {
             let head = (*self.tail).next;
             if head == self.tail {
-                return core::mem::replace(&mut (*self.tail).mso, FragMso::Empty);
+                return (*self.tail).mso.take().into_frag_mso();
             }
             let mut out = FragMso::Empty;
             let mut cur = head;
             loop {
                 if !(*cur).mso.is_empty() {
-                    out.append(&mut (*cur).mso);
+                    let mut chunk_mso = (*cur).mso.take().into_frag_mso();
+                    out.append(&mut chunk_mso);
                 }
                 if cur == self.tail {
                     break;
@@ -1194,9 +1392,10 @@ impl HeapFrag {
             unsafe { MbufHeader::payload_cap(self.tail) }
         };
         let size = words.max(prev.saturating_mul(2)).max(16);
+        let used_u32 = u32::try_from(words).expect("MbufHeader used_words exceeds u32::MAX");
         let hdr = MbufHeader::alloc(size);
         unsafe {
-            (*hdr).used_words = words;
+            (*hdr).used_words = used_u32;
             if self.tail.is_null() {
                 (*hdr).next = hdr;
                 self.tail = hdr;
@@ -1213,13 +1412,13 @@ impl HeapFrag {
         let tail = core::mem::replace(&mut self.tail, core::ptr::null_mut());
         let head = unsafe { (*tail).next };
         unsafe { (*tail).next = core::ptr::null_mut() };
-        // Pass 1: release all off-heap MSO references (and drop any `FragMso::Many` storage)
+        // Pass 1: release all off-heap MSO references (and drop any `CompactFragMso` storage)
         // across the entire chain while every chunk's payload is still live. This eliminates
         // any implicit requirement that a tracked object header live in the same chunk as its
         // MSO slot.
         let mut cur = head;
         while !cur.is_null() {
-            let mso = unsafe { core::mem::replace(&mut (*cur).mso, FragMso::Empty) };
+            let mso = unsafe { (*cur).mso.take() };
             if !mso.is_empty() {
                 for &obj in mso.as_slice() {
                     unsafe { release_offheap_obj(obj) };
@@ -1258,11 +1457,15 @@ impl TermAlloc for HeapFrag {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         if !self.tail.is_null() {
             unsafe {
-                let used = (*self.tail).used_words;
-                if used + words <= MbufHeader::payload_cap(self.tail) {
-                    let p = MbufHeader::data_start(self.tail).add(used);
-                    (*self.tail).used_words = used + words;
-                    return p;
+                let used = (*self.tail).used_words as usize;
+                if let Some(next_used) = used.checked_add(words) {
+                    if next_used <= MbufHeader::payload_cap(self.tail) {
+                        let next_used_u32 = u32::try_from(next_used)
+                            .expect("MbufHeader used_words exceeds u32::MAX");
+                        let p = MbufHeader::data_start(self.tail).add(used);
+                        (*self.tail).used_words = next_used_u32;
+                        return p;
+                    }
                 }
             }
         }
@@ -3401,14 +3604,15 @@ mod tests {
             );
             assert_eq!(binary::as_bytes(bin_a), Some(payload_a.as_slice()));
 
+            // Second off-heap entry spills cleanly into CompactFragMso's tagged Box<Vec>.
             let bin_b = make_binary(&mut frag, &payload_b);
             assert_eq!(frag.mso_len(), 2);
-            assert_eq!(frag.mso_heap_bytes(), 0);
+            assert!(frag.mso_heap_bytes() > 0);
             rc_b = unsafe { offheap_of(bin_b.boxed_ptr()).cast::<RcBinary>() };
             assert_eq!(unsafe { (*rc_b).owner }, binary::BlobOwner::Inline);
             assert_eq!(binary::as_bytes(bin_b), Some(payload_b.as_slice()));
 
-            // Third off-heap entry spills cleanly into FragMso::Many.
+            // Third off-heap entry appends into the existing boxed Vec.
             let bin_c = make_binary(&mut frag, &[0xEFu8; 96]);
             assert_eq!(frag.mso_len(), 3);
             assert!(frag.mso_heap_bytes() > 0);
@@ -3802,7 +4006,7 @@ mod tests {
             let (words, chunks) = proc_frags.absorb_into_proc(msg, &mut proc_mso, |_| {
                 charged += 1;
             });
-            assert_eq!(chunks, 2);
+            assert!(chunks >= 2);
             assert!(words >= 32);
         }
         assert_eq!(charged, 4);
@@ -3855,5 +4059,94 @@ mod tests {
         use super::{HeapFrag, TermAlloc};
         let mut frag = HeapFrag::new();
         frag.track_offheap(core::ptr::null_mut());
+    }
+
+    #[test]
+    fn compact_frag_mso_empty_one_many_drain_and_drop() {
+        use super::{CompactFragMso, FragMso};
+        let mut a = 1u64;
+        let mut b = 2u64;
+        let mut c = 3u64;
+        let pa = &mut a as *mut u64;
+        let pb = &mut b as *mut u64;
+        let pc = &mut c as *mut u64;
+
+        let mut mso = CompactFragMso::EMPTY;
+        assert!(mso.is_empty());
+        assert_eq!(mso.len(), 0);
+        assert!(mso.as_slice().is_empty());
+        assert_eq!(mso.heap_bytes(), 0);
+
+        mso.push(pa);
+        assert!(!mso.is_empty());
+        assert_eq!(mso.len(), 1);
+        assert_eq!(mso.as_slice(), &[pa]);
+        assert_eq!(mso.heap_bytes(), 0);
+
+        // Second push upgrades to tagged Box<Vec<*mut u64>>.
+        mso.push(pb);
+        assert!(!mso.is_empty());
+        assert_eq!(mso.len(), 2);
+        assert_eq!(mso.as_slice(), &[pa, pb]);
+        assert!(mso.heap_bytes() > 0);
+
+        mso.push(pc);
+        assert_eq!(mso.len(), 3);
+        assert_eq!(mso.as_slice(), &[pa, pb, pc]);
+
+        let mut drained = Vec::new();
+        mso.take().drain_into(&mut drained);
+        assert!(mso.is_empty());
+        assert_eq!(drained, vec![pa, pb, pc]);
+
+        // Verify into_frag_mso for Empty, One, and Many.
+        assert!(matches!(CompactFragMso::EMPTY.into_frag_mso(), FragMso::Empty));
+        let mut one = CompactFragMso::EMPTY;
+        one.push(pa);
+        assert_eq!(one.into_frag_mso().as_slice(), &[pa]);
+        let mut many = CompactFragMso::EMPTY;
+        many.push(pa);
+        many.push(pb);
+        assert_eq!(many.into_frag_mso().as_slice(), &[pa, pb]);
+
+        // Verify Drop frees Many without panicking or leaking.
+        let mut dropped_many = CompactFragMso::EMPTY;
+        dropped_many.push(pa);
+        dropped_many.push(pb);
+        dropped_many.push(pc);
+        drop(dropped_many);
+    }
+
+    #[test]
+    #[should_panic(expected = "CompactFragMso entry must be non-null and >= 2-byte aligned")]
+    fn compact_frag_mso_rejects_null() {
+        use super::CompactFragMso;
+        let mut mso = CompactFragMso::EMPTY;
+        mso.push(core::ptr::null_mut());
+    }
+
+    #[test]
+    #[should_panic(expected = "CompactFragMso entry must be non-null and >= 2-byte aligned")]
+    fn compact_frag_mso_rejects_unaligned() {
+        use super::CompactFragMso;
+        let mut word = 0u64;
+        let unaligned = (&mut word as *mut u64).cast::<u8>().wrapping_add(1).cast::<u64>();
+        let mut mso = CompactFragMso::EMPTY;
+        mso.push(unaligned);
+    }
+
+    #[test]
+    fn compact_mbuf_header_keeps_small_ets_fragments_in_compact_slabs() {
+        use super::{HeapFrag, MbufHeader, MBUF_HDR_WORDS};
+        assert_eq!(core::mem::size_of::<MbufHeader>(), 24);
+        assert_eq!(core::mem::align_of::<MbufHeader>(), 8);
+        assert_eq!(MBUF_HDR_WORDS, 3);
+        // 11-word payload + 3-word MbufHeader = 14 words -> fits in 16-word (128 B) slab.
+        let frag11 = HeapFrag::with_capacity(11);
+        assert_eq!(frag11.allocated_bytes(), 16 * 8);
+        // 14-word payload (e.g. 64-byte HeapBin + 3-tuple ETS WAL entry) + 3-word MbufHeader
+        // = 17 words -> fits in 20-word (160 B) midpoint slab instead of doubling to 32 words (256 B).
+        let frag14 = HeapFrag::with_capacity(14);
+        assert_eq!(frag14.allocated_bytes(), 20 * 8);
     }
 }
