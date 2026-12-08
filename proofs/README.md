@@ -8,16 +8,18 @@ bash proofs/scripts/extract.sh        # regenerate proofs/BeamcCore/** (charon +
 bash proofs/scripts/extract.sh --check
 cd proofs && lake build BeamcProofs.Abi   # one module (incremental, seconds when unchanged)
 bash proofs/scripts/audit.sh          # static scan + full build + `#print axioms` of every constant
+bash proofs/scripts/audit.sh --static # static scan with a 4M heartbeat ceiling across BeamcProofs
 ```
 
 ## Import preflight
 
-Before cold-building an import refactor, compare the worktree with its merge base.
-Run these commands from the repository root.
+The cold gate reports import impact before building. It compares the worktree
+with the merge base of `HEAD` and `origin/main`, or with `HEAD` if `origin/main`
+is unavailable. Pass `--base REV` before the module names to choose the comparison
+commit. A source archive without Git history runs the static audit and build.
 
 ```sh
-base=$(git merge-base HEAD origin/main)
-python3 proofs/scripts/lean-import-impact.py "$base"
+bash proofs/scripts/gate-targeted.sh BeamcProofs.Abi
 ```
 
 The JSON report lists changed and removed modules, unchanged direct clients, imports
@@ -25,12 +27,13 @@ those clients lose, and imports of missing local modules. The check includes sta
 unstaged, and untracked Lean source files. It exits 1 for an import gap and 2 for an
 input or execution error.
 
-For a passing preflight, send the changed proof-library modules and their direct
-clients to the cold gate.
+To select all changed proof-library modules and their direct clients, use the
+standalone preflight to generate the target list. Run this from the repository root.
 
 ```sh
+base=$(git merge-base HEAD origin/main)
 targets=$(python3 proofs/scripts/lean-import-impact.py "$base" --format targets) &&
-  printf '%s\n' "$targets" | xargs -r bash proofs/scripts/gate-targeted.sh
+  printf '%s\n' "$targets" | xargs -r bash proofs/scripts/gate-targeted.sh --base "$base"
 ```
 
 The JSON report also includes any `DiffFuzzMain` runner targets. Build those with

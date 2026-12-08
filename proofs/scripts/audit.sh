@@ -2,7 +2,7 @@
 # Mechanical audit of the Lean proofs (`proofs/BeamcProofs.lean`, `proofs/BeamcProofs/**`).
 #
 #   bash proofs/scripts/audit.sh            # static scan + build + `#print axioms` audit
-#   bash proofs/scripts/audit.sh --static [Module...] # no build; also cap explicit modules' heartbeats
+#   bash proofs/scripts/audit.sh --static [Module...] # no build; cap heartbeat settings in the proof tree or listed modules
 #   bash proofs/scripts/audit.sh --built [Module...] # audit existing build artifacts
 #   bash proofs/scripts/audit.sh --verbose  # also list every theorem with its axioms
 #
@@ -37,12 +37,12 @@ for a in "$@"; do
   esac
 done
 
-heartbeat_modules=()
-if [ "$MODE" = static ]; then heartbeat_modules=("${modules[@]}"); fi
-python3 - "$HERE" "${heartbeat_modules[@]}" <<'PY'
+python3 - "$HERE" "$MODE" "${modules[@]}" <<'PY'
 import json, os, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
-heartbeat_modules = set(sys.argv[2:])
+static = sys.argv[2] == 'static'
+heartbeat_modules = set(sys.argv[3:]) if static else set()
+check_all_heartbeats = static and not heartbeat_modules
 heartbeat_limit = 4_000_000
 heartbeat_option = re.compile(
     r'(?<!\w)set_option\s+(?:maxHeartbeats|«maxHeartbeats»)\s+(0[xX][\da-fA-F_]+|\d[\d_]*)')
@@ -78,6 +78,7 @@ model_bad = re.compile(banned)
 mach_model = root / 'BeamcCore/Mach/FunsExternal.lean'
 mach_model_bad = re.compile(banned + r'|(?<![\w.])opaque(?![\w])')
 files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
+proof_files = set(files)
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
 runners = sorted((root / 'DiffFuzzMain').rglob('*.lean'))
 known = set(files + models + runners)
@@ -97,8 +98,8 @@ for group, pat in ((files + runners, proof_bad), (models, model_bad)):
     for f in group:
         source = strip(f.read_text())
         module = '.'.join(f.relative_to(root).with_suffix('').parts)
-        if module in heartbeat_modules:
-            heartbeat_modules.remove(module)
+        if module in heartbeat_modules or (check_all_heartbeats and f in proof_files):
+            heartbeat_modules.discard(module)
             for option in heartbeat_option.finditer(source):
                 literal = option[1].replace('_', '')
                 limit = int(literal, 16 if literal.lower().startswith('0x') else 10)

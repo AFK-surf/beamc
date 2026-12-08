@@ -7,10 +7,18 @@ export PATH="$HOME/.elan/bin:$PATH"
 export LEAN_NUM_THREADS=1
 export LAKE_ARTIFACT_CACHE=false
 
-if [ "$#" -eq 0 ]; then
-  echo "usage: gate-targeted.sh Module [Module...]" >&2
+usage() {
+  echo "usage: gate-targeted.sh [--base REV] Module [Module...]" >&2
   exit 2
+}
+
+base=""
+if [ "${1:-}" = --base ]; then
+  [ -n "${2:-}" ] || usage
+  base=$2
+  shift 2
 fi
+[ "$#" -gt 0 ] || usage
 for module in "$@"; do
   if [[ ! "$module" =~ ^(BeamcProofs|BeamcCore)(\.[A-Za-z_][A-Za-z_0-9]*)*$ ]] ||
     [ ! -f "${module//./\/}.lean" ]; then
@@ -21,6 +29,23 @@ done
 if [ "$(uname -s)" != Linux ] || [ ! -r /proc/self/status ]; then
   echo "gate: Linux /proc is required for RssAnon and VmHWM measurements" >&2
   exit 2
+fi
+
+if [ -z "$base" ] && [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(cd .. && pwd -P)" ]; then
+  if git show-ref --verify --quiet refs/remotes/origin/main; then
+    base=$(git merge-base HEAD refs/remotes/origin/main) || {
+      echo "gate: cannot find a merge base with origin/main. Pass --base REV." >&2
+      exit 2
+    }
+  else
+    base=HEAD
+  fi
+fi
+if [ -n "$base" ]; then
+  echo "gate: checking import impact against $base"
+  python3 scripts/lean-import-impact.py -- "$base"
+else
+  echo "gate: import impact requires Git history; continuing with the static audit" >&2
 fi
 
 bash scripts/audit.sh --static "$@"
