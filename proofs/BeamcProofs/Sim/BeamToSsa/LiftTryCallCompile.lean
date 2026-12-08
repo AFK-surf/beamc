@@ -7,7 +7,7 @@ open BeamcCore.Lift.ssa.program
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 15000000
+set_option maxHeartbeats 4000000
 set_option maxRecDepth 8192
 set_option pp.maxSteps 500
 
