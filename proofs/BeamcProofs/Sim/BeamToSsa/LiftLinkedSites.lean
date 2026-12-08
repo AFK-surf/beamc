@@ -296,7 +296,8 @@ theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
         regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
       (∀ i, 3 ≤ i → site.state.lay.nx.val ≤ i →
         after.regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
-      FrameHandlersAgree site.context after { s with caught := none } { t with caught := none } := by
+      FrameHandlersAgree site.context after { s with caught := none } { t with caught := none } ∧
+      after.cur = some site.current := by
   obtain ⟨slot, popped, allocated, emitted, clobbered, cls, reason, trace, instruction,
     clearedSlot, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape⟩ :=
     LiftFrame.try_case_dispatch_fields bytecode opcode operand dispatch
@@ -356,13 +357,15 @@ theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
       emittedRegs, alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize]
   refine ⟨next, dsts, cls, reason, trace, _, clobbered.regs, slot, clearedSlot, advance, emission, resultSlots,
     finalRow, instructions, by rw [afterShape], registers, afterLayout, clobberedWidth,
-    width, untouched, ?_, handlerRelation⟩
-  intro i bank outside
-  rw [afterShape]
-  simp only [alloc.vec.Vec.set_val_eq, show (2#usize).val = 2 from rfl, show (1#usize).val = 1 from rfl,
-    show (0#usize).val = 0 from rfl, List.getElem?_set_ne (by omega : 2 ≠ i),
-    List.getElem?_set_ne (by omega : 1 ≠ i), List.getElem?_set_ne (by omega : 0 ≠ i)]
-  exact untouched i outside
+    width, untouched, ?_, handlerRelation, ?_⟩
+  · intro i bank outside
+    rw [afterShape]
+    simp only [alloc.vec.Vec.set_val_eq, show (2#usize).val = 2 from rfl, show (1#usize).val = 1 from rfl,
+      show (0#usize).val = 0 from rfl, List.getElem?_set_ne (by omega : 2 ≠ i),
+      List.getElem?_set_ne (by omega : 1 ≠ i), List.getElem?_set_ne (by omega : 0 ≠ i)]
+    exact untouched i outside
+  · rw [afterShape, clobberedFields.1, emittedFields.1]
+    exact cur
 
 /-- The caught case consumes the pending exception after the trampoline
 has installed the caught value and passed the live edge parameters. -/

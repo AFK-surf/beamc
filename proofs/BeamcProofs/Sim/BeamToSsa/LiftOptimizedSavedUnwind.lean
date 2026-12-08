@@ -29,7 +29,7 @@ theorem paired_unwind_prefix {left right : Frame} {leftProcess rightProcess : Pr
     | cons head _ ih => simpa only [List.forall_mem_cons, head.1, head.2, true_and] using ih
   exact ⟨LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ leftClear clear.1 beamHandler,
     LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ rightClear clear.2 ssaHandler,
-    ⟨beam, ssa, exc, rfl, rfl, kind, rfl, rfl, rfl⟩, tail⟩
+    ⟨beam, ssa, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩, tail⟩
 
 /-- Both executions restore the selected caller's frame without changing the
 process. The saved stack below that caller remains paired. -/

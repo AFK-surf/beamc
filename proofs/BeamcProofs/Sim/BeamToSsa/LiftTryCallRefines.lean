@@ -85,7 +85,7 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     refine ⟨(reached_fault _ value extra).extend
       (.next (source_steps value extra 7 (by decide)) (.refl _))
       (.next (target_unwinds _ value extra) (.refl _)) rfl, ?_, rfl, rfl⟩
-    exact ⟨.inr (.inl ⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, rfl, rfl, rfl⟩),
+    exact ⟨.inr (.inl ⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩),
       .nil, rfl⟩
 
 private theorem source_after_catch (value : FullVal) (extra : Nat) :
