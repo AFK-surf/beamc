@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureAtomCollect
 import BeamcProofs.Sim.BeamToSsa.LiftFixtureAtomTable32
 import BeamcProofs.Sim.BeamToSsa.LiftFixtureAtomTable64
 
@@ -71,9 +72,8 @@ structure PreparedBranch where
 theorem collect32 (bits : System.Platform.numBits = 32) :
     collect_input_modules beamProgram (LiftFixtureAtoms.seeded32 bits).1.2 =
       ok (LiftFixtureAtoms.collected32 bits).1 := by
-  rw [← (LiftFixtureAtoms.collected32 bits).2]
-  conv_lhs => cbv
-  conv_rhs => cbv
+  exact (LiftFixtureAtoms.collect_singleton_fields (left := beamModule) (right := fixture)
+    rfl rfl (LiftFixtureAtoms.seeded32 bits).1.2).trans (LiftFixtureAtoms.collected32 bits).2
 
 /-- The plan, from the shared atom table and the evaluated code phases. -/
 noncomputable def prepareBranch32 (bits : System.Platform.numBits = 32) : PreparedBranch :=
@@ -94,9 +94,8 @@ noncomputable def prepareBranch32 (bits : System.Platform.numBits = 32) : Prepar
 theorem collect64 (bits : System.Platform.numBits = 64) :
     collect_input_modules beamProgram (LiftFixtureAtoms.seeded64 bits).1.2 =
       ok (LiftFixtureAtoms.collected64 bits).1 := by
-  rw [← (LiftFixtureAtoms.collected64 bits).2]
-  conv_lhs => cbv
-  conv_rhs => cbv
+  exact (LiftFixtureAtoms.collect_singleton_fields (left := beamModule) (right := fixture)
+    rfl rfl (LiftFixtureAtoms.seeded64 bits).1.2).trans (LiftFixtureAtoms.collected64 bits).2
 
 /-- The plan, from the shared atom table and the evaluated code phases. -/
 noncomputable def prepareBranch64 (bits : System.Platform.numBits = 64) : PreparedBranch :=

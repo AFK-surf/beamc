@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureAtomSeed
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSortRuns
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
@@ -18,9 +19,12 @@ private def extraAppearances : Array U32 7#usize :=
 
 theorem seeded : seed_atom_names ⟨alloc.vec.Vec.new String⟩ = ok (extraAppearances, seeds) := by
   rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
+  · have equation := (LiftFixtureAtoms.seeded32 bits).2
+    simp only [ssa.atoms.AtomCollector.new, bind_ok] at equation
+    exact equation
+  · have equation := (LiftFixtureAtoms.seeded64 bits).2
+    simp only [ssa.atoms.AtomCollector.new, bind_ok] at equation
+    exact equation
 
 theorem collected : collect_input_modules beamProgram seeds =
     ok (.Ok (vec [32#u32], vec [vec []]), ⟨appearances⟩) := by

@@ -1,4 +1,5 @@
-import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedFixture
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallPlusBif
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedData
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 
@@ -19,6 +20,7 @@ theorem built_tables : build_module_tables beamProgram plan.ctx.atoms
     conv_lhs => cbv
     with_unfolding_all rfl
 
+open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.PlusBifEvaluation in
 theorem resolved_tables : resolve_module_tables beamProgram plan.exports_in_order.deref
     (vec []).deref (vec [unresolved]).deref (vec []) =
     ok (.Ok (vec []), (vec [moduleContext]).deref, vec []) := by
