@@ -141,9 +141,9 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
       lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
       e.terminator = false)
     (inside : index.val < stop.val)
-    {e : BeamcCore.Lift.ssa.lift.Eff} (read : FnLift.eff fin index = ok e)
-    (fields : LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields)
-    {k : Nat} {label' : U32} {target : Usize} (edgeAt : e.edges.val[k]? = some label')
+    {label' : U32} {target : Usize}
+    (siteEdge : ∀ e, FnLift.eff fin index = ok e →
+      LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields ∧ ∃ k : Nat, e.edges.val[k]? = some label')
     (named : LabelBlock fin label' target) :
     lifted.start.entry_state.val[target.val]? = some (some state.hstack) := by
   have entered : lifted.start.entry_state.val[block.val]? = some (some st0) := by
@@ -176,7 +176,10 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
       obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
       exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
     inside.le
-  have target' := (blockDone state.hstack index walked inside).2 e state.hstack read
+  have recordedEdges := blockDone state.hstack index walked inside
+  obtain ⟨e, _, read, _⟩ := recordedEdges.1
+  obtain ⟨fields, k, edgeAt⟩ := siteEdge e read
+  have target' := recordedEdges.2 e state.hstack read
     (LiftHandlerStack.apply_stack_default fields) k label' target edgeAt named
   unfold Recorded at target'
   rw [← sameEntries] at target'
@@ -213,9 +216,9 @@ theorem edge_label_analysed {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fram
       site.lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
       e.terminator = false)
     (inside : site.bytecode.val < stop.val)
-    {e : BeamcCore.Lift.ssa.lift.Eff} (effectAt : FnLift.eff fin site.bytecode = ok e)
-    (fields : LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields)
-    {k : Nat} {destLabel : U32} (edgeAt : e.edges.val[k]? = some destLabel)
+    {destLabel : U32}
+    (siteEdge : ∀ e, FnLift.eff fin site.bytecode = ok e →
+      LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields ∧ ∃ k : Nat, e.edges.val[k]? = some destLabel)
     (named : LabelBlock fin destLabel dest)
     (destSized : LiftFrame.RegistersSized destState)
     (distinctParams : before.params.val.Nodup) (arity : before.params.val.length = arguments.val.length)
@@ -245,8 +248,7 @@ theorem edge_label_analysed {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fram
         (LiftEmissionEffects.function_emission_frame sitePath).starts)
   have stack := entry_stack_of_edge site.lifted site.emission open' analysed
     (sameHandlers.trans (site.lifted.emitsIn_handler_effects site.emission)) (siteEntries.symm.trans sameEntries)
-    (siteStarts.symm.trans sameStarts) recorded sourceStart sourceStop labelPlain continues inside effectAt fields
-    edgeAt named
+    (siteStarts.symm.trans sameStarts) recorded sourceStart sourceStop labelPlain continues inside siteEdge named
   obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id destEmission
   have entries : destState.entry_state = site.lifted.start.entry_state :=
     (LiftEmissionEffects.emission_frame walked).entries.trans
