@@ -10,7 +10,7 @@ open BeamcCore.Lift
 open scoped Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 theorem verify : ssa.verify.verify_function function = ok (.Ok ()) := by

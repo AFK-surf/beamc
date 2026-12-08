@@ -10,7 +10,7 @@ open BeamcCore.Lift.ssa.program
 open scoped Evaluation
 
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 
 theorem finished32 (bits : System.Platform.numBits = 32) :

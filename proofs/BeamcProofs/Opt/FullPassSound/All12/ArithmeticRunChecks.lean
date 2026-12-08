@@ -11,7 +11,7 @@ open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
 
 attribute [local cbv_opaque] arithAtomTable
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 

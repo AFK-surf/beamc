@@ -13,7 +13,7 @@ open WitnessInputs
 
 section YieldModel
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 
 /-- Concrete `FullBeam.Program` projected from `loopBeamModule`:
 `pc = 2` jumps forward to `3`, `pc = 3` jumps backward to `2` (charging 1 reduction). -/
