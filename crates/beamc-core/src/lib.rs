@@ -57,7 +57,13 @@ pub fn compile_program(
     let core_ssa = ssa::lift_program(&beam_prog)?;
     let opt_ssa = opt::optimize_program(&core_ssa, program_witness)?;
     let low_ssa = lower_rt::lower_program(&opt_ssa, target)?;
-    let mach_prog = mach::select_and_validate(&low_ssa, target, &program_witness.regalloc)?;
+    let extra_external = module_reflection::reflected_fun_ids_for_low(&low_ssa, &reflection);
+    let mach_prog = mach::select_and_validate_with_external(
+        &low_ssa,
+        target,
+        &program_witness.regalloc,
+        &extra_external,
+    )?;
     let mut program = encode::encode_program(&mach_prog, target)?;
     module_reflection::attach(&mut program, reflection)?;
     Ok(program)
