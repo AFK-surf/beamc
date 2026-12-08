@@ -251,6 +251,30 @@ theorem moved_rewrite (pc : Nat → Nat) {block : Block} (shape : Gvn.ReferenceB
     all_goals unfold_rewrite_control
     all_goals simp [MovedBlock, MovedTerm]
 
+/-- Returning the same values into related stacks, from any frames. -/
+theorem Stack.returnValues {sf tf : Frame} {S T : List Continuation} {sp tp : Process World}
+    (paired : Stack rel inWrap wrap false S T) (process : SameProcess sp tp)
+    (saved : ∀ c ∈ S, c.frame.handlers = []) (savedTarget : ∀ c ∈ T, c.frame.handlers = [])
+    (values : List FullVal) :
+    LockStep rel inWrap wrap (returnValues (⟨sf, S, sp⟩ : State World) values)
+      (returnValues (⟨tf, T, tp⟩ : State World) values) := by
+  unfold FullMachine.returnValues
+  simp only
+  cases paired with
+  | nil => rcases values with _ | ⟨v, _ | ⟨w, rest⟩⟩ <;> simp [LockStep]
+  | @cons caller caller' rest rest' head tail =>
+    obtain ⟨frame, dst, workers⟩ := head
+    dsimp only
+    rw [workers, dst]
+    cases written : caller'.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) values with
+    | none => exact LockStep.stuck _
+    | some regs =>
+      obtain ⟨regs', written', le⟩ := frame.regs.writeMany written
+      rw [written']
+      exact ⟨rfl, ⟨⟨frame.point, frame.module, le, frame.handlers, frame.targetHandlers⟩, tail,
+        process, fun c member => saved c (List.mem_cons_of_mem _ member),
+        fun c member => savedTarget c (List.mem_cons_of_mem _ member)⟩⟩
+
 end Lock
 
 end BeamcProofs.Opt.Extracted.SroaLock

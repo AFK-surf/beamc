@@ -88,8 +88,7 @@ theorem AppliedOne.outside_lock (consistent : CaptureConsistent p)
       have nextEq : t.frame.point.pc + 1 = out.layout s.frame.point.modAtom (s.frame.point.pc + 1) := by
         rw [moved, (inG _ range.1 range.2).2, pcG.2]
         omega
-      refine ⟨⟨?_, ?_, related.frame.regs, related.frame.handlers, related.frame.targetHandlers,
-        related.frame.caught⟩, ?_⟩
+      refine ⟨⟨?_, ?_, related.frame.regs, related.frame.handlers, related.frame.targetHandlers⟩, ?_⟩
       · simp only [State.advance, State.atPc]
         rw [sameModule, nextEq]
         exact rg.1
@@ -165,8 +164,7 @@ theorem AppliedOne.body_lock (consistent : CaptureConsistent p)
     have rg := wrapped (s.frame.point.pc + 1) next.1 (by omega)
     have nextEq : t.frame.point.pc + 1 = out.workerTarget + (s.frame.point.pc + 1 - out.base) := by
       rw [moved]; omega
-    refine ⟨⟨?_, ?_, related.frame.regs, related.frame.handlers, related.frame.targetHandlers,
-      related.frame.caught⟩, ?_⟩
+    refine ⟨⟨?_, ?_, related.frame.regs, related.frame.handlers, related.frame.targetHandlers⟩, ?_⟩
     · simp only [State.advance, State.atPc]
       rw [sameModule, nextEq]
       exact rg.1
