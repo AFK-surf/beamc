@@ -101,7 +101,6 @@ structure FrameRel (sf tf : Frame) : Prop where
   regs : RegLe tf.regs sf.regs
   handlers : sf.handlers = []
   targetHandlers : tf.handlers = []
-  caught : tf.caught = sf.caught
 
 /-- Saved callers at related points with the same destinations. -/
 def ContRel (c c' : Continuation) : Prop :=
@@ -182,7 +181,7 @@ theorem Related.goto {s t : State World} (related : Related rel inWrap wrap s t)
     (le : RegLe rt rs) :
     Related rel inWrap wrap ((s.withRegs rs).atPc pc) ((t.withRegs rt).atPc pc') := by
   have sameModule : t.frame.point.modAtom = s.frame.point.modAtom := related.frame.module
-  refine ⟨⟨?_, ?_, le, related.frame.handlers, related.frame.targetHandlers, related.frame.caught⟩, ?_,
+  refine ⟨⟨?_, ?_, le, related.frame.handlers, related.frame.targetHandlers⟩, ?_,
     related.process, related.saved, related.savedTarget⟩
   · simp only [State.atPc, State.withRegs, sameModule]
     exact landed
@@ -220,8 +219,8 @@ theorem Related.raise {s t : State World} (related : Related rel inWrap wrap s t
 
 theorem Related.withRegs {s t : State World} (related : Related rel inWrap wrap s t) {rs rt : RegFile}
     (le : RegLe rt rs) : Related rel inWrap wrap (s.withRegs rs) (t.withRegs rt) :=
-  ⟨⟨related.frame.point, related.frame.module, le, related.frame.handlers, related.frame.targetHandlers,
-    related.frame.caught⟩, related.stack, related.process, related.saved, related.savedTarget⟩
+  ⟨⟨related.frame.point, related.frame.module, le, related.frame.handlers, related.frame.targetHandlers⟩,
+    related.stack, related.process, related.saved, related.savedTarget⟩
 
 /-- The frames a caller resumes in are related, and as wrapped as now. -/
 structure Resumes (rel : Point → Point → Prop) (inWrap : Point → Point → Bool) (s t : State World) : Prop where
@@ -237,7 +236,7 @@ theorem Related.enterCall {s t : State World} (related : Related rel inWrap wrap
     (resumes : mode ≠ .tail → Resumes rel inWrap s t) (tail : mode = .tail → inWrap s.frame.point t.frame.point = false) :
     LockStep rel inWrap wrap (enterCall s ⟨m, pc⟩ args mode) (enterCall t ⟨m, pc'⟩ args mode) := by
   have frame : FrameRel rel ⟨⟨m, pc⟩, fun reg => args[reg]?, [], none⟩ ⟨⟨m, pc'⟩, fun reg => args[reg]?, [], none⟩ :=
-    ⟨entry, rfl, RegLe.refl _, rfl, rfl, rfl⟩
+    ⟨entry, rfl, RegLe.refl _, rfl, rfl⟩
   have pushed (dst : Nat) (workers : Option (List Nat)) (notTail : mode ≠ .tail) :
       Stack rel inWrap wrap false (⟨s.advance.frame, dst, workers⟩ :: s.stack)
         (⟨t.advance.frame, dst, workers⟩ :: t.stack) := by
@@ -294,7 +293,7 @@ theorem Related.returnValues {s t : State World} (related : Related rel inWrap w
     | some regs =>
       obtain ⟨regs', written', le⟩ := frame.regs.writeMany written
       rw [written']
-      exact ⟨rfl, ⟨⟨frame.point, frame.module, le, frame.handlers, frame.targetHandlers, frame.caught⟩, tail,
+      exact ⟨rfl, ⟨⟨frame.point, frame.module, le, frame.handlers, frame.targetHandlers⟩, tail,
         related.process, fun c member => saved c (List.mem_cons_of_mem _ member),
         fun c member => savedTarget c (List.mem_cons_of_mem _ member)⟩⟩
 
@@ -303,8 +302,8 @@ theorem Related.resume {s t : State World} (related : Related rel inWrap wrap s 
     {p q : Process World} (same : SameProcess p q) (dst : Nat) (value : FullVal) :
     Related rel inWrap wrap ({ s with process := p }.advance.withRegs (s.frame.regs.write dst value))
       ({ t with process := q }.advance.withRegs (t.frame.regs.write dst value)) := by
-  refine ⟨⟨resumes.frame.point, resumes.frame.module, ?_, resumes.frame.handlers, resumes.frame.targetHandlers,
-    resumes.frame.caught⟩, ?_, same, related.saved, related.savedTarget⟩
+  refine ⟨⟨resumes.frame.point, resumes.frame.module, ?_, resumes.frame.handlers, resumes.frame.targetHandlers⟩, ?_,
+    same, related.saved, related.savedTarget⟩
   · exact related.frame.regs.write dst value
   · change Stack rel inWrap wrap (inWrap s.advance.frame.point t.advance.frame.point) s.stack t.stack
     rw [resumes.flat]

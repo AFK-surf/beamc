@@ -67,8 +67,7 @@ abbrev AppliedOne.resultSlots : List Nat :=
 
 /-- The wrapper's continuation, waiting for the worker's results. -/
 def AppliedOne.Wrapper (c : Continuation) : Prop :=
-  c.frame.point = ⟨out.module, out.base + 1⟩ ∧ c.workerDsts = some out.resultSlots ∧
-    c.frame.handlers = [] ∧ c.frame.caught = none
+  c.frame.point = ⟨out.module, out.base + 1⟩ ∧ c.workerDsts = some out.resultSlots ∧ c.frame.handlers = []
 
 /-! ### The worker's place -/
 
