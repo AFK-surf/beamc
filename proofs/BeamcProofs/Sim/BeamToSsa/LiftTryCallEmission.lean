@@ -1,3 +1,5 @@
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionAppend
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureSchedule
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallAnalyze
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -70,7 +72,7 @@ theorem body_path (a n : Nat) (inside : a + n ≤ 8) :
   induction n with
   | zero => exact .refl
   | succ n ih =>
-    exact Branch.append_emission (ih (by omega)) (body_step (a + n) (by omega))
+    exact LiftCfgSim.EmissionSteps.append (ih (by omega)) (body_step (a + n) (by omega))
 
 theorem info_schedule :
     LiftCfgSim.FunctionEmissionSteps input (scheduled, 0#usize) (afterInfo, 1#usize) :=

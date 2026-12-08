@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionAppend
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallHandler
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallSaved
 import BeamcProofs.Sim.BeamToSsa.LiftTryLandings
@@ -56,7 +57,7 @@ private theorem handler_path :
     rcases i with _ | _ | _ | _ | i
     all_goals try omega
     all_goals exact handler_step (by with_unfolding_all rfl) (by with_unfolding_all decide) rfl block
-  exact Branch.append_emission (Branch.append_emission (Branch.append_emission (step 0 (by decide))
+  exact LiftCfgSim.EmissionSteps.append (LiftCfgSim.EmissionSteps.append (LiftCfgSim.EmissionSteps.append (step 0 (by decide))
     (step 1 (by decide))) (step 2 (by decide))) (step 3 (by decide))
 
 /-- The `try_case` is the first instruction of the emitted handler block. -/

@@ -1,15 +1,14 @@
-import BeamcProofs.Sim.BeamToSsa.LiftOptimized
-import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
-import BeamcProofs.Sim.BeamToSsa.LiftParallel
-import BeamcProofs.Sim.BeamToSsa.LiftStopSites
+import Mathlib.Tactic.IntervalCases
+import BeamcProofs.Sim.BeamToSsa.LiftVertical
+import BeamcProofs.Sim.BeamToSsa.LiftBranchFixture
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchInputs
+import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 import BeamcProofs.Sim.BeamToSsa.LiftEdgeProduction
 import BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 
-open Spec FullMachine LiftGuard LiftReverse LiftOptimized
+open Spec FullMachine LiftGuard
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps Reachable)
 open BeamcProofs.Opt.FullPassSound

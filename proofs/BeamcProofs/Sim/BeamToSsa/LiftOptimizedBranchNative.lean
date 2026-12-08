@@ -1,11 +1,9 @@
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchInputs
 import BeamcProofs.Sim.EndToEnd.FullTrace
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 
 open Aeneas Aeneas.Std Spec FullMachine
-
-def argument (hit : Bool) : FullVal := .int (if hit then 0 else 1)
-def answer (hit : Bool) : Int := if hit then 7 else 9
 
 private def debit : List U8 := [73#u8, 131#u8, 238#u8, 1#u8]
 private def yieldBranch : List U8 := [15#u8, 142#u8, 0#u8, 0#u8, 0#u8, 0#u8]

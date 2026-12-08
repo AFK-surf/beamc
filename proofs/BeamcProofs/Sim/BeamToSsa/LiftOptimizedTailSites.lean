@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
+import BeamcProofs.Sim.BeamToSsa.LiftTailCursorFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimized
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailSites
