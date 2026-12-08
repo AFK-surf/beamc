@@ -26,15 +26,6 @@ theorem collect32 (bits : System.Platform.numBits = 32) :
   conv_lhs => cbv
   conv_rhs => cbv
 
-theorem seed32 (bits : System.Platform.numBits = 32) :
-    ∃ c0, ssa.atoms.AtomCollector.new = ok c0 ∧ seed_atom_names c0 = ok (seeded32 bits).1 := by
-  have run := (seeded32 bits).2
-  simp only [ssa.atoms.AtomCollector.new, bind_ok] at run
-  exact ⟨_, rfl, run⟩
-
-noncomputable def collectedOk32 (bits : System.Platform.numBits = 32) :
-    Σ' v, (collected32 bits).1.1 = .Ok v := ⟨_, rfl⟩
-
 /-- The plan, from the shared atom table and the evaluated code phases. -/
 noncomputable def prepared32 (bits : System.Platform.numBits = 32) :
     Σ' plan, lift_prepare beamProgram = ok (.Ok plan) := ⟨_, by
