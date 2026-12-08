@@ -18,13 +18,13 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 abbrev EffectTable := Bool
 
-/-- Whether an effect ends its block. -/
+/-- Whether an effect is marked `bif_total`. -/
 def fieldsOf (e : Eff) : EffectTable := e.bif_total
 
-/-- The flag of an effect that does not end its block. -/
+/-- The flag of an unmarked effect. -/
 def defaultFields : EffectTable := false
 
-/-- A failed effect computation does not end a block. -/
+/-- A failed effect computation is unmarked. -/
 def resultFields (r : core.result.Result Eff CompileError) : EffectTable :=
   match r with
   | .Ok e => fieldsOf e
