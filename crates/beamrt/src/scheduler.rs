@@ -3271,6 +3271,14 @@ pub(crate) fn port_down(pid: Eterm, reference: u64, port: Eterm, reason: Eterm) 
     send_monitor_down(pid, reference, port, reason, false);
 }
 
+pub(crate) fn demonitor_from_port(pid: Eterm, port: Eterm, ref_id: u64) {
+    deliver_to_pid(
+        pid.pid_id(),
+        Signal::Demonitor { from: port, ref_id },
+        false,
+    );
+}
+
 fn send_monitor_down(
     watcher: Eterm,
     ref_id: u64,
@@ -3886,6 +3894,17 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let me = p.pid();
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
+    // Cancel driver's pending operations before other watchers see DOWN and
+    // can start a replacement acceptor.
+    for monitor in &p.monitors {
+        if let &MonEntry::In { ref_id, watcher, .. } = monitor {
+            if watcher.is_local_port() {
+                if let Some(driver) = crate::port::inet_driver(watcher) {
+                    driver.accept_caller_exited(ref_id);
+                }
+            }
+        }
+    }
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
     crate::trace::procs::procs(&pr.sh, me, "exit", reason.term);
