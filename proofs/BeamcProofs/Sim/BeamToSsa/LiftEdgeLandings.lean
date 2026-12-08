@@ -55,7 +55,7 @@ theorem jump_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
     PendingBlockLabel core sLabel tLanding :=
   edge_label_production site fits edge destEmission labelAt atLabel numbered fresh empty originalAt reached width
     entered sourceStop inside siteRead (by rw [isJump]; decide)
-    (fun _ _ run => LiftSelectEdges.jump_edges siteRead isJump run targetArg labelOf) (by rw [isJump]; decide)
+    (fun _ _ run => LiftJumpEdges.jump_edges siteRead isJump run targetArg labelOf) (by rw [isJump]; decide)
     named destSized
     distinctParams arity read labelPc nextPc labelCode labelOp sourceFrame sourceMod landing landingFrame landingRegs
 
