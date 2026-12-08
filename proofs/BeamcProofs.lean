@@ -244,6 +244,8 @@ import BeamcProofs.Opt.Extracted.SroaApplicationCode
 import BeamcProofs.Opt.Extracted.SroaReturnWindow
 import BeamcProofs.Opt.Extracted.SroaInstallLock
 import BeamcProofs.Opt.Extracted.SroaInstallStage
+import BeamcProofs.Opt.Extracted.ProgramExtendStage
+import BeamcProofs.Opt.Extracted.SroaAppendStage
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain
