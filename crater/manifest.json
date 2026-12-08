@@ -56,10 +56,6 @@
       "has_nif": false,
       "skip_tests": [
         {
-          "test": "static_handler_SUITE",
-          "reason": "its group specification is not supported by tools/otp_suites/beamc_ct_runner.erl"
-        },
-        {
           "test": "http_perf_SUITE",
           "reason": "performance runs, not functional tests"
         },
@@ -199,10 +195,6 @@
         {
           "test": "upgrade_SUITE",
           "reason": "builds and hot-upgrades a previous ranch release (relx, network)"
-        },
-        {
-          "test": "acceptor_SUITE:misc/misc_listen_error",
-          "reason": "fails on OTP under crater's serial CT runner (expects ct's own error logging of the listener failure)"
         }
       ]
     },
