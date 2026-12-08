@@ -250,6 +250,7 @@ import BeamcProofs.Opt.Extracted.ProgramExtendStage
 import BeamcProofs.Opt.Extracted.SroaAppendStage
 import BeamcProofs.Opt.Extracted.SroaEditLock
 import BeamcProofs.Opt.Extracted.SroaEditDrop
+import BeamcProofs.Opt.Extracted.SroaEditStage
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain
