@@ -53,17 +53,18 @@ open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Loop
 
 def link : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
-def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 
-/-- Both machines' frames differ only in their program point. -/
-def frameAt (pc : Nat) : Frame := { (State.initial ⟨31, 0⟩ process []).frame with point := ⟨31, pc⟩ }
+/-- Both machines keep the call's arguments in their registers and no
+handlers, so their frames differ only in their program point. -/
+def frameAt (args : List FullVal) (pc : Nat) : Frame := ⟨⟨31, pc⟩, fun n => args[n]?, [], none⟩
 
 def context : Frontend.Context :=
   (Frontend.moduleContext link beamModule []).get (by with_unfolding_all rfl)
 
 theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
-    (literals : plan.literals.val = []) (tag : Site) :
-    ∃ site : LiftMixed.FramePlacement (core plan.ctx.atoms.names) (frameAt tag.sourcePc) (frameAt tag.targetPc),
+    (literals : plan.literals.val = []) (args : List FullVal) (tag : Site) :
+    ∃ site : LiftMixed.FramePlacement (core plan.ctx.atoms.names) (frameAt args tag.sourcePc)
+      (frameAt args tag.targetPc),
       site.state = tag.frameState plan mc ∧ site.block = tag.block ∧ site.bytecode = tag.index ∧
         site.context = context ∧ site.lifted.input.m = beamModule ∧
         site.fn = function ∧ site.visited = visited ∧ site.base = 0 ∧
@@ -143,10 +144,10 @@ header's emitted row is empty, while its compacted row starts with the
 inserted reduction check, so the landing is one instruction past the block
 start. -/
 theorem jumpLanding (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.literals.val = [])
-    (tag : Site) (jumping : tag = .jump ∨ tag = .back) :
-    LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (frameAt 4) (frameAt 4) := by
+    (args : List FullVal) (tag : Site) (jumping : tag = .jump ∨ tag = .back) :
+    LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (frameAt args 4) (frameAt args 4) := by
   obtain ⟨site, st, blockEq, indexEq, ctx, m, fn, vis, base, emittedEq, inputEq, emission⟩ :=
-    placement plan mc literals tag
+    placement plan mc literals args tag
   have fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val := by
     rw [emittedEq]; with_unfolding_all decide
   have reached : LiftReachability.Reachable site.lifted.emitted.blocks 3 := by
@@ -155,7 +156,7 @@ theorem jumpLanding (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan
     with_unfolding_all decide
   have landing : ∀ (dense : U32) (final : ssa.SsaBlock),
       dense.val = LiftNumbering.reachableRank site.visited.val 3 → site.fn.blocks.val[dense.val]? = some final →
-      (frameAt 4).point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+      (frameAt args 4).point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
         (final.instrs.val.length - (jumpRow 3#u32 4#u32).instrs.val.length)⟩ := by
     intro dense final rank row
     rw [vis] at rank
@@ -189,10 +190,11 @@ theorem jumpLanding (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan
 /-- The loop header has no terminator of its own: at its end the
 fall-through jump lands on block 3's label, whose compacted row adds no
 instruction. -/
-theorem fallLanding (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.literals.val = []) :
-    LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (frameAt 5) (frameAt 5) := by
+theorem fallLanding (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.literals.val = [])
+    (args : List FullVal) :
+    LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (frameAt args 5) (frameAt args 5) := by
   obtain ⟨site, st, blockEq, indexEq, ctx, m, fn, vis, base, emittedEq, inputEq, emission⟩ :=
-    placement plan mc literals .fall
+    placement plan mc literals args .fall
   refine LiftEdgeLandings.fallthrough_label_production site (dest := 3#usize) (index := 5#usize)
     (bytecode := 6#usize) (label := 5#usize) (id := 4#u32) (destState := beforeBack (liftInput plan mc))
     (before := blank 4#u32) (original := jumpRow 4#u32 3#u32) (instruction := label 4#u64) (writes := [])

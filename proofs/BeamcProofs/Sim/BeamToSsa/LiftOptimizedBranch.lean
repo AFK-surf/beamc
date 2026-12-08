@@ -96,7 +96,7 @@ private theorem branchAlignment (plan : LiftPlan) (mc : ssa.program.ModCtx)
       refine .selectToLabel (instruction := sourceSelect) (value := argument hit)
         (cases := [(.int 0, 7)]) (selector := .param 3) (targetCases := selectRows)
         (fallback := defaultEdge) (writes := []) (fetched 3 (by decide) (by decide)) ?_ rfl ?_ ?_
-        (.cons rfl .nil) ?_ ?_
+        (.cons rfl .nil) ?_ (.done _) ?_
       · cases hit <;> rfl
       · with_unfolding_all rfl
       · cases hit <;> rfl
