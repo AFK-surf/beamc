@@ -27,9 +27,9 @@ def beforeFn : ssa.SsaFunction :=
 def afterFn : ssa.SsaFunction :=
   { beforeFn with blocks := alloc.vec.Vec.from [entryRow (alloc.vec.Vec.new _)] (by scalar_tac) }
 
-private def input : ssa.SsaProgram := mkCoreProg beforeFn
-private def output : ssa.SsaProgram := mkCoreProg afterFn
-private def external : Exports := fun _ _ _ => .undefined
+def input : ssa.SsaProgram := mkCoreProg beforeFn
+def output : ssa.SsaProgram := mkCoreProg afterFn
+def external : Exports := fun _ _ _ => .undefined
 
 /-- The actual cleanup pass deletes the unused constant and retains the return. -/
 theorem removes_dead_constant : opt.rewrite.dce beforeFn = ok afterFn := by
@@ -38,7 +38,7 @@ theorem removes_dead_constant : opt.rewrite.dce beforeFn = ok afterFn := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem writeback : {input with functions := input.functions.set 0#usize afterFn} = output := by
+theorem writeback : {input with functions := input.functions.set 0#usize afterFn} = output := by
   change {input with functions := input.functions.set 0#usize afterFn} =
     {input with functions := (mkCoreProg afterFn).functions}
   congr 1
@@ -48,9 +48,9 @@ private def deadWrite : PrimBlock := ⟨.move, [.constant (.int 99)], [2], none�
 private theorem lower_exists : ∃ source, CoreToFullSsa.program input external = some source := by
   exact ⟨_, by conv_lhs => cbv⟩
 
-private noncomputable def referenceInput : Program := lower_exists.choose
+noncomputable def referenceInput : Program := lower_exists.choose
 
-private theorem lower_input : CoreToFullSsa.program input external = some referenceInput :=
+theorem lower_input : CoreToFullSsa.program input external = some referenceInput :=
   lower_exists.choose_spec
 
 private theorem reference_blocks (m : Nat) :
@@ -60,7 +60,7 @@ private theorem reference_blocks (m : Nat) :
   conv_lhs at compiled => cbv
   exact (congrArg (fun p : Program => p.blocks m) (Option.some.inj compiled)).symm
 
-private theorem verified : ssa.verify.verify_code beforeFn = ok 0#u8 := by
+theorem verified : ssa.verify.verify_code beforeFn = ok 0#u8 := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
@@ -116,7 +116,7 @@ private theorem all_primitive_blocks_constant {m pc : Nat} {body : PrimBlock}
   · have unequal : (m == 0) = false := by simp [thisModule]
     simp [List.lookup, unequal] at read
 
-private theorem static_input
+theorem static_input
     (run : DceExecution input {input with functions := input.functions.set 0#usize afterFn} 0#usize) :
     StaticInput run referenceInput := by
   have selected : beforeFn = run.original := Option.some.inj run.sourceAt
