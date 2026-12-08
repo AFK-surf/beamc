@@ -2068,6 +2068,31 @@ pub fn make_refc_binary<A: TermAlloc + ?Sized>(
     Eterm::make_boxed(p)
 }
 
+/// Builds a tuple and its referenced ProcBin in a single allocation. Registering the
+/// binary can tighten a process's heap limit, so both objects must be reserved first.
+pub(crate) fn make_refc_binary_pair<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    owned: crate::binary::OwnedRcBinary,
+    byte_size: usize,
+    immediate: Eterm,
+    binary_first: bool,
+) -> Eterm {
+    let base = a.alloc_words(6);
+    let mut pair = Bump {
+        cur: base,
+        end: unsafe { base.add(6) },
+        remaining: 6,
+        alloc: a,
+    };
+    let binary = make_refc_binary(&mut pair, owned.into_raw(), byte_size);
+    let fields = if binary_first {
+        [binary, immediate]
+    } else {
+        [immediate, binary]
+    };
+    make_tuple(&mut pair, &fields)
+}
+
 /// Builds a binary from an owned `Vec` without copying when it is large.
 pub fn make_binary_from_vec<A: TermAlloc + ?Sized>(a: &mut A, v: Vec<u8>) -> Eterm {
     if v.len() <= term::HEAP_BIN_LIMIT {
