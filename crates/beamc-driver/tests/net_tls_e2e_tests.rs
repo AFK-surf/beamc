@@ -25,7 +25,47 @@ run_inet() ->
     tcp(),
     udp(),
     concurrent(),
+    acceptor_exit(1),
+    acceptor_exit(2),
     erlang:display(ok).
+
+acceptor_exit(Count) ->
+    Opts = [{inet_backend,inet},inet,binary,{active,false}],
+    {ok,L} = gen_tcp:listen(0, Opts),
+    {ok,Port} = inet:port(L),
+    Dead = [begin
+        {Pid,Ref} = spawn_monitor(fun() -> gen_tcp:accept(L) end),
+        wait_for_accept(Pid, 500),
+        {Pid,Ref}
+    end || _ <- lists:seq(1,Count)],
+    [begin
+        exit(Pid, kill),
+        receive {'DOWN',Ref,process,Pid,killed} -> ok
+        after 5000 -> error(acceptor_exit_timeout)
+        end
+    end || {Pid,Ref} <- Dead],
+    [begin
+        Pid = spawn_link(fun() ->
+            {ok,S} = gen_tcp:accept(L, 5000),
+            ok = gen_tcp:send(S, <<I>>),
+            ok = gen_tcp:close(S)
+        end),
+        wait_for_accept(Pid, 500)
+    end || I <- [1,2]],
+    [begin
+        {ok,C} = gen_tcp:connect({127,0,0,1}, Port, Opts, 5000),
+        {ok,<<I>>} = gen_tcp:recv(C, 1, 5000),
+        ok = gen_tcp:close(C)
+    end || I <- [1,2]],
+    ok = gen_tcp:close(L).
+
+wait_for_accept(_, 0) ->
+    error(accept_not_waiting);
+wait_for_accept(Pid, Attempts) ->
+    case process_info(Pid, status) of
+        {status,waiting} -> ok;
+        _ -> receive after 10 -> wait_for_accept(Pid, Attempts - 1) end
+    end.
 
 tcp() ->
     Opts = [inet,binary,{active,false},{packet,4},{exit_on_close,false}],

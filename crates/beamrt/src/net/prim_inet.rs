@@ -12,7 +12,7 @@ use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::io_poller::{self, Interest, Timer};
 use crate::nif::heap::{self as nh, View};
 use crate::packet::{self, Length, Ty};
-use crate::process::Process;
+use crate::process::{MonEntry, Process};
 use crate::{scheduler, Eterm};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, IoSlice};
@@ -202,9 +202,16 @@ struct Operation {
     caller: Eterm,
     length: usize,
     timer: Option<Timer>,
+    accept_monitor: Option<Eterm>,
 }
 
 impl Operation {
+    fn stop_accept_monitor(&mut self) {
+        if let Some(port) = self.accept_monitor.take() {
+            scheduler::demonitor_from_port(self.caller, port, self.serial);
+        }
+    }
+
     fn send(&self, port: Eterm, status: impl FnOnce(&mut HeapFrag) -> Eterm) {
         scheduler::send_external(self.caller, |f| {
             let status = status(f);
@@ -263,8 +270,15 @@ impl Operation {
         });
     }
 
-    fn error(self, port: Eterm, reason: &str) {
+    fn error(mut self, port: Eterm, reason: &str) {
+        self.stop_accept_monitor();
         self.send(port, |f| error_term(f, reason));
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        self.stop_accept_monitor();
     }
 }
 
@@ -1432,25 +1446,23 @@ impl Driver {
                         return Err("einval");
                     }
                     let time = b.u32()?;
-                    if st.accepts.is_empty() {
-                        let op = Self::reserve_operation(&mut st, caller, 0)?;
-                        out.extend(op.reference.to_be_bytes());
-                        caller_op_serial = Some(op.serial);
+                    let try_now = st.accepts.is_empty();
+                    let mut op = Self::reserve_operation(&mut st, caller, 0)?;
+                    let serial = op.serial;
+                    out.extend(op.reference.to_be_bytes());
+                    caller_op_serial = Some(serial);
+                    // Backlogged connections can complete without a monitor, timer or read watch.
+                    if try_now {
                         st.accepts.push_back(op);
-                        // Non-blocking accept can complete immediately when connections are
-                        // already queued in the kernel backlog, avoiding timer + epoll_ctl +
-                        // park round-trips.
                         self.accept_ready(&mut st);
                         if let Some(op) = st.accepts.back_mut() {
-                            if let Err(reason) = self.arm_timeout(op, time) {
+                            if let Err(reason) = self.arm_accept(op, time, caller_proc) {
                                 st.accepts.pop_back();
                                 return Err(reason);
                             }
                         }
                     } else {
-                        let op = self.operation(&mut st, caller, 0, time)?;
-                        out.extend(op.reference.to_be_bytes());
-                        caller_op_serial = Some(op.serial);
+                        self.arm_accept(&mut op, time, caller_proc)?;
                         st.accepts.push_back(op);
                         if time == 0 {
                             self.accept_ready(&mut st);
@@ -1555,6 +1567,7 @@ impl Driver {
             caller,
             length,
             timer: None,
+            accept_monitor: None,
         })
     }
 
@@ -1568,6 +1581,53 @@ impl Driver {
             ));
         }
         Ok(())
+    }
+
+    fn arm_accept(
+        self: &Arc<Self>,
+        op: &mut Operation,
+        time: u32,
+        caller: Option<&mut Process>,
+    ) -> Result<()> {
+        // port_control runs in the caller. Install the incoming monitor on that
+        // process before releasing the listener state and exposing the operation.
+        let caller = caller.ok_or("einval")?;
+        debug_assert_eq!(caller.pid(), op.caller);
+        self.arm_timeout(op, time)?;
+        caller.monitors.push(MonEntry::In {
+            ref_id: op.serial,
+            watcher: self.port,
+            priority: false,
+        });
+        op.accept_monitor = Some(self.port);
+        Ok(())
+    }
+
+    fn remove_accept(
+        &self,
+        st: &mut State,
+        serial: u64,
+    ) -> Option<(Operation, Option<Weak<SocketFd>>)> {
+        let index = st.accepts.iter().position(|op| op.serial == serial)?;
+        let op = st.accepts.remove(index)?;
+        let cancel_fd = if st.accepts.is_empty() {
+            self.prepare_cancel_read_watch(st)
+        } else {
+            None
+        };
+        Some((op, cancel_fd))
+    }
+
+    pub(crate) fn accept_caller_exited(&self, serial: u64) {
+        let removed = self.remove_accept(&mut self.state(), serial);
+        if let Some((mut op, cancel_fd)) = removed {
+            // The exiting process owns this monitor and will release it.
+            op.accept_monitor = None;
+            drop(op);
+            if let Some(fd) = cancel_fd {
+                self.apply_cancel_read_watch(fd);
+            }
+        }
     }
 
     pub(crate) fn timed_out(self: &Arc<Self>, serial: u64) {
@@ -1593,13 +1653,9 @@ impl Driver {
                 let mut wr = self.wr();
                 wr.connecting = false;
                 Self::cancel_write_watch(&mut wr);
-            } else if let Some(i) = st.accepts.iter().position(|x| x.serial == serial) {
-                if let Some(op) = st.accepts.remove(i) {
-                    op.error(self.port, "timeout");
-                }
-                if st.accepts.is_empty() {
-                    cancel_fd = self.prepare_cancel_read_watch(&mut st);
-                }
+            } else if let Some((op, fd)) = self.remove_accept(&mut st, serial) {
+                op.error(self.port, "timeout");
+                cancel_fd = fd;
             }
         }
         if let Some(fd) = cancel_fd {
@@ -2023,17 +2079,27 @@ impl Driver {
     fn accept_ready(&self, st: &mut State) {
         // A bounded batch lets other readable fds and timers make progress.
         for _ in 0..32 {
-            if st.accepts.is_empty() {
+            // A scheduler may have marked the caller dead but still be waiting
+            // for this lock to cancel the request. Leave its connection in the backlog.
+            let Some(front) = st.accepts.front() else {
                 break;
+            };
+            if front.accept_monitor.is_some()
+                && scheduler::lookup(front.caller.pid_id())
+                    .is_none_or(|proc| !proc.sh.alive.load(Ordering::Acquire))
+            {
+                st.accepts.pop_front();
+                continue;
             }
             let Some(fd) = st.fd.as_ref() else { break };
             let accepted = fd.accept();
             if accepted.as_ref().is_err_and(would_block) {
                 break;
             }
-            let Some(op) = st.accepts.pop_front() else {
+            let Some(mut op) = st.accepts.pop_front() else {
                 break;
             };
+            op.stop_accept_monitor();
             match accepted {
                 Ok(fd) => {
                     let owner = op.caller;
@@ -6037,6 +6103,7 @@ mod tests {
                 caller: owner.pid(),
                 length: 0,
                 timer: None,
+                accept_monitor: None,
             });
             wr.connecting = true;
             wr.armed = Some(1);
@@ -6369,6 +6436,116 @@ mod tests {
         let child_port = elems[3].tuple_elems()[1];
         assert!(child_port.is_port());
         crate::port::exit_signal(child_port, owner.pid(), Eterm::NORMAL);
+        driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pending_accept_exit_cancels_last_watch_and_late_timeout() {
+        let old = crate::scheduler::TestProcGuard::register(990_445);
+        let replacement = crate::scheduler::TestProcGuard::register(990_446);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let fd = Arc::new(SocketFd::from_existing(listener.as_raw_fd(), true).unwrap());
+        let raw = fd.as_raw_fd();
+        let poller = io_poller::for_fd(raw).unwrap();
+        let port = Eterm::from_port(990_445);
+        let driver = Driver::new(port, old.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(Arc::clone(&fd));
+            st.phase = Phase::Listen;
+            st.family = 1;
+        }
+        let queue = |caller: &crate::scheduler::TestProcGuard| {
+            let p = unsafe { caller.cell.proc_mut() };
+            let reply = driver.control_with_proc(
+                caller.pid(),
+                Some(p),
+                CONTROL_MAGIC + ACCEPT,
+                &60_000_u32.to_be_bytes(),
+            );
+            assert_eq!(reply[0], 1);
+            let st = driver.state();
+            let op = st.accepts.back().unwrap();
+            assert!(op.timer.is_some());
+            assert!(p.monitors.iter().any(|m| matches!(
+                m,
+                MonEntry::In { ref_id, watcher, .. } if *ref_id == op.serial && *watcher == port
+            )));
+            op.serial
+        };
+        let retired = queue(&old);
+        assert!(poller.has_entry(raw));
+
+        old.cell.sh.alive.store(false, Ordering::Release);
+        driver.accept_caller_exited(retired);
+        assert!(driver.state().accepts.is_empty());
+        assert!(!poller.has_entry(raw));
+
+        let current = queue(&replacement);
+        driver.timed_out(retired);
+        driver.accept_caller_exited(retired);
+        assert_eq!(driver.state().accepts.front().unwrap().serial, current);
+        assert!(poller.has_entry(raw));
+        driver.close();
+        driver.timed_out(current);
+        driver.accept_caller_exited(current);
+        assert!(!poller.has_entry(raw));
+        let p = unsafe { replacement.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        assert!(p.monitors.is_empty());
+        assert_eq!(p.mbox.len(), 1);
+        let msg = p
+            .mbox
+            .peek()
+            .expect("pending accept gets its close notification");
+        assert_eq!(
+            msg.tuple_elems()[3].tuple_elems(),
+            &[Eterm::ERROR, crate::atom!("closed")],
+        );
+    }
+
+    #[test]
+    fn accept_ready_keeps_backlog_for_live_waiter_during_exit() {
+        let old = crate::scheduler::TestProcGuard::register(990_447);
+        let live = crate::scheduler::TestProcGuard::register(990_448);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let fd = SocketFd::from_existing(listener.as_raw_fd(), true).unwrap();
+        let port = Eterm::from_port(990_447);
+        let driver = Driver::new(port, live.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.fd = Some(Arc::new(fd));
+            st.phase = Phase::Listen;
+            st.family = 1;
+            for caller in [&old, &live] {
+                let mut op = Driver::reserve_operation(&mut st, caller.pid(), 0).unwrap();
+                driver.arm_accept(&mut op, u32::MAX, Some(unsafe { caller.cell.proc_mut() }))
+                    .unwrap();
+                st.accepts.push_back(op);
+            }
+            // Hold the listener state as if finalize has marked the caller dead
+            // but its cancellation is still waiting behind the I/O callback.
+            old.cell.sh.alive.store(false, Ordering::Release);
+            let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            driver.accept_ready(&mut st);
+            assert!(st.accepts.is_empty());
+        }
+        let p = unsafe { live.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        assert!(p.monitors.is_empty());
+        let msg = p
+            .mbox
+            .peek()
+            .expect("the live waiter gets the first connection");
+        let [status, child_port] = msg.tuple_elems()[3].tuple_elems() else {
+            panic!("expected accepted port, got {msg:?}");
+        };
+        assert_eq!(*status, Eterm::OK);
+        assert!(child_port.is_port());
+        crate::port::exit_signal(*child_port, live.pid(), Eterm::NORMAL);
         driver.close();
     }
 
