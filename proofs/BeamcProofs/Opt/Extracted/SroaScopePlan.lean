@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.Extracted.SroaScopeInstall
 /-
   Every program along the production `sroa` pass has unique definitions and
-  reads in scope.
+  its instruction and terminator reads in scope.
 
   A verified function is scope-ready (`verified_scope_ready`), and each
   application keeps the table scope-ready (`AppliedOne.scope_ready`), so
@@ -33,12 +33,16 @@ theorem verified_scope_ready {p : ssa.SsaProgram} {external : Exports} {source :
   obtain ⟨accepted, fits, edgesFit⟩ := verified f member
   obtain ⟨_, code, _, _⟩ := FullPassSound.Gvn.linked_reference_function lowered member
   refine ⟨FullPassSound.Gvn.verified_unique_destinations accepted fits, fun blk blkMember v defined => ?_,
-    SinkLayout.verified_scoped code accepted fits edgesFit⟩
-  obtain ⟨params, instrs, _⟩ := VerifyBounds.verify_code_value_bounds accepted blk blkMember
-  rcases List.mem_append.mp defined with param | written
-  · exact params v param
-  · obtain ⟨x, xMember, vIn⟩ := List.mem_flatMap.mp written
-    exact (instrs x xMember).1 v (verifier_destinations_dests vIn)
+    SinkLayout.verified_scoped code accepted fits edgesFit, verified_term_scoped code accepted fits edgesFit,
+    BeamcProofs.Ssa.verify_code_blocks_bound accepted, fun blk blkMember => ?_⟩
+  · obtain ⟨params, instrs, _⟩ := VerifyBounds.verify_code_value_bounds accepted blk blkMember
+    rcases List.mem_append.mp defined with param | written
+    · exact params v param
+    · obtain ⟨x, xMember, vIn⟩ := List.mem_flatMap.mp written
+      exact (instrs x xMember).1 v (verifier_destinations_dests vIn)
+  · have le : blk.instrs.val.length ≤ instructionCount f.blocks.val :=
+      List.le_sum_of_mem (List.mem_map.mpr ⟨blk, blkMember, rfl⟩)
+    omega
 
 variable {p q : ssa.SsaProgram}
 

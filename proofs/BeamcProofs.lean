@@ -227,6 +227,8 @@ import BeamcProofs.Opt.Extracted.SroaSubstTable
 import BeamcProofs.Opt.Extracted.SroaEditLookup
 import BeamcProofs.Opt.Extracted.SroaScope
 import BeamcProofs.Opt.Extracted.SroaScopeEdit
+import BeamcProofs.Opt.Extracted.SroaTermScope
+import BeamcProofs.Opt.Extracted.SroaDefSites
 import BeamcProofs.Opt.Extracted.SroaScopeChain
 import BeamcProofs.Opt.Extracted.SroaScopeInstall
 import BeamcProofs.Opt.Extracted.SroaScopePlan

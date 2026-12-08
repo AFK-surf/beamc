@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.Extracted.SroaScopeEdit
+import BeamcProofs.Opt.Extracted.SroaDefSites
 /-
   The call edits of one application keep definitions unique and reads in
   scope.
@@ -7,7 +7,8 @@ import BeamcProofs.Opt.Extracted.SroaScopeEdit
   each used only by in-range projections there. Every edit keeps that for
   the tuples still to come (`CallEdit.recorded`), so each edit of the scan
   finds its tuple so used, and keeps the caller's definitions unique, below
-  its value count and its reads in scope (`CallScan.scope_ready`). So does
+  its value count, its instruction and terminator reads in scope, and its
+  rows within `u32` (`CallScan.scope_ready`). So does
   the whole chain of caller scans of a production application
   (`AppliedOne.calls_scope_ready`).
 -/
@@ -19,9 +20,15 @@ open Specret (Values Blocks Functions Instructions)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefinitions)
 open SinkLayout (UniqueDefs Scoped)
 
-/-- A function's definitions are unique and below its value count, and its
-reads are in scope. -/
-def ScopeReady (g : ssa.SsaFunction) : Prop := UniqueDefs g ∧ DefsBelow g ∧ Scoped g
+/-- A function's rows and instructions are indexed within `u32`. -/
+def Small (g : ssa.SsaFunction) : Prop :=
+  g.blocks.val.length < 2 ^ 32 ∧ ∀ blk ∈ g.blocks.val, blk.instrs.val.length < 2 ^ 32
+
+/-- A function's definitions are unique and below its value count, its
+instruction and terminator reads are in scope, and it is indexed within
+`u32`. -/
+def ScopeReady (g : ssa.SsaFunction) : Prop :=
+  UniqueDefs g ∧ DefsBelow g ∧ Scoped g ∧ TermScoped g ∧ Small g
 
 /-- Every function of the table is scope-ready. -/
 def AllScopeReady (fs : Functions) : Prop := ∀ g ∈ fs.val, ScopeReady g
@@ -42,15 +49,28 @@ theorem CallEdit.types_grow {before after : Functions} {tuple : ssa.ValId}
   rw [edit.updated_types, edit.current_shape.2.1]
   simp
 
+theorem CallEdit.small {before after : Functions} {tuple : ssa.ValId}
+    (edit : CallEdit before after gi fi wid arity tuple) (small : Small edit.caller) : Small edit.updated := by
+  obtain ⟨blocks, rows⟩ := small
+  obtain ⟨length, _, _⟩ := edit.rows (values := fun _ => ()) (fun _ _ _ => rfl) (fun _ _ _ _ _ => rfl)
+  refine ⟨by rw [length]; exact blocks, fun row member => ?_⟩
+  obtain ⟨j, atJ⟩ := List.getElem?_of_mem member
+  obtain ⟨original, originalAt, _, _, lengthEq, _⟩ := edit.row_shape atJ
+  have bound := rows original (List.mem_of_getElem? originalAt)
+  have filtered := List.length_filter_le (KeptBy tuple) (edit.source j original)
+  rw [edit.source_length] at filtered
+  omega
+
 /-- **One call edit keeps the table scope-ready.** -/
 theorem CallEdit.scope_ready {before after : Functions} {tuple : ssa.ValId}
     (edit : CallEdit before after gi fi wid arity tuple) (ready : AllScopeReady before)
     (recorded : Recorded edit.caller tuple arity) (room : Room after) : AllScopeReady after := by
-  obtain ⟨unique, below, inScope⟩ := ready _ (List.mem_of_getElem? edit.callerAt)
+  obtain ⟨unique, below, inScope, termScoped, small⟩ := ready _ (List.mem_of_getElem? edit.callerAt)
   intro g member
   rcases edit.after_member member with rfl | old
   · exact ⟨edit.unique_defs unique below room, edit.defs_below below room,
-      edit.scoped unique below room recorded inScope⟩
+      edit.scoped unique below room recorded inScope,
+      edit.term_scoped unique below room recorded inScope termScoped, edit.small small⟩
   · exact ready g old
 
 /-- **A caller scan keeps the table scope-ready.** -/
