@@ -1,10 +1,10 @@
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailInputs
 import BeamcProofs.Sim.BeamToSsa.LiftOptimized
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedTailNative
 
 open Aeneas.Std Spec FullMachine
 
-def value : FullVal := .int 27
 private def debit : List U8 := [73#u8, 131#u8, 238#u8, 1#u8]
 private def yieldBranch : List U8 := [15#u8, 142#u8, 0#u8, 0#u8, 0#u8, 0#u8]
 private def jump : List U8 := [233#u8, 0#u8, 0#u8, 0#u8, 0#u8]

@@ -1,7 +1,10 @@
+import BeamcProofs.Sim.BeamToSsa.LiftTailCallCompile
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailBlockStart
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailBlocks
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCursors
-import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionAppend
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureSchedule
+import BeamcProofs.Sim.BeamToSsa.LiftMixed
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCallerAnalysis
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCalleeAnalysis
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailCallerEmission
@@ -31,12 +34,12 @@ private theorem callerSuffix (prep : Prepared) :
     LiftCfgSim.EmissionSteps (input prep) 1#usize (beforeBody true (input prep), 3#usize)
       (emitted true (input prep), 10#usize) := by
   have returning := callerCursorSteps prep .returning
-  have deallocated := Branch.append_emission (callerCursorSteps prep .deallocate) returning
-  have restored := Branch.append_emission (callerCursorSteps prep .combine) deallocated
-  have called := Branch.append_emission (callerCursorSteps prep .call) restored
-  have argument := Branch.append_emission (callerCursorSteps prep .argument) called
-  have saved := Branch.append_emission (callerCursorSteps prep .save) argument
-  exact Branch.append_emission (callerCursorSteps prep .allocate) saved
+  have deallocated := LiftCfgSim.EmissionSteps.append (callerCursorSteps prep .deallocate) returning
+  have restored := LiftCfgSim.EmissionSteps.append (callerCursorSteps prep .combine) deallocated
+  have called := LiftCfgSim.EmissionSteps.append (callerCursorSteps prep .call) restored
+  have argument := LiftCfgSim.EmissionSteps.append (callerCursorSteps prep .argument) called
+  have saved := LiftCfgSim.EmissionSteps.append (callerCursorSteps prep .save) argument
+  exact LiftCfgSim.EmissionSteps.append (callerCursorSteps prep .allocate) saved
 
 private theorem analysis (isCaller : Bool) (prep : Prepared) :
     LiftFunction.Prepared (input prep) (functionInfo isCaller) (analyzed isCaller (input prep)) := by

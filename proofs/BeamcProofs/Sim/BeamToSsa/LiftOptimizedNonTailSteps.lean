@@ -1,5 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailFixture
-import BeamcProofs.Sim.BeamToSsa.LiftOptimized
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedRelations
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedNonTailStages
 
