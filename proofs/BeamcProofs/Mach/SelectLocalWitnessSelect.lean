@@ -50,7 +50,8 @@ local cbv_simproc ↓ replayForwarding (mach.forward_spill_loads _ _ _ _ _) := f
 theorem selected_function :
     mach.select_function answerProgram 0#usize .LinuxX86_64 answerWitnesses flags true =
       ok (.Ok machine) := by
-  simp only [mach.select_function, atFunction, bind_ok, liveRun, websRun, chosenFixture,
+  simp only [mach.select_function, mach.select_function_with_match_ctx,
+    atFunction, bind_ok, liveRun, websRun, chosenFixture,
     core.result.Result.Insts.CoreOpsTry.branch]
   selector_eval
 

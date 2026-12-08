@@ -306,7 +306,8 @@ theorem select_subtract_if :
   have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
       subtractProgram.functions 0#usize = ok ⟨subtractFunc, alloc.vec.Vec.new _⟩ :=
     BeamcProofs.Sim.vec_index_at _ _ _ rfl
-  simp only [mach.select_function, read, bind_ok, subtractLiveRun, subtractWebsRun, allocateSubtract,
+  simp only [mach.select_function, mach.select_function_with_match_ctx,
+    read, bind_ok, subtractLiveRun, subtractWebsRun, allocateSubtract,
     core.result.Result.Insts.CoreOpsTry.branch]
   change Std.bind (mach.make_plan subtractFunc webs _ .LinuxX86_64 subtractProgram.literals.deref false) _ = _
   rw [subtractPlanRun, bind_ok]

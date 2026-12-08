@@ -187,7 +187,8 @@ theorem select_answer : mach.select_function answerProgram 0#usize .LinuxX86_64 
   have atFn : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
       answerProgram.functions 0#usize = ok ⟨func, alloc.vec.Vec.new _⟩ :=
     BeamcProofs.Sim.vec_index_at _ _ _ rfl
-  simp only [mach.select_function, atFn, bind_ok, liveRun, websRun, chosenFixture,
+  simp only [mach.select_function, mach.select_function_with_match_ctx,
+    atFn, bind_ok, liveRun, websRun, chosenFixture,
     core.result.Result.Insts.CoreOpsTry.branch]
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
 

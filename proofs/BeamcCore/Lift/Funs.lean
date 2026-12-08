@@ -93,7 +93,7 @@ def abi_names.WELL_KNOWN_ATOMS : Array abi_names.AtomName 25#usize :=
     ]
 
 /-- [beamc_core::abi_names::is_closed_world_override]:
-    Source: 'crates/beamc-core/src/abi_names.rs', lines 112:0-119:1
+    Source: 'crates/beamc-core/src/abi_names.rs', lines 114:0-121:1
     Visibility: public -/
 def abi_names.is_closed_world_override
   (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
@@ -274,7 +274,21 @@ def abi_names.is_closed_world_override
                         | 3#uscalar => ok true
                         | _ => ok false
                       else ok false
-          else ok false
+          else
+            let b5 ←
+              Str.Insts.CoreCmpPartialEqStr.eq module (toStr "prim_inet")
+            if b5
+            then
+              let b6 ←
+                Str.Insts.CoreCmpPartialEqStr.eq function (toStr "send")
+              if b6
+              then
+                match arity with
+                | 2#uscalar => ok true
+                | 3#uscalar => ok true
+                | _ => ok false
+              else ok false
+            else ok false
 
 /-- [beamc_core::beam::opcodes::OP_RETURN]
     Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 55:0-55:30

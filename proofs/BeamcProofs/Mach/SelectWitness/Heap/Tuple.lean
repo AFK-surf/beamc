@@ -388,7 +388,8 @@ section
 attribute [local cbv_opaque] mach.peephole.run
 
 private theorem heapTupleSelected : heapTupleSelect = ok (.Ok heapTupleMach) := by
-  simp only [heapTupleSelect, mach.select_function, heapTupleLow, bind_ok, heapTupleLive,
+  simp only [heapTupleSelect, mach.select_function, mach.select_function_with_match_ctx,
+    heapTupleLow, bind_ok, heapTupleLive,
     heapTupleWebs, heapTupleAllocation, core.result.Result.Insts.CoreOpsTry.branch]
   change Std.bind (mach.make_plan heapTupleFunc webs heapTupleLocs
     .LinuxX86_64 heapTupleProgram.literals.deref false) _ = _
