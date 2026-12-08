@@ -3,6 +3,7 @@ import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 import BeamcProofs.Opt.FullPassSound.All12.NativeRefinement
 import BeamcProofs.Opt.FullPassSound.All12.FamilyTables
 import BeamcProofs.Opt.Extracted.SinkStage
+import BeamcProofs.Opt.Extracted.SroaRunStage
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -98,9 +99,14 @@ theorem beam_bytes_after_multi_stage_extracted_pipeline_to_native
     beamModule decoded supported decodedSource selected call process linked valid entry initial
 
 /-- The five extracted stages of the full family, as one production
-pipeline. The `sink_boxes` stage is the verified one (`ofSinkVerified`): it
-has no callback, and its one source-semantic premise is `BoxReadable` on the
-function before `sink_boxes`. The `merge_blocks` stage takes the arity of the exports that enter
+pipeline. The `sroa` stage is the verified one (`ofSroaVerified`): it has no
+callback, and its premises are static facts of the program before `sroa`
+(ready, verified functions with their rows' IDs) and room for value ids and
+functions along its plan sequence. The `sink_boxes` stage is the verified one
+(`ofSinkVerified`): it has no callback, and its one source-semantic premise
+is `BoxReadable` on the function before `sink_boxes`. Every stage lowers with
+the same external entries, which never name a PC of the program
+(`NoFunctionEntries`). The `merge_blocks` stage takes the arity of the exports that enter
 the merged function from the export table and the external resolver
 (`export_arity_of_table`); the lowering fills every other entry of it
 (`lowered_entry_readable`). -/
@@ -114,42 +120,25 @@ theorem full_family_extracted_pipeline
     {plans : Slice BeamcCore.Opt.witness.SroaReturnPlan}
     {visited marked : BeamcCore.Opt.opt.util.BitSet}
     {wrappers more : alloc.vec.Vec U32} {sroaCount : U32}
-    (sroaProg : BeamcCore.Opt.ssa.SsaProgram → FullSsa.Program)
     {sinkIn sinkOut ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction}
     {sinkMoves mbCount : U32}
-    {ext₀ ext₃ : Exports} {sinkIdx ruIdx mbIdx : Usize}
+    {ext : Exports} {sinkIdx ruIdx mbIdx : Usize}
     {source mid₁ mid₂ mid₃ mid₄ target : FullSsa.Program}
     (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
-    (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext₀ = some source)
-    (lower₁ : Opt.Extracted.CoreToFullSsa.program p₁ ext₀ = some mid₁)
-    (hSroaP : sroaProg p₁ = mid₁) (hSroaQ : sroaProg p₂ = mid₂)
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program p₁ ext = some mid₁)
     (sroaRun : BeamcCore.Opt.opt.sroa.sroa p₁ sroaFx plans visited wrappers =
       ok (sroaCount, p₂, sroaUpdated, marked, more))
-    (lower₂ : Opt.Extracted.CoreToFullSsa.program p₂ ext₃ = some mid₂)
-    (sroaAtoms : p₂.atom_table = p₁.atom_table)
-    (sroaSigs : funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₂).funs =
-      funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₁).funs)
-    (sroaExports : ∀ call : ExportedCall, (call.entry mid₂).isSome = (call.entry mid₁).isSome)
-    (sroaLinks : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → (sroaProg p₁).RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor (sroaProg p₁) →
-        call.entry (sroaProg p₂) = some t → call.entry (sroaProg p₁) = some s →
-        ∃ (initial : BeamcCore.Opt.ssa.SsaProgram → State World)
-          (related : State World → State World → Prop) (rank : State World → State World → Nat),
-          initial p₁ = State.initial s process call.args ∧
-          initial p₂ = State.initial t process call.args ∧
-          (∀ {before after fi arity} (out : Opt.Extracted.Sroa.AppliedOne before after fi arity),
-            Nonempty (Opt.Extracted.Sroa.ApplicationLink runtime (sroaProg before) (sroaProg after)
-              (initial before) (initial after) out)) ∧
-          related (State.initial s process call.args) (State.initial t process call.args) ∧
-          PairedStepProgress runtime (sroaProg p₁) (sroaProg p₂) related rank
-            (State.initial s process call.args) (State.initial t process call.args))
+    (sroaReady : Opt.Extracted.Sroa.PlanReady (Opt.Extracted.Sroa.PlanTargets plans) ext p₁)
+    (sroaIds : Gvn.FunctionIds p₁) (sroaVerified : Opt.Extracted.Sroa.AllVerified p₁)
+    (sroaRoom : ∀ {callers : Opt.Extracted.Sroa.Callers} {j : Usize} {t : BeamcCore.Opt.ssa.SsaProgram},
+      Opt.Extracted.Sroa.PlanSequence plans callers p₁ j t →
+      Opt.Extracted.Sroa.Room t.functions ∧ t.functions.val.length < 2 ^ 32)
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program p₂ ext = some mid₂)
     (sinkRun : BeamcCore.Opt.opt.sink.sink_boxes sinkIn = ok (sinkMoves, sinkOut))
     (sinkOriginal : p₂.functions.val[sinkIdx.val]? = some sinkIn)
     (sinkReplace : p₃ = { p₂ with functions := p₂.functions.set sinkIdx sinkOut })
-    (lower₃ : Opt.Extracted.CoreToFullSsa.program p₃ ext₃ = some mid₃)
-    (sinkEntries : Gvn.ReferenceExternalEntries p₂ ext₃)
+    (lower₃ : Opt.Extracted.CoreToFullSsa.program p₃ ext = some mid₃)
     (sinkVerified : BeamcCore.Opt.ssa.verify.verify_code sinkIn = ok 0#u8)
     (sinkFits : Gvn.instructionCount sinkIn.blocks.val < 2 ^ 32)
     (sinkEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments sinkIn = ok graph →
@@ -160,9 +149,9 @@ theorem full_family_extracted_pipeline
     (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
     (ruOriginal : p₃.functions.val[ruIdx.val]? = some ruIn)
     (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
-    (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₃ = some mid₄)
+    (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext = some mid₄)
     (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
-    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (outside : ExternalOutside p₃ ext₃)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (none_ : Opt.Extracted.Sroa.NoFunctionEntries ext)
     (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
       ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
         (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
@@ -172,8 +161,7 @@ theorem full_family_extracted_pipeline
     (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
     (mbOriginal : p₄.functions.val[mbIdx.val]? = some mbIn)
     (mbReplace : p₅ = { p₄ with functions := p₄.functions.set mbIdx mbOut })
-    (lower₅ : Opt.Extracted.CoreToFullSsa.program p₅ ext₃ = some target)
-    (mbEntries : Gvn.ReferenceExternalEntries p₄ ext₃)
+    (lower₅ : Opt.Extracted.CoreToFullSsa.program p₅ ext = some target)
     (mbVerified : BeamcCore.Opt.ssa.verify.verify_code mbIn = ok 0#u8)
     (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
     (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
@@ -181,13 +169,13 @@ theorem full_family_extracted_pipeline
     ProductionPipeline contract source target := by
   let stage₁ : ProductionOptStage contract source mid₁ :=
     .ofEscapeApply contract escapeRun lower₀ lower₁
-  let stage₂ : ProductionOptStage contract mid₁ mid₂ := by
-    rw [← hSroaP, ← hSroaQ]
-    exact .ofSroaClosed sroaRun sroaProg (hSroaQ.symm ▸ lower₂)
-      (hSroaP.symm ▸ hSroaQ.symm ▸ .ofCorePrograms lower₁ lower₂ sroaAtoms sroaSigs sroaExports)
-      sroaLinks
+  have entries : ∀ r : BeamcCore.Opt.ssa.SsaProgram, Gvn.ReferenceExternalEntries r ext :=
+    fun _ _ _ _ _ found => (none_ _ _ _ _ found).elim
+  have outside : ExternalOutside p₃ ext := fun _ _ _ _ _ found => none_ _ _ _ _ found
+  let stage₂ : ProductionOptStage contract mid₁ mid₂ :=
+    .ofSroaVerified sroaRun lower₁ lower₂ sroaReady sroaIds sroaVerified none_ sroaRoom
   let stage₃ : ProductionOptStage contract mid₂ mid₃ :=
-    .ofSinkVerified sinkRun sinkOriginal sinkReplace lower₂ lower₃ sinkEntries sinkVerified sinkFits sinkEdgesFit
+    .ofSinkVerified sinkRun sinkOriginal sinkReplace lower₂ lower₃ (entries p₂) sinkVerified sinkFits sinkEdgesFit
       sinkReadable
   let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
     .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ ruVerified ruIds
@@ -198,18 +186,19 @@ theorem full_family_extracted_pipeline
     Gvn.export_arity_of_table lower₄ mbIds mbOriginal mbVerified ((headers.exportRows tables).at mbIdx)
       ((headers.external outside).at mbOriginal)
   let stage₅ : ProductionOptStage contract mid₄ target :=
-    .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ mbEntries mbVerified mbFits mbEdgesFit
+    .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ (entries p₄) mbVerified mbFits mbEdgesFit
       mbIds mbExported
   exact .cons stage₁ (.cons stage₂ (.cons stage₃ (.cons stage₄ (.cons stage₅ (.nil target)))))
 
 /-- End-to-end 5-stage composition theorem combining every family of closed
-extracted stages — projection-invariant (`ofEscapeApply`), `ForwardRewrite`-based
-(`ofSroaClosed`), the verified multi-sweep `sink_boxes` stage (`ofSinkVerified`,
+extracted stages — projection-invariant (`ofEscapeApply`), the zero-callback
+verified `sroa` stage (`ofSroaVerified`), the verified multi-sweep `sink_boxes` stage (`ofSinkVerified`,
 given `BoxReadable` on its input function), the zero-callback verified
 `remove_unreachable` stage (`ofRemoveUnreachableVerified`), and the verified
 `merge_blocks` stage (`ofMergeBlocksVerified`), whose export conditions
 follow from tables stated once on the program before `remove_unreachable`
-(`ExportRowsArity`, `ExternalOutside`, carried by `family_headers`) —
+(`ExportRowsArity`, and `ExternalOutside` from `NoFunctionEntries`, carried by
+`family_headers`) —
 directly into `beam_bytes_after_production_pipeline_to_native` for x86-64 /
 AArch64 native ISA finite/infinite trace refinement and soft-realtime preemption
 bounds. -/
@@ -223,42 +212,25 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     {plans : Slice BeamcCore.Opt.witness.SroaReturnPlan}
     {visited marked : BeamcCore.Opt.opt.util.BitSet}
     {wrappers more : alloc.vec.Vec U32} {sroaCount : U32}
-    (sroaProg : BeamcCore.Opt.ssa.SsaProgram → FullSsa.Program)
     {sinkIn sinkOut ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction}
     {sinkMoves mbCount : U32}
-    {ext₀ ext₃ : Exports} {sinkIdx ruIdx mbIdx : Usize}
+    {ext : Exports} {sinkIdx ruIdx mbIdx : Usize}
     {source mid₁ mid₂ mid₃ mid₄ target : FullSsa.Program}
     (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
-    (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext₀ = some source)
-    (lower₁ : Opt.Extracted.CoreToFullSsa.program p₁ ext₀ = some mid₁)
-    (hSroaP : sroaProg p₁ = mid₁) (hSroaQ : sroaProg p₂ = mid₂)
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program p₁ ext = some mid₁)
     (sroaRun : BeamcCore.Opt.opt.sroa.sroa p₁ sroaFx plans visited wrappers =
       ok (sroaCount, p₂, sroaUpdated, marked, more))
-    (lower₂ : Opt.Extracted.CoreToFullSsa.program p₂ ext₃ = some mid₂)
-    (sroaAtoms : p₂.atom_table = p₁.atom_table)
-    (sroaSigs : funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₂).funs =
-      funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₁).funs)
-    (sroaExports : ∀ call : ExportedCall, (call.entry mid₂).isSome = (call.entry mid₁).isSome)
-    (sroaLinks : ∀ {World : Type} (runtime : Runtime World),
-      contract runtime → (sroaProg p₁).RuntimeLinked runtime →
-      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-        call.ValidFor (sroaProg p₁) →
-        call.entry (sroaProg p₂) = some t → call.entry (sroaProg p₁) = some s →
-        ∃ (initial : BeamcCore.Opt.ssa.SsaProgram → State World)
-          (related : State World → State World → Prop) (rank : State World → State World → Nat),
-          initial p₁ = State.initial s process call.args ∧
-          initial p₂ = State.initial t process call.args ∧
-          (∀ {before after fi arity} (out : Opt.Extracted.Sroa.AppliedOne before after fi arity),
-            Nonempty (Opt.Extracted.Sroa.ApplicationLink runtime (sroaProg before) (sroaProg after)
-              (initial before) (initial after) out)) ∧
-          related (State.initial s process call.args) (State.initial t process call.args) ∧
-          PairedStepProgress runtime (sroaProg p₁) (sroaProg p₂) related rank
-            (State.initial s process call.args) (State.initial t process call.args))
+    (sroaReady : Opt.Extracted.Sroa.PlanReady (Opt.Extracted.Sroa.PlanTargets plans) ext p₁)
+    (sroaIds : Gvn.FunctionIds p₁) (sroaVerified : Opt.Extracted.Sroa.AllVerified p₁)
+    (sroaRoom : ∀ {callers : Opt.Extracted.Sroa.Callers} {j : Usize} {t : BeamcCore.Opt.ssa.SsaProgram},
+      Opt.Extracted.Sroa.PlanSequence plans callers p₁ j t →
+      Opt.Extracted.Sroa.Room t.functions ∧ t.functions.val.length < 2 ^ 32)
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program p₂ ext = some mid₂)
     (sinkRun : BeamcCore.Opt.opt.sink.sink_boxes sinkIn = ok (sinkMoves, sinkOut))
     (sinkOriginal : p₂.functions.val[sinkIdx.val]? = some sinkIn)
     (sinkReplace : p₃ = { p₂ with functions := p₂.functions.set sinkIdx sinkOut })
-    (lower₃ : Opt.Extracted.CoreToFullSsa.program p₃ ext₃ = some mid₃)
-    (sinkEntries : Gvn.ReferenceExternalEntries p₂ ext₃)
+    (lower₃ : Opt.Extracted.CoreToFullSsa.program p₃ ext = some mid₃)
     (sinkVerified : BeamcCore.Opt.ssa.verify.verify_code sinkIn = ok 0#u8)
     (sinkFits : Gvn.instructionCount sinkIn.blocks.val < 2 ^ 32)
     (sinkEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments sinkIn = ok graph →
@@ -269,9 +241,9 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
     (ruOriginal : p₃.functions.val[ruIdx.val]? = some ruIn)
     (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
-    (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext₃ = some mid₄)
+    (lower₄ : Opt.Extracted.CoreToFullSsa.program p₄ ext = some mid₄)
     (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
-    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (outside : ExternalOutside p₃ ext₃)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (none_ : Opt.Extracted.Sroa.NoFunctionEntries ext)
     (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
       ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
         (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
@@ -281,8 +253,7 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
     (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
     (mbOriginal : p₄.functions.val[mbIdx.val]? = some mbIn)
     (mbReplace : p₅ = { p₄ with functions := p₄.functions.set mbIdx mbOut })
-    (lower₅ : Opt.Extracted.CoreToFullSsa.program p₅ ext₃ = some target)
-    (mbEntries : Gvn.ReferenceExternalEntries p₄ ext₃)
+    (lower₅ : Opt.Extracted.CoreToFullSsa.program p₅ ext = some target)
     (mbVerified : BeamcCore.Opt.ssa.verify.verify_code mbIn = ok 0#u8)
     (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
     (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
@@ -318,10 +289,10 @@ theorem beam_bytes_after_full_family_extracted_pipeline_to_native
         ∀ n before trace after, EventReductionRun reds costs n before trace after →
         Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
   exact beam_bytes_after_production_pipeline_to_native
-    (full_family_extracted_pipeline sroaProg escapeRun lower₀ lower₁ hSroaP hSroaQ sroaRun
-      lower₂ sroaAtoms sroaSigs sroaExports sroaLinks sinkRun sinkOriginal sinkReplace lower₃
-      sinkEntries sinkVerified sinkFits sinkEdgesFit sinkReadable ruRun ruOriginal ruReplace lower₄ ruVerified
-      ruIds tables outside ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbEntries mbVerified mbFits
+    (full_family_extracted_pipeline escapeRun lower₀ lower₁ sroaRun sroaReady sroaIds sroaVerified sroaRoom
+      lower₂ sinkRun sinkOriginal sinkReplace lower₃
+      sinkVerified sinkFits sinkEdgesFit sinkReadable ruRun ruOriginal ruReplace lower₄ ruVerified
+      ruIds tables none_ ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbVerified mbFits
       mbEdgesFit)
     passes link bytes runtime validRuntime
     beamModule decoded supported decodedSource selected call process linked valid entry initial
