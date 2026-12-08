@@ -1,7 +1,4 @@
 import BeamcProofs.Mach.SelectWitness.Switch.Blocks
-import BeamcProofs.Mach.SelectWitness.Fixtures
-import BeamcProofs.Mach.SelectSwitch
-import BeamcProofs.Mach.SelectPostprocess
 import BeamcProofs.Mach.SelectFunctionCfg
 
 namespace BeamcProofs.Mach.SelectRefinement
@@ -12,7 +9,7 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2500000
 set_option cbv.maxSteps 2000000
 
-open WitnessFixture
+open WitnessFixture SwitchFixture
 open scoped BeamcProofs.Mach.SelectRefinement.SelectorEvaluation BeamcProofs.Mach.SelectRefinement.WitnessFixture
 
 open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags effOp)
@@ -165,7 +162,9 @@ attribute [local cbv_opaque] mach.emit_function_prologue mach.select_function_bl
 
 private theorem switchChosen : switchRun = ok (.Ok switchMach) := by
   simp only [switchRun, mach.select_function, switchAtFunction, bind_ok, switchLiveRun, switchWebsRun,
-    allocateSwitch, switchPlanRun, core.result.Result.Insts.CoreOpsTry.branch]
+    allocateSwitch, core.result.Result.Insts.CoreOpsTry.branch]
+  change Std.bind (mach.make_plan switchFunc webs _ .LinuxX86_64 switchProgram.literals.deref false) _ = _
+  rw [switchPlanRun, bind_ok]
   rcases System.Platform.numBits_eq with h | h
   all_goals
     have prologue := switchPrologueChosen
@@ -173,9 +172,9 @@ private theorem switchChosen : switchRun = ok (.Ok switchMach) := by
     conv_lhs at prologue => cbv
     conv_lhs at blocks => cbv
     conv_lhs => cbv
-    simp only [prologue, bind_tc_eq, bind_ok]
+    simp only [prologue, bind_ok]
     conv_lhs => cbv
-    simp only [blocks, bind_tc_eq, bind_ok]
+    simp only [blocks, bind_ok]
     (conv_lhs => cbv) <;> (first | rfl | (conv_rhs => cbv))
 
 end

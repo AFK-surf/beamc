@@ -1,10 +1,6 @@
 import BeamcProofs.Mach.SelectWitness.Subtract.Inputs
-import BeamcProofs.Mach.SelectWitness.Fixtures
-import BeamcProofs.Mach.SelectFunctionCfg
 import BeamcProofs.Mach.SelectCfg
-import BeamcProofs.Mach.SelectEdges
 import BeamcProofs.Mach.SelectArith
-import BeamcProofs.Mach.SelectFinal
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -14,30 +10,30 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2500000
 set_option cbv.maxSteps 2000000
 
-open WitnessFixture
+open WitnessFixture SubtractFixture
 open scoped BeamcProofs.Mach.SelectRefinement.SelectorEvaluation BeamcProofs.Mach.SelectRefinement.WitnessFixture
 
 open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags)
 open BeamcProofs.Spec.Mach (Star)
 
-theorem stepQuiet {code : List mach.MachOp} {m next last : MState}
+theorem SubtractFixture.stepQuiet {code : List mach.MachOp} {m next last : MState}
     (step : MachStep code m next) (rest : Star (machLTS code) next [] last) :
     Star (machLTS code) m [] last :=
   Star.step (e := none) ⟨rfl, step⟩ rest
 
-def subtractBlockStart : mach.Sel :=
+def SubtractFixture.subtractBlockStart : mach.Sel :=
   { answerBlockSel with
     prog := subtractProgram, f := subtractFunc, locs := subtractFinalLocs, plan := subtractPlan
     ops := alloc.vec.Vec.from [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8]
       (by scalar_tac)
     next_label := 3#u32, compact_cold := false }
 
-def subtractSafepointRows : Slice U32 :=
+def SubtractFixture.subtractSafepointRows : Slice U32 :=
   Slice.from [0#u32, 0#u32, 0#u32, 0#u32] (by scalar_tac)
 
 private def subtractRawOrder : List Usize := [0#usize, 2#usize, 1#usize]
 
-def subtractBlockCode : List mach.MachOp :=
+def SubtractFixture.subtractBlockCode : List mach.MachOp :=
   [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8, .Label 0#u32,
     .CmpRI 1#u8 0#i32, .Jcc .Ne 1#u32,
     .Label 2#u32, .FrameExit 8#u32, .Ret, .Label 1#u32,
@@ -46,7 +42,7 @@ def subtractBlockCode : List mach.MachOp :=
 private def subtractBlockRun : Result (core.result.Result mach.Sel BeamcCore.Opt.CompileError) :=
   mach.select_function_blocks subtractBlockStart subtractLive subtractSafepointRows 0#usize
 
-theorem subtractBlockCodeRun :
+theorem SubtractFixture.subtractBlockCodeRun :
     (do
       let selected ← subtractBlockRun
       match selected with
@@ -79,7 +75,7 @@ private def subtractState2 : mach.SelectionState :=
     cur_b := 2#usize
     next_block := 1#u32 }
 
-def subtractLastBlockLive : lower_rt.BlockLive :=
+def SubtractFixture.subtractLastBlockLive : lower_rt.BlockLive :=
   ⟨1#usize, fixtureVec [0#u32, 1#u32, 3#u32], fixtureVec [3#u32, 1#u32, 2#u32],
     fixtureVec [0#u32, 1#u32], fixtureVec [3#u32], fixtureVec [0#u32, 0#u32], fixtureVec []⟩
 
@@ -287,7 +283,7 @@ private theorem subtractLayoutCoverage (b : Usize) (inside : b < subtractFunc.bl
   · exact ⟨2, rfl⟩
   · exact ⟨1, rfl⟩
 
-theorem subtractBlockLabels {label : U32} {pc : Nat}
+theorem SubtractFixture.subtractBlockLabels {label : U32} {pc : Nat}
     (atLabel : LabelAt subtractBlockCode label pc) :
     (pc = 3 ∧ label = 0#u32) ∨ (pc = 6 ∧ label = 2#u32) ∨ (pc = 9 ∧ label = 1#u32) := by
   have bound := BeamcProofs.Sim.getSome_lt atLabel

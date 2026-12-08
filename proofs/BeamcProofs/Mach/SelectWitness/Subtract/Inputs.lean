@@ -1,9 +1,4 @@
 import BeamcProofs.Mach.SelectWitness.Fixtures
-import BeamcProofs.Mach.SelectFunctionCfg
-import BeamcProofs.Mach.SelectCfg
-import BeamcProofs.Mach.SelectEdges
-import BeamcProofs.Mach.SelectArith
-import BeamcProofs.Mach.SelectFinal
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -16,9 +11,11 @@ set_option cbv.maxSteps 2000000
 open WitnessFixture
 open scoped BeamcProofs.Mach.SelectRefinement.SelectorEvaluation BeamcProofs.Mach.SelectRefinement.WitnessFixture
 
-def subtractEntry : ssa.SsaBlock :=
+def SubtractFixture.subtractEntry : ssa.SsaBlock :=
   ⟨0#u32, alloc.vec.Vec.from [0#u32, 1#u32, 2#u32] (by scalar_tac), alloc.vec.Vec.new _,
     .Branch 0#u32 1#u32 (alloc.vec.Vec.new _) 2#u32 (alloc.vec.Vec.new _)⟩
+
+open SubtractFixture
 
 private def subtractYes : ssa.SsaBlock :=
   ⟨1#u32, alloc.vec.Vec.new _,
@@ -29,7 +26,7 @@ private def subtractNo : ssa.SsaBlock :=
   ⟨2#u32, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
     .Return (alloc.vec.Vec.from [1#u32] (by scalar_tac))⟩
 
-def subtractFunc : ssa.SsaFunction :=
+def SubtractFixture.subtractFunc : ssa.SsaFunction :=
   ⟨0#u32, 0#u32, 1#u32, 3#u16, .UnboxedWorker,
     alloc.vec.Vec.from [.Bool, .I64, .I64] (by scalar_tac),
     alloc.vec.Vec.from [.I64] (by scalar_tac),
@@ -49,7 +46,7 @@ def subtractAssignment : witness.FuncRegAllocWitness :=
 def subtractWitnesses : Slice witness.FuncRegAllocWitness :=
   Slice.from [subtractAssignment] (by scalar_tac)
 
-def subtractLive : lower_rt.Liveness :=
+def SubtractFixture.subtractLive : lower_rt.Liveness :=
   ⟨alloc.vec.Vec.from [0#u32, 0#u32, 2#u32, 3#u32] (by scalar_tac),
     alloc.vec.Vec.from [1#u32, 2#u32, 1#u32] (by scalar_tac)⟩
 
@@ -57,10 +54,10 @@ private def subtractLocs : alloc.vec.Vec (Option witness.PhysLoc) :=
   alloc.vec.Vec.from [some (.Reg 1#u8), some (.Reg 0#u8), some (.Reg 2#u8), some (.Reg 1#u8)]
     (by scalar_tac)
 
-theorem subtractLiveRun : lower_rt.compute_liveness subtractFunc = ok subtractLive := by
+theorem SubtractFixture.subtractLiveRun : lower_rt.compute_liveness subtractFunc = ok subtractLive := by
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
 
-theorem subtractWebsRun : lower_rt.bs_webs_lv subtractFunc subtractLive = ok webs := by
+theorem SubtractFixture.subtractWebsRun : lower_rt.bs_webs_lv subtractFunc subtractLive = ok webs := by
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
 
 private theorem subtractInterference : mach.validate_regalloc_w_loop2 subtractFunc.id subtractFunc.mod_atom subtractFunc.fun_atom
@@ -109,7 +106,7 @@ private theorem validateSubtract :
   rw [clearRegMarks, subtractInterference, bind_ok]
   rfl
 
-theorem allocateSubtract :
+theorem SubtractFixture.allocateSubtract :
     mach.select_regalloc subtractFunc subtractLive webs .LinuxX86_64 subtractWitnesses =
       ok (.Ok (subtractAssignment, subtractLocs, .Witness)) := by
   have found : mach.find_witness subtractWitnesses subtractFunc.id = ok (some 0#usize) := by
@@ -128,7 +125,7 @@ private def subtractFinal : witness.FuncRegAllocWitness :=
     [(0#u32, .Reg 1#u8), (1#u32, .Reg 0#u8), (2#u32, .Reg 2#u8), (3#u32, .Reg 0#u8)]
     (by scalar_tac)⟩
 
-def subtractFinalLocs : alloc.vec.Vec (Option witness.PhysLoc) :=
+def SubtractFixture.subtractFinalLocs : alloc.vec.Vec (Option witness.PhysLoc) :=
   alloc.vec.Vec.from [some (.Reg 1#u8), some (.Reg 0#u8), some (.Reg 2#u8), some (.Reg 0#u8)]
     (by scalar_tac)
 
@@ -196,7 +193,7 @@ local cbv_simproc ↓ trySubtractRecolor (mach.try_recolor _ _ _ _ _ _ _ _ _ _ _
   let some (_, _, rhs) := (← inferType proof).eq? | return .rfl
   return .step rhs proof
 
-theorem recolorSubtract (phantom : Slice Bool) :
+theorem SubtractFixture.recolorSubtract (phantom : Slice Bool) :
     mach.recolor subtractFunc subtractLive webs .LinuxX86_64 subtractAssignment subtractLocs phantom =
       ok (subtractFinal, subtractFinalLocs) := by
   rcases System.Platform.numBits_eq with h | h
@@ -218,7 +215,7 @@ def subtractMach : mach.PhysMachFunction :=
     jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
     regalloc := subtractFinal, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
 
-def subtractPlan : mach.Plan :=
+def SubtractFixture.subtractPlan : mach.Plan :=
   let falseRows := fixtureVec [false, false, false, false]
   let noFuse := core.num.Usize.MAX
   let noRaw := core.num.U32.MAX
@@ -233,8 +230,8 @@ def subtractPlan : mach.Plan :=
     npred := fixtureVec [0#u32, 1#u32, 1#u32]
     last_pred := fixtureVec [noFuse, 0#usize, 0#usize] }
 
-theorem subtractPlanRun :
-    mach.make_plan subtractFunc webs subtractFinalLocs .LinuxX86_64 subtractProgram.literals.deref false =
+theorem SubtractFixture.subtractPlanRun :
+    mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64 subtractProgram.literals.deref false =
       ok subtractPlan := by fixture_run
 
 end BeamcProofs.Mach.SelectRefinement

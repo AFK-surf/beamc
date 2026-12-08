@@ -1,10 +1,5 @@
 import BeamcProofs.Mach.SelectWitness.Subtract.Blocks
-import BeamcProofs.Mach.SelectWitness.Fixtures
-import BeamcProofs.Mach.SelectFunctionCfg
-import BeamcProofs.Mach.SelectCfg
-import BeamcProofs.Mach.SelectEdges
-import BeamcProofs.Mach.SelectArith
-import BeamcProofs.Mach.SelectFinal
+import BeamcProofs.Mach.SelectFunction
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -14,7 +9,7 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2500000
 set_option cbv.maxSteps 2000000
 
-open WitnessFixture
+open WitnessFixture SubtractFixture
 open scoped BeamcProofs.Mach.SelectRefinement.SelectorEvaluation BeamcProofs.Mach.SelectRefinement.WitnessFixture
 
 section
@@ -105,17 +100,6 @@ private def subtractEntryStart : mach.Sel :=
     ops := alloc.vec.Vec.new _
     cold := alloc.vec.Vec.new _
     save_off := alloc.vec.Vec.from (List.replicate 64 (-1)#i32) (by simp; scalar_tac) }
-
-private theorem subtractEntryInit :
-    selectFunctionInit subtractProgram 0#usize .LinuxX86_64 subtractWitnesses
-      (Slice.from [true] (by scalar_tac)) false =
-      ok (subtractEntryStart, subtractLive, subtractSafepointRows, alloc.vec.Vec.new _) := by
-  have low : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
-      subtractProgram.functions 0#usize = ok ⟨subtractFunc, alloc.vec.Vec.new _⟩ :=
-    BeamcProofs.Sim.vec_index_at _ _ _ rfl
-  simp only [selectFunctionInit, low, bind_ok, subtractLiveRun, subtractWebsRun, allocateSubtract,
-    subtractPlanRun]
-  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
 
 private def subtractGrowCheck : List mach.MachOp :=
   stackGrowCheck mach.X86_REGS (-40)#i32 4#u32 5#u32
@@ -324,6 +308,9 @@ theorem select_subtract_if :
     BeamcProofs.Sim.vec_index_at _ _ _ rfl
   simp only [mach.select_function, read, bind_ok, subtractLiveRun, subtractWebsRun, allocateSubtract,
     core.result.Result.Insts.CoreOpsTry.branch]
+  change Std.bind (mach.make_plan subtractFunc webs _ .LinuxX86_64 subtractProgram.literals.deref false) _ = _
+  rw [subtractPlanRun, bind_ok]
+  simp only [recolorSubtract, bind_ok]
   rcases System.Platform.numBits_eq with h | h
   all_goals
     have prologue := subtractPrologueRun
@@ -331,9 +318,9 @@ theorem select_subtract_if :
     conv_lhs at prologue => cbv
     conv_lhs at blocks => cbv
     conv_lhs => cbv
-    simp only [prologue, bind_tc_eq, bind_ok]
+    simp only [prologue, bind_ok]
     conv_lhs => cbv
-    simp only [blocks, bind_tc_eq, bind_ok]
+    simp only [blocks, bind_ok]
     (conv_lhs => cbv) <;> (first | rfl | (conv_rhs => cbv))
 
 end
