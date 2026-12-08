@@ -10,7 +10,8 @@
 #    `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
 #    `#eval`, `ofReduceBool`, `sorryAx`, `trustCompiler`, or `decide +native`. Generated
 #    models in `proofs/BeamcCore/**` also forbid those constructs except `#eval`.
-# 2. Every proof module must be reachable from the root module.
+# 2. Every proof module must be reachable from the root module. Static and full audits
+#    cap explicit heartbeat settings at 3,000,000 for the proof tree or selected modules.
 # 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
 set -euo pipefail
@@ -40,10 +41,10 @@ done
 python3 - "$HERE" "$MODE" "${modules[@]}" <<'PY'
 import json, os, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
-static = sys.argv[2] == 'static'
-heartbeat_modules = set(sys.argv[3:]) if static else set()
-check_all_heartbeats = static and not heartbeat_modules
-heartbeat_limit = 4_000_000
+mode = sys.argv[2]
+heartbeat_modules = set(sys.argv[3:]) if mode == 'static' else set()
+check_all_heartbeats = mode == 'full' or (mode == 'static' and not heartbeat_modules)
+heartbeat_limit = 3_000_000
 heartbeat_option = re.compile(
     r'(?<!\w)set_option\s+(?:maxHeartbeats|«maxHeartbeats»)\s+(0[xX][\da-fA-F_]+|\d[\d_]*)')
 

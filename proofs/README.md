@@ -8,7 +8,7 @@ bash proofs/scripts/extract.sh        # regenerate proofs/BeamcCore/** (charon +
 bash proofs/scripts/extract.sh --check
 cd proofs && lake build BeamcProofs.Abi   # one module (incremental, seconds when unchanged)
 bash proofs/scripts/audit.sh          # static scan + full build + `#print axioms` of every constant
-bash proofs/scripts/audit.sh --static # static scan with a 4M heartbeat ceiling across BeamcProofs
+bash proofs/scripts/audit.sh --static # static scan with a 3M heartbeat ceiling across BeamcProofs
 ```
 
 ## Import preflight
