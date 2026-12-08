@@ -335,8 +335,74 @@
       "rev": "e4ccc06f9a4aeeed774a3d83c38cf50d5fdbe94e",
       "runner": "exunit",
       "weight": 5,
-      "expected_min_tests": 1,
-      "has_nif": false
+      "expected_min_tests": 735,
+      "has_nif": false,
+      "skip_tests": [
+        {
+          "test": "test local httpbin 200 response",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test local httpbin POST body",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test local httpbin POST body streaming",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test local httpbin pipelining",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test local httpbin chunked with no chunks",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test local httpbin chunked with single chunk",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test local httpbin chunked with multiple chunks",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test TCP - h2c prior knowledge",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test httpbin.org GET /user-agent",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test httpbin.org GET /image/png",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test httpbin.org ping",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test protocol selection SSL - select HTTP1",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test protocol selection SSL - select HTTP2",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test httpbin.org keep alive",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test httpbin.org SSL with missing CA cacertfile",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        },
+        {
+          "test": "test httpbin.org SSL, path, long body",
+          "reason": "needs a local httpbin (docker) or the public httpbin.org; no network in crater"
+        }
+      ]
     },
     {
       "id": "nimble_parsec",
@@ -390,8 +456,38 @@
       "rev": "f6cb9a9d8d001ed3a5e011312e7bd4726d7f124e",
       "runner": "exunit",
       "weight": 6,
-      "expected_min_tests": 1,
-      "has_nif": false
+      "expected_min_tests": 690,
+      "has_nif": false,
+      "skip_tests": [
+        {
+          "test": "test an exception is raised at compile time if a plug with no call/2 function is plugged",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test validates the json decoder (expressed as a module)",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test define a behaviour with a default implementation",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test error is raised with expected message when no routes are defined",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test does not delegate to connections' adapter's chunk/2 when called with an empty chunk",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test raises an exception if :from isn't a binary or an atom",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        },
+        {
+          "test": "test compile and runtime init modes",
+          "reason": "defines and compiles an Elixir module at test runtime (elixir_compiler); runtime code compilation/loading is out of scope for closed-world AOT"
+        }
+      ]
     },
     {
       "id": "plug_crypto",
