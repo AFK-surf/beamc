@@ -4,7 +4,7 @@ import BeamcProofs.Opt.Extracted.WellFormed
 import BeamcProofs.Opt.Extracted.FactReadScope
 import BeamcProofs.Opt.Extracted.SinkSimulation
 import BeamcProofs.Opt.Extracted.GvnStage
-import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
+import BeamcProofs.Opt.Extracted.LicmStage
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
@@ -167,6 +167,18 @@ theorem LicmDriverSite.of_checked {World : Type} {ctx : DriverProjection World}
     (Gvn.production_block_rpo_length ordered successors).trans_lt (rows ▸ rowsFit)
   exact ⟨⟨lowered, ⟨verify_all_function verified stored, bounds.instructions _ (List.mem_of_getElem? stored),
     rowsFit, orderFits, segmentsFit, nonempty, graphFits, typesFit⟩, external, quiet, runtimeLink, entry⟩⟩
+
+/-- The scalar driver can use the checked candidate shapes at an actual
+LICM round without supplying a runtime silence proof. -/
+theorem LicmDriverSite.of_static {World : Type} {ctx : DriverProjection World}
+    {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    {round : HoistRound i p q facts next}
+    (lowered : LinkedHoistRound round (ctx.program p) (ctx.program q) (ctx.external p))
+    (domain : HoistRoundDomain round) (constants : Licm.ConstantCandidates round)
+    (external : ReferenceExternalEntries p (ctx.external p))
+    (runtimeLink : (ctx.program p).RuntimeLinked runtime) (entry : DriverCall ctx p q) :
+    Nonempty (LicmDriverSite ctx runtime round) :=
+  ⟨⟨lowered, domain, external, constants.silence, runtimeLink, entry⟩⟩
 
 private theorem LicmDriverSite.refines {World : Type} {ctx : DriverProjection World}
     {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
