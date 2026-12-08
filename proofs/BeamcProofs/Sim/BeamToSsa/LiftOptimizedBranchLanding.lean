@@ -4,7 +4,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
-import BeamcProofs.Sim.BeamToSsa.LiftEdgeLabel
+import BeamcProofs.Sim.BeamToSsa.LiftHandlerEntry
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 
@@ -295,12 +295,14 @@ theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
 
 open scoped LiftOptimizedEcho.Fixture.Evaluation in
 /-- The select's production edge lands on its destination label. The
-destination block start, live registers and handler stack come from the
-generic `FramePlacement.edge_label`; the fixture supplies the concrete rows. -/
+destination block start and live registers come from the generic
+`FramePlacement.edge_label`, and the destination's entry stack from the
+handler analysis through `edge_label_analysed`. The fixture supplies the
+concrete rows and the analysis run. -/
 theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (literals : plan.literals.val = []) (hit : Bool) :
     LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (beamState hit 2).frame (ssaState hit 3).frame := by
-  obtain ⟨site, st, _, _, ctx, m, fn, vis, base, entry, emittedEq, inputEq, emission⟩ :=
+  obtain ⟨site, st, blockEq, indexEq, ctx, m, fn, vis, base, entry, emittedEq, inputEq, emission⟩ :=
     placement plan mc literals hit .branch
   have fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val := by
     rw [emittedEq]; with_unfolding_all decide
@@ -310,11 +312,46 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
     rw [st, inputEq]
     rcases System.Platform.numBits_eq with bits | bits <;> rcases inside with rfl | rfl
     all_goals finish_lift_reduction
+  -- The handler analysis, run from the cursor's tables with an empty entry
+  -- table, records the cursor's entry table.
+  have run : BeamcCore.Lift.ssa.lift.FnLift.handler_analysis { site.state with entry_state := alloc.vec.Vec.new _ }
+      site.lifted.input = ok (.Ok (), site.state) := by
+    rw [st, inputEq]
+    rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      first | with_unfolding_all rfl | finish_lift_reduction
+  have analysed := (LiftHandlerAnalysis.analysis_facts rfl
+    (by rw [st]; change 4 ≤ U32.max; scalar_tac) run).2
+  have plain : ∀ j : Usize, (2#usize).val ≤ j.val → j.val < site.bytecode.val → LiftHandlerEntry.Plain site.state j := by
+    intro j lo hi
+    rw [indexEq] at hi
+    obtain rfl : j = 2#usize := UScalar.eq_of_val_eq (by
+      change 2 ≤ j.val at lo
+      change j.val < 3 at hi
+      change j.val = 2
+      omega)
+    refine ⟨echoEffect, ?_, rfl, rfl⟩
+    rw [st]
+    rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      first | with_unfolding_all rfl | finish_lift_reduction
+  have selected : BeamcCore.Lift.ssa.lift.FnLift.eff site.state site.bytecode =
+      ok { echoEffect with uses := vec [0#u32], edges := vec [4#u32, 3#u32], terminator := true } := by
+    rw [st, indexEq]
+    rcases System.Platform.numBits_eq with bits | bits
+    all_goals
+      conv_lhs => cbv
+      first | with_unfolding_all rfl | finish_lift_reduction
   cases hit
-  · refine LiftMixed.FramePlacement.edge_label site (dest := 2#usize) (label := 4#usize) (id := 3#u32)
+  · refine LiftHandlerEntry.edge_label_analysed site (dest := 2#usize) (label := 4#usize) (id := 3#u32)
       (before := Site.defaultMove.prefixRow) (original := Site.defaultMove.original)
       (instruction := ⟨1#u16, vec [.Unsigned 4#u64]⟩) (writes := []) fits (edge 2#usize (.inl rfl)) (emission .defaultMove) (by rfl) rfl (by rfl) (by rfl) rfl
-      (by rw [emittedEq]; rfl) ?_ (by rw [st]; rfl) ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
+      (by rw [emittedEq]; rfl) ?_ analysed rfl rfl rfl (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
+      (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) plain
+      (by rw [indexEq]; change 3 < 4; omega) selected rfl (k := 0) rfl
+      ⟨2#u32, by rw [st]; rfl, by with_unfolding_all decide, rfl⟩ ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
       (by rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [m]; rfl) rfl
       rfl rfl ?_ rfl rfl
     · rw [emittedEq, ← visitedRows]
@@ -327,10 +364,13 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
       obtain rfl := Option.some.inj (row.symm.trans rfl)
       rw [fn, base]
       with_unfolding_all rfl
-  · refine LiftMixed.FramePlacement.edge_label site (dest := 3#usize) (label := 7#usize) (id := 4#u32)
+  · refine LiftHandlerEntry.edge_label_analysed site (dest := 3#usize) (label := 7#usize) (id := 4#u32)
       (before := Site.hitMove.prefixRow) (original := Site.hitMove.original)
       (instruction := ⟨1#u16, vec [.Unsigned 3#u64]⟩) (writes := []) fits (edge 3#usize (.inr rfl)) (emission .hitMove) (by rfl) rfl (by rfl) (by rfl) rfl
-      (by rw [emittedEq]; rfl) ?_ (by rw [st]; rfl) ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
+      (by rw [emittedEq]; rfl) ?_ analysed rfl rfl rfl (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
+      (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) plain
+      (by rw [indexEq]; change 3 < 4; omega) selected rfl (k := 1) rfl
+      ⟨3#u32, by rw [st]; rfl, by with_unfolding_all decide, rfl⟩ ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
       (by rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [m]; rfl) rfl
       rfl rfl ?_ rfl rfl
     · rw [emittedEq, ← visitedRows]
