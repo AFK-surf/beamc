@@ -85,7 +85,8 @@ theorem cfg_pos {p q : Nat} {writes : List Nat} (inside : code.cfg.contains p) (
       (∀ x, (∃ blk, f.blocks.val[u.1]? = some blk ∧ blk.instrs.val[u.2]? = some x) →
         w = (u.1, u.2 + 1) → writes = (verifierDestinations x).map (CoreToFullSsa.slot code.entry.params.val)) ∧
       ∀ v, CoreToFullSsa.slot code.entry.params.val v ∈ writes →
-        (∃ blk x, f.blocks.val[u.1]? = some blk ∧ blk.instrs.val[u.2]? = some x ∧ v ∈ verifierDestinations x) ∨
+        (∃ blk x, f.blocks.val[u.1]? = some blk ∧ blk.instrs.val[u.2]? = some x ∧ v ∈ verifierDestinations x ∧
+          w = (u.1, u.2 + 1)) ∨
         (∃ blk, f.blocks.val[w.1]? = some blk ∧ v ∈ blk.params.val) := by
   have notSlot {v : ssa.ValId} {list : List ssa.ValId}
       (member : CoreToFullSsa.slot code.entry.params.val v ∈ list.map (CoreToFullSsa.slot code.entry.params.val)) :
@@ -107,7 +108,7 @@ theorem cfg_pos {p q : Nat} {writes : List Nat} (inside : code.cfg.contains p) (
       cases Option.some.inj atX
       exact wrote
     · rw [wrote] at member
-      exact .inl ⟨blk, instr, rowAt, colAt, notSlot member⟩
+      exact .inl ⟨blk, instr, rowAt, colAt, notSlot member, rfl⟩
   · have colInside := (List.getElem?_eq_some_iff.mp colAt).1
     have inside' := (List.getElem?_eq_some_iff.mp rowAt).1
     have blkIs := (List.getElem?_eq_some_iff.mp rowAt).2
@@ -290,7 +291,7 @@ theorem TupleSite.fresh_history (unique : UniqueDefs g) (inScope : PScoped g)
       · -- neither writes the tuple or the destination
         have notWritten : ∀ v, (v = t ∨ v = d) → CoreToFullSsa.slot code.entry.params.val v ∉ writes := by
           intro v which member
-          rcases writesFrom v member with ⟨blk, x, at_, atX, vIn⟩ | ⟨blk, at_, param⟩
+          rcases writesFrom v member with ⟨blk, x, at_, atX, vIn, _⟩ | ⟨blk, at_, param⟩
           · have defines : Defines g v u0.1 (some u0.2) := ⟨blk, x, at_, atX, vIn⟩
             rcases which with rfl | rfl
             · obtain ⟨sameB, sameP⟩ := SinkLayout.Defines.unique unique defines site.defines_call
