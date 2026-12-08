@@ -22,7 +22,6 @@ open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.FullPassSound.Gvn
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
-open MergeBlocksPreds (sideExit armTargets)
 open SinkLayout (UniqueDefs Defines)
 
 variable {World : Type}
