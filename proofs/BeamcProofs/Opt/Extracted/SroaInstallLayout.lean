@@ -4,9 +4,9 @@ import BeamcProofs.Opt.Extracted.SroaInstall
   The program layout of installing a wrapper.
 
   Installing the wrapper replaces the original function, at its table index
-  and linker base, by the shorter wrapper with the same header
+  and linker base, by the wrapper with the same header
   (`AppliedOne.replacement`). The functions of the module placed after it
-  move back by the difference, everything else stays (`AppliedOne.layout`,
+  move by the difference in size, everything else stays (`AppliedOne.layout`,
   a map on the PCs outside the original function). Every unchanged function,
   the appended worker included, is linked at its moved base like before
   (`AppliedOne.relocation`), and the closure and export tables move their
@@ -84,7 +84,7 @@ abbrev AppliedOne.originalEnd : Nat := blockPc out.original out.base out.origina
 abbrev AppliedOne.wrapperEnd : Nat := blockPc out.wrapper out.base out.wrapper.blocks.val.length
 
 /-- The PC layout of installing the wrapper: later code of the module moves
-back to the end of the wrapper. -/
+to follow the end of the wrapper. -/
 def AppliedOne.layout : PcLayout := fun m pc =>
   if m = out.original.mod_atom.val ∧ out.originalEnd ≤ pc then out.wrapperEnd + (pc - out.originalEnd) else pc
 

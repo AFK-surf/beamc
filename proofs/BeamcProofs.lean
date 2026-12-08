@@ -239,6 +239,7 @@ import BeamcProofs.Opt.Extracted.SroaEditLayout
 import BeamcProofs.Opt.Extracted.SroaEditCode
 import BeamcProofs.Opt.Extracted.SroaInstallLayout
 import BeamcProofs.Opt.Extracted.SroaApplicationCode
+import BeamcProofs.Opt.Extracted.SroaReturnWindow
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.Extracted.UnboxCertain
