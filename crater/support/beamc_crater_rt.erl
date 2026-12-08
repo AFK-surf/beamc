@@ -118,7 +118,7 @@ run_kind(exunit, #{modules := Mods} = Cfg) ->
               {formatters, ['Elixir.BeamcCraterExUnitFormatter']},
               {exclude, Exclude}
               | proplists:delete(exclude, Base)],
-    Helper = run_test_helper(maps:get(test_helper_module, Cfg, nil)),
+    Helper = run_test_helper(maps:get(test_helper_module, Cfg, nil), Exclude),
     'Elixir.ExUnit':start(Config),
     Ret = 'Elixir.ExUnit':run(Mods),
     receive
@@ -128,11 +128,13 @@ run_kind(exunit, #{modules := Mods} = Cfg) ->
     end.
 
 %% Side effects of test/test_helper.exs (compiled by prep_exunit.exs). Its own
-%% ExUnit.start/1 must not arm autorun; the crater configuration is applied after it.
-run_test_helper(nil) -> #{};
-run_test_helper(Mod) ->
+%% ExUnit.start/1 must not arm autorun. Exclusions must be visible to setup code
+%% that checks ExUnit.configuration/0 before it starts fixtures.
+run_test_helper(nil, _) -> #{};
+run_test_helper(Mod, Exclude) ->
     _ = application:load(ex_unit),
     ok = application:set_env(ex_unit, autorun, false),
+    ok = application:set_env(ex_unit, exclude, Exclude),
     try Mod:run() of
         _ -> #{test_helper => ok}
     catch C:R:St -> #{test_helper => fmt({C, R, St})}

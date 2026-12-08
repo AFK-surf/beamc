@@ -33,6 +33,7 @@
       "weight": 2,
       "expected_min_tests": 115,
       "has_nif": false,
+      "keep_apps": ["mnesia"],
       "skip_tests": [
         {
           "test": "gproc_remote_tests",
@@ -455,8 +456,14 @@
       "rev": "79d97f0bb040b4e77a04efbe5b140d81faba7a39",
       "runner": "exunit",
       "weight": 2,
-      "expected_min_tests": 1,
-      "has_nif": false
+      "expected_min_tests": 88,
+      "has_nif": false,
+      "exclude_tags": [
+        {
+          "tag": "clustered",
+          "reason": "starts four distributed Erlang peer nodes in test_helper; Crater uses one closed-world executable"
+        }
+      ]
     },
     {
       "id": "plug",

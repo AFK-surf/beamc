@@ -47,7 +47,7 @@ ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 REF_RE = re.compile(r"^(?!.*\.\.)(?!-)[A-Za-z0-9._/-]{1,128}$")
 REQUIRED = ("id", "ecosystem", "tier", "repo", "rev", "runner", "weight", "expected_min_tests",
             "has_nif")
-OPTIONAL = ("subdir", "keep_apps", "keep_modules", "extra_env", "skip_tests", "notes")
+OPTIONAL = ("subdir", "keep_apps", "keep_modules", "extra_env", "skip_tests", "exclude_tags", "notes")
 CATEGORIES = ("pass", "beamc_compile_error", "link_error", "undef", "nif_error",
               "runtime_crash", "test_fail", "zero_tests", "missing_marker", "timeout",
               "count_mismatch", "adapter_fail", "upstream_fail")
@@ -188,6 +188,13 @@ def validate_manifest(pkgs: list[dict]) -> None:
         elif p.get("ecosystem") != "elixir" and p.get("runner") != "ct" and \
                 any(":" in str(s["test"]) for s in skips):
             errors.append(f"{where}: skip_tests supports whole modules only (no mod:fun entries)")
+        tags = p.get("exclude_tags", [])
+        if not isinstance(tags, list) or not all(
+                isinstance(s, dict) and isinstance(s.get("tag"), str) and ID_RE.fullmatch(s["tag"])
+                and isinstance(s.get("reason"), str) and s["reason"].strip() for s in tags):
+            errors.append(f"{where}: exclude_tags entries need tag and reason")
+        elif tags and p.get("runner") != "exunit":
+            errors.append(f"{where}: exclude_tags is only supported for ExUnit")
     if errors:
         raise ManifestError("\n".join(errors))
 
@@ -516,11 +523,15 @@ class Tools:
                                "natively without it")
         return path
 
-    def lib_ebins(self, apps) -> list[Path]:
-        out = []
+    def lib_roots(self) -> list[Path]:
         roots = [Path(self.otp_root) / "lib"] if self.otp_root else []
         if self.elixir:
             roots.append(Path(os.path.realpath(self.elixir)).parent.parent / "lib")
+        return roots
+
+    def lib_ebins(self, apps) -> list[Path]:
+        out = []
+        roots = self.lib_roots()
         for app in apps:
             found = None
             for r in roots:
@@ -531,6 +542,38 @@ class Tools:
             if found:
                 out.append(found)
         return out
+
+    def app_dependencies(self, specs: dict[str, Path]) -> dict[str, list[str]]:
+        files = ",".join(erl_binary(str(path)) for path in specs.values())
+        # Ask OTP to parse resource terms, including quoted atoms and multiline lists.
+        keys = "[applications,included_applications,optional_applications]"
+        expr = (
+            "json:encode(maps:from_list([{atom_to_binary(App), "
+            "[atom_to_binary(Dep) || Key <- " + keys + ", "
+            "Dep <- proplists:get_value(Key, Props, [])]} "
+            "|| File <- [" + files + "], "
+            "{ok,[{application,App,Props}]} <- [file:consult(File)]]))"
+        )
+        return json.loads(erl_value(self.need("erl"), expr))
+
+    def app_closure_dirs(self, package_dirs: list[Path], roots) -> list[Path]:
+        package_specs = app_spec_paths(package_dirs)
+        installed_dirs = [d for root in self.lib_roots()
+                          for d in sorted(root.glob("*/ebin"), reverse=True)]
+        installed = app_spec_paths(installed_dirs)
+        specs = package_specs | {app: path for app, path in installed.items()
+                                 if app not in package_specs}
+        dependencies = self.app_dependencies(specs)
+        pending = list(dict.fromkeys([*roots, *package_specs]))
+        seen, dirs = set(), {}
+        for app in pending:
+            if app in seen:
+                continue
+            seen.add(app)
+            pending.extend(dependencies.get(app, ()))
+            if app in installed and app not in package_specs:
+                dirs[installed[app].parent] = None
+        return list(dirs)
 
 
 def module_of(beam: Path) -> str:
@@ -552,6 +595,10 @@ def erl_binary(text: str) -> str:
 
 def erl_atom(a: str) -> str:
     return "'" + a.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def exclude_tags(pkg: dict) -> list[str]:
+    return [entry["tag"] for entry in pkg.get("exclude_tags", [])]
 
 
 def eunit_test_modules(index_lines: list[str], allowed: set[str] | None) -> list[str]:
@@ -683,7 +730,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
                 return {"error": "host_build", "timeout": r["timeout"]}
         test_out = work / "test_ebin"
         term_file = work / "prep.term"
-        r = run([tools.mix, "run", "--no-start", SUPPORT / "prep_exunit.exs", test_out, term_file],
+        r = run([tools.mix, "run", SUPPORT / "prep_exunit.exs", test_out, term_file, *exclude_tags(pkg)],
                 pdir, log, DEADLINES["host_build"], menv)
         if r["rc"] != 0 or not term_file.is_file():
             return {"error": "adapter_prep", "timeout": r["timeout"]}
@@ -755,9 +802,11 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
         cfg = ("maps:merge(" + prep_term[:-1] + ", #{kind => exunit, skip_tests => [" + skip_names
                + "], apps => [" +
                ",".join(erl_atom(a) for a in apps + pkg.get("keep_apps", [])) + "]})")
-    cfg = "maps:put(app_specs, [" + ",\n".join(app_spec_terms(
-        list(app_dirs) + (tools.lib_ebins(ELIXIR_APPS) if runner_kind == "exunit" else [])
-        + tools.lib_ebins(OTP_APPS))) + "], " + cfg + ")"
+    library_roots = [*OTP_APPS, *apps, *pkg.get("keep_apps", [])]
+    if runner_kind == "exunit":
+        library_roots.extend(ELIXIR_APPS)
+    lib_dirs = tools.app_closure_dirs(app_dirs, library_roots)
+    cfg = "maps:put(app_specs, [" + ",\n".join(app_spec_terms(app_dirs + lib_dirs)) + "], " + cfg + ")"
     entry_src = write_entry(work, runner_kind, cfg)
     r = run([tools.erlc, "-o", sup_out, entry_src], work, log, 120)
     if r["rc"] != 0:
@@ -766,6 +815,7 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
     beams = beams + support_beams
     return {
         "pdir": pdir, "beams": beams, "app_dirs": app_dirs + [sup_out], "apps": apps,
+        "lib_dirs": lib_dirs,
         "modules": modules, "kind": runner_kind, "host_build_ms": host_ms,
         "input_sha256": input_digest(beams, entry_src),
         "test_helper_error": helper_error,
@@ -776,19 +826,21 @@ def prepare(pkg: dict, work: Path, tools: Tools, log: Path, local_src: Path | No
     }
 
 
+def app_spec_paths(dirs: list[Path]) -> dict[str, Path]:
+    specs = {}
+    for d in dirs:
+        for f in sorted(d.glob("*.app")):
+            specs.setdefault(f.stem, f)
+    return specs
+
+
 def app_spec_terms(dirs: list[Path]) -> list[str]:
     """`.app` resource terms (verbatim Erlang source, first definition wins) embedded in
     the entry, which loads them before it starts the package's applications."""
-    seen, terms = set(), []
-    for d in dirs:
-        for f in sorted(Path(d).glob("*.app")):
-            app = f.stem
-            if app in seen:
-                continue
-            text = f.read_text(errors="replace").strip()
-            if not text.endswith("."):
-                continue
-            seen.add(app)
+    terms = []
+    for f in app_spec_paths(dirs).values():
+        text = f.read_text(errors="replace").strip()
+        if text.endswith("."):
             terms.append(text[:-1] + "\n")
     return terms
 
@@ -855,7 +907,8 @@ def native_cmd(pkg, pdir: Path, tools) -> list:
             cmd.append("CT_SUITES=" + " ".join(suites))
         return cmd
     if eco == "elixir":
-        return [tools.need("mix"), "test", "--seed", "0"]
+        return [tools.need("mix"), "test", "--seed", "0",
+                *[arg for tag in exclude_tags(pkg) for arg in ("--exclude", tag)]]
     return [tools.need("gleam"), "test", "--target", "erlang"]
 
 
@@ -867,13 +920,15 @@ def native_run(pkg, pdir, tools, log) -> dict:
 
 
 def otp_run(prep, tools, log) -> tuple[dict, str]:
-    pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
+    code_dirs = prep["app_dirs"]
+    if prep["kind"] == "exunit":
+        # Later -pa arguments take precedence, so the package can shadow library modules.
+        code_dirs = [*prep["lib_dirs"], *code_dirs]
+    pa = [x for d in code_dirs for x in ("-pa", d)]
     if prep["kind"] == "ct":
         return ct_run_all(prep, log, lambda: [tools.erl, "-noshell", *pa, "-eval",
                                               ct_eval(prep.get("ct_hooks", ()))],
                           None, "otp")
-    if prep["kind"] == "exunit":
-        pa += [x for d in tools.lib_ebins(ELIXIR_APPS) for x in ("-pa", d)]
     if log.exists():
         log.unlink()
     out = run([tools.erl, "-noshell", *pa, "-eval", ENTRY_EVAL],
@@ -987,11 +1042,12 @@ def boot_script(tools) -> Path:
 KERNEL_ENTRY = "init:boot/1"
 
 
-def run_argv(exe) -> list:
+def run_argv(exe, eval_expr=ENTRY_EVAL, code_args=()) -> list:
     """The executable's command line. It boots the script the executable carries (the
     release root on disk is only where OTP's priv directories are), then evaluates what
-    the OTP truth run does."""
-    return [exe, "-boot", "/__beamrt__/bin/start", "-noshell", "-eval", ENTRY_EVAL]
+    the OTP truth run does. The stock erl launcher supplies progname to init."""
+    return [exe, "-boot", "/__beamrt__/bin/start", "-progname", "erl", "-noshell",
+            *code_args, "-eval", eval_expr]
 
 
 def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path, label: str,
@@ -1002,18 +1058,10 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     bdir.mkdir(parents=True)
     exe = bdir / "crater_exe"
     clog = bdir / "compile.log"
-    otp_apps = OTP_APPS
     # Every module of the OTP applications, and all of erts (init, erl_prim_loader and the
     # other preloaded modules the boot needs): the kernel is the real one.
-    otp_beams = [b for d in tools.lib_ebins(otp_apps) for b in sorted(d.glob("*.beam"))
-                 if b.name not in OTP_OMIT]
-    otp_beams += [b for d in tools.lib_ebins(("erts",)) for b in sorted(d.glob("*.beam"))
-                  if b.name not in OTP_OMIT]
-    extra_dirs = []
-    if prep["kind"] == "exunit":
-        ex = tools.lib_ebins(ELIXIR_APPS)
-        extra_dirs = ex
-        otp_beams += [b for d in ex for b in sorted(d.glob("*.beam"))]
+    otp_beams = [b for d in prep["lib_dirs"] + tools.lib_ebins(("erts",))
+                 for b in sorted(d.glob("*.beam")) if b.name not in OTP_OMIT]
     # Package inputs shadow OTP modules of the same name (first occurrence wins).
     seen, inputs = set(), []
     for b in prep["beams"] + otp_beams:
@@ -1039,7 +1087,7 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
     keep_apps = list(prep["apps"]) + list(pkg.get("keep_apps", []))
     if keep_apps:
         cmd += ["--keep-app", ",".join(keep_apps)]
-    for d in list(prep["app_dirs"]) + list(tools.lib_ebins(otp_apps)) + extra_dirs:
+    for d in prep["app_dirs"] + prep["lib_dirs"]:
         cmd += ["--app-dir", d]
     cmd += inputs
     c = run(cmd, work, clog, DEADLINES["beamc_compile"])
@@ -1074,8 +1122,7 @@ def beamc_build_and_run(pkg, prep, tools, beamc: Path, runtime: Path, work: Path
         # resource files are found the same way.
         pa = [x for d in prep["app_dirs"] for x in ("-pa", d)]
         def argv():
-            return [exe, "-boot", "/__beamrt__/bin/start", "-noshell", *pa,
-                    "-eval", ct_eval(prep.get("ct_hooks", ()))]
+            return run_argv(exe, ct_eval(prep.get("ct_hooks", ())), pa)
         r, text = ct_run_all(prep, rlog, argv, scrubbed_env(run_env), label,
                              DEADLINES["beamc_run"])
     else:
