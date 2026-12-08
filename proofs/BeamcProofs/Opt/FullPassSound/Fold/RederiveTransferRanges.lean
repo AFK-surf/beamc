@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.EdgeRanges
 import BeamcProofs.Opt.FullPassSound.Fold.PrimitiveTransfer
 import BeamcProofs.Opt.FullPassSound.Fold.DivisionFacts
 import BeamcProofs.Opt.FullPassSound.Fold.RemainderFacts
+import BeamcProofs.Opt.FullPassSound.Fold.BitwiseFacts
 import BeamcProofs.Opt.FullPassSound.Fold.RederiveInstructions
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -70,8 +71,12 @@ private theorem usual_remainder_fact_range {left right result : witness.ValFact}
       ⟨le_rfl, leftFits.2.1⟩ ⟨le_rfl, rightFits.2.1⟩ ran).2
 
 private theorem prim_fact_range {op : ssa.PrimOp} {args : Slice ssa.ValId} {vals : Slice witness.ValFact}
-    {result : witness.ValFact} (supported : ∀ unit flags, op ≠ .BsGet .Integer unit flags)
+    {result : witness.ValFact}
+    (valsFit : ∀ fact ∈ vals.val, FactWellFormed fact)
+    (supported : ∀ unit flags, op ≠ .BsGet .Integer unit flags)
     (computed : opt.facts.prim_fact op args vals = ok result) : FactWellFormed result := by
+  have validArg {id fact} (read : opt.facts.get vals id = ok fact) : FactWellFormed fact :=
+    get_fact_range valsFit read
   cases op <;> try (cases Result.ok_injective computed; trivial)
   case TypeTest =>
     simp only [opt.facts.prim_fact] at computed
@@ -88,9 +93,45 @@ private theorem prim_fact_range {op : ssa.PrimOp} {args : Slice ssa.ValId} {vals
       exact well_formed_bool read
     · cases Result.ok_injective computed
       trivial
+  case IntBitOp bop =>
+    cases bop with
+    | Band | Bor | Bxor =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, _, _, vf1, hvf1, hbit⟩ := computed
+        exact bit_binary_fact_well_formed (validArg hvf) (validArg hvf1) hbit
+      · cases Result.ok_injective computed; trivial
+    | Bnot =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, hbnot⟩ := computed
+        exact bnot_fact_well_formed (validArg hvf) hbnot
+      · cases Result.ok_injective computed; trivial
+    | Shl k | Sar k =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok, lift, bind_ok] at computed
+        obtain ⟨_, _, vf, hvf, hsh⟩ := computed
+        have hkFit : FactWellFormed (.SmallInt (UScalar.hcast .I64 k) (UScalar.hcast .I64 k)) := by
+          have hkVal : (UScalar.hcast .I64 k : I64).val = k.val := by
+            rw [UScalar.hcast_val_eq]
+            have hlt : k.val < 2 ^ 8 := by scalar_tac
+            change ((k.val : Int).bmod (2 ^ 64)) = k.val
+            exact Int.bmod_eq_of_le (by omega) (by omega)
+          have hlt : k.val < 2 ^ 8 := by scalar_tac
+          have hfix1 : fixMin = -(2 ^ 59 : Int) := rfl
+          have hfix2 : fixMax = 2 ^ 59 - 1 := rfl
+          show fixMin ≤ (UScalar.hcast .I64 k : I64).val ∧
+            (UScalar.hcast .I64 k : I64).val ≤ (UScalar.hcast .I64 k : I64).val ∧
+            (UScalar.hcast .I64 k : I64).val ≤ fixMax
+          omega
+        exact shift_fact_well_formed (validArg hvf) hkFit hsh
+      · cases Result.ok_injective computed; trivial
   case Bif builtin m n =>
-    cases builtin <;> try (cases Result.ok_injective computed; trivial)
-    all_goals
+    cases builtin with
+    | TupleSize | ByteSize | BitSize =>
       simp only [opt.facts.prim_fact, bind_eq_ok] at computed
       obtain ⟨top, checked, same⟩ := computed
       cases Result.ok_injective same
@@ -98,6 +139,29 @@ private theorem prim_fact_range {op : ssa.PrimOp} {args : Slice ssa.ValId} {vals
       show fixMin ≤ (0#i64 : I64).val ∧ (0#i64 : I64).val ≤ top.val ∧ top.val ≤ fixMax
       rw [bound]
       decide
+    | Band | Bor | Bxor =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, _, _, vf1, hvf1, hbit⟩ := computed
+        exact bit_binary_fact_well_formed (validArg hvf) (validArg hvf1) hbit
+      · cases Result.ok_injective computed; trivial
+    | Bsl | Bsr =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, _, _, vf1, hvf1, hsh⟩ := computed
+        exact shift_fact_well_formed (validArg hvf) (validArg hvf1) hsh
+      · cases Result.ok_injective computed; trivial
+    | Bnot =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, hbnot⟩ := computed
+        exact bnot_fact_well_formed (validArg hvf) hbnot
+      · cases Result.ok_injective computed; trivial
+    | Element | Hd | Tl | MathSqrt | Trunc | Rem | Div =>
+      cases Result.ok_injective computed; trivial
   case BsGet kind unit flags =>
     cases kind <;> try (cases Result.ok_injective computed; trivial)
     exact (supported unit flags rfl).elim
@@ -168,7 +232,7 @@ theorem rederive_transfer_ranges {program : Program} {f : ssa.SsaFunction} {base
     intro fact member
     have shape := primitive_outputs run fact member
     split at shape
-    · apply prim_fact_range (computed := shape)
+    · apply prim_fact_range (valsFit := fun x h => tableFits x (by simpa only [FactsCheckProofs.deref_val] using h)) (computed := shape)
       intro unit flags impossible
       subst op
       obtain ⟨body, _, compiled⟩ := code.instruction_at atRow atInstr

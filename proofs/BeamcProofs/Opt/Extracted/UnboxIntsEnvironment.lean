@@ -85,6 +85,9 @@ structure UnboxIntsEnv {p q : ssa.SsaProgram} {fi : Usize}
         edit.analysis.kinds.val[v.val]? = some .Param ∧
         ∃ (bu ku : U32), bu.val = b ∧ ku.val = k ∧
           edit.analysis.defs.val[v.val]? = some (.Param bu ku))
+  hnoBitOrFix : ∀ (v : Nat) (k : opt.unbox.Kind),
+    edit.analysis.kinds.val[v]? = some k →
+    (∀ op l r, k ≠ .BitBin op l r) ∧ (∀ op x, k ≠ .BitUn op x) ∧ k ≠ .Fix
   dom : IntBoxReuseDom edit.analysis.original
   factsInd : Option (IntFactsInductive edit.analysis.original facts fi)
 
@@ -268,8 +271,9 @@ private theorem int_replace_info (edit : IntRewrite p q fi facts updated count)
     (htgt : CoreToFullSsa.program q external = some target) :
     Nonempty (CoreToFullSsa.ProgramReplaceInfo p q fi edit.analysis.original
       { edit.grown with blocks := edit.remapped } external source target) := by
+  obtain ⟨_, hpruned, _, _⟩ := int_rewrite_no_fix edit hpwf
   obtain ⟨_, hfnsLen, hfnsOther, _, _, _, _, hgMeta⟩ :=
-    int_shadows_invariants edit (hpwf.valTypesBound _ edit.analysis.originalAt)
+    int_shadows_invariants edit hpruned (hpwf.valTypesBound _ edit.analysis.originalAt)
   have hqEq : q = { p with functions := p.functions.set fi { edit.grown with blocks := edit.remapped } } := by
     refine edit.install.trans ?_
     congr 1
@@ -308,8 +312,9 @@ theorem buildWith (edit : IntRewrite p q fi facts updated count)
   obtain ⟨info⟩ := int_replace_info edit hpwf hsrc htgt
   obtain ⟨dom⟩ := hpwf.boxReuseDom _ edit.analysis.originalAt
   have hvtB := hpwf.valTypesBound _ edit.analysis.originalAt
+  obtain ⟨_, hpruned, _, hnoBitOrFix⟩ := int_rewrite_no_fix edit hpwf
   obtain ⟨hshLen, _, _, hvtLenLe, hvtPrefix, hshadowAt, hshadowInj, hgMeta⟩ :=
-    int_shadows_invariants edit hvtB
+    int_shadows_invariants edit hpruned hvtB
   have hinitK : edit.analysis.initialKinds.val.length = edit.analysis.original.val_types.val.length := by
     obtain ⟨out, hspec, hval⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
       (alloc.vec.Vec.resize_spec opt.unbox.Kind.Insts.CoreCloneClone
@@ -327,7 +332,7 @@ theorem buildWith (edit : IntRewrite p q fi facts updated count)
     exact hv
   have hclosed := edit.analysis.closed hfetch
   obtain ⟨hrewLen, hrewBlk⟩ := int_blocks_rewrite edit hpwf
-  obtain ⟨hmasksLen0, hmasksIff⟩ := int_masks_invariants edit
+  obtain ⟨hmasksLen0, hmasksIff⟩ := int_masks_invariants edit hpruned
   have hgBlks := edit.current_blocks
   have hmasksLen : edit.masks.val.length = edit.analysis.original.blocks.val.length := by
     rw [hmasksLen0, hgBlks]
@@ -381,7 +386,7 @@ theorem buildWith (edit : IntRewrite p q fi facts updated count)
     entryParamsEq := hentryParamsEq, hgMeta, hvtLenLe, hvtPrefix, hkindLen,
     hkindCl := fun v hv => hkindCl v (by simpa using hv), hclosed,
     hshadowLen := hshLen, hshadowAt, hshadowInj, hrewLen, hrewBlk,
-    hmasksLen, hmasksIff, dom, factsInd
+    hmasksLen, hmasksIff, hnoBitOrFix, dom, factsInd
   }, rfl⟩
 
 /-- Construct `UnboxIntsEnv` purely from `edit`, `hpwf : UnboxIntsProgramWf`, `hsrc`, `htgt`. -/

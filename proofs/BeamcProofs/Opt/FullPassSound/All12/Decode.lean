@@ -273,7 +273,8 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
       (fun run _ lowered {_} runtime valid =>
         let domain := foldChecks run lowered runtime
         domain.replay (valid.destination_facts lowered.code.original ⟨_, _, lowered.linked.sourceTranslation⟩
-          domain.localChecks.verified domain.localChecks.codeFit (foldBuiltinImports run lowered runtime)))
+          domain.localChecks.verified domain.localChecks.codeFit domain.localChecks.edgesFit
+          (foldBuiltinImports run lowered runtime)))
   obtain ⟨external, peepholeTarget, peephole, peepholeEntries, peepholeLowered, peepholeResult⟩ :=
     Fold.production_peephole_program_pass (contract := contract) peepholeExecuted foldLowered foldEntries peepholeClosures
       (fun run coordinates => peepholeLowering run coordinates foldLowered)

@@ -97,12 +97,12 @@ theorem NumericFactRepresentation.of_non_integer_slot {ty : Option ssa.ValType} 
 
 theorem builtin_result_representation {p : ssa.SsaProgram} {f : ssa.SsaFunction} {block : ssa.SsaBlock}
     {dsts args : alloc.vec.Vec ssa.ValId} {intrinsic : ssa.InlineBif} {m n : U32} {fail : Option ssa.BlockId}
-    {dst : ssa.ValId} {value : FullVal} {table : Slice witness.ValFact} {fact : witness.ValFact}
+    {dst : ssa.ValId} {argVals : List FullVal} {value : FullVal} {table : Slice witness.ValFact} {fact : witness.ValFact}
     (slots : BuiltinFactResultSlots p)
     (member : f ∈ p.functions.val) (row : block ∈ f.blocks.val)
     (instruction : .Prim dsts (.Bif intrinsic m n) args fail ∈ block.instrs.val)
     (single : dsts.val = [dst])
-    (correct : BifFactResult intrinsic value)
+    (correct : BifCallResult intrinsic argVals value)
     (learned : opt.facts.prim_fact (.Bif intrinsic m n) args.deref table = ok fact) :
     NumericFactRepresentation f.val_types.val[dst.val]? fact value := by
   by_cases used : UsesBuiltinResultFact intrinsic
@@ -115,13 +115,20 @@ theorem builtin_result_representation {p : ssa.SsaProgram} {f : ssa.SsaFunction}
   have sameDst := (List.cons.inj (single.symm.trans resultAt)).1
   subst result
   apply NumericFactRepresentation.of_boxed_slot typed
-  cases intrinsic <;> try solve | exact False.elim used
-  case MathSqrt =>
+  cases intrinsic with
+  | MathSqrt =>
     obtain ⟨_, rfl⟩ := correct
     exact id
-  all_goals
+  | TupleSize | ByteSize | BitSize =>
     obtain ⟨_, rfl, _, _⟩ := correct
     exact id
+  | Band | Bor | Bxor | Bsl | Bsr =>
+    obtain ⟨_, _, _, rfl⟩ := correct
+    exact id
+  | Bnot =>
+    obtain ⟨_, _, rfl⟩ := correct
+    exact id
+  | _ => exact False.elim used
 
 /-- The numeric meaning of a useful fact is read at an in-scope SSA value. -/
 def ScopedNumericFacts {program : Program} {f : ssa.SsaFunction} {base : Nat}
@@ -198,7 +205,8 @@ theorem ScopedNumericFacts.commit_builtin
     subst first
     have actual : ReferenceSlotValues code runtime fi fi.val dst.val value :=
       ⟨rfl, dst, initial, initialArgs, callers, after, rfl, reached, history, scope, read⟩
+    obtain ⟨argVals, hcall, _⟩ := (builtins site.atRow found single).1 actual
     exact builtin_result_representation slots member (List.mem_of_getElem? site.atRow)
-      (List.mem_of_getElem? found) single (builtins site.atRow found single actual) rule
+      (List.mem_of_getElem? found) single hcall rule
 
 end BeamcProofs.Opt.FullPassSound.Fold

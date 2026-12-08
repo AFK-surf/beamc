@@ -38,7 +38,8 @@ private theorem clone_primitive (op : ssa.PrimOp) :
   cases op <;> simp only [ssa.PrimOp.Insts.CoreCloneClone.clone, cloneWords, cloneBytes,
     cloneRecord, cloneSegments, ssa.TypeTest.Insts.CoreCloneClone.clone,
     ssa.RecordRef.Insts.CoreCloneClone.clone, ssa.CmpOp.Insts.CoreCloneClone.clone,
-    ssa.FloatOp.Insts.CoreCloneClone.clone, ssa.InlineBif.Insts.CoreCloneClone.clone,
+    ssa.FloatOp.Insts.CoreCloneClone.clone, ssa.IntBitOp.Insts.CoreCloneClone.clone,
+    ssa.InlineBif.Insts.CoreCloneClone.clone,
     ssa.BsKind.Insts.CoreCloneClone.clone, lift, bind_ok]
 
 theorem clone_instruction (instruction : ssa.SsaInstr) :

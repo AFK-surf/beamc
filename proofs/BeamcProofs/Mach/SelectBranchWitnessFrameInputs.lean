@@ -17,7 +17,7 @@ theorem frameRun : mach.frame_size_for_csr .LinuxX86_64 0#u32 0#u8 = ok 8#u32 :=
 
 theorem mapPointsRun :
     mach.map_safepoints ⟨subtractFunc, vec []⟩ .LinuxX86_64 plan.consts.deref plan.raw_pos.deref
-      webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false = ok (.Ok (vec [])) := by
+      phantoms.deref webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false = ok (.Ok (vec [])) := by
   selector_eval
 
 theorem webLocRun :

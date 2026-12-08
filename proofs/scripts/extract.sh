@@ -385,30 +385,64 @@ extract_lift() {
   fi
 }
 
-# The production Mach kernels exercise the ABI, SSA and emitter types already
-# owned by other slices. The projection checks and reuses those declarations.
-extract_mach() {
-  local raw="$WORK/out-mach" generated="$WORK/mach" dst="$HERE/BeamcCore/Mach"
-  local llbc="$WORK/mach.llbc" log="$WORK/mach.log"
-  local root args=()
-  for root in validate_regalloc_w reg_allowed freg_allowed find_witness parallel_move \
-    map_safepoints frame_size_for reg_info arg_loc ret_loc \
-    select_function sel_instr sel_term select_and_validate; do
-    args+=(--start-from "crate::mach::$root")
+# Extract one `--opaque`-bounded sub-slice of `crate::mach` into `$WORK/out-mach-<name>`.
+extract_mach_part() {
+  local name="$1" starts="$2" opaques="$3"
+  local raw="$WORK/out-mach-$name" llbc="$WORK/mach-$name.llbc" log="$WORK/mach-$name.log"
+  local sym args=()
+  for sym in $starts; do
+    args+=(--start-from "crate::mach::$sym")
+  done
+  for sym in $opaques; do
+    args+=(--opaque "crate::mach::$sym")
   done
   # The selector clones SSA instructions containing optional operands.
   args+=(--include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
-  if ! aeneas -backend lean -split-files -no-progress-bar -sequential \
-    -dest "$raw" -subdir BeamcCore/Mach -namespace BeamcCore.Mach "$llbc" >>"$log" 2>&1 ||
+  if ! OCAMLRUNPARAM="${OCAMLRUNPARAM:-o=80,O=500,s=2M}" \
+    aeneas -backend lean -split-files -no-progress-bar -sequential \
+      -dest "$raw" -subdir BeamcCore/Mach -namespace BeamcCore.Mach "$llbc" >>"$log" 2>&1 ||
     grep -q 'Error' "$log"; then
     cat "$log" >&2
     return 1
   fi
+}
+
+# The production Mach kernels exercise the ABI, SSA and emitter types already
+# owned by other slices. Extract `crate::mach` as 16 acyclic `--opaque`
+# sub-slices in bottom-up topological order so each Aeneas invocation stays
+# small and memory-bounded, then verify and merge them via `project-mach.py`.
+extract_mach() {
+  local generated="$WORK/mach" dst="$HERE/BeamcCore/Mach"
+  local -a raw_dirs=()
+  local part_spec name starts opaques
+  local -a parts=(
+    "s1-base|validate_regalloc_w reg_allowed freg_allowed find_witness parallel_move map_safepoints frame_size_for reg_info arg_loc ret_loc select_regalloc make_plan recolor call_rt|"
+    "s2-bs|sel_bs_inline bs_inline_web|call_rt parallel_move"
+    "s3a1-heapmatch|heap_match::select|call_rt parallel_move"
+    "s3a2-heapbs|hot_path::select_heap_or_generic|call_rt parallel_move heap_match::select"
+    "s3b-map|hot_path::select_map_primitive|call_rt parallel_move"
+    "s3c-fallback|hot_path::sel_prim_fallback|call_rt parallel_move hot_path::select_heap_or_generic hot_path::select_map_primitive"
+    "s4a-bif|sel_bif|call_rt parallel_move"
+    "s4b-guard|type_guard::select|call_rt parallel_move"
+    "s4c1-flatmap|inline_bif::sel_flatmap_bif inline_bif::sel_element inline_bif::sel_small_cmp inline_bif::sel_binary_to_integer|call_rt parallel_move"
+    "s4c2-callbif|inline_bif::sel_call_bif|call_rt parallel_move inline_bif::sel_flatmap_bif inline_bif::sel_element inline_bif::sel_small_cmp inline_bif::sel_binary_to_integer"
+    "s5-prim|sel_prim|sel_bs_inline bs_inline_web hot_path::sel_prim_fallback sel_bif type_guard::select call_rt parallel_move"
+    "s6a-peephole|peephole::run forward_spill_loads entry_guard|call_rt parallel_move"
+    "s6b-branch|sel_branch emit_compare sel_switch|call_rt parallel_move sel_prim hot_path::sel_prim_fallback type_guard::select"
+    "s7-instr|sel_instr|parallel_move call_rt sel_prim inline_bif::sel_call_bif hot_path::sel_prim_fallback type_guard::select sel_branch emit_compare sel_switch"
+    "s8a-selterm|sel_term|call_rt parallel_move sel_branch emit_compare sel_switch sel_prim sel_instr inline_bif::sel_call_bif"
+    "s8b-selectfn|select_function select_and_validate|call_rt parallel_move validate_regalloc_w select_regalloc make_plan recolor map_safepoints sel_prim sel_instr sel_term sel_branch emit_compare sel_switch peephole::run forward_spill_loads entry_guard"
+  )
+  for part_spec in "${parts[@]}"; do
+    IFS='|' read -r name starts opaques <<<"$part_spec"
+    extract_mach_part "$name" "$starts" "$opaques" || return 1
+    raw_dirs+=("$WORK/out-mach-$name/BeamcCore/Mach")
+  done
   mkdir -p "$generated"
-  python3 "$HERE/scripts/project-mach.py" "$raw/BeamcCore/Mach" "$HERE/BeamcCore" "$generated" ||
+  python3 "$HERE/scripts/project-mach.py" "${raw_dirs[@]}" "$HERE/BeamcCore" "$generated" ||
     return 1
   if [ "$CHECK" -eq 1 ]; then
     diff -r -x FunsExternal.lean "$dst" "$generated"

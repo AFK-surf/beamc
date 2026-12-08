@@ -503,7 +503,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
           have havA := env.dom.term_arg_avail b oldBlk dst oldArgs k aS aT hold hedge hregs.reach haS
             (env.boxDef_of_kind_box haSLt hka)
           exact hregs.boxShadowInv aS aT hknA hka havA
-        | No | Const _ | Arith _ _ _ | Param =>
+        | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
           have hnbA : ∀ r0, edit.analysis.kinds.val[aS.val]? ≠ some (.Box r0) := by
             intro r0 h; rw [hka] at h; cases h
           exact hregs.shadowInv aS aT hknA hnbA hshA
@@ -568,6 +568,9 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
     | Const _ => obtain ⟨_, _, _, _, hdefAt, _, _⟩ := hcls; rw [cast_usize] at hdefAt; cases Option.some.inj (hdefAt.symm.trans hdefP)
     | Box _ => obtain ⟨_, _, _, _, hdefAt, _, _⟩ := hcls; rw [cast_usize] at hdefAt; cases Option.some.inj (hdefAt.symm.trans hdefP)
     | Arith _ _ _ => obtain ⟨_, _, _, _, hdefAt, _, _, _⟩ := hcls; rw [cast_usize] at hdefAt; cases Option.some.inj (hdefAt.symm.trans hdefP)
+    | BitBin op l r => exact absurd rfl ((env.hnoBitOrFix pS.val _ hkv).1 op l r)
+    | BitUn op x => exact absurd rfl ((env.hnoBitOrFix pS.val _ hkv).2.1 op x)
+    | Fix => exact absurd rfl (env.hnoBitOrFix pS.val _ hkv).2.2
   have hparamsNodup : oldDst.params.val.Nodup :=
     (List.nodup_append.mp ((List.nodup_flatMap.mp huniq).1 oldDst (List.mem_of_getElem? holdDst))).1
   have hstepJumpAvail : ∀ v raw, IsIntBoxDef edit.analysis.original v raw →
@@ -704,7 +707,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                       hnotPar (CoreToFullSsa.slot_injective env.entry h ▸ List.mem_of_getElem? hpSAt)
                     simp only [RegFile.write, ite_eq_right (Ne.symm hneR)] at htV
                     exact hsf.rangeInv v raw a hknV hshV havV htV
-                  | No | Const _ | Arith _ _ _ | Param =>
+                  | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
                     have hnbV : ∀ r0, edit.analysis.kinds.val[v.val]? ≠ some (.Box r0) := by intro r0 h; rw [hkv] at h; cases h
                     have hneR : CoreToFullSsa.slot env.entry raw ≠ CoreToFullSsa.slot env.entry pS :=
                       env.shadow_slot_ne_orig hknV hnbV hshV hpSLt
@@ -798,7 +801,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                       hpTNeOrig _ (env.slot_lt_orig_bound hrawLt)
                     simp only [RegFile.write, ite_eq_right (Ne.symm hneT)] at htV
                     exact hsf.rangeInv v raw a hknV hshV havV htV
-                  | No | Const _ | Arith _ _ _ | Param =>
+                  | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
                     have hnbV : ∀ r0, edit.analysis.kinds.val[v.val]? ≠ some (.Box r0) := by intro r0 h; rw [hkv] at h; cases h
                     by_cases hvEq : v = pS
                     · subst hvEq

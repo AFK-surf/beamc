@@ -321,6 +321,16 @@ def IntFactsInductive.ofNoRanges {f : ssa.SsaFunction} {facts : opt.facts.Facts}
   branchEdgeUnrefined _ blk c t1 a1 t2 a2 _ _ _ _ hblk _ hbr _ _ :=
     False.elim (hnoBranch blk (List.mem_of_getElem? hblk) c t1 a1 t2 a2 hbr)
 
+/-- No value in `f` is classified as `Kind.BitBin`, `Kind.BitUn`, or `Kind.Fix`
+(bitwise and leaf-fixnum unboxing are outside the arithmetic/phi unboxing scope). -/
+def NoBitOrFix (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Usize) : Prop :=
+  (∀ eb p, f.blocks.val[0]? = some eb → p ∈ eb.params.val →
+    opt.unbox.int_fact facts fi p = ok false) ∧
+  (∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
+    ∀ dsts op args fail, ins = .Prim dsts op args fail →
+      opt.unbox.is_leaf_fix_instr ins = ok false ∧
+      opt.unbox.classify_bit_prim f facts fi op args.deref fail = ok .No)
+
 /-- Purely static structural well-formedness for `opt.unbox.unbox_ints` on `p`, `fi`, `facts`
 (without `IntFactsInductive`; usable with both static `IntFactsInductive` and runtime
 `FactSoundness.runtime_stack_sound` / `FactRuntime.checked_runtime_history`). -/
@@ -347,6 +357,7 @@ structure UnboxIntsProgramCoreWf (p : ssa.SsaProgram) (fi : Usize) (facts : opt.
       (∀ ins ∈ b.instrs.val, ∀ u ∈ allInstrOperands ins, u.val < f.val_types.val.length) ∧
       (∀ u ∈ allTermOperands b.term, u.val < f.val_types.val.length)
   boxReuseDom : ∀ f, p.functions.val[fi.val]? = some f → Nonempty (IntBoxReuseDom f)
+  noBitOrFix : ∀ f, p.functions.val[fi.val]? = some f → NoBitOrFix f facts fi
 
 /-- Purely static program-level well-formedness for `opt.unbox.unbox_ints` on `p`, `fi`, `facts`
 with static `IntFactsInductive`. -/
@@ -432,27 +443,50 @@ theorem classify_loop_invariants {fi nv0 : Usize} {facts : opt.facts.Facts}
 
 /-- Every `Kind ≠ .No` produced by `classify_int_value` implies `val_types[v] = .Term` and
 precisely characterizes the defining site in `f`. -/
+private def ClassifiedKind (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi v : Usize)
+    (defs : Definitions) (k : opt.unbox.Kind) : Prop :=
+  match k with
+  | .No => False
+  | .Param => ∃ b pos, defs.val[v.val]? = some (.Param b pos) ∧ b.val ≠ 0
+  | .Const c => ∃ b idx blk dst,
+      defs.val[v.val]? = some (.Instr b idx) ∧
+      f.blocks.val[b.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (.ConstSmall dst c)
+  | .Box raw => ∃ b idx blk dst,
+      defs.val[v.val]? = some (.Instr b idx) ∧
+      f.blocks.val[b.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (.BoxI64 dst raw)
+  | .Arith op l r => ∃ b idx blk dst,
+      defs.val[v.val]? = some (.Instr b idx) ∧
+      f.blocks.val[b.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (arithmeticRow op dst l r) ∧
+      Nonempty (ArithmeticFacts facts fi op l r)
+  | .BitBin bop l r => ∃ b idx blk dsts op args fail,
+      defs.val[v.val]? = some (.Instr b idx) ∧
+      f.blocks.val[b.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (.Prim dsts op args fail) ∧
+      opt.unbox.classify_bit_prim f facts fi op args.deref fail = ok (.BitBin bop l r)
+  | .BitUn bop x => ∃ b idx blk dsts op args fail,
+      defs.val[v.val]? = some (.Instr b idx) ∧
+      f.blocks.val[b.val]? = some blk ∧
+      blk.instrs.val[idx.val]? = some (.Prim dsts op args fail) ∧
+      opt.unbox.classify_bit_prim f facts fi op args.deref fail = ok (.BitUn bop x)
+  | .Fix =>
+      (∃ pos, defs.val[v.val]? = some (.Param 0#u32 pos) ∧
+        opt.unbox.int_fact facts fi (UScalar.cast .U32 v) = ok true) ∨
+      (∃ b idx blk dsts op args fail,
+        defs.val[v.val]? = some (.Instr b idx) ∧
+        f.blocks.val[b.val]? = some blk ∧
+        blk.instrs.val[idx.val]? = some (.Prim dsts op args fail) ∧
+        opt.unbox.is_leaf_fix_instr (.Prim dsts op args fail) = ok true ∧
+        opt.unbox.int_fact facts fi (UScalar.cast .U32 v) = ok true)
+
 theorem classify_int_value_ne_no {f : ssa.SsaFunction} {facts : opt.facts.Facts} {fi v : Usize}
     {defs : Definitions} {g : opt.cfg.Cfg} {edges : Incoming} {k : opt.unbox.Kind}
     (hcl : opt.unbox.classify_int_value f facts fi v defs.deref g edges.deref = ok k)
     (hne : k ≠ .No) :
     f.val_types.val[v.val]? = some .Term ∧
-    (match k with
-     | .No => False
-     | .Param => ∃ b pos, defs.val[v.val]? = some (.Param b pos) ∧ b.val ≠ 0
-     | .Const c => ∃ b idx blk dst,
-         defs.val[v.val]? = some (.Instr b idx) ∧
-         f.blocks.val[b.val]? = some blk ∧
-         blk.instrs.val[idx.val]? = some (.ConstSmall dst c)
-     | .Box raw => ∃ b idx blk dst,
-         defs.val[v.val]? = some (.Instr b idx) ∧
-         f.blocks.val[b.val]? = some blk ∧
-         blk.instrs.val[idx.val]? = some (.BoxI64 dst raw)
-     | .Arith op l r => ∃ b idx blk dst,
-         defs.val[v.val]? = some (.Instr b idx) ∧
-         f.blocks.val[b.val]? = some blk ∧
-         blk.instrs.val[idx.val]? = some (arithmeticRow op dst l r) ∧
-         Nonempty (ArithmeticFacts facts fi op l r)) := by
+    ClassifiedKind f facts fi v defs k := by
   unfold opt.unbox.classify_int_value at hcl
   obtain ⟨vt, hvt, hcl1⟩ := (bind_eq_ok _ _ _).mp hcl
   obtain ⟨bNe, hbNe, hcl2⟩ := (bind_eq_ok _ _ _).mp hcl1
@@ -476,12 +510,32 @@ theorem classify_int_value_ne_no {f : ssa.SsaFunction} {facts : opt.facts.Facts}
     | Multi => cases Result.ok_injective hcl3; exact absurd rfl hne
     | Param blk pos =>
       simp only [lift, bind_ok] at hcl3
+      have hfixBranch : ∀ {h : (if (UScalar.cast .Usize blk : Usize) = 0#usize then do
+            let b3 ← opt.unbox.int_fact facts fi (UScalar.cast .U32 v)
+            if b3 = true then ok opt.unbox.Kind.Fix else ok opt.unbox.Kind.No
+          else ok opt.unbox.Kind.No) = ok k},
+          ClassifiedKind f facts fi v defs k := by
+        intro h
+        by_cases h0 : (UScalar.cast .Usize blk : Usize) = 0#usize
+        · rw [ite_eq_left h0] at h
+          obtain ⟨bf, hbf, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases bf
+          · simp only [Bool.false_eq_true, ↓reduceIte] at h
+            cases Result.ok_injective h; exact absurd rfl hne
+          · simp only [↓reduceIte] at h
+            cases Result.ok_injective h
+            have hblk0 : blk = 0#u32 := UScalar.eq_of_val_eq (by
+              have := congrArg UScalar.val h0; rwa [cast_usize] at this)
+            subst hblk0
+            exact .inl ⟨pos, hdsAt, hbf⟩
+        · rw [ite_eq_right h0] at h
+          cases Result.ok_injective h; exact absurd rfl hne
       by_cases hnz : (UScalar.cast .Usize blk : Usize) != 0#usize
       · simp only [hnz, ↓reduceIte] at hcl3
         obtain ⟨br, _, hcl4⟩ := (bind_eq_ok _ _ _).mp hcl3
         cases br
         · simp only [Bool.false_eq_true, ↓reduceIte] at hcl4
-          cases Result.ok_injective hcl4; exact absurd rfl hne
+          exact hfixBranch (h := hcl4)
         · simp only [↓reduceIte] at hcl4
           obtain ⟨es, _, hcl5⟩ := (bind_eq_ok _ _ _).mp hcl4
           obtain ⟨bemp, _, hcl6⟩ := (bind_eq_ok _ _ _).mp hcl5
@@ -493,9 +547,9 @@ theorem classify_int_value_ne_no {f : ssa.SsaFunction} {facts : opt.facts.Facts}
               exact hnz (UScalar.eq_of_val_eq (by rw [cast_usize]; exact h0))
             exact ⟨blk, pos, hdsAt, hbnz⟩
           · simp only [↓reduceIte] at hcl6
-            cases Result.ok_injective hcl6; exact absurd rfl hne
+            exact hfixBranch (h := hcl6)
       · simp only [hnz, Bool.false_eq_true, ↓reduceIte] at hcl3
-        cases Result.ok_injective hcl3; exact absurd rfl hne
+        exact hfixBranch (h := hcl3)
     | Instr blk idx =>
       simp only [lift, bind_ok] at hcl3
       obtain ⟨sb, hsb, hcl4⟩ := (bind_eq_ok _ _ _).mp hcl3
@@ -506,6 +560,167 @@ theorem classify_int_value_ne_no {f : ssa.SsaFunction} {facts : opt.facts.Facts}
         have h := Specret.read_row hsi; rwa [cast_usize] at h
       cases si
       all_goals try (cases Result.ok_injective hcl5; exact absurd rfl hne)
+      case Prim dsts op args fail =>
+        dsimp only at hcl5
+        obtain ⟨kb, hkb, hcl5⟩ := (bind_eq_ok _ _ _).mp hcl5
+        obtain ⟨bkb, hbkb, hcl5⟩ := (bind_eq_ok _ _ _).mp hcl5
+        cases bkb
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hcl5
+          obtain ⟨blf, hblf, hcl5⟩ := (bind_eq_ok _ _ _).mp hcl5
+          cases blf
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hcl5
+            cases Result.ok_injective hcl5; exact absurd rfl hne
+          · simp only [↓reduceIte] at hcl5
+            obtain ⟨bf, hbf, hcl5⟩ := (bind_eq_ok _ _ _).mp hcl5
+            cases bf
+            · simp only [Bool.false_eq_true, ↓reduceIte] at hcl5
+              cases Result.ok_injective hcl5; exact absurd rfl hne
+            · simp only [↓reduceIte] at hcl5
+              have hkFix : k = .Fix := (Result.ok_injective hcl5).symm
+              subst hkFix
+              exact .inr ⟨blk, idx, sb, dsts, op, args, fail, hdsAt, hsbAt, hsiAt, hblf, hbf⟩
+        · simp only [↓reduceIte] at hcl5
+          cases Result.ok_injective hcl5
+          have hkbBit : (∃ bop l r, k = .BitBin bop l r) ∨ (∃ bop x, k = .BitUn bop x) := by
+            unfold opt.unbox.classify_bit_prim at hkb
+            dsimp only at hkb
+            split at hkb
+            · cases Result.ok_injective hkb; exact absurd rfl hne
+            · unfold opt.unbox.classify_bit_prim_loop at hkb
+              refine loop_partial _ (fun _ => True)
+                (fun r => r ≠ .No → (∃ bop l r', r = .BitBin bop l r') ∨ (∃ bop x, r = .BitUn bop x))
+                ?_ _ trivial _ hkb hne
+              intro st _
+              constructor
+              · intro out hstop hne'
+                unfold opt.unbox.classify_bit_prim_loop.body at hstop
+                dsimp only at hstop
+                split at hstop
+                · simp only [bind_eq_ok] at hstop
+                  rcases hstop with ⟨_, _, _, _, _, _, b, _, h⟩
+                  cases b
+                  · simp only [Bool.false_eq_true, ↓reduceIte, bind_eq_ok] at h
+                    rcases h with ⟨_, _, h⟩; cases Result.ok_injective h
+                  · simp only [↓reduceIte] at h
+                    cases Result.ok_injective h; exact absurd rfl hne'
+                · cases op with
+                  | TypeTest _ | IsFunctionArity | TestArity _ | IsTaggedTuple _ _ | IsNativeRecord _
+                  | IsRecordAccessible | Cmp _ | HasMapFields | TupleSetElement _ | UpdateRecord _ _ _
+                  | MapGetElements | MapPutAssoc | MapPutExact | PutRecord _ _ _ | GetRecordElements _
+                  | GetRecordField _ _ | GetException | CatchValue | BuildStacktrace | RawRaise
+                  | ReRaise | Raise _ | FloatFromTerm | FloatUnbox | FloatBox | FloatArith _
+                  | FloatArithUnchecked _ | FloatCmp _ | FloatTrunc _ _ | IntBitOp _
+                  | CheckTimeout | RecvNext | RecvTimeout | RecvMarkerReserve | RecvMarkerBind
+                  | RecvMarkerUse | RecvMarkerClear | BsStartMatch | BsGetPosition | BsSetPosition
+                  | BsGetTail | BsTestTail _ | BsTestUnit _ | BsEnsureAtLeast _ _
+                  | BsEnsureExactly _ | BsMatchString _ _ | BsEqual _ _ | BsGet _ _ _
+                  | BsSkip _ _ _ | BsInitWritable | BsCreateBin _ _ | NifStart =>
+                    cases Result.ok_injective hstop; exact absurd rfl hne'
+                  | Bif ib _ _ =>
+                    cases ib with
+                    | Band | Bor | Bxor =>
+                      dsimp only at hstop
+                      split at hstop
+                      · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        obtain ⟨b0, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        cases b0
+                        · simp only [Bool.false_eq_true, ↓reduceIte] at hstop
+                          cases Result.ok_injective hstop; exact absurd rfl hne'
+                        · simp only [↓reduceIte] at hstop
+                          obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          obtain ⟨b1, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          cases b1
+                          · simp only [Bool.false_eq_true, ↓reduceIte] at hstop
+                            cases Result.ok_injective hstop; exact absurd rfl hne'
+                          · simp only [↓reduceIte] at hstop
+                            cases Result.ok_injective hstop; exact .inl ⟨_, _, _, rfl⟩
+                      · cases Result.ok_injective hstop; exact absurd rfl hne'
+                    | Bsl =>
+                      dsimp only at hstop
+                      split at hstop
+                      · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        obtain ⟨b0, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        cases b0
+                        · simp only [Bool.false_eq_true, ↓reduceIte] at hstop
+                          cases Result.ok_injective hstop; exact absurd rfl hne'
+                        · simp only [↓reduceIte] at hstop
+                          obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          obtain ⟨o, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          cases o with
+                          | none => cases Result.ok_injective hstop; exact absurd rfl hne'
+                          | some p =>
+                            rcases p with ⟨k1, k2⟩
+                            change (if k1 = k2 then _ else _) = ok (done out) at hstop
+                            split at hstop
+                            · split at hstop
+                              · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                cases Result.ok_injective hstop; exact .inr ⟨_, _, rfl⟩
+                              · split at hstop
+                                · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  split at hstop
+                                  · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                    cases Result.ok_injective hstop; exact .inr ⟨_, _, rfl⟩
+                                  · cases Result.ok_injective hstop; exact absurd rfl hne'
+                                · cases Result.ok_injective hstop; exact absurd rfl hne'
+                            · cases Result.ok_injective hstop; exact absurd rfl hne'
+                      · cases Result.ok_injective hstop; exact absurd rfl hne'
+                    | Bsr =>
+                      dsimp only at hstop
+                      split at hstop
+                      · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        obtain ⟨b0, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        cases b0
+                        · simp only [Bool.false_eq_true, ↓reduceIte] at hstop
+                          cases Result.ok_injective hstop; exact absurd rfl hne'
+                        · simp only [↓reduceIte] at hstop
+                          obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          obtain ⟨o, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                          cases o with
+                          | none => cases Result.ok_injective hstop; exact absurd rfl hne'
+                          | some p =>
+                            rcases p with ⟨k1, k2⟩
+                            change (if k1 = k2 then _ else _) = ok (done out) at hstop
+                            split at hstop
+                            · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                              split at hstop
+                              · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                cases Result.ok_injective hstop; exact .inr ⟨_, _, rfl⟩
+                              · split at hstop
+                                · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                  split at hstop
+                                  · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                                    cases Result.ok_injective hstop; exact .inr ⟨_, _, rfl⟩
+                                  · cases Result.ok_injective hstop; exact absurd rfl hne'
+                                · cases Result.ok_injective hstop; exact absurd rfl hne'
+                            · cases Result.ok_injective hstop; exact absurd rfl hne'
+                      · cases Result.ok_injective hstop; exact absurd rfl hne'
+                    | Bnot =>
+                      dsimp only at hstop
+                      split at hstop
+                      · obtain ⟨_, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        obtain ⟨b0, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+                        cases b0
+                        · simp only [Bool.false_eq_true, ↓reduceIte] at hstop
+                          cases Result.ok_injective hstop; exact absurd rfl hne'
+                        · simp only [↓reduceIte] at hstop
+                          cases Result.ok_injective hstop; exact .inr ⟨_, _, rfl⟩
+                      · cases Result.ok_injective hstop; exact absurd rfl hne'
+                    | Element | TupleSize | Hd | Tl | ByteSize | BitSize | MathSqrt | Trunc | Rem | Div =>
+                      cases Result.ok_injective hstop; exact absurd rfl hne'
+              · intro _ _; trivial
+          rcases hkbBit with ⟨bop, l, r, rfl⟩ | ⟨bop, x, rfl⟩
+          · exact ⟨blk, idx, sb, dsts, op, args, fail, hdsAt, hsbAt, hsiAt, hkb⟩
+          · exact ⟨blk, idx, sb, dsts, op, args, fail, hdsAt, hsbAt, hsiAt, hkb⟩
       case ConstSmall dst c =>
         cases Result.ok_injective hcl5
         exact ⟨blk, idx, sb, dst, hdsAt, hsbAt, hsiAt⟩
@@ -711,12 +926,19 @@ private theorem close_inner_subset {functions : Functions} {fi nv0 : Usize}
       · simp only [↓reduceIte] at hstep
         obtain ⟨k, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
         cases k with
-        | No | Box _ | Const _ =>
+        | No | Box _ | Const _ | Fix =>
           obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           cases Result.ok_injective hstep; exact hinv
-        | Arith _ _ _ =>
+        | Arith _ _ _ | BitBin _ _ _ =>
           simp only [lift, bind_ok] at hstep
           obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          obtain ⟨res, hres, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          cases Result.ok_injective hstep
+          exact hclear_sub (ch1 := ch) hres
+        | BitUn _ _ =>
+          simp only [lift, bind_ok] at hstep
           obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           obtain ⟨res, hres, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
@@ -767,11 +989,225 @@ theorem IntAnalysis.live_ne_no {p : ssa.SsaProgram} {fi : Usize} {facts : opt.fa
     rwa [cast_usize] at h1
   exact seed_only_non_no analysis.allocateLive analysis.seed v.val (hsub v.val hbm)
 
-/-! ### 4. `unbox_ints_loop4`: shadow allocation invariants -/
+/-! ### 3b. `NoBitOrFix` eliminates `BitBin`, `BitUn`, `Fix`, `anyFix`, and `prunedLive` drift -/
+
+theorem int_rewrite_no_fix {p q : ssa.SsaProgram} {fi : Usize}
+    {facts updated : opt.facts.Facts} {count : U32} {external : Exports}
+    (edit : IntRewrite p q fi facts updated count)
+    (hpwf : UnboxIntsProgramCoreWf p fi facts external) :
+    edit.anyFix = false ∧ edit.prunedLive = edit.analysis.live ∧
+    edit.preRewriteBlocks = edit.grown.blocks ∧
+    (∀ (v : Nat) (k : opt.unbox.Kind),
+      edit.analysis.kinds.val[v]? = some k →
+      (∀ op l r, k ≠ .BitBin op l r) ∧ (∀ op x, k ≠ .BitUn op x) ∧ k ≠ .Fix) := by
+  have hno := hpwf.noBitOrFix _ edit.analysis.originalAt
+  have huniq := hpwf.defsUnique _ edit.analysis.originalAt
+  have hdefInB := hpwf.defsInBounds _ edit.analysis.originalAt
+  have hvtB := hpwf.valTypesBound _ edit.analysis.originalAt
+  have hinitK : edit.analysis.initialKinds.val.length = edit.analysis.original.val_types.val.length := by
+    obtain ⟨out, hspec, hval⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+      (alloc.vec.Vec.resize_spec opt.unbox.Kind.Insts.CoreCloneClone
+        (alloc.vec.Vec.new opt.unbox.Kind) edit.analysis.original.val_types.len .No (by rfl))
+    cases Result.ok_injective (hspec.symm.trans edit.analysis.allocateKinds)
+    simp [hval, alloc.vec.Vec.new]
+  obtain ⟨hkindLen, hkindCl⟩ := classify_loop_invariants hinitK edit.analysis.classify
+  have hnoKinds : ∀ (v : Nat) (k : opt.unbox.Kind),
+      edit.analysis.kinds.val[v]? = some k →
+      (∀ op l r, k ≠ .BitBin op l r) ∧ (∀ op x, k ≠ .BitUn op x) ∧ k ≠ .Fix := by
+    intro v k hk
+    have hvLt : v < edit.analysis.original.val_types.val.length := by
+      have := (List.getElem?_eq_some_iff.mp hk).1
+      have hlenEq : edit.analysis.original.val_types.len.val =
+          edit.analysis.original.val_types.val.length := rfl
+      omega
+    let vu : Usize := UScalar.ofNatCore v (by scalar_tac)
+    have hvuVal : vu.val = v := rfl
+    obtain ⟨k', hk', hcl⟩ := hkindCl vu (by rw [hvuVal]; exact hvLt)
+    rw [hvuVal] at hk'; cases Option.some.inj (hk'.symm.trans hk)
+    refine ⟨?_, ?_, ?_⟩
+    · intro op l r heq
+      subst heq
+      obtain ⟨_, b, idx, blk, dsts, pop, args, fail, _, hblk, hins, hcb⟩ :=
+        classify_int_value_ne_no hcl (by intro h; cases h)
+      have hbad := (hno.2 blk (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) dsts pop args fail rfl).2
+      cases Result.ok_injective (hcb.symm.trans hbad)
+    · intro op x heq
+      subst heq
+      obtain ⟨_, b, idx, blk, dsts, pop, args, fail, _, hblk, hins, hcb⟩ :=
+        classify_int_value_ne_no hcl (by intro h; cases h)
+      have hbad := (hno.2 blk (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) dsts pop args fail rfl).2
+      cases Result.ok_injective (hcb.symm.trans hbad)
+    · intro heq
+      subst heq
+      obtain ⟨_, hcls⟩ := classify_int_value_ne_no hcl (by intro h; cases h)
+      rcases hcls with ⟨pos, hdef0, hif⟩ | ⟨b, idx, blk, dsts, pop, args, fail, _, hblk, hins, hlf, _⟩
+      · have hv32 : (UScalar.cast .U32 vu : ssa.ValId).val = v := by
+          rw [UScalar.cast_val_eq, hvuVal]
+          have hpow : 2 ^ UScalarTy.U32.numBits = 2 ^ 32 := rfl
+          exact Nat.mod_eq_of_lt (by omega)
+        have hdef0' : edit.analysis.defs.val[(UScalar.cast .U32 vu : ssa.ValId).val]? =
+            some (.Param 0#u32 pos) := by
+          rw [hv32, ← hvuVal]; exact hdef0
+        have horig := FullPassSound.Dce.production_definition_origin huniq hdefInB
+          edit.analysis.definitionSites hdef0' (by simp)
+        obtain ⟨row, block, hrowBlk, hcase⟩ := horig
+        rcases hcase with ⟨index, hparamAt, hsiteEq⟩ | ⟨_, _, _, _, hsiteEq⟩
+        · injection hsiteEq with hrow0 _
+          have hr0 : row = 0 := by
+            have hrb := hpwf.blocksBound _ edit.analysis.originalAt
+            have hlt := (List.getElem?_eq_some_iff.mp hrowBlk).1
+            have h1 : (0#u32 : U32).val = (BitVec.ofNat 32 row).toNat := congrArg UScalar.val hrow0
+            simp only [UScalar.ofNatCore_val_eq, BitVec.toNat_ofNat] at h1
+            omega
+          subst hr0
+          have hmem : (UScalar.cast .U32 vu : ssa.ValId) ∈ block.params.val :=
+            List.mem_of_getElem? hparamAt
+          have hfalse := hno.1 block (UScalar.cast .U32 vu) hrowBlk hmem
+          cases Result.ok_injective (hif.symm.trans hfalse)
+        · cases hsiteEq
+      · have hfalse := (hno.2 blk (List.mem_of_getElem? hblk) _ (List.mem_of_getElem? hins) dsts pop args fail rfl).1
+        cases Result.ok_injective (hlf.symm.trans hfalse)
+  have hneFixEq : ∀ {k : opt.unbox.Kind}, k ≠ .Fix →
+      opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq k opt.unbox.Kind.Fix = ok false := by
+    intro k hne
+    cases k <;> simp [opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq,
+      opt.unbox.Kind.read_discriminant] at hne ⊢
+  have hanyFix : edit.anyFix = false := by
+    have hrun := edit.scanFix
+    unfold opt.unbox.unbox_ints_loop4 at hrun
+    refine loop_partial _ (fun (_, _, af) => af = false) (fun (_, af) => af = false) ?_ _ rfl _ hrun
+    rintro ⟨v, uf, af⟩ haf
+    subst haf
+    constructor
+    · intro res hstop
+      simp only [opt.unbox.unbox_ints_loop4.body] at hstop
+      split at hstop
+      · obtain ⟨b, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+        cases b
+        · simp [bind_eq_ok] at hstop
+        · simp only [↓reduceIte] at hstop
+          obtain ⟨k, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+          cases k with
+          | Param =>
+            obtain ⟨ds, _, hstop⟩ := (bind_eq_ok _ _ _).mp hstop
+            cases ds <;> simp [bind_eq_ok] at hstop
+          | _ => simp [bind_eq_ok] at hstop
+      · cases Result.ok_injective hstop; rfl
+    · rintro ⟨v', uf', af'⟩ hstep
+      simp only [opt.unbox.unbox_ints_loop4.body] at hstep
+      split at hstep
+      · obtain ⟨b, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hstep
+          obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          cases Result.ok_injective hstep; rfl
+        · simp only [↓reduceIte] at hstep
+          obtain ⟨k, hk, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          have hkNot := hnoKinds v.val k (Specret.read_row hk)
+          cases k with
+          | No | Box _ | Const _ =>
+            obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+            cases Result.ok_injective hstep; rfl
+          | Fix => exact absurd rfl hkNot.2.2
+          | BitBin op l r => exact absurd rfl (hkNot.1 op l r)
+          | BitUn op x => exact absurd rfl (hkNot.2.1 op x)
+          | Arith _ l r =>
+            simp only [lift, bind_ok] at hstep
+            obtain ⟨k1, hk1, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+            have hne1 := hneFixEq (hnoKinds _ k1 (Specret.read_row hk1)).2.2
+            rw [hne1, bind_ok] at hstep
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hstep
+            obtain ⟨k2, hk2, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+            have hne2 := hneFixEq (hnoKinds _ k2 (Specret.read_row hk2)).2.2
+            rw [hne2, bind_ok] at hstep
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hstep
+            obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+            cases Result.ok_injective hstep; rfl
+          | Param =>
+            obtain ⟨ds, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+            cases ds with
+            | Undef | Instr _ _ | Multi =>
+              obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+              cases Result.ok_injective hstep; rfl
+            | Param blk idx =>
+              simp only [lift, bind_ok] at hstep
+              obtain ⟨es, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+              obtain ⟨⟨uf1, af1⟩, hinner, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+              obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+              cases Result.ok_injective hstep
+              unfold opt.unbox.unbox_ints_loop4_loop0 at hinner
+              refine loop_partial _ (fun (_, afi, _) => afi = false) (fun (_, afi) => afi = false) ?_ _ rfl _ hinner
+              rintro ⟨ufi, afi, ei⟩ hafi
+              subst hafi
+              constructor
+              · intro out hst
+                simp only [opt.unbox.unbox_ints_loop4_loop0.body] at hst
+                split at hst
+                · simp [bind_eq_ok] at hst
+                · cases Result.ok_injective hst; rfl
+              · rintro ⟨ufi', afi', ei'⟩ hst
+                simp only [opt.unbox.unbox_ints_loop4_loop0.body] at hst
+                split at hst
+                · obtain ⟨_, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+                  obtain ⟨⟨_, _⟩, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+                  simp only [lift, bind_ok] at hst
+                  obtain ⟨oa, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+                  obtain ⟨⟨uf1, af1⟩, hmatch, hst⟩ := (bind_eq_ok _ _ _).mp hst
+                  obtain ⟨_, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+                  cases Result.ok_injective hst
+                  cases oa with
+                  | none =>
+                    exact (Prod.mk.inj (Result.ok_injective hmatch)).2.symm
+                  | some a =>
+                    obtain ⟨ka, hka, hmatch⟩ := (bind_eq_ok _ _ _).mp hmatch
+                    have hnea := hneFixEq (hnoKinds _ ka (Specret.read_row hka)).2.2
+                    rw [hnea, bind_ok] at hmatch
+                    simp only [Bool.false_eq_true, ↓reduceIte] at hmatch
+                    exact (Prod.mk.inj (Result.ok_injective hmatch)).2.symm
+                · cases Result.ok_injective hst
+      · cases Result.ok_injective hstep
+  have hpruned : edit.prunedLive = edit.analysis.live := by
+    have hrun := edit.pruneFix
+    unfold opt.unbox.unbox_ints_loop5 at hrun
+    refine loop_partial _ (fun (cu, _) => cu = edit.analysis.live) (fun cu => cu = edit.analysis.live) ?_ _ rfl _ hrun
+    rintro ⟨cu, v⟩ hcu
+    subst hcu
+    constructor
+    · intro out hstop
+      simp only [opt.unbox.unbox_ints_loop5.body] at hstop
+      split at hstop
+      · simp [bind_eq_ok] at hstop
+      · cases Result.ok_injective hstop; rfl
+    · rintro ⟨cu', v'⟩ hstep
+      simp only [opt.unbox.unbox_ints_loop5.body] at hstep
+      split at hstep
+      · obtain ⟨b, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+        obtain ⟨cu1, hcu1, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+        obtain ⟨_, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+        cases Result.ok_injective hstep
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hcu1
+          exact (Result.ok_injective hcu1).symm
+        · simp only [↓reduceIte] at hcu1
+          obtain ⟨k, hk, hcu1⟩ := (bind_eq_ok _ _ _).mp hcu1
+          have hne := hneFixEq (hnoKinds v.val k (Specret.read_row hk)).2.2
+          rw [hne, bind_ok] at hcu1
+          simp only [Bool.false_eq_true, ↓reduceIte] at hcu1
+          exact (Result.ok_injective hcu1).symm
+      · cases Result.ok_injective hstep
+  have hpre : edit.preRewriteBlocks = edit.grown.blocks := by
+    have hprep := edit.prepBlocks
+    rw [hanyFix] at hprep
+    simp only [Bool.false_eq_true, ↓reduceIte] at hprep
+    exact (Prod.mk.inj (Result.ok_injective hprep)).1.symm
+  exact ⟨hanyFix, hpruned, hpre, hnoKinds⟩
+
+/-! ### 4. `unbox_ints_loop6`: shadow allocation invariants -/
 
 theorem int_shadows_invariants {p q : ssa.SsaProgram} {fi : Usize}
     {facts updated : opt.facts.Facts} {count : U32}
     (edit : IntRewrite p q fi facts updated count)
+    (hpruned : edit.prunedLive = edit.analysis.live)
     (hvtBound : edit.analysis.original.val_types.val.length < 2 ^ 31) :
     edit.shadow.val.length = edit.analysis.original.val_types.val.length ∧
     edit.functions.val.length = p.functions.val.length ∧
@@ -806,7 +1242,7 @@ theorem int_shadows_invariants {p q : ssa.SsaProgram} {fi : Usize}
         edit.analysis.original.val_types.len core.num.U32.MAX (by rfl))
     cases Result.ok_injective (hspec.symm.trans edit.allocateShadow)
     simp [hval, alloc.vec.Vec.new]
-  have hsh := allocate_shadows edit.shadows
+  have hsh := allocate_shadows (hpruned ▸ edit.shadows)
   let nv0 := edit.analysis.original.val_types.val.length
   suffices h : ∀ (n : Nat) (fns : Functions) (fx : opt.facts.Facts) (tbl : Values),
       Shadows fi edit.analysis.kinds edit.analysis.live p.functions facts edit.initialShadow
@@ -922,12 +1358,12 @@ theorem int_shadows_invariants {p q : ssa.SsaProgram} {fi : Usize}
             refine ⟨raw, by rw [hvi]; exact hget, ?_⟩
             cases kind with
             | Box x => exact absurd rfl (hnotBox x)
-            | No | Const _ | Arith _ _ _ | Param => exact ⟨by omega, by omega, hvtAtRaw⟩
+            | No | Const _ | Arith _ _ _ | BitBin _ _ _ | BitUn _ _ | Param | Fix => exact ⟨by omega, by omega, hvtAtRaw⟩
           · obtain ⟨r', hr', hprop⟩ := hraw v k (by omega) hkv hkd
             refine ⟨r', by rw [hset, List.getElem?_set_ne (Ne.symm hvi), hr'], ?_⟩
             cases k with
             | Box x => exact hprop
-            | No | Const _ | Arith _ _ _ | Param =>
+            | No | Const _ | Arith _ _ _ | BitBin _ _ _ | BitUn _ _ | Param | Fix =>
               obtain ⟨hgeR, hltR, hvtR⟩ := hprop
               exact ⟨hgeR, by omega, by rw [hvtApp, List.getElem?_append_left hltR, hvtR]⟩
         · intro v1 v2 k1 k2 r1 r2 hv1 hv2 hk1 hk2 hkd1 hkd2 hnb1 hnb2 hr1 hr2 hreq
@@ -941,7 +1377,7 @@ theorem int_shadows_invariants {p q : ssa.SsaProgram} {fi : Usize}
               have hlt2 : r2.val < cur.val_types.val.length := by
                 cases k2 with
                 | Box x => exact absurd rfl (hnb2 x)
-                | No | Const _ | Arith _ _ _ | Param => exact hprop2.2.1
+                | No | Const _ | Arith _ _ _ | BitBin _ _ _ | BitUn _ _ | Param | Fix => exact hprop2.2.1
               rw [← hreq, hrawVal] at hlt2; omega
           · by_cases hv2i : v2.val = i.val
             · rw [hv2i, hget] at hr2; cases Option.some.inj hr2
@@ -951,7 +1387,7 @@ theorem int_shadows_invariants {p q : ssa.SsaProgram} {fi : Usize}
               have hlt1 : r1.val < cur.val_types.val.length := by
                 cases k1 with
                 | Box x => exact absurd rfl (hnb1 x)
-                | No | Const _ | Arith _ _ _ | Param => exact hprop1.2.1
+                | No | Const _ | Arith _ _ _ | BitBin _ _ _ | BitUn _ _ | Param | Fix => exact hprop1.2.1
               rw [hreq, hrawVal] at hlt1; omega
             · rw [hset, List.getElem?_set_ne (Ne.symm hv1i)] at hr1
               rw [hset, List.getElem?_set_ne (Ne.symm hv2i)] at hr2
@@ -1122,14 +1558,15 @@ structure IntBlockMap (nv0 : Nat) (kinds : Kinds) (live : opt.util.BitSet) (shad
     IntInstrEmit nv0 kinds live shadow ins ch
   instrsEq : newBlk.instrs.val = boxes ++ chunks.flatten
 
-private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.BitSet}
-    {shadow ps newp0 : Values} {out0 : Specret.Instructions} {n0 n1 : U32}
+private theorem loop7_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.BitSet}
+    {shadow ps newp0 : Values} {unreach : U32} {out0 : Specret.Instructions} {n0 n1 : U32}
     {out1 : Specret.Instructions} {newp1 : Values}
+    (hnoFix : ∀ (v : Nat) (k : opt.unbox.Kind), kinds.val[v]? = some k → k ≠ .Fix)
     (hnewp0 : newp0.val = []) (hout0 : out0.val = [])
-    (hrun : opt.unbox.unbox_ints_loop5_loop0 nv0 kinds live shadow n0 out0 ps newp0 0#usize =
+    (hrun : opt.unbox.unbox_ints_loop7_loop0 nv0 kinds live shadow unreach n0 out0 ps newp0 0#usize =
       ok (n1, out1, newp1)) :
     IntParamEmit nv0.val kinds live shadow ps.val newp1.val out1.val := by
-  unfold opt.unbox.unbox_ints_loop5_loop0 at hrun
+  unfold opt.unbox.unbox_ints_loop7_loop0 at hrun
   refine loop_partial _
     (fun (_, out, newp, q) => q.val ≤ ps.val.length ∧
       IntParamEmit nv0.val kinds live shadow (ps.val.take q.val) newp.val out.val)
@@ -1138,7 +1575,7 @@ private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
   rintro ⟨n, out, newp, q⟩ ⟨hqle, hprev⟩
   constructor
   · intro res hstop
-    simp only [opt.unbox.unbox_ints_loop5_loop0.body] at hstop
+    simp only [opt.unbox.unbox_ints_loop7_loop0.body] at hstop
     split at hstop
     · simp [bind_eq_ok] at hstop
     · rename_i hge
@@ -1146,7 +1583,7 @@ private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
       have hq : q.val = ps.val.length := by scalar_tac
       simpa [hq] using hprev
   · rintro ⟨n', out', newp', q'⟩ hstep
-    simp only [opt.unbox.unbox_ints_loop5_loop0.body] at hstep
+    simp only [opt.unbox.unbox_ints_loop7_loop0.body] at hstep
     split at hstep
     · rename_i hlt
       obtain ⟨vi, hvi, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
@@ -1170,6 +1607,9 @@ private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
         cases bLive
         · simp only [Bool.false_eq_true, ↓reduceIte] at hbr
           obtain ⟨_, hpush, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          obtain ⟨v2, hv2, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          rw [ite_eq_left hltNv] at hv2
+          cases Result.ok_injective hv2
           cases Result.ok_injective hbr
           rw [push_ok _ _ _ hpush]
           exact .keep hprev (fun _ hkn => by
@@ -1182,6 +1622,15 @@ private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
           cases bParam
           · simp only [Bool.false_eq_true, ↓reduceIte] at hbr
             obtain ⟨_, hpush, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+            obtain ⟨v2, hv2, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+            rw [ite_eq_left hltNv] at hv2
+            have hkNeFix : k ≠ .Fix := hnoFix vi.val k hkAt
+            have hbFix : opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq k .Fix = ok false := by
+              cases k <;> simp [opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq,
+                opt.unbox.Kind.read_discriminant] at hkNeFix ⊢
+            rw [hbFix, bind_ok] at hv2
+            simp only [Bool.false_eq_true, ↓reduceIte] at hv2
+            cases Result.ok_injective hv2
             cases Result.ok_injective hbr
             rw [push_ok _ _ _ hpush]
             have hkNe : k ≠ .Param := by
@@ -1204,6 +1653,9 @@ private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
             exact .unbox hprev hviLt hbLive hkAt hrawAt
       · rw [ite_eq_right hltNv] at hbr
         obtain ⟨_, hpush, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨v2, hv2, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        rw [ite_eq_right hltNv] at hv2
+        cases Result.ok_injective hv2
         cases Result.ok_injective hbr
         rw [push_ok _ _ _ hpush]
         have hviGe : ¬ vi.val < nv0.val := by
@@ -1212,8 +1664,10 @@ private theorem loop5_loop0_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
         exact .keep hprev (fun h => absurd h hviGe)
     · cases Result.ok_injective hstep
 
-private theorem loop5_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.BitSet}
-    {shadow : Values} {old out0 out1 : Specret.Instructions} {n0 n1 : U32}
+private theorem loop7_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.BitSet}
+    {shadow : Values} {unreach : U32} {old out0 out1 : Specret.Instructions} {n0 n1 : U32}
+    (hnoBitOrFix : ∀ (v : Nat) (k : opt.unbox.Kind), kinds.val[v]? = some k →
+      (∀ op l r, k ≠ .BitBin op l r) ∧ (∀ op x, k ≠ .BitUn op x) ∧ k ≠ .Fix)
     (hconst_match : ∀ ins ∈ old.val, ∀ defs dst c,
       opt.ir.instr_defs ins (alloc.vec.Vec.new ssa.ValId) = ok defs →
       defs.val.length = 1 → defs.val[0]? = some dst →
@@ -1224,14 +1678,14 @@ private theorem loop5_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
       defs.val.length = 1 → defs.val[0]? = some dst →
       dst.val < nv0.val → Known live dst → kinds.val[dst.val]? = some (.Arith op l r) →
       ins = arithmeticRow op dst l r)
-    (hrun : opt.unbox.unbox_ints_loop5_loop1 nv0 kinds live shadow n0 old out0 0#usize =
+    (hrun : opt.unbox.unbox_ints_loop7_loop1 nv0 kinds live shadow unreach n0 old out0 0#usize =
       ok (n1, out1)) :
     ∃ chunks : List (List ssa.SsaInstr),
       chunks.length = old.val.length ∧
       (∀ (i : Nat) ins ch, old.val[i]? = some ins → chunks[i]? = some ch →
         IntInstrEmit nv0.val kinds live shadow ins ch) ∧
       out1.val = out0.val ++ chunks.flatten := by
-  unfold opt.unbox.unbox_ints_loop5_loop1 at hrun
+  unfold opt.unbox.unbox_ints_loop7_loop1 at hrun
   refine loop_partial _
     (fun (_, out, i) => i.val ≤ old.val.length ∧
       ∃ chunks : List (List ssa.SsaInstr),
@@ -1248,7 +1702,7 @@ private theorem loop5_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
   rintro ⟨n, out, i⟩ ⟨hile, chunks, hclen, hcemit, hout⟩
   constructor
   · intro res hstop
-    simp only [opt.unbox.unbox_ints_loop5_loop1.body] at hstop
+    simp only [opt.unbox.unbox_ints_loop7_loop1.body] at hstop
     split at hstop
     · simp [bind_eq_ok] at hstop
     · rename_i hge
@@ -1257,7 +1711,7 @@ private theorem loop5_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
       exact ⟨chunks, by omega, fun j ins ch h1 h2 =>
         hcemit j ins ch (by have := (List.getElem?_eq_some_iff.mp h1).1; omega) h1 h2, hout⟩
   · rintro ⟨n', out', i'⟩ hstep
-    simp only [opt.unbox.unbox_ints_loop5_loop1.body] at hstep
+    simp only [opt.unbox.unbox_ints_loop7_loop1.body] at hstep
     split at hstep
     · rename_i hlt
       obtain ⟨si, hsi, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
@@ -1315,7 +1769,11 @@ private theorem loop5_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
             obtain ⟨k, hk, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
             have hkAt : kinds.val[vi.val]? = some k := by
               have := Specret.read_row hk; rwa [cast_usize] at this
+            have hnotK := hnoBitOrFix vi.val k hkAt
             cases k with
+            | BitBin op l r => exact absurd rfl (hnotK.1 op l r)
+            | BitUn op x => exact absurd rfl (hnotK.2.1 op x)
+            | Fix => exact absurd rfl hnotK.2.2
             | No | Box _ | Param =>
               obtain ⟨_, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hbr)
               exact hkeep_branch (fun defs hdefs _ dst hdst _ _ k' hk' => by
@@ -1392,11 +1850,12 @@ private theorem loop5_loop1_spec {nv0 : Usize} {kinds : Kinds} {live : opt.util.
           exact absurd (UScalar.eq_of_val_eq (by simpa using hlen')) hlen1) rfl rfl
     · cases Result.ok_injective hstep
 
-/-! ### 6. `unbox_ints_loop6` + `loop7`: exact mask characterization -/
+/-! ### 6. `unbox_ints_loop8` + `loop9`: exact mask characterization -/
 
 theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
     {facts updated : opt.facts.Facts} {count : U32}
-    (edit : IntRewrite p q fi facts updated count) :
+    (edit : IntRewrite p q fi facts updated count)
+    (hpruned : edit.prunedLive = edit.analysis.live) :
     edit.masks.val.length = edit.grown.blocks.val.length ∧
     (∀ (b k : Nat), b < edit.masks.val.length →
       ((edit.masks.val[b]?.bind (fun m : alloc.vec.Vec Bool => m.val[k]?)) = some true ↔
@@ -1405,11 +1864,11 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
           edit.analysis.kinds.val[v.val]? = some .Param ∧
           ∃ (bu ku : U32), bu.val = b ∧ ku.val = k ∧
             edit.analysis.defs.val[v.val]? = some (.Param bu ku))) := by
-  -- Step 1: loop6 produces `initialMasks` of length `nb` with all entries `false`.
+  -- Step 1: loop8 produces `initialMasks` of length `nb` with all entries `false`.
   have hinit : edit.initialMasks.val.length = edit.grown.blocks.val.length ∧
       ∀ (b k : Nat), edit.initialMasks.val[b]?.bind (fun m : alloc.vec.Vec Bool => m.val[k]?) ≠ some true := by
     have hrun := edit.allocateMasks
-    unfold opt.unbox.unbox_ints_loop6 at hrun
+    unfold opt.unbox.unbox_ints_loop8 at hrun
     refine loop_partial _
       (fun (b, ms) => b.val ≤ edit.grown.blocks.val.length ∧ ms.val.length = b.val ∧
         ∀ (j k : Nat), ms.val[j]?.bind (fun m : alloc.vec.Vec Bool => m.val[k]?) ≠ some true)
@@ -1420,7 +1879,7 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
     rintro ⟨b, ms⟩ ⟨hble, hlen, hallF⟩
     constructor
     · intro res hstop
-      simp only [opt.unbox.unbox_ints_loop6.body] at hstop
+      simp only [opt.unbox.unbox_ints_loop8.body] at hstop
       split at hstop
       · simp [bind_eq_ok] at hstop
       · rename_i hge
@@ -1428,7 +1887,7 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
         have hb : b.val = edit.grown.blocks.val.length := by scalar_tac
         exact ⟨by omega, hallF⟩
     · rintro ⟨b', ms'⟩ hstep
-      simp only [opt.unbox.unbox_ints_loop6.body] at hstep
+      simp only [opt.unbox.unbox_ints_loop8.body] at hstep
       split at hstep
       · rename_i hlt
         obtain ⟨elen, _, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
@@ -1457,9 +1916,9 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
           · have hgt : ms.val.length + 1 ≤ j := by omega
             rw [List.getElem?_eq_none (by simp; omega)]; simp
       · cases Result.ok_injective hstep
-  -- Step 2: loop7 sets `masks[bu][ku] := true` iff `v < nv0 ∧ live[v] ∧ kinds[v] = .Param ∧ defs[v] = .Param bu ku`.
-  have hrun := edit.markMasks
-  unfold opt.unbox.unbox_ints_loop7 at hrun
+  -- Step 2: loop9 sets `masks[bu][ku] := true` iff `v < nv0 ∧ live[v] ∧ kinds[v] = .Param ∧ defs[v] = .Param bu ku`.
+  have hrun := hpruned ▸ edit.markMasks
+  unfold opt.unbox.unbox_ints_loop9 at hrun
   let P (n : Nat) (ms : Unbox.Masks) : Prop :=
     ms.val.length = edit.grown.blocks.val.length ∧
     ∀ (b k : Nat), b < ms.val.length →
@@ -1477,7 +1936,7 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
   rintro ⟨v, ms⟩ ⟨hvle, hmsLen, hmsIff⟩
   constructor
   · intro res hstop
-    simp only [opt.unbox.unbox_ints_loop7.body] at hstop
+    simp only [opt.unbox.unbox_ints_loop9.body] at hstop
     split at hstop
     · simp [bind_eq_ok] at hstop
     · rename_i hge
@@ -1485,7 +1944,7 @@ theorem int_masks_invariants {p q : ssa.SsaProgram} {fi : Usize}
       have hv : v.val = edit.analysis.original.val_types.val.length := by scalar_tac
       exact ⟨hmsLen, fun b k hb => by simpa [hv] using hmsIff b k hb⟩
   · rintro ⟨v', ms'⟩ hstep
-    simp only [opt.unbox.unbox_ints_loop7.body] at hstep
+    simp only [opt.unbox.unbox_ints_loop9.body] at hstep
     split at hstep
     · rename_i hlt
       have hltNat : v.val < edit.analysis.original.val_types.val.length := hlt
@@ -1708,9 +2167,11 @@ theorem int_blocks_rewrite {p q : ssa.SsaProgram} {fi : Usize}
       unfold arithmeticRow; split <;> [rfl; (split <;> rfl)]
     rw [hinsEq, harithDest] at hdstIn; simp at hdstIn
     rw [hinsEq, hdstIn]
-  -- Now run `loop_partial` over `edit.rewrite` (`unbox_ints_loop5`).
+  -- Now run `loop_partial` over `edit.rewrite` (`unbox_ints_loop7`).
+  obtain ⟨_, hpruned, hpre, hnoKinds⟩ := int_rewrite_no_fix edit hpwf
   have hrun := edit.rewrite
-  unfold opt.unbox.unbox_ints_loop5 at hrun
+  rw [hpruned, hpre] at hrun
+  unfold opt.unbox.unbox_ints_loop7 at hrun
   refine loop_partial _
     (fun (bs, _, b) => b.val ≤ edit.grown.blocks.val.length ∧
       bs.val.length = edit.grown.blocks.val.length ∧
@@ -1730,7 +2191,7 @@ theorem int_blocks_rewrite {p q : ssa.SsaProgram} {fi : Usize}
   rintro ⟨bs, n, b⟩ ⟨hble, hlen, htail, hdone⟩
   constructor
   · intro res hstop
-    simp only [opt.unbox.unbox_ints_loop5.body] at hstop
+    simp only [opt.unbox.unbox_ints_loop7.body] at hstop
     split at hstop
     · simp [bind_eq_ok] at hstop
     · rename_i hge
@@ -1741,7 +2202,7 @@ theorem int_blocks_rewrite {p q : ssa.SsaProgram} {fi : Usize}
         have := (List.getElem?_eq_some_iff.mp h1).1; rw [← hcurBlks] at this; omega
       exact hdone j oldBlk newBlk hj h1 h2
   · rintro ⟨bs', n', b'⟩ hstep
-    simp only [opt.unbox.unbox_ints_loop5.body] at hstep
+    simp only [opt.unbox.unbox_ints_loop7.body] at hstep
     split at hstep
     · rename_i hlt
       have hltNat : b.val < edit.grown.blocks.val.length := hlt
@@ -1771,9 +2232,10 @@ theorem int_blocks_rewrite {p q : ssa.SsaProgram} {fi : Usize}
       have hb' := add1_ok _ _ hinc
       have hsbOrig : edit.analysis.original.blocks.val[b.val]? = some sb := by
         rw [← hcurBlks, ← htail b.val (Nat.le_refl _)]; exact hsbAt
-      have hparamEmit := loop5_loop0_spec (by simp [alloc.vec.Vec.with_capacity])
+      have hparamEmit := loop7_loop0_spec (fun v k hk => (hnoKinds v k hk).2.2)
+        (by simp [alloc.vec.Vec.with_capacity])
         (by simp [alloc.vec.Vec.with_capacity]) hloop0
-      obtain ⟨chunks, hclen, hcemit, hout2⟩ := loop5_loop1_spec
+      obtain ⟨chunks, hclen, hcemit, hout2⟩ := loop7_loop1_spec hnoKinds
         (hconst_match b.val sb hsbOrig) (harith_match b.val sb hsbOrig) hloop1
       have hsetEq : (((bs.set b { sb with instrs := alloc.vec.Vec.new ssa.SsaInstr }).set b
           { sb with params := newp1, instrs := alloc.vec.Vec.new ssa.SsaInstr }).set b

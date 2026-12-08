@@ -14,6 +14,7 @@ private def clear : alloc.vec.Vec Bool := vec [false, false, false, false]
 
 def plan : mach.Plan :=
   { consts := vec [none, none, none, none]
+    lit_idx := vec [none, none, none, none]
     skip_def := clear
     small := clear
     bs_raw_into := vec [core.num.U32.MAX, core.num.U32.MAX, core.num.U32.MAX, core.num.U32.MAX]
@@ -24,7 +25,8 @@ def plan : mach.Plan :=
     last_pred := vec [core.num.Usize.MAX, 0#usize, 0#usize] }
 
 theorem planRun :
-    mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64 = ok plan := by
+    mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64 subtractProgram.literals.deref false =
+      ok plan := by
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> (conv_rhs => cbv)
 
 end BeamcProofs.Mach.SelectRefinement.BranchWitness

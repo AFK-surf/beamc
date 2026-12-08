@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.FactRootParameters
+import BeamcProofs.Opt.Extracted.FactRows
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedStepSound
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedFactHistory
 import BeamcProofs.Opt.FullPassSound.Fold.RederiveReference
@@ -112,6 +113,7 @@ theorem checked_runtime_history {p : ssa.SsaProgram} {w : Slice witness.FuncFact
     have proof := blocks row inside marked
     rw [indexRoundtrip, current] at proof
     exact proof.2 acceptedRound
+  have factRows := FactRows.checker_rows bounds.functions trace
   have fits := bounds.instructions f (List.mem_of_getElem? functionAt)
   have histories :
       ∀ {process : Process World} {args : List FullVal} {callers : List Continuation}
@@ -151,6 +153,7 @@ theorem checked_runtime_history {p : ssa.SsaProgram} {w : Slice witness.FuncFact
             refine ScopedFacts.commit_checked_instruction verified fits rowsFit edgesFit atOpcode link
               active.pc.symm adjacent prior edge transfer observed beforeReached reached
               (fun {_ _} => active.known)
+              (fun fact hf => let ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hf; factRows.ranges.1 atTable hidx)
               (LocalDefinitionFacts.of_instr_ok instruction functionAt atTable acceptedRound)
               domain builtins ?_ (fun eq => float trace atTable active.point.atRow (eq ▸ atOpcode)) scope read
             intro _ _ callee _ index dst result shape destination visible loaded

@@ -36,20 +36,20 @@ structure witness.FuncFactsWitness where
   rets : alloc.vec.Vec witness.ValFact
 
 /-- [beamc_core::opt::facts::Worklist]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1537:0-1541:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1709:0-1713:1 -/
 structure opt.facts.Worklist where
   queue : alloc.vec.Vec Std.U32
   head : Std.Usize
   in_queue : opt.util.BitSet
 
 /-- [beamc_core::opt::facts::Callers]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1561:0-1564:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1733:0-1736:1 -/
 structure opt.facts.Callers where
   start : alloc.vec.Vec Std.U32
   list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::facts::FunctionCalls]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1056:0-1060:1
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1228:0-1232:1
     Visibility: public -/
 structure opt.facts.FunctionCalls where
   fi : Std.U32
@@ -57,7 +57,7 @@ structure opt.facts.FunctionCalls where
   made : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::facts::CallInfo]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1103:0-1107:1
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1275:0-1279:1
     Visibility: public -/
 structure opt.facts.CallInfo where
   calls : alloc.vec.Vec opt.facts.FunctionCalls
@@ -65,7 +65,7 @@ structure opt.facts.CallInfo where
   roots : opt.util.BitSet
 
 /-- [beamc_core::opt::facts::FunctionMarks]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1221:0-1225:1
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1393:0-1397:1
     Visibility: public -/
 structure opt.facts.FunctionMarks where
   fi : Std.U32
@@ -73,7 +73,7 @@ structure opt.facts.FunctionMarks where
   list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::facts::CheckRun]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1204:0-1217:1
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1376:0-1389:1
     Visibility: public -/
 structure opt.facts.CheckRun where
   facts : opt.facts.Facts
@@ -86,7 +86,7 @@ structure opt.facts.CheckRun where
   dirty : opt.util.BitSet
 
 /-- [beamc_core::opt::wf::DominanceIssue]
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 714:0-718:1 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs', lines 769:0-773:1 -/
 @[discriminant isize]
 inductive opt.wf.DominanceIssue where
 | None : opt.wf.DominanceIssue

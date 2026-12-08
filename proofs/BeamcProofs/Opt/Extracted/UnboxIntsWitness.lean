@@ -133,12 +133,22 @@ private theorem k_kind_ne_param_no :
   unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default
     opt.unbox.Kind.Insts.CoreCmpPartialEqKind
     opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq opt.unbox.Kind.read_discriminant
-  simp [show ¬ (4#isize = 0#isize) by scalar_tac]
+  simp [show ¬ (6#isize = 0#isize) by scalar_tac]
 
 private theorem k_kind_eq_const_param (c : I64) :
     opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq (.Const c) .Param = ok false := by
   unfold opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq opt.unbox.Kind.read_discriminant
-  simp [show ¬ (2#isize = 4#isize) by scalar_tac]
+  simp [show ¬ (2#isize = 6#isize) by scalar_tac]
+
+private theorem k_kind_eq_const_fix (c : I64) :
+    opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq (.Const c) .Fix = ok false := by
+  unfold opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq opt.unbox.Kind.read_discriminant
+  simp [show ¬ (2#isize = 7#isize) by scalar_tac]
+
+private theorem k_kind_eq_param_fix :
+    opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq .Param .Fix = ok false := by
+  unfold opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq opt.unbox.Kind.read_discriminant
+  simp [show ¬ (6#isize = 7#isize) by scalar_tac]
 
 private theorem k_kind_eq_param_param :
     opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq .Param .Param = ok true := by
@@ -408,12 +418,43 @@ theorem intPhi_unbox_run :
     hc1, bind_ok, k_vec_idx1, k_add_usize 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok]
-  -- shadow resize
-  rw [k_vec_resize2 ssa.ValId.Insts.CoreCloneClone core.num.U32.MAX rfl, bind_ok]
-  -- loop4: allocate shadows 2#u32 and 3#u32
+  -- loop4: used_fix = empty, any_fix = false
   unfold opt.unbox.unbox_ints_loop4
   rw [loop.eq_1]
   simp only [opt.unbox.unbox_ints_loop4.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
+    hc0, bind_ok, k_vec_idx0, k_add_usize 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]
+  simp only [show (1#usize < 2#usize) by decide, ↓reduceIte,
+    hc1, bind_ok, k_vec_idx1, lift, k_cast_u32_usize 1#u32 1#usize rfl]
+  unfold opt.unbox.unbox_ints_loop4_loop0
+  rw [loop.eq_1]
+  simp only [opt.unbox.unbox_ints_loop4_loop0.body, k_vec_len1, show (0#usize < 1#usize) by decide,
+    ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.rewrite.edge_arg, opt.ir.arm_args,
+    lift, k_cast_u32_usize 0#u32 0#usize rfl, k_kind_eq_const_fix, Bool.false_eq_true,
+    k_add_usize 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]
+  simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
+    k_add_usize 1#usize 1#usize 2#usize rfl]
+  rw [loop.eq_1]
+  simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
+  -- loop5: prune unused Fix (none present -> cu unchanged = bs2)
+  unfold opt.unbox.unbox_ints_loop5
+  rw [loop.eq_1]
+  simp only [opt.unbox.unbox_ints_loop5.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
+    hc0, bind_ok, k_vec_idx0, k_kind_eq_const_fix, Bool.false_eq_true,
+    k_add_usize 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]
+  simp only [show (1#usize < 2#usize) by decide, ↓reduceIte,
+    hc1, bind_ok, k_vec_idx1, k_kind_eq_param_fix, Bool.false_eq_true,
+    k_add_usize 1#usize 1#usize 2#usize rfl]
+  rw [loop.eq_1]
+  simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok]
+  -- shadow resize
+  rw [k_vec_resize2 ssa.ValId.Insts.CoreCloneClone core.num.U32.MAX rfl, bind_ok]
+  -- loop6: allocate shadows 2#u32 and 3#u32
+  unfold opt.unbox.unbox_ints_loop6
+  rw [loop.eq_1]
+  simp only [opt.unbox.unbox_ints_loop6.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
     hc0, bind_ok, k_vec_idx0, lift, k_cast_usize_u32 0#usize 0#u32 rfl, k_val_any_0,
     k_vec_idx_mut0, opt.rewrite.new_val, k_vec_len2,
     k_cast_usize_u32 2#usize 2#u32 rfl, k_vec_push2, k_push_val_2, k_prod_cases,
@@ -425,23 +466,23 @@ theorem intPhi_unbox_run :
     k_prod_cases, k_vec_idx_mut1, k_add_usize 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
-  -- index_mut function 0
+  -- index_mut function 0 (any_fix = false -> preRewriteBlocks = f.blocks)
   simp only [k_vec_idx_mut0, bind_ok, k_prod_cases, k_vec_len2]
-  -- loop5: rewrite blk0 and blk1
-  unfold opt.unbox.unbox_ints_loop5
+  -- loop7: rewrite blk0 and blk1
+  unfold opt.unbox.unbox_ints_loop7
   -- b = 0
   rw [loop.eq_1]
-  simp only [opt.unbox.unbox_ints_loop5.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
+  simp only [opt.unbox.unbox_ints_loop7.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
     k_vec_idx_mut0, k_vec_idx0, bind_ok, k_prod_cases, core.mem.replace, k_vec_len1,
     k_add_usize 1#usize 2#usize 3#usize rfl, k_vec_with_capacity, k_vec_new,
     k_vec_clone ssa.ValId.Insts.CoreCloneClone _ (fun _ => rfl)]
-  unfold opt.unbox.unbox_ints_loop5_loop0
+  unfold opt.unbox.unbox_ints_loop7_loop0
   rw [loop.eq_1]
-  simp only [opt.unbox.unbox_ints_loop5_loop0.body, k_vec_len0, show ¬ (0#usize < 0#usize) by decide,
+  simp only [opt.unbox.unbox_ints_loop7_loop0.body, k_vec_len0, show ¬ (0#usize < 0#usize) by decide,
     ↓reduceIte, bind_ok, k_prod_cases]
-  unfold opt.unbox.unbox_ints_loop5_loop1
+  unfold opt.unbox.unbox_ints_loop7_loop1
   rw [loop.eq_1]
-  simp only [opt.unbox.unbox_ints_loop5_loop1.body, k_vec_len1, show (0#usize < 1#usize) by decide,
+  simp only [opt.unbox.unbox_ints_loop7_loop1.body, k_vec_len1, show (0#usize < 1#usize) by decide,
     ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, ssa.SsaInstr.Insts.CoreCloneClone.clone,
     ssa.ValId.Insts.CoreCloneClone.clone, core.clone.impls.CloneI64.clone, opt.ir.instr_defs,
     k_vec_new, k_vec_push0, k_vec_push1,
@@ -465,13 +506,13 @@ theorem intPhi_unbox_run :
   rw [loop.eq_1]
   simp only [show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
     k_add_usize 1#usize 1#usize 2#usize rfl]
-  -- loop5 done
+  -- loop7 done
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
-  -- loop6: blankMasks = [[], [false]]
-  unfold opt.unbox.unbox_ints_loop6
+  -- loop8: blankMasks = [[], [false]]
+  unfold opt.unbox.unbox_ints_loop8
   rw [loop.eq_1]
-  simp only [opt.unbox.unbox_ints_loop6.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
+  simp only [opt.unbox.unbox_ints_loop8.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
     opt.unbox.edge_len, k_vec_idx0, bind_ok, k_vec_len0]
   rw [k_vec_resize0 core.clone.CloneBool false rfl, bind_ok]
   simp only [k_vec_push0, bind_ok, k_add_usize 0#usize 1#usize 1#usize rfl]
@@ -482,10 +523,10 @@ theorem intPhi_unbox_run :
   simp only [k_vec_push1, bind_ok, k_add_usize 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok]
-  -- loop7: masks = [[], [true]]
-  unfold opt.unbox.unbox_ints_loop7
+  -- loop9: masks = [[], [true]]
+  unfold opt.unbox.unbox_ints_loop9
   rw [loop.eq_1]
-  simp only [opt.unbox.unbox_ints_loop7.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
+  simp only [opt.unbox.unbox_ints_loop9.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
     hc0, bind_ok, k_vec_idx0, k_kind_eq_const_param, Bool.false_eq_true,
     k_add_usize 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]
@@ -496,10 +537,10 @@ theorem intPhi_unbox_run :
     k_add_usize 1#usize 1#usize 2#usize rfl, k_prod_cases]
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok]
-  -- loop8: remap blk0's .Jump 1 [0] -> .Jump 1 [2]
-  unfold opt.unbox.unbox_ints_loop8
+  -- loop10: remap blk0's .Jump 1 [0] -> .Jump 1 [2]
+  unfold opt.unbox.unbox_ints_loop10
   rw [loop.eq_1]
-  simp only [opt.unbox.unbox_ints_loop8.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
+  simp only [opt.unbox.unbox_ints_loop10.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
     k_vec_idx_mut0, bind_ok, k_prod_cases, opt.unbox.remap_terminator, opt.ir.term_arms,
     k_vec_new, k_vec_push0]
   unfold opt.unbox.remap_terminator_loop
@@ -649,6 +690,17 @@ theorem intPhi_wf : UnboxIntsProgramWf intPhiProg 0#usize intPhiFacts noExternal
       rcases hblk with rfl | rfl
       · simp [intPhiBlk0] at hins; subst hins; intro _ _ h; cases h
       · simp [intPhiBlk1] at hins)⟩
+  noBitOrFix := by
+    intro f hf
+    have hfEq : intPhiFn = f := by simpa [intPhiProg] using hf
+    subst hfEq
+    refine ⟨?_, ?_⟩
+    · intro eb p heb hp; simp [intPhiFn] at heb; subst heb; simp [intPhiBlk0] at hp
+    · intro blk hblk ins hins dsts op args fail heq
+      simp [intPhiFn] at hblk
+      rcases hblk with rfl | rfl
+      · simp [intPhiBlk0] at hins; subst hins; cases heq
+      · simp [intPhiBlk1] at hins
   factsInductive := by
     intro f hf
     have hfEq : intPhiFn = f := by simpa [intPhiProg] using hf

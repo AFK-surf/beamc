@@ -16,7 +16,7 @@ def arithmeticRow (op : U8) (dst left right : ssa.ValId) : ssa.SsaInstr :=
 its boxed copy. The chosen slots are those read from the production shadow
 table for the classified instruction and operands. -/
 theorem arithmetic_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.BitSet}
-    {shadow defs : Values} {old out after : Instructions} {n count : U32}
+    {shadow defs : Values} {unreach : U32} {old out after : Instructions} {n count : U32}
     {instruction : ssa.SsaInstr} {dst l r raw sl sr : ssa.ValId} {op : U8}
     (fetch : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) old i = ok instruction)
     (defined : opt.ir.instr_defs instruction (alloc.vec.Vec.new ssa.ValId) = ok defs)
@@ -32,10 +32,10 @@ theorem arithmetic_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.Bi
       shadow (UScalar.cast .Usize l) = ok sl)
     (rawRight : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
       shadow (UScalar.cast .Usize r) = ok sr)
-    (run : opt.unbox.unbox_ints_loop5_loop1.body nv kinds live shadow old n out i =
+    (run : opt.unbox.unbox_ints_loop7_loop1.body nv kinds live shadow unreach old n out i =
       ok (cont (count, after, j))) :
     after.val = out.val ++ [arithmeticRow op raw sl sr, .BoxI64 dst raw] := by
-  simp only [opt.unbox.unbox_ints_loop5_loop1.body] at run
+  simp only [opt.unbox.unbox_ints_loop7_loop1.body] at run
   split at run
   swap
   · cases Result.ok_injective run

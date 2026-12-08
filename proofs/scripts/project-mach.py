@@ -107,17 +107,68 @@ def qualify_witness_refs(source):
     return WITNESS_REF.sub(qualify, source)
 
 
-def project(generated, core, destination):
+def compatible_partial_eq_instance(canonical_body, slice_body):
+    # A partial `--opaque` slice may only call `==` on a canonical type whose
+    # canonical `PartialEq` instance defines both `eq` and `ne`.
+    if "core.cmp.PartialEq" not in canonical_body or not slice_body.endswith(" }"):
+        return False
+    prefix = slice_body[:-2]
+    return canonical_body.startswith(prefix + " ne :=")
+
+
+def project(generated_dirs, core, destination):
     canonical = canonical_declarations(core)
     abi = abi_symbols(core)
-    external_names = {
-        symbol
-        for template in generated.glob("*_Template.lean")
-        for symbol in EXTERNAL.findall(template.read_text())
-    }
-    missing = external_names - canonical.keys()
-    if missing:
-        raise SystemExit(f"Unresolved Mach externals: {sorted(missing)}")
+    seen = dict(canonical)
+    external_names = set()
+    kept_by_file = {"Types.lean": [], "Funs.lean": []}
+    headers = {}
+
+    for generated in generated_dirs:
+        slice_externals = {
+            symbol
+            for template in generated.glob("*_Template.lean")
+            for symbol in EXTERNAL.findall(template.read_text())
+        }
+        missing = slice_externals - seen.keys()
+        if missing:
+            raise SystemExit(
+                f"Unresolved Mach externals in {generated}: {sorted(missing)}"
+            )
+        external_names |= slice_externals & canonical.keys()
+
+        for filename in ("Types.lean", "Funs.lean"):
+            header, body = (generated / filename).read_text().split("\n" + MACH_NAMESPACE, 1)
+            if not body.endswith(MACH_END):
+                raise SystemExit(f"Unexpected Mach namespace boundary in {generated / filename}")
+            headers.setdefault(filename, header)
+            for group in split_groups(body.removesuffix(MACH_END)):
+                declared = dict(declarations(group))
+                if not declared:
+                    raise SystemExit(f"Unexpected Mach declaration fragment: {group[:100]}")
+                reused = declared.keys() & seen.keys()
+                if reused and reused != declared.keys():
+                    raise SystemExit(f"Mixed canonical and new Mach declarations: {sorted(declared)}")
+                for name in reused:
+                    if declared[name] != seen[name] and not compatible_partial_eq_instance(
+                        seen[name], declared[name]
+                    ):
+                        raise SystemExit(
+                            f"Mach declaration differs from canonical {name} in {generated / filename}"
+                        )
+                if not reused:
+                    # Encode also exports a CompileError. The Mach projection uses
+                    # the Opt representation shared with the SSA pipeline.
+                    group = re.sub(r"(?<![\w.:])CompileError\b", "BeamcCore.Opt.CompileError", group)
+                    if any(name.startswith("mach.validate_regalloc_w_loop0") for name in declared):
+                        # The register slice binder shadows the alloc.vec namespace.
+                        group = re.sub(r"(?<![\w.])alloc\b(?!\.)", "gprAlloc", group)
+                    group = qualify_abi_refs(group, abi)
+                    group = qualify_witness_refs(group)
+                    kept_by_file[filename].append(
+                        "\n".join(line.rstrip() for line in group.rstrip().splitlines())
+                    )
+                    seen.update(declared)
 
     external_imports = []
     for module in ("Encode", "Lift", "Mach"):
@@ -127,31 +178,7 @@ def project(generated, core, destination):
             external_imports.append(f"public import BeamcCore.{module}.FunsExternal\n")
 
     for filename in ("Types.lean", "Funs.lean"):
-        header, body = (generated / filename).read_text().split("\n" + MACH_NAMESPACE, 1)
-        if not body.endswith(MACH_END):
-            raise SystemExit(f"Unexpected Mach namespace boundary in {filename}")
-        kept = []
-        for group in split_groups(body.removesuffix(MACH_END)):
-            declared = dict(declarations(group))
-            if not declared:
-                raise SystemExit(f"Unexpected Mach declaration fragment: {group[:100]}")
-            reused = declared.keys() & canonical.keys()
-            if reused and reused != declared.keys():
-                raise SystemExit(f"Mixed canonical and new Mach declarations: {sorted(declared)}")
-            for name in reused:
-                if declared[name] != canonical[name]:
-                    raise SystemExit(f"Mach declaration differs from canonical {name}")
-            if not reused:
-                # Encode also exports a CompileError. The Mach projection uses
-                # the Opt representation shared with the SSA pipeline.
-                group = re.sub(r"(?<![\w.:])CompileError\b", "BeamcCore.Opt.CompileError", group)
-                if any(name.startswith("mach.validate_regalloc_w_loop0") for name in declared):
-                    # The register slice binder shadows the alloc.vec namespace.
-                    group = re.sub(r"(?<![\w.])alloc\b(?!\.)", "gprAlloc", group)
-                group = qualify_abi_refs(group, abi)
-                group = qualify_witness_refs(group)
-                kept.append("\n".join(line.rstrip() for line in group.rstrip().splitlines()))
-
+        header = headers[filename]
         if filename == "Types.lean":
             header = header.replace(
                 "public import Aeneas\n",
@@ -164,10 +191,14 @@ def project(generated, core, destination):
             header = header.replace("public import BeamcCore.Mach.FunsExternal\n", externals)
         (destination / filename).write_text(
             header.rstrip() + "\n\n" + MACH_NAMESPACE
-            + "\nopen beamc_core BeamcCore.Opt BeamcCore.LowerRt\n\n" + "\n\n".join(kept)
+            + "\nopen beamc_core BeamcCore.Opt BeamcCore.LowerRt\n\n"
+            + "\n\n".join(kept_by_file[filename])
             + "\n\n" + MACH_END
         )
 
 
 if __name__ == "__main__":
-    project(*map(Path, sys.argv[1:]))
+    if len(sys.argv) < 4:
+        raise SystemExit("usage: project-mach.py <raw_dir>... <core_dir> <dest_dir>")
+    *raw_dirs, core_dir, dest_dir = map(Path, sys.argv[1:])
+    project(raw_dirs, core_dir, dest_dir)

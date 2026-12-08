@@ -27,6 +27,7 @@ structure CheckedFactTable (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   seen : Nat → Prop
   walked : ExecutableRun f defs.deref table.deref seen []
   marks : ∀ b, seen b ↔ InterfProofs.bmem bits b = true
+  tableFits : ∀ fact ∈ table.val, FactWellFormed fact
   blocks : ∀ {row : Nat} {block : ssa.SsaBlock}, f.blocks.val[row]? = some block →
     FactsCheckProofs.Exec facts fi.val row → BlockOK core fi.val block defs.deref facts
 
@@ -41,6 +42,7 @@ def CheckedFactTable.of_check_function
     (bits : opt.util.BitSet) (bitRow : facts.exec.val[fi.val]? = some bits)
     (seen : Nat → Prop) (walked : ExecutableRun f defs.deref table.deref seen [])
     (marks : ∀ b, seen b ↔ InterfProofs.bmem bits b = true)
+    (tableFits : ∀ fact ∈ table.val, FactWellFormed fact)
     {before after : opt.facts.Marks}
     (checked : opt.facts.check_function core fi defs.deref facts before = ok (false, after)) :
     CheckedFactTable core facts fi f table defs where
@@ -53,6 +55,7 @@ def CheckedFactTable.of_check_function
   seen := seen
   walked := walked
   marks := marks
+  tableFits := tableFits
   blocks := by
     intro row block atRow exec
     obtain ⟨actual, atFunction, covers⟩ :=

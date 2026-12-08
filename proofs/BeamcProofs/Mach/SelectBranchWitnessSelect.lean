@@ -65,7 +65,8 @@ theorem selected_function :
       ok (.Ok machine) := by
   simp only [mach.select_function, atFunction, subtractLiveRun, subtractWebsRun, allocateSubtract,
     bind_ok, core.result.Result.Insts.CoreOpsTry.branch]
-  change Std.bind (mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64) _ = _
+  change Std.bind (mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64
+    subtractProgram.literals.deref false) _ = _
   rw [planRun, bind_ok, phantomRun, bind_ok, recolorRun, bind_ok]
   change Std.bind (mach.saved_csr_mask_for_locs .LinuxX86_64 subtractLocs) _ = _
   rw [savedCsrRun, bind_ok, entryRedsRun, bind_ok]
@@ -75,7 +76,7 @@ theorem selected_function :
   simp only [lift, saturatingZero, bind_ok, webMultiply, frameRun, mach.require,
     ite_eq_left (decide_eq_true frameBound)]
   change Std.bind (mach.map_safepoints ⟨subtractFunc, vec []⟩ .LinuxX86_64 plan.consts.deref
-    plan.raw_pos.deref webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false) _ = _
+    plan.raw_pos.deref phantoms.deref webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false) _ = _
   simp only [mapPointsRun, bind_ok, webLocRun,
     mach.reg_info, blockCount, blockLiveRun]
   change Std.bind (mach.emit_function_prologue initial) _ = _

@@ -10,7 +10,7 @@ open Specret (Instructions Values)
 /-- A selected parameter is replaced at its existing parameter position,
 with a box written at the start of the target block for its old uses. -/
 theorem parameter_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.BitSet}
-    {shadow params prior newParams : Values} {out after : Instructions} {n count : U32}
+    {shadow params prior newParams : Values} {unreach : U32} {out after : Instructions} {n count : U32}
     {param raw : ssa.ValId}
     (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) params i = ok param)
     (inside : (UScalar.cast .Usize param : Usize) < nv)
@@ -19,10 +19,10 @@ theorem parameter_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.Bit
       kinds (UScalar.cast .Usize param) = ok .Param)
     (rawRead : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
       shadow (UScalar.cast .Usize param) = ok raw)
-    (run : opt.unbox.unbox_ints_loop5_loop0.body nv kinds live shadow params n out prior i =
+    (run : opt.unbox.unbox_ints_loop7_loop0.body nv kinds live shadow unreach params n out prior i =
       ok (cont (count, after, newParams, j))) :
     newParams.val = prior.val ++ [raw] ∧ after.val = out.val ++ [.BoxI64 param raw] := by
-  simp only [opt.unbox.unbox_ints_loop5_loop0.body] at run
+  simp only [opt.unbox.unbox_ints_loop7_loop0.body] at run
   split at run
   swap
   · cases Result.ok_injective run
@@ -40,7 +40,7 @@ theorem parameter_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.Bit
   exact ⟨push_ok _ _ _ newParam, push_ok _ _ _ box⟩
 
 theorem constant_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.BitSet}
-    {shadow defs : Values} {old out after : Instructions} {n count : U32}
+    {shadow defs : Values} {unreach : U32} {old out after : Instructions} {n count : U32}
     {dst raw : ssa.ValId} {value : I64}
     (fetch : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) old i =
       ok (.ConstSmall dst value))
@@ -53,10 +53,10 @@ theorem constant_emission {nv i j : Usize} {kinds : Kinds} {live : opt.util.BitS
       kinds (UScalar.cast .Usize dst) = ok (.Const value))
     (rawRead : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
       shadow (UScalar.cast .Usize dst) = ok raw)
-    (run : opt.unbox.unbox_ints_loop5_loop1.body nv kinds live shadow old n out i =
+    (run : opt.unbox.unbox_ints_loop7_loop1.body nv kinds live shadow unreach old n out i =
       ok (cont (count, after, j))) :
     count = n ∧ after.val = out.val ++ [.ConstSmall dst value, .ConstSmall raw value] := by
-  simp only [opt.unbox.unbox_ints_loop5_loop1.body] at run
+  simp only [opt.unbox.unbox_ints_loop7_loop1.body] at run
   split at run
   swap
   · cases Result.ok_injective run

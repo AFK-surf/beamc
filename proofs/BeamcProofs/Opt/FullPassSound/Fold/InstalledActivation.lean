@@ -239,7 +239,7 @@ theorem InstalledActivation.local_step
       intro opcode found acceptedStep adjacent id value scope read
       refine ScopedFacts.commit_checked_instruction verified fits rows edgesFit found active.codeLink
         current.pc.symm adjacent active.history edge transfer observed reached (.next reached next.1)
-        (fun {_ _} => current.known)
+        (fun {_ _} => current.known) check.tableFits
         (LocalDefinitionFacts.of_instr_ok acceptedStep check.functionAt check.tableAt check.accepted)
         domain builtins ?_ (fun eq => float current.point.atRow (eq ▸ found)) scope read
       intro dsts args callee failure index dst result same _ _ _

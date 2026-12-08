@@ -294,44 +294,48 @@ theorem direct_import_origin {m : beam.BeamModule} {ctx : ssa.program.ModCtx}
   obtain ⟨isBif, bifTest, run⟩ := (bind_eq_ok _ _ _).mp run
   cases isBif
   · simp only [Bool.false_eq_true, ite_false] at run
-    obtain ⟨hasOverride, overrideTest, run⟩ := (bind_eq_ok _ _ _).mp run
-    cases hasOverride
+    obtain ⟨isFastBif, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases isFastBif
     · simp only [Bool.false_eq_true, ite_false] at run
-      obtain ⟨deferredResult, deferredTest, run⟩ := (bind_eq_ok _ _ _).mp run
-      cases deferredResult with
-      | some _ => simp [core.option.Option.is_some] at run
-      | none =>
-        simp only [core.option.Option.is_some] at run
-        obtain ⟨packed, packRun, run⟩ := (bind_eq_ok _ _ _).mp run
-        cases packed with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
-        | Ok mfa =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
-          obtain ⟨callee, exportRun, run⟩ := (bind_eq_ok _ _ _).mp run
-          cases callee with
-          | none => simp at run
-          | some callee =>
-            simp at run
-            subst callee
-            obtain ⟨importBound, importEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ importedAt
-            obtain ⟨moduleBound, moduleEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleAt
-            obtain ⟨functionBound, functionEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionAt
-            obtain ⟨moduleTextBound, moduleTextEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleTextAt
-            obtain ⟨functionTextBound, functionTextEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionTextAt
-            refine ⟨imported, moduleText, functionText, moduleName, functionName, moduleAtom, functionAtom,
-              mfa, ?_, ?_, ?_, ?_, ?_, moduleView, functionView, bifTest, overrideTest, deferredTest,
-              packRun, exportRun⟩
-            · rw [List.getElem?_eq_getElem importBound, ← importEq]
-            · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom,
-                List.getElem?_eq_getElem moduleBound, ← moduleEq]
-            · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom,
-                List.getElem?_eq_getElem functionBound, ← functionEq]
-            · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom,
-                List.getElem?_eq_getElem moduleTextBound, ← moduleTextEq]
-            · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom,
-                List.getElem?_eq_getElem functionTextBound, ← functionTextEq]
+      obtain ⟨hasOverride, overrideTest, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases hasOverride
+      · simp only [Bool.false_eq_true, ite_false] at run
+        obtain ⟨deferredResult, deferredTest, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases deferredResult with
+        | some _ => simp [core.option.Option.is_some] at run
+        | none =>
+          simp only [core.option.Option.is_some] at run
+          obtain ⟨packed, packRun, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases packed with
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          | Ok mfa =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+            obtain ⟨callee, exportRun, run⟩ := (bind_eq_ok _ _ _).mp run
+            cases callee with
+            | none => simp at run
+            | some callee =>
+              simp at run
+              subst callee
+              obtain ⟨importBound, importEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ importedAt
+              obtain ⟨moduleBound, moduleEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleAt
+              obtain ⟨functionBound, functionEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionAt
+              obtain ⟨moduleTextBound, moduleTextEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleTextAt
+              obtain ⟨functionTextBound, functionTextEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionTextAt
+              refine ⟨imported, moduleText, functionText, moduleName, functionName, moduleAtom, functionAtom,
+                mfa, ?_, ?_, ?_, ?_, ?_, moduleView, functionView, bifTest, overrideTest, deferredTest,
+                packRun, exportRun⟩
+              · rw [List.getElem?_eq_getElem importBound, ← importEq]
+              · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom,
+                  List.getElem?_eq_getElem moduleBound, ← moduleEq]
+              · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom,
+                  List.getElem?_eq_getElem functionBound, ← functionEq]
+              · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom,
+                  List.getElem?_eq_getElem moduleTextBound, ← moduleTextEq]
+              · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom,
+                  List.getElem?_eq_getElem functionTextBound, ← functionTextEq]
+      · simp at run
     · simp at run
   · simp at run
 

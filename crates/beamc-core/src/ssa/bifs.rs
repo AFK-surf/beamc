@@ -614,7 +614,9 @@ pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
 /// and `maps:size/1`). Kept sorted bytewise by `(module, function, arity)` for binary search.
 /// Note: `lists:reverse/1` is intentionally excluded because OTP raises `function_clause`
 /// on non-lists/improper lists whereas `b_reverse1` delegates to `b_reverse2` (`badarg`).
-const DIRECT_FAST_BIFS: [BifEntry; 14] = [
+const DIRECT_FAST_BIF_COUNT: usize = 14;
+
+const DIRECT_FAST_BIFS: [BifEntry; DIRECT_FAST_BIF_COUNT] = [
     BifEntry { module: "binary", function: "bin_to_list", arity: 1 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 2 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 3 },
@@ -635,14 +637,14 @@ const DIRECT_FAST_BIFS: [BifEntry; 14] = [
 /// even when the corresponding OTP wrapper module (`erlang`, `maps`, `binary`)
 /// is linked into the closed-world program.
 pub fn is_direct_fast_bif(m: &str, f: &str, a: u32) -> bool {
-    let mut lo = 0usize;
-    let mut hi = DIRECT_FAST_BIFS.len();
+    let mut lo = 0;
+    let mut hi = DIRECT_FAST_BIF_COUNT;
     loop {
         if lo >= hi {
             break false;
         }
         let mid = lo + (hi - lo) / 2;
-        let c = compare_bif_row(DIRECT_FAST_BIFS[mid], m, f, a);
+        let c = compare_direct_fast_bif(mid, m, f, a);
         if c < 0 {
             lo = mid + 1;
         } else if c > 0 {
@@ -673,6 +675,10 @@ fn compare_bif_row(entry: BifEntry, module: &str, function: &str, arity: u32) ->
 
 fn compare_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
     compare_bif_row(BIF_ROWS[index], module, function, arity)
+}
+
+fn compare_direct_fast_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
+    compare_bif_row(DIRECT_FAST_BIFS[index], module, function, arity)
 }
 
 #[cfg(test)]

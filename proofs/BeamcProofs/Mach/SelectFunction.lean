@@ -396,7 +396,7 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
   let args ← initValue allocation
   let w := args.1
   let locs := args.2.1
-  let plan ← mach.make_plan low.ssa webs locs target
+  let plan ← mach.make_plan low.ssa webs locs target p.literals.deref compact
   let phantom ← mach.phantom_values low.ssa plan
   let recolored ← mach.recolor low.ssa live webs target w locs phantom.deref
   let finalWitness := recolored.1
@@ -413,7 +413,7 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
   let content ← lift (core.num.U32.saturating_add webBase webBytes)
   let frame ← mach.frame_size_for_csr target content savedMask
   if frame ≤ mach.MAX_FRAME_BYTES then
-    let mapped ← mach.map_safepoints low target plan.consts.deref plan.raw_pos.deref
+    let mapped ← mach.map_safepoints low target plan.consts.deref plan.raw_pos.deref phantom.deref
       webs webBase finalLocs saveOff.deref frame savedMask elideReds
     let safepoints ← initValue mapped
     let webLoc ← mach.web_locations webs finalLocs low.ssa.val_types.len

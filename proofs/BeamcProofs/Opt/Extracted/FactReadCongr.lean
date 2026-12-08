@@ -46,6 +46,37 @@ private theorem primitive_reads {a b : Slice VF} {args : Slice ssa.ValId}
         same arg (atIndex.symm ▸ List.getElem_mem _)]
     · have different : (args.len != 2#usize) = true := by simpa using arity
       simp only [different, ite_true]
+  case IntBitOp bop =>
+    cases bop <;> simp only [opt.facts.prim_fact] <;> split
+    all_goals try rfl
+    all_goals
+      rename_i arity
+      try
+        (have len : args.val.length = 2 := by simpa using congrArg UScalar.val arity
+         obtain ⟨first, read0, at0⟩ := index (i := 0#usize) (by rw [len]; decide)
+         obtain ⟨second, read1, at1⟩ := index (i := 1#usize) (by rw [len]; decide)
+         simp only [read0, read1, bind_ok, same first (at0.symm ▸ List.getElem_mem _),
+           same second (at1.symm ▸ List.getElem_mem _)])
+      try
+        (have len : args.val.length = 1 := by simpa using congrArg UScalar.val arity
+         obtain ⟨arg, read0, at0⟩ := index (i := 0#usize) (by rw [len]; decide)
+         simp only [read0, bind_ok, same arg (at0.symm ▸ List.getElem_mem _)])
+  case Bif intrinsic _ _ =>
+    cases intrinsic <;> simp only [opt.facts.prim_fact] <;> try rfl
+    all_goals
+      split
+      · rename_i arity
+        try
+          (have len : args.val.length = 2 := by simpa using congrArg UScalar.val arity
+           obtain ⟨first, read0, at0⟩ := index (i := 0#usize) (by rw [len]; decide)
+           obtain ⟨second, read1, at1⟩ := index (i := 1#usize) (by rw [len]; decide)
+           simp only [read0, read1, bind_ok, same first (at0.symm ▸ List.getElem_mem _),
+             same second (at1.symm ▸ List.getElem_mem _)])
+        try
+          (have len : args.val.length = 1 := by simpa using congrArg UScalar.val arity
+           obtain ⟨arg, read0, at0⟩ := index (i := 0#usize) (by rw [len]; decide)
+           simp only [read0, bind_ok, same arg (at0.symm ▸ List.getElem_mem _)])
+      · rfl
 
 /-- The extracted transfer reads only the instruction's collected operands
 and the return table. -/

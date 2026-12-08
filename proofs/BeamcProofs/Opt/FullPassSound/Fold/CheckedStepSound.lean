@@ -197,6 +197,7 @@ theorem ScopedFacts.commit_checked_instruction
     (observed : ReferenceBuiltinTransition runtime program before after)
     (beforeReached : ProgramReachable runtime program before) (afterReached : ProgramReachable runtime program after)
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
+    (tableFits : ∀ fact ∈ table.val, FactWellFormed fact)
     (checked : LocalDefinitionFacts f core.literals.deref table.deref returnRows.deref opcode)
     (domain : ReferenceTransferInput code runtime fi core)
     (builtins : BifDestinationFacts code runtime fi)
@@ -281,8 +282,8 @@ theorem ScopedFacts.commit_checked_instruction
           obtain ⟨_, _, impossible⟩ := Option.bind_eq_some_iff.mp continuation
           cases impossible
       case Bif intrinsic m n =>
-        exact fun {_ _} => known.commit_builtin rows found adjacent edge transfer afterReached history
-          checked builtins
+        exact fun {_ _} => known.commit_builtin verified fits rows edgesFit found current inModule adjacent
+          edge transfer observed beforeReached tableFits checked builtins
   | _ =>
     refine fun {_ _} scope read => useUnknown ?_ scope read
     intro outputs inferred fact member
@@ -327,6 +328,7 @@ theorem CheckedFactTable.activation_of_entry
     opcode found acceptedStep adjacent id value scope read
   exact ScopedFacts.commit_checked_instruction verified fits rows edgesFit found link
     active.pc.symm adjacent prior edge transfer observed beforeReached afterReached (fun {_ _} => active.known)
+    checked.tableFits
     (LocalDefinitionFacts.of_instr_ok acceptedStep checked.functionAt checked.tableAt checked.accepted)
     domain builtins
     (fun same destination scope read => returned active.point.atRow (same ▸ found) destination

@@ -58,9 +58,9 @@ inductive ShadowEntry (fi : Usize) (kinds : Kinds) (cf : opt.util.BitSet) (i : U
 
 private theorem shadow_row {fi n i j : Usize} {kinds : Kinds} {cf : opt.util.BitSet} {before after : Functions}
     {facts updated : opt.facts.Facts} {table next : Values}
-    (run : opt.unbox.unbox_ints_loop4.body fi n kinds cf before facts i table = ok (.cont (after, updated, j, next))) :
+    (run : opt.unbox.unbox_ints_loop6.body fi n kinds cf before facts i table = ok (.cont (after, updated, j, next))) :
     j.val = i.val + 1 ∧ ShadowEntry fi kinds cf i before facts table after updated next := by
-  simp only [opt.unbox.unbox_ints_loop4.body] at run
+  simp only [opt.unbox.unbox_ints_loop6.body] at run
   split at run
   · obtain ⟨flag, member, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨_, _, _⟩, edit, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -93,9 +93,9 @@ inductive Shadows (fi : Usize) (kinds : Kinds) (cf : opt.util.BitSet) (functions
 
 theorem allocate_shadows {fi n : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
     {before after : Functions} {facts updated : opt.facts.Facts} {seed table : Values}
-    (run : opt.unbox.unbox_ints_loop4 before fi facts n kinds cf 0#usize seed = ok (after, updated, table)) :
+    (run : opt.unbox.unbox_ints_loop6 before fi facts n kinds cf 0#usize seed = ok (after, updated, table)) :
     Shadows fi kinds cf before facts seed n.val after updated table := by
-  unfold opt.unbox.unbox_ints_loop4 at run
+  unfold opt.unbox.unbox_ints_loop6 at run
   refine loop_partial _ (fun (rows, known, i, shadows) =>
     i.val ≤ n.val ∧ Shadows fi kinds cf before facts seed i.val rows known shadows)
     (fun (rows, known, shadows) => Shadows fi kinds cf before facts seed n.val rows known shadows)
@@ -103,7 +103,7 @@ theorem allocate_shadows {fi n : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
   rintro ⟨rows, known, i, shadows⟩ ⟨within, prior⟩
   constructor
   · intro out stop
-    simp only [opt.unbox.unbox_ints_loop4.body] at stop
+    simp only [opt.unbox.unbox_ints_loop6.body] at stop
     split at stop
     · simp [bind_eq_ok] at stop
     · rename_i outside
@@ -114,7 +114,7 @@ theorem allocate_shadows {fi n : Usize} {kinds : Kinds} {cf : opt.util.BitSet}
     have inside : i.val < n.val := by
       by_contra! outside
       have stop : ¬ i < n := by simpa using outside
-      simp [opt.unbox.unbox_ints_loop4.body, stop] at step
+      simp [opt.unbox.unbox_ints_loop6.body, stop] at step
     exact ⟨by omega, inc.symm ▸ .advance prior action⟩
 
 /-- Allocating shadows only extends the value-type and fact tables. The

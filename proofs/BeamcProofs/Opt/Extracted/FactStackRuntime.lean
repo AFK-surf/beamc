@@ -86,6 +86,7 @@ theorem installed_checker_facts {p : ssa.SsaProgram} {w : Slice witness.FuncFact
     · cases Option.some.inj (tableAt.symm.trans stored)
       exact ⟨defs, ⟨⟨located, stored, exactDef, accepted, bits, bitsAt,
         fun row => bmem bits row = true, walked, fun _ => Iff.rfl,
+        fun fact hf => let ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hf; rows.ranges.1 stored hidx,
         fun {_ _} atRow exec => (localChecked atRow exec).2 accepted⟩⟩⟩
   · intro fi f row block live located atRow exec
     obtain ⟨_, _, _, localChecked⟩ := covers live located

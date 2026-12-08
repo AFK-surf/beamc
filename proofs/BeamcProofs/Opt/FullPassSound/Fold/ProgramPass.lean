@@ -8,6 +8,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
 import BeamcProofs.Opt.FullPassSound.Fold.LiveRows
 import BeamcProofs.Opt.FullPassSound.Fold.LocalStepSound
+import BeamcProofs.Opt.FullPassSound.Fold.LocalCandidateRanges
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -39,10 +40,14 @@ theorem LinkedFold.rederive_transfers (linked : LinkedFold run source target)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
     (builtins : BifDestinationFacts linked.code.original runtime fi)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
-    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets) :
+    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets)
+    (constants : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId} {n : I64},
+      linked.edit.original.blocks.val[row]? = some block →
+      block.instrs.val[column]? = some (.ConstSmall dst n) → fixMin ≤ n.val ∧ n.val ≤ fixMax)
+    (initialRanges : FactsWellFormed initial) :
     RederiveTransfers (ReferenceSlotValues linked.code.original runtime fi) input fi initial :=
   reference_rederive_transfers (linked.original.symm ▸ run.sourceAt) linked.code.originalLink verified codeFit
-    rowFit edgesFit orderFit transfers builtins float returned
+    rowFit edgesFit orderFit transfers builtins float returned constants initialRanges
 
 structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Runtime World) : Prop where
   externalEntries : FoldExternalEntries input linked.linked.external
@@ -69,15 +74,15 @@ theorem FoldReplayInput.export_declared {linked : LinkedFold run source target} 
 theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime : Runtime World}
     (before : FoldReplayInput linked runtime) (builtins : BifDestinationFacts linked.code.original runtime fi) :
     FoldReplayFacts linked runtime := by
-  have transfers := linked.rederive_transfers runtime before.checks.verified before.checks.codeFit
-    before.rowsFit before.checks.edgesFit before.orderFit before.transfers builtins
-    before.float before.returned
   have literals {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId} {n : I64}
       (atRow : linked.edit.original.blocks.val[row]? = some block)
       (atInstruction : block.instrs.val[column]? = some (.ConstSmall dst n)) :
       fixMin ≤ n.val ∧ n.val ≤ fixMax := by
     obtain ⟨_, encoded⟩ := before.smallLiterals (List.mem_of_getElem? atRow) (List.mem_of_getElem? atInstruction)
     exact small_literal_fits encoded
+  have transfers := linked.rederive_transfers runtime before.checks.verified before.checks.codeFit
+    before.rowsFit before.checks.edgesFit before.orderFit before.transfers builtins
+    before.float before.returned literals before.ranges
   obtain ⟨values, ranges⟩ := production_rederive_ranges linked.code.original
     (linked.original.symm ▸ run.sourceAt) literals transfers before.known before.ranges run.refined
   exact ⟨before.checks, before.readsDefined, before.known, transfers, values, ranges.1, before.unknownOnOverflow⟩
@@ -117,7 +122,7 @@ theorem FoldReplayInput.of_local_fixpoint
     (solved : opt.fold.local_fixpoint input fi installed = ok (true, initial))
     (disabled : useExec = false)
     (known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) installed.vals)
-    (seedsFit : ∀ {id fact}, id ∈ linked.code.original.entry.params.val →
+    (_seedsFit : ∀ {id fact}, id ∈ linked.code.original.entry.params.val →
       opt.facts.Facts.val installed fi id = ok fact → FactWellFormed fact)
     (candidateFloat : ∀ {candidate : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite},
       opt.cfg.def_sites linked.edit.original = ok defs →
@@ -137,32 +142,29 @@ theorem FoldReplayInput.of_local_fixpoint
     (builtins : BifDestinationFacts linked.code.original runtime fi)
     (returned : CallDestinationFacts linked.code.original runtime fi installed.rets)
     (ranges : FactsWellFormed initial)
+    (installedRanges : FactsWellFormed installed)
     (smallLiterals : EncodableSmallLiterals linked.edit.original)
     (initialUnknown : RawOverflowHasUnknownFact linked.code.original runtime fi installed) :
     FoldReplayInput linked runtime := by
   have atFunction := linked.original.symm ▸ run.sourceAt
-  have atEntry : linked.edit.original.blocks.val[0]? = some linked.code.original.entry := by
-    simpa only [List.head?_eq_getElem?] using linked.code.original.entryRead
-  obtain ⟨defs, candidate, before, same, definitions, validated, merged, returnsKept, _, _, seeds⟩ :=
-    local_candidate_keeps_entry atFunction atEntry seedsFit solved
+  obtain ⟨defs, candidate, before, same, definitions, validated, merged, returnsKept, _, _, seeds, candidateFits⟩ :=
+    local_candidate_keeps_entry_with_ranges linked.code.original atFunction smallLiterals installedRanges solved
   subst before
-  have activation {candidate : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
-      (definitions : opt.cfg.def_sites linked.edit.original = ok defs)
-      (validated : opt.fold.local_inductive linked.edit.original input.literals.deref defs.deref
-        candidate.deref installed.rets.deref = ok true)
-      (seeds : ∀ id ∈ linked.code.original.entry.params.val, ∃ seed learned,
-        opt.facts.Facts.val installed fi id = ok seed ∧
-        candidate.val[id.val]? = some learned ∧ opt.facts.leq seed learned = ok true)
-      {state : State World} {process : Process World} {args : List FullVal} {callers : List Continuation}
+  have activation {state : State World} {process : Process World} {args : List FullVal}
+      {callers : List Continuation}
       (reached : ProgramReachable runtime source state)
       (history : ReachableReferenceRun linked.code.original.cfg runtime source process args callers state) :=
     local_candidate_activation localChecks.verified localChecks.codeFit rowsFit.le localChecks.edgesFit
       linked.code.originalLink transfers builtins returned (candidateFloat definitions validated)
-      known definitions validated seeds reached history
+      known definitions validated seeds candidateFits reached history
+  have seededValues : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals := by
+    intro function id row fact value rowAt factAt observed
+    exact local_fixpoint_meet_preserves (realized := ReferenceSlotValues linked.code.original runtime fi) known
+      (fun {_ _ _} atFact seen => local_candidate_value_facts activation atFact seen)
+      merged rowAt factAt observed
   exact ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, readsDefined, rowsFit, orderFit, transfers, float,
-    returnsKept.symm ▸ returned, local_fixpoint_seeded_values atFunction solved known seedsFit
-      (fun {_ _} definitions validated seeds => activation definitions validated seeds), ranges, smallLiterals,
-    initialUnknown.of_local_candidate (activation definitions validated seeds) validated merged⟩
+    returnsKept.symm ▸ returned, seededValues, ranges, smallLiterals,
+    initialUnknown.of_local_candidate activation validated merged⟩
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers
@@ -198,7 +200,8 @@ theorem production_fold_program_pass
     have inputFacts := replay run target linked runtime valid
     have builtins : BifDestinationFacts linked.code.original runtime fi :=
       valid.destination_facts linked.code.original ⟨input, external, before⟩
-        inputFacts.checks.verified inputFacts.checks.codeFit (imports run target linked runtime)
+        inputFacts.checks.verified inputFacts.checks.codeFit inputFacts.checks.edgesFit
+        (imports run target linked runtime)
     exact inputFacts.facts builtins
   have sound {W : Type} (runtime : Runtime W) (valid : BuiltinReturns input.atom_table.deref runtime) :
       ProgramPipelineSound runtime source target :=

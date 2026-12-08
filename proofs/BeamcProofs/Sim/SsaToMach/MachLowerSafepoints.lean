@@ -154,11 +154,11 @@ theorem safepoint_roots_mask {size : Usize} {mask : U8} {out : alloc.vec.Vec abi
   exact push_ok _ _ _ pushed
 
 private theorem map_loop_lines {low : lower_rt.LowFunction}
-    {consts : Slice (Option U64)} {rawPos : Slice Bool} {webs : lower_rt.BsWebs} {webBase : U32}
+    {consts : Slice (Option U64)} {rawPos phantom : Slice Bool} {webs : lower_rt.BsWebs} {webBase : U32}
     {locs : alloc.vec.Vec (Option witness.PhysLoc)} {saveOff : Slice I32}
     {seen : alloc.vec.Vec Bool} {maps : alloc.vec.Vec mach.MachSafepoint} {valid elideReds : Bool}
     {target : Target} {mask : U8}
-    (run : mach.map_safepoints_loop0 low.safepoints target consts rawPos webs.web webs.count webBase
+    (run : mach.map_safepoints_loop0 low.safepoints target consts rawPos phantom webs.web webs.count webBase
       locs saveOff mask elideReds low.ssa (alloc.vec.Vec.with_capacity _ low.safepoints.len)
       0#usize true seen = ok (maps, valid)) :
     maps.val.map mach.MachSafepoint.line = low.safepoints.val.map lower_rt.Safepoint.line := by
@@ -230,10 +230,10 @@ private theorem map_loop_lines {low : lower_rt.LowFunction}
 /-- The production map conversion preserves safepoint numbering and source lines,
 and a successful conversion admits the frame only within the emitter's limit. -/
 theorem map_safepoints_lines {low : lower_rt.LowFunction}
-    {consts : Slice (Option U64)} {rawPos : Slice Bool} {webs : lower_rt.BsWebs} {webBase : U32}
+    {consts : Slice (Option U64)} {rawPos phantom : Slice Bool} {webs : lower_rt.BsWebs} {webBase : U32}
     {locs : alloc.vec.Vec (Option witness.PhysLoc)} {saveOff : Slice I32} {frame : U32}
     {maps : alloc.vec.Vec mach.MachSafepoint} {target : Target} {mask : U8} {elideReds : Bool}
-    (run : mach.map_safepoints low target consts rawPos webs webBase locs saveOff frame
+    (run : mach.map_safepoints low target consts rawPos phantom webs webBase locs saveOff frame
       mask elideReds = ok (.Ok maps)) :
     maps.val.map mach.MachSafepoint.line = low.safepoints.val.map lower_rt.Safepoint.line ∧
       frame ≤ mach.MAX_FRAME_BYTES := by
