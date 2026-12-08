@@ -535,6 +535,8 @@ impl Block {
     }
     /// Releases whole unused pages at the end of an owned mapping without moving its prefix.
     /// The retained block stays in the mapped size classes so deallocation still uses munmap.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn shrink_mapped(&mut self, words: usize) {
         let old_words = self.words();
         let words = crate::process::next_heap_size(words.max(POOL_MIN_WORDS));
