@@ -1796,6 +1796,7 @@ fn run_backend_v4_v5(
     witness: &ProgramWitness,
     packs: &mut PackSource<'_>,
     t: &mut Timings,
+    reflection: Option<&[beamc_core::module_reflection::ModuleReflection]>,
 ) -> Result<V5Output, CompileError> {
     use beamc_core::lower_rt;
     use beamc_core::mach;
@@ -1896,7 +1897,15 @@ fn run_backend_v4_v5(
                 )
             })
             .collect();
-        let mc = mach::compute_match_ctx_params_from_summaries(&mcs, &prog.exports, &prog.on_load);
+        let extra_external = reflection
+            .map(|r| beamc_core::module_reflection::reflected_fun_ids_for_ssa(prog, r))
+            .unwrap_or_default();
+        let mc = mach::compute_match_ctx_params_from_summaries(
+            &mcs,
+            &prog.exports,
+            &prog.on_load,
+            &extra_external,
+        );
         for (s, x) in sums.iter_mut().zip(mcs) {
             s.match_ctx = x;
         }
@@ -2068,6 +2077,7 @@ fn compile_ssa_with_packs_impl(
         witness_holder.as_ref(),
         &mut packs,
         t,
+        options.reflection,
     )?;
     // `prog` (~1.2+ GiB) and `witness` (~400+ MiB) are never read after V5 selection; release
     // them now so they are freed during `V6.encode` before `V6.assemble` allocates the output.

@@ -487,6 +487,198 @@ fn record_direct_call(
     }
 }
 
+fn mark_vals_bottom(dsts: &[ValId], states: &mut [u8]) {
+    let mut di = 0;
+    while di < dsts.len() {
+        let d = dsts[di].0 as usize;
+        if d < states.len() {
+            states[d] = 2;
+        }
+        di += 1;
+    }
+}
+
+fn init_instr_state(
+    f: &SsaFunction,
+    ins: &SsaInstr,
+    states: &mut [u8],
+    params: &mut [u64],
+) {
+    let nv = states.len();
+    match ins {
+        SsaInstr::Prim { dsts, op: PrimOp::BsStartMatch, fail, .. } => {
+            if dsts.len() == 1 {
+                let d = dsts[0].0 as usize;
+                if d < nv && f.val_types[d] == ValType::Term {
+                    states[d] = 1;
+                    params[d] = 0;
+                } else if d < nv {
+                    states[d] = 2;
+                }
+            } else {
+                mark_vals_bottom(dsts, states);
+            }
+            if let Some(fb) = fail {
+                mark_block_params_bottom(f, states, params, *fb);
+            }
+        }
+        SsaInstr::Prim { dsts, fail, .. } => {
+            mark_vals_bottom(dsts, states);
+            if let Some(fb) = fail {
+                mark_block_params_bottom(f, states, params, *fb);
+            }
+        }
+        SsaInstr::CallDirect { dsts, exc, .. } => {
+            mark_vals_bottom(dsts, states);
+            if let Some(eb) = exc {
+                mark_block_params_bottom(f, states, params, *eb);
+            }
+        }
+        SsaInstr::CallBif { dst, exc, .. }
+        | SsaInstr::CallApply { dst, exc, .. }
+        | SsaInstr::CallFun { dst, exc, .. } => {
+            let d = dst.0 as usize;
+            if d < nv {
+                states[d] = 2;
+            }
+            if let Some(eb) = exc {
+                mark_block_params_bottom(f, states, params, *eb);
+            }
+        }
+        SsaInstr::ConstSmall { dst, .. }
+        | SsaInstr::ConstAtom { dst, .. }
+        | SsaInstr::ConstNil { dst }
+        | SsaInstr::ConstFloatBits { dst, .. }
+        | SsaInstr::ConstLiteral { dst, .. }
+        | SsaInstr::BoxI64 { dst, .. }
+        | SsaInstr::UnboxI64 { dst, .. }
+        | SsaInstr::Add { dst, .. }
+        | SsaInstr::Sub { dst, .. }
+        | SsaInstr::Mul { dst, .. }
+        | SsaInstr::IntDiv { dst, .. }
+        | SsaInstr::IntRem { dst, .. }
+        | SsaInstr::CmpEq { dst, .. }
+        | SsaInstr::CmpLt { dst, .. }
+        | SsaInstr::MakeTuple { dst, .. }
+        | SsaInstr::TupleGet { dst, .. }
+        | SsaInstr::MakeCons { dst, .. }
+        | SsaInstr::ConsHead { dst, .. }
+        | SsaInstr::ConsTail { dst, .. }
+        | SsaInstr::Send { dst, .. }
+        | SsaInstr::MakeFun { dst, .. } => {
+            let d = dst.0 as usize;
+            if d < nv {
+                states[d] = 2;
+            }
+        }
+        SsaInstr::RecvPeek { dst, has_msg } => {
+            let d = dst.0 as usize;
+            if d < nv {
+                states[d] = 2;
+            }
+            let h = has_msg.0 as usize;
+            if h < nv {
+                states[h] = 2;
+            }
+        }
+        SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => {}
+    }
+}
+
+fn init_block_instr_states(
+    f: &SsaFunction,
+    instrs: &[SsaInstr],
+    states: &mut [u8],
+    params: &mut [u64],
+) {
+    let mut k = 0;
+    while k < instrs.len() {
+        init_instr_state(f, &instrs[k], states, params);
+        k += 1;
+    }
+}
+
+fn propagate_term_edges(
+    f: &SsaFunction,
+    term: &SsaTerm,
+    states: &mut [u8],
+    params: &mut [u64],
+) -> bool {
+    let mut changed = false;
+    match term {
+        SsaTerm::Jump { target, args } => {
+            if join_edge_args(f, states, params, *target, args) {
+                changed = true;
+            }
+        }
+        SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+            if join_edge_args(f, states, params, *then_bb, then_args) {
+                changed = true;
+            }
+            if join_edge_args(f, states, params, *else_bb, else_args) {
+                changed = true;
+            }
+        }
+        SsaTerm::Switch { cases, default, default_args, .. } => {
+            if join_edge_args(f, states, params, *default, default_args) {
+                changed = true;
+            }
+            let mut ci = 0;
+            while ci < cases.len() {
+                if join_edge_args(f, states, params, cases[ci].target, &cases[ci].args) {
+                    changed = true;
+                }
+                ci += 1;
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+fn collect_call_instr(
+    ins: &SsaInstr,
+    states: &[u8],
+    params: &[u64],
+    call_args: &mut Vec<MatchCtxCallArg>,
+    make_funs: &mut Vec<u32>,
+    direct_callees: &mut Vec<u32>,
+) {
+    match ins {
+        SsaInstr::CallDirect { callee, args, .. } => {
+            record_direct_call(*callee, args, states, params, call_args, direct_callees);
+        }
+        SsaInstr::MakeFun { callee, .. } => {
+            if !make_funs.contains(&callee.0) {
+                make_funs.push(callee.0);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_block_calls(
+    blk: &crate::ssa::SsaBlock,
+    states: &[u8],
+    params: &[u64],
+    call_args: &mut Vec<MatchCtxCallArg>,
+    make_funs: &mut Vec<u32>,
+    direct_callees: &mut Vec<u32>,
+) {
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        collect_call_instr(&blk.instrs[k], states, params, call_args, make_funs, direct_callees);
+        k += 1;
+    }
+    if let SsaTerm::TailCallDirect { callee, args } = &blk.term {
+        record_direct_call(*callee, args, states, params, call_args, direct_callees);
+    }
+}
+
 /// Extract `MatchCtxSummary` for one lowered SSA function.
 pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
     let nv = f.val_types.len();
@@ -517,115 +709,7 @@ pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
     // Mark instruction definitions and exception/fail-block parameters.
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            let ins = &blk.instrs[k];
-            match ins {
-                SsaInstr::Prim { dsts, op: PrimOp::BsStartMatch, fail, .. } => {
-                    if dsts.len() == 1 {
-                        let d = dsts[0].0 as usize;
-                        if d < nv && f.val_types[d] == ValType::Term {
-                            states[d] = 1;
-                            params[d] = 0;
-                        } else if d < nv {
-                            states[d] = 2;
-                        }
-                    } else {
-                        let mut di = 0;
-                        while di < dsts.len() {
-                            let d = dsts[di].0 as usize;
-                            if d < nv {
-                                states[d] = 2;
-                            }
-                            di += 1;
-                        }
-                    }
-                    if let Some(fb) = fail {
-                        mark_block_params_bottom(f, &mut states, &mut params, *fb);
-                    }
-                }
-                SsaInstr::Prim { dsts, fail, .. } => {
-                    let mut di = 0;
-                    while di < dsts.len() {
-                        let d = dsts[di].0 as usize;
-                        if d < nv {
-                            states[d] = 2;
-                        }
-                        di += 1;
-                    }
-                    if let Some(fb) = fail {
-                        mark_block_params_bottom(f, &mut states, &mut params, *fb);
-                    }
-                }
-                SsaInstr::CallDirect { dsts, exc, .. } => {
-                    let mut di = 0;
-                    while di < dsts.len() {
-                        let d = dsts[di].0 as usize;
-                        if d < nv {
-                            states[d] = 2;
-                        }
-                        di += 1;
-                    }
-                    if let Some(eb) = exc {
-                        mark_block_params_bottom(f, &mut states, &mut params, *eb);
-                    }
-                }
-                SsaInstr::CallBif { dst, exc, .. }
-                | SsaInstr::CallApply { dst, exc, .. }
-                | SsaInstr::CallFun { dst, exc, .. } => {
-                    let d = dst.0 as usize;
-                    if d < nv {
-                        states[d] = 2;
-                    }
-                    if let Some(eb) = exc {
-                        mark_block_params_bottom(f, &mut states, &mut params, *eb);
-                    }
-                }
-                SsaInstr::ConstSmall { dst, .. }
-                | SsaInstr::ConstAtom { dst, .. }
-                | SsaInstr::ConstNil { dst }
-                | SsaInstr::ConstFloatBits { dst, .. }
-                | SsaInstr::ConstLiteral { dst, .. }
-                | SsaInstr::BoxI64 { dst, .. }
-                | SsaInstr::UnboxI64 { dst, .. }
-                | SsaInstr::Add { dst, .. }
-                | SsaInstr::Sub { dst, .. }
-                | SsaInstr::Mul { dst, .. }
-                | SsaInstr::IntDiv { dst, .. }
-                | SsaInstr::IntRem { dst, .. }
-                | SsaInstr::CmpEq { dst, .. }
-                | SsaInstr::CmpLt { dst, .. }
-                | SsaInstr::MakeTuple { dst, .. }
-                | SsaInstr::TupleGet { dst, .. }
-                | SsaInstr::MakeCons { dst, .. }
-                | SsaInstr::ConsHead { dst, .. }
-                | SsaInstr::ConsTail { dst, .. }
-                | SsaInstr::Send { dst, .. }
-                | SsaInstr::MakeFun { dst, .. } => {
-                    let d = dst.0 as usize;
-                    if d < nv {
-                        states[d] = 2;
-                    }
-                }
-                SsaInstr::RecvPeek { dst, has_msg } => {
-                    let d = dst.0 as usize;
-                    if d < nv {
-                        states[d] = 2;
-                    }
-                    let h = has_msg.0 as usize;
-                    if h < nv {
-                        states[h] = 2;
-                    }
-                }
-                SsaInstr::RecvWait { .. }
-                | SsaInstr::RecvRemove
-                | SsaInstr::RedsCheck { .. }
-                | SsaInstr::HeapCheck { .. }
-                | SsaInstr::Line { .. } => {}
-            }
-            k += 1;
-        }
+        init_block_instr_states(f, &f.blocks[b].instrs, &mut states, &mut params);
         b += 1;
     }
 
@@ -636,41 +720,17 @@ pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
         changed = false;
         let mut bi = 0;
         while bi < f.blocks.len() {
-            match &f.blocks[bi].term {
-                SsaTerm::Jump { target, args } => {
-                    if join_edge_args(f, &mut states, &mut params, *target, args) {
-                        changed = true;
-                    }
-                }
-                SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
-                    if join_edge_args(f, &mut states, &mut params, *then_bb, then_args) {
-                        changed = true;
-                    }
-                    if join_edge_args(f, &mut states, &mut params, *else_bb, else_args) {
-                        changed = true;
-                    }
-                }
-                SsaTerm::Switch { cases, default, default_args, .. } => {
-                    if join_edge_args(f, &mut states, &mut params, *default, default_args) {
-                        changed = true;
-                    }
-                    let mut ci = 0;
-                    while ci < cases.len() {
-                        if join_edge_args(f, &mut states, &mut params, cases[ci].target, &cases[ci].args) {
-                            changed = true;
-                        }
-                        ci += 1;
-                    }
-                }
-                _ => {}
+            if propagate_term_edges(f, &f.blocks[bi].term, &mut states, &mut params) {
+                changed = true;
             }
             bi += 1;
         }
         iter += 1;
     }
-    // If not converged within 16 iterations, conservatively drop any non-entry block params to Bottom.
+    // If not converged within 16 iterations, conservatively drop all block params
+    // (including BlockId(0), which may receive internal back-edges) to Bottom.
     if changed {
-        let mut bi = 1;
+        let mut bi = 0;
         while bi < f.blocks.len() {
             mark_block_params_bottom(f, &mut states, &mut params, BlockId(bi as u32));
             bi += 1;
@@ -682,25 +742,14 @@ pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
     let mut direct_callees = Vec::new();
     let mut bi = 0;
     while bi < f.blocks.len() {
-        let blk = &f.blocks[bi];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            match &blk.instrs[k] {
-                SsaInstr::CallDirect { callee, args, .. } => {
-                    record_direct_call(*callee, args, &states, &params, &mut call_args, &mut direct_callees);
-                }
-                SsaInstr::MakeFun { callee, .. } => {
-                    if !make_funs.contains(&callee.0) {
-                        make_funs.push(callee.0);
-                    }
-                }
-                _ => {}
-            }
-            k += 1;
-        }
-        if let SsaTerm::TailCallDirect { callee, args } = &blk.term {
-            record_direct_call(*callee, args, &states, &params, &mut call_args, &mut direct_callees);
-        }
+        collect_block_calls(
+            &f.blocks[bi],
+            &states,
+            &params,
+            &mut call_args,
+            &mut make_funs,
+            &mut direct_callees,
+        );
         bi += 1;
     }
 
@@ -709,12 +758,14 @@ pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
 
 /// Greatest fixed-point interprocedural propagation of proven heap-match-context parameters.
 /// Bit `k` (`k < 64`) of the returned mask for function `fi` is 1 iff `fi` is strictly
-/// module-internal (not exported, not `on_load`, not escaped via `MakeFun`), has at least one
-/// direct caller, and every `CallDirect`/`TailCallDirect` site passes a proven heap `MATCH_CTX`.
+/// module-internal (not exported, not `on_load`, not in `extra_external` such as `FunT`
+/// reflection entries, not escaped via `MakeFun`), has at least one direct caller, and every
+/// `CallDirect`/`TailCallDirect` site passes a proven heap `MATCH_CTX`.
 pub fn compute_match_ctx_params_from_summaries(
     sums: &[MatchCtxSummary],
     exports: &[(u32, u32, u32, FuncId)],
     on_load: &[FuncId],
+    extra_external: &[FuncId],
 ) -> Vec<u64> {
     let n = sums.len();
     let mut external = alloc::vec![false; n];
@@ -733,6 +784,14 @@ pub fn compute_match_ctx_params_from_summaries(
             external[fi] = true;
         }
         oi += 1;
+    }
+    let mut ei = 0;
+    while ei < extra_external.len() {
+        let fi = extra_external[ei].0 as usize;
+        if fi < n {
+            external[fi] = true;
+        }
+        ei += 1;
     }
     let mut has_caller = alloc::vec![false; n];
     let mut si = 0;
@@ -796,8 +855,12 @@ pub fn compute_match_ctx_params_from_summaries(
     mask
 }
 
-/// Whole-program `compute_match_ctx_params` directly from a `LowProgram`.
-pub fn compute_match_ctx_params(prog: &LowProgram) -> Vec<u64> {
+/// Whole-program `compute_match_ctx_params` directly from a `LowProgram`, with optional
+/// extra externally-callable function IDs (e.g. `FunT` entries from `ModuleReflection`).
+pub fn compute_match_ctx_params_with_external(
+    prog: &LowProgram,
+    extra_external: &[FuncId],
+) -> Vec<u64> {
     let n = prog.functions.len();
     let mut sums = Vec::with_capacity(n);
     let mut i = 0;
@@ -805,7 +868,12 @@ pub fn compute_match_ctx_params(prog: &LowProgram) -> Vec<u64> {
         sums.push(match_ctx_summary(&prog.functions[i].ssa));
         i += 1;
     }
-    compute_match_ctx_params_from_summaries(&sums, &prog.exports, &prog.on_load)
+    compute_match_ctx_params_from_summaries(&sums, &prog.exports, &prog.on_load, extra_external)
+}
+
+/// Whole-program `compute_match_ctx_params` directly from a `LowProgram`.
+pub fn compute_match_ctx_params(prog: &LowProgram) -> Vec<u64> {
+    compute_match_ctx_params_with_external(prog, &[])
 }
 
 #[cfg(test)]
@@ -1176,7 +1244,7 @@ mod tests {
             match_ctx_summary(&f5),
         ];
         let exports = vec![(0, 0, 2, FuncId(0))];
-        let masks = compute_match_ctx_params_from_summaries(&sums, &exports, &[]);
+        let masks = compute_match_ctx_params_from_summaries(&sums, &exports, &[], &[]);
         assert_eq!(masks, vec![0, 1, 1, 0, 0, 0]);
 
         // Entry match_ctx proves MATCH_CTX tag (minimum = None) for p0, but never
@@ -1304,5 +1372,146 @@ mod tests {
                 "{target:?}: baseline select_function without match_ctx should keep slow prim call"
             );
         }
+    }
+
+    #[test]
+    fn non_convergent_backedge_to_block0_drops_entry_param_to_unknown() {
+        // f0 (exported): creates BsStartMatch and calls f1(ctx).
+        let f0 = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term, ValType::Term],
+            blocks: vec![
+                block(
+                    0,
+                    vec![ValId(0)],
+                    vec![SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: Some(BlockId(1)),
+                    }],
+                    SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![ValId(1)] },
+                ),
+                block(1, vec![], vec![], SsaTerm::Return(vec![ValId(0)])),
+            ],
+        };
+
+        // f1 (private): >16-block reverse back-edge chain feeding a non-MATCH_CTX constant
+        // back into BlockId(0)'s entry param v0, while calling private f2(v0) from BlockId(0).
+        // Because propagation walks blocks in ascending order (0..=18), the reverse chain
+        // 0 -> 18 -> 17 -> ... -> 1 -> 0 does not converge in 16 iterations. The fallback
+        // must drop BlockId(0) params to Bottom so f2 does not falsely receive entry_match_ctx = 1.
+        const CHAIN: usize = 18;
+        // ValId(0) = b0 param, ValId(1) = ConstSmall(0), ValId(2) = CallDirect dst,
+        // ValId(3..=3+CHAIN-1) = params for blocks 1..=CHAIN.
+        let val_types = alloc::vec![ValType::Term; 3 + CHAIN];
+        let mut blocks = Vec::with_capacity(1 + CHAIN);
+        blocks.push(block(
+            0,
+            vec![ValId(0)],
+            vec![
+                SsaInstr::ConstSmall { dst: ValId(1), val: 0 },
+                SsaInstr::CallDirect {
+                    dsts: vec![ValId(2)],
+                    callee: FuncId(2),
+                    args: vec![ValId(0)],
+                    exc: None,
+                },
+            ],
+            SsaTerm::Jump { target: BlockId(CHAIN as u32), args: vec![ValId(1)] },
+        ));
+        for bi in 1..=CHAIN {
+            let p = ValId((2 + bi) as u32);
+            let target = BlockId((bi - 1) as u32);
+            blocks.push(block(bi as u32, vec![p], vec![], SsaTerm::Jump { target, args: vec![p] }));
+        }
+        let f1 = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types,
+            blocks,
+        };
+
+        // f2 (private): called by f1 with v0.
+        let f2 = SsaFunction {
+            id: FuncId(2),
+            mod_atom: 0,
+            fun_atom: 2,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term],
+            blocks: vec![block(0, vec![ValId(0)], vec![], SsaTerm::Return(vec![ValId(0)]))],
+        };
+
+        let s1 = match_ctx_summary(&f1);
+        assert_eq!(s1.call_args.len(), 1);
+        assert!(s1.call_args[0].unknown, "non-convergent BlockId(0) back-edge must drop v0 to unknown");
+        assert_eq!(s1.call_args[0].params, 0);
+
+        let sums = vec![match_ctx_summary(&f0), s1, match_ctx_summary(&f2)];
+        let exports = vec![(0, 0, 1, FuncId(0))];
+        let masks = compute_match_ctx_params_from_summaries(&sums, &exports, &[], &[]);
+        assert_eq!(masks[2], 0, "f2 must NOT inherit entry_match_ctx across non-convergent BlockId(0) back-edge");
+    }
+
+    #[test]
+    fn extra_external_local_fun_blocks_interproc_match_ctx() {
+        // f0 (exported) passes a proven BsStartMatch to f1 (private, no live MakeFun in SSA,
+        // e.g. after V3 DCE), but f1 is still listed in extra_external (FunT / NEW_FUN_EXT).
+        let f0 = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term, ValType::Term],
+            blocks: vec![
+                block(
+                    0,
+                    vec![ValId(0)],
+                    vec![SsaInstr::Prim {
+                        dsts: vec![ValId(1)],
+                        op: PrimOp::BsStartMatch,
+                        args: vec![ValId(0)],
+                        fail: Some(BlockId(1)),
+                    }],
+                    SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![ValId(1)] },
+                ),
+                block(1, vec![], vec![], SsaTerm::Return(vec![ValId(0)])),
+            ],
+        };
+        let f1 = SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term],
+            blocks: vec![block(0, vec![ValId(0)], vec![], SsaTerm::Return(vec![ValId(0)]))],
+        };
+        let sums = vec![match_ctx_summary(&f0), match_ctx_summary(&f1)];
+        let exports = vec![(0, 0, 1, FuncId(0))];
+        assert_eq!(compute_match_ctx_params_from_summaries(&sums, &exports, &[], &[]), vec![0, 1]);
+        assert_eq!(
+            compute_match_ctx_params_from_summaries(&sums, &exports, &[], &[FuncId(1)]),
+            vec![0, 0]
+        );
     }
 }

@@ -1258,9 +1258,18 @@ pub fn select_program_par(
     target: beamc_core::Target,
     regalloc: &[beamc_core::witness::FuncRegAllocWitness],
 ) -> Result<beamc_core::mach::PhysMachProgram, CompileError> {
+    select_program_par_with_external(low, target, regalloc, &[])
+}
+
+pub fn select_program_par_with_external(
+    low: &beamc_core::lower_rt::LowProgram,
+    target: beamc_core::Target,
+    regalloc: &[beamc_core::witness::FuncRegAllocWitness],
+    extra_external: &[beamc_core::ssa::FuncId],
+) -> Result<beamc_core::mach::PhysMachProgram, CompileError> {
     let nothrow = beamc_core::mach::compute_nothrow(low);
     let compact_cold = beamc_core::mach::compute_compact_cold(low);
-    let match_ctx_params = beamc_core::mach::compute_match_ctx_params(low);
+    let match_ctx_params = beamc_core::mach::compute_match_ctx_params_with_external(low, extra_external);
     let idx: Vec<usize> = (0..low.functions.len()).collect();
     let selected = par_map(&idx, |_, &i| {
         beamc_core::mach::select_function_with_match_ctx(

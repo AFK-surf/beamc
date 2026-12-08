@@ -244,7 +244,16 @@ fn compile_ssa_timed_impl(
     let low = pipeline::lower_program_par(prog.as_ref())?;
     prog.drop_owned_in_background();
     t.mark("V4.lower_rt");
-    let mach = pipeline::select_program_par(&low, target, &witness.as_ref().regalloc)?;
+    let extra_external = options
+        .reflection
+        .map(|r| beamc_core::module_reflection::reflected_fun_ids_for_low(&low, r))
+        .unwrap_or_default();
+    let mach = pipeline::select_program_par_with_external(
+        &low,
+        target,
+        &witness.as_ref().regalloc,
+        &extra_external,
+    )?;
     drop_in_background(low);
     witness.drop_owned_in_background();
     t.mark("V5.mach");

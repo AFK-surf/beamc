@@ -84,6 +84,56 @@ pub(crate) fn retain_fun_entries(
     }
 }
 
+/// Return `FuncId`s of functions whose `(module, name, arity)` appears in any module's
+/// original `FunT` chunk, so interprocedural analyses treat them as externally callable
+/// (e.g. via `CODE_EXPORT_LOCAL_FUNS` / `NEW_FUN_EXT` even if V3 DCE removed the last `MakeFun`).
+pub fn reflected_fun_ids_for_low(
+    program: &crate::lower_rt::LowProgram,
+    modules: &[ModuleReflection],
+) -> Vec<crate::ssa::FuncId> {
+    let mut mods: Vec<&ModuleReflection> =
+        modules.iter().filter(|m| !m.funs.is_empty()).collect();
+    mods.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < program.functions.len() {
+        let func = &program.functions[i].ssa;
+        let module = &program.atom_table[func.mod_atom as usize];
+        if let Ok(index) = mods.binary_search_by(|info| info.name.cmp(module)) {
+            let name = &program.atom_table[func.fun_atom as usize];
+            if !mods[index].fun_entries(name, func.arity).is_empty() {
+                out.push(func.id);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Same as [`reflected_fun_ids_for_low`], operating on an `SsaProgram` before V4 lowering.
+pub fn reflected_fun_ids_for_ssa(
+    program: &crate::ssa::SsaProgram,
+    modules: &[ModuleReflection],
+) -> Vec<crate::ssa::FuncId> {
+    let mut mods: Vec<&ModuleReflection> =
+        modules.iter().filter(|m| !m.funs.is_empty()).collect();
+    mods.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < program.functions.len() {
+        let func = &program.functions[i];
+        let module = &program.atom_table[func.mod_atom as usize];
+        if let Ok(index) = mods.binary_search_by(|info| info.name.cmp(module)) {
+            let name = &program.atom_table[func.fun_atom as usize];
+            if !mods[index].fun_entries(name, func.arity).is_empty() {
+                out.push(func.id);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn linked_funs(program: &CompiledProgram, modules: &[ModuleReflection]) -> Vec<LocalFunEntry> {
     let mut rows = Vec::new();
     for func in &program.funcs {

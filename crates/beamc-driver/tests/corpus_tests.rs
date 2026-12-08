@@ -852,6 +852,7 @@ fn parallel_core_checks_match_sequential() {
                 &mc_sums,
                 &low.exports,
                 &low.on_load,
+                &[],
             ),
             beamc_core::mach::compute_match_ctx_params(&low),
             "{name}: match_ctx_params from summaries differs"

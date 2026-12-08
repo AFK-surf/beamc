@@ -11493,10 +11493,19 @@ pub fn select_and_validate(
     target: Target,
     regalloc: &[FuncRegAllocWitness],
 ) -> Result<PhysMachProgram, CompileError> {
+    select_and_validate_with_external(prog, target, regalloc, &[])
+}
+
+pub fn select_and_validate_with_external(
+    prog: &LowProgram,
+    target: Target,
+    regalloc: &[FuncRegAllocWitness],
+    extra_external: &[FuncId],
+) -> Result<PhysMachProgram, CompileError> {
     let mut functions = Vec::with_capacity(prog.functions.len());
     let nothrow = compute_nothrow(prog);
     let compact_cold = compute_compact_cold(prog);
-    let match_ctx_params = compute_match_ctx_params(prog);
+    let match_ctx_params = compute_match_ctx_params_with_external(prog, extra_external);
     let mut failure = None;
     let mut i = 0;
     while i < prog.functions.len() {
@@ -11543,8 +11552,8 @@ mod hot_path;
 mod inline_bif;
 mod match_read;
 pub use match_read::facts::{
-    compute_match_ctx_params, compute_match_ctx_params_from_summaries, match_ctx_summary,
-    MatchCtxCallArg, MatchCtxSummary,
+    compute_match_ctx_params, compute_match_ctx_params_from_summaries,
+    compute_match_ctx_params_with_external, match_ctx_summary, MatchCtxCallArg, MatchCtxSummary,
 };
 mod match_segment;
 mod switch_opt;
