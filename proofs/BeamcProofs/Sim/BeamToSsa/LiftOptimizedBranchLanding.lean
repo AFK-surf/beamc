@@ -4,7 +4,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedEchoFixture
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
-import BeamcProofs.Sim.BeamToSsa.LiftHandlerEntry
+import BeamcProofs.Sim.BeamToSsa.LiftEdgeProduction
 import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchAnalysis
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
@@ -298,8 +298,8 @@ open scoped LiftOptimizedEcho.Fixture.Evaluation in
 /-- The select's production edge lands on its destination label. The
 destination block start and live registers come from the generic
 `FramePlacement.edge_label`, and the destination's entry stack from the
-handler analysis through `edge_label_analysed`. The fixture supplies the
-concrete rows and the analysis run. -/
+production handler analysis through `edge_label_production`. The fixture
+supplies the concrete rows and the select cursor's effects. -/
 theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (literals : plan.literals.val = []) (hit : Bool) :
     LiftMixed.PendingBlockLabel (core plan.ctx.atoms.names) (beamState hit 2).frame (ssaState hit 3).frame := by
@@ -313,14 +313,6 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
     rw [st, inputEq]
     rcases System.Platform.numBits_eq with bits | bits <;> rcases inside with rfl | rfl
     all_goals finish_lift_reduction
-  -- The handler analysis, run from the cursor's tables with an empty entry
-  -- table, records the cursor's entry table.
-  have run : BeamcCore.Lift.ssa.lift.FnLift.handler_analysis { site.state with entry_state := alloc.vec.Vec.new _ }
-      site.lifted.input = ok (.Ok (), site.state) := by
-    rw [st, inputEq]
-    exact selectAnalysis plan mc
-  have analysed := (LiftHandlerAnalysis.analysis_facts rfl
-    (by rw [st]; change 4 ≤ U32.max; scalar_tac) run).2
   have labelPlain : LiftHandlerEntry.Plain site.state 2#usize := by
     refine ⟨echoEffect, ?_, rfl, rfl⟩
     rw [st]
@@ -340,10 +332,10 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
     rw [st, indexEq]
     exact selectEffect plan mc
   cases hit
-  · refine LiftHandlerEntry.edge_label_analysed site (dest := 2#usize) (label := 4#usize) (id := 3#u32)
+  · refine LiftEdgeProduction.edge_label_production site (dest := 2#usize) (label := 4#usize) (id := 3#u32)
       (before := Site.defaultMove.prefixRow) (original := Site.defaultMove.original)
       (instruction := ⟨1#u16, vec [.Unsigned 4#u64]⟩) (writes := []) fits (edge 2#usize (.inl rfl)) (emission .defaultMove) (by rfl) rfl (by rfl) (by rfl) rfl
-      (by rw [emittedEq]; rfl) ?_ analysed rfl rfl rfl (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
+      (by rw [emittedEq]; rfl) ?_ (by rw [st]; change 4 ≤ U32.max; scalar_tac) (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
       (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) labelPlain continues
       (by rw [indexEq]; change 3 < 4; omega) selected rfl (k := 0) rfl
       ⟨2#u32, by rw [st]; rfl, by with_unfolding_all decide, rfl⟩ ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
@@ -359,10 +351,10 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
       obtain rfl := Option.some.inj (row.symm.trans rfl)
       rw [fn, base]
       with_unfolding_all rfl
-  · refine LiftHandlerEntry.edge_label_analysed site (dest := 3#usize) (label := 7#usize) (id := 4#u32)
+  · refine LiftEdgeProduction.edge_label_production site (dest := 3#usize) (label := 7#usize) (id := 4#u32)
       (before := Site.hitMove.prefixRow) (original := Site.hitMove.original)
       (instruction := ⟨1#u16, vec [.Unsigned 3#u64]⟩) (writes := []) fits (edge 3#usize (.inr rfl)) (emission .hitMove) (by rfl) rfl (by rfl) (by rfl) rfl
-      (by rw [emittedEq]; rfl) ?_ analysed rfl rfl rfl (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
+      (by rw [emittedEq]; rfl) ?_ (by rw [st]; change 4 ≤ U32.max; scalar_tac) (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
       (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) labelPlain continues
       (by rw [indexEq]; change 3 < 4; omega) selected rfl (k := 1) rfl
       ⟨3#u32, by rw [st]; rfl, by with_unfolding_all decide, rfl⟩ ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl

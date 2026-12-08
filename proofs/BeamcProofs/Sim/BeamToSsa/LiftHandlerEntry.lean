@@ -3,10 +3,11 @@ import BeamcProofs.Sim.BeamToSsa.LiftCloseFields
 
 /-! The analysed entry stack at an edge's destination.
 
-Within a block whose instructions before a site set no handler, the site's
-emission stack is the block's analysed entry stack. The analysis walked the
-block from that stack, so it recorded the same stack at every block the
-site's effect names. `edge_label_analysed` uses this to discharge the
+At an emission cursor, the stack is the block's analysed entry stack followed
+by the effects of the instructions dispatched before it, none of which ends
+the block. The analysis walked the block from the same entry stack over the
+same effects, so it recorded the cursor's stack at every block the cursor's
+effect names. `edge_label_analysed` uses this to discharge the
 entry-stack premise of `FramePlacement.edge_label`. -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftHandlerEntry
@@ -183,9 +184,11 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
 /-- `FramePlacement.edge_label` with the destination's entry stack taken from
-the handler analysis. The site's block sets no handler before the site, the
-site's effect names the destination's label, and the analysed state `fin`
-has the site's handler columns, block starts and entry table. -/
+the handler analysis. The source block's label instruction sets no handler,
+the analysed effects before the site do not end the block exactly when their
+opcodes do not, the site's effect names the destination's label, and the
+analysed state `fin` has the site's handler columns, block starts and entry
+table. -/
 theorem edge_label_analysed {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}

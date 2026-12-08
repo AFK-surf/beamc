@@ -194,7 +194,7 @@ theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
     ⟨l, echoAnalyzed l, echoEmitted l, by simp [echoCore, vec], ⟨echoInfo, echoAnalysis plan mc⟩,
       echoEmitAll plan mc, echoCompact, echoScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
-      slotsDistinct _ rfl twoRowsDistinct⟩
+      slotsDistinct _ rfl twoRowsDistinct, rfl⟩
   have literals : plan.literals = vec [] :=
     (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   have inputEq : linked.input =
@@ -536,7 +536,7 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
   let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function :=
     ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
       scheduled l, rfl, 4#usize, .emit defaultSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl,
-      scheduledNamed l, slotsDistinct _ rfl fourRowsDistinct⟩
+      scheduledNamed l, slotsDistinct _ rfl fourRowsDistinct, rfl⟩
   have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   refine ⟨linked, ?_, rfl, ?_⟩
   · rw [literals]
@@ -857,7 +857,7 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
     ⟨l, calleeAnalyzed l, calleeEmitted plan mc, by simp [core, vec], ⟨calleeInfo, calleeAnalysis plan mc⟩,
       calleeEmitAll plan mc, echoCompact, calleeScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
-      slotsDistinct _ rfl twoRowsDistinct⟩
+      slotsDistinct _ rfl twoRowsDistinct, rfl⟩
   exact ⟨linked, rfl, rfl, 2#usize, calleeAfterInfo l, calleeEmitted plan mc,
     (returnCursor plan mc, 7#usize), (calleeEmitted plan mc, 8#usize), schedule, last, rfl, .refl,
     calleeStarted plan mc, .refl, calleeReturnSteps plan mc, calleeReturnDone plan mc⟩
@@ -1028,7 +1028,7 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
     ⟨l, analyzed f plan mc, emitted f plan mc, member, ⟨echoInfo, analysis f plan mc⟩,
       fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
-      slotsDistinct _ rfl twoRowsDistinct⟩
+      slotsDistinct _ rfl twoRowsDistinct, rfl⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

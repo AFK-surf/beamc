@@ -96,6 +96,7 @@ def linked : LiftMixed.LinkedLift (core atomVector) caller where
     unfold LiftLiteral.ParamsBelow
     with_unfolding_all decide
   startSlots := slotsDistinct (vec [vec [], vec [0#u32], vec [3#u32]])
+  startTables := rfl
 
 theorem lift_caller : lift_function plan.prog plan.ctx plan.literals.deref 0#u32 = ok (.Ok (caller, vec [])) := by
   apply LiftFunction.lift_function_of_emission
