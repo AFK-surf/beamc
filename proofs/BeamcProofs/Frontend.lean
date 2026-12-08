@@ -4,7 +4,7 @@
 -/
 import BeamcCore.Beam.Funs
 open Aeneas Aeneas.Std Result
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 
 namespace beamc_core
 
@@ -248,7 +248,10 @@ set_option maxRecDepth 100000 in
 theorem OPCODES_spec_len :
     ∀ k : Fin 192, ∀ h : k.val < OPCODES.val.length,
       (OPCODES.val[k.val]'h).spec.length = (OPCODES.val[k.val]'h).arity.val := by
-  decide +kernel
+  have checked : OPCODES.val.all (fun op => decide (op.spec.length = op.arity.val)) = true := by
+    decide +kernel
+  intro k h
+  exact of_decide_eq_true (List.all_eq_true.mp checked _ (List.getElem_mem h))
 
 theorem OPCODES_length : OPCODES.val.length = 192 := by
   simp
