@@ -190,16 +190,16 @@ theorem alignment (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.l
     coverage plan mc literals rows runtime args s t sourceFrame targetFrame sourceStack targetStack agrees⟩
 
 /-- The same alignment for the source program the production frontend
-projects from the loop module. -/
+projects from the loop module, canonicalized by the names the projection
+returns. -/
 theorem production_alignment (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.literals.val = [])
     (modules : plan.prog.modules.val = [beamModule]) (ctx : plan.ctx.mods.val = [mc])
-    (named : mc.mod_atom.val = 31) (names : LiftSourceNames.ModuleNames) (runtime : Runtime World)
-    (process : Process World) (args : List FullVal) :
+    (named : mc.mod_atom.val = 31) (runtime : Runtime World) (process : Process World) (args : List FullVal) :
     ∃ raw ids, LiftSourceNames.projectModules link plan (fun _ => []) = some (raw, ids) ∧
       raw.tables.exports 31 32 1 = .function 2 ∧
-      LiftOptimized.EntryAlignment (core plan.ctx.atoms.names) runtime (folded raw names)
+      LiftOptimized.EntryAlignment (core plan.ctx.atoms.names) runtime (folded raw ids)
         (target plan.ctx.atoms.names) (State.initial ⟨31, 2⟩ process args) (State.initial ⟨31, 0⟩ process args) := by
   obtain ⟨raw, ids, projected, exported, rows⟩ := rawProjection plan mc modules ctx named
-  exact ⟨raw, ids, projected, exported, alignment plan mc literals (foldedRows rows names) runtime process args⟩
+  exact ⟨raw, ids, projected, exported, alignment plan mc literals (foldedRows rows ids) runtime process args⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedLoop

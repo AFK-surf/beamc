@@ -118,13 +118,14 @@ theorem open_dispatches {input : LiftInput} {block : Usize} {start finish : FnLi
       · exact (open' (LiftCloseFields.terminator_closes atIndex term dispatch)).elim
     · exact ih (body_active body) j lo (by omega)
 
-/-- At an emission cursor of an open block, the analysis records the cursor's
-stack at every block the cursor's effect names. The analysis walked the block
-from the same entry stack over the same handler columns; the block's label
-instruction sets no handler, and no instruction before the cursor ends the
-block. The analysed state `fin` has the schedule start's handler columns,
-block starts and entry table. -/
-theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+/-- At an emission cursor of an open block, the analysis walked the block up
+to the cursor with the cursor's stack, so the cursor's effect fits that stack
+and its edges and handler label are recorded at their blocks. The analysis
+walked the block from the same entry stack over the same handler columns; the
+block's label instruction sets no handler, and no instruction before the
+cursor ends the block. The analysed state `fin` has the schedule start's
+handler columns, block starts and entry table. -/
+theorem site_recorded {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
     {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
@@ -140,12 +141,8 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
       label.val < j.val → j.val < index.val → FnLift.eff fin j = ok e →
       lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
       e.terminator = false)
-    (inside : index.val < stop.val)
-    {label' : U32} {target : Usize}
-    (siteEdge : ∀ e, FnLift.eff fin index = ok e →
-      LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields ∧ ∃ k : Nat, e.edges.val[k]? = some label')
-    (named : LabelBlock fin label' target) :
-    lifted.start.entry_state.val[target.val]? = some (some state.hstack) := by
+    (inside : index.val < stop.val) :
+    EdgesRecorded fin fin state.hstack index := by
   have entered : lifted.start.entry_state.val[block.val]? = some (some st0) := by
     rw [sameEntries]; exact recorded
   have labelAt : lifted.start.bstart.val[block.val]? = some label := by rw [sameStarts]; exact finStart
@@ -176,7 +173,34 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
       obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
       exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
     inside.le
-  have recordedEdges := blockDone state.hstack index walked inside
+  exact blockDone state.hstack index walked inside
+
+/-- At an emission cursor of an open block, the analysis records the cursor's
+stack at every block the cursor's effect names (see `site_recorded`). -/
+theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
+    (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
+    {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
+    (sameHandlers : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects lifted.start)
+    (sameEntries : lifted.start.entry_state = fin.entry_state)
+    (sameStarts : lifted.start.bstart = fin.bstart)
+    {st0 : Stack} {label stop : Usize}
+    (recorded : Recorded fin block.val st0)
+    (finStart : fin.bstart.val[block.val]? = some label)
+    (finStop : fin.bend.val[block.val]? = some stop)
+    (labelPlain : Plain fin label)
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      label.val < j.val → j.val < index.val → FnLift.eff fin j = ok e →
+      lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e.terminator = false)
+    (inside : index.val < stop.val)
+    {label' : U32} {target : Usize}
+    (siteEdge : ∀ e, FnLift.eff fin index = ok e →
+      LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields ∧ ∃ k : Nat, e.edges.val[k]? = some label')
+    (named : LabelBlock fin label' target) :
+    lifted.start.entry_state.val[target.val]? = some (some state.hstack) := by
+  have recordedEdges := site_recorded lifted emission open' analysed sameHandlers sameEntries sameStarts
+    recorded finStart finStop labelPlain continues inside
   obtain ⟨e, _, read, _⟩ := recordedEdges.1
   obtain ⟨fields, k, edgeAt⟩ := siteEdge e read
   have target' := (recordedEdges.2 e state.hstack read
@@ -184,6 +208,40 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   unfold Recorded at target'
   rw [← sameEntries] at target'
   exact target'
+
+/-- At an emission cursor whose effect pushes a handler, the analysis records
+the stack after the push at the handler label's block (see `site_recorded`). -/
+theorem entry_stack_of_push {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
+    (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
+    {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
+    (sameHandlers : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects lifted.start)
+    (sameEntries : lifted.start.entry_state = fin.entry_state)
+    (sameStarts : lifted.start.bstart = fin.bstart)
+    {st0 : Stack} {label stop : Usize}
+    (recorded : Recorded fin block.val st0)
+    (finStart : fin.bstart.val[block.val]? = some label)
+    (finStop : fin.bend.val[block.val]? = some stop)
+    (labelPlain : Plain fin label)
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      label.val < j.val → j.val < index.val → FnLift.eff fin j = ok e →
+      lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e.terminator = false)
+    (inside : index.val < stop.val)
+    {handler : U32} {target : Usize}
+    (sitePush : ∀ e, FnLift.eff fin index = ok e → ∃ y isCatch, e.push = some (y, handler, isCatch))
+    (named : LabelBlock fin handler target) :
+    ∃ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff fin index = ok e ∧
+      FnLift.apply_stack state.hstack e = ok (true, st') ∧
+      lifted.start.entry_state.val[target.val]? = some (some st') := by
+  have recordedEdges := site_recorded lifted emission open' analysed sameHandlers sameEntries sameStarts
+    recorded finStart finStop labelPlain continues inside
+  obtain ⟨e, st', read, apply⟩ := recordedEdges.1
+  obtain ⟨y, isCatch, pushed⟩ := sitePush e read
+  have target' := (recordedEdges.2 e st' read apply).2 y handler isCatch target pushed named
+  unfold Recorded at target'
+  rw [← sameEntries] at target'
+  exact ⟨e, st', read, apply, target'⟩
 
 /-- At the end of an open block, the analysis records the cursor's stack at
 the next block, where the block falls through. -/
