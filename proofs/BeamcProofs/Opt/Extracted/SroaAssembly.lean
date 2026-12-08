@@ -363,7 +363,7 @@ structure AppliedOne (p q : ssa.SsaProgram) (fi : Usize) (arity : U32) where
   calls : CallChain fi p.functions.len arity installed q.functions
   metadata : q = { p with functions := q.functions }
 
-set_option maxHeartbeats 3500000 in
+set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4000 in
 theorem apply_one_production {p q : ssa.SsaProgram} {initial final : opt.facts.Facts} {fi : Usize}
     {arity count : U32} {callers : Slice (alloc.vec.Vec U32)} {source : ssa.SsaFunction}

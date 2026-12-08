@@ -90,7 +90,7 @@ structure Specialized (p q : ssa.SsaProgram) (fi wid : Usize) (sp sr : Slice ssa
   wrapperSignature : wrapper = { wrapperBefore with blocks := wrapper.blocks, val_types := wrapper.val_types }
   wrapperLayout : wrapper.blocks.val = wrapperRows guards.val fast (slowBlock (slowTail generic wrapperParams))
 
-set_option maxHeartbeats 3600000 in
+set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4000 in
 theorem specialize_production {p q : ssa.SsaProgram} {fx updated : opt.facts.Facts} {fi wid : Usize}
     {sp sr : Slice ssa.ValType} (run : opt.dualabi.specialize p fx fi sp sr = ok (wid, q, updated)) :

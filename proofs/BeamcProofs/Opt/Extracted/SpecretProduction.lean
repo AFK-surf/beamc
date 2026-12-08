@@ -126,7 +126,7 @@ private theorem allocation_other {before : Functions} {wi : Usize} {f updated : 
   obtain ⟨_, rfl⟩ := open_row opened
   rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (Ne.symm different)]
 
-set_option maxHeartbeats 3500000 in
+set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 4000 in
 /-- The real successful `spec_return` provides the concrete two-function
 layout, not a reconstructed Lean optimization. -/

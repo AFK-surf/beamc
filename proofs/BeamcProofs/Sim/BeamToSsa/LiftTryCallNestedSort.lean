@@ -4,7 +4,6 @@ import BeamcProofs.Sim.BeamToSsa.LiftTryCallNestedSortRuns
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 
 open Aeneas Aeneas.Std Result BeamcCore.Lift beamc_core
-open BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.AtomOrdering (copyBuffer)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.AtomOrdering.AtomComparison
@@ -32,24 +31,6 @@ def order64 : alloc.vec.Vec U32 :=
     16#u32, 9#u32, 24#u32, 25#u32, 36#u32, 3#u32, 30#u32, 21#u32, 33#u32, 0#u32,
     8#u32, 34#u32, 38#u32, 10#u32, 19#u32, 20#u32, 35#u32, 32#u32, 23#u32, 18#u32,
     2#u32, 17#u32, 22#u32, 1#u32, 27#u32, 11#u32, 4#u32, 29#u32, 31#u32]
-
-/-- The checked result of one merge pass over the fixture appearances. -/
-private abbrev MergePass (src buffer next : alloc.vec.Vec U32) (width nextWidth : Usize) : Prop :=
-  ssa.atoms.sort_by_name_loop0.body appearances.deref 39#usize src.deref buffer width =
-    ok (.cont (next.deref, next, nextWidth))
-
-/-- Assemble a merge pass without reevaluating the buffer copy for each fixture. -/
-private theorem mergePass_of_buffer {src buffer next : alloc.vec.Vec U32} {width nextWidth : Usize}
-    (active : width < 39#usize) (srcLen : src.val.length = 39)
-    (nextLen : next.val.length = 39)
-    (merged : ssa.atoms.sort_by_name_loop0_loop0 src.deref appearances.deref
-      39#usize buffer width 0#usize = ok next)
-    (doubled : width * 2#usize = ok nextWidth) :
-    MergePass src buffer next width nextWidth := by
-  have copied := copyBuffer next src.deref 39#usize 0#usize
-    (by simpa using nextLen) (by simpa using srcLen) (by simp)
-  simp only [MergePass, ssa.atoms.sort_by_name_loop0.body, ite_eq_left active, merged,
-    bind_ok, copied, doubled]
 
 private theorem sort_round_8_32 (bits : System.Platform.numBits = 32) :
     MergePass order8 order8 order16 8#usize 16#usize := by

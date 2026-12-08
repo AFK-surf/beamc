@@ -1,37 +1,36 @@
 import BeamcProofs.Sim.BeamToSsa.LiftTryCallEmission
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallCallee
+import BeamcProofs.Sim.BeamToSsa.LiftTryCallVerifier
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 
-open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Lift BeamcCore.Opt
 open BeamcCore.Lift.ssa.program
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
+set_option Elab.async false
 set_option cbv.maxSteps 1200000
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
 set_option pp.maxSteps 500
 
 theorem planned_caller : lift_planned plan 0#usize = ok (.Ok (caller, vec [])) := by
-  have cast : UScalar.cast .U32 (0#usize) = 0#u32 := by
-    apply UScalar.eq_of_val_eq
-    simp
-  simp only [lift_planned, cast, lift, bind_ok, lift_caller, core.result.Result.Insts.CoreOpsTry.branch]
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    finish_lift_reduction
+  apply planned_of_verified _ caller_verified
+  rw [show UScalar.cast .U32 (0#usize) = 0#u32 from UScalar.eq_of_val_eq (by simp)]
+  exact lift_caller
 
-theorem planned_callee : lift_planned plan 1#usize = ok (.Ok (callee, vec [])) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    finish_lift_reduction
+private theorem finish32 (bits : System.Platform.numBits = 32) :
+    lift_finish plan functions pools = ok (.Ok (core atomVector)) := by
+  conv_lhs => cbv
+  with_unfolding_all rfl
 
-theorem finish : lift_finish plan functions pools = ok (.Ok (core atomVector)) := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
+private theorem finish64 (bits : System.Platform.numBits = 64) :
+    lift_finish plan functions pools = ok (.Ok (core atomVector)) := by
+  conv_lhs => cbv
+  with_unfolding_all rfl
+
+theorem finish : lift_finish plan functions pools = ok (.Ok (core atomVector)) :=
+  System.Platform.numBits_eq.elim finish32 finish64
 
 theorem sequential (prepared : lift_prepare beamProgram = ok (.Ok plan)) :
     lift_program beamProgram = ok (.Ok (core atomVector)) := by
