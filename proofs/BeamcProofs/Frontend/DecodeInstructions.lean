@@ -5,7 +5,8 @@ namespace BeamcProofs.Frontend
 open Aeneas Aeneas.Std beamc_core beam
 open Spec FullMachine
 
-set_option maxHeartbeats 2500000
+set_option Elab.async false
+set_option maxHeartbeats 2000000
 
 structure Context where
   link : Linkage
@@ -230,6 +231,10 @@ private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
     let _ ← pairs changes.val
     return .exec (if op = 154 then .putMapAssoc else .putMapExact)
       ((← ctx.src map) :: (← changes.val.mapM ctx.src)) [← register dst] (← ctx.failTarget fail)
+  | 156, [fail, map] => do
+    -- A field guard with no requested keys tests only that the operand is a map.
+    let failure ← (← ctx.failTarget fail)
+    return .exec .hasMapFields [← ctx.src map] [] (some failure)
   | 157, [fail, map, .List keys] => do
     return .exec .hasMapFields ((← ctx.src map) :: (← keys.val.mapM ctx.src))
       [] (← ctx.failTarget fail)
@@ -278,84 +283,175 @@ private def lowerComparison (ctx : Context) (op : Nat) : List BeamArg → Option
 
 private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
-  match op, args with
-  | 1, [.Unsigned _] => some (inert pc)
+  match op with
+  | 1 => do
+    let [.Unsigned _] := args | none
+    some (inert pc)
   -- The reference machine stores Y slots in its frame. Frame management is
   -- implicit in calls and returns, while instructions still use separate Y slots.
-  | 12, [.Unsigned _, .Unsigned _] | 18, [.Unsigned _] => some (inert pc)
-  | 153, [_] | 183, [_, _] | 184, [_, _, _, _] => some (inert pc)
-  | 2, [.Atom _, .Atom _, .Unsigned _] =>             -- func_info
+  | 12 => do
+    let [.Unsigned _, .Unsigned _] := args | none
+    some (inert pc)
+  | 18 => do
+    let [.Unsigned _] := args | none
+    some (inert pc)
+  | 153 => do
+    let [_] := args | none
+    some (inert pc)
+  | 183 => do
+    let [_, _] := args | none
+    some (inert pc)
+  | 184 => do
+    let [_, _, _, _] := args | none
+    some (inert pc)
+  | 2 => do -- func_info
+    let [.Atom _, .Atom _, .Unsigned _] := args | none
     some (.raise .error (.lit (.atom atomFunctionClause)) (.lit .nil))
-  | 3, [] => some (inert pc)                          -- int_code_end, beyond final instruction
-  | 4, [.Unsigned n, target] => callLocal ctx n target (.keep 0)
-  | 5, [.Unsigned n, target, .Unsigned _] => callLocal ctx n target .tail
-  | 6, [.Unsigned n, target] => callLocal ctx n target .tail
-  | 7, [.Unsigned n, .Unsigned i] => callExt ctx n i (.keep 0)
-  | 8, [.Unsigned n, .Unsigned i, .Unsigned _] => callExt ctx n i .tail
-  | 78, [.Unsigned n, .Unsigned i] => callExt ctx n i .tail
-  | 9, [.Unsigned i, dst] => lowerBif ctx none i [] dst
-  | 10, [fail, .Unsigned i, a, dst] => do
+  | 3 => do
+    let [] := args | none
+    some (inert pc)                          -- int_code_end, beyond final instruction
+  | 4 => do
+    let [.Unsigned n, target] := args | none
+    callLocal ctx n target (.keep 0)
+  | 5 => do
+    let [.Unsigned n, target, .Unsigned _] := args | none
+    callLocal ctx n target .tail
+  | 6 => do
+    let [.Unsigned n, target] := args | none
+    callLocal ctx n target .tail
+  | 7 => do
+    let [.Unsigned n, .Unsigned i] := args | none
+    callExt ctx n i (.keep 0)
+  | 8 => do
+    let [.Unsigned n, .Unsigned i, .Unsigned _] := args | none
+    callExt ctx n i .tail
+  | 78 => do
+    let [.Unsigned n, .Unsigned i] := args | none
+    callExt ctx n i .tail
+  | 9 => do
+    let [.Unsigned i, dst] := args | none
+    lowerBif ctx none i [] dst
+  | 10 => do
+    let [fail, .Unsigned i, a, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a] dst
-  | 11, [fail, .Unsigned i, a, b, dst] => do
+  | 11 => do
+    let [fail, .Unsigned i, a, b, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a, b] dst
-  | 185, [fail, .Unsigned i, a, b, c, dst] => do
+  | 185 => do
+    let [fail, .Unsigned i, a, b, c, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a, b, c] dst
-  | 124, [fail, .Unsigned _, .Unsigned i, a, dst] => do
+  | 124 => do
+    let [fail, .Unsigned _, .Unsigned i, a, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a] dst
-  | 125, [fail, .Unsigned _, .Unsigned i, a, b, dst] => do
+  | 125 => do
+    let [fail, .Unsigned _, .Unsigned i, a, b, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a, b] dst
-  | 152, [fail, .Unsigned _, .Unsigned i, a, b, c, dst] => do
+  | 152 => do
+    let [fail, .Unsigned _, .Unsigned i, a, b, c, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a, b, c] dst
-  | 16, [.Unsigned words, .Unsigned _] =>
+  | 16 => do
+    let [.Unsigned words, .Unsigned _] := args | none
     some (.exec (.gcSafepoint words.val) [] [])
-  | 17, [dst] => do
+  | 17 => do
+    let [dst] := args | none
     return .exec .move [.lit .nil] [← register dst]
-  | 19, [] => some (.ret (.reg 0))
-  | 20, [] => some (.exec .send [.reg 0, .reg 1] [0])
-  | 21, [] => some (.exec .removeMessage [] [])
-  | 23, [fail, dst] => do
+  | 19 => do
+    let [] := args | none
+    some (.ret (.reg 0))
+  | 20 => do
+    let [] := args | none
+    some (.exec .send [.reg 0, .reg 1] [0])
+  | 21 => do
+    let [] := args | none
+    some (.exec .removeMessage [] [])
+  | 23 => do
+    let [fail, dst] := args | none
     return .exec .loopRec [] [← register dst] (some (← ctx.jumpTarget fail))
-  | 25, [resume] => do
+  | 25 => do
+    let [resume] := args | none
     return .waitTimeout (← ctx.jumpTarget resume) (.lit (.atom (← ctx.link.names.idxOf? "infinity")))
-  | 26, [resume, duration] => do
+  | 26 => do
+    let [resume, duration] := args | none
     return .waitTimeout (← ctx.jumpTarget resume) (← ctx.src duration)
-  | 43, [fail, a, b] => do
+  | 43 => do
+    let [fail, a, b] := args | none
     return .exec .requireExact [← ctx.src a, ← ctx.src b] [] (← ctx.failTarget fail)
-  | 61, [target] => return .jump (← ctx.jumpTarget target)
-  | 62, [slot, target] => return .catchEnter (← register slot) (← ctx.jumpTarget target)
-  | 63, [slot] => return .catchEnd (← register slot)
-  | 64, [src, dst] => return .exec .move [← ctx.src src] [← register dst]
-  | 66, [src, .Unsigned index, dst] =>
+  | 61 => do
+    let [target] := args | none
+    return .jump (← ctx.jumpTarget target)
+  | 62 => do
+    let [slot, target] := args | none
+    return .catchEnter (← register slot) (← ctx.jumpTarget target)
+  | 63 => do
+    let [slot] := args | none
+    return .catchEnd (← register slot)
+  | 64 => do
+    let [src, dst] := args | none
+    return .exec .move [← ctx.src src] [← register dst]
+  | 66 => do
+    let [src, .Unsigned index, dst] := args | none
     return .exec (.tupleGet index.val) [← ctx.src src] [← register dst]
-  | 162, [src, dst] => return .exec .consHead [← ctx.src src] [← register dst]
-  | 163, [src, dst] => return .exec .consTail [← ctx.src src] [← register dst]
-  | 164, [dst, .List values] =>
+  | 162 => do
+    let [src, dst] := args | none
+    return .exec .consHead [← ctx.src src] [← register dst]
+  | 163 => do
+    let [src, dst] := args | none
+    return .exec .consTail [← ctx.src src] [← register dst]
+  | 164 => do
+    let [dst, .List values] := args | none
     return .exec .makeTuple (← values.val.mapM ctx.src) [← register dst]
-  | 75, [.Unsigned n] => return .callFun (.reg n.val) (← arguments n.val) (.keep 0)
-  | 104, [slot, target] => return .tryEnter (← register slot) (← ctx.jumpTarget target)
-  | 105, [slot] => return .tryEnd (← register slot)
-  | 106, [slot] => return .tryCase (← register slot)
-  | 107, [arg] => return .tryCaseEnd (← ctx.src arg)
-  | 108, [trace, reason] =>
+  | 75 => do
+    let [.Unsigned n] := args | none
+    return .callFun (.reg n.val) (← arguments n.val) (.keep 0)
+  | 104 => do
+    let [slot, target] := args | none
+    return .tryEnter (← register slot) (← ctx.jumpTarget target)
+  | 105 => do
+    let [slot] := args | none
+    return .tryEnd (← register slot)
+  | 106 => do
+    let [slot] := args | none
+    return .tryCase (← register slot)
+  | 107 => do
+    let [arg] := args | none
+    return .tryCaseEnd (← ctx.src arg)
+  | 108 => do
+    let [trace, reason] := args | none
     return .exec .reRaise [← ctx.src trace, ← ctx.src reason] []
-  | 112, [.Unsigned n] =>
+  | 112 => do
+    let [.Unsigned n] := args | none
     return .apply (.reg n.val) (.reg (n.val + 1)) (← arguments n.val) (.keep 0)
-  | 113, [.Unsigned n, .Unsigned _] =>
+  | 113 => do
+    let [.Unsigned n, .Unsigned _] := args | none
     return .apply (.reg n.val) (.reg (n.val + 1)) (← arguments n.val) .tail
-  | 160, [] => some (.exec .buildStacktrace [.reg 0] [0])
-  | 161, [] => some (.exec .rawRaise [.reg 0, .reg 1, .reg 2] [0])
-  | 171, [.Unsigned index, dst, .List captured] => do
+  | 160 => do
+    let [] := args | none
+    some (.exec .buildStacktrace [.reg 0] [0])
+  | 161 => do
+    let [] := args | none
+    some (.exec .rawRaise [.reg 0, .reg 1, .reg 2] [0])
+  | 171 => do
+    let [.Unsigned index, dst, .List captured] := args | none
     let f ← ctx.module.funs.val[index.val]?
     if captured.length ≠ f.num_free.val then none else
       let funRef := FunRef.local ctx.modAtom f.index.val (f.arity.val - f.num_free.val)
       return .exec (.makeFun funRef) (← captured.val.mapM ctx.src) [← register dst]
-  | 173, [marker, reference] => do
+  | 173 => do
+    let [marker, reference] := args | none
     return .exec .recvMarkerBind [← ctx.src marker, ← ctx.src reference] []
-  | 174, [reference] => return .exec .recvMarkerClear [← ctx.src reference] []
-  | 175, [dst] => return .exec .recvMarkerReserve [] [← register dst]
-  | 176, [reference] => return .exec .recvMarkerUse [← ctx.src reference] []
-  | 178, [_, .Unsigned n, f] => return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
-  | _, _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
+  | 174 => do
+    let [reference] := args | none
+    return .exec .recvMarkerClear [← ctx.src reference] []
+  | 175 => do
+    let [dst] := args | none
+    return .exec .recvMarkerReserve [] [← register dst]
+  | 176 => do
+    let [reference] := args | none
+    return .exec .recvMarkerUse [← ctx.src reference] []
+  | 178 => do
+    let [_, .Unsigned n, f] := args | none
+    return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
+  | _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
 
 private inductive MatchCommand where
   | ensure (width : Nat) (unit : Option Nat)

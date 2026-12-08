@@ -4,6 +4,9 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCfg
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 
@@ -12,6 +15,7 @@ inductive Primitive where
   | comparison (names : List String) (op : ssa.CmpOp)
   | isAtom
   | isTuple
+  | isMap
   | isCons
   | isNil
   | makeCons
@@ -52,6 +56,7 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .Cmp kind => some (.comparison names kind)
     | .TypeTest .Atom => some .isAtom
     | .TypeTest .Tuple => some .isTuple
+    | .TypeTest .Map => some .isMap
     | .TypeTest .NonEmptyList => some .isCons
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
@@ -76,6 +81,7 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
     | none => .malformed
   | .isAtom, [value] => .values [.bool (match value with | .atom _ => true | _ => false)] process
   | .isTuple, [value] => .values [.bool (match value with | .tuple _ => true | _ => false)] process
+  | .isMap, [value] => .values [.bool (match value with | .map _ => true | _ => false)] process
   | .isCons, [value] => .values [.bool (match value with | .cons _ _ => true | _ => false)] process
   | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
   | .tupleArity n, [value] =>
