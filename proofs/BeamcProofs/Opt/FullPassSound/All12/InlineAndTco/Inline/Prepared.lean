@@ -6,7 +6,7 @@ namespace BeamcProofs.Opt.FullPassSound.InlineAndTco.Inline
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 

@@ -8,7 +8,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Opt.FullPassSound.RealOptimizeProgram (emptyProgramWitness)
 open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
 
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
 

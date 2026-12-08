@@ -9,7 +9,7 @@ import Mathlib.Tactic.IntervalCases
 
 open Aeneas Aeneas.Std Result
 set_option linter.unusedSimpArgs false
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 set_option maxRecDepth 20000
 
 namespace BeamcProofs.A64

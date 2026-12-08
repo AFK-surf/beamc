@@ -9,7 +9,7 @@ import BeamcProofs.EncodeAArch64.Bitmask
 
 open Aeneas Aeneas.Std Result
 set_option linter.unusedSimpArgs false
-set_option maxHeartbeats 4000000
+set_option maxHeartbeats 3000000
 
 namespace BeamcProofs.A64
 
