@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.FullPassSound.All12.MultiPassModel
+import BeamcProofs.Opt.FullPassSound.All12.ForwardParamsStageExample
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 
 set_option Elab.async false
@@ -103,60 +103,12 @@ theorem multiPassRemoveUnreachableStage :
           rw [afterRemoveUnreachableFullSsa_blocks_ne hm]
           simp)
 
-/-- Stage 3 (Block-parameter forwarding / rewrite family): lifts real
-`multiPass_forward_params_run` via `ProductionOptStage.ofForwardRewriteClosed`
-(forwards param `1 → 0`, proved `≠`). -/
+/-- Stage 3 certifies the actual single-predecessor parameter forwarding
+using the checked lowerings of its forward-to-return path. -/
 theorem multiPassForwardParamsStage :
-    ProductionOptStage (fun _ => True) afterRemoveUnreachableFullSsa afterForwardParamsFullSsa :=
-  ProductionOptStage.ofForwardRewriteClosed multiPass_forward_params_run
-    afterForwardParams_lower
-    { exports := fun call => by
-        simp only [ExportedCall.entry, afterRemoveUnreachableFullSsa_exports_eq,
-          afterForwardParamsFullSsa_exports_eq]
-      signatures := congrArg funSignatures
-        (afterForwardParamsFullSsa_funs_eq.trans afterRemoveUnreachableFullSsa_funs_eq.symm)
-      atoms := rfl }
-    (fun {World} runtime _ _ call process {t s} _ ht hs => by
-      obtain ⟨hptT, _, _, hlen⟩ := mpEntry_eq afterForwardParamsFullSsa_exports_eq ht
-      obtain ⟨hptS, _, _, _⟩ := mpEntry_eq afterRemoveUnreachableFullSsa_exports_eq hs
-      subst hptT; subst hptS
-      cases hargs : call.args with
-      | nil => simp [hargs] at hlen
-      | cons x xs =>
-        cases xs with
-        | cons _ _ => simp [hargs] at hlen
-        | nil =>
-          have href : Opt.Extracted.ForwardRewrite.Refines runtime
-              afterRemoveUnreachableFullSsa afterForwardParamsFullSsa
-              (State.initial ⟨0, 0⟩ process [x]) (State.initial ⟨0, 0⟩ process [x]) :=
-            refines_of_returns runtime
-              (Or.inr ⟨_, afterRemoveUnreachableFullSsa_step0 runtime process x,
-                afterRemoveUnreachableFullSsa_step1 runtime process x⟩)
-              (Or.inr ⟨_, afterForwardParamsFullSsa_step0 runtime process x,
-                afterForwardParamsFullSsa_step1 runtime process x⟩)
-          have hrefRefl : Opt.Extracted.ForwardRewrite.Refines runtime
-              afterForwardParamsFullSsa afterForwardParamsFullSsa
-              (State.initial ⟨0, 0⟩ process [x]) (State.initial ⟨0, 0⟩ process [x]) :=
-            ⟨fun _ h => h, fun fuel tr fin h => ⟨fuel, tr, h, rfl⟩⟩
-          refine ⟨fun _ _ _ => ⟨afterForwardParamsFullSsa, afterForwardParamsFullSsa,
-              State.initial ⟨0, 0⟩ process [x], State.initial ⟨0, 0⟩ process [x],
-              href, hrefRefl, hrefRefl⟩,
-            ?_, ?_, ?_, ?_⟩
-          · exact fun u v =>
-              (u = State.initial ⟨0, 0⟩ process [x] ∧ v = State.initial ⟨0, 0⟩ process [x]) ∨
-              (u = mpMidState process x ∧ v = (State.initial ⟨0, 0⟩ process [x]).atPc 1)
-          · exact fun _ _ => 0
-          · exact Or.inl ⟨rfl, rfl⟩
-          · intro u v _ hrel v' events hstep
-            rcases hrel with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-            · rw [afterForwardParamsFullSsa_step0] at hstep
-              injection hstep with hev hv'
-              subst hev; subst hv'
-              exact ⟨1, [], mpMidState process x,
-                Segment.cons (afterRemoveUnreachableFullSsa_step0 runtime process x) (Segment.nil _),
-                Or.inr ⟨rfl, rfl⟩, rfl, fun h0 => by cases h0⟩
-            · rw [afterForwardParamsFullSsa_step1] at hstep
-              cases hstep)
+    ProductionOptStage (fun _ => True) afterRemoveUnreachableFullSsa afterForwardParamsFullSsa := by
+  obtain ⟨_, _, _, _, _, _, stage⟩ := ForwardParams.ProductionExample.forward_params_stage (fun _ => True)
+  exact stage
 
 /-- Stage 4 (Block-merging family): lifts real `multiPass_merge_blocks_run`
 (merges `Jump 1 []` + `Return [0]` into block 0 `Return [0]`, proved `≠`). -/
@@ -258,7 +210,7 @@ noncomputable def multiPassTarget : FullSsa.Program :=
 of real Aeneas-extracted Rust passes evaluated in Lean via `cbv`:
 1. `opt.escape.apply` (`ofEscapeApply`)
 2. `opt.rewrite.remove_unreachable` (`ofRemoveUnreachableClosed`, 3 → 2 blocks, `≠`)
-3. `opt.rewrite.forward_single_pred_params` (`ofForwardRewriteClosed`, param `1 → 0`, `≠`)
+3. `opt.rewrite.forward_single_pred_params` (`ofForwardParamsVerified`, param `1 → 0`, `≠`)
 4. `opt.rewrite.merge_blocks` (`multiPass_merge_blocks_run`, `Jump 1 []` → `Return [0]`, `≠`)
 5. `opt.fold.canon_cmps` (`ofCanonCmpsOnProjection`)
 followed by `mpFoldProgramPass` and `mpSelfCopyProgramPass`. -/
