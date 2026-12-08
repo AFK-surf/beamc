@@ -1257,6 +1257,105 @@ fn otp29_socket_otp_level_options() {
     assert!(stock.contains("{ok,<<\"echo\">>}"), "{stock}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an installed OTP 29 (BEAMC_OTP29)"]
+fn otp29_socket_io_counters() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-socket-counters");
+    let exe = scratch.0.join("socket-counters");
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args([
+            "--emit",
+            "exe",
+            "--entry",
+            "init:boot/1",
+            "--tree-shake",
+            "--keep-boot",
+        ])
+        .arg(otp.join("releases/29/start_clean.boot"))
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe);
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+
+    // A small send buffer and a peer that has not read yet force a short write.
+    // The kernel's chosen fragment size can differ, so compare the maximum to
+    // the actual number of bytes accepted in each run.
+    let eval = r#"
+        Counters = fun(S) -> maps:get(counters, socket:info(S)) end,
+        {ok,L} = socket:open(inet, stream, tcp),
+        16 = map_size(Counters(L)),
+        true = lists:all(fun(N) -> N =:= 0 end, maps:values(Counters(L))),
+        ok = socket:bind(L, #{family=>inet, addr=>loopback, port=>0}),
+        ok = socket:listen(L),
+        {ok,Addr} = socket:sockname(L),
+        {select,Accept} = socket:accept(L, nowait),
+        #{acc_tries:=1, acc_success:=0, acc_fails:=0, acc_waits:=0} = Counters(L),
+        ok = socket:cancel(L, Accept),
+        {ok,C} = socket:open(inet, stream, tcp),
+        ok = socket:setopt(C, {socket,sndbuf}, 4096),
+        ok = socket:connect(C, Addr),
+        {ok,A} = socket:accept(L, 5000),
+        #{acc_tries:=2, acc_success:=1} = Counters(L),
+        {error,timeout} = socket:recv(A, 7, 0),
+        {select,{select_info,recv,ReadRef}} = socket:recv(A, 7, nowait),
+        #{read_tries:=2, read_fails:=0, read_waits:=0, read_pkg:=0} = Counters(A),
+        ok = socket:send(C, <<"abc">>),
+        receive {'$socket',A,select,ReadRef} -> ok after 5000 -> error(read_select) end,
+        {select,{ReadPart,<<"abc">>}} = socket:recv(A, 7, nowait),
+        #{read_tries:=3, read_byte:=3, read_pkg:=0, read_pkg_max:=3} = Counters(A),
+        ok = socket:cancel(A, ReadPart),
+        ok = socket:send(C, <<"defg">>),
+        {ok,<<"defg">>} = socket:recv(A, 4, 5000),
+        #{read_byte:=7, read_pkg:=1, read_pkg_max:=4} = Counters(A),
+        #{write_byte:=7, write_pkg:=2, write_pkg_max:=4, write_tries:=2, write_waits:=0} = Counters(C),
+        Big = binary:copy(<<1>>, 1048576),
+        {select,{WritePart,Rest}} = socket:send(C, Big, nowait),
+        Sent = byte_size(Big) - byte_size(Rest),
+        true = 0 < Sent andalso Sent < byte_size(Big),
+        #{write_byte:=7, write_pkg:=2, write_pkg_max:=4, write_tries:=3, write_waits:=1} = Counters(C),
+        ok = socket:cancel(C, WritePart),
+        {ok,Accepted} = socket:recv(A, Sent, 5000),
+        Sent = byte_size(Accepted),
+        ok = socket:send(C, <<"fresh">>),
+        Max = Sent + 5,
+        #{write_byte:=12, write_pkg:=3, write_pkg_max:=Max, write_tries:=4, write_waits:=1} = Counters(C),
+        ok = socket:shutdown(C, write),
+        {ok,<<"fresh">>} = socket:recv(A, 5, 5000),
+        {error,closed} = socket:recv(A, 1, 5000),
+        #{read_fails:=1} = Counters(A),
+        Before = Counters(C),
+        ok = socket:close(C),
+        Before = Counters(C),
+        ok = socket:close(A),
+        ok = socket:close(L),
+        io:format("socket_counters_ok~n"), halt(0).
+    "#;
+    for command in [
+        &mut Command::new(otp.join("bin/erl")),
+        Command::new(&exe).env_clear(),
+    ] {
+        let out = run(command.args(["-noshell", "-eval", eval]));
+        assert_eq!(
+            std::str::from_utf8(&out.stdout).unwrap().trim(),
+            "socket_counters_ok"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
