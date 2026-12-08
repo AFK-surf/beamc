@@ -1,4 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFixtureFacts
+import BeamcProofs.Sim.BeamToSsa.LiftTailCallDriver
+import BeamcProofs.Sim.BeamToSsa.LiftTailCallPrepare
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture
 
@@ -17,22 +19,6 @@ set_option pp.maxSteps 450
 
 namespace TailCall
 
-structure Prepared where
-  plan : LiftPlan
-  context : ssa.program.ModCtx
-  ready : lift_prepare beamProgram = ok (.Ok plan)
-  moduleAt : plan.prog.modules.val = [beamModule]
-  contextAt : plan.ctx.mods.val = [context]
-  moduleName : context.mod_atom.val = 31
-  atomNames : plan.ctx.atoms.names.val = atoms
-  noLiterals : plan.literals.val = []
-
-noncomputable def prepared32 (bits : System.Platform.numBits = 32) : Prepared := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
-
-noncomputable def prepared64 (bits : System.Platform.numBits = 64) : Prepared := by
-  exact ⟨_, _, by conv_lhs => cbv, rfl, rfl, rfl, rfl, rfl⟩
-
 def Compiles : Prop :=
   ∃ prep : Prepared,
     lift_planned prep.plan 0#usize = ok (.Ok (caller, vec [])) ∧
@@ -40,24 +26,12 @@ def Compiles : Prop :=
     lift_finish prep.plan functions pools = ok (.Ok (core prep.plan.ctx.atoms.names))
 
 theorem compiles32 (bits : System.Platform.numBits = 32) : Compiles := by
-  let prep := prepared32 bits
-  refine ⟨prep, ?_, ?_, ?_⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
+  let table := LiftFixtureAtoms.TailCallAtoms32.table bits
+  exact ⟨prepared32 bits, plannedCaller table, plannedCallee table, finishFromAtoms table⟩
 
 theorem compiles64 (bits : System.Platform.numBits = 64) : Compiles := by
-  let prep := prepared64 bits
-  refine ⟨prep, ?_, ?_, ?_⟩
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    finish_lift_reduction
-  · conv_lhs => cbv
-    with_unfolding_all rfl
+  let table := LiftFixtureAtoms.TailCallAtoms64.table bits
+  exact ⟨prepared64 bits, plannedCaller table, plannedCallee table, finishFromAtoms table⟩
 
 theorem compiles : Compiles :=
   System.Platform.numBits_eq.elim compiles32 compiles64
