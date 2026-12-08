@@ -218,10 +218,15 @@ pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> Bi
             _ => i ^ j,
         }));
     }
-    Ok(int_of(x)?.bitop(&int_of(y)?, op).to_term(a))
+    crate::bignum::bitop_terms(a, x, y, op).ok_or_else(Exc::badarith)
 }
 
 pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(xi), Some(n)) = (crate::bignum::term_to_i128(x), y.as_small()) {
+        if let Some(res) = crate::bignum::shift_i128_fast(a, xi, n) {
+            return Ok(res);
+        }
+    }
     let v = int_of(x)?;
     match y.as_small() {
         Some(n) => shift_by(a, v, n),
@@ -230,6 +235,11 @@ pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
 }
 
 pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(xi), Some(n)) = (crate::bignum::term_to_i128(x), y.as_small()) {
+        if let Some(res) = crate::bignum::shift_i128_fast(a, xi, -n) {
+            return Ok(res);
+        }
+    }
     let v = int_of(x)?;
     match y.as_small() {
         // `-n` as an `i64`, never re-encoded as a small: `-(-2^59)` is outside the small
@@ -367,7 +377,7 @@ fn b_bnot(p: &mut Process, a: &[Eterm]) -> BifResult {
     if let Some(i) = a[0].as_small() {
         return Ok(Eterm::small(!i));
     }
-    Ok(int_of(a[0])?.bnot().to_term(p))
+    crate::bignum::bnot_term(p, a[0]).ok_or_else(Exc::badarith)
 }
 fn b_neg(p: &mut Process, a: &[Eterm]) -> BifResult {
     neg(p, a[0])

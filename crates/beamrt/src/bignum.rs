@@ -758,12 +758,126 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
     }))
 }
 
+/// Extracts an integer term as `i128` without allocation when it fits in `[i128::MIN, i128::MAX]`
+/// (all small ints, all 1-limb bignums, and 2-limb bignums within `i128` range).
+#[inline]
+pub fn term_to_i128(t: Eterm) -> Option<i128> {
+    if let Some(v) = t.as_small() {
+        return Some(v as i128);
+    }
+    if !t.is_bignum() {
+        return None;
+    }
+    let neg = t.subtag() == abi::HDR_BIGNUM_NEG;
+    let mag = t.payload();
+    let u = match mag.len() {
+        0 => 0u128,
+        1 => mag[0] as u128,
+        2 => (mag[0] as u128) | ((mag[1] as u128) << 64),
+        _ => return None,
+    };
+    if neg {
+        if u <= (1u128 << 127) {
+            Some((u as i128).wrapping_neg())
+        } else {
+            None
+        }
+    } else if u <= i128::MAX as u128 {
+        Some(u as i128)
+    } else {
+        None
+    }
+}
+
+/// Bitwise `band` (`b'&'`), `bor` (`b'|'`), or `bxor` (`b'^'`) of two integer terms;
+/// `None` if either is not an integer.
+///
+/// Fast path: any pair fitting in `i128` (small ints, 1-limb bignums, and 2-limb bignums
+/// in `[i128::MIN, i128::MAX]`) executes directly in two's-complement `i128` with zero
+/// heap allocation. Because infinite sign-extension repeats bit 127 on both operands,
+/// `xi & yi`, `xi | yi`, and `xi ^ yi` are exact for all `i128` values with no overflow.
+#[inline]
+pub fn bitop_terms<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    x: Eterm,
+    y: Eterm,
+    op: u8,
+) -> Option<Eterm> {
+    if let (Some(xi), Some(yi)) = (term_to_i128(x), term_to_i128(y)) {
+        let r = match op {
+            b'&' => xi & yi,
+            b'|' => xi | yi,
+            _ => xi ^ yi,
+        };
+        return Some(heap::make_int_i128(a, r));
+    }
+    Some(Int::from_term(x)?.bitop(&Int::from_term(y)?, op).to_term(a))
+}
+
+/// Bitwise `bnot` (`-x - 1`) of an integer term; `None` if not an integer.
+#[inline]
+pub fn bnot_term<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> Option<Eterm> {
+    if let Some(xi) = term_to_i128(x) {
+        return Some(heap::make_int_i128(a, !xi));
+    }
+    Some(Int::from_term(x)?.bnot().to_term(a))
+}
+
+/// Zero-allocation fast path for shifting an `i128` integer by `n` bits (`n >= 0` left,
+/// `n < 0` arithmetic floor right). Returns `None` if a left shift overflows `i128`.
+#[inline]
+pub fn shift_i128_fast<A: TermAlloc + ?Sized>(a: &mut A, xi: i128, n: i64) -> Option<Eterm> {
+    if n >= 0 {
+        if xi == 0 {
+            return Some(Eterm::small(0));
+        }
+        if n < 128 {
+            let s = n as u32;
+            let shifted = xi.wrapping_shl(s);
+            if shifted >> s == xi {
+                return Some(heap::make_int_i128(a, shifted));
+            }
+        }
+        None
+    } else {
+        let shift = n.unsigned_abs();
+        if shift >= 127 {
+            Some(Eterm::small(if xi < 0 { -1 } else { 0 }))
+        } else {
+            Some(heap::make_int_i128(a, xi >> (shift as u32)))
+        }
+    }
+}
+
 /// `x * y` of two integer terms; `None` if either is not an integer.
 pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> Option<Eterm> {
     let (xr, yr) = (IntRef::of(x)?, IntRef::of(y)?);
+    let (xa, ya) = (xr.mag(), yr.mag());
+    if xa.is_empty() || ya.is_empty() {
+        return Some(Eterm::small(0));
+    }
+    let neg = xr.neg != yr.neg;
+    // Fast stack paths for 1-limb and 2-limb operands (zero scratch TLS / Vec traffic).
+    if xa.len() == 1 && ya.len() == 1 {
+        let p = (xa[0] as u128) * (ya[0] as u128);
+        return Some(heap::make_bignum(a, neg, &[p as u64, (p >> 64) as u64]));
+    }
+    if xa.len() <= 2 && ya.len() <= 2 {
+        let mut buf = [0u64; 4];
+        for (i, &xv) in xa.iter().enumerate() {
+            let mut carry = 0u128;
+            for (j, &yv) in ya.iter().enumerate() {
+                let prod = (xv as u128) * (yv as u128) + (buf[i + j] as u128) + carry;
+                buf[i + j] = prod as u64;
+                carry = prod >> 64;
+            }
+            buf[i + ya.len()] = carry as u64;
+        }
+        return Some(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
+    }
     Some(with_scratch(|s| {
-        mul_mag_into(&mut s.r, xr.mag(), yr.mag());
-        heap::make_bignum(a, xr.neg != yr.neg, &s.r)
+        mul_mag_into(&mut s.r, xa, ya);
+        heap::make_bignum(a, neg, &s.r)
     }))
 }
 
@@ -1126,5 +1240,120 @@ mod tests {
         assert_eq!(cmp_int_float(big, 9007199254740992.0), Ordering::Greater);
         assert_eq!(cmp_int_float(Eterm::small(3), 3.5), Ordering::Less);
         assert_eq!(cmp_int_float(Eterm::small(-3), -3.0), Ordering::Equal);
+    }
+
+    /// Differential verification of the zero-allocation `i128` / 1–2 limb stack fast paths
+    /// (`bitop_terms`, `bnot_term`, `mul_terms`, `shift_i128_fast`, `term_to_i128`) against
+    /// generic `Int` across all small/64-bit/128-bit/overflow boundary values.
+    #[test]
+    fn i128_fast_paths_match_generic_int_on_all_boundaries() {
+        use crate::term::{MAX_SMALL, MIN_SMALL};
+        let mut f = crate::heap::HeapFrag::new();
+        let val = |t: Eterm| Int::from_term(t).unwrap();
+
+        let edge_ints: Vec<Int> = vec![
+            Int::zero(),
+            Int::from_i64(1),
+            Int::from_i64(-1),
+            Int::from_i64(MIN_SMALL),
+            Int::from_i64(MAX_SMALL),
+            Int::from_i64(MIN_SMALL - 1),
+            Int::from_i64(MAX_SMALL + 1),
+            Int::from_i64(i64::MIN),
+            Int::from_i64(i64::MAX),
+            Int::from_u128(u64::MAX as u128, false),
+            Int::from_u128(u64::MAX as u128, true),
+            Int::from_u128(1u128 << 64, false),
+            Int::from_u128(1u128 << 64, true),
+            Int::from_u128((1u128 << 64) + 1, false),
+            Int::from_u128((1u128 << 64) + 1, true),
+            Int::from_u128(0x0000_0100_0000_01b3, false), // FNV-1a 64-bit prime
+            Int::from_u128(0xcbf2_9ce4_8422_2325, false), // FNV-1a 64-bit offset basis
+            Int::from_u128(1u128 << 120, false),
+            Int::from_u128(1u128 << 120, true),
+            Int::from_u128(i128::MAX as u128, false),
+            Int::from_u128((i128::MAX - 1) as u128, false),
+            Int::from_u128(1u128 << 127, true),  // i128::MIN
+            Int::from_u128((1u128 << 127) - 1, true), // i128::MIN + 1
+            // Overflow i128 boundaries (must fall back cleanly to generic Int):
+            Int::from_u128(1u128 << 127, false),
+            Int::from_u128((1u128 << 127) + 1, false),
+            Int::from_u128((1u128 << 127) + 1, true),
+            Int::from_u128(u128::MAX, false),
+            Int::from_u128(u128::MAX, true),
+            Int { neg: false, mag: vec![0, 0, 1] }, // +2^128
+            Int { neg: true, mag: vec![0, 0, 1] },  // -2^128
+            Int { neg: false, mag: vec![u64::MAX, u64::MAX, 1] },
+            Int { neg: true, mag: vec![u64::MAX, u64::MAX, 1] },
+            Int { neg: false, mag: vec![1, 0, 0, 1] }, // 4 limbs
+            Int { neg: true, mag: vec![1, 0, 0, 1] },
+        ];
+
+        let terms: Vec<Eterm> = edge_ints.iter().map(|i| i.to_term(&mut f)).collect();
+
+        // 1. Verify term_to_i128 exactness and boundary cutoffs.
+        for (i, &t) in edge_ints.iter().zip(terms.iter()) {
+            match term_to_i128(t) {
+                Some(v) => assert_eq!(val(heap::make_int_i128(&mut f, v)), *i),
+                None => {
+                    // Must genuinely be outside [i128::MIN, i128::MAX].
+                    let lo = Int::from_u128(1u128 << 127, true);
+                    let hi = Int::from_u128(i128::MAX as u128, false);
+                    assert!(
+                        i.cmp_int(&lo) == Ordering::Less || i.cmp_int(&hi) == Ordering::Greater,
+                        "unexpected None from term_to_i128 for {i:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(term_to_i128(Eterm::NIL), None);
+
+        // 2. Exhaustive pairwise bitop_terms (&, |, ^) and mul_terms vs generic Int.
+        for (ia, &ta) in edge_ints.iter().zip(terms.iter()) {
+            assert_eq!(
+                val(bnot_term(&mut f, ta).unwrap()),
+                ia.bnot(),
+                "bnot mismatch for {ia:?}"
+            );
+            for (ib, &tb) in edge_ints.iter().zip(terms.iter()) {
+                for op in *b"&|^" {
+                    assert_eq!(
+                        val(bitop_terms(&mut f, ta, tb, op).unwrap()),
+                        ia.bitop(ib, op),
+                        "bitop({}) mismatch for {ia:?} and {ib:?}",
+                        op as char
+                    );
+                }
+                assert_eq!(
+                    val(mul_terms(&mut f, ta, tb).unwrap()),
+                    ia.mul(ib),
+                    "mul mismatch for {ia:?} and {ib:?}"
+                );
+            }
+        }
+
+        // 3. Exhaustive bsl / bsr shifts across small, 64-bit, 127-bit, 128-bit boundaries.
+        let shifts: &[i64] = &[
+            0, 1, 2, 7, 58, 59, 60, 63, 64, 65, 126, 127, 128, 129, 200,
+            -1, -2, -7, -58, -59, -60, -63, -64, -65, -126, -127, -128, -129, -200,
+        ];
+        for (ia, &ta) in edge_ints.iter().zip(terms.iter()) {
+            for &s in shifts {
+                let ts = Eterm::small(s);
+                let got_bsl = val(crate::bif::bsl(&mut f, ta, ts).unwrap());
+                let exp_bsl = if s >= 0 { ia.shl(s as u64) } else { ia.shr(s.unsigned_abs()) };
+                assert_eq!(got_bsl, exp_bsl, "bsl({ia:?}, {s}) mismatch");
+
+                let got_bsr = val(crate::bif::bsr(&mut f, ta, ts).unwrap());
+                let exp_bsr = if s >= 0 { ia.shr(s as u64) } else { ia.shl(s.unsigned_abs()) };
+                assert_eq!(got_bsr, exp_bsr, "bsr({ia:?}, {s}) mismatch");
+            }
+        }
+
+        // 4. Non-integer rejection.
+        assert_eq!(bitop_terms(&mut f, Eterm::NIL, Eterm::small(1), b'&'), None);
+        assert_eq!(bitop_terms(&mut f, Eterm::small(1), Eterm::NIL, b'^'), None);
+        assert_eq!(bnot_term(&mut f, Eterm::NIL), None);
+        assert_eq!(mul_terms(&mut f, Eterm::NIL, Eterm::small(2)), None);
     }
 }
