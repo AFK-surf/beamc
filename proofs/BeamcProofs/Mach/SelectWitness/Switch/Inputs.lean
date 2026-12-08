@@ -161,7 +161,7 @@ theorem SwitchFixture.switchPlanRun :
 def SwitchFixture.switchStart : mach.Sel :=
   { answerBlockSel with
     prog := switchProgram, f := switchFunc, locs := switchLocs, plan := switchPlan
-    ops := alloc.vec.Vec.new _, next_label := 5#u32, compact_cold := false
+    ops := alloc.vec.Vec.new _, next_label := 5#u32, compact_cold := false, entry_match_ctx := 0#u64
     save_off := alloc.vec.Vec.from (List.replicate 64 (-1)#i32) (by simp; scalar_tac) }
 
 def SwitchFixture.switchOffsets : Slice U32 :=

@@ -63,7 +63,8 @@ private theorem retCount : UScalar.cast .U32 subtractFunc.ret_types.len = 1#u32 
 theorem selected_function :
     mach.select_function subtractProgram 0#usize .LinuxX86_64 subtractWitnesses flags false =
       ok (.Ok machine) := by
-  simp only [mach.select_function, atFunction, subtractLiveRun, subtractWebsRun, allocateSubtract,
+  simp only [mach.select_function, mach.select_function_with_match_ctx,
+    atFunction, subtractLiveRun, subtractWebsRun, allocateSubtract,
     bind_ok, core.result.Result.Insts.CoreOpsTry.branch]
   change Std.bind (mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64
     subtractProgram.literals.deref false) _ = _

@@ -26,7 +26,7 @@ def SubtractFixture.subtractBlockStart : mach.Sel :=
     prog := subtractProgram, f := subtractFunc, locs := subtractFinalLocs, plan := subtractPlan
     ops := alloc.vec.Vec.from [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8]
       (by scalar_tac)
-    next_label := 3#u32, compact_cold := false }
+    next_label := 3#u32, compact_cold := false, entry_match_ctx := 0#u64 }
 
 def SubtractFixture.subtractSafepointRows : Slice U32 :=
   Slice.from [0#u32, 0#u32, 0#u32, 0#u32] (by scalar_tac)

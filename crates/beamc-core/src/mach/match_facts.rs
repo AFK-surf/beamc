@@ -679,6 +679,26 @@ fn collect_block_calls(
     }
 }
 
+fn init_entry_param(
+    param_types: &[ValType],
+    index: usize,
+    value: usize,
+    states: &mut [u8],
+    params: &mut [u64],
+) -> u64 {
+    if value >= states.len() {
+        return 0;
+    }
+    if index >= 64 || index >= param_types.len() || param_types[index] != ValType::Term {
+        states[value] = 2;
+        return 0;
+    }
+    let bit = 1u64 << (index as u32);
+    states[value] = 1;
+    params[value] = bit;
+    bit
+}
+
 /// Extract `MatchCtxSummary` for one lowered SSA function.
 pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
     let nv = f.val_types.len();
@@ -692,16 +712,7 @@ pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
         let mut i = 0;
         while i < b0.params.len() {
             let v = b0.params[i].0 as usize;
-            if v < nv {
-                if i < 64 && i < f.param_types.len() && f.param_types[i] == ValType::Term {
-                    let bit = 1u64 << (i as u32);
-                    term_params |= bit;
-                    states[v] = 1;
-                    params[v] = bit;
-                } else {
-                    states[v] = 2;
-                }
-            }
+            term_params |= init_entry_param(&f.param_types, i, v, &mut states, &mut params);
             i += 1;
         }
     }
@@ -840,8 +851,8 @@ pub fn compute_match_ctx_params_from_summaries(
                 if callee < n {
                     let bit = 1u64 << (edge.arg_idx as u32);
                     if (mask[callee] & bit) != 0 {
-                        let ok = !edge.unknown && (caller_mask & edge.params) == edge.params;
-                        if !ok {
+                        let caller_params = caller_mask & edge.params;
+                        if caller_params != edge.params || edge.unknown {
                             mask[callee] &= !bit;
                             changed = true;
                         }

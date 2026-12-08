@@ -457,14 +457,14 @@ structure lower_rt.BlockLive where
   side_vals : alloc.vec.Vec ssa.ValId
 
 /-- Trait declaration: [beamc_core::mach::FuncTable]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11036:0-11039:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11054:0-11057:1
     Visibility: public -/
 structure mach.FuncTable (Self : Type _) where
   func_count : Self → Result Std.Usize
   func : Self → Std.Usize → Result ssa.SsaFunction
 
 /-- [beamc_core::mach::NothrowSummary]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11078:0-11081:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11096:0-11099:1
     Visibility: public -/
 structure mach.NothrowSummary where
   «local» : Bool
