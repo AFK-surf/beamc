@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.EndToEnd.NativeNifEmission
 import BeamcProofs.Abi.PclnLookup
 import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.MachToIsa.A64BranchIsland
@@ -10,86 +11,7 @@ open beamc_core Spec Abi
 open Spec.Mach (LTS Star)
 open Opt.FullPassSound (ExternalTraceRefines executionTraces)
 
-private def calls : Slice mach.MachOp := Slice.from [
-  .CallFunc 1#u32 0#u32, .Ret, .CallRt .ApplyMfa 1#u32, .Ret] (by scalar_tac)
-
-private def x86NifBytes : List U8 :=
-  [0xE8#u8, 1#u8, 0#u8, 0#u8, 0#u8, 0xC3#u8,
-   0x4D#u8, 0x89#u8, 0x2F#u8, 0x4D#u8, 0x89#u8, 0x77#u8, 0x20#u8,
-   0x49#u8, 0x89#u8, 0x67#u8, 0x58#u8, 0x4C#u8, 0x8D#u8, 0x1D#u8, 0x0D#u8, 0#u8, 0#u8, 0#u8,
-   0x4D#u8, 0x89#u8, 0x5F#u8, 0x50#u8, 0x49#u8, 0x8B#u8, 0x67#u8, 0x18#u8,
-   0xE8#u8, 0xDB#u8, 0#u8, 0#u8, 0#u8,
-   0x49#u8, 0x8B#u8, 0x67#u8, 0x58#u8, 0x4D#u8, 0x8B#u8, 0x2F#u8,
-   0x4D#u8, 0x8B#u8, 0x77#u8, 0x20#u8, 0xC3#u8]
-
-private def a64NifBytes : List U8 :=
-  ([0x94000002, 0xD65F03C0, 0xF900039A, 0xF900139B, 0x910003F0, 0xF9002F90,
-    0x100000B0, 0xF9002B90, 0xF9400F90, 0x9100021F, 0x94000036, 0xF9402F90,
-    0x9100021F, 0xF940039A, 0xF940139B, 0xD65F03C0] : List (BitVec 32)).flatMap le32
-
-private def emitX86Nif : Result (List U8 × List U32) := do
-  let (out, emit) ← encode.x86_64.emit_ops ⟨alloc.vec.Vec.new _⟩ calls 0#u32 2#usize 0#u32
-  match out.bad, out.func_fixups.val, out.relocs.val with
-  | false, [site], [.RtCall rtPos .ApplyMfa] =>
-    match x86ResolveFunction #[0#u32, 6#u32] site with
-    | some fixup =>
-      let linked ← linkFunctions (fun i => if i = 0 then fixup else x86CallFixup rtPos 256#u32)
-        2 emit.buf.slice
-      ok (linked.val, out.safepoint_pcs.val)
-    | none => fail .arrayOutOfBounds
-  | _, _, _ => fail .assertionFailure
-
-private def emitA64Nif : Result (List U8 × List U32) := do
-  let (out, emit) ← encode.aarch64.emit_ops ⟨alloc.vec.Vec.new _⟩ calls 0#u32 2#usize 0#u32
-  match out.bad, out.func_fixups.val, out.relocs.val with
-  | false, [site], [.RtCall rtPos .ApplyMfa] =>
-    let direct ← a64ResolveFunction #[0#u32, 8#u32, 256#u32] emit.buf.slice site
-    let helper ← a64ResolveFunction #[0#u32, 8#u32, 256#u32] emit.buf.slice ⟨rtPos, 2#u32⟩
-    match direct, helper with
-    | some fixup, some rtFixup =>
-      let linked ← linkFunctions (fun i => if i = 0 then fixup else rtFixup) 2 emit.buf.slice
-      ok (linked.val, out.safepoint_pcs.val)
-    | _, _ => fail .arrayOutOfBounds
-  | _, _, _ => fail .assertionFailure
-
-section Emitted
-
-attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok
-attribute [local cbv_opaque] Aeneas.Std.loop Aeneas.Std.bind Aeneas.Std.Result.ok Aeneas.Std.Result.fail
-
-open Lean Meta Sym.Simp in
-cbv_simproc ↓ resolveNifFixtureWidth (System.Platform.numBits) := fun e => do
-  for decl in ← getLCtx do
-    if !decl.isImplementationDetail then
-      for width in [32, 64] do
-        let value := mkNatLit width
-        if ← isDefEq decl.type (mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) e value) then
-          return .step value decl.toExpr (contextDependent := true)
-  return .rfl
-
-attribute [local cbv_opaque] System.Platform.numBits
-
-@[local cbv_eval] private theorem usizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by
-  simp [Usize.max, Usize.numBits]
-@[local cbv_eval] private theorem u32Max : U32.max = 4294967295 := by scalar_tac
-@[local cbv_eval] private theorem scalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
-  simp [UScalar.max]
-@[local cbv_eval] private theorem scalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
-  simp [UScalar.size]
-@[local cbv_eval] private theorem intMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
-  simp [IScalar.max]
-@[local cbv_eval] private theorem intMin (ty : IScalarTy) : IScalar.min ty = -(2 ^ (ty.numBits - 1)) := by
-  simp [IScalar.min]
-
-set_option maxHeartbeats 16000000 in
-theorem x86_nif_emitted : emitX86Nif = ok (x86NifBytes, [5#u32, 37#u32]) := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-set_option maxHeartbeats 16000000 in
-theorem a64_nif_emitted : emitA64Nif = ok (a64NifBytes, [4#u32, 44#u32]) := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
-end Emitted
+open NativeNifFixture
 
 private def callerId : Nat := 20
 private def loaderId : Nat := 21
