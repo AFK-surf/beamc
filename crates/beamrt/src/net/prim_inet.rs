@@ -86,6 +86,7 @@ fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
 const PACKET_SIZE: u8 = 32;
 /// `INET_LOPT_BUFFER`.
 const BUFFER: u8 = 20;
+const SNDBUF: u8 = 6;
 /// `INET_OPT_RCVBUF`.
 const RCVBUF: u8 = 7;
 /// `INET_OPT_REUSEPORT`.
@@ -148,6 +149,8 @@ enum Phase {
     Listen,
     Connecting,
     Connected,
+    /// Passive EOF closed the descriptor. The Erlang port can still be made active.
+    Disconnected,
     Closed,
 }
 
@@ -173,6 +176,10 @@ struct Options {
 }
 
 impl Options {
+    fn exit_on_close(&self) -> bool {
+        self.numeric.get(&EXIT_ON_CLOSE).copied().unwrap_or(1) != 0
+    }
+
     /// Updates `numeric` and keeps inline hot-path option caches (`packet_size`, `line_delim`)
     /// synchronized. All writes to `Options.numeric` should go through this helper.
     #[inline]
@@ -551,6 +558,8 @@ struct State {
     inbuf_pos: usize,
     http_headers: bool,
     eof: bool,
+    /// A passive TCP write failure is reported once after buffered frames are read.
+    delayed_close_recv: Option<&'static str>,
     /// `{tcp_closed, Port}` was sent (ERTS `TCP_ADDF_CLOSE_SENT`): it is sent once.
     close_sent: bool,
     recv_stat: Counters,
@@ -566,6 +575,7 @@ struct WriteState {
     /// A datagram socket has a peer (`connect`): what it sends goes there, and the
     /// address a send names is ignored, as in ERTS's `inet_drv` (`INET_F_ACTIVE`).
     datagram_peer: bool,
+    delayed_close_send: Option<&'static str>,
     saw_econnreset: bool,
     family: u8,
     packet: u32,
@@ -644,8 +654,11 @@ pub(crate) fn bif_send3(p: &mut Process, x: &[Eterm]) -> crate::bif::BifResult {
 }
 
 enum WriteErrorNotify {
-    /// TCP `ECONNRESET`: deliver buffered read frames and fail the read side with `"econnreset"`.
-    ConnReset,
+    /// A TCP reset may still need a send reply if no caller observed the failed write.
+    ConnReset {
+        reason: &'static str,
+        delayed_send: bool,
+    },
     /// `EPIPE` or other fatal write error: disconnect distribution input if attached.
     DisconnectDist,
 }
@@ -795,6 +808,7 @@ impl Driver {
                 inbuf_pos: 0,
                 http_headers: false,
                 eof: false,
+                delayed_close_recv: None,
                 close_sent: false,
                 recv_stat: Counters::default(),
                 distribution: None,
@@ -804,6 +818,7 @@ impl Driver {
                 closed: false,
                 connecting: false,
                 datagram_peer: false,
+                delayed_close_send: None,
                 saw_econnreset: false,
                 family: 0,
                 packet: 0,
@@ -1342,6 +1357,9 @@ impl Driver {
                 }
                 NAME | PEER | GETLADDRS | GETPADDRS => {
                     let peer = matches!(command, PEER | GETPADDRS);
+                    if peer && st.phase == Phase::Disconnected {
+                        return Err("enotconn");
+                    }
                     let name = socket_result(st.fd()?.name(peer))?;
                     address_bytes(&name, out);
                 }
@@ -1352,7 +1370,7 @@ impl Driver {
                 }
                 GETSTATUS => {
                     let status: u32 = match st.phase {
-                        Phase::Unopened | Phase::Closed => 0,
+                        Phase::Unopened | Phase::Disconnected | Phase::Closed => 0,
                         Phase::Open => 1,
                         Phase::Bound => 3,
                         Phase::Listen => 3 | 8,
@@ -1390,12 +1408,22 @@ impl Driver {
                     let active_requested = st.opts.active != Active::No;
                     if set_active
                         && self.protocol == Protocol::Tcp
-                        && st.phase == Phase::Connected
+                        && matches!(st.phase, Phase::Connected | Phase::Disconnected)
                         && active_requested
                     {
                         if st.eof {
-                            // ERTS `inet_set_opts`: activating a socket whose peer closed
-                            // while it was passive sends `{tcp_closed, Port}` now (once).
+                            if st.delayed_close_recv.take() == Some("econnreset") {
+                                scheduler::send_external(st.owner, |f| {
+                                    heap::make_tuple(
+                                        f,
+                                        &[
+                                            crate::atom!("tcp_error"),
+                                            self.port,
+                                            crate::atom!("econnreset"),
+                                        ],
+                                    )
+                                });
+                            }
                             self.send_closed(&mut st, crate::atom!("tcp_closed"));
                         } else {
                             self.pump_read(&mut st, caller_proc);
@@ -1477,7 +1505,12 @@ impl Driver {
                 }
                 TCP_RECV | UDP_RECV => {
                     if !st.can_read(self.protocol) {
-                        return Err("enotconn");
+                        if command != TCP_RECV || st.delayed_close_recv.is_none() {
+                            return Err("enotconn");
+                        }
+                        if st.inbuf_empty() {
+                            return Err(self.take_delayed_close_recv(&mut st).unwrap_or("enotconn"));
+                        }
                     }
                     if st.opts.active != Active::No || bytes.len() != 8 {
                         return Err("einval");
@@ -1515,10 +1548,16 @@ impl Driver {
                     read_watch = self.prepare_schedule_read_lazy(&mut st);
                 }
                 TCP_UNRECV => {
+                    if st.phase != Phase::Connected {
+                        return Err("enotconn");
+                    }
                     st.inbuf_prepend(bytes);
                     read_watch = self.prepare_schedule_read(&mut st);
                 }
                 TCP_SHUTDOWN => {
+                    if st.phase == Phase::Disconnected {
+                        return Err("enotconn");
+                    }
                     let how = i32::from(b.byte()?);
                     if !(0..=2).contains(&how) {
                         return Err("einval");
@@ -2160,7 +2199,13 @@ impl Driver {
             return;
         }
         if st.eof {
-            self.fail_read(st, "closed", true);
+            if let Some(reason) = self.take_delayed_close_recv(st) {
+                if let Some(op) = st.recv.take() {
+                    op.error(self.port, reason);
+                }
+            } else {
+                self.fail_read(st, "closed", true);
+            }
             return;
         }
         if self.protocol == Protocol::Udp {
@@ -2268,7 +2313,7 @@ impl Driver {
         if let Some(fd) = st.fd.as_ref() {
             if let Ok(b) = fd.recv_into_uninit(&mut byte) {
                 if b.is_empty() {
-                    st.eof = true;
+                    self.fail_read(st, "closed", false);
                 }
             }
         }
@@ -2617,6 +2662,14 @@ impl Driver {
         };
         st.eof = true;
         Self::disconnect_distribution(st);
+        if self.should_disconnect_passive_tcp(st) {
+            st.inbuf.clear();
+            st.inbuf_pos = 0;
+            let mut wr = self.wr();
+            wr.delayed_close_send =
+                (reason == "closed" && !wr.busy && !wr.sending_file()).then_some("closed");
+            self.disconnect_passive_tcp(st, &mut wr);
+        }
         for op in st.accepts.drain(..).chain(st.recv.take()) {
             op.error(self.port, reason);
         }
@@ -2632,6 +2685,48 @@ impl Driver {
                 });
             }
             self.send_closed(st, closed);
+        }
+    }
+
+    fn should_disconnect_passive_tcp(&self, st: &State) -> bool {
+        self.protocol == Protocol::Tcp
+            && st.opts.active == Active::No
+            && st.phase == Phase::Connected
+            && st.opts.exit_on_close()
+            && st.distribution.is_none()
+            && (!st.ignore_fd || st.from_fdopen)
+    }
+
+    fn take_delayed_close_recv(&self, st: &mut State) -> Option<&'static str> {
+        let reason = st.delayed_close_recv.take()?;
+        // An incomplete final frame cannot be delivered after the descriptor closes.
+        st.inbuf.clear();
+        st.inbuf_pos = 0;
+        self.wr().delayed_close_send = None;
+        Some(reason)
+    }
+
+    fn disconnect_passive_tcp(&self, st: &mut State, wr: &mut WriteState) {
+        st.phase = Phase::Disconnected;
+        let _ = self.prepare_cancel_read_watch(st);
+        Self::cancel_write_watch(wr);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let interrupt_sendfile = wr.sendfile.as_ref().is_some_and(|transfer| transfer.in_flight);
+        self.fail_write_wr(wr, "closed");
+        wr.pending_shutdown = None;
+        wr.fd = None;
+        self.notify_empty_out_q(wr);
+        let Some(fd) = st.fd.take() else { return };
+        // Retire this fd before replying to the passive receive. No driver holds
+        // a strong reference after this transition. A running read arm retires
+        // its remaining reference after completing the stale registration.
+        fd.detach_shared();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if interrupt_sendfile {
+            let _ = fd.shutdown(libc::SHUT_RDWR);
+        }
+        if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
+            crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
         }
     }
 
@@ -2654,10 +2749,9 @@ impl Driver {
             st.close_sent = true;
         }
         scheduler::send_external(st.owner, |f| heap::make_tuple(f, &[closed, self.port]));
-        let exit_on_close = st.opts.numeric.get(&EXIT_ON_CLOSE).copied().unwrap_or(1) != 0;
         // A distribution port is ended by its controller (`noconnection`), not here.
         if self.protocol == Protocol::Tcp
-            && exit_on_close
+            && st.opts.exit_on_close()
             && st.distribution.is_none()
             && !self.exiting.swap(true, Ordering::AcqRel)
         {
@@ -2730,6 +2824,12 @@ impl Driver {
         if wr.closed {
             return Err(Exc::badarg());
         }
+        if self.protocol == Protocol::Tcp && wr.fd.is_none() {
+            let reason = wr.delayed_close_send.take().unwrap_or("enotconn");
+            drop(wr);
+            write_reply_to(caller_proc, who, reference, self.port, Err(reason));
+            return Ok(true);
+        }
         let monitoring = crate::trace::system::port_enabled();
         let busy = (nosuspend || monitoring) && (wr.busy || wr.write_size() >= wr.high_watermark);
         if nosuspend && busy {
@@ -2791,7 +2891,10 @@ impl Driver {
                             self.notify_write_error(
                                 &mut st,
                                 if err == "econnreset" {
-                                    WriteErrorNotify::ConnReset
+                                    WriteErrorNotify::ConnReset {
+                                        reason: reply_err,
+                                        delayed_send: false,
+                                    }
                                 } else {
                                     WriteErrorNotify::DisconnectDist
                                 },
@@ -3015,7 +3118,10 @@ impl Driver {
                 self.notify_write_error(
                     &mut st,
                     if err == "econnreset" {
-                        WriteErrorNotify::ConnReset
+                        WriteErrorNotify::ConnReset {
+                            reason: reply_err,
+                            delayed_send: false,
+                        }
                     } else {
                         WriteErrorNotify::DisconnectDist
                     },
@@ -3027,12 +3133,34 @@ impl Driver {
 
     fn notify_write_error(&self, st: &mut State, notify: WriteErrorNotify) {
         match notify {
-            WriteErrorNotify::ConnReset => {
+            WriteErrorNotify::ConnReset { reason, delayed_send } => {
                 if st.phase == Phase::Closed || st.eof {
                     return;
                 }
                 self.deliver_frames(st, None);
-                self.fail_read(st, "econnreset", true);
+                if st.eof {
+                    return;
+                }
+                if self.should_disconnect_passive_tcp(st) {
+                    st.eof = true;
+                    let recv = st.recv.take();
+                    if recv.is_some() {
+                        st.inbuf.clear();
+                        st.inbuf_pos = 0;
+                    } else {
+                        st.delayed_close_recv = Some(reason);
+                    }
+                    {
+                        let mut wr = self.wr();
+                        wr.delayed_close_send = (delayed_send && recv.is_none()).then_some(reason);
+                        self.disconnect_passive_tcp(st, &mut wr);
+                    }
+                    if let Some(op) = recv {
+                        op.error(self.port, reason);
+                    }
+                } else {
+                    self.fail_read(st, "econnreset", true);
+                }
             }
             WriteErrorNotify::DisconnectDist => {
                 Self::disconnect_distribution(st);
@@ -3130,13 +3258,17 @@ impl Driver {
             if let (Some(how), Some(fd)) = (wr.pending_shutdown.take(), wr.fd.as_ref()) {
                 let _ = fd.shutdown(how);
             }
-            for pid in wr.flush_waiters.drain(..) {
-                scheduler::send_external(pid, |f| {
-                    heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
-                });
-            }
+            self.notify_empty_out_q(wr);
         }
         notify
+    }
+
+    fn notify_empty_out_q(&self, wr: &mut WriteState) {
+        for pid in wr.flush_waiters.drain(..) {
+            scheduler::send_external(pid, |f| {
+                heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
+            });
+        }
     }
 
     fn pump_write_tcp(
@@ -3254,7 +3386,11 @@ impl Driver {
                     } else {
                         err
                     };
-                    if let Some(write) = wr.pop_write() {
+                    let write = wr.pop_write();
+                    let delayed_send = !wr.busy
+                        && !wr.sending_file()
+                        && write.as_ref().is_none_or(|write| write.who == Eterm::NIL);
+                    if let Some(write) = write {
                         write.reply_batched(self.port, Err(reply_err), batch_owner);
                     }
                     flush_batched(batch_owner);
@@ -3264,7 +3400,10 @@ impl Driver {
                         }
                         self.fail_write_wr(wr, reply_err);
                         notify = Some(if err == "econnreset" {
-                            WriteErrorNotify::ConnReset
+                            WriteErrorNotify::ConnReset {
+                                reason: reply_err,
+                                delayed_send,
+                            }
                         } else {
                             WriteErrorNotify::DisconnectDist
                         });
@@ -3862,8 +4001,8 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         2 => (libc::SOL_SOCKET, libc::SO_DONTROUTE),
         4 => (libc::SOL_SOCKET, libc::SO_BROADCAST),
         5 => (libc::SOL_SOCKET, libc::SO_OOBINLINE),
-        6 => (libc::SOL_SOCKET, libc::SO_SNDBUF),
-        7 => (libc::SOL_SOCKET, libc::SO_RCVBUF),
+        SNDBUF => (libc::SOL_SOCKET, libc::SO_SNDBUF),
+        RCVBUF => (libc::SOL_SOCKET, libc::SO_RCVBUF),
         #[cfg(target_os = "linux")]
         8 => (libc::SOL_SOCKET, libc::SO_PRIORITY),
         9 => (libc::IPPROTO_IP, libc::IP_TOS),
@@ -4696,6 +4835,9 @@ mod tests {
                 let mut st = driver.state();
                 driver.pump_read_eof_probe(&mut st);
                 if st.eof {
+                    let keeps_fd = exit_on_close.is_some();
+                    assert_eq!(st.fd.is_some(), keeps_fd);
+                    assert_eq!(driver.wr().fd.is_some(), keeps_fd);
                     break;
                 }
                 drop(st);
@@ -6037,7 +6179,13 @@ mod tests {
         {
             let mut st = driver.state();
             // Subsequent write-side notify must be a no-op (no duplicate tcp_error/tcp_closed).
-            driver.notify_write_error(&mut st, WriteErrorNotify::ConnReset);
+            driver.notify_write_error(
+                &mut st,
+                WriteErrorNotify::ConnReset {
+                    reason: "econnreset",
+                    delayed_send: false,
+                },
+            );
         }
         let p = unsafe { owner.cell.proc_mut() };
         scheduler::fetch_signals(p);
@@ -6067,11 +6215,138 @@ mod tests {
         drv2.close();
         {
             let mut st = drv2.state();
-            drv2.notify_write_error(&mut st, WriteErrorNotify::ConnReset);
+            drv2.notify_write_error(
+                &mut st,
+                WriteErrorNotify::ConnReset {
+                    reason: "econnreset",
+                    delayed_send: false,
+                },
+            );
         }
         let p2 = unsafe { owner2.cell.proc_mut() };
         scheduler::fetch_signals(p2);
         assert!(p2.mbox.peek().is_none(), "closed port must emit zero messages on late ConnReset");
+    }
+
+    #[test]
+    fn passive_write_reset_delivers_buffered_bytes_before_the_recv_error() {
+        let owner = scheduler::TestProcGuard::register(990_450);
+        let port = Eterm::from_port(990_450);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.opts.set_numeric(SHOW_ECONNRESET, 1);
+            st.inbuf_append(b"readunread");
+            st.inbuf_pos = 4;
+            driver.notify_write_error(
+                &mut st,
+                WriteErrorNotify::ConnReset {
+                    reason: "econnreset",
+                    delayed_send: false,
+                },
+            );
+        }
+        let control = |command, bytes| {
+            driver.control_with_proc(owner.pid(), None, CONTROL_MAGIC + command, bytes)
+        };
+        assert_eq!(control(TCP_UNRECV, b"garbage"), *b"\0enotconn");
+        assert_eq!(control(TCP_RECV, &[0; 8])[0], 1);
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        assert!(p.mbox.peek().is_some(), "missing buffered TCP receive");
+        let message = p.mbox.remove().unwrap();
+        let message = message.term.tuple_elems();
+        assert_eq!(message[0], crate::atom!("inet_async"));
+        assert_eq!(message[1], port);
+        let result = message[3].tuple_elems();
+        assert_eq!(result[0], Eterm::OK);
+        assert_eq!(crate::binary::as_bytes(result[1]), Some(&b"unread"[..]));
+        assert_eq!(control(TCP_RECV, &[0; 8]), *b"\0econnreset");
+        assert_eq!(control(TCP_RECV, &[0; 8]), *b"\0enotconn");
+        driver.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_queued_write_reset_reports_the_send_error_until_sent_or_received() {
+        use std::net::{TcpListener, TcpStream};
+
+        for (pid, recv_first) in [(990_451, false), (990_452, true)] {
+            let owner = scheduler::TestProcGuard::register(pid);
+            let port = Eterm::from_port(pid);
+            let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let sender = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            SocketFd::from_existing(peer.as_raw_fd(), false)
+                .unwrap()
+                .set_linger(true, 0)
+                .unwrap();
+            let fd = Arc::new(SocketFd::from_existing(sender.as_raw_fd(), true).unwrap());
+            drop(sender);
+            drop(peer);
+            let mut pollfd = libc::pollfd {
+                fd: fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            assert_eq!(unsafe { libc::poll(&mut pollfd, 1, 2000) }, 1);
+            assert_ne!(pollfd.revents & libc::POLLERR, 0);
+            {
+                let mut st = driver.state();
+                st.phase = Phase::Connected;
+                st.fd = Some(Arc::clone(&fd));
+                let mut wr = driver.wr();
+                wr.fd = Some(fd);
+                wr.out.push_back(Write {
+                    who: Eterm::NIL,
+                    reference: 0,
+                    stat_len: 1,
+                    data: vec![1],
+                    sent: 0,
+                    destination: None,
+                });
+                let notification = driver.pump_write_wr(&mut wr).expect("queued TCP reset");
+                drop(wr);
+                driver.notify_write_error(&mut st, notification);
+            }
+            let recv = || {
+                driver.control_with_proc(owner.pid(), None, CONTROL_MAGIC + TCP_RECV, &[0; 8])
+            };
+            if recv_first {
+                assert_eq!(recv(), *b"\0closed");
+            }
+
+            let mut heap = HeapFrag::new();
+            let reference = heap::make_ref(&mut heap, 42, 0);
+            let reference = etf::encode(reference.0).unwrap();
+            let mut data = (reference.len() as u16).to_be_bytes().to_vec();
+            data.extend_from_slice(&reference);
+            data.push(1);
+            let command = heap::make_binary(&mut heap, &data);
+            let send = |reason| {
+                assert!(driver
+                    .command_with_proc(owner.pid(), None, command, false)
+                    .unwrap());
+                let p = unsafe { owner.cell.proc_mut() };
+                scheduler::fetch_signals(p);
+                assert!(p.mbox.peek().is_some(), "missing TCP send reply");
+                let message = p.mbox.remove().unwrap();
+                let message = message.term.tuple_elems();
+                assert_eq!(message[0], crate::atom!("inet_reply"));
+                assert_eq!(message[1], port);
+                assert_eq!(message[2].tuple_elems(), &[crate::atom!("error"), reason]);
+            };
+            if !recv_first {
+                send(crate::atom!("closed"));
+                assert_eq!(recv(), *b"\0closed");
+            }
+            send(crate::atom!("enotconn"));
+            assert_eq!(recv(), *b"\0enotconn");
+            driver.close();
+        }
     }
 
     #[test]
@@ -7053,7 +7328,7 @@ mod tests {
             let mut wr = driver.wr();
             let fd = Arc::new(SocketFd::from_existing(client.into_raw_fd(), false).unwrap());
             // Shrink SO_SNDBUF so a large write reliably triggers a partial kernel write.
-            let _ = apply_family_opt(&fd, 1, RCVBUF, 16 * 1024);
+            let _ = apply_family_opt(&fd, 1, SNDBUF, 16 * 1024);
             st.fd = Some(Arc::clone(&fd));
             wr.fd = Some(fd);
             st.phase = Phase::Connected;

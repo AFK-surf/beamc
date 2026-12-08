@@ -28,6 +28,14 @@ run_inet() ->
     acceptor_exit(1),
     acceptor_exit(2),
     control_options(),
+    case os:type() of
+        {unix,linux} ->
+            passive_write_reset(false, infinity),
+            passive_write_reset(false, 5000),
+            passive_write_reset(true, infinity),
+            passive_write_reset(true, 5000);
+        _ -> ok
+    end,
     erlang:display(ok).
 
 control_options() ->
@@ -152,7 +160,79 @@ tcp() ->
     {ok,<<"ack">>} = gen_tcp:recv(C, 3, 5000),
     ok = gen_tcp:close(S),
     ok = gen_tcp:close(C),
+    ok = gen_tcp:close(L),
+    passive_peer_eof(true),
+    passive_peer_eof(false).
+
+passive_peer_eof(ExitOnClose) ->
+    Opts = [{inet_backend,inet},inet,binary,{active,false},{exit_on_close,ExitOnClose}],
+    {ok,L} = gen_tcp:listen(0, Opts),
+    {ok,Port} = inet:port(L),
+    {ok,C} = gen_tcp:connect({127,0,0,1}, Port, Opts, 5000),
+    {ok,S} = gen_tcp:accept(L, 5000),
+    ok = gen_tcp:send(C, <<1>>),
+    ok = gen_tcp:shutdown(C, write),
+    {ok,<<1>>} = gen_tcp:recv(S, 1, 5000),
+    {error,closed} = gen_tcp:recv(S, 1, 5000),
+    true = erlang:port_info(S) =/= undefined,
+    case ExitOnClose of
+        true ->
+            {error,enotconn} = inet:peername(S),
+            {error,enotconn} = prim_inet:unrecv(S, <<7>>),
+            {error,closed} = gen_tcp:send(S, <<2>>),
+            {error,enotconn} = gen_tcp:send(S, <<3>>),
+            {error,enotconn} = gen_tcp:recv(S, 1, 0),
+            {error,closed} = gen_tcp:recv(C, 1, 5000);
+        false ->
+            {ok,_} = inet:peername(S),
+            ok = gen_tcp:send(S, <<2>>),
+            {ok,<<2>>} = gen_tcp:recv(C, 1, 5000),
+            {error,closed} = gen_tcp:recv(S, 1, 0)
+    end,
+    ok = inet:setopts(S, [{active,once}]),
+    receive {tcp_closed,S} -> ok
+    after 5000 -> error(missing_tcp_closed)
+    end,
+    ok = gen_tcp:close(S),
+    ok = gen_tcp:close(C),
     ok = gen_tcp:close(L).
+
+passive_write_reset(ShowReset, SendTimeout) ->
+    Opts = [{inet_backend,inet},inet,binary,{active,false}],
+    {ok,L} = gen_tcp:listen(0, Opts),
+    {ok,Port} = inet:port(L),
+    {ok,C} = gen_tcp:connect({127,0,0,1}, Port, Opts, 5000),
+    {ok,S} = gen_tcp:accept(L, 5000),
+    ok = inet:setopts(S, [{show_econnreset,ShowReset},{send_timeout,SendTimeout}]),
+    ok = inet:setopts(C, [{linger,{true,0}}]),
+    ok = gen_tcp:close(C),
+    case ShowReset of
+        false ->
+            {error,closed} = send_until_reset(S, 500),
+            {error,enotconn} = gen_tcp:send(S, <<1>>),
+            {error,closed} = gen_tcp:recv(S, 0, 0),
+            {error,enotconn} = gen_tcp:recv(S, 0, 0);
+        true ->
+            {error,econnreset} = send_until_reset(S, 500),
+            {error,enotconn} = gen_tcp:send(S, <<1>>),
+            ok = inet:setopts(S, [{active,once}]),
+            receive
+                {tcp_error,S,econnreset} -> ok;
+                {tcp_closed,S} -> error(close_before_reset)
+            after 5000 -> error(missing_tcp_error)
+            end,
+            receive {tcp_closed,S} -> ok after 5000 -> error(missing_tcp_closed) end
+    end,
+    ok = gen_tcp:close(S),
+    ok = gen_tcp:close(L).
+
+send_until_reset(_, 0) ->
+    error(missing_write_reset);
+send_until_reset(S, Attempts) ->
+    case gen_tcp:send(S, <<1>>) of
+        ok -> receive after 1 -> send_until_reset(S, Attempts - 1) end;
+        Error -> Error
+    end.
 
 udp() ->
     {ok,U} = gen_udp:open(0, [inet,binary,{active,false}]),
