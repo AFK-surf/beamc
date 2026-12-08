@@ -5,7 +5,7 @@
 use super::{
     atom, atom_or_int, builtin_nif, family_name, int, kind_name, map, nh, ok, would_block,
 };
-use super::{Address, Failure, NifResult, RecvMsg, SocketFd, Term};
+use super::{Address, Failure, NifResult, RecvMsg, SocketFd, Term, TermAlloc, TermHeap};
 use crate::io_poller::Interest;
 use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::{ErlNifResourceTypeInit, ErlNifTerm, ERL_NIF_RT_CREATE};
@@ -75,6 +75,104 @@ struct Request {
     notified: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+struct TransferCounters {
+    bytes: u64,
+    fails: u64,
+    packets: u64,
+    max_packet: u64,
+    tries: u64,
+}
+
+impl TransferCounters {
+    fn attempt<T>(&mut self, result: io::Result<T>) -> Result<Progress<T>, Failure> {
+        counted_attempt(result, &mut self.tries, &mut self.fails)
+    }
+
+    fn record(&mut self, bytes: usize, complete: bool) {
+        self.bytes = self.bytes.wrapping_add(bytes as u64);
+        self.packets = self.packets.wrapping_add(u64::from(complete));
+        self.max_packet = self.max_packet.max(bytes as u64);
+    }
+
+    fn eof<T>(&mut self) -> Result<T, Failure> {
+        self.fails = self.fails.wrapping_add(1);
+        Err(Failure::Error("closed"))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct SocketCounters {
+    read: TransferCounters,
+    write: TransferCounters,
+    write_partial: u64,
+    write_waits: u64,
+    acc_success: u64,
+    acc_fails: u64,
+    acc_tries: u64,
+    acc_waits: u64,
+}
+
+impl SocketCounters {
+    fn accept(&mut self, result: io::Result<SocketFd>) -> Result<Progress<SocketFd>, Failure> {
+        let result = counted_attempt(result, &mut self.acc_tries, &mut self.acc_fails)?;
+        if matches!(result, Progress::Done(_)) {
+            self.acc_success = self.acc_success.wrapping_add(1);
+        }
+        Ok(result)
+    }
+
+    fn send(
+        &mut self,
+        result: io::Result<usize>,
+        requested: usize,
+        stream: bool,
+    ) -> Result<Progress<usize>, Failure> {
+        let Progress::Done(written) = self.write.attempt(result)? else {
+            return Ok(Progress::Wait(None));
+        };
+        let complete = written == requested;
+        // OTP 29's Unix socket driver keeps the bytes from a short stream write
+        // in the packet maximum accumulator. Only the completing write contributes
+        // to the exported byte and packet counters.
+        self.write_partial = self.write_partial.wrapping_add(written as u64);
+        if complete || !stream {
+            self.write.record(written, true);
+            self.write.max_packet = self.write.max_packet.max(self.write_partial);
+            self.write_partial = 0;
+        }
+        if complete {
+            Ok(Progress::Done(written))
+        } else {
+            Ok(Progress::Wait(Some(written)))
+        }
+    }
+
+    fn term(self, h: &mut TermHeap<impl TermAlloc>) -> Term {
+        let values = [
+            ("read_byte", self.read.bytes),
+            ("read_fails", self.read.fails),
+            ("read_pkg", self.read.packets),
+            ("read_pkg_max", self.read.max_packet),
+            ("read_tries", self.read.tries),
+            // OTP 29's Unix read select path does not increment read_waits.
+            ("read_waits", 0),
+            ("write_byte", self.write.bytes),
+            ("write_fails", self.write.fails),
+            ("write_pkg", self.write.packets),
+            ("write_pkg_max", self.write.max_packet),
+            ("write_tries", self.write.tries),
+            ("write_waits", self.write_waits),
+            ("acc_success", self.acc_success),
+            ("acc_fails", self.acc_fails),
+            ("acc_tries", self.acc_tries),
+            ("acc_waits", self.acc_waits),
+        ];
+        let terms = values.map(|(key, value)| (key, h.uint(value)));
+        map(h, &terms)
+    }
+}
+
 struct State {
     fd: Option<SocketFd>,
     closing: bool,
@@ -90,6 +188,7 @@ struct State {
     reg_ref_id: Option<u64>,
     meta: nh::OwnedTerm,
     pending: [VecDeque<Request>; 2],
+    counters: SocketCounters,
 }
 
 struct Socket {
@@ -271,6 +370,24 @@ impl Socket {
 }
 
 impl State {
+    fn new(fd: SocketFd, use_registry: bool) -> Self {
+        Self {
+            fd: Some(fd),
+            closing: false,
+            owner: nh::NON_VALUE,
+            buffer: DEFAULT_BUFFER,
+            debug: false,
+            iow: false,
+            rcv_ctrl_buf: DEFAULT_CTRL_BUFFER,
+            snd_ctrl_buf: DEFAULT_CTRL_BUFFER,
+            use_registry,
+            reg_ref_id: None,
+            meta: nh::OwnedTerm::new(atom("undefined")),
+            pending: Default::default(),
+            counters: SocketCounters::default(),
+        }
+    }
+
     fn fd(&self) -> Result<&SocketFd, Failure> {
         self.fd
             .as_ref()
@@ -391,20 +508,7 @@ fn make_socket(
         domain,
         kind,
         protocol,
-        state: Mutex::new(State {
-            fd: Some(fd),
-            closing: false,
-            owner: nh::NON_VALUE,
-            buffer: DEFAULT_BUFFER,
-            debug: false,
-            iow: false,
-            rcv_ctrl_buf: DEFAULT_CTRL_BUFFER,
-            snd_ctrl_buf: DEFAULT_CTRL_BUFFER,
-            use_registry,
-            reg_ref_id: None,
-            meta: nh::OwnedTerm::new(atom("undefined")),
-            pending: Default::default(),
-        }),
+        state: Mutex::new(State::new(fd, use_registry)),
     });
     sock.change_owner(&mut sock.lock(), env.self_pid)?;
     let sock_for_reg = Arc::clone(&sock);
@@ -506,13 +610,26 @@ fn retry<T>(res: io::Result<T>) -> Result<Progress<T>, Failure> {
     }
 }
 
+fn counted_attempt<T>(
+    res: io::Result<T>,
+    tries: &mut u64,
+    fails: &mut u64,
+) -> Result<Progress<T>, Failure> {
+    *tries = tries.wrapping_add(1);
+    let result = retry(res);
+    if result.is_err() {
+        *fails = fails.wrapping_add(1);
+    }
+    result
+}
+
 fn operate<T>(
     env: &ErlNifEnv,
     term: Term,
     handle: Term,
     op: &'static str,
     direction: usize,
-    run: impl FnOnce(&State, &SocketFd) -> Result<Progress<T>, Failure>,
+    run: impl FnOnce(&SocketFd, i32, usize, &mut SocketCounters) -> Result<Progress<T>, Failure>,
 ) -> Result<Progress<T>, Failure> {
     let poll = handle == atom("zero");
     if !poll && !nh::is_ref(handle) {
@@ -528,16 +645,32 @@ fn operate<T>(
         }
         return Ok(Progress::Wait(None));
     }
-    if st.pending[direction].pop_front().is_some() {
+    let retrying = st.pending[direction].pop_front().is_some();
+    if retrying {
         st.fd()?.cancel(interest(direction));
     }
-    let result = run(&st, st.fd()?);
+    let State {
+        fd,
+        buffer,
+        counters,
+        ..
+    } = &mut *st;
+    let fd = fd.as_ref().ok_or(Failure::Error("closed"))?;
+    let result = run(fd, sock.kind, *buffer, counters);
     if matches!(result, Ok(Progress::Wait(_))) && !poll {
+        // A first accept can enter select without updating acc_waits. OTP counts
+        // a would-block result when the current acceptor tries again.
+        if op == "accept" && retrying {
+            st.counters.acc_waits = st.counters.acc_waits.wrapping_add(1);
+        }
         st.pending[direction].push_front(Request::new(env, term, op, handle));
         if let Err(err) = sock.arm(&mut st, direction) {
             st.pending[direction].pop_front();
             sock.advance(&mut st, direction);
             return Err(err.into());
+        }
+        if direction == WRITE && op != "connect" {
+            st.counters.write_waits = st.counters.write_waits.wrapping_add(1);
         }
     } else {
         sock.advance(&mut st, direction);
@@ -549,7 +682,9 @@ fn accept(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     let sock = socket(env, a[0])?;
     let (domain, kind, protocol) = (sock.domain, sock.kind, sock.protocol);
     let use_registry = sock.lock().use_registry;
-    match operate(env, a[0], a[1], "accept", READ, |_, fd| retry(fd.accept()))? {
+    match operate(env, a[0], a[1], "accept", READ, |fd, _, _, counters| {
+        counters.accept(fd.accept())
+    })? {
         Progress::Done(fd) => make_socket(env, fd, domain, kind, protocol, use_registry),
         Progress::Wait(_) => Ok(atom("select")),
     }
@@ -572,7 +707,7 @@ fn connect(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         return Ok(atom("ok"));
     }
     let addr = Address::from_term(a[2])?;
-    match operate(env, a[0], a[1], "connect", WRITE, |_, fd| {
+    match operate(env, a[0], a[1], "connect", WRITE, |fd, _, _, _| {
         retry(fd.connect(&addr))
     })? {
         Progress::Done(()) => Ok(atom("ok")),
@@ -615,11 +750,12 @@ fn check_no_ctrl(msg: Term) -> Result<(), Failure> {
 
 fn sendv(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     let (slices, total) = collect_iov(a[1])?;
-    let result = operate(env, a[0], a[2], "sendv", WRITE, |_, fd| {
-        match retry(fd.sendmsg(&slices, 0, None))? {
-            Progress::Done(n) if n < total => Ok(Progress::Wait(Some(n))),
-            other => Ok(other),
-        }
+    let result = operate(env, a[0], a[2], "sendv", WRITE, |fd, kind, _, counters| {
+        counters.send(
+            fd.sendmsg(&slices, 0, None),
+            total,
+            kind == libc::SOCK_STREAM,
+        )
     })?;
     let wait = if a[2] == atom("zero") {
         "timeout"
@@ -647,12 +783,20 @@ fn sendmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     };
     let flags = int(a[2])?;
     let (slices, total) = collect_iov(a[4])?;
-    let result = operate(env, a[0], a[3], "sendmsg", WRITE, |_, fd| {
-        match retry(fd.sendmsg(&slices, flags, to.as_ref()))? {
-            Progress::Done(n) if n < total => Ok(Progress::Wait(Some(n))),
-            other => Ok(other),
-        }
-    })?;
+    let result = operate(
+        env,
+        a[0],
+        a[3],
+        "sendmsg",
+        WRITE,
+        |fd, kind, _, counters| {
+            counters.send(
+                fd.sendmsg(&slices, flags, to.as_ref()),
+                total,
+                kind == libc::SOCK_STREAM,
+            )
+        },
+    )?;
     let wait = if a[3] == atom("zero") {
         "timeout"
     } else {
@@ -691,8 +835,9 @@ fn sendmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         prepared.push((slices, to));
         totals.push(total);
     }
-    let result = operate(env, a[0], a[3], "sendmmsg", WRITE, |_, fd| {
-        retry(fd.sendmmsg(&prepared, flags))
+    let result = operate(env, a[0], a[3], "sendmmsg", WRITE, |fd, _, _, counters| {
+        // OTP 29 accounts successful sendmmsg batches only in write_tries.
+        counters.write.attempt(fd.sendmmsg(&prepared, flags))
     })?;
     match result {
         Progress::Done(sent) => {
@@ -741,26 +886,33 @@ fn build_recv_msg(env: &mut ErlNifEnv, msg: RecvMsg) -> Term {
 }
 
 fn recvmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
-    let kind = socket(env, a[0])?.kind;
     let buf_sz: usize = int(a[1])?;
     let _ctrl_sz: usize = int(a[2])?;
     let flags = int(a[3])?;
-    let result = operate(env, a[0], a[4], "recvmsg", READ, |st, fd| {
-        let cap = if buf_sz == 0 { st.buffer } else { buf_sz };
-        let mut data = buffer(cap)?;
-        match retry(fd.recvmsg(&mut data, flags))? {
-            Progress::Done((0, _, _)) if kind == libc::SOCK_STREAM => Err(Failure::Error("closed")),
-            Progress::Done((n, addr, rflags)) => {
-                data.truncate(n);
-                Ok(Progress::Done(RecvMsg {
-                    data,
-                    addr,
-                    flags: rflags,
-                }))
+    let result = operate(
+        env,
+        a[0],
+        a[4],
+        "recvmsg",
+        READ,
+        |fd, kind, default_buffer, counters| {
+            let cap = if buf_sz == 0 { default_buffer } else { buf_sz };
+            let mut data = buffer(cap)?;
+            match counters.read.attempt(fd.recvmsg(&mut data, flags))? {
+                Progress::Done((0, _, _)) if kind == libc::SOCK_STREAM => counters.read.eof(),
+                Progress::Done((n, addr, rflags)) => {
+                    data.truncate(n);
+                    counters.read.record(data.len(), true);
+                    Ok(Progress::Done(RecvMsg {
+                        data,
+                        addr,
+                        flags: rflags,
+                    }))
+                }
+                Progress::Wait(_) => Ok(Progress::Wait(None)),
             }
-            Progress::Wait(_) => Ok(Progress::Wait(None)),
-        }
-    })?;
+        },
+    )?;
     match result {
         Progress::Done(msg) => {
             let term = build_recv_msg(env, msg);
@@ -775,7 +927,6 @@ fn recvmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
 }
 
 fn recvmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
-    let kind = socket(env, a[0])?.kind;
     let vlen: usize = int(a[1])?;
     let buf_sz: usize = int(a[2])?;
     let _ctrl_sz: usize = int(a[3])?;
@@ -784,22 +935,32 @@ fn recvmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         return Ok(ok(&mut env.heap, nh::NIL));
     }
     let vlen = vlen.min(SocketFd::MAX_RECVMMSG_VLEN);
-    let result = operate(env, a[0], a[5], "recvmmsg", READ, |st, fd| {
-        let cap = if buf_sz == 0 { st.buffer } else { buf_sz };
-        match retry(fd.recvmmsg(vlen, cap, flags))? {
-            Progress::Done(mut msgs) if kind == libc::SOCK_STREAM && cap > 0 => {
+    let result = operate(
+        env,
+        a[0],
+        a[5],
+        "recvmmsg",
+        READ,
+        |fd, kind, default_buffer, counters| {
+            let cap = if buf_sz == 0 { default_buffer } else { buf_sz };
+            let Progress::Done(mut msgs) = counters.read.attempt(fd.recvmmsg(vlen, cap, flags))?
+            else {
+                return Ok(Progress::Wait(None));
+            };
+            if kind == libc::SOCK_STREAM && cap > 0 {
                 if let Some(eof_idx) = msgs.iter().position(|m| m.data.is_empty()) {
                     msgs.truncate(eof_idx);
                 }
                 if msgs.is_empty() {
-                    Err(Failure::Error("closed"))
-                } else {
-                    Ok(Progress::Done(msgs))
+                    return counters.read.eof();
                 }
             }
-            other => Ok(other),
-        }
-    })?;
+            for msg in &msgs {
+                counters.read.record(msg.data.len(), true);
+            }
+            Ok(Progress::Done(msgs))
+        },
+    )?;
     match result {
         Progress::Done(msgs) => {
             let items: Vec<_> = msgs.into_iter().map(|m| build_recv_msg(env, m)).collect();
@@ -825,11 +986,12 @@ fn send_common(
     let bytes = nh::binary_bytes(data).ok_or(Failure::Badarg)?;
     let flags = int(flags)?;
     let op = if to.is_some() { "sendto" } else { "send" };
-    let result = operate(env, sock, handle, op, WRITE, |_, fd| {
-        match retry(fd.send(bytes, flags, to.as_ref()))? {
-            Progress::Done(n) if n < bytes.len() => Ok(Progress::Wait(Some(n))),
-            other => Ok(other),
-        }
+    let result = operate(env, sock, handle, op, WRITE, |fd, kind, _, counters| {
+        counters.send(
+            fd.send(bytes, flags, to.as_ref()),
+            bytes.len(),
+            kind == libc::SOCK_STREAM,
+        )
     })?;
     let wait = if handle == atom("zero") {
         "timeout"
@@ -847,29 +1009,38 @@ fn send_common(
 }
 
 fn recv(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
-    let kind = socket(env, a[0])?.kind;
     let len: usize = int(a[1])?;
     let flags = int(a[2])?;
-    let result = operate(env, a[0], a[3], "recv", READ, |st, fd| {
-        let cap = if len == 0 {
-            st.buffer
-        } else {
-            len.min(st.buffer)
-        };
-        let mut data = buffer(cap)?;
-        match retry(fd.recv(&mut data, flags))? {
-            Progress::Done(0) if kind == libc::SOCK_STREAM => Err(Failure::Error("closed")),
-            Progress::Done(n) => {
-                data.truncate(n);
-                if len > n && kind == libc::SOCK_STREAM {
-                    Ok(Progress::Wait(Some(data)))
-                } else {
-                    Ok(Progress::Done(data))
+    let poll = a[3] == atom("zero");
+    let result = operate(
+        env,
+        a[0],
+        a[3],
+        "recv",
+        READ,
+        |fd, kind, default_buffer, counters| {
+            let cap = if len == 0 {
+                default_buffer
+            } else {
+                len.min(default_buffer)
+            };
+            let mut data = buffer(cap)?;
+            match counters.read.attempt(fd.recv(&mut data, flags))? {
+                Progress::Done(0) if kind == libc::SOCK_STREAM => counters.read.eof(),
+                Progress::Done(n) => {
+                    data.truncate(n);
+                    let partial = len > n && kind == libc::SOCK_STREAM;
+                    counters.read.record(n, !partial || poll);
+                    if partial {
+                        Ok(Progress::Wait(Some(data)))
+                    } else {
+                        Ok(Progress::Done(data))
+                    }
                 }
+                Progress::Wait(_) => Ok(Progress::Wait(None)),
             }
-            Progress::Wait(_) => Ok(Progress::Wait(None)),
-        }
-    })?;
+        },
+    )?;
     let wait = if a[3] == atom("zero") {
         "timeout"
     } else {
@@ -899,16 +1070,24 @@ fn buffer(len: usize) -> Result<Vec<u8>, Failure> {
 fn recvfrom(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     let len: usize = int(a[1])?;
     let flags = int(a[2])?;
-    let result = operate(env, a[0], a[3], "recvfrom", READ, |st, fd| {
-        let mut data = buffer(if len == 0 { st.buffer } else { len })?;
-        match retry(fd.recvfrom(&mut data, flags))? {
-            Progress::Done((n, addr)) => {
-                data.truncate(n);
-                Ok(Progress::Done((data, addr)))
+    let result = operate(
+        env,
+        a[0],
+        a[3],
+        "recvfrom",
+        READ,
+        |fd, _, default_buffer, counters| {
+            let mut data = buffer(if len == 0 { default_buffer } else { len })?;
+            match counters.read.attempt(fd.recvfrom(&mut data, flags))? {
+                Progress::Done((n, addr)) => {
+                    data.truncate(n);
+                    counters.read.record(data.len(), true);
+                    Ok(Progress::Done((data, addr)))
+                }
+                Progress::Wait(_) => Ok(Progress::Wait(None)),
             }
-            Progress::Wait(_) => Ok(Progress::Wait(None)),
-        }
-    })?;
+        },
+    )?;
     match result {
         Progress::Done((data, addr)) => {
             let data = env.heap.binary(&data);
@@ -1105,7 +1284,7 @@ fn info(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             ],
         ));
     }
-    let (domain, kind, protocol, owner, nr, nw, closed) = {
+    let (domain, kind, protocol, owner, nr, nw, closed, counters) = {
         let sock = socket(env, a[0])?;
         let st = sock.lock();
         (
@@ -1116,6 +1295,7 @@ fn info(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             st.pending[READ].len(),
             st.pending[WRITE].len(),
             st.closing,
+            st.counters,
         )
     };
     let domain = atom_or_int(&mut env.heap, family_name(domain), domain);
@@ -1128,7 +1308,7 @@ fn info(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     } else {
         nh::NIL
     };
-    let counters = map(&mut env.heap, &[]);
+    let counters = counters.term(&mut env.heap);
     Ok(map(
         &mut env.heap,
         &[
@@ -1362,6 +1542,91 @@ mod tests {
     use crate::nif::env::ErlNifEnv;
 
     #[test]
+    fn socket_counter_snapshot_survives_stop() {
+        let fd = SocketFd::open(libc::AF_INET, libc::SOCK_STREAM, libc::IPPROTO_TCP).unwrap();
+        let mut state = State::new(fd, false);
+        let mut heap = nh::Heap::new();
+        let initial = state.counters.term(&mut heap);
+        for key in [
+            "read_byte",
+            "read_fails",
+            "read_pkg",
+            "read_pkg_max",
+            "read_tries",
+            "read_waits",
+            "write_byte",
+            "write_fails",
+            "write_pkg",
+            "write_pkg_max",
+            "write_tries",
+            "write_waits",
+            "acc_success",
+            "acc_fails",
+            "acc_tries",
+            "acc_waits",
+        ] {
+            assert_eq!(nh::map_get(initial, atom(key)), Some(nh::small(0)), "{key}");
+        }
+
+        let counters = &mut state.counters;
+        let blocked = Err(io::Error::from_raw_os_error(libc::EAGAIN));
+        assert!(matches!(
+            counters.read.attempt::<usize>(blocked),
+            Ok(Progress::Wait(None))
+        ));
+        assert!(matches!(
+            counters.read.attempt(Ok(3_usize)),
+            Ok(Progress::Done(3))
+        ));
+        counters.read.record(3, false);
+        assert!(matches!(
+            counters.read.attempt(Ok(4_usize)),
+            Ok(Progress::Done(4))
+        ));
+        counters.read.record(4, true);
+        assert!(matches!(
+            counters.read.eof::<()>(),
+            Err(Failure::Error("closed"))
+        ));
+
+        assert!(matches!(
+            counters.send(Ok(3), 8, true),
+            Ok(Progress::Wait(Some(3)))
+        ));
+        let partial = counters.term(&mut heap);
+        assert_eq!(nh::map_get(partial, atom("write_byte")), Some(nh::small(0)));
+        assert_eq!(nh::map_get(partial, atom("write_pkg")), Some(nh::small(0)));
+        assert!(matches!(
+            counters.send(Ok(5), 5, true),
+            Ok(Progress::Done(5))
+        ));
+
+        let complete = state.counters.term(&mut heap);
+        for (key, expected) in [
+            ("read_tries", 3),
+            ("read_byte", 7),
+            ("read_pkg", 1),
+            ("read_pkg_max", 4),
+            ("read_fails", 1),
+            ("write_tries", 2),
+            ("write_byte", 5),
+            ("write_pkg", 1),
+            ("write_pkg_max", 8),
+            ("write_fails", 0),
+        ] {
+            assert_eq!(
+                nh::map_get(complete, atom(key)),
+                Some(nh::small(expected)),
+                "{key}"
+            );
+        }
+
+        state.stop();
+        assert!(matches!(state.fd(), Err(Failure::Error("closed"))));
+        assert!(nh::eq_exact(complete, state.counters.term(&mut heap)));
+    }
+
+    #[test]
     fn socket_registry_ref_id_breaks_cycle_and_reclaims_resource() {
         let env = ErlNifEnv::new(crate::nif::env::EnvKind::Load);
         let ty = resource::open_type(
@@ -1387,20 +1652,7 @@ mod tests {
             domain: libc::AF_INET,
             kind: libc::SOCK_DGRAM,
             protocol: libc::IPPROTO_UDP,
-            state: Mutex::new(State {
-                fd: Some(fd),
-                closing: false,
-                owner: nh::NON_VALUE,
-                buffer: DEFAULT_BUFFER,
-                debug: false,
-                iow: false,
-                rcv_ctrl_buf: DEFAULT_CTRL_BUFFER,
-                snd_ctrl_buf: DEFAULT_CTRL_BUFFER,
-                use_registry: true,
-                reg_ref_id: None,
-                meta: nh::OwnedTerm::new(atom("undefined")),
-                pending: Default::default(),
-            }),
+            state: Mutex::new(State::new(fd, true)),
         });
         let weak = Arc::downgrade(&sock);
         let ref_id = unsafe {
