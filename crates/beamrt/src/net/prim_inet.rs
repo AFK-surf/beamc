@@ -86,6 +86,21 @@ fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
 const PACKET_SIZE: u8 = 32;
 /// `INET_LOPT_BUFFER`.
 const BUFFER: u8 = 20;
+/// `INET_OPT_RCVBUF`.
+const RCVBUF: u8 = 7;
+/// `INET_OPT_REUSEPORT`.
+const REUSEPORT: u8 = 17;
+/// `INET_LOPT_TCP_HIWTRMRK` / `INET_LOPT_TCP_LOWTRMRK`: the send queue makes the port busy
+/// at the high mark and frees it at the low one (`INET_HIGH_WATERMARK` / `_LOW_`).
+const HIGH_WATERMARK: u8 = 27;
+const LOW_WATERMARK: u8 = 28;
+const DEFAULT_HIGH_WATERMARK: u32 = 8192;
+const DEFAULT_LOW_WATERMARK: u32 = 4096;
+/// `INET_LOPT_TCP_SEND_TIMEOUT_CLOSE`.
+const SEND_TIMEOUT_CLOSE: u8 = 35;
+/// `INET_BUFFER_TCP_DEFAULT`: what `getopts(buffer)` reports while unset. Reads do not
+/// shrink to it: an unset buffer keeps this runtime's larger read size.
+const DEFAULT_TCP_BUFFER: u32 = 9216;
 const LINE_DELIMITER: u8 = 40;
 // Version, reference tag, count, small UTF-8 atom tag and byte count,
 // maximum small atom, creation and the two ID words.
@@ -148,6 +163,8 @@ struct Options {
     line_delim: u8,
     binary: bool,
     linger: (u32, u32),
+    /// The `buffer` that `recbuf` implies while `buffer` is unset.
+    auto_buffer: Option<u32>,
 }
 
 impl Options {
@@ -174,6 +191,7 @@ impl Default for Options {
             line_delim: b'\n',
             binary: false,
             linger: (0, 0),
+            auto_buffer: None,
         }
     }
 }
@@ -535,7 +553,19 @@ struct WriteState {
     show_econnreset: bool,
     delay_send: bool,
     has_send_timeout: bool,
+    /// `send_timeout` in milliseconds, `u32::MAX` for `infinity`.
+    send_timeout: u32,
+    send_timeout_close: bool,
     high_watermark: u32,
+    low_watermark: u32,
+    /// The port is busy (`INET_F_BUSY`): a send took the queue to the high watermark, and
+    /// sends wait until it drains to the low one.
+    busy: bool,
+    /// The senders waiting for their `inet_reply` while the port is busy, oldest first: the
+    /// first made it busy, the others would be suspended in `port_command` in ERTS.
+    blocked: VecDeque<(Eterm, u64)>,
+    /// The `send_timeout` timer of the first blocked sender, with its serial.
+    send_timer: Option<(u64, Timer)>,
     next_watch: u64,
     armed: Option<u64>,
     out: VecDeque<Write>,
@@ -761,7 +791,13 @@ impl Driver {
                 show_econnreset: false,
                 delay_send: false,
                 has_send_timeout: false,
-                high_watermark: 8192,
+                send_timeout: u32::MAX,
+                send_timeout_close: false,
+                high_watermark: DEFAULT_HIGH_WATERMARK,
+                low_watermark: DEFAULT_LOW_WATERMARK,
+                busy: false,
+                blocked: VecDeque::new(),
+                send_timer: None,
                 next_watch: 0,
                 armed: None,
                 out: VecDeque::new(),
@@ -907,8 +943,12 @@ impl Driver {
         let recv = st.recv.take();
         let connecting = st.connecting.take();
         let out_writes = std::mem::take(&mut wr.out);
+        let blocked = std::mem::take(&mut wr.blocked);
+        wr.busy = false;
+        let send_timer = wr.send_timer.take();
         wr.flush_waiters.clear();
         drop(wr);
+        drop(send_timer);
         drop(st);
         if let Some(fd_arc) = fd_arc {
             let _arm_guard = self.read_arm_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -939,6 +979,9 @@ impl Driver {
         }
         for write in out_writes {
             write.reply(self.port, Err("closed"));
+        }
+        for (who, reference) in blocked {
+            write_reply(who, reference, self.port, Err("closed"));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(transfer) = sendfile {
@@ -1128,12 +1171,7 @@ impl Driver {
                     };
                     let fd = socket_result(SocketFd::open(domain, self.protocol.kind(), protocol))?;
                     for (&key, &val) in &st.opts.numeric {
-                        if family == 5
-                            && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
-                        {
-                            continue;
-                        }
-                        apply_opt(&fd, key, val)?;
+                        apply_family_opt(&fd, family, key, val)?;
                     }
                     socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
                     let fd = Arc::new(fd);
@@ -1161,12 +1199,7 @@ impl Driver {
                         return Err("einval");
                     }
                     for (&key, &val) in &st.opts.numeric {
-                        if family == 5
-                            && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
-                        {
-                            continue;
-                        }
-                        apply_opt(&fd, key, val)?;
+                        apply_family_opt(&fd, family, key, val)?;
                     }
                     if st.opts.linger.0 != 0 || st.opts.linger.1 != 0 {
                         socket_result(
@@ -1319,7 +1352,16 @@ impl Driver {
                             break;
                         }
                         set_active |= key == ACTIVE;
-                        sync_wr |= matches!(key, PACKET | 27 | 39);
+                        sync_wr |= matches!(
+                            key,
+                            PACKET
+                                | HIGH_WATERMARK
+                                | LOW_WATERMARK
+                                | SEND_TIMEOUT
+                                | DELAY_SEND
+                                | SEND_TIMEOUT_CLOSE
+                                | 39
+                        );
                     }
                     // Always sync any earlier write-side options applied before a later option failed.
                     if sync_wr {
@@ -1528,7 +1570,10 @@ impl Driver {
         Ok(())
     }
 
-    pub(crate) fn timed_out(&self, serial: u64) {
+    pub(crate) fn timed_out(self: &Arc<Self>, serial: u64) {
+        if self.send_timed_out(serial) {
+            return;
+        }
         let mut cancel_fd = None;
         {
             let mut st = self.state();
@@ -2572,7 +2617,7 @@ impl Driver {
             if wr.closed {
                 return Err(Exc::badarg());
             }
-            if wr.write_size() >= wr.high_watermark {
+            if wr.busy || wr.write_size() >= wr.high_watermark {
                 return Ok(false);
             }
         }
@@ -2600,13 +2645,15 @@ impl Driver {
             return Err(Exc::badarg());
         }
         let monitoring = crate::trace::system::port_enabled();
-        let busy = (nosuspend || monitoring) && wr.write_size() >= wr.high_watermark;
+        let busy = (nosuspend || monitoring) && (wr.busy || wr.write_size() >= wr.high_watermark);
         if nosuspend && busy {
             return Ok(false);
         }
 
         let immediate = wr.out.is_empty() && !wr.connecting && !wr.sending_file();
         let mut notify: Option<WriteErrorNotify> = None;
+        // The answer to this send once it is queued; `None` while it waits on a busy port.
+        let mut reply: Option<Result<()>> = None;
         if self.protocol == Protocol::Tcp {
             let mut prefix = [0; 4];
             let payload_len = data.len - offset;
@@ -2674,14 +2721,37 @@ impl Driver {
                 pending.extend_from_slice(&chunk[consumed..]);
                 sent -= consumed;
             }
+            // As `tcp_sendv`: a send that is queued is answered at once (a write error after
+            // that reaches the next send or receive), unless it takes a queue that was not
+            // empty to the high watermark. The port is then busy and this sender waits for
+            // the queue to drain to the low watermark, or for `send_timeout`. A write queued
+            // behind a connect still gets its answer when it is written.
+            let answered_now = !wr.connecting;
             wr.out.push_back(Write {
-                who,
+                who: if answered_now { Eterm::NIL } else { who },
                 reference,
                 stat_len,
                 data: pending,
                 sent: 0,
                 destination: None,
             });
+            if answered_now {
+                reply = if wr.busy {
+                    wr.blocked.push_back((who, reference));
+                    None
+                } else if !immediate && wr.queued_size() >= wr.high_watermark {
+                    if wr.send_timeout == 0 {
+                        Some(Err("timeout"))
+                    } else {
+                        wr.busy = true;
+                        wr.blocked.push_back((who, reference));
+                        self.arm_send_timeout(&mut wr);
+                        None
+                    }
+                } else {
+                    Some(Ok(()))
+                };
+            }
         } else {
             let mut payload = Bytes(&flat.0[offset..]);
             // Every datagram send names an address, also `gen_udp:send/2` on a connected
@@ -2723,16 +2793,21 @@ impl Driver {
         let mut dist_disc = false;
         let queued = if let Err(reason) = self.schedule_write_wr(&mut wr) {
             self.fail_write_wr(&mut wr, reason);
+            reply = reply.map(|_| Err(reason));
             dist_disc = true;
             false
         } else if wr.fd.is_none() {
             self.fail_write_wr(&mut wr, "enotconn");
+            reply = reply.map(|_| Err("enotconn"));
             dist_disc = true;
             false
         } else {
             true
         };
         drop(wr);
+        if let Some(result) = reply {
+            write_reply_to(caller_proc, who, reference, self.port, result);
+        }
         if let Some(n) = notify {
             let mut st = self.state();
             self.notify_write_error(&mut st, n);
@@ -2777,6 +2852,7 @@ impl Driver {
         if wr.pending_shutdown.is_some()
             || wr.delay_send
             || wr.has_send_timeout
+            || wr.busy
             || wr.connecting
             || wr.sending_file()
             || !wr.out.is_empty()
@@ -2878,6 +2954,83 @@ impl Driver {
         }
     }
 
+    /// Frees a busy port once its queue is down to the low watermark (`tcp_inet_output`):
+    /// the blocked senders get `ok`, as their data is queued.
+    fn release_busy(&self, wr: &mut WriteState) {
+        if !wr.busy || wr.sending_file() || wr.queued_size() > wr.low_watermark {
+            return;
+        }
+        wr.busy = false;
+        wr.send_timer = None;
+        for (who, reference) in wr.blocked.drain(..) {
+            write_reply(who, reference, self.port, Ok(()));
+        }
+    }
+
+    /// Starts the `send_timeout` timer of the first blocked sender.
+    fn arm_send_timeout(self: &Arc<Self>, wr: &mut WriteState) {
+        wr.send_timer = None;
+        if wr.send_timeout == u32::MAX {
+            return;
+        }
+        if let Ok(poller) = io_poller::timer_poller() {
+            let serial = scheduler::new_ref_id();
+            let timer = poller.timeout_inet(
+                Duration::from_millis(u64::from(wr.send_timeout)),
+                Arc::downgrade(self),
+                serial,
+            );
+            wr.send_timer = Some((serial, timer));
+        }
+    }
+
+    /// `send_timeout` of the first blocked sender (`tcp_inet_send_timeout`): it gets
+    /// `{error, timeout}` and the port is no longer busy, its data still queued. With
+    /// `send_timeout_close` the socket closes: an active one tells its owner (`tcp_closed`)
+    /// and, with `exit_on_close`, the port ends. Other blocked senders, which ERTS would
+    /// resume, queue again: the next one waits on its own timeout while the queue is full.
+    fn send_timed_out(self: &Arc<Self>, serial: u64) -> bool {
+        let close = {
+            let mut wr = self.wr();
+            if wr.send_timer.as_ref().is_none_or(|(s, _)| *s != serial) {
+                return false;
+            }
+            wr.send_timer = None;
+            wr.busy = false;
+            if let Some((who, reference)) = wr.blocked.pop_front() {
+                write_reply(who, reference, self.port, Err("timeout"));
+            }
+            if wr.send_timeout_close {
+                true
+            } else {
+                if !wr.blocked.is_empty() {
+                    if wr.queued_size() >= wr.high_watermark {
+                        wr.busy = true;
+                        self.arm_send_timeout(&mut wr);
+                    } else {
+                        for (who, reference) in wr.blocked.drain(..) {
+                            write_reply(who, reference, self.port, Ok(()));
+                        }
+                    }
+                }
+                false
+            }
+        };
+        if close {
+            let ended = {
+                let mut st = self.state();
+                if st.phase != Phase::Closed && st.opts.active != Active::No {
+                    self.send_closed(&mut st, crate::atom!("tcp_closed"));
+                }
+                self.exiting.load(Ordering::Acquire)
+            };
+            if !ended {
+                self.close();
+            }
+        }
+        true
+    }
+
     fn pump_write_wr(self: &Arc<Self>, wr: &mut WriteState) -> Option<WriteErrorNotify> {
         let mut batch_owner: BatchOwner = None;
         let notify = if self.protocol == Protocol::Tcp {
@@ -2886,6 +3039,7 @@ impl Driver {
             self.pump_write_udp(wr, &mut batch_owner)
         };
         flush_batched(&mut batch_owner);
+        self.release_busy(wr);
         if wr.out.is_empty() && !wr.sending_file() {
             if let (Some(how), Some(fd)) = (wr.pending_shutdown.take(), wr.fd.as_ref()) {
                 let _ = fd.shutdown(how);
@@ -3077,6 +3231,11 @@ impl Driver {
         for write in wr.out.drain(..) {
             write.reply(self.port, Err(reason));
         }
+        wr.busy = false;
+        wr.send_timer = None;
+        for (who, reference) in wr.blocked.drain(..) {
+            write_reply(who, reference, self.port, Err(reason));
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(transfer) = wr.sendfile.take() {
             transfer.reply(self.port, Err(reason));
@@ -3248,15 +3407,39 @@ impl Driver {
                     return Ok(());
                 }
                 if let Some(fd) = &st.fd {
-                    apply_opt(fd, key, value)?;
+                    apply_family_opt(fd, st.family, key, value)?;
                 }
+                // `inet_drv` keeps `buffer` at least 1 and the watermarks ordered: a high
+                // mark below the low one lowers it, and a low mark above the high one raises it.
+                let value = if key == BUFFER { value.max(1) } else { value };
                 st.opts.set_numeric(key, value);
-                if key == 7 && self.protocol == Protocol::Udp {
-                    let capped = value.min(65536);
-                    let cur = st.opts.numeric.get(&20).copied().unwrap_or(8192);
-                    if capped > cur {
-                        st.opts.set_numeric(20, capped);
+                match key {
+                    HIGH_WATERMARK
+                        if st.opts.numeric.get(&LOW_WATERMARK).copied().unwrap_or(DEFAULT_LOW_WATERMARK)
+                            > value =>
+                    {
+                        st.opts.set_numeric(LOW_WATERMARK, value);
                     }
+                    LOW_WATERMARK
+                        if st.opts.numeric.get(&HIGH_WATERMARK).copied().unwrap_or(DEFAULT_HIGH_WATERMARK)
+                            < value =>
+                    {
+                        st.opts.set_numeric(HIGH_WATERMARK, value);
+                    }
+                    // Without an explicit `buffer`, `recbuf` raises it to the receive buffer
+                    // size (`INET_OPT_RCVBUF` in `inet_set_opts`); a datagram socket caps it.
+                    RCVBUF if !st.opts.numeric.contains_key(&BUFFER) => {
+                        if self.protocol == Protocol::Udp {
+                            let capped = value.min(65536);
+                            let cur = st.opts.auto_buffer.unwrap_or(8192);
+                            if capped > cur {
+                                st.opts.auto_buffer = Some(capped);
+                            }
+                        } else if value > st.opts.auto_buffer.unwrap_or(DEFAULT_TCP_BUFFER) {
+                            st.opts.auto_buffer = Some(value);
+                        }
+                    }
+                    _ => {}
                 }
             }
             _ => return Err("einval"),
@@ -3270,9 +3453,13 @@ impl WriteState {
         self.packet = opts.packet;
         self.show_econnreset = opts.numeric.get(&39).copied().unwrap_or(0) != 0;
         self.delay_send = opts.numeric.get(&DELAY_SEND).copied().unwrap_or(0) != 0;
-        self.has_send_timeout =
-            opts.numeric.get(&SEND_TIMEOUT).copied().unwrap_or(u32::MAX) != u32::MAX;
-        self.high_watermark = opts.numeric.get(&27).copied().unwrap_or(8192);
+        self.send_timeout = opts.numeric.get(&SEND_TIMEOUT).copied().unwrap_or(u32::MAX);
+        self.has_send_timeout = self.send_timeout != u32::MAX;
+        self.send_timeout_close = opts.numeric.get(&SEND_TIMEOUT_CLOSE).copied().unwrap_or(0) != 0;
+        self.high_watermark =
+            opts.numeric.get(&HIGH_WATERMARK).copied().unwrap_or(DEFAULT_HIGH_WATERMARK);
+        self.low_watermark =
+            opts.numeric.get(&LOW_WATERMARK).copied().unwrap_or(DEFAULT_LOW_WATERMARK);
     }
 
     fn needs_write(&self) -> bool {
@@ -3299,10 +3486,15 @@ impl WriteState {
         Some(write)
     }
 
-    fn write_size(&self) -> u32 {
-        let bytes = self.out.iter().fold(0u32, |total, p| {
+    /// The bytes queued by sends (`driver_sizeq`), without a file being sent.
+    fn queued_size(&self) -> u32 {
+        self.out.iter().fold(0u32, |total, p| {
             total.saturating_add((p.data.len() - p.sent).min(u32::MAX as usize) as u32)
-        });
+        })
+    }
+
+    fn write_size(&self) -> u32 {
+        let bytes = self.queued_size();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(transfer) = &self.sendfile {
             return bytes.saturating_add(transfer.remaining.min(u64::from(u32::MAX)) as u32);
@@ -3344,14 +3536,17 @@ impl State {
         self.fd.as_deref().ok_or("exbadport")
     }
 
-    /// The most one TCP read takes: the `buffer` option when set, as `inet_drv` reads at most
-    /// `i_bufsz` bytes at a time and each read of a raw socket is one message (cowboy's
-    /// `dynamic_buffer` and header limits rely on it). Unset, reads keep their own size.
+    /// The most one TCP read takes: the `buffer` option when set (or raised by `recbuf`), as
+    /// `inet_drv` reads at most `i_bufsz` bytes at a time and each read of a raw socket is one
+    /// message (cowboy's `dynamic_buffer` and header limits rely on it). Unset, reads keep
+    /// their own size.
     fn read_limit(&self) -> usize {
         self.opts
             .numeric
             .get(&BUFFER)
-            .map_or(usize::MAX, |&size| (size as usize).max(1))
+            .copied()
+            .or(self.opts.auto_buffer)
+            .map_or(usize::MAX, |size| (size as usize).max(1))
     }
 
     fn can_read(&self, proto: Protocol) -> bool {
@@ -3419,8 +3614,12 @@ impl State {
                 }
                 if let Some(&value) = self.opts.numeric.get(&key) {
                     value
-                } else if key == 20 {
-                    if proto == Protocol::Udp { 8192 } else { 1460 }
+                } else if key == BUFFER {
+                    self.opts.auto_buffer.unwrap_or(if proto == Protocol::Udp {
+                        8192
+                    } else {
+                        DEFAULT_TCP_BUFFER
+                    })
                 } else if let Some(value) = local_opt(key) {
                     value
                 } else if let Some((level, option)) = kernel_opt(key) {
@@ -3523,6 +3722,22 @@ fn socket_result<T>(r: io::Result<T>) -> Result<T> {
     r.map_err(|e| errno(&e))
 }
 
+/// Sets `key` on a new or open socket of `family`. A local (`AF_UNIX`) socket skips the
+/// options of IP levels, and the kernel's refusal of `SO_REUSEPORT`, as `inet_drv` does:
+/// `gen_tcp:listen` with `{ip, {local, Path}}` and `reuseport` binds as without it.
+fn apply_family_opt(fd: &SocketFd, family: u8, key: u8, value: u32) -> Result<()> {
+    if family != 5 {
+        return apply_opt(fd, key, value);
+    }
+    if kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET) {
+        return Ok(());
+    }
+    match apply_opt(fd, key, value) {
+        Err("eopnotsupp" | "enotsup") if key == REUSEPORT => Ok(()),
+        result => result,
+    }
+}
+
 fn apply_opt(fd: &SocketFd, key: u8, value: u32) -> Result<()> {
     if let Some((level, option)) = kernel_opt(key) {
         socket_result(fd.set_int(level, option, value as i32))?;
@@ -3570,8 +3785,9 @@ fn local_opt(key: u8) -> Option<u32> {
     Some(match key {
         #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         8 => 0,
-        20 => 1460,
-        21 | 28 | 31 | 32 | 35 | 39 | 49 | 50 | 99 => 0,
+        20 => DEFAULT_TCP_BUFFER,
+        28 => DEFAULT_LOW_WATERMARK,
+        21 | 31 | 32 | 35 | 39 | 49 | 50 | 99 => 0,
         25 | 26 => 1,
         27 | 36 => 8192,
         37 => 4096,
