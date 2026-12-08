@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis
+import BeamcProofs.Sim.BeamToSsa.LiftCloseFields
 
 /-! The analysed entry stack at an edge's destination.
 
@@ -29,51 +30,99 @@ theorem walk_index_le {base : FnLift} {start finish : Stack × Usize}
     change start.2.val ≤ next.val
     omega
 
-/-- An instruction that sets no handler in one state sets none in a state
-with the same handler columns. -/
-theorem stepStack_handlers {base fin : FnLift}
-    (same : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects base) {stack : Stack} {j : Usize}
-    (plain : Plain fin j) : LiftHandlerStack.stepStack base stack j = stack := by
-  obtain ⟨e, read, fields, _⟩ := plain
-  obtain ⟨prior, readPrior, push, pop, trim⟩ := LiftLiteral.handler_effect_read_before same read
-  have priorFields : LiftEffectFields.fieldsOf prior = LiftEffectFields.defaultFields := by
-    unfold LiftEffectFields.fieldsOf at fields ⊢
-    rw [push, pop, trim]
-    exact fields
-  exact LiftStackFields.appliedStack_of readPrior (LiftHandlerStack.apply_stack_default priorFields)
+/-- The stack transition reads only the three handler fields. -/
+theorem apply_stack_fields {st : Stack} {e e' : BeamcCore.Lift.ssa.lift.Eff}
+    (push : e'.push = e.push) (pop : e'.pop = e.pop) (trim : e'.trim = e.trim) :
+    FnLift.apply_stack st e' = FnLift.apply_stack st e := by
+  unfold FnLift.apply_stack
+  rw [push, pop, trim]
 
-/-- Over instructions that set no handler, the emission walk is the analysis
-walk, and both keep the stack. -/
+/-- A fitting analysed effect is the emission step's effect. -/
+theorem stepStack_of_fit {base fin : FnLift}
+    (same : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects base) {stack st' : Stack} {j : Usize}
+    {e : BeamcCore.Lift.ssa.lift.Eff} (read : FnLift.eff fin j = ok e)
+    (fits : FnLift.apply_stack stack e = ok (true, st')) : LiftHandlerStack.stepStack base stack j = st' := by
+  obtain ⟨prior, readPrior, push, pop, trim⟩ := LiftLiteral.handler_effect_read_before same read
+  exact LiftStackFields.appliedStack_of (self := { base with hstack := stack }) readPrior
+    ((apply_stack_fields push pop trim).trans fits)
+
+/-- Over instructions that do not end the block, the emission walk is the
+analysis walk. -/
 theorem walk_to_analysis {base fin : FnLift}
     (sameHandlers : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects base)
     {stop : Usize} {st0 : Stack} {first : Usize} {start : Stack × Usize} {h : Stack} {index : Usize}
     (init : AnalysisWalk fin stop (st0, first) start)
     (walk : LiftHandlerStack.StackWalk base start (h, index))
-    (plain : ∀ j : Usize, start.2.val ≤ j.val → j.val < index.val → Plain fin j)
+    (fits : ∀ (stj : Stack) (j : Usize), AnalysisWalk fin stop (st0, first) (stj, j) → j.val < stop.val →
+      ∃ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff fin j = ok e ∧
+        FnLift.apply_stack stj e = ok (true, st'))
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff), start.2.val ≤ j.val → j.val < index.val →
+      FnLift.eff fin j = ok e → e.terminator = false)
     (inside : index.val ≤ stop.val) :
-    AnalysisWalk fin stop (st0, first) (h, index) ∧ h = start.1 := by
-  revert plain inside
+    AnalysisWalk fin stop (st0, first) (h, index) := by
+  revert continues inside
   generalize hc : (h, index) = c at walk
   induction walk generalizing h index with
   | refl =>
     intro _ _
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hc
-    exact ⟨init, rfl⟩
+    exact init
   | @step st i next prior width ih =>
-    intro plain inside
+    intro continues inside
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hc
     have low : start.2.val ≤ i.val := walk_index_le prior
-    obtain ⟨walked, rfl⟩ := ih rfl (fun j lo hi => plain j lo (by omega)) (by omega)
-    have plainI := plain i low (by omega)
-    obtain ⟨e, read, fields, term⟩ := plainI
-    rw [stepStack_handlers sameHandlers ⟨e, read, fields, term⟩]
+    have walked := ih rfl (fun j e lo hi read => continues j e lo (by omega) read) (by omega)
     have lt : i < stop := by scalar_tac
-    exact ⟨.step walked lt read (LiftHandlerStack.apply_stack_default fields) term width, rfl⟩
+    obtain ⟨e, st', read, apply⟩ := fits st i walked (by scalar_tac)
+    rw [stepStack_of_fit sameHandlers read apply]
+    exact .step walked lt read apply (continues i e low (by omega) read) width
 
-/-- At an emission cursor whose block sets no handler before it, the stack
-recorded by the analysis at every block the cursor's effect names is the
-cursor's stack. The analysed state `fin` has the schedule start's handler
-columns, block starts and entry table. -/
+private theorem instruction_of_dispatch {state : FnLift} {input : LiftInput} {idx block : Usize} {out}
+    (run : FnLift.lift_instr state input idx block = ok out) :
+    ∃ ins, input.m.code.val[idx.val]? = some ins := by
+  unfold FnLift.lift_instr at run
+  obtain ⟨ins, read, _⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+  exact ⟨_, List.getElem?_eq_getElem inside⟩
+
+private theorem body_active {input : LiftInput} {block : Usize} {before after : FnLift × Usize}
+    (run : LiftCfgSim.blockBody input block before = ok (cont after)) : before.1.cur ≠ none := by
+  rcases before with ⟨state, index⟩
+  intro closed
+  change state.cur = none at closed
+  unfold LiftCfgSim.blockBody FnLift.lift_block_loop2.body at run
+  obtain ⟨stop, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  split at run <;> simp [closed, core.option.Option.is_some] at run
+
+/-- While a block's emission is open, none of the instructions it dispatched
+ends the block. -/
+theorem open_dispatches {input : LiftInput} {block : Usize} {start finish : FnLift × Usize}
+    (steps : LiftCfgSim.EmissionSteps input block start finish) (open' : finish.1.cur ≠ none) :
+    ∀ j : Usize, start.2.val ≤ j.val → j.val < finish.2.val →
+      ∃ ins, input.m.code.val[j.val]? = some ins ∧ LiftCloseFields.terminatorOpcode ins.opcode = false := by
+  induction steps with
+  | refl => intro j lo hi; omega
+  | @next before after skip prior body dispatch width ih =>
+    intro j lo hi
+    have single : skip.val = 0 := by
+      rcases LiftSkipFields.skip_closes dispatch with zero | closed
+      · exact zero
+      · exact (open' closed).elim
+    by_cases here : j.val = before.2.val
+    · obtain rfl : j = before.2 := UScalar.eq_of_val_eq here
+      obtain ⟨ins, atIndex⟩ := instruction_of_dispatch dispatch
+      refine ⟨ins, atIndex, ?_⟩
+      cases term : LiftCloseFields.terminatorOpcode ins.opcode
+      · rfl
+      · exact (open' (LiftCloseFields.terminator_closes atIndex term dispatch)).elim
+    · exact ih (body_active body) j lo (by omega)
+
+/-- At an emission cursor of an open block, the analysis records the cursor's
+stack at every block the cursor's effect names. The analysis walked the block
+from the same entry stack over the same handler columns; the block's label
+instruction sets no handler, and no instruction before the cursor ends the
+block. The analysed state `fin` has the schedule start's handler columns,
+block starts and entry table. -/
 theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
@@ -85,7 +134,11 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (recorded : Recorded fin block.val st0)
     (finStart : fin.bstart.val[block.val]? = some label)
     (finStop : fin.bend.val[block.val]? = some stop)
-    (plain : ∀ j : Usize, label.val ≤ j.val → j.val < index.val → Plain fin j)
+    (labelPlain : Plain fin label)
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      label.val < j.val → j.val < index.val → FnLift.eff fin j = ok e →
+      lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e.terminator = false)
     (inside : index.val < stop.val)
     {e : BeamcCore.Lift.ssa.lift.Eff} (read : FnLift.eff fin index = ok e)
     (fields : LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields)
@@ -95,26 +148,37 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   have entered : lifted.start.entry_state.val[block.val]? = some (some st0) := by
     rw [sameEntries]; exact recorded
   have labelAt : lifted.start.bstart.val[block.val]? = some label := by rw [sameStarts]; exact finStart
-  obtain ⟨blockIn, start, _, _, startIdx, entry, walk⟩ := LiftHandlerStack.emission_stack lifted emission open'
-  have startH : start.1.hstack = st0 := entry st0 entered
-  have startI : start.2.val = label.val + 1 := startIdx label labelAt
+  obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, steps, _, _⟩ := emission
+  obtain ⟨_, label2, _, hstack, _, labelAt', startIndex, shape, entry⟩ := LiftMixed.block_start_shape started
+  have frame := LiftEmissionEffects.function_emission_frame path
+  rw [frame.starts, labelAt] at labelAt'
+  obtain rfl := Option.some.inj labelAt'
+  have startI : start.2.val = label.val + 1 := startIndex
+  have startH : start.1.hstack = st0 := by
+    rw [shape]
+    exact entry st0 (by rw [frame.entries]; exact entered)
+  have walk := LiftHandlerStack.block_walk_stack lifted path started steps open'
   rw [startH] at walk
+  have dispatched := open_dispatches steps open'
   obtain ⟨_, done⟩ := analysed _ _ recorded
-  have reach := walk_index_le walk
-  change start.2.val ≤ index.val at reach
-  obtain ⟨eLabel, readLabel, fieldsLabel, termLabel⟩ := plain label (le_refl _) (by omega)
-  have labelLt : label < stop := by scalar_tac
+  have blockDone := done st0 label stop recorded finStart finStop
+  obtain ⟨eLabel, readLabel, fieldsLabel, termLabel⟩ := labelPlain
+  have labelLt : label < stop := by
+    have := walk_index_le walk
+    change start.2.val ≤ index.val at this
+    scalar_tac
   have first : AnalysisWalk fin stop (st0, label) (st0, start.2) :=
     .step (.refl _) labelLt readLabel (LiftHandlerStack.apply_stack_default fieldsLabel) termLabel startI
-  obtain ⟨walked, same⟩ := walk_to_analysis sameHandlers first walk
-    (fun j lo hi => plain j (by change start.2.val ≤ j.val at lo; omega) hi) inside.le
-  change state.hstack = st0 at same
-  have edges := done st0 label stop recorded finStart finStop state.hstack index walked inside
-  rw [same] at edges
-  have target' := edges e st0 read (LiftHandlerStack.apply_stack_default fields) k label' target edgeAt named
+  have walked := walk_to_analysis (sameHandlers.trans (by rfl)) first walk
+    (fun stj j walkJ high => (blockDone stj j walkJ high).1)
+    (fun j e' lo hi read' => by
+      obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
+      exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
+    inside.le
+  have target' := (blockDone state.hstack index walked inside).2 e state.hstack read
+    (LiftHandlerStack.apply_stack_default fields) k label' target edgeAt named
   unfold Recorded at target'
   rw [← sameEntries] at target'
-  rw [same]
   exact target'
 
 open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
@@ -140,7 +204,11 @@ theorem edge_label_analysed {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fram
     {st0 : Stack} {sourceLabel stop : Usize} (recorded : Recorded fin site.block.val st0)
     (sourceStart : fin.bstart.val[site.block.val]? = some sourceLabel)
     (sourceStop : fin.bend.val[site.block.val]? = some stop)
-    (plain : ∀ j : Usize, sourceLabel.val ≤ j.val → j.val < site.bytecode.val → Plain fin j)
+    (labelPlain : Plain fin sourceLabel)
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      sourceLabel.val < j.val → j.val < site.bytecode.val → FnLift.eff fin j = ok e →
+      site.lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e.terminator = false)
     (inside : site.bytecode.val < stop.val)
     {e : BeamcCore.Lift.ssa.lift.Eff} (effectAt : FnLift.eff fin site.bytecode = ok e)
     (fields : LiftEffectFields.fieldsOf e = LiftEffectFields.defaultFields)
@@ -174,7 +242,8 @@ theorem edge_label_analysed {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fram
         (LiftEmissionEffects.function_emission_frame sitePath).starts)
   have stack := entry_stack_of_edge site.lifted site.emission open' analysed
     (sameHandlers.trans (site.lifted.emitsIn_handler_effects site.emission)) (siteEntries.symm.trans sameEntries)
-    (siteStarts.symm.trans sameStarts) recorded sourceStart sourceStop plain inside effectAt fields edgeAt named
+    (siteStarts.symm.trans sameStarts) recorded sourceStart sourceStop labelPlain continues inside effectAt fields
+    edgeAt named
   obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id destEmission
   have entries : destState.entry_state = site.lifted.start.entry_state :=
     (LiftEmissionEffects.emission_frame walked).entries.trans

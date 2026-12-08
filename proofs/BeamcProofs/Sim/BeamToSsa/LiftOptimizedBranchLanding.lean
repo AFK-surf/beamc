@@ -5,6 +5,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchNative
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerEntry
+import BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranchAnalysis
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedBranch
 
@@ -317,39 +318,33 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
   have run : BeamcCore.Lift.ssa.lift.FnLift.handler_analysis { site.state with entry_state := alloc.vec.Vec.new _ }
       site.lifted.input = ok (.Ok (), site.state) := by
     rw [st, inputEq]
-    rcases System.Platform.numBits_eq with bits | bits
-    all_goals
-      conv_lhs => cbv
-      first | with_unfolding_all rfl | finish_lift_reduction
+    exact selectAnalysis plan mc
   have analysed := (LiftHandlerAnalysis.analysis_facts rfl
     (by rw [st]; change 4 ≤ U32.max; scalar_tac) run).2
-  have plain : ∀ j : Usize, (2#usize).val ≤ j.val → j.val < site.bytecode.val → LiftHandlerEntry.Plain site.state j := by
-    intro j lo hi
-    rw [indexEq] at hi
-    obtain rfl : j = 2#usize := UScalar.eq_of_val_eq (by
-      change 2 ≤ j.val at lo
-      change j.val < 3 at hi
-      change j.val = 2
-      omega)
+  have labelPlain : LiftHandlerEntry.Plain site.state 2#usize := by
     refine ⟨echoEffect, ?_, rfl, rfl⟩
     rw [st]
-    rcases System.Platform.numBits_eq with bits | bits
-    all_goals
-      conv_lhs => cbv
-      first | with_unfolding_all rfl | finish_lift_reduction
+    exact labelEffect plan mc
+  -- The select directly follows the label: no instruction lies between.
+  have continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      (2#usize).val < j.val → j.val < site.bytecode.val → BeamcCore.Lift.ssa.lift.FnLift.eff site.state j = ok e →
+      site.lifted.input.m.code.val[j.val]? = some ins →
+      LiftCloseFields.terminatorOpcode ins.opcode = false → e.terminator = false := by
+    intro j _ _ lo hi
+    rw [indexEq] at hi
+    change 2 < j.val at lo
+    change j.val < 3 at hi
+    omega
   have selected : BeamcCore.Lift.ssa.lift.FnLift.eff site.state site.bytecode =
       ok { echoEffect with uses := vec [0#u32], edges := vec [4#u32, 3#u32], terminator := true } := by
     rw [st, indexEq]
-    rcases System.Platform.numBits_eq with bits | bits
-    all_goals
-      conv_lhs => cbv
-      first | with_unfolding_all rfl | finish_lift_reduction
+    exact selectEffect plan mc
   cases hit
   · refine LiftHandlerEntry.edge_label_analysed site (dest := 2#usize) (label := 4#usize) (id := 3#u32)
       (before := Site.defaultMove.prefixRow) (original := Site.defaultMove.original)
       (instruction := ⟨1#u16, vec [.Unsigned 4#u64]⟩) (writes := []) fits (edge 2#usize (.inl rfl)) (emission .defaultMove) (by rfl) rfl (by rfl) (by rfl) rfl
       (by rw [emittedEq]; rfl) ?_ analysed rfl rfl rfl (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
-      (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) plain
+      (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) labelPlain continues
       (by rw [indexEq]; change 3 < 4; omega) selected rfl (k := 0) rfl
       ⟨2#u32, by rw [st]; rfl, by with_unfolding_all decide, rfl⟩ ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
       (by rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [m]; rfl) rfl
@@ -368,7 +363,7 @@ theorem pendingLabel (plan : LiftPlan) (mc : ssa.program.ModCtx)
       (before := Site.hitMove.prefixRow) (original := Site.hitMove.original)
       (instruction := ⟨1#u16, vec [.Unsigned 3#u64]⟩) (writes := []) fits (edge 3#usize (.inr rfl)) (emission .hitMove) (by rfl) rfl (by rfl) (by rfl) rfl
       (by rw [emittedEq]; rfl) ?_ analysed rfl rfl rfl (st0 := vec []) (sourceLabel := 2#usize) (stop := 4#usize)
-      (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) plain
+      (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) (by rw [blockEq, st]; rfl) labelPlain continues
       (by rw [indexEq]; change 3 < 4; omega) selected rfl (k := 1) rfl
       ⟨3#u32, by rw [st]; rfl, by with_unfolding_all decide, rfl⟩ ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩ (by decide) rfl
       (by rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [ctx]; with_unfolding_all rfl) (by rw [m]; rfl) rfl
