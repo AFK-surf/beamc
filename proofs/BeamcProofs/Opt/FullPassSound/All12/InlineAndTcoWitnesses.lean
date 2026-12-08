@@ -1,4 +1,5 @@
-import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoCbv
+import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco
+import BeamcProofs.Opt.FullPassSound.All12.EmittedIsaYieldAndMultiPass
 
 namespace BeamcProofs.Opt.FullPassSound.InlineAndTcoWitnesses
 
@@ -12,8 +13,8 @@ open Sim.EndToEnd (TraceSelection SelectedTrace)
 open Opt.Extracted
 open BeamcProofs.Opt.FullPassSound.EmittedIsaExamples
 open BeamcProofs.Opt.FullPassSound.EmittedIsaYieldAndMultiPass
-open BeamcProofs.Opt.FullPassSound.RealOptimizeProgram
-open BeamcProofs.Opt.FullPassSound.InlineAndTcoCbv
+open BeamcProofs.Opt.FullPassSound.RealOptimizeProgram (emptyProgramWitness)
+open BeamcProofs.Opt.FullPassSound.InlineAndTco
 
 /-! # Wave 3.6v: Multi-Function `CallDirect` Inlining & Self-Tail-Call Loop (`tco`) End-to-End Dual-ISA Witnesses
 
@@ -24,8 +25,8 @@ top-level optimizer `opt.optimize_program_with_stats`:
 1. **Part 1 — Multi-Function `CallDirect` Inlining (`inlineBeamBytes`, 132 bytes)**:
    - Decodes a real 2-function `.beam` binary (`m:main/1` calling `m:helper/1` via
      BEAM `call 1 {f, 4}`, `m:helper/1` returning `15`) directly via `beam.decode_module`
-     (`cbv`, zero decode hypotheses).
-   - Evaluates real parameter-free `opt.optimize_program_with_stats` via `cbv` on
+     as a closed Lean equality.
+   - Composes checked stages of the production `opt.optimize_program_with_stats` on
      `inlineBeforeProg` + `inlineWitness`, proving `stats.inlined = 1#u32`,
      `stats.fell_back = false`, and `inlineAfterProg ≠ inlineBeforeProg`
      (`CallDirect` eliminated and collapsed into `ConstSmall 3 15; Return [3]`).
@@ -35,8 +36,8 @@ top-level optimizer `opt.optimize_program_with_stats`:
 
 2. **Part 2 — Self-Tail-Call Loop `tco` (`tcoBeamBytes`, 108 bytes)**:
    - Decodes a real self-tail-recursive `.beam` binary (`m:loop/1` executing BEAM
-     `call_only 1 {f, 2}`) directly via `beam.decode_module` (`cbv`, zero decode hypotheses).
-   - Evaluates real parameter-free `opt.optimize_program_with_stats` via `cbv` on
+     `call_only 1 {f, 2}`) directly via `beam.decode_module` as a closed Lean equality.
+   - Composes checked stages of the production `opt.optimize_program_with_stats` on
      `tcoBeforeProg` + `emptyProgramWitness`, proving `stats.tco_loops = 1#u32`,
      `stats.fell_back = false`, and `tcoAfterProg ≠ tcoBeforeProg`
      (`TailCallDirect 0 [0]` rewritten into a self-loop `b0 -> b1(RedsCheck 1) -> b1`).

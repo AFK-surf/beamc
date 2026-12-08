@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.EndToEnd.OptimizerCharged
 import BeamcProofs.Sim.EndToEnd.ChargedEmitterWitness
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTcoWitnesses
+import BeamcProofs.Opt.FullPassSound.All12.ProductionDriverStages
 
 /-! The fixtures call the extracted optimizer and evaluate the extracted
 emitters on hand-written Mach operations, placement, and charge addresses
@@ -20,7 +21,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.FullPassSound.EmittedIsaExamples (identityRuntime)
-open BeamcProofs.Opt.FullPassSound.InlineAndTcoCbv
+open BeamcProofs.Opt.FullPassSound.InlineAndTco
 open BeamcProofs.Opt.FullPassSound.InlineAndTcoWitnesses
 open BeamcProofs.Opt.FullPassSound.ProductionDriverStages (emptyProgramWitness)
 open BeamToSsa.FullTrace (compile)
