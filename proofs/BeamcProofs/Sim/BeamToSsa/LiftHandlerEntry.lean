@@ -162,7 +162,7 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   rw [startH] at walk
   have dispatched := open_dispatches steps open'
   obtain ⟨_, done⟩ := analysed _ _ recorded
-  have blockDone := done st0 label stop recorded finStart finStop
+  have blockDone := (done st0 label stop recorded finStart finStop).1
   obtain ⟨eLabel, readLabel, fieldsLabel, termLabel⟩ := labelPlain
   have labelLt : label < stop := by
     have := walk_index_le walk
@@ -179,11 +179,67 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   have recordedEdges := blockDone state.hstack index walked inside
   obtain ⟨e, _, read, _⟩ := recordedEdges.1
   obtain ⟨fields, k, edgeAt⟩ := siteEdge e read
-  have target' := recordedEdges.2 e state.hstack read
-    (LiftHandlerStack.apply_stack_default fields) k label' target edgeAt named
+  have target' := (recordedEdges.2 e state.hstack read
+    (LiftHandlerStack.apply_stack_default fields)).1 k label' target edgeAt named
   unfold Recorded at target'
   rw [← sameEntries] at target'
   exact target'
+
+/-- At the end of an open block, the analysis records the cursor's stack at
+the next block, where the block falls through. -/
+theorem entry_stack_of_fallthrough {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
+    (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
+    {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
+    (sameHandlers : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects lifted.start)
+    (sameEntries : lifted.start.entry_state = fin.entry_state)
+    (sameStarts : lifted.start.bstart = fin.bstart)
+    {st0 : Stack} {label stop : Usize}
+    (recorded : Recorded fin block.val st0)
+    (finStart : fin.bstart.val[block.val]? = some label)
+    (finStop : fin.bend.val[block.val]? = some stop)
+    (labelPlain : Plain fin label)
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      label.val < j.val → j.val < index.val → FnLift.eff fin j = ok e →
+      lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e.terminator = false)
+    (atEnd : index.val = stop.val) (room : block.val + 1 < fin.bstart.val.length) :
+    lifted.start.entry_state.val[block.val + 1]? = some (some state.hstack) := by
+  have entered : lifted.start.entry_state.val[block.val]? = some (some st0) := by
+    rw [sameEntries]; exact recorded
+  have labelAt : lifted.start.bstart.val[block.val]? = some label := by rw [sameStarts]; exact finStart
+  obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, steps, _, _⟩ := emission
+  obtain ⟨_, label2, _, hstack, _, labelAt', startIndex, shape, entry⟩ := LiftMixed.block_start_shape started
+  have frame := LiftEmissionEffects.function_emission_frame path
+  rw [frame.starts, labelAt] at labelAt'
+  obtain rfl := Option.some.inj labelAt'
+  have startI : start.2.val = label.val + 1 := startIndex
+  have startH : start.1.hstack = st0 := by
+    rw [shape]
+    exact entry st0 (by rw [frame.entries]; exact entered)
+  have walk := LiftHandlerStack.block_walk_stack lifted path started steps open'
+  rw [startH] at walk
+  have dispatched := open_dispatches steps open'
+  obtain ⟨_, done⟩ := analysed _ _ recorded
+  have blockDone := (done st0 label stop recorded finStart finStop).1
+  obtain ⟨eLabel, readLabel, fieldsLabel, termLabel⟩ := labelPlain
+  have labelLt : label < stop := by
+    have := walk_index_le walk
+    change start.2.val ≤ index.val at this
+    scalar_tac
+  have first : AnalysisWalk fin stop (st0, label) (st0, start.2) :=
+    .step (.refl _) labelLt readLabel (LiftHandlerStack.apply_stack_default fieldsLabel) termLabel startI
+  have walked := walk_to_analysis (sameHandlers.trans (by rfl)) first walk
+    (fun stj j walkJ high => (blockDone stj j walkJ high).1)
+    (fun j e' lo hi read' => by
+      obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
+      exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
+    atEnd.le
+  have next := (done st0 label stop recorded finStart finStop).2 state.hstack index walked atEnd.ge room
+  unfold Recorded at next
+  rw [← sameEntries] at next
+  exact next
+
 
 open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
 /-- `FramePlacement.edge_label` with the destination's entry stack taken from

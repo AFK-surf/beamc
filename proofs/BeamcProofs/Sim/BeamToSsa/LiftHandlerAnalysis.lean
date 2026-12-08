@@ -239,6 +239,18 @@ theorem LabelBlock.frozen {s t : FnLift} {label : U32} {target : Usize} (grows :
   rw [grows.frozen] at named
   exact named
 
+theorem LabelBlock.grow {s t : FnLift} {label : U32} {target : Usize} (grows : Grows s t)
+    (named : LabelBlock s label target) : LabelBlock t label target := by
+  rw [grows.frozen]
+  exact named
+
+theorem LabelBlock.unique {s : FnLift} {label : U32} {t u : Usize} (left : LabelBlock s label t)
+    (right : LabelBlock s label u) : t = u := by
+  obtain ⟨n, at1, _, eq1⟩ := left
+  obtain ⟨m, at2, _, eq2⟩ := right
+  obtain rfl := Option.some.inj (at1.symm.trans at2)
+  exact UScalar.eq_of_val_eq (eq1.trans eq2.symm)
+
 /-- The facts a run of analysis steps keeps. -/
 structure Keeps (s : FnLift) (work : alloc.vec.Vec U32) (s' : FnLift) (work' : alloc.vec.Vec U32) : Prop where
   grows : Grows s s'
@@ -389,7 +401,9 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
     Keeps self work out.2.1 out.2.2.1 ∧
       ∀ live, out.1 = .Ok live → ∃ e : BeamcCore.Lift.ssa.lift.Eff, FnLift.eff self i = ok e ∧
         FnLift.apply_stack st e = ok (true, out.2.2.2) ∧ live = !e.terminator ∧
-        ∀ (j : Nat) (label : U32) (target : Usize), e.edges.val[j]? = some label →
+        (∀ (j : Nat) (label : U32) (target : Usize), e.edges.val[j]? = some label →
+          LabelBlock self label target → Recorded out.2.1 target.val out.2.2.2) ∧
+        ∀ (y label : U32) (isCatch : Bool) (target : Usize), e.push = some (y, label, isCatch) →
           LabelBlock self label target → Recorded out.2.1 target.val out.2.2.2 := by
   unfold FnLift.handler_instruction at run
   obtain ⟨e, read, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -425,7 +439,7 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
         simp only [push] at run
         obtain rfl := (Result.ok_injective run).symm
         exact ⟨keeps1, fun live ok => ⟨e, read, apply, (core.result.Result.Ok.inj ok).symm ▸ rfl,
-          done _ _ (Keeps.refl _ _)⟩⟩
+          done _ _ (Keeps.refl _ _), fun _ _ _ _ pushed => by rw [push] at pushed; cases pushed⟩⟩
       | some handler =>
         obtain ⟨y, lab, isCatch⟩ := handler
         simp only [push] at run
@@ -438,8 +452,8 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
         | Ok target =>
           simp only [bind_ok] at run
           obtain ⟨⟨r2, self2, work2⟩, prop, run⟩ := (bind_eq_ok _ _ _).mp run
-          obtain ⟨_, small⟩ := block_of_label_ok blockRun
-          obtain ⟨keeps2, _⟩ := propagate_keeps small prop
+          obtain ⟨named0, small⟩ := block_of_label_ok blockRun
+          obtain ⟨keeps2, recorded2⟩ := propagate_keeps small prop
           cases r2 with
           | Err _ =>
             simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
@@ -448,8 +462,14 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
           | Ok _ =>
             simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
             obtain rfl := (Result.ok_injective run).symm
-            exact ⟨keeps1.trans keeps2, fun live ok => ⟨e, read, apply,
-              (core.result.Result.Ok.inj ok).symm ▸ rfl, done _ _ keeps2⟩⟩
+            refine ⟨keeps1.trans keeps2, fun live ok => ⟨e, read, apply,
+              (core.result.Result.Ok.inj ok).symm ▸ rfl, done _ _ keeps2, ?_⟩⟩
+            intro y' label' catch' target' pushed named'
+            rw [push] at pushed
+            simp only [Option.some.injEq, Prod.mk.injEq] at pushed
+            obtain ⟨rfl, rfl, rfl⟩ := pushed
+            obtain rfl := (named'.grow keeps1.grows).unique named0
+            exact recorded2 rfl
 
 /-- The analysis walk inside a block: every visited instruction's effect fits
 the stack, and the walk continues past an instruction only if it does not
@@ -509,6 +529,28 @@ theorem AnalysisWalk.unique {s : FnLift} {stop : Usize} {start : Stack × Usize}
     (left : AnalysisWalk s stop start (a, j)) (right : AnalysisWalk s stop start (b, j)) : a = b :=
   (Prod.mk.inj (left.unique' _ right rfl)).1.symm
 
+/-- A walk past the block end ends at the block's stop, or did not move. -/
+theorem AnalysisWalk.final {s : FnLift} {stop : Usize} {start c : Stack × Usize}
+    (walk : AnalysisWalk s stop start c) (past : stop.val ≤ c.2.val) : c = start ∨ c.2.val = stop.val := by
+  cases walk with
+  | refl => exact .inl rfl
+  | step _ inside _ _ _ width =>
+    right
+    simp only at past ⊢
+    have : _ < stop.val := inside
+    omega
+
+/-- Two walks past the block end end at the same cursor. -/
+theorem AnalysisWalk.same_end {s : FnLift} {stop : Usize} {start c d : Stack × Usize}
+    (left : AnalysisWalk s stop start c) (right : AnalysisWalk s stop start d)
+    (pastLeft : stop.val ≤ c.2.val) (pastRight : stop.val ≤ d.2.val) : c = d := by
+  have lowLeft := left.index_le
+  have lowRight := right.index_le
+  have sameIndex : c.2 = d.2 := by
+    apply UScalar.eq_of_val_eq
+    rcases left.final pastLeft with rfl | atLeft <;> rcases right.final pastRight with rfl | atRight <;> omega
+  exact (left.unique' d right sameIndex.symm).symm
+
 /-- A walk beyond an index passes it with a continuing instruction. -/
 theorem AnalysisWalk.passes {s : FnLift} {stop : Usize} {start : Stack × Usize} {stj : Stack} {j k : Usize}
     (walk : AnalysisWalk s stop start (stj, j)) (low : start.2.val ≤ k.val) (high : k.val < j.val) :
@@ -526,20 +568,23 @@ theorem AnalysisWalk.passes {s : FnLift} {stop : Usize} {start : Stack × Usize}
       exact ⟨st, e, prior, read, term⟩
     · exact ih (by omega) rfl
 
-/-- Instruction `j`'s effect fits `st`, and its edges, after the effect
-applied to `st`, are recorded in `s` at their blocks. -/
+/-- Instruction `j`'s effect fits `st`, and its edges and handler label,
+after the effect applied to `st`, are recorded in `s` at their blocks. -/
 def EdgesRecorded (base s : FnLift) (st : Stack) (j : Usize) : Prop :=
   (∃ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e ∧
       FnLift.apply_stack st e = ok (true, st')) ∧
     ∀ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e →
       FnLift.apply_stack st e = ok (true, st') →
-      ∀ (k : Nat) (label : U32) (target : Usize), e.edges.val[k]? = some label →
+      (∀ (k : Nat) (label : U32) (target : Usize), e.edges.val[k]? = some label →
+        LabelBlock base label target → Recorded s target.val st') ∧
+      ∀ (y label : U32) (isCatch : Bool) (target : Usize), e.push = some (y, label, isCatch) →
         LabelBlock base label target → Recorded s target.val st'
 
 theorem EdgesRecorded.mono {base s t : FnLift} {st : Stack} {j : Usize} (held : EdgesRecorded base s st j)
     (grows : Grows s t) : EdgesRecorded base t st j :=
-  ⟨held.1, fun e st' read apply k label target at' named =>
-    grows.kept _ _ (held.2 e st' read apply k label target at' named)⟩
+  ⟨held.1, fun e st' read apply => ⟨fun k label target at' named =>
+    grows.kept _ _ ((held.2 e st' read apply).1 k label target at' named),
+    fun y label c target pushed named => grows.kept _ _ ((held.2 e st' read apply).2 y label c target pushed named)⟩⟩
 
 theorem eff_frozen {s t : FnLift} (grows : Grows s t) (j : Usize) : FnLift.eff t j = FnLift.eff s j := by
   rw [grows.frozen]
@@ -555,7 +600,8 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
       ∀ live, out.1 = .Ok live →
         (∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val < stop.val →
           EdgesRecorded self out.2.1 stj j) ∧
-        (live = true → ∃ idx : Usize, stop.val ≤ idx.val ∧ AnalysisWalk self stop (st, i) (out.2.2.2, idx)) := by
+        (live = true → ∃ idx : Usize, stop.val ≤ idx.val ∧ AnalysisWalk self stop (st, i) (out.2.2.2, idx)) ∧
+        (live = false → ∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val < stop.val) := by
   let Cursor := FnLift × alloc.vec.Vec U32 × Stack × Usize
   let Inv (c : Cursor) : Prop := Keeps self work c.1 c.2.1 ∧ AnalysisWalk self stop (st, i) (c.2.2.1, c.2.2.2) ∧
     ∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val < c.2.2.2.val →
@@ -565,7 +611,8 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
       ∀ live, o.1 = .Ok live →
         (∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val < stop.val →
           EdgesRecorded self o.2.1 stj j) ∧
-        (live = true → ∃ idx : Usize, stop.val ≤ idx.val ∧ AnalysisWalk self stop (st, i) (o.2.2.2, idx))
+        (live = true → ∃ idx : Usize, stop.val ≤ idx.val ∧ AnalysisWalk self stop (st, i) (o.2.2.2, idx)) ∧
+        (live = false → ∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val < stop.val)
   unfold FnLift.handler_reaches_block_end_loop at run
   refine BeamcProofs.Opt.Escape.loop_success _ Inv Post ?_ ?_ (self, work, st, i) out
     ⟨Keeps.refl _ _, .refl _, fun stj j walk high => by
@@ -590,7 +637,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
           have width := BeamcProofs.Ssa.add1_ok _ _ advance
           obtain ⟨rfl, rfl, rfl, rfl⟩ : (s2, w2, st2, i1) = (next, nextWork, stn, inext) := by
             simpa using (ControlFlow.cont.inj (Result.ok_injective step))
-          obtain ⟨e, read, apply, term, edges⟩ := result true rfl
+          obtain ⟨e, read, apply, term, edges, pushes⟩ := result true rfl
           have selfRead : FnLift.eff self ic = ok e := (eff_frozen keeps.grows ic).symm.trans read
           have inside' : ic < stop := by simpa using inside
           refine ⟨keeps.trans keeps2, .step walk inside' selfRead apply (by simpa using term.symm) width,
@@ -599,11 +646,11 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
           by_cases here : j.val = ic.val
           · obtain rfl : j = ic := UScalar.eq_of_val_eq here
             obtain rfl := walkJ.unique walk
-            refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' k label target at' named => ?_⟩
+            refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' => ?_⟩
             obtain rfl := Result.ok_injective (selfRead.symm.trans read')
             obtain rfl := (Prod.mk.inj (Result.ok_injective (apply.symm.trans apply'))).2
-            have frozen : cur = { self with entry_state := cur.entry_state } := keeps.grows.frozen
-            exact edges k label target at' (by rw [frozen]; exact named)
+            exact ⟨fun k label target at' named => edges k label target at' (named.grow keeps.grows),
+              fun y label c target pushed named => pushes y label c target pushed (named.grow keeps.grows)⟩
           · exact (facts stj j walkJ (by change j.val < ic.val; omega)).mono keeps2.grows
   · rintro ⟨cur, curWork, stc, ic⟩ o ⟨keeps, walk, facts⟩ step
     simp only [FnLift.handler_reaches_block_end_loop.body] at step
@@ -612,7 +659,9 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       have past' : stop.val ≤ ic.val := by simpa using past
       refine ⟨keeps, fun live ok => ⟨fun stj j walkJ highJ => facts stj j walkJ (by change j.val < ic.val; omega),
-        fun _ => ⟨ic, past', walk⟩⟩⟩
+        fun _ => ⟨ic, past', walk⟩, fun no => ?_⟩⟩
+      subst no
+      cases ok
     · rename_i inside
       obtain ⟨⟨r, s2, w2, st2⟩, instr, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨keeps2, result⟩ := handler_instruction_facts instr
@@ -629,19 +678,29 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
         | false =>
           simp at step
           subst step
-          obtain ⟨e, read, apply, term, edges⟩ := result false rfl
+          obtain ⟨e, read, apply, term, edges, pushes⟩ := result false rfl
           have selfRead : FnLift.eff self ic = ok e := (eff_frozen keeps.grows ic).symm.trans read
-          refine ⟨keeps.trans keeps2, fun live ok => ⟨fun stj j walkJ highJ => ?_, fun yes => ?_⟩⟩
+          have insideVal : ic.val < stop.val := by simpa using inside
+          have stopsAt : ∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val ≤ ic.val := by
+            intro stj j walkJ
+            by_contra beyond
+            have low := walk.index_le
+            change i.val ≤ ic.val at low
+            obtain ⟨_, e'', _, read'', term''⟩ := walkJ.passes (k := ic) low (by omega)
+            obtain rfl := Result.ok_injective (selfRead.symm.trans read'')
+            simp [term''] at term
+          refine ⟨keeps.trans keeps2, fun live ok => ⟨fun stj j walkJ highJ => ?_, fun yes => ?_,
+            fun _ stj j walkJ => lt_of_le_of_lt (stopsAt stj j walkJ) insideVal⟩⟩
           · by_cases before : j.val < ic.val
             · exact (facts stj j walkJ before).mono keeps2.grows
             · by_cases here : j.val = ic.val
               · obtain rfl : j = ic := UScalar.eq_of_val_eq here
                 obtain rfl := walkJ.unique walk
-                refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' k label target at' named => ?_⟩
+                refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' => ?_⟩
                 obtain rfl := Result.ok_injective (selfRead.symm.trans read')
                 obtain rfl := (Prod.mk.inj (Result.ok_injective (apply.symm.trans apply'))).2
-                have frozen : cur = { self with entry_state := cur.entry_state } := keeps.grows.frozen
-                exact edges k label target at' (by rw [frozen]; exact named)
+                exact ⟨fun k label target at' named => edges k label target at' (named.grow keeps.grows),
+                  fun y label c target pushed named => pushes y label c target pushed (named.grow keeps.grows)⟩
               · have low := walk.index_le
                 change i.val ≤ ic.val at low
                 obtain ⟨_, e'', _, read'', term''⟩ := walkJ.passes (k := ic) low (by omega)
@@ -661,31 +720,39 @@ theorem AnalysisWalk.frozen {s t : FnLift} (grows : Grows s t) {stop : Usize} {s
 theorem Recorded.unique {s : FnLift} {b : Nat} {x y : Stack} (left : Recorded s b x) (right : Recorded s b y) :
     x = y := Option.some.inj (Option.some.inj (left.symm.trans right))
 
-/-- A processed block: its entry stack is recorded, and the walk from it
-records every visited instruction's edges. Effects and blocks are read from
+/-- A processed block: its entry stack is recorded, the walk from it records
+every visited instruction's edges, and a walk that reaches the block end
+records its stack at the next block. Effects and blocks are read from
 `s` itself, which only differs from the analysed state in recorded entries. -/
 def BlockDone (s : FnLift) (b : Nat) : Prop :=
   (∃ st0, Recorded s b st0) ∧
     ∀ (st0 : Stack) (start stop : Usize), Recorded s b st0 → s.bstart.val[b]? = some start →
       s.bend.val[b]? = some stop →
-      ∀ (stj : Stack) (j : Usize), AnalysisWalk s stop (st0, start) (stj, j) → j.val < stop.val →
-        EdgesRecorded s s stj j
+      (∀ (stj : Stack) (j : Usize), AnalysisWalk s stop (st0, start) (stj, j) → j.val < stop.val →
+        EdgesRecorded s s stj j) ∧
+      ∀ (stEnd : Stack) (idx : Usize), AnalysisWalk s stop (st0, start) (stEnd, idx) → stop.val ≤ idx.val →
+        b + 1 < s.bstart.val.length → Recorded s (b + 1) stEnd
 
 theorem EdgesRecorded.frozen {base base' s : FnLift} {st : Stack} {j : Usize} (grows : Grows base base')
     (held : EdgesRecorded base s st j) : EdgesRecorded base' s st j := by
   obtain ⟨⟨e0, st0, read0, apply0⟩, edges⟩ := held
-  refine ⟨⟨e0, st0, (eff_frozen grows j).trans read0, apply0⟩, fun e st' read apply k label target at' named => ?_⟩
-  have frozen := grows.frozen
-  exact edges e st' ((eff_frozen grows j).symm.trans read) apply k label target at'
-    (by rw [frozen] at named; exact named)
+  refine ⟨⟨e0, st0, (eff_frozen grows j).trans read0, apply0⟩, fun e st' read apply => ⟨?_, ?_⟩⟩
+  · intro k label target at' named
+    exact (edges e st' ((eff_frozen grows j).symm.trans read) apply).1 k label target at' (named.frozen grows)
+  · intro y label c target pushed named
+    exact (edges e st' ((eff_frozen grows j).symm.trans read) apply).2 y label c target pushed (named.frozen grows)
 
 theorem BlockDone.mono {s t : FnLift} {b : Nat} (done : BlockDone s b) (grows : Grows s t) : BlockDone t b := by
   obtain ⟨⟨st0, recorded⟩, walks⟩ := done
-  refine ⟨⟨st0, grows.kept _ _ recorded⟩, fun st0' start stop recorded' starts ends stj j walk high => ?_⟩
+  refine ⟨⟨st0, grows.kept _ _ recorded⟩, fun st0' start stop recorded' starts ends => ?_⟩
   obtain rfl := (grows.kept _ _ recorded).unique recorded'
   have frozen := grows.frozen
   rw [frozen] at starts ends
-  exact ((walks st0 start stop recorded starts ends stj j (walk.frozen grows) high).mono grows).frozen grows
+  obtain ⟨edges, fall⟩ := walks st0 start stop recorded starts ends
+  refine ⟨fun stj j walk high => ((edges stj j (walk.frozen grows) high).mono grows).frozen grows,
+    fun stEnd idx walk past room => grows.kept _ _ (fall stEnd idx (walk.frozen grows) past ?_)⟩
+  rw [frozen] at room
+  exact room
 
 /-- Processing a recorded block walks it from its entry stack. -/
 theorem handler_block_facts {self : FnLift} {input : LiftInput} {work : alloc.vec.Vec U32} {b : Usize} {out}
@@ -715,9 +782,11 @@ theorem handler_block_facts {self : FnLift} {input : LiftInput} {work : alloc.ve
     have stopAt := index_some stopRead
     have finish (s' : FnLift) (w' : alloc.vec.Vec U32) (keeps' : Keeps self work s' w') (more : Grows self1 s')
         (facts : ∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st0, start) (stj, j) → j.val < stop.val →
-          EdgesRecorded self self1 stj j) : BlockDone s' b.val := by
-      refine ⟨⟨st0, keeps'.grows.kept _ _ recorded0⟩,
-        fun st0' start' stop' recorded' starts ends stj j walk high => ?_⟩
+          EdgesRecorded self self1 stj j)
+        (fall : ∀ (stEnd : Stack) (idx : Usize), AnalysisWalk self stop (st0, start) (stEnd, idx) →
+          stop.val ≤ idx.val → b.val + 1 < self.bstart.val.length → Recorded s' (b.val + 1) stEnd) :
+        BlockDone s' b.val := by
+      refine ⟨⟨st0, keeps'.grows.kept _ _ recorded0⟩, fun st0' start' stop' recorded' starts ends => ?_⟩
       obtain rfl := (keeps'.grows.kept _ _ recorded0).unique recorded'
       have frozen := keeps'.grows.frozen
       rw [frozen] at starts ends
@@ -727,7 +796,10 @@ theorem handler_block_facts {self : FnLift} {input : LiftInput} {work : alloc.ve
       rw [stopAt] at ends
       obtain rfl := Option.some.inj starts
       obtain rfl := Option.some.inj ends
-      exact ((facts stj j (walk.frozen keeps'.grows) high).mono more).frozen keeps'.grows
+      refine ⟨fun stj j walk high => ((facts stj j (walk.frozen keeps'.grows) high).mono more).frozen keeps'.grows,
+        fun stEnd idx walk past room => fall stEnd idx (walk.frozen keeps'.grows) past ?_⟩
+      rw [frozen] at room
+      exact room
     cases r with
     | Err _ =>
       simp [core.result.Result.Insts.CoreOpsTry.branch,
@@ -735,21 +807,25 @@ theorem handler_block_facts {self : FnLift} {input : LiftInput} {work : alloc.ve
       subst run
       exact ⟨keeps1, fun ok => by cases ok⟩
     | Ok live =>
-      obtain ⟨facts, _⟩ := walked live rfl
+      obtain ⟨facts, ends, stops⟩ := walked live rfl
       simp only [Aeneas.Std.uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       cases live with
       | false =>
         simp only [Bool.false_eq_true, ite_false] at run
         obtain rfl := (Result.ok_injective run).symm
-        exact ⟨keeps1, fun _ _ => finish _ _ keeps1 (Grows.refl _) facts⟩
+        refine ⟨keeps1, fun _ _ => finish _ _ keeps1 (Grows.refl _) facts ?_⟩
+        intro stEnd idx walk past _
+        have := stops rfl stEnd idx walk
+        omega
       | true =>
+        obtain ⟨idx1, past1, walk1⟩ := ends rfl
         simp only [ite_true] at run
         obtain ⟨next, advance, run⟩ := (bind_eq_ok _ _ _).mp run
         have nextVal := BeamcProofs.Ssa.add1_ok _ _ advance
         split at run
         · obtain ⟨at', _, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨⟨r1, self2, work2⟩, prop, run⟩ := (bind_eq_ok _ _ _).mp run
-          obtain ⟨keeps2, _⟩ := propagate_keeps (by omega) prop
+          obtain ⟨keeps2, recorded2⟩ := propagate_keeps (by omega) prop
           cases r1 with
           | Err _ =>
             simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
@@ -758,9 +834,24 @@ theorem handler_block_facts {self : FnLift} {input : LiftInput} {work : alloc.ve
           | Ok _ =>
             simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
             obtain rfl := (Result.ok_injective run).symm
-            exact ⟨keeps1.trans keeps2, fun _ _ => finish _ _ (keeps1.trans keeps2) keeps2.grows facts⟩
-        · obtain rfl := (Result.ok_injective run).symm
-          exact ⟨keeps1, fun _ _ => finish _ _ keeps1 (Grows.refl _) facts⟩
+            refine ⟨keeps1.trans keeps2, fun _ _ => finish _ _ (keeps1.trans keeps2) keeps2.grows facts ?_⟩
+            intro stEnd idx walk past _
+            obtain ⟨rfl, -⟩ := Prod.mk.inj (walk.same_end walk1 past past1)
+            have recordedNext := recorded2 rfl
+            rwa [nextVal] at recordedNext
+        · rename_i beyond
+          obtain rfl := (Result.ok_injective run).symm
+          refine ⟨keeps1, fun _ _ => finish _ _ keeps1 (Grows.refl _) facts ?_⟩
+          intro stEnd idx walk past room
+          exfalso
+          apply beyond
+          have starts1 : self1.bstart = self.bstart := by
+            have frozen := keeps1.grows.frozen
+            simp only at frozen
+            rw [frozen]
+          rw [starts1]
+          have lenVal : (alloc.vec.Vec.len self.bstart).val = self.bstart.val.length := alloc.vec.Vec.len_val _
+          scalar_tac
 
 private theorem cast_usize_u32 (x : U32) : (UScalar.cast .Usize x).val = x.val := BeamcProofs.Ssa.cast_usize x
 

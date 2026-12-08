@@ -18,13 +18,13 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 abbrev EffectTable := Option (U32 × U16) × Bool
 
-/-- Whether an effect ends its block. -/
+/-- The operand type and the `bif_total` mark of an effect. -/
 def fieldsOf (e : Eff) : EffectTable := (e.bif_type, e.bif_total)
 
-/-- The flag of an effect that does not end its block. -/
+/-- The fields of an effect with neither. -/
 def defaultFields : EffectTable := (none, false)
 
-/-- A failed effect computation does not end a block. -/
+/-- A failed effect computation carries neither. -/
 def resultFields (r : core.result.Result Eff CompileError) : EffectTable :=
   match r with
   | .Ok e => fieldsOf e
