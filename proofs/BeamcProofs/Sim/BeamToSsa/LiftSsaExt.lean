@@ -15,6 +15,7 @@ inductive Primitive where
   | isCons
   | isNil
   | makeCons
+  | bsTestTail (width : Nat)
   | tupleArity (count : Nat)
   | raise (kind : ExcClass)
 
@@ -35,6 +36,14 @@ private def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
   | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
   | _, _ => none
 
+private def getInteger (unit flags : U32) : Option Primitive :=
+  match flags.val with
+  | 0 => some (.reference (.bsGetInteger unit.val .big false))
+  | 2 => some (.reference (.bsGetInteger unit.val .little false))
+  | 4 => some (.reference (.bsGetInteger unit.val .big true))
+  | 6 => some (.reference (.bsGetInteger unit.val .little true))
+  | _ => none
+
 def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
   match CoreToFullSsa.prim op with
   | some old => some (.reference old)
@@ -46,6 +55,8 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TypeTest .NonEmptyList => some .isCons
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
+    | .BsGet .Integer unit flags => getInteger unit flags
+    | .BsTestTail width => some (.bsTestTail width.val)
     | .BsCreateBin _ segments =>
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
     | .Raise tag => (exceptionClass tag).map .raise
@@ -70,6 +81,11 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .tupleArity n, [value] =>
     .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
   | .makeCons, [head, tail] => .values [.cons head tail] process
+  | .bsTestTail width, [context] =>
+    match (Spec.Prim.bsEnsure width none).eval runtime caller process [context] with
+    | .values _ next events => .values [.bool true] next events
+    | .failed _ next events => .values [.bool false] next events
+    | .malformed => .malformed
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   | _, _ => .malformed
 

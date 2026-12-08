@@ -96,6 +96,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftMapExact
 import BeamcProofs.Sim.BeamToSsa.LiftNestedRaise
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryMatch
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryCreate
+import BeamcProofs.Sim.BeamToSsa.LiftBinaryUnpack
 import BeamcProofs.Sim.BeamToSsa.LiftListReverse
 import BeamcProofs.Sim.BeamToSsa.LiftNonTailList
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerStack
