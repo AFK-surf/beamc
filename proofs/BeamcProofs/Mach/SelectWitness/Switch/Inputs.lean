@@ -1,7 +1,5 @@
 import BeamcProofs.Mach.SelectWitness.Fixtures
-import BeamcProofs.Mach.SelectSwitch
-import BeamcProofs.Mach.SelectPostprocess
-import BeamcProofs.Mach.SelectFunctionCfg
+import BeamcProofs.Mach.SelectFunction
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -18,16 +16,18 @@ open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags ef
 open BeamcProofs.Spec.Mach (Star)
 open BeamcProofs.Sim.SsaToMach.MachLowerMoveEffects (applyMoveOps MoveExecutable)
 
-def switchArms : List (I32 × U32) :=
+def SwitchFixture.switchArms : List (I32 × U32) :=
   [(31#i32, 1#u32), (47#i32, 2#u32), (63#i32, 3#u32)]
 
-def switchCases : alloc.vec.Vec ssa.SwitchCase :=
+open SwitchFixture
+
+def SwitchFixture.switchCases : alloc.vec.Vec ssa.SwitchCase :=
   alloc.vec.Vec.from
     [⟨.Small 1#i64, 1#u32, alloc.vec.Vec.new _⟩,
      ⟨.Small 2#i64, 2#u32, alloc.vec.Vec.new _⟩,
      ⟨.Small 3#i64, 3#u32, alloc.vec.Vec.new _⟩] (by scalar_tac)
 
-def switchTerm : ssa.SsaTerm :=
+def SwitchFixture.switchTerm : ssa.SsaTerm :=
   .Switch 0#u32 .Exact switchCases 4#u32 (alloc.vec.Vec.new _)
 
 private def switchEntry : ssa.SsaBlock :=
@@ -37,7 +37,7 @@ private def switchReturn (id : U32) (value : I64) : ssa.SsaBlock :=
   ⟨id, alloc.vec.Vec.new _, alloc.vec.Vec.from [.ConstSmall id value] (by scalar_tac),
     .Return (alloc.vec.Vec.from [id] (by scalar_tac))⟩
 
-def switchFunc : ssa.SsaFunction :=
+def SwitchFixture.switchFunc : ssa.SsaFunction :=
   ⟨0#u32, 0#u32, 1#u32, 1#u16, .Boxed, alloc.vec.Vec.from [.Term] (by scalar_tac),
     alloc.vec.Vec.from [.Term] (by scalar_tac),
     alloc.vec.Vec.from [switchEntry, switchReturn 1#u32 10#i64, switchReturn 2#u32 20#i64,
@@ -49,7 +49,7 @@ def switchProgram : lower_rt.LowProgram :=
     alloc.vec.Vec.from [⟨switchFunc, alloc.vec.Vec.new _⟩] (by scalar_tac),
     alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩
 
-def switchAssignment : witness.FuncRegAllocWitness :=
+def SwitchFixture.switchAssignment : witness.FuncRegAllocWitness :=
   ⟨0#u32, 0#u32, alloc.vec.Vec.from
     [(0#u32, .Reg 0#u8), (1#u32, .Reg 0#u8), (2#u32, .Reg 0#u8),
       (3#u32, .Reg 0#u8), (4#u32, .Reg 0#u8)] (by scalar_tac)⟩
@@ -59,16 +59,16 @@ def switchWitnesses : Slice witness.FuncRegAllocWitness :=
 
 private def switchNothrow : Slice Bool := Slice.from [true] (by scalar_tac)
 
-def switchLive : lower_rt.Liveness :=
+def SwitchFixture.switchLive : lower_rt.Liveness :=
   ⟨alloc.vec.Vec.from (List.replicate 6 0#u32) (by simp; scalar_tac), alloc.vec.Vec.new _⟩
 
-theorem switchLiveRun : lower_rt.compute_liveness switchFunc = ok switchLive := by
+theorem SwitchFixture.switchLiveRun : lower_rt.compute_liveness switchFunc = ok switchLive := by
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
 
-theorem switchWebsRun : lower_rt.bs_webs_lv switchFunc switchLive = ok webs := by
+theorem SwitchFixture.switchWebsRun : lower_rt.bs_webs_lv switchFunc switchLive = ok webs := by
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
 
-theorem switchAtFunction :
+theorem SwitchFixture.switchAtFunction :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
       switchProgram.functions 0#usize = ok ⟨switchFunc, alloc.vec.Vec.new _⟩ :=
   BeamcProofs.Sim.vec_index_at _ _ _ rfl
@@ -122,7 +122,7 @@ private theorem validateSwitch :
   rw [clearRegMarks, switchInterference, bind_ok]
   rfl
 
-theorem allocateSwitch :
+theorem SwitchFixture.allocateSwitch :
     mach.select_regalloc switchFunc switchLive webs .LinuxX86_64 switchWitnesses =
       ok (.Ok (switchAssignment, switchLocs, .Witness)) := by
   have found : mach.find_witness switchWitnesses switchFunc.id = ok (some 0#usize) := by
@@ -136,7 +136,7 @@ theorem allocateSwitch :
   simp only [mach.select_regalloc, found, bind_ok, read, validateSwitch, compact]
   rfl
 
-def switchRun := mach.select_function switchProgram 0#usize .LinuxX86_64
+def SwitchFixture.switchRun := mach.select_function switchProgram 0#usize .LinuxX86_64
   switchWitnesses switchNothrow false
 
 private def switchPlan : mach.Plan :=
@@ -154,31 +154,34 @@ private def switchPlan : mach.Plan :=
     npred := fixtureVec [0#u32, 1#u32, 1#u32, 1#u32, 1#u32]
     last_pred := fixtureVec [noFuse, 0#usize, 0#usize, 0#usize, 0#usize] }
 
-theorem switchPlanRun :
+theorem SwitchFixture.switchPlanRun :
     mach.make_plan switchFunc webs switchLocs .LinuxX86_64 switchProgram.literals.deref false =
       ok switchPlan := by fixture_run
 
-def switchStart : mach.Sel :=
+def SwitchFixture.switchStart : mach.Sel :=
   { answerBlockSel with
     prog := switchProgram, f := switchFunc, locs := switchLocs, plan := switchPlan
     ops := alloc.vec.Vec.new _, next_label := 5#u32, compact_cold := false
     save_off := alloc.vec.Vec.from (List.replicate 64 (-1)#i32) (by simp; scalar_tac) }
 
-def switchOffsets : Slice U32 :=
+def SwitchFixture.switchOffsets : Slice U32 :=
   Slice.from ([0#u32, 0#u32, 0#u32, 0#u32, 0#u32, 0#u32]) (by scalar_tac)
 
-theorem switchInitRun :
+theorem SwitchFixture.switchInitRun :
     selectFunctionInit switchProgram 0#usize .LinuxX86_64 switchWitnesses switchNothrow false =
       ok (switchStart, switchLive, switchOffsets, alloc.vec.Vec.new _) := by
-  simp only [selectFunctionInit, switchAtFunction, bind_ok, switchLiveRun, switchWebsRun, allocateSwitch,
-    switchPlanRun]
+  simp only [selectFunctionInit, switchAtFunction, bind_ok, switchLiveRun, switchWebsRun, allocateSwitch]
+  conv_lhs =>
+    arg 1
+    change ok (switchAssignment, switchLocs, mach.RegAllocSource.Witness)
+  rw [bind_ok, switchPlanRun, bind_ok]
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
 
-def switchGrowHot : List mach.MachOp :=
+def SwitchFixture.switchGrowHot : List mach.MachOp :=
   [.Lea 10#u8 4#u8 (-40)#i32, .Load 11#u8 15#u8 abi.CTX_OFF_STACK_LIMIT,
    .CmpRR 10#u8 11#u8, .Jcc .Ult 6#u32, .Label 7#u32]
 
-def switchPrologue : mach.Sel :=
+def SwitchFixture.switchPrologue : mach.Sel :=
   { switchStart with
     ops := fixtureVec (switchGrowHot ++ [.FrameEnter 8#u32, .MovRR 0#u8 7#u8])
       (by change 7 ≤ Usize.max; scalar_tac)
@@ -186,7 +189,7 @@ def switchPrologue : mach.Sel :=
     next_label := 8#u32
     propagate := 5#u32 }
 
-theorem switchPrologueChosen :
+theorem SwitchFixture.switchPrologueChosen :
     mach.emit_function_prologue switchStart = ok (.Ok 0#usize, switchPrologue) := by
   fixture_run
 

@@ -1,10 +1,7 @@
 import BeamcProofs.Mach.SelectWitness.Fixtures
 import BeamcProofs.Mach.SelectChecks
-import BeamcProofs.Mach.SelectConvert
-import BeamcProofs.Mach.SelectHeap
 import BeamcProofs.Mach.SelectTuple
 import BeamcProofs.Mach.SelectPostprocess
-import BeamcProofs.Mach.SelectFunctionCfg
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -122,6 +119,25 @@ private theorem heapTupleLow :
       heapTupleProgram.functions 0#usize =
       ok ⟨heapTupleFunc, heapTupleSites⟩ :=
   BeamcProofs.Sim.vec_index_at _ _ _ rfl
+
+private def heapTuplePlan : mach.Plan :=
+  let flags := fixtureVec [false, false]
+  let noRaw := core.num.U32.MAX
+  let noBlock := core.num.Usize.MAX
+  { consts := fixtureVec [none, none]
+    lit_idx := fixtureVec [none, none]
+    skip_def := flags
+    small := flags
+    bs_raw_into := fixtureVec [noRaw, noRaw]
+    unbox_noop := flags
+    raw_pos := flags
+    fused := fixtureVec [noBlock]
+    npred := fixtureVec [0#u32]
+    last_pred := fixtureVec [noBlock] }
+
+private theorem heapTuplePlanRun :
+    mach.make_plan heapTupleFunc webs heapTupleLocs .LinuxX86_64 heapTupleProgram.literals.deref false =
+      ok heapTuplePlan := by fixture_run
 
 private def heapTupleSelect :=
   mach.select_function heapTupleProgram 0#usize .LinuxX86_64 heapTupleWitnesses heapTupleNothrow false
@@ -374,12 +390,15 @@ attribute [local cbv_opaque] mach.peephole.run
 private theorem heapTupleSelected : heapTupleSelect = ok (.Ok heapTupleMach) := by
   simp only [heapTupleSelect, mach.select_function, heapTupleLow, bind_ok, heapTupleLive,
     heapTupleWebs, heapTupleAllocation, core.result.Result.Insts.CoreOpsTry.branch]
+  change Std.bind (mach.make_plan heapTupleFunc webs heapTupleLocs
+    .LinuxX86_64 heapTupleProgram.literals.deref false) _ = _
+  rw [heapTuplePlanRun, bind_ok]
   rcases System.Platform.numBits_eq with h | h
   all_goals
     have cleanup := heapTuplePeephole
     conv_lhs at cleanup => cbv
     conv_lhs => cbv
-    simp only [cleanup, bind_tc_eq, bind_ok]
+    simp only [cleanup, bind_ok]
     (conv_lhs => cbv) <;> (first | rfl | (conv_rhs => cbv))
 
 end
@@ -392,6 +411,11 @@ private def heapTupleExpected : HeapTupleStages :=
 private theorem heapTupleProductionRows : heapTupleStages = ok heapTupleExpected := by
   simp only [heapTupleStages, heapTupleRowsFrom, heapTupleInit, selectFunctionInit, heapTupleLow, bind_ok,
     heapTupleLive, heapTupleWebs, heapTupleAllocation]
+  conv_lhs =>
+    arg 1
+    arg 1
+    change ok (heapTupleAssignment, heapTupleLocs, mach.RegAllocSource.Witness)
+  rw [bind_ok, heapTuplePlanRun, bind_ok]
   fixture_run
 
 private theorem heapTupleLayout {s selected : mach.Sel} {merged : alloc.vec.Vec mach.MachOp}

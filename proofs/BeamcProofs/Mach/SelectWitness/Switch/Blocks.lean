@@ -1,8 +1,5 @@
 import BeamcProofs.Mach.SelectWitness.Switch.Inputs
-import BeamcProofs.Mach.SelectWitness.Fixtures
 import BeamcProofs.Mach.SelectSwitch
-import BeamcProofs.Mach.SelectPostprocess
-import BeamcProofs.Mach.SelectFunctionCfg
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -12,7 +9,7 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2500000
 set_option cbv.maxSteps 2000000
 
-open WitnessFixture
+open WitnessFixture SwitchFixture
 open scoped BeamcProofs.Mach.SelectRefinement.SelectorEvaluation BeamcProofs.Mach.SelectRefinement.WitnessFixture
 
 open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags effOp)
@@ -55,7 +52,7 @@ private theorem switchDecodedArms :
   · refine ⟨rfl, rfl, 47#u64, ?_, ?_, rfl⟩ <;> (conv_lhs => cbv) <;> rfl
   · refine ⟨rfl, rfl, 63#u64, ?_, ?_, rfl⟩ <;> (conv_lhs => cbv) <;> rfl
 
-theorem switchExecuted {m : MState} {tail : List mach.MachOp}
+theorem SwitchFixture.switchExecuted {m : MState} {tail : List mach.MachOp}
     (entry : m.pc = switchPrefix.length)
     (labels : ∀ label, label = 4#u32 ∨ label ∈ switchArms.map Prod.snd →
       ∃ pc, LabelAt (switchEmitted.ops.val ++ tail) label pc) :
@@ -77,15 +74,15 @@ theorem switchExecuted {m : MState} {tail : List mach.MachOp}
   exact sel_term_switch_direct rfl term get fallback lowered defaultEdge picked rfl
     switchDecodedArms entry (by unfold Sim.IsGpr; decide) labels
 
-def switchReturnTail : List mach.MachOp :=
+def SwitchFixture.switchReturnTail : List mach.MachOp :=
   [.Label 1#u32, .MovRI 0#u8 175#u64, .Ret,
    .Label 2#u32, .MovRI 0#u8 335#u64, .Ret,
    .Label 3#u32, .MovRI 0#u8 495#u64, .Ret,
    .Label 4#u32, .MovRI 0#u8 655#u64, .Ret]
 
-def switchRawCode := switchEmitted.ops.val ++ switchReturnTail
+def SwitchFixture.switchRawCode := switchEmitted.ops.val ++ switchReturnTail
 
-theorem switchRawLiteral : switchRawCode =
+theorem SwitchFixture.switchRawLiteral : switchRawCode =
     [.MovRR 0#u8 7#u8, .Label 0#u32,
      .CmpRI 0#u8 31#i32, .Jcc .Eq 1#u32, .CmpRI 0#u8 47#i32, .Jcc .Eq 2#u32,
      .CmpRI 0#u8 63#i32, .Jcc .Eq 3#u32, .Jmp 4#u32,
@@ -94,7 +91,7 @@ theorem switchRawLiteral : switchRawCode =
      .Label 3#u32, .MovRI 0#u8 495#u64, .Ret,
      .Label 4#u32, .MovRI 0#u8 655#u64, .Ret] := rfl
 
-def switchRetImm (label : U32) : U64 :=
+def SwitchFixture.switchRetImm (label : U32) : U64 :=
   if label = 1#u32 then 175#u64 else if label = 2#u32 then 335#u64
   else if label = 3#u32 then 495#u64 else 655#u64
 
@@ -111,11 +108,11 @@ private def switchSelected : mach.Sel :=
     cur_b := 4#usize
     cur_k := 1#usize }
 
-theorem switchBlocksChosen :
+theorem SwitchFixture.switchBlocksChosen :
     mach.select_function_blocks switchPrologue switchLive switchOffsets 0#usize =
       ok (.Ok switchSelected) := by fixture_run
 
-def switchMergeRun :=
+def SwitchFixture.switchMergeRun :=
   mach.merge_function_ops switchStart.frame 0#usize switchSelected.ops switchSelected.cold
 
 end BeamcProofs.Mach.SelectRefinement

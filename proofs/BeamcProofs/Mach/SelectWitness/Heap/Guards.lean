@@ -2,9 +2,6 @@ import BeamcProofs.Mach.SelectWitness.Fixtures
 import BeamcProofs.Mach.SelectChecks
 import BeamcProofs.Mach.SelectConvert
 import BeamcProofs.Mach.SelectHeap
-import BeamcProofs.Mach.SelectTuple
-import BeamcProofs.Mach.SelectPostprocess
-import BeamcProofs.Mach.SelectFunctionCfg
 
 namespace BeamcProofs.Mach.SelectRefinement
 
