@@ -1,0 +1,77 @@
+import BeamcProofs.Opt.Extracted.OptFoldStaticStage
+import BeamcProofs.Opt.FullPassSound.All12.InlineTcoRunExample
+
+set_option Elab.async false
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+set_option cbv.maxSteps 1000000
+
+namespace BeamcProofs.Opt.FullPassSound.OptimizerPrefixExample
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted
+open InlineAndTco InlineAndTco.TailCall
+open InlineTcoExample (external)
+open BeamcProofs.Ssa (add1_ok)
+open scoped OptimizerFixture.Evaluation
+
+attribute [local cbv_opaque] tcoAtomTable
+
+private theorem fold_function_run : opt.fold.fold_function begun.p 0#usize begun.fx true =
+    ok (begun.p, begun.fx) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem cleanup_run : opt.rewrite.cleanup tcoBeforeFn = ok tcoBeforeFn := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem fold_one_run : opt.fold_one begun.p begun.fx 0#usize = ok (begun.p, begun.fx) := by
+  unfold opt.fold_one
+  rw [fold_function_run]
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem fold_history {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    (history : OptFold.History begun.p begun.fx p facts fi) :
+    p = begun.p ∧ facts = begun.fx ∧ (fi = 0#usize ∨ fi = 1#usize) := by
+  induction history with
+  | start => exact ⟨rfl, rfl, .inl rfl⟩
+  | @step _ _ _ _ _ nextIndex _ inside actual advance ih =>
+    rcases ih with ⟨rfl, rfl, rfl | rfl⟩
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_injective (actual.symm.trans fold_one_run))
+      exact ⟨rfl, rfl, .inr (UScalar.eq_of_val_eq (add1_ok _ _ advance))⟩
+    · change 1 < 1 at inside
+      omega
+
+theorem fold_checks {source : Program}
+    (lowered : CoreToFullSsa.program begun.p external = some source) :
+    OptFold.StaticInput begun external := by
+  intro p q facts next fi history inside actual
+  rcases fold_history history with ⟨rfl, rfl, rfl | rfl⟩
+  swap
+  · change 1 < 1 at inside
+    omega
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_injective (actual.symm.trans fold_one_run))
+  rintro ⟨mid, original, cleaned, foldRun, selected, cleanup, _⟩
+  have same : mid = begun.p := congrArg Prod.fst (ok_injective (foldRun.symm.trans fold_function_run))
+  subst mid
+  have same : original = tcoBeforeFn := Option.some.inj (selected.symm.trans rfl)
+  subst original
+  have same : cleaned = tcoBeforeFn := ok_injective (cleanup.symm.trans cleanup_run)
+  subst cleaned
+  exact ⟨{
+    foldedCode := source
+    resultCode := source
+    foldedLowered := lowered
+    resultLowered := lowered
+    fold := fun different => (different rfl).elim
+    cleanup := fun different => (different rfl).elim }⟩
+
+end BeamcProofs.Opt.FullPassSound.OptimizerPrefixExample
