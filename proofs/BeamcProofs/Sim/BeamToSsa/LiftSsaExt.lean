@@ -19,6 +19,7 @@ inductive Primitive where
   | isCons
   | isNil
   | makeCons
+  | bsSkipInteger (unit : Nat)
   | bsTestTail (width : Nat)
   | tupleArity (count : Nat)
   | raise (kind : ExcClass)
@@ -61,6 +62,10 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
     | .BsGet .Integer unit flags => getInteger unit flags
+    | .BsGet .Binary unit flags =>
+      if flags.val = 0 then some (.reference (.bsGetBinary unit.val)) else none
+    | .BsSkip .Integer unit flags =>
+      if flags.val = 0 then some (.bsSkipInteger unit.val) else none
     | .BsTestTail width => some (.bsTestTail width.val)
     | .BsCreateBin _ segments =>
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
@@ -87,6 +92,11 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .tupleArity n, [value] =>
     .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
   | .makeCons, [head, tail] => .values [.cons head tail] process
+  -- The native integer skip accepts numeric widths only. The shared source
+  -- operation also accepts `all`, which the binary-skip instruction uses.
+  | .bsSkipInteger unit, [context, .int size] =>
+    (Prim.bsSkip unit).eval runtime caller process [context, .int size]
+  | .bsSkipInteger _, [_, _] => .failed ⟨.error, .atom atomBadarg, .nil⟩ process
   | .bsTestTail width, [context] =>
     match (Spec.Prim.bsEnsure width none).eval runtime caller process [context] with
     | .values _ next events => .values [.bool true] next events
