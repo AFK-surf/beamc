@@ -37,10 +37,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          fetch-depth: 0
 
       - name: Install Rust toolchain
+        id: rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Resolve cache keys (daily Cargo bucket + last non-ignored bench commit)
+        id: cache-keys
+        shell: bash
+        env:
+          TARGET_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- . ':(exclude)proofs' ':(exclude)docs' ':(glob,exclude)**/*.md' ':(glob,exclude)*.md')"
+          if [[ -z "${bench_sha}" ]]; then
+            bench_sha="${TARGET_REF}"
+          fi
+          echo "bench_sha=${bench_sha}" >> "$GITHUB_OUTPUT"
+          echo "Resolved bench base key commit: ${bench_sha} (from ${TARGET_REF})"
 
       - name: Restore Cargo registry and build artifacts
         id: bench-cargo-cache
@@ -51,9 +67,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: bench-v2-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-keys.outputs.day }}
           restore-keys: |
-            bench-v2-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}-
+            bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-
+            bench-v2-${{ matrix.target }}-
             bench-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
             bench-${{ matrix.target }}-
 
@@ -77,7 +95,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/bench-bins/base
-          key: bench-base-bin-v1-${{ matrix.target }}-${{ github.sha }}
+          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.ImageVersion }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Save Cargo registry and build artifacts (main)
         if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
@@ -97,7 +115,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/bench-bins/base
-          key: bench-base-bin-v1-${{ matrix.target }}-${{ github.event.pull_request.base.sha }}
+          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.ImageVersion }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Build base beamc and libbeamrt.a for PR A/B comparison (cache miss)
         if: github.event_name == 'pull_request' && steps.base-bin-cache.outputs.cache-hit != 'true'

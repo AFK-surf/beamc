@@ -26,9 +26,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - name: Compute daily Cargo cache bucket
+        id: cache-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry and build artifacts
         id: check-cargo-cache
         uses: actions/cache/restore@v4
@@ -38,9 +42,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
           restore-keys: |
-            ci-check-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v2-${{ runner.os }}-
             ci-check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
             ci-check-${{ runner.os }}-
       - name: Aeneas subset gate (beamc-core)
@@ -51,11 +57,9 @@ jobs:
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
-      - name: Prune incremental build scratch before cache save
-        if: github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true'
-        run: rm -rf target/debug/incremental target/release/incremental
       - name: Save Cargo registry and build artifacts (main)
         if: github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: |
@@ -71,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - name: Check whether the PR needs Wasm tests
         id: wasm-paths
         if: github.event_name == 'pull_request'
@@ -98,8 +102,13 @@ jobs:
           done < "$changed"
           echo "skip=true" >> "$GITHUB_OUTPUT"
           echo "All changed paths are outside Wasm CI. Skipping build and tests."
-      - uses: dtolnay/rust-toolchain@stable
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
         if: steps.wasm-paths.outputs.skip != 'true'
+      - name: Compute daily Cargo cache bucket
+        id: cache-day
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry and build artifacts
         id: wasm-cargo-cache
         if: steps.wasm-paths.outputs.skip != 'true'
@@ -110,9 +119,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-wasm-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: ci-wasm-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
           restore-keys: |
-            ci-wasm-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            ci-wasm-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-wasm-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-wasm-v2-${{ runner.os }}-
             ci-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
             ci-wasm-${{ runner.os }}-
       - uses: actions/setup-node@v4
@@ -182,6 +193,7 @@ jobs:
             --require node22,node24,bun,workerd,chromium,webkit,firefox
       - name: Save Playwright browsers (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ms-playwright
@@ -203,9 +215,7 @@ jobs:
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
       - name: Save Cargo registry and build artifacts (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
-        run: rm -rf target/debug/incremental target/release/incremental
-      - name: Upload Cargo registry and build artifacts (main)
-        if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: |
