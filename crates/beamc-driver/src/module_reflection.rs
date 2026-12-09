@@ -81,16 +81,25 @@ pub(crate) fn decode_with_func_masks(
     func_masks: Option<&[Option<Vec<bool>>]>,
     predecoded: Option<Vec<BeamModule>>,
 ) -> Result<(BeamProgram, Vec<ModuleReflection>, usize), CompileError> {
+    decode_with_reflection(raw, func_masks, predecoded, ModuleReflection::from_module)
+}
+
+pub(crate) fn decode_with_reflection<R: Send>(
+    raw: &[&[u8]],
+    func_masks: Option<&[Option<Vec<bool>>]>,
+    predecoded: Option<Vec<BeamModule>>,
+    reflect: impl Fn(&mut BeamModule, &[u8]) -> R + Sync,
+) -> Result<(BeamProgram, Vec<R>, usize), CompileError> {
     if let Some(pre) = predecoded {
         if pre.len() == raw.len() {
-            struct PredecodedSlot {
+            struct PredecodedSlot<R> {
                 idx: usize,
                 module: Option<BeamModule>,
-                reflection: Option<ModuleReflection>,
+                reflection: Option<R>,
                 pruned: usize,
                 err: Option<CompileError>,
             }
-            let mut work: Vec<PredecodedSlot> = pre
+            let mut work: Vec<PredecodedSlot<R>> = pre
                 .into_iter()
                 .enumerate()
                 .map(|(idx, module)| PredecodedSlot {
@@ -123,7 +132,7 @@ pub(crate) fn decode_with_func_masks(
                     } else {
                         0
                     };
-                    let reflection = ModuleReflection::from_module(&mut module, &bytes);
+                    let reflection = reflect(&mut module, &bytes);
                     slot.module = Some(module);
                     slot.reflection = Some(reflection);
                     slot.pruned = pruned;
@@ -153,7 +162,7 @@ pub(crate) fn decode_with_func_masks(
         } else {
             0
         };
-        let reflection = ModuleReflection::from_module(&mut module, &bytes);
+        let reflection = reflect(&mut module, &bytes);
         Ok((module, reflection, pruned))
     });
     let (mut modules, mut reflection) = (

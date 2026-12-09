@@ -1,0 +1,391 @@
+use alloc::{collections::VecDeque, vec, vec::Vec};
+use beamc_core::{
+    lower_rt::{instr_side_exit, term_succs},
+    ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm},
+};
+
+pub(crate) type NodeId = usize;
+const NONE: usize = usize::MAX;
+
+#[derive(Debug)]
+pub(crate) struct Node {
+    pub block: usize,
+    pub start: usize,
+    pub end: usize,
+    pub next: Option<NodeId>,
+    /// The previous instruction ends in a typed continuation at this node.
+    pub resumes: bool,
+    successors: Vec<NodeId>,
+}
+
+pub(crate) struct Graph {
+    pub nodes: Vec<Node>,
+    pub starts: Vec<NodeId>,
+    pub entries: Vec<NodeId>,
+    pub owner: Vec<NodeId>,
+    pub loops: Vec<bool>,
+    // Only dominator-tree children with multiple incoming forward edges need
+    // labels. Single-predecessor subtrees are emitted at their incoming edge.
+    pub merges: Vec<Vec<NodeId>>,
+}
+
+pub(crate) fn splits_call(instr: &SsaInstr) -> bool {
+    matches!(
+        instr,
+        SsaInstr::CallDirect { .. }
+            | SsaInstr::CallBif { .. }
+            | SsaInstr::CallFun { .. }
+            | SsaInstr::CallApply { .. }
+            | SsaInstr::RecvWait { .. }
+    )
+}
+
+impl Graph {
+    pub fn new(fun: &SsaFunction, elide_entry_reds: bool) -> Self {
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut starts = Vec::with_capacity(fun.blocks.len());
+        let mut headers = Vec::new();
+        for (block, bb) in fun.blocks.iter().enumerate() {
+            starts.push(nodes.len());
+            let mut start = 0;
+            let mut resumes = false;
+            for (index, instr) in bb.instrs.iter().enumerate() {
+                if matches!(instr, SsaInstr::RedsCheck { .. }) && (start != index || resumes) {
+                    Self::split(&mut nodes, block, start, index, resumes);
+                    start = index;
+                    resumes = false;
+                }
+                if instr_side_exit(instr).is_some() || splits_call(instr) {
+                    Self::split(&mut nodes, block, start, index + 1, resumes);
+                    start = index + 1;
+                    resumes = splits_call(instr);
+                }
+            }
+            nodes.push(Node {
+                block,
+                start,
+                end: bb.instrs.len(),
+                next: None,
+                resumes,
+                successors: Vec::new(),
+            });
+        }
+
+        for (id, node) in nodes.iter_mut().enumerate() {
+            let bb = &fun.blocks[node.block];
+            let mut successors = Vec::new();
+            if node.resumes {
+                if let Some(side) = instr_side_exit(&bb.instrs[node.start - 1]) {
+                    successors.push(starts[side.0 as usize]);
+                }
+            }
+            if let Some(next) = node.next {
+                if let Some(instr) = bb.instrs.get(node.end - 1) {
+                    if !splits_call(instr) {
+                        if let Some(side) = instr_side_exit(instr) {
+                            successors.push(starts[side.0 as usize]);
+                        }
+                    }
+                }
+                successors.push(next);
+            } else {
+                let mut targets = Vec::new();
+                term_succs(&bb.term, &mut targets);
+                if matches!(&bb.term, SsaTerm::TailCallDirect { callee, .. } if *callee == fun.id) {
+                    targets.push(BlockId(0));
+                }
+                successors.extend(targets.into_iter().map(|target| starts[target.0 as usize]));
+            }
+            if id == 0
+                || node.resumes
+                || (matches!(bb.instrs.get(node.start), Some(SsaInstr::RedsCheck { .. }))
+                    && !(id == 0 && elide_entry_reds))
+            {
+                headers.push(id);
+            }
+            node.successors = successors;
+        }
+
+        let mut forced = vec![false; nodes.len()];
+        for header in headers {
+            forced[header] = true;
+        }
+        loop {
+            let (owner, promoted) = partition(&nodes, &mut forced);
+            if promoted {
+                continue;
+            }
+            let entries: Vec<_> = (0..nodes.len()).filter(|&node| forced[node]).collect();
+            let mut loops = vec![false; nodes.len()];
+            let mut merges = vec![Vec::new(); nodes.len()];
+            let mut order = vec![NONE; nodes.len()];
+            let mut predecessors = vec![Vec::new(); nodes.len()];
+            for (node, data) in nodes.iter().enumerate() {
+                if owner[node] == NONE {
+                    continue;
+                }
+                for &succ in &data.successors {
+                    if owner[node] == owner[succ] {
+                        predecessors[succ].push(node);
+                    }
+                }
+            }
+            let mut idom = vec![NONE; nodes.len()];
+            let mut promoted = false;
+            for &entry in &entries {
+                let rpo = reverse_postorder(&nodes, &owner, &mut order, entry);
+                find_dominators(&predecessors, &order, &rpo, &mut idom);
+                for &node in &rpo {
+                    let mut forward = 0;
+                    for &pred in &predecessors[node] {
+                        if order[pred] < order[node] {
+                            forward += 1;
+                        } else if dominates(&idom, &order, node, pred) {
+                            loops[node] = true;
+                        } else {
+                            // This back edge re-enters a node along a path that
+                            // bypasses it. A tail-called region at that node
+                            // removes the irreducible edge from the region.
+                            forced[node] = true;
+                            promoted = true;
+                        }
+                    }
+                    if forward > 1 {
+                        merges[idom[node]].push(node);
+                    }
+                }
+            }
+            if !promoted {
+                return Self {
+                    nodes,
+                    starts,
+                    entries,
+                    owner,
+                    loops,
+                    merges,
+                };
+            }
+        }
+    }
+
+    fn split(nodes: &mut Vec<Node>, block: usize, start: usize, end: usize, resumes: bool) {
+        nodes.push(Node {
+            block,
+            start,
+            end,
+            next: Some(nodes.len() + 1),
+            resumes,
+            successors: Vec::new(),
+        });
+    }
+}
+
+fn partition(nodes: &[Node], forced: &mut [bool]) -> (Vec<NodeId>, bool) {
+    let mut owner = vec![NONE; nodes.len()];
+    let mut work = VecDeque::new();
+    for (node, &header) in forced.iter().enumerate() {
+        if header {
+            owner[node] = node;
+            work.push_back(node);
+        }
+    }
+    let mut promoted = false;
+    while let Some(node) = work.pop_front() {
+        for &succ in &nodes[node].successors {
+            if forced[succ] {
+                continue;
+            }
+            if owner[succ] == NONE {
+                owner[succ] = owner[node];
+                work.push_back(succ);
+            } else if owner[succ] != owner[node] {
+                forced[succ] = true;
+                promoted = true;
+            }
+        }
+        if promoted {
+            // Recompute when a new barrier is found. Propagating old
+            // ownership beyond it could needlessly split its descendants.
+            break;
+        }
+    }
+    (owner, promoted)
+}
+
+fn reverse_postorder(
+    nodes: &[Node],
+    owner: &[NodeId],
+    order: &mut [usize],
+    entry: NodeId,
+) -> Vec<NodeId> {
+    let mut stack = vec![(entry, 0)];
+    let mut postorder = Vec::new();
+    order[entry] = 0;
+    while let Some((node, index)) = stack.last_mut() {
+        if let Some(&next) = nodes[*node].successors.get(*index) {
+            *index += 1;
+            if owner[next] == entry && order[next] == NONE {
+                order[next] = 0;
+                stack.push((next, 0));
+            }
+        } else {
+            postorder.push(*node);
+            stack.pop();
+        }
+    }
+    postorder.reverse();
+    for (index, &node) in postorder.iter().enumerate() {
+        order[node] = index;
+    }
+    postorder
+}
+
+fn find_dominators(
+    predecessors: &[Vec<NodeId>],
+    order: &[usize],
+    rpo: &[NodeId],
+    idom: &mut [NodeId],
+) {
+    idom[rpo[0]] = rpo[0];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &node in &rpo[1..] {
+            let dom = predecessors[node]
+                .iter()
+                .copied()
+                .filter(|&pred| idom[pred] != NONE)
+                .reduce(|mut a, mut b| {
+                    while a != b {
+                        if order[a] > order[b] {
+                            a = idom[a];
+                        } else {
+                            b = idom[b];
+                        }
+                    }
+                    a
+                })
+                .expect("reverse postorder node has a visited predecessor");
+            changed |= idom[node] != dom;
+            idom[node] = dom;
+        }
+    }
+}
+
+fn dominates(idom: &[NodeId], order: &[usize], ancestor: NodeId, mut node: NodeId) -> bool {
+    while order[node] > order[ancestor] {
+        node = idom[node];
+    }
+    node == ancestor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::ssa::{CallConv, FuncId, SsaBlock, ValId, ValType};
+
+    fn function(terms: Vec<SsaTerm>) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::UnboxedWorker,
+            param_types: vec![ValType::Bool],
+            ret_types: vec![ValType::Bool],
+            val_types: vec![ValType::Bool],
+            blocks: terms
+                .into_iter()
+                .enumerate()
+                .map(|(n, term)| SsaBlock {
+                    id: BlockId(n as u32),
+                    params: if n == 0 { vec![ValId(0)] } else { vec![] },
+                    instrs: vec![],
+                    term,
+                })
+                .collect(),
+        }
+    }
+
+    fn branch(left: u32, right: u32) -> SsaTerm {
+        SsaTerm::Branch {
+            cond: ValId(0),
+            then_bb: BlockId(left),
+            then_args: vec![],
+            else_bb: BlockId(right),
+            else_args: vec![],
+        }
+    }
+
+    fn jump(target: u32) -> SsaTerm {
+        SsaTerm::Jump {
+            target: BlockId(target),
+            args: vec![],
+        }
+    }
+
+    #[test]
+    fn no_dispatch_inside_a_reducible_region() {
+        let f = function(vec![
+            jump(1),
+            branch(2, 3),
+            jump(1),
+            SsaTerm::Return(vec![ValId(0)]),
+        ]);
+        let cfg = Graph::new(&f, false);
+        assert_eq!(cfg.entries, [0]);
+        assert_eq!(cfg.loops, [false, true, false, false]);
+        assert_eq!(cfg.owner, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn promotes_a_secondary_loop_entry() {
+        let f = function(vec![branch(1, 2), jump(2), jump(1)]);
+        let cfg = Graph::new(&f, false);
+        assert!(cfg.entries.len() > 1);
+        assert_ne!(cfg.owner[1], cfg.owner[2]);
+        assert!(cfg.loops.iter().all(|&is_loop| !is_loop));
+    }
+
+    #[test]
+    fn promotes_an_entry_with_two_irreducible_back_edges_once() {
+        use beamc_core::ssa::{SwitchCase, SwitchKey, SwitchKind};
+        let f = function(vec![
+            SsaTerm::Switch {
+                val: ValId(0),
+                kind: SwitchKind::Exact,
+                cases: vec![
+                    SwitchCase {
+                        key: SwitchKey::Small(1),
+                        target: BlockId(1),
+                        args: vec![],
+                    },
+                    SwitchCase {
+                        key: SwitchKey::Small(2),
+                        target: BlockId(2),
+                        args: vec![],
+                    },
+                ],
+                default: BlockId(3),
+                default_args: vec![],
+            },
+            branch(2, 3),
+            jump(1),
+            jump(1),
+        ]);
+        let cfg = Graph::new(&f, false);
+        assert!(cfg.entries.contains(&1));
+        assert_ne!(cfg.owner[1], cfg.owner[2]);
+        assert_ne!(cfg.owner[1], cfg.owner[3]);
+    }
+
+    #[test]
+    fn an_interior_reduction_starts_a_region() {
+        let mut f = function(vec![SsaTerm::Return(vec![ValId(0)])]);
+        f.blocks[0].instrs = vec![SsaInstr::Line { line: 1 }, SsaInstr::RedsCheck { cost: 3 }];
+        let cfg = Graph::new(&f, false);
+        assert_eq!(cfg.entries, [0, 1]);
+        assert_eq!(cfg.nodes[0].next, Some(1));
+        assert_eq!(cfg.nodes[1].start, 1);
+    }
+}

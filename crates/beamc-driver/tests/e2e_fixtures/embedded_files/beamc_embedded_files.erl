@@ -1,11 +1,18 @@
 %% Reads an application's priv directory that exists only inside the executable
 %% (`beamc --embed beamc_files_app/priv=DIR`), through the prim_file module every OTP file
-%% operation ends in. Compiled with OTP 29.1.3 `erlc +deterministic`.
+%% operation ends in. Compiled with OTP 29.1.2 `erlc +deterministic`.
 -module(beamc_embedded_files).
--export([main/0]).
+-export([main/0, virtual/0]).
 -include_lib("kernel/include/file.hrl").
 
 main() ->
+    virtual(),
+    %% Leaving the tree is the host's file system again.
+    erlang:display({host,
+                    prim_file:read_file("/__beamrt__/../__beamrt_not_there__"),
+                    element(1, prim_file:read_file_info("/__beamrt__/.."))}).
+
+virtual() ->
     Priv = code:priv_dir(beamc_files_app),
     erlang:display({priv, Priv, code:lib_dir(beamc_files_app), init:get_argument(root)}),
     Big = filename:join(Priv, "static/big.bin"),
@@ -69,9 +76,4 @@ main() ->
                     prim_file:list_dir(Missing),
                     prim_file:list_dir(Big),
                     prim_file:read_file_info(Missing),
-                    prim_file:read_link(Big)}),
-
-    %% Leaving the tree is the host's file system again.
-    erlang:display({host,
-                    prim_file:read_file("/__beamrt__/../__beamrt_not_there__"),
-                    element(1, prim_file:read_file_info("/__beamrt__/.."))}).
+                    prim_file:read_link(Big)}).

@@ -1,0 +1,2070 @@
+use alloc::{collections::BTreeMap, format, rc::Rc, vec, vec::Vec};
+use core::mem::{offset_of, size_of};
+
+use beamc_core::{
+    abi::*,
+    lower_rt::{self, LowFunction, LowProgram, BS_WEB_NONE},
+    module_reflection::reflected_fun_ids_for_low,
+    ssa::{self, BlockId, FuncId, SsaFunction, SsaInstr, SsaTerm, ValId},
+    CompileError,
+};
+use beamc_wasm_abi::{
+    FrameHeader, RootDesc, SiteDesc, SiteFlags, BLOCK, EXEC_SUSPENDED, ROOT_BINARY_MATCH_BASE,
+    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_FLAG_TAIL, SYM_STACK_GROW, SYM_STACK_SHRINK,
+};
+
+use crate::{
+    cfg::{splits_call, Graph, NodeId},
+    obj::{Code, Func, Object, Sig, ValType},
+    tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs},
+};
+
+mod bits;
+mod ops;
+
+type V = ValType;
+use crate::obj::ValType::{F64, I32, I64};
+
+const CTX: u32 = 0;
+const SP: u32 = 1;
+const CONT: u32 = offset_of!(FrameHeader, continuation) as u32;
+const SITE: u32 = offset_of!(FrameHeader, site) as u32;
+// V8 bounds the number of locals (including parameters) per Wasm function.
+const MAX_WASM_LOCALS: usize = 50_000;
+const SCRATCH_LOCALS: [V; 6] = [I32, I32, I64, I64, F64, I64];
+
+fn ty(typ: ssa::ValType) -> V {
+    match typ {
+        ssa::ValType::Term | ssa::ValType::I64 | ssa::ValType::RawHeapPtr => I64,
+        ssa::ValType::F64 => F64,
+        ssa::ValType::Bool => I32,
+    }
+}
+
+fn cps_params(rest: impl IntoIterator<Item = V>) -> Vec<V> {
+    [I32, I32].into_iter().chain(rest).collect()
+}
+
+fn error(message: &str) -> CompileError {
+    CompileError::new("wasm", message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_growth_propagates_through_frameless_tail_calls() {
+        let nil = SsaInstr::ConstNil { dst: ValId(0) };
+        let function = |id, instrs, term| LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(id),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 0,
+                conv: ssa::CallConv::Boxed,
+                param_types: vec![],
+                ret_types: vec![ssa::ValType::Term],
+                blocks: vec![ssa::SsaBlock {
+                    id: BlockId(0),
+                    params: vec![],
+                    instrs,
+                    term,
+                }],
+                val_types: vec![ssa::ValType::Term],
+            },
+            safepoints: vec![],
+        };
+        let program = LowProgram {
+            atom_table: vec![],
+            functions: vec![
+                function(
+                    0,
+                    vec![],
+                    SsaTerm::TailCallDirect {
+                        callee: FuncId(1),
+                        args: vec![],
+                    },
+                ),
+                function(1, vec![nil], SsaTerm::Return(vec![ValId(0)])),
+                function(
+                    2,
+                    vec![SsaInstr::ConstNil { dst: ValId(0) }],
+                    SsaTerm::Return(vec![ValId(0)]),
+                ),
+            ],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        assert_eq!(ops::nothrow(&program, [0, 0, 0].into_iter()), [true; 3]);
+        assert_eq!(
+            ops::nothrow(&program, [0, 16, 0].into_iter()),
+            [false, false, true],
+        );
+    }
+
+    #[test]
+    fn local_limit_is_per_region_instead_of_per_ssa_function() {
+        let mut atom_table: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let mod_atom = atom_table.len() as u32;
+        atom_table.extend(["local_limit".into(), "main".into()]);
+        let count = MAX_WASM_LOCALS + 1;
+        let values = (0..count).map(|i| ValId(i as u32));
+        let mut program = LowProgram {
+            atom_table,
+            functions: vec![LowFunction {
+                ssa: SsaFunction {
+                    id: FuncId(0),
+                    mod_atom,
+                    fun_atom: mod_atom + 1,
+                    arity: 0,
+                    conv: ssa::CallConv::Boxed,
+                    param_types: vec![],
+                    ret_types: vec![ssa::ValType::Term],
+                    blocks: vec![ssa::SsaBlock {
+                        id: BlockId(0),
+                        params: vec![],
+                        instrs: values.map(|dst| SsaInstr::ConstNil { dst }).collect(),
+                        term: SsaTerm::Return(vec![ValId((count - 1) as u32)]),
+                    }],
+                    val_types: vec![ssa::ValType::Term; count],
+                },
+                safepoints: vec![],
+            }],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        let options = CompileOptions::default();
+        let err = compile(&program, Vec::new(), &options).unwrap_err();
+        assert!(err.message.contains("exceeds 50000 Wasm locals"));
+
+        let split = count / 2;
+        program.functions[0].ssa.blocks[0]
+            .instrs
+            .insert(split, SsaInstr::RedsCheck { cost: 1 });
+        program.functions[0].safepoints.push(lower_rt::Safepoint {
+            block: 0,
+            instr: split as u32,
+            line: 0,
+            roots: vec![],
+        });
+        let object = compile(&program, Vec::new(), &options).unwrap();
+        assert!(object.starts_with(b"\0asm\x01\0\0\0"));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ReturnAbi {
+    sig: Sig,
+    link: Func,
+}
+
+struct PlannedFunction {
+    entry: Func,
+    graph: Graph,
+    regions: Vec<Option<Func>>,
+    inputs: Vec<Vec<ValId>>,
+    slotted_inputs: Vec<bool>,
+    resumes: Vec<Option<Func>>,
+    live: Vec<Vec<ValId>>,
+    input_slots: Vec<Option<u32>>,
+    site_slots: BTreeMap<(usize, usize), Vec<ValId>>,
+    bs_slots: Vec<u32>,
+    tuple_slots: BTreeMap<(usize, usize), u32>,
+    sites: BTreeMap<(usize, usize), u32>,
+    frame: u32,
+    returns: ReturnAbi,
+    elide_reds: bool,
+    webs: lower_rt::BsWebs,
+}
+
+fn roots_for(
+    sp: &lower_rt::Safepoint,
+    webs: &lower_rt::BsWebs,
+    slots: &[ValId],
+    bs_slots: &[u32],
+    roots: &mut Vec<RootDesc>,
+) {
+    let first = roots.len();
+    for &(value, kind) in &sp.roots {
+        let web = webs.of(value);
+        let (byte_offset, kind) = if web != BS_WEB_NONE {
+            (bs_slots[web as usize], ROOT_BINARY_MATCH_BASE)
+        } else {
+            let kind = match kind {
+                GcRootKind::TaggedTerm => ROOT_TAGGED_TERM,
+                GcRootKind::RawHeapPtr => ROOT_RAW_HEAP_PTR,
+                GcRootKind::BinaryMatchBase => ROOT_BINARY_MATCH_BASE,
+            };
+            (spill_offset(slots, value), kind)
+        };
+        if !roots[first..]
+            .iter()
+            .any(|root| root.byte_offset == byte_offset)
+        {
+            roots.push(RootDesc { byte_offset, kind });
+        }
+    }
+}
+
+impl PlannedFunction {
+    fn new(global: &mut ProgramState<'_>, low: &LowFunction) -> Result<Self, CompileError> {
+        let f = &low.ssa;
+        if f.blocks.is_empty() {
+            return Err(error("lowered function has no entry block"));
+        }
+        let constant = lower_rt::const_table(f);
+        let elide_reds = ops::elide_entry_reds(f, &constant);
+        let graph = Graph::new(f, elide_reds);
+        let lv = lower_rt::compute_liveness(f);
+        let webs = lower_rt::bs_webs_lv(f, &lv);
+        let details: Vec<_> = (0..f.blocks.len())
+            .map(|b| lower_rt::block_live_detail(f, &lv, b))
+            .collect();
+
+        let returns = global.return_abi(&f.ret_types);
+        let name = format!("beamw_{}_{}_{}", f.mod_atom, f.fun_atom, f.id.0);
+        let entry = global.object.function(
+            &name,
+            &cps_params(f.param_types.iter().copied().map(ty)),
+            &[I32],
+        );
+
+        let mut required = vec![false; f.val_types.len()];
+        let mut regions = vec![None; graph.nodes.len()];
+        let mut resumes = vec![None; graph.nodes.len()];
+        let mut inputs = vec![Vec::new(); graph.nodes.len()];
+        let mut slotted_inputs = vec![false; graph.nodes.len()];
+        let mut live = vec![Vec::new(); graph.nodes.len()];
+        let mut site_slots = BTreeMap::<_, Vec<ValId>>::new();
+        for &id in &graph.entries {
+            let n = &graph.nodes[id];
+            let bb = &f.blocks[n.block];
+            let detail = &details[n.block];
+            let args = if n.resumes {
+                let at = n.start - 1;
+                live[id] = lower_rt::across_set(f, detail, n.block, at);
+                let returns: Vec<_> = match &bb.instrs[at] {
+                    SsaInstr::CallDirect { callee, .. } => global
+                        .function(*callee)
+                        .ret_types
+                        .iter()
+                        .copied()
+                        .map(ty)
+                        .collect(),
+                    _ => vec![I64],
+                };
+                cps_params(returns)
+            } else {
+                inputs[id] = if n.start == 0 {
+                    let mut values = bb.params.clone();
+                    values.extend(lv.live_in(n.block));
+                    values
+                } else if n.start == bb.instrs.len() {
+                    detail.after(n.start - 1).to_vec()
+                } else {
+                    detail.before(n.start).to_vec()
+                };
+                if matches!(bb.instrs.get(n.start), Some(SsaInstr::RedsCheck { .. }))
+                    && !(id == 0 && elide_reds)
+                {
+                    live[id] = inputs[id].clone();
+                    resumes[id] = Some(global.object.function(
+                        &format!("{name}_resume_{id}"),
+                        &[I32, I32, I64],
+                        &[I32],
+                    ));
+                }
+                // Large joins can have more live values than a BEAM call's
+                // arity. Keep these region ABIs short.
+                if inputs[id].len() > CTX_X_MAX_ARGS {
+                    assert_ne!(id, 0, "function entry exceeds BEAM arity");
+                    slotted_inputs[id] = true;
+                    for val in &inputs[id] {
+                        required[val.0 as usize] = true;
+                    }
+                    cps_params([])
+                } else {
+                    cps_params(inputs[id].iter().map(|&v| ty(lower_rt::val_type(f, v))))
+                }
+            };
+            if !live[id].is_empty() {
+                site_slots.insert(
+                    (n.block, n.start - usize::from(n.resumes)),
+                    live[id].clone(),
+                );
+            }
+            regions[id] = Some(global.object.function(
+                &format!("{name}_region_{id}"),
+                &args,
+                &[I32],
+            ));
+        }
+
+        let use_site = |sp: &lower_rt::Safepoint| !(elide_reds && sp.block == 0 && sp.instr == 0);
+        for sp in low.safepoints.iter().filter(|sp| use_site(sp)) {
+            site_slots
+                .entry((sp.block as usize, sp.instr as usize))
+                .or_default()
+                .extend(sp.roots.iter().map(|&(v, _)| v));
+        }
+        // Only one safepoint is active per frame. Its values and roots share
+        // the same space as the other sites, with their own ordering.
+        for values in site_slots.values_mut() {
+            values.retain(|&v| webs.of(v) == BS_WEB_NONE);
+            values.sort_unstable();
+            values.dedup();
+        }
+        let mut frame = size_of::<FrameHeader>() as u32;
+        let spill_words = site_slots.values().map(Vec::len).max().unwrap_or(0);
+        let spill_bytes = u32::try_from(spill_words)
+            .ok()
+            .and_then(|words| words.checked_mul(8))
+            .ok_or_else(|| error("Wasm frame spill area too large"))?;
+        reserve(&mut frame, spill_bytes)?;
+        let mut input_slots = vec![None; f.val_types.len()];
+        for (val, needed) in required.into_iter().enumerate() {
+            if needed && webs.of(ValId(val as u32)) == BS_WEB_NONE {
+                input_slots[val] = Some(reserve(&mut frame, 8)?);
+            }
+        }
+        let bs_slots = (0..webs.count)
+            .map(|_| reserve(&mut frame, beamc_wasm_abi::MATCH_STATE_BYTES))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut tuple_slots = BTreeMap::new();
+        for (block, bb) in f.blocks.iter().enumerate() {
+            for (index, instr) in bb.instrs.iter().enumerate() {
+                if let SsaInstr::MakeTuple {
+                    elems,
+                    stack_alloc: true,
+                    ..
+                } = instr
+                {
+                    let bytes = u32::try_from(elems.len())
+                        .ok()
+                        .and_then(|n| n.checked_add(1)?.checked_mul(8))
+                        .ok_or_else(|| error("Wasm tuple too large"))?;
+                    tuple_slots.insert((block, index), reserve(&mut frame, bytes)?);
+                }
+            }
+        }
+        if frame == size_of::<FrameHeader>() as u32 && !low.safepoints.iter().any(use_site) {
+            frame = 0;
+        }
+        let mut sites = BTreeMap::new();
+        for sp in low.safepoints.iter().filter(|sp| use_site(sp)) {
+            let key = (sp.block as usize, sp.instr as usize);
+            if sites.contains_key(&key) {
+                continue;
+            }
+            let site = u32::try_from(global.sites.len() + 1)
+                .ok()
+                .filter(|&s| s <= beamc_wasm_abi::MAX_SITE_ID)
+                .ok_or_else(|| error("too many Wasm safepoints"))?;
+            sites.insert(key, site);
+            let first_root = global.roots.len();
+            roots_for(sp, &webs, &site_slots[&key], &bs_slots, &mut global.roots);
+            if let Some(SsaInstr::Prim {
+                op: ssa::PrimOp::BsGet { .. } | ssa::PrimOp::BsGetTail,
+                args,
+                ..
+            }) = f.blocks[key.0].instrs.get(key.1)
+            {
+                // The match helper uses the backing binary even at the last
+                // use of its match context.
+                let web = webs.of(args[0]);
+                if web != BS_WEB_NONE {
+                    let byte_offset = bs_slots[web as usize];
+                    if !global.roots[first_root..]
+                        .iter()
+                        .any(|root| root.byte_offset == byte_offset)
+                    {
+                        global.roots.push(RootDesc {
+                            byte_offset,
+                            kind: ROOT_BINARY_MATCH_BASE,
+                        });
+                    }
+                }
+            }
+            let bb = &f.blocks[key.0];
+            let tail = key.1 == bb.instrs.len()
+                && matches!(
+                    bb.term,
+                    SsaTerm::TailCallApply { .. }
+                        | SsaTerm::TailCallFun { .. }
+                        | SsaTerm::TailCallBif { .. }
+                );
+            global.sites.push(SiteDesc {
+                frame_bytes: frame,
+                flags: if tail { SITE_FLAG_TAIL } else { SiteFlags(0) },
+                first_root: first_root as u32,
+                root_count: (global.roots.len() - first_root) as u32,
+                mod_atom: f.mod_atom,
+                fun_atom: f.fun_atom,
+                arity: u32::from(f.arity),
+                line: sp.line,
+            });
+        }
+        Ok(Self {
+            entry,
+            graph,
+            regions,
+            inputs,
+            slotted_inputs,
+            resumes,
+            live,
+            input_slots,
+            site_slots,
+            bs_slots,
+            tuple_slots,
+            sites,
+            frame,
+            returns,
+            elide_reds,
+            webs,
+        })
+    }
+}
+
+fn reserve(frame: &mut u32, bytes: u32) -> Result<u32, CompileError> {
+    let start = *frame;
+    *frame = start
+        .checked_add(bytes)
+        .ok_or_else(|| error("Wasm frame too large"))?;
+    Ok(start)
+}
+
+struct ProgramState<'a> {
+    low: &'a LowProgram,
+    object: Object,
+    xentries: Vec<Option<Func>>,
+    xentry: Sig,
+    links: Vec<ReturnAbi>,
+    literals: Literals,
+    prims: Prims,
+    sites: Vec<SiteDesc>,
+    roots: Vec<RootDesc>,
+    indexes: BTreeMap<u32, usize>,
+    nothrow: Vec<bool>,
+}
+
+impl ProgramState<'_> {
+    fn function(&self, id: FuncId) -> &SsaFunction {
+        &self.low.functions[self.indexes[&id.0]].ssa
+    }
+
+    fn return_abi(&mut self, returns: &[ssa::ValType]) -> ReturnAbi {
+        let params = cps_params(returns.iter().copied().map(ty));
+        let sig = self.object.signature(&params, &[I32]);
+        if let Some(&abi) = self.links.iter().find(|abi| abi.sig == sig) {
+            return abi;
+        }
+        let link =
+            self.object
+                .function(&format!("beamw_link_{}", self.links.len()), &params, &[I32]);
+        let shrink = self.object.import(SYM_STACK_SHRINK, &[I32, I32], &[I32]);
+        let mut b = Code::default();
+        b.get(CTX);
+        b.get(SP);
+        b.call(shrink);
+        b.set(SP);
+        b.get(CTX);
+        b.get(SP);
+        for p in 2..params.len() {
+            b.get(p as u32);
+        }
+        b.get(SP);
+        b.load(I32, CONT);
+        b.return_call_indirect(sig);
+        self.object.define(link, &[], b);
+        let abi = ReturnAbi { sig, link };
+        self.links.push(abi);
+        abi
+    }
+}
+
+pub(super) fn compile(
+    low: &LowProgram,
+    modules: Vec<ModuleReflection>,
+    options: &CompileOptions<'_>,
+) -> Result<Vec<u8>, CompileError> {
+    let (core_reflection, reflection) = ModuleReflection::split(modules);
+    let reflected = reflected_fun_ids_for_low(low, &core_reflection);
+    let mut object = Object::default();
+    let literals = Literals::new(&mut object, &low.literals)?;
+    let xentry = object.signature(&[I32, I32], &[I32]);
+    let indexes: BTreeMap<_, _> = low
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.ssa.id.0, i))
+        .collect();
+    let mut needed = vec![false; low.functions.len()];
+    for id in low
+        .exports
+        .iter()
+        .map(|e| e.3)
+        .chain(low.on_load.iter().copied())
+    {
+        needed[indexes[&id.0]] = true;
+    }
+    for id in reflected {
+        let index = indexes[&id.0];
+        // A specialized worker can share the closure's source MFA. Only
+        // the boxed function implements the dynamically callable FunT ABI.
+        if low.functions[index].ssa.conv == ssa::CallConv::Boxed {
+            needed[index] = true;
+        }
+    }
+    for f in &low.functions {
+        for bb in &f.ssa.blocks {
+            for i in &bb.instrs {
+                if let SsaInstr::MakeFun { callee, .. } = i {
+                    needed[indexes[&callee.0]] = true;
+                }
+            }
+        }
+    }
+    let max_id = indexes
+        .keys()
+        .next_back()
+        .copied()
+        .map_or(0, |id| id as usize + 1);
+    let mut xentries = vec![None; max_id];
+    for (f, needed) in low.functions.iter().zip(needed) {
+        if needed {
+            xentries[f.ssa.id.0 as usize] =
+                Some(object.function(&format!("beamwx_{}", f.ssa.id.0), &[I32, I32], &[I32]));
+        }
+    }
+    let mut global = ProgramState {
+        object,
+        low,
+        xentries,
+        xentry,
+        literals,
+        indexes,
+        links: Vec::new(),
+        prims: Prims::default(),
+        roots: Vec::new(),
+        sites: Vec::new(),
+        nothrow: Vec::new(),
+    };
+    let k_term = global.return_abi(&[ssa::ValType::Term]);
+    let xret = global.object.global_function(SYM_XRET, &[I32, I32], &[I32]);
+    let mut b = Code::default();
+    b.get(CTX);
+    b.get(SP);
+    b.read_x(0, I64);
+    b.get(SP);
+    b.load(I32, CONT);
+    b.return_call_indirect(k_term.sig);
+    global.object.define(xret, &[], b);
+    let plans = low
+        .functions
+        .iter()
+        .map(|f| PlannedFunction::new(&mut global, f))
+        .collect::<Result<Vec<_>, _>>()?;
+    global.nothrow = ops::nothrow(low, plans.iter().map(|plan| plan.frame));
+    for (f, plan) in low.functions.iter().zip(&plans) {
+        emit_function(&mut global, &plans, f, plan)?;
+    }
+    let ProgramState {
+        mut object,
+        xentries,
+        sites,
+        roots,
+        literals,
+        prims,
+        ..
+    } = global;
+    tables::emit_tables(
+        &mut object,
+        low,
+        &reflection,
+        options,
+        TableInputs {
+            xentries: &xentries,
+            xret,
+            sites: &sites,
+            roots: &roots,
+            literals: &literals,
+            prims,
+        },
+    )?;
+    Ok(object.finish())
+}
+
+impl Code {
+    fn get(&mut self, local: u32) {
+        self.byte(0x20);
+        self.u32(local);
+    }
+
+    fn set(&mut self, local: u32) {
+        self.byte(0x21);
+        self.u32(local);
+    }
+
+    fn tee(&mut self, local: u32) {
+        self.byte(0x22);
+        self.u32(local);
+    }
+
+    fn load(&mut self, ty: V, offset: u32) {
+        let (opcode, align) = match ty {
+            I32 => (0x28, 2),
+            I64 => (0x29, 3),
+            F64 => (0x2b, 3),
+        };
+        self.byte(opcode);
+        self.u32(align);
+        self.u32(offset);
+    }
+
+    fn store(&mut self, ty: V, offset: u32) {
+        let (opcode, align) = match ty {
+            I32 => (0x36, 2),
+            I64 => (0x37, 3),
+            F64 => (0x39, 3),
+        };
+        self.byte(opcode);
+        self.u32(align);
+        self.u32(offset);
+    }
+
+    fn const_i32(&mut self, value: u32) {
+        self.byte(0x41);
+        self.i32(value as i32);
+    }
+
+    fn const_i64(&mut self, bits: u64) {
+        self.byte(0x42);
+        self.i64(bits as i64);
+    }
+
+    fn ctx_load(&mut self, typ: V, offset: i32) {
+        self.get(CTX);
+        self.load(typ, offset as u32);
+    }
+
+    fn x_address(&mut self, index: usize) -> u32 {
+        self.get(CTX);
+        if index < CTX_X_REG_COUNT {
+            CTX_OFF_X_REGS as u32 + index as u32 * 8
+        } else {
+            self.load(I32, CTX_OFF_X_EXTRA as u32);
+            ((index - CTX_X_REG_COUNT) * 8) as u32
+        }
+    }
+
+    fn read_x(&mut self, index: usize, typ: V) {
+        let offset = self.x_address(index);
+        self.load(typ, offset);
+    }
+
+    fn open(&mut self, opcode: u8) {
+        self.byte(opcode);
+        self.byte(0x40); // empty block type
+    }
+
+    fn failure_values(&mut self, returns: &[ssa::ValType]) {
+        for &typ in returns {
+            match typ {
+                ssa::ValType::Term => self.const_i64(TERM_THE_NON_VALUE),
+                ssa::ValType::I64 | ssa::ValType::RawHeapPtr => self.const_i64(0),
+                ssa::ValType::Bool => self.const_i32(0),
+                ssa::ValType::F64 => {
+                    self.byte(0x44);
+                    self.raw(&0u64.to_le_bytes());
+                }
+            }
+        }
+    }
+
+    fn publish(&mut self, site: u32) {
+        self.get(SP);
+        self.const_i32(site);
+        self.store(I32, SITE);
+        self.publish_parent();
+    }
+
+    fn publish_parent(&mut self) {
+        self.get(CTX);
+        self.get(SP);
+        self.store(I32, CTX_OFF_SAVED_SP as u32);
+        self.get(CTX);
+        self.get(SP);
+        self.load(I32, SITE);
+        self.store(I32, CTX_OFF_SAVED_PC as u32);
+    }
+}
+
+fn emit_function<'a>(
+    global: &mut ProgramState<'a>,
+    plans: &[PlannedFunction],
+    low: &'a LowFunction,
+    plan: &PlannedFunction,
+) -> Result<(), CompileError> {
+    let f = &low.ssa;
+    let mut b = Code::default();
+    let pcount = f.param_types.len() as u32 + 2;
+    if plan.frame != 0 {
+        let grow = global
+            .object
+            .import(SYM_STACK_GROW, &[I32, I32, I32, I32], &[I32]);
+        b.get(SP);
+        b.const_i32(plan.frame);
+        b.byte(0x6b); // i32.sub
+        b.tee(pcount);
+        b.ctx_load(I32, CTX_OFF_STACK_LIMIT);
+        b.byte(0x49); // i32.lt_u
+        b.get(SP);
+        b.const_i32(plan.frame);
+        b.byte(0x49);
+        b.byte(0x72); // i32.or, detect subtraction wraparound
+        b.open(0x04);
+        b.publish_parent();
+        b.get(CTX);
+        b.get(SP);
+        b.const_i32(plan.frame);
+        b.table_index(plan.returns.link);
+        b.call(grow);
+        b.tee(pcount);
+        b.byte(0x45);
+        b.open(0x04);
+        b.get(CTX);
+        b.get(SP);
+        b.failure_values(&f.ret_types);
+        b.get(SP);
+        b.load(I32, CONT);
+        b.return_call_indirect(plan.returns.sig);
+        b.byte(0x0b);
+        b.byte(0x0b);
+    }
+    b.get(CTX);
+    b.get(if plan.frame == 0 { SP } else { pcount });
+    for p in 2..pcount {
+        b.get(p);
+    }
+    assert_eq!(plan.inputs[0].len(), f.param_types.len());
+    b.return_call(plan.regions[0].unwrap());
+    let locals: &[_] = if plan.frame == 0 { &[] } else { &[I32] };
+    global.object.define(plan.entry, locals, b);
+
+    if let Some(xentry) = global.xentries[f.id.0 as usize] {
+        if f.param_types.iter().any(|&t| t != ssa::ValType::Term)
+            || f.ret_types != [ssa::ValType::Term]
+        {
+            return Err(error("Wasm dynamic entry has an unboxed signature"));
+        }
+        let mut b = Code::default();
+        b.get(CTX);
+        b.get(SP);
+        for (x, _) in f.param_types.iter().enumerate() {
+            b.read_x(x, I64);
+        }
+        b.return_call(plan.entry);
+        global.object.define(xentry, &[], b);
+    }
+
+    let constant = lower_rt::const_table(f);
+    for &region in &plan.graph.entries {
+        let node = &plan.graph.nodes[region];
+        let params = if node.resumes {
+            match &f.blocks[node.block].instrs[node.start - 1] {
+                SsaInstr::CallDirect { callee, .. } => global.function(*callee).ret_types.len(),
+                _ => 1,
+            }
+        } else if plan.slotted_inputs[region] {
+            0
+        } else {
+            plan.inputs[region].len()
+        };
+        let param_count = 2 + params;
+        let temp = param_count as u32;
+        let mut emitter = Emitter {
+            global,
+            f,
+            plans,
+            plan,
+            region,
+            b: Code::default(),
+            param_count,
+            local_indices: BTreeMap::new(),
+            local_types: SCRATCH_LOCALS.to_vec(),
+            labels: Vec::new(),
+            switch_defaults: Vec::new(),
+            work: Vec::new(),
+            block: node.block,
+            index: node.start,
+            node: region,
+            i32_temp: temp,
+            i32_aux: temp + 1,
+            i64_temp: temp + 2,
+            i64_aux: temp + 3,
+            f64_temp: temp + 4,
+            result_local: temp + 5,
+            constant: &constant,
+        };
+        if !node.resumes {
+            for (i, &val) in plan.inputs[region].iter().enumerate() {
+                if plan.slotted_inputs[region] {
+                    if let Some(off) = plan.input_slots[val.0 as usize] {
+                        emitter.b.get(SP);
+                        emitter.b.load(ty(emitter.val(val)), off);
+                        emitter.put(val);
+                    }
+                } else {
+                    emitter.b.get(i as u32 + 2);
+                    emitter.put(val);
+                }
+            }
+        }
+        emitter.work.push(Work::Tree(region));
+        emitter.emit_regions()?;
+        if param_count + emitter.local_types.len() > MAX_WASM_LOCALS {
+            return Err(CompileError::new(
+                "wasm",
+                format!(
+                    "function {:?}, region {region} exceeds {MAX_WASM_LOCALS} Wasm locals",
+                    f.id
+                ),
+            ));
+        }
+        emitter.b.byte(0x00); // structured branches exhaust the region
+        emitter.global.object.define(
+            plan.regions[region].unwrap(),
+            &emitter.local_types,
+            emitter.b,
+        );
+
+        if let Some(resume) = plan.resumes[region] {
+            let SsaInstr::RedsCheck { cost } = f.blocks[node.block].instrs[node.start] else {
+                unreachable!("only reduction sites use a retry continuation");
+            };
+            let mut b = Code::default();
+            b.get(CTX);
+            b.ctx_load(I64, CTX_OFF_REDS_LEFT);
+            b.const_i64(u64::from(cost));
+            b.byte(0x7c); // i64.add
+            b.store(I64, CTX_OFF_REDS_LEFT as u32);
+            if plan.slotted_inputs[region] {
+                for &value in &plan.inputs[region] {
+                    if let Some(offset) = plan.input_slots[value.0 as usize] {
+                        b.get(SP);
+                        reload_value(&mut b, f, plan, (node.block, node.start), value);
+                        b.store(ty(lower_rt::val_type(f, value)), offset);
+                    }
+                }
+            }
+            b.get(CTX);
+            b.get(SP);
+            if !plan.slotted_inputs[region] {
+                for &val in &plan.inputs[region] {
+                    reload_value(&mut b, f, plan, (node.block, node.start), val);
+                }
+            }
+            b.return_call(plan.regions[region].unwrap());
+            global.object.define(resume, &[], b);
+        }
+    }
+    Ok(())
+}
+
+fn spill_offset(values: &[ValId], val: ValId) -> u32 {
+    let slot = values.binary_search(&val).expect("safepoint spill slot");
+    size_of::<FrameHeader>() as u32 + slot as u32 * 8
+}
+
+fn reload_value(
+    b: &mut Code,
+    f: &SsaFunction,
+    plan: &PlannedFunction,
+    site: (usize, usize),
+    value: ValId,
+) {
+    b.get(SP);
+    let web = plan.webs.of(value);
+    if web != BS_WEB_NONE {
+        b.const_i32(plan.bs_slots[web as usize]);
+        b.byte(0x6a);
+        b.byte(0xad); // i64.extend_i32_u
+    } else {
+        let off = spill_offset(&plan.site_slots[&site], value);
+        b.load(ty(lower_rt::val_type(f, value)), off);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Check {
+    None,
+    /// The instruction left an i32 predicate indicating failure.
+    Fail(Option<BlockId>),
+}
+
+enum Work<'a> {
+    Tree(NodeId),
+    Node(NodeId),
+    Body(NodeId),
+    OpenBlock(NodeId),
+    End,
+    Else,
+    Edge(NodeId, &'a [ValId]),
+    SwitchDefault,
+    EndSwitchDefault,
+    SparseSplit(
+        Rc<[SwitchArm<'a>]>,
+        core::ops::Range<usize>,
+        core::ops::Range<usize>,
+        u64,
+        NodeId,
+        &'a [ValId],
+    ),
+    Sparse(
+        Rc<[SwitchArm<'a>]>,
+        core::ops::Range<usize>,
+        NodeId,
+        &'a [ValId],
+    ),
+}
+
+struct SwitchArm<'a> {
+    key: u64,
+    target: NodeId,
+    args: &'a [ValId],
+}
+
+struct Emitter<'a, 'state> {
+    global: &'state mut ProgramState<'a>,
+    f: &'a SsaFunction,
+    plans: &'state [PlannedFunction],
+    plan: &'state PlannedFunction,
+    region: NodeId,
+    block: usize,
+    index: usize,
+    node: NodeId,
+    param_count: usize,
+    local_indices: BTreeMap<ValId, u32>,
+    local_types: Vec<V>,
+    b: Code,
+    labels: Vec<Option<NodeId>>,
+    switch_defaults: Vec<usize>,
+    work: Vec<Work<'a>>,
+    i32_temp: u32,
+    i32_aux: u32,
+    i64_temp: u32,
+    i64_aux: u32,
+    f64_temp: u32,
+    result_local: u32,
+    constant: &'state [Option<u64>],
+}
+
+impl<'a> Emitter<'a, '_> {
+    fn val(&self, val: ValId) -> ssa::ValType {
+        lower_rt::val_type(self.f, val)
+    }
+
+    /// Regions own their locals. Register values at emission time so this also
+    /// covers continuation reloads, phi copies and operands used only on edges.
+    fn value_local(&mut self, val: ValId) -> u32 {
+        *self.local_indices.entry(val).or_insert_with(|| {
+            let index = self.param_count + self.local_types.len();
+            self.local_types.push(ty(lower_rt::val_type(self.f, val)));
+            index as u32
+        })
+    }
+
+    fn get(&mut self, val: ValId) {
+        let web = self.plan.webs.of(val);
+        if web == BS_WEB_NONE {
+            let local = self.value_local(val);
+            self.b.get(local);
+        } else {
+            reload_value(
+                &mut self.b,
+                self.f,
+                self.plan,
+                (self.block, self.index),
+                val,
+            );
+        }
+    }
+
+    fn put(&mut self, val: ValId) {
+        if self.plan.webs.of(val) == BS_WEB_NONE {
+            let local = self.value_local(val);
+            self.b.set(local);
+        } else {
+            self.b.byte(0x1a); // drop, the match context is in its web's static slot
+        }
+    }
+
+    fn temp(&self, typ: V) -> u32 {
+        match typ {
+            I32 => self.i32_temp,
+            I64 => self.i64_temp,
+            F64 => self.f64_temp,
+        }
+    }
+
+    fn open(&mut self, opcode: u8, label: Option<NodeId>) {
+        self.b.open(opcode);
+        self.labels.push(label);
+    }
+
+    fn emit_regions(&mut self) -> Result<(), CompileError> {
+        while let Some(action) = self.work.pop() {
+            match action {
+                Work::Tree(id) => {
+                    if self.plan.graph.loops[id] {
+                        self.open(0x03, Some(id));
+                        self.work.push(Work::End);
+                    }
+                    let merges = &self.plan.graph.merges[id];
+                    for &merge in merges.iter().rev() {
+                        self.work.push(Work::Tree(merge));
+                        self.work.push(Work::End);
+                    }
+                    self.work.push(Work::Node(id));
+                    for &merge in merges {
+                        self.work.push(Work::OpenBlock(merge));
+                    }
+                }
+                Work::OpenBlock(id) => self.open(0x02, Some(id)),
+                Work::Node(id) => {
+                    self.work.push(Work::Body(id));
+                    let node = &self.plan.graph.nodes[id];
+                    if node.resumes {
+                        self.block = node.block;
+                        self.index = node.start - 1;
+                        self.node = id;
+                        let check =
+                            self.continuation(&self.f.blocks[node.block].instrs[self.index]);
+                        self.check(check);
+                    }
+                }
+                Work::Body(id) => self.body(id)?,
+                Work::End => {
+                    self.labels.pop().expect("balanced region blocks");
+                    self.b.byte(0x0b);
+                }
+                Work::Else => self.b.byte(0x05),
+                Work::SwitchDefault => {
+                    self.b.byte(0x0c);
+                    self.b
+                        .u32((self.labels.len() - 1 - self.switch_defaults.last().unwrap()) as u32);
+                }
+                Work::EndSwitchDefault => {
+                    self.switch_defaults.pop().expect("switch default scope");
+                    self.labels.pop().expect("switch default label");
+                    self.b.byte(0x0b);
+                }
+                Work::SparseSplit(arms, lower, upper, key, default, args) => {
+                    if lower.is_empty() {
+                        self.work.push(Work::Sparse(arms, upper, default, args));
+                    } else if upper.is_empty() {
+                        self.work.push(Work::Sparse(arms, lower, default, args));
+                    } else {
+                        self.b.get(self.i64_temp);
+                        self.b.const_i64(key);
+                        self.b.byte(0x54); // i64.lt_u
+                        self.open(0x04, None);
+                        self.work.push(Work::End);
+                        self.work
+                            .push(Work::Sparse(arms.clone(), upper, default, args));
+                        self.work.push(Work::Else);
+                        self.work.push(Work::Sparse(arms, lower, default, args));
+                    }
+                }
+                Work::Edge(id, args) => self.edge(id, args),
+                Work::Sparse(arms, range, default, default_args) => {
+                    self.sparse_switch(arms, range, default, default_args);
+                }
+            }
+        }
+        assert!(self.labels.is_empty());
+        Ok(())
+    }
+
+    fn body(&mut self, id: NodeId) -> Result<(), CompileError> {
+        self.node = id;
+        let n = &self.plan.graph.nodes[id];
+        self.block = n.block;
+        let f = self.f;
+        let bb = &f.blocks[self.block];
+        for (offset, instr) in bb.instrs[n.start..n.end].iter().enumerate() {
+            let index = n.start + offset;
+            self.index = index;
+            if self.plan.sites.contains_key(&(self.block, self.index))
+                && !matches!(
+                    instr,
+                    SsaInstr::RedsCheck { .. }
+                        | SsaInstr::HeapCheck { .. }
+                        | SsaInstr::CmpEq { .. }
+                        | SsaInstr::CmpLt { .. }
+                        | SsaInstr::Prim {
+                            op: ssa::PrimOp::Cmp(_),
+                            ..
+                        }
+                )
+            {
+                let mut operands = Vec::new();
+                lower_rt::instr_uses(instr, &mut operands);
+                self.stress_site(operands);
+            }
+            if splits_call(instr) {
+                self.call(instr, n.next.expect("call continuation"));
+                return Ok(());
+            }
+            let check = self.instruction(instr)?;
+            if let Check::Fail(Some(_)) = check {
+                // Side exits are last in their synthetic CFG node.
+                assert_eq!(index + 1, n.end);
+                self.work
+                    .push(Work::Edge(n.next.expect("side-exit split"), &[]));
+                self.check(check);
+                return Ok(());
+            }
+            self.check(check);
+        }
+        if let Some(next) = n.next {
+            self.work.push(Work::Edge(next, &[]));
+        } else {
+            self.index = bb.instrs.len();
+            if self.plan.sites.contains_key(&(self.block, self.index)) {
+                let mut operands = Vec::new();
+                lower_rt::term_uses(&bb.term, &mut operands);
+                self.stress_site(operands);
+            }
+            self.terminator(&bb.term);
+        }
+        Ok(())
+    }
+
+    fn check(&mut self, check: Check) {
+        match check {
+            Check::None => {}
+            Check::Fail(None) => {
+                self.b.open(0x04);
+                self.propagate();
+                self.b.byte(0x0b);
+            }
+            Check::Fail(Some(block)) => {
+                self.open(0x04, None);
+                self.work.push(Work::End);
+                self.work
+                    .push(Work::Edge(self.plan.graph.starts[block.0 as usize], &[]));
+            }
+        }
+    }
+
+    fn edge(&mut self, id: NodeId, args: &[ValId]) {
+        let n = &self.plan.graph.nodes[id];
+        assert!(
+            !n.resumes,
+            "resumption always uses the typed continuation ABI"
+        );
+        let params = if n.start == 0 {
+            self.f.blocks[n.block].params.as_slice()
+        } else {
+            &[]
+        };
+        assert_eq!(params.len(), args.len(), "Wasm block parameter arity");
+        if self.plan.graph.owner[id] != self.region {
+            if self.plan.slotted_inputs[id] {
+                for (i, &dst) in self.plan.inputs[id].iter().enumerate() {
+                    let src = args.get(i).copied().unwrap_or(dst);
+                    if self.plan.webs.of(dst) == BS_WEB_NONE {
+                        self.b.get(SP);
+                        self.get(src);
+                        let offset =
+                            self.plan.input_slots[dst.0 as usize].expect("region input has a slot");
+                        self.b.store(ty(self.val(dst)), offset);
+                    }
+                }
+            }
+            self.b.get(CTX);
+            self.b.get(SP);
+            if !self.plan.slotted_inputs[id] {
+                for (i, &val) in self.plan.inputs[id].iter().enumerate() {
+                    self.get(args.get(i).copied().unwrap_or(val));
+                }
+            }
+            self.b
+                .return_call(self.plan.regions[id].expect("cross-region target has an entry"));
+        } else {
+            self.parallel_copy(params, args);
+            if let Some(depth) = self
+                .labels
+                .iter()
+                .rev()
+                .position(|label| *label == Some(id))
+            {
+                self.b.byte(0x0c);
+                self.b.u32(depth as u32);
+            } else {
+                self.work.push(Work::Tree(id));
+            }
+        }
+    }
+
+    fn parallel_copy(&mut self, params: &[ValId], args: &[ValId]) {
+        let mut moves: Vec<_> = params
+            .iter()
+            .copied()
+            .zip(args.iter().copied())
+            .filter(|(dst, src)| dst != src && self.plan.webs.of(*dst) == BS_WEB_NONE)
+            .map(|(dst, src)| (dst, Some(src)))
+            .collect();
+        while !moves.is_empty() {
+            if let Some(i) = moves
+                .iter()
+                .position(|&(dst, _)| !moves.iter().any(|&(_, src)| src == Some(dst)))
+            {
+                let (dst, src) = moves.swap_remove(i);
+                if let Some(src) = src {
+                    self.get(src);
+                } else {
+                    self.b.get(self.temp(ty(self.val(dst))));
+                }
+                self.put(dst);
+            } else {
+                // All remaining moves are cycles. Preserve one source to break
+                // a cycle, then complete that cycle before reusing the temporary.
+                let src = moves[0].1.expect("cycle must have an unsaved source");
+                self.get(src);
+                self.b.set(self.temp(ty(self.val(src))));
+                for (_, next) in &mut moves {
+                    if *next == Some(src) {
+                        *next = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn pop_frame(&mut self) {
+        if self.plan.frame != 0 {
+            self.b.get(SP);
+            self.b.const_i32(self.plan.frame);
+            self.b.byte(0x6a);
+            self.b.set(SP);
+        }
+    }
+
+    fn return_to_caller(&mut self, vals: &[ValId]) {
+        self.pop_frame();
+        self.b.get(CTX);
+        self.b.get(SP);
+        for &v in vals {
+            self.get(v);
+        }
+        self.b.get(SP);
+        self.b.load(I32, CONT);
+        self.b.return_call_indirect(self.plan.returns.sig);
+    }
+
+    fn propagate(&mut self) {
+        self.pop_frame();
+        self.b.get(CTX);
+        self.b.get(SP);
+        self.b.failure_values(&self.f.ret_types);
+        self.b.get(SP);
+        self.b.load(I32, CONT);
+        self.b.return_call_indirect(self.plan.returns.sig);
+    }
+
+    fn terminator(&mut self, term: &'a SsaTerm) {
+        match term {
+            SsaTerm::Return(vals) => self.return_to_caller(vals),
+            SsaTerm::Jump { target, args } => {
+                self.edge(self.plan.graph.starts[target.0 as usize], args)
+            }
+            SsaTerm::Branch {
+                cond,
+                then_bb,
+                then_args,
+                else_bb,
+                else_args,
+            } => {
+                self.get(*cond);
+                match self.val(*cond) {
+                    ssa::ValType::Term => {
+                        self.b.const_i64(encode_atom(ATOM_TRUE));
+                        self.b.byte(0x51);
+                    }
+                    ssa::ValType::I64 => {
+                        self.b.byte(0x50);
+                        self.b.byte(0x45);
+                    }
+                    ssa::ValType::Bool => {}
+                    _ => unreachable!("verified LowSSA branch condition"),
+                }
+                self.open(0x04, None);
+                self.work.push(Work::End);
+                self.work.push(Work::Edge(
+                    self.plan.graph.starts[else_bb.0 as usize],
+                    else_args,
+                ));
+                self.work.push(Work::Else);
+                self.work.push(Work::Edge(
+                    self.plan.graph.starts[then_bb.0 as usize],
+                    then_args,
+                ));
+            }
+            SsaTerm::Switch {
+                val,
+                kind,
+                cases,
+                default,
+                default_args,
+            } => {
+                self.switch(
+                    *val,
+                    *kind,
+                    cases,
+                    self.plan.graph.starts[default.0 as usize],
+                    default_args,
+                );
+            }
+            SsaTerm::TailCallDirect { callee, args } if *callee == self.f.id => self.edge(0, args),
+            SsaTerm::TailCallDirect { callee, args } => {
+                self.pop_frame();
+                self.b.get(CTX);
+                self.b.get(SP);
+                for &arg in args {
+                    self.get(arg);
+                }
+                self.b
+                    .return_call(self.plans[self.global.indexes[&callee.0]].entry);
+            }
+            SsaTerm::Raise { class, reason } => {
+                self.save_site();
+                let helper =
+                    self.helper(beamc_wasm_abi::Helper::Raise, SYM_RAISE, &[I32, I64, I64]);
+                self.b.get(CTX);
+                self.b.const_i64(*class);
+                self.get(*reason);
+                self.b.call(helper);
+                self.b.byte(0x1a);
+                self.propagate();
+            }
+            SsaTerm::TailCallApply {
+                mod_val,
+                fun_val,
+                args,
+            } => {
+                self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, None);
+            }
+            SsaTerm::TailCallFun { fun_val, args } => {
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, None)
+            }
+            SsaTerm::TailCallBif {
+                mod_atom,
+                fun_atom,
+                args,
+            } => {
+                self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, None);
+            }
+            SsaTerm::Unreachable => self.b.byte(0x00),
+        }
+    }
+}
+
+impl<'a> Emitter<'a, '_> {
+    fn switch(
+        &mut self,
+        value: ValId,
+        kind: ssa::SwitchKind,
+        cases: &'a [ssa::SwitchCase],
+        default: NodeId,
+        default_args: &'a [ValId],
+    ) {
+        if cases.is_empty() {
+            self.edge(default, default_args);
+            return;
+        }
+        let mut arms: Vec<_> = cases
+            .iter()
+            .map(|case| SwitchArm {
+                key: match (kind, case.key) {
+                    (ssa::SwitchKind::TupleArity, ssa::SwitchKey::Small(n)) => n as u64,
+                    (ssa::SwitchKind::TupleArity, ssa::SwitchKey::Atom(_)) => {
+                        unreachable!("invalid tuple arity")
+                    }
+                    (_, ssa::SwitchKey::Atom(atom)) => encode_atom(atom),
+                    (_, ssa::SwitchKey::Small(n)) => encode_small(n).expect("switch immediate"),
+                },
+                target: self.plan.graph.starts[case.target.0 as usize],
+                args: &case.args,
+            })
+            .collect();
+        // Ordering signed small keys by their encoded unsigned words would
+        // split a dense range that crosses zero into two distant ranges.
+        let signed_small = kind == ssa::SwitchKind::Exact
+            && arms.iter().all(|a| a.key & TAG_SMALL_MASK == TAG_SMALL);
+        if signed_small {
+            for arm in &mut arms {
+                arm.key ^= 1 << 63;
+            }
+        }
+        arms.sort_unstable_by_key(|a| a.key);
+        self.get(value);
+        if kind == ssa::SwitchKind::TupleArity {
+            self.b.byte(0xa7); // i32.wrap_i64
+            self.b.const_i32(!(TAG_PRIMARY_MASK as u32));
+            self.b.byte(0x71);
+            self.b.load(I64, 0);
+            self.b.const_i64(u64::from(HDR_ARITY_SHIFT));
+            self.b.byte(0x88); // i64.shr_u
+        } else if signed_small {
+            self.b.const_i64(1 << 63);
+            self.b.byte(0x85); // i64.xor
+        }
+        self.b.set(self.i64_temp);
+
+        let stride = match kind {
+            ssa::SwitchKind::TupleArity => 1,
+            ssa::SwitchKind::Exact if arms.iter().all(|a| a.key & TAG_SMALL_MASK == TAG_SMALL) => {
+                1 << SMALL_SHIFT
+            }
+            ssa::SwitchKind::Exact if arms.iter().all(|a| a.key & TAG_IMMED2_MASK == TAG_ATOM) => {
+                1 << IMMED2_SHIFT
+            }
+            ssa::SwitchKind::Exact => 0,
+        };
+        let first = arms[0].key;
+        let span = arms.last().unwrap().key - first;
+        if arms.len() >= 3
+            && stride > 0
+            && span / stride < arms.len() as u64 * 2
+            && span / stride <= 4096
+        {
+            self.open(0x02, None); // default
+            for _ in &arms {
+                self.open(0x02, None);
+            }
+            self.b.get(self.i64_temp);
+            self.b.const_i64(first);
+            self.b.byte(0x7d); // i64.sub
+            self.b.tee(self.i64_aux);
+            self.b.const_i64(span);
+            self.b.byte(0x56); // i64.gt_u
+            if stride > 1 {
+                self.b.get(self.i64_aux);
+                self.b.const_i64(stride - 1);
+                self.b.byte(0x83);
+                self.b.byte(0x50);
+                self.b.byte(0x45);
+                self.b.byte(0x72);
+            }
+            self.b.byte(0x0d); // br_if default
+            self.b.u32(arms.len() as u32);
+            self.b.get(self.i64_aux);
+            self.b.const_i64(u64::from(stride.trailing_zeros()));
+            self.b.byte(0x88);
+            self.b.byte(0xa7);
+            let mut table = vec![arms.len() as u32; (span / stride) as usize + 1];
+            for (i, arm) in arms.iter().enumerate() {
+                table[((arm.key - first) / stride) as usize] = i as u32;
+            }
+            self.b.byte(0x0e);
+            self.b.u32(table.len() as u32);
+            for index in table {
+                self.b.u32(index);
+            }
+            self.b.u32(arms.len() as u32);
+            self.work.push(Work::Edge(default, default_args));
+            self.work.push(Work::End);
+            for arm in arms.iter().rev() {
+                self.work.push(Work::Edge(arm.target, arm.args));
+                self.work.push(Work::End);
+            }
+        } else {
+            let count = arms.len();
+            self.switch_defaults.push(self.labels.len());
+            self.open(0x02, None);
+            self.work.push(Work::Edge(default, default_args));
+            self.work.push(Work::EndSwitchDefault);
+            self.work.push(Work::Sparse(
+                Rc::from(arms),
+                0..count,
+                default,
+                default_args,
+            ));
+        }
+    }
+
+    fn sparse_switch(
+        &mut self,
+        arms: Rc<[SwitchArm<'a>]>,
+        range: core::ops::Range<usize>,
+        default: NodeId,
+        default_args: &'a [ValId],
+    ) {
+        let middle = range.start + range.len() / 2;
+        let arm = &arms[middle];
+        self.b.get(self.i64_temp);
+        self.b.const_i64(arm.key);
+        self.b.byte(0x51);
+        self.open(0x04, None);
+        self.work.push(Work::End);
+        // Keep exactly one default edge in the CFG. Binary leaves jump to
+        // a local default label instead of emitting the successor repeatedly.
+        if range.len() > 1 {
+            let lower = range.start..middle;
+            let upper = middle + 1..range.end;
+            self.work.push(Work::SparseSplit(
+                arms.clone(),
+                lower,
+                upper,
+                arm.key,
+                default,
+                default_args,
+            ));
+        } else {
+            self.work.push(Work::SwitchDefault);
+        }
+        self.work.push(Work::Else);
+        self.work.push(Work::Edge(arm.target, arm.args));
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Dynamic {
+    Bif(u32, u32),
+    Apply(ValId, ValId),
+    Fun(ValId),
+}
+
+impl Emitter<'_, '_> {
+    fn helper(&mut self, class: beamc_wasm_abi::Helper, name: &str, inputs: &[V]) -> Func {
+        if class.class() != beamc_wasm_abi::HelperClass::Leaf {
+            assert!(
+                self.plan.sites.contains_key(&(self.block, self.index)),
+                "{name} at a non-safepoint (function {:?}, block {}, instruction {})",
+                self.f.id,
+                self.block,
+                self.index
+            );
+        }
+        self.global.object.import(name, inputs, &[I64])
+    }
+
+    fn spill(&mut self, val: ValId) {
+        if self.plan.webs.of(val) == BS_WEB_NONE {
+            self.b.get(SP);
+            self.get(val);
+            self.b.store(
+                ty(self.val(val)),
+                spill_offset(&self.plan.site_slots[&(self.block, self.index)], val),
+            );
+        }
+    }
+
+    fn reload(&mut self, val: ValId) {
+        if self.plan.webs.of(val) == BS_WEB_NONE {
+            reload_value(
+                &mut self.b,
+                self.f,
+                self.plan,
+                (self.block, self.index),
+                val,
+            );
+            self.put(val);
+        }
+    }
+
+    fn site_roots(&self) -> &[(ValId, GcRootKind)] {
+        let roots = &self.global.low.functions[self.global.indexes[&self.f.id.0]].safepoints;
+        let at = roots
+            .partition_point(|r| (r.block as usize, r.instr as usize) < (self.block, self.index));
+        &roots[at].roots
+    }
+
+    fn save_site(&mut self) {
+        let site = self.plan.sites[&(self.block, self.index)];
+        let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
+        let at = low
+            .safepoints
+            .partition_point(|r| (r.block as usize, r.instr as usize) < (self.block, self.index));
+        for &(root, _) in &low.safepoints[at].roots {
+            self.spill(root);
+        }
+        self.b.publish(site);
+    }
+
+    fn return_if_block(&mut self) {
+        self.b.tee(self.result_local);
+        self.b.const_i64(BLOCK);
+        self.b.byte(0x51);
+        self.b.open(0x04);
+        self.b.const_i32(EXEC_SUSPENDED as u32);
+        self.b.byte(0x0f);
+        self.b.byte(0x0b);
+    }
+
+    fn after_helper(&mut self) {
+        self.return_if_block();
+        let n = self.site_roots().len();
+        for i in 0..n {
+            let (root, _) = self.site_roots()[i];
+            self.reload(root);
+        }
+    }
+
+    fn raise(&mut self, class: u64, reason: u64) {
+        self.save_site();
+        let helper = self.helper(beamc_wasm_abi::Helper::Raise, SYM_RAISE, &[I32, I64, I64]);
+        self.b.get(CTX);
+        self.b.const_i64(class);
+        self.b.const_i64(reason);
+        self.b.call(helper);
+        self.after_helper();
+    }
+
+    fn bump(&mut self, words: u32) {
+        let ins = &self.f.blocks[self.block].instrs[self.index];
+        assert!(
+            words <= lower_rt::alloc_words(self.f, ins),
+            "bump exceeds LowSSA reservation"
+        );
+        self.b.ctx_load(I32, CTX_OFF_HEAP_TOP);
+        self.b.tee(self.i32_temp);
+        self.b.get(CTX);
+        self.b.get(self.i32_temp);
+        self.b.const_i32(words * 8);
+        self.b.byte(0x6a);
+        self.b.store(I32, CTX_OFF_HEAP_TOP as u32);
+    }
+
+    fn xargs(&mut self, args: &[ValId]) {
+        if args.len() > CTX_X_REG_COUNT {
+            let helper = self
+                .global
+                .object
+                .import(SYM_ENSURE_X_EXTRA, &[I32], &[I64]);
+            self.b.get(CTX);
+            self.b.call(helper);
+            self.b.byte(0x1a);
+        }
+        for (i, &val) in args.iter().enumerate() {
+            let offset = self.b.x_address(i);
+            self.get(val);
+            let typ = ty(self.val(val));
+            if typ == I32 {
+                self.b.byte(0xad); // zero the upper half of the term slot
+            }
+            self.b.store(if typ == I32 { I64 } else { typ }, offset);
+        }
+    }
+
+    fn install_continuation(&mut self, node: NodeId) {
+        for &val in &self.plan.live[node] {
+            self.spill(val);
+        }
+        self.b.get(SP);
+        self.b
+            .table_index(self.plan.regions[node].expect("call continuation entry"));
+        self.b.store(I32, CONT);
+    }
+
+    fn continuation(&mut self, instr: &SsaInstr) -> Check {
+        for &val in &self.plan.live[self.node] {
+            self.reload(val);
+        }
+        let (exc, ret_type) = match instr {
+            SsaInstr::CallDirect {
+                callee, dsts, exc, ..
+            } => {
+                for (i, &val) in dsts.iter().enumerate() {
+                    self.b.get(i as u32 + 2);
+                    self.put(val);
+                }
+                let index = self.global.indexes[&callee.0];
+                if self.global.nothrow[index] {
+                    return Check::None;
+                }
+                (
+                    *exc,
+                    self.global.function(*callee).ret_types.first().copied(),
+                )
+            }
+            SsaInstr::CallBif { dst, exc, .. }
+            | SsaInstr::CallFun { dst, exc, .. }
+            | SsaInstr::CallApply { dst, exc, .. } => {
+                self.b.get(2);
+                self.put(*dst);
+                (*exc, Some(ssa::ValType::Term))
+            }
+            SsaInstr::RecvWait { timeout_bb, .. } => {
+                if let Some(timeout) = timeout_bb {
+                    self.b.get(2);
+                    self.b.byte(0x50);
+                    self.b.byte(0x45);
+                    return Check::Fail(Some(*timeout));
+                }
+                return Check::None;
+            }
+            _ => unreachable!("typed continuation must follow a splitting instruction"),
+        };
+        if ret_type == Some(ssa::ValType::Term) {
+            self.b.get(2);
+            self.b.const_i64(TERM_THE_NON_VALUE);
+            self.b.byte(0x51);
+        } else {
+            self.b.ctx_load(I64, CTX_OFF_EXC_CLASS);
+            self.b.byte(0x50);
+            self.b.byte(0x45);
+        }
+        Check::Fail(exc)
+    }
+
+    fn call(&mut self, instr: &SsaInstr, resume: NodeId) {
+        use beamc_wasm_abi::Helper;
+        match instr {
+            SsaInstr::CallDirect { callee, args, .. } => {
+                self.install_continuation(resume);
+                self.save_site();
+                if self.global.function(*callee).ret_types.first() != Some(&ssa::ValType::Term) {
+                    self.b.get(CTX);
+                    self.b.const_i64(EXC_NONE);
+                    self.b.store(I64, CTX_OFF_EXC_CLASS as u32);
+                }
+                self.b.get(CTX);
+                self.b.get(SP);
+                for &arg in args {
+                    self.get(arg);
+                }
+                self.b
+                    .return_call(self.plans[self.global.indexes[&callee.0]].entry);
+            }
+            SsaInstr::CallBif {
+                mod_atom,
+                fun_atom,
+                args,
+                ..
+            } => {
+                self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, Some(resume));
+            }
+            SsaInstr::CallApply {
+                mod_val,
+                fun_val,
+                args,
+                ..
+            } => {
+                self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, Some(resume));
+            }
+            SsaInstr::CallFun { fun_val, args, .. } => {
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, Some(resume));
+            }
+            SsaInstr::RecvWait { timeout, .. } => {
+                self.install_continuation(resume);
+                self.save_site();
+                let helper = self.helper(Helper::RecvWait, SYM_RECV_WAIT, &[I32, I64, I64]);
+                self.b.get(CTX);
+                if let Some(timeout) = timeout {
+                    self.get(*timeout);
+                } else {
+                    self.b.const_i64(TERM_THE_NON_VALUE);
+                }
+                self.b
+                    .const_i64(u64::from(recv_wait_ignores_messages(self.f, self.block)));
+                self.b.call(helper);
+                self.return_if_block();
+                self.b.get(CTX);
+                self.b.get(SP);
+                self.b.get(self.result_local);
+                self.b.return_call(self.plan.regions[resume].unwrap());
+            }
+            _ => unreachable!("only calls and suspend ops need a continuation"),
+        }
+    }
+
+    fn dynamic_call(&mut self, dynamic: Dynamic, args: &[ValId], resume: Option<NodeId>) {
+        use beamc_wasm_abi::Helper;
+        if let Some(resume) = resume {
+            self.install_continuation(resume);
+        }
+        self.save_site();
+        self.xargs(args);
+        let func = match dynamic {
+            Dynamic::Fun(_) => self.helper(Helper::ApplyFun, SYM_APPLY_FUN, &[I32, I64, I64]),
+            _ => self.helper(Helper::ApplyMfa, SYM_APPLY_MFA, &[I32, I64, I64, I64]),
+        };
+        self.b.get(CTX);
+        match dynamic {
+            Dynamic::Fun(fun) => self.get(fun),
+            Dynamic::Apply(module, function) => {
+                self.get(module);
+                self.get(function);
+            }
+            Dynamic::Bif(module, function) => {
+                self.b.const_i64(encode_atom(module));
+                self.b.const_i64(encode_atom(function));
+            }
+        }
+        self.b.const_i64(args.len() as u64);
+        self.b.call(func);
+        self.return_if_block();
+        if resume.is_none() {
+            self.pop_frame();
+        }
+        self.b.get(self.result_local);
+        self.b.byte(0x50);
+        self.b.open(0x04);
+        self.b.get(CTX);
+        self.b.get(SP);
+        self.b.const_i64(TERM_THE_NON_VALUE);
+        if let Some(resume) = resume {
+            self.b.return_call(self.plan.regions[resume].unwrap());
+        } else {
+            self.b.get(SP);
+            self.b.load(I32, CONT);
+            self.b.return_call_indirect(self.plan.returns.sig);
+        }
+        self.b.byte(0x0b);
+        self.b.get(CTX);
+        self.b.get(SP);
+        self.b.get(self.result_local);
+        self.b.byte(0xa7);
+        self.b.return_call_indirect(self.global.xentry);
+    }
+}
+
+fn recv_wait_ignores_messages(f: &SsaFunction, start: usize) -> bool {
+    let mut block = start;
+    for _ in 0..16 {
+        if f.blocks[block]
+            .instrs
+            .iter()
+            .any(|i| matches!(i, SsaInstr::RecvPeek { .. }))
+        {
+            return false;
+        }
+        let SsaTerm::Jump { target, .. } = f.blocks[block].term else {
+            return false;
+        };
+        block = target.0 as usize;
+        if block == start {
+            return true;
+        }
+    }
+    false
+}
+
+impl Emitter<'_, '_> {
+    fn instruction(&mut self, instr: &SsaInstr) -> Result<Check, CompileError> {
+        use beamc_wasm_abi::Helper;
+        match instr {
+            SsaInstr::RedsCheck { cost } => self.reductions(*cost),
+            SsaInstr::HeapCheck { words } => self.heap_check(*words),
+            SsaInstr::MakeFun { dst, callee, free } => {
+                self.save_site();
+                self.xargs(free);
+                let helper = self.helper(Helper::MakeFun, SYM_MAKE_FUN, &[I32, I64, I64, I64]);
+                self.b.get(CTX);
+                self.b
+                    .table_index(self.global.xentries[callee.0 as usize].expect("fun x-entry"));
+                self.b.byte(0xad);
+                let arity = usize::from(self.global.function(*callee).arity) - free.len();
+                self.b.const_i64(arity as u64);
+                self.b.const_i64(free.len() as u64);
+                self.b.call(helper);
+                self.after_helper();
+                self.b.get(self.result_local);
+                self.put(*dst);
+            }
+            SsaInstr::Send {
+                dst,
+                pid,
+                msg,
+                move_unique,
+            } => {
+                self.save_site();
+                let helper = self.helper(Helper::Send, SYM_SEND, &[I32, I64, I64, I64]);
+                self.b.get(CTX);
+                self.get(*pid);
+                self.get(*msg);
+                self.b.const_i64(u64::from(*move_unique));
+                self.b.call(helper);
+                self.after_helper();
+                self.b.get(self.result_local);
+                self.put(*dst);
+                self.b.get(self.result_local);
+                self.b.const_i64(TERM_THE_NON_VALUE);
+                self.b.byte(0x51);
+                return Ok(Check::Fail(None));
+            }
+            SsaInstr::RecvPeek { dst, has_msg } => {
+                self.save_site();
+                let helper = self.helper(Helper::RecvPeek, SYM_RECV_PEEK, &[I32]);
+                self.b.get(CTX);
+                self.b.call(helper);
+                self.after_helper();
+                self.b.get(self.result_local);
+                self.put(*dst);
+                self.b.get(self.result_local);
+                self.b.const_i64(TERM_THE_NON_VALUE);
+                self.b.byte(0x52);
+                self.put(*has_msg);
+            }
+            SsaInstr::RecvRemove => {
+                self.save_site();
+                let helper = self.helper(Helper::RecvRemove, SYM_RECV_REMOVE, &[I32]);
+                self.b.get(CTX);
+                self.b.call(helper);
+                self.after_helper();
+            }
+            SsaInstr::Prim {
+                op,
+                dsts,
+                args,
+                fail,
+            } if lower_rt::bs_inline_class(&self.plan.webs, instr).is_some() => {
+                return self.binary_web(op, dsts, args, *fail);
+            }
+            _ => return self.scalar(instr),
+        }
+        Ok(Check::None)
+    }
+}
+
+impl Emitter<'_, '_> {
+    fn reductions(&mut self, cost: u32) {
+        if self.plan.elide_reds && self.block == 0 && self.index == 0 {
+            return;
+        }
+        assert_eq!(self.plan.graph.nodes[self.node].start, self.index);
+        let resume = self.plan.resumes[self.node].expect("reduction resume");
+        self.b.get(CTX);
+        self.b.ctx_load(I64, CTX_OFF_REDS_LEFT);
+        self.b.const_i64(u64::from(cost));
+        self.b.byte(0x7d);
+        self.b.tee(self.i64_temp);
+        self.b.store(I64, CTX_OFF_REDS_LEFT as u32);
+        self.b.get(self.i64_temp);
+        self.b.const_i64(0);
+        self.b.byte(0x57); // i64.le_s
+        self.b.open(0x04);
+        for &val in &self.plan.live[self.node] {
+            self.spill(val);
+        }
+        self.b.get(SP);
+        self.b.table_index(resume);
+        self.b.store(I32, CONT);
+        self.save_site();
+        let yield_fn = self.helper(beamc_wasm_abi::Helper::Yield, SYM_YIELD, &[I32]);
+        self.b.get(CTX);
+        self.b.call(yield_fn);
+        self.b.byte(0x1a);
+        self.b.const_i32(EXEC_SUSPENDED as u32);
+        self.b.byte(0x0f);
+        self.b.byte(0x0b);
+    }
+
+    fn heap_check(&mut self, words: u32) {
+        self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
+        self.b.byte(0xad);
+        self.b.ctx_load(I32, CTX_OFF_HEAP_TOP);
+        self.b.byte(0xad);
+        self.b.const_i64(u64::from(words) * 8);
+        self.b.byte(0x7c);
+        self.b.byte(0x54); // i64.lt_u
+        self.stress_gc_enabled();
+        self.b.byte(0x72);
+        self.b.open(0x04);
+        self.save_site();
+        let gc_alloc = self.helper(beamc_wasm_abi::Helper::GcAlloc, SYM_GC_ALLOC, &[I32, I64]);
+        self.b.get(CTX);
+        self.b.const_i64(u64::from(words));
+        self.b.call(gc_alloc);
+        self.after_helper();
+        self.b.byte(0x0b);
+    }
+
+    fn stress_gc_enabled(&mut self) {
+        let symbol = self
+            .global
+            .object
+            .import_data(beamc_wasm_abi::SYM_STRESS_FLAGS);
+        self.b.address(symbol, 0);
+        self.b.load(I32, 0);
+        self.b.const_i32(beamc_wasm_abi::STRESS_GC);
+        self.b.byte(0x71);
+    }
+}
+
+impl Emitter<'_, '_> {
+    fn stress_site(&mut self, mut operands: Vec<ValId>) {
+        let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
+        let at = low
+            .safepoints
+            .partition_point(|r| (r.block as usize, r.instr as usize) < (self.block, self.index));
+        let across = &low.safepoints[at].roots;
+        operands.sort_unstable();
+        operands.dedup();
+        operands.retain(|&val| {
+            let t = self.val(val);
+            matches!(t, ssa::ValType::Term | ssa::ValType::RawHeapPtr)
+                && self.plan.webs.of(val) == BS_WEB_NONE
+                && across.binary_search_by_key(&val, |r| r.0).is_err()
+        });
+        self.stress_gc_enabled();
+        self.b.open(0x04);
+        self.save_site();
+
+        let size = operands.len() as u32;
+        if size > 0 {
+            let scratch =
+                self.global
+                    .object
+                    .import(beamc_wasm_abi::SYM_GC_ROOTS, &[I32, I32], &[I32]);
+            self.b.get(CTX);
+            self.b.const_i32(size);
+            self.b.call(scratch);
+            self.b.set(self.i32_aux);
+            for (i, &val) in operands.iter().enumerate() {
+                self.b.get(self.i32_aux);
+                self.get(val);
+                if self.val(val) == ssa::ValType::RawHeapPtr {
+                    self.b.const_i64(TAG_PRIMARY_BOXED);
+                    self.b.byte(0x84); // i64.or
+                    self.b.const_i64(0);
+                    self.get(val);
+                    self.b.const_i64(0);
+                    self.b.byte(0x52); // i64.ne
+                    self.b.byte(0x1b); // select, preserve a null raw pointer
+                }
+                self.b.store(I64, i as u32 * 8);
+            }
+        }
+
+        let collect =
+            self.global
+                .object
+                .import(beamc_wasm_abi::SYM_GC_WITH_ROOTS, &[I32, I32], &[I64]);
+        self.b.get(CTX);
+        self.b.const_i32(size);
+        self.b.call(collect);
+        self.after_helper();
+        for (i, &val) in operands.iter().enumerate() {
+            self.b.get(self.i32_aux);
+            self.b.load(I64, i as u32 * 8);
+            if self.val(val) == ssa::ValType::RawHeapPtr {
+                self.b.const_i64(!TAG_PRIMARY_MASK);
+                self.b.byte(0x83);
+            }
+            self.put(val);
+        }
+        self.b.byte(0x0b);
+    }
+}

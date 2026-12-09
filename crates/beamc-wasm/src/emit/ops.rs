@@ -1,0 +1,1122 @@
+//! Scalar LowSSA operations and synchronous runtime primitives.
+
+use beamc_core::abi_names::PRIM_BRANCH_ONLY;
+use beamc_core::encode::serialize_prim;
+use beamc_core::ssa::{CmpOp, FloatOp, IntBitOp, PrimOp, TypeTest};
+use beamc_wasm_abi::{Helper, SYM_INLINE_BIF, SYM_TYPE_TEST};
+
+use super::*;
+
+const _: () = assert!(ATOM_FALSE == 0 && ATOM_TRUE == 1);
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Arith {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl Arith {
+    fn instruction(self) -> u8 {
+        match self {
+            Self::Add => 0x7c,
+            Self::Sub => 0x7d,
+            Self::Mul => 0x7e,
+        }
+    }
+
+    fn helper(self) -> (Helper, &'static str) {
+        match self {
+            Self::Add => (Helper::BifAdd, SYM_BIF_ADD),
+            Self::Sub => (Helper::BifSub, SYM_BIF_SUB),
+            Self::Mul => (Helper::BifMul, SYM_BIF_MUL),
+        }
+    }
+}
+
+impl Emitter<'_, '_> {
+    pub(super) fn scalar(&mut self, instr: &SsaInstr) -> Result<Check, CompileError> {
+        use SsaInstr::*;
+        match instr {
+            ConstSmall { dst, val } => {
+                match self.val(*dst) {
+                    ssa::ValType::Term => {
+                        self.b.const_i64(
+                            encode_small(*val)
+                                .ok_or_else(|| error("small literal out of range"))?,
+                        );
+                    }
+                    ssa::ValType::I64 => self.b.const_i64(*val as u64),
+                    ssa::ValType::Bool => self.b.const_i32(*val as u32),
+                    _ => return Err(error("invalid small literal type")),
+                }
+                self.put(*dst);
+            }
+            ConstAtom { dst, atom_id } => {
+                self.b.const_i64(encode_atom(*atom_id));
+                self.put(*dst);
+            }
+            ConstNil { dst } => {
+                self.b.const_i64(TERM_NIL);
+                self.put(*dst);
+            }
+            ConstFloatBits { dst, bits } => {
+                match self.val(*dst) {
+                    ssa::ValType::Term => self.float_box(*dst, |e| e.b.const_i64(*bits)),
+                    ssa::ValType::F64 => {
+                        self.b.const_i64(*bits);
+                        self.b.byte(0xbf); // f64.reinterpret_i64
+                        self.put(*dst);
+                    }
+                    _ => return Err(error("invalid float literal type")),
+                }
+            }
+            ConstLiteral { dst, lit } => {
+                self.global.literals.emit(&mut self.b, *lit);
+                self.put(*dst);
+            }
+            BoxI64 { dst, src } => self.box_i64(*dst, *src),
+            UnboxI64 { dst, src, fail } => {
+                self.int_value(*src);
+                self.put(*dst);
+                self.tag_is(*src, TAG_SMALL_MASK, TAG_SMALL);
+                self.b.byte(0x45); // i32.eqz
+                return Ok(Check::Fail(Some(*fail)));
+            }
+            Add {
+                dst,
+                lhs,
+                rhs,
+                overflow,
+            }
+            | Sub {
+                dst,
+                lhs,
+                rhs,
+                overflow,
+            }
+            | Mul {
+                dst,
+                lhs,
+                rhs,
+                overflow,
+            } => {
+                let op = match instr {
+                    Add { .. } => Arith::Add,
+                    Sub { .. } => Arith::Sub,
+                    _ => Arith::Mul,
+                };
+                return Ok(self.arithmetic(op, *dst, *lhs, *rhs, *overflow));
+            }
+            IntDiv {
+                dst,
+                lhs,
+                rhs,
+                fail,
+            }
+            | IntRem {
+                dst,
+                lhs,
+                rhs,
+                fail,
+            } => {
+                return Ok(self.divrem(matches!(instr, IntRem { .. }), *dst, *lhs, *rhs, *fail));
+            }
+            CmpEq { dst, lhs, rhs } | CmpLt { dst, lhs, rhs } => {
+                let lt = matches!(instr, CmpLt { .. });
+                if self.val(*lhs) == ssa::ValType::Term
+                    && (lt || !lower_rt::term_eq_is_pure(self.f, self.constant, instr))
+                {
+                    self.compare_terms(
+                        if lt { CmpOp::Lt } else { CmpOp::EqExact },
+                        *lhs,
+                        *rhs,
+                        false,
+                    );
+                } else {
+                    self.get(*lhs);
+                    self.get(*rhs);
+                    self.b.byte(match (ty(self.val(*lhs)), lt) {
+                        (I32, false) => 0x46, // i32.eq
+                        (I32, true) => 0x49,  // i32.lt_u
+                        (I64, false) => 0x51, // i64.eq
+                        (I64, true) => 0x53,  // i64.lt_s
+                        (F64, false) => 0x61, // f64.eq
+                        (F64, true) => 0x63,  // f64.lt
+                    });
+                }
+                self.put_bool(*dst);
+            }
+            MakeTuple {
+                dst,
+                elems,
+                stack_alloc,
+            } => {
+                let words = u32::try_from(elems.len() + 1).map_err(|_| error("tuple too large"))?;
+                if *stack_alloc {
+                    self.b.get(SP);
+                    self.b
+                        .const_i32(self.plan.tuple_slots[&(self.block, self.index)]);
+                    self.b.byte(0x6a); // i32.add
+                } else {
+                    self.bump(words);
+                }
+                self.b.tee(self.i32_temp);
+                self.b
+                    .const_i64(make_header(HDR_TUPLE, u64::from(words - 1)));
+                self.b.store(I64, 0);
+                for (i, &elem) in elems.iter().enumerate() {
+                    self.b.get(self.i32_temp);
+                    self.get(elem);
+                    self.b.store(I64, (i as u32 + 1) * 8);
+                }
+                let tag = if self.val(*dst) == ssa::ValType::Term {
+                    TAG_PRIMARY_BOXED
+                } else {
+                    0
+                };
+                self.allocated_ptr(*dst, tag);
+            }
+            MakeCons { dst, head, tail } => {
+                self.bump(2);
+                self.b.tee(self.i32_temp);
+                self.get(*head);
+                self.b.store(I64, 0);
+                self.b.get(self.i32_temp);
+                self.get(*tail);
+                self.b.store(I64, 8);
+                self.allocated_ptr(*dst, TAG_PRIMARY_LIST);
+            }
+            TupleGet { dst, tuple, idx } => {
+                self.ptr(*tuple);
+                self.b.load(I64, (idx + 1) * 8);
+                self.put(*dst);
+            }
+            ConsHead { dst, list } | ConsTail { dst, list } => {
+                self.ptr(*list);
+                self.b.load(
+                    I64,
+                    if matches!(instr, ConsHead { .. }) {
+                        0
+                    } else {
+                        8
+                    },
+                );
+                self.put(*dst);
+            }
+            Prim {
+                dsts,
+                op,
+                args,
+                fail,
+            } => return self.scalar_prim(dsts, op, args, *fail),
+            Line { .. } => {}
+            CallDirect { .. }
+            | CallBif { .. }
+            | CallApply { .. }
+            | CallFun { .. }
+            | MakeFun { .. }
+            | Send { .. }
+            | RecvPeek { .. }
+            | RecvWait { .. }
+            | RecvRemove
+            | RedsCheck { .. }
+            | HeapCheck { .. } => {
+                return Err(error("scheduler instruction reached scalar emitter"));
+            }
+        }
+        Ok(Check::None)
+    }
+
+    fn ptr(&mut self, value: ValId) {
+        self.get(value);
+        self.b.byte(0xa7); // i32.wrap_i64
+        if self.val(value) == ssa::ValType::Term {
+            self.b.const_i32(!(TAG_PRIMARY_MASK as u32));
+            self.b.byte(0x71); // i32.and
+        }
+    }
+
+    fn allocated_ptr(&mut self, dst: ValId, tag: u64) {
+        self.b.get(self.i32_temp);
+        self.b.byte(0xad); // i64.extend_i32_u
+        if tag != 0 {
+            self.b.const_i64(tag);
+            self.b.byte(0x84); // i64.or
+        }
+        self.put(dst);
+    }
+
+    fn int_value(&mut self, src: ValId) {
+        self.get(src);
+        if self.val(src) == ssa::ValType::Term {
+            self.b.const_i64(u64::from(SMALL_SHIFT));
+            self.b.byte(0x87); // i64.shr_s
+        }
+    }
+
+    /// Turn the i64 on the operand stack into a tagged small.
+    fn tag_small(&mut self) {
+        self.b.const_i64(u64::from(SMALL_SHIFT));
+        self.b.byte(0x86); // i64.shl
+        self.b.const_i64(TAG_SMALL);
+        self.b.byte(0x84); // i64.or
+    }
+
+    /// Check that the i64 in the local round-trips through a small's payload.
+    fn fits_small(&mut self, local: u32) {
+        self.b.get(local);
+        self.b.const_i64(u64::from(SMALL_SHIFT));
+        self.b.byte(0x86); // i64.shl
+        self.b.const_i64(u64::from(SMALL_SHIFT));
+        self.b.byte(0x87); // i64.shr_s
+        self.b.get(local);
+        self.b.byte(0x51); // i64.eq
+    }
+
+    fn put_bool(&mut self, dst: ValId) {
+        if self.val(dst) == ssa::ValType::Term {
+            self.b.byte(0xad); // i64.extend_i32_u
+            self.b.const_i64(u64::from(IMMED2_SHIFT));
+            self.b.byte(0x86); // i64.shl
+            self.b.const_i64(encode_atom(ATOM_FALSE));
+            self.b.byte(0x84); // i64.or
+        }
+        self.put(dst);
+    }
+
+    fn tag_is(&mut self, value: ValId, mask: u64, tag: u64) {
+        self.get(value);
+        self.b.const_i64(mask);
+        self.b.byte(0x83); // i64.and
+        self.b.const_i64(tag);
+        self.b.byte(0x51); // i64.eq
+    }
+
+    fn box_i64(&mut self, dst: ValId, src: ValId) {
+        self.get(src);
+        self.b.set(self.i64_temp);
+        self.fits_small(self.i64_temp);
+        self.b.open(0x04); // if
+        self.get(src);
+        self.tag_small();
+        self.put(dst);
+        self.b.byte(0x05); // else
+        self.bump(2);
+        self.b.set(self.i32_temp);
+        self.get(src);
+        self.b.const_i64(0);
+        self.b.byte(0x53); // i64.lt_s
+        self.b.set(self.i32_aux);
+
+        self.b.get(self.i32_temp);
+        self.b.const_i64(make_header(HDR_BIGNUM_NEG, 1));
+        self.b.const_i64(make_header(HDR_BIGNUM_POS, 1));
+        self.b.get(self.i32_aux);
+        self.b.byte(0x1b); // select
+        self.b.store(I64, 0);
+        self.b.get(self.i32_temp);
+        self.b.const_i64(0);
+        self.get(src);
+        self.b.byte(0x7d); // i64.sub, unsigned magnitude even for i64::MIN
+        self.get(src);
+        self.b.get(self.i32_aux);
+        self.b.byte(0x1b); // select
+        self.b.store(I64, 8);
+        self.allocated_ptr(dst, TAG_PRIMARY_BOXED);
+        self.b.byte(0x0b); // end
+    }
+
+    fn float_box(&mut self, dst: ValId, bits: impl FnOnce(&mut Self)) {
+        self.bump(2);
+        self.b.tee(self.i32_temp);
+        self.b.const_i64(make_header(HDR_FLOAT, 1));
+        self.b.store(I64, 0);
+        self.b.get(self.i32_temp);
+        bits(self);
+        self.b.store(I64, 8);
+        self.allocated_ptr(dst, TAG_PRIMARY_BOXED);
+    }
+
+    fn i32_operand(&mut self, val: ValId) {
+        self.int_value(val);
+        self.b.byte(0xa7); // i32.wrap_i64
+        self.b.byte(0xac); // i64.extend_i32_s
+        self.int_value(val);
+        self.b.byte(0x51); // i64.eq
+    }
+
+    fn arithmetic(
+        &mut self,
+        op: Arith,
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        overflow: Option<BlockId>,
+    ) -> Check {
+        let tagged = self.val(dst) == ssa::ValType::Term;
+        if !tagged {
+            self.get(lhs);
+            self.get(rhs);
+            self.b.byte(op.instruction());
+            if overflow.is_none() {
+                self.put(dst);
+                return Check::None;
+            }
+            self.b.tee(self.i64_temp);
+            self.put(dst);
+            self.integer_overflow(op, lhs, rhs);
+            return Check::Fail(overflow);
+        }
+
+        self.tag_is(lhs, TAG_SMALL_MASK, TAG_SMALL);
+        self.tag_is(rhs, TAG_SMALL_MASK, TAG_SMALL);
+        self.b.byte(0x71); // i32.and
+        let checked_mul = op == Arith::Mul && overflow.is_some();
+        if op == Arith::Mul && !checked_mul {
+            // Larger inputs go through the existing bignum/float helper.
+            self.i32_operand(lhs);
+            self.i32_operand(rhs);
+            self.b.byte(0x71); // i32.and
+            self.b.byte(0x71); // i32.and
+        }
+        self.b.byte(0x04); // if (result i32)
+        self.b.byte(I32 as u8);
+        self.int_value(lhs);
+        self.int_value(rhs);
+        self.b.byte(op.instruction());
+        self.b.set(self.i64_temp);
+        self.fits_small(self.i64_temp);
+        if checked_mul {
+            self.integer_overflow(op, lhs, rhs);
+            self.b.byte(0x45); // i32.eqz
+            self.b.byte(0x71); // i32.and
+        }
+        self.b.byte(0x05);
+        self.b.const_i32(0);
+        self.b.byte(0x0b);
+        self.b.tee(self.i32_aux);
+        self.b.open(0x04);
+        self.b.get(self.i64_temp);
+        self.tag_small();
+        self.put(dst);
+        if overflow.is_none() {
+            self.b.byte(0x05);
+            let (helper, symbol) = op.helper();
+            self.runtime_arith(helper, symbol, dst, lhs, rhs);
+        }
+        self.b.byte(0x0b);
+        if overflow.is_some() {
+            self.b.get(self.i32_aux);
+            self.b.byte(0x45);
+        } else {
+            self.non_value(dst);
+        }
+        Check::Fail(overflow)
+    }
+
+    fn integer_overflow(&mut self, op: Arith, lhs: ValId, rhs: ValId) {
+        match op {
+            Arith::Add | Arith::Sub => {
+                self.int_value(lhs);
+                self.int_value(rhs);
+                self.b.byte(0x85); // i64.xor
+                if op == Arith::Add {
+                    self.b.const_i64(u64::MAX);
+                    self.b.byte(0x85); // invert for equal operand signs
+                }
+                self.int_value(lhs);
+                self.b.get(self.i64_temp);
+                self.b.byte(0x85); // result sign differs from lhs
+                self.b.byte(0x83); // i64.and
+                self.b.const_i64(0);
+                self.b.byte(0x53); // i64.lt_s
+            }
+            Arith::Mul => {
+                self.i32_operand(lhs);
+                self.i32_operand(rhs);
+                self.b.byte(0x71);
+                self.b.byte(0x04); // if (result i32)
+                self.b.byte(I32 as u8);
+                self.b.const_i32(0);
+                self.b.byte(0x05);
+                // Handle 0 and -1 without dividing. In all other cases,
+                // wrapped_result / rhs differs from lhs exactly on overflow.
+                self.int_value(rhs);
+                self.b.const_i64(0);
+                self.b.byte(0x51);
+                self.b.byte(0x04);
+                self.b.byte(I32 as u8);
+                self.b.const_i32(0);
+                self.b.byte(0x05);
+                self.int_value(rhs);
+                self.b.const_i64(u64::MAX);
+                self.b.byte(0x51);
+                self.b.byte(0x04);
+                self.b.byte(I32 as u8);
+                self.int_value(lhs);
+                self.b.const_i64(i64::MIN as u64);
+                self.b.byte(0x51);
+                self.b.byte(0x05);
+                self.b.get(self.i64_temp);
+                self.int_value(rhs);
+                self.b.byte(0x7f); // i64.div_s
+                self.int_value(lhs);
+                self.b.byte(0x52); // i64.ne
+                self.b.raw(&[0x0b, 0x0b, 0x0b]);
+            }
+        }
+    }
+
+    fn divrem(&mut self, rem: bool, dst: ValId, lhs: ValId, rhs: ValId, fail: BlockId) -> Check {
+        if self.val(dst) == ssa::ValType::Term {
+            let (helper, symbol) = if rem {
+                (Helper::BifRem, SYM_BIF_REM)
+            } else {
+                (Helper::BifIntDiv, SYM_BIF_DIV)
+            };
+            self.runtime_arith(helper, symbol, dst, lhs, rhs);
+            self.non_value(dst);
+            return Check::Fail(Some(fail));
+        }
+
+        self.get(rhs);
+        self.b.const_i64(0);
+        self.b.byte(0x51); // i64.eq
+        if !rem {
+            self.get(lhs);
+            self.b.const_i64(i64::MIN as u64);
+            self.b.byte(0x51);
+            self.get(rhs);
+            self.b.const_i64(u64::MAX);
+            self.b.byte(0x51);
+            self.b.raw(&[0x71, 0x72]); // i32.and; i32.or
+        }
+        self.b.tee(self.i32_aux);
+        self.b.byte(0x45);
+        self.b.open(0x04);
+        self.get(lhs);
+        self.get(rhs);
+        // Wasm rem_s defines MIN % -1 as zero. Only div_s needs the overflow guard.
+        self.b.byte(if rem { 0x81 } else { 0x7f });
+        self.put(dst);
+        self.b.byte(0x0b);
+        self.b.get(self.i32_aux);
+        Check::Fail(Some(fail))
+    }
+
+    fn runtime_arith(&mut self, helper: Helper, symbol: &str, dst: ValId, lhs: ValId, rhs: ValId) {
+        let call = self.helper(helper, symbol, &[I32, I64, I64]);
+        self.save_site();
+        self.b.get(CTX);
+        self.get(lhs);
+        self.get(rhs);
+        self.b.call(call);
+        self.after_helper();
+        self.b.get(self.result_local);
+        self.put(dst);
+    }
+
+    fn non_value(&mut self, val: ValId) {
+        self.get(val);
+        self.b.const_i64(TERM_THE_NON_VALUE);
+        self.b.byte(0x51);
+    }
+
+    fn compare_terms(&mut self, op: CmpOp, lhs: ValId, rhs: ValId, immediate: bool) {
+        if immediate {
+            self.get(lhs);
+            self.get(rhs);
+            self.b.byte(if matches!(op, CmpOp::Ne | CmpOp::NeExact) {
+                0x52
+            } else {
+                0x51
+            });
+            return;
+        }
+
+        self.b.get(CTX);
+        self.get(lhs);
+        self.get(rhs);
+        if matches!(op, CmpOp::EqExact | CmpOp::NeExact) {
+            let call = self.helper(Helper::EqExact, SYM_BIF_EQ_EXACT, &[I32, I64, I64]);
+            self.b.call(call);
+            self.b.byte(0xa7); // i32.wrap_i64 (0 or 1)
+            if op == CmpOp::NeExact {
+                self.b.byte(0x45);
+            }
+        } else {
+            let call = self.helper(Helper::Compare, SYM_BIF_CMP, &[I32, I64, I64, I64]);
+            self.b.const_i64(0);
+            self.b.call(call);
+            self.b.const_i64(0);
+            self.b.byte(match op {
+                CmpOp::Eq => 0x51,
+                CmpOp::Ne => 0x52,
+                CmpOp::Lt => 0x53,
+                CmpOp::Ge => 0x59,
+                _ => unreachable!(),
+            });
+        }
+    }
+
+    fn header_test(&mut self, value: ValId, mask: u64, headers: &[u64]) {
+        self.tag_is(value, TAG_PRIMARY_MASK, TAG_PRIMARY_BOXED);
+        self.b.byte(0x04); // if (result i32)
+        self.b.byte(I32 as u8);
+        self.ptr(value);
+        self.b.load(I64, 0);
+        self.b.const_i64(mask);
+        self.b.byte(0x83);
+        self.b.set(self.i64_aux);
+        for (i, &header) in headers.iter().enumerate() {
+            self.b.get(self.i64_aux);
+            self.b.const_i64(header);
+            self.b.byte(0x51);
+            if i != 0 {
+                self.b.byte(0x72);
+            }
+        }
+        self.b.byte(0x05);
+        self.b.const_i32(0);
+        self.b.byte(0x0b);
+    }
+
+    fn type_test(&mut self, op: TypeTest, value: ValId) {
+        use TypeTest::*;
+        match op {
+            Atom => self.tag_is(value, TAG_IMMED2_MASK, TAG_ATOM),
+            Nil => self.tag_is(value, u64::MAX, TERM_NIL),
+            Boolean => {
+                self.tag_is(value, u64::MAX, encode_atom(ATOM_FALSE));
+                self.tag_is(value, u64::MAX, encode_atom(ATOM_TRUE));
+                self.b.byte(0x72); // i32.or
+            }
+            List | NonEmptyList => {
+                self.tag_is(value, TAG_PRIMARY_MASK, TAG_PRIMARY_LIST);
+                if op == List {
+                    self.tag_is(value, u64::MAX, TERM_NIL);
+                    self.b.byte(0x72);
+                }
+            }
+            Float | Tuple | Map | Function | Reference | AnyNativeRecord => {
+                let headers: &[u64] = match op {
+                    Float => &[HDR_FLOAT],
+                    Tuple => &[HDR_TUPLE],
+                    Map => &[HDR_MAP],
+                    Function => &[HDR_FUN, HDR_EXPORT],
+                    Reference => &[HDR_REF, HDR_EXT_REF, HDR_RESOURCE_BIN],
+                    AnyNativeRecord => &[HDR_NATIVE_RECORD],
+                    _ => unreachable!(),
+                };
+                self.header_test(value, HDR_SUBTAG_MASK, headers);
+            }
+            Integer | Number | Pid | Port => {
+                let (mask, tag, headers): (_, _, &[u64]) = match op {
+                    Integer => (TAG_SMALL_MASK, TAG_SMALL, &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG]),
+                    Number => (
+                        TAG_SMALL_MASK,
+                        TAG_SMALL,
+                        &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG, HDR_FLOAT],
+                    ),
+                    Pid => (TAG_IMMED2_MASK, TAG_PID, &[HDR_EXT_PID]),
+                    Port => (TAG_IMMED2_MASK, TAG_PORT, &[HDR_EXT_PORT]),
+                    _ => unreachable!(),
+                };
+                self.tag_is(value, mask, tag);
+                self.header_test(value, HDR_SUBTAG_MASK, headers);
+                self.b.byte(0x72);
+            }
+            Binary | Bitstring => {
+                let mut payload = Vec::new();
+                serialize_prim(&PrimOp::TypeTest(op), &mut payload);
+                let code = u32::from_le_bytes(payload.try_into().expect("type test payload width"));
+                let call = self.helper(Helper::TypeTest, SYM_TYPE_TEST, &[I32, I64]);
+                self.b.const_i32(code);
+                self.get(value);
+                self.b.call(call);
+                self.b.byte(0xa7);
+            }
+        }
+    }
+
+    fn scalar_prim(
+        &mut self,
+        dsts: &[ValId],
+        op: &PrimOp,
+        args: &[ValId],
+        fail: Option<BlockId>,
+    ) -> Result<Check, CompileError> {
+        match op {
+            PrimOp::TypeTest(kind) => {
+                self.type_test(*kind, args[0]);
+                self.put_bool(dsts[0]);
+            }
+            PrimOp::TestArity(arity) => {
+                self.header_test(
+                    args[0],
+                    u64::MAX,
+                    &[make_header(HDR_TUPLE, u64::from(*arity))],
+                );
+                self.put_bool(dsts[0]);
+            }
+            PrimOp::IsTaggedTuple { arity, tag_atom } => {
+                if *arity == 0 {
+                    self.b.const_i32(0);
+                } else {
+                    self.header_test(
+                        args[0],
+                        u64::MAX,
+                        &[make_header(HDR_TUPLE, u64::from(*arity))],
+                    );
+                    self.b.byte(0x04); // if (result i32)
+                    self.b.byte(I32 as u8);
+                    self.ptr(args[0]);
+                    self.b.load(I64, 8);
+                    self.b.const_i64(encode_atom(*tag_atom));
+                    self.b.byte(0x51);
+                    self.b.byte(0x05);
+                    self.b.const_i32(0);
+                    self.b.byte(0x0b);
+                }
+                self.put_bool(dsts[0]);
+            }
+            PrimOp::Cmp(cmp) => {
+                let immediate =
+                    lower_rt::prim_class(self.constant, op, args) == lower_rt::PrimClass::Pure;
+                self.compare_terms(*cmp, args[0], args[1], immediate);
+                self.put_bool(dsts[0]);
+            }
+            PrimOp::FloatBox => self.float_box(dsts[0], |e| {
+                e.get(args[0]);
+                e.b.byte(0xbd); // i64.reinterpret_f64
+            }),
+            PrimOp::FloatFromTerm | PrimOp::FloatUnbox => {
+                return Ok(self.float_from_term(dsts[0], op, args[0], fail));
+            }
+            PrimOp::FloatArith(float) | PrimOp::FloatArithUnchecked(float) => {
+                self.get(args[0]);
+                if !matches!(float, FloatOp::Neg | FloatOp::Sqrt) {
+                    self.get(args[1]);
+                }
+                self.b.byte(match float {
+                    FloatOp::Add => 0xa0,
+                    FloatOp::Sub => 0xa1,
+                    FloatOp::Mul => 0xa2,
+                    FloatOp::Div => 0xa3,
+                    FloatOp::Neg => 0x9a,
+                    FloatOp::Sqrt => 0x9f,
+                });
+                self.b.tee(self.f64_temp);
+                self.put(dsts[0]);
+                if matches!(op, PrimOp::FloatArith(float) if *float != FloatOp::Neg) {
+                    self.b.get(self.f64_temp);
+                    self.b.byte(0x99); // f64.abs
+                    self.b.const_i64(f64::MAX.to_bits());
+                    self.b.byte(0xbf); // f64.reinterpret_i64
+                    self.b.byte(0x65); // f64.le (also false for NaN)
+                    self.b.byte(0x04); // if (result i32)
+                    self.b.byte(I32 as u8);
+                    self.b.const_i32(0);
+                    self.b.byte(0x05);
+                    self.raise(EXC_ERROR, encode_atom(ATOM_BADARITH));
+                    self.b.const_i32(1);
+                    self.b.byte(0x0b);
+                    return Ok(Check::Fail(fail));
+                }
+            }
+            PrimOp::FloatCmp(cmp) => {
+                self.get(args[0]);
+                self.get(args[1]);
+                self.b.byte(match cmp {
+                    CmpOp::Lt => 0x63,
+                    CmpOp::Ge => 0x66,
+                    _ => return Err(error("unsupported unboxed float comparison")),
+                });
+                self.put_bool(dsts[0]);
+            }
+            PrimOp::FloatTrunc { mod_atom, fun_atom } => {
+                self.get(args[0]);
+                self.b.raw(&[0xfc, 6]); // i64.trunc_sat_f64_s
+                self.b.set(self.i64_temp);
+                self.fits_small(self.i64_temp);
+                self.b.open(0x04);
+                self.b.get(self.i64_temp);
+                self.tag_small();
+                self.put(dsts[0]);
+                self.b.byte(0x05);
+                self.xargs(args);
+                // The operand is raw float bits, so no x register is a root.
+                self.call_primitive(&PrimOp::FloatBox, 0);
+                self.call_inline_bif(*mod_atom, *fun_atom, 1);
+                self.b.get(self.result_local);
+                self.put(dsts[0]);
+                self.b.byte(0x0b);
+                self.non_value(dsts[0]);
+                return Ok(Check::Fail(fail));
+            }
+            PrimOp::IntBitOp(bit) => {
+                self.get(args[0]);
+                let opcode = match bit {
+                    IntBitOp::Band | IntBitOp::Bor | IntBitOp::Bxor => {
+                        self.get(args[1]);
+                        match bit {
+                            IntBitOp::Band => 0x83,
+                            IntBitOp::Bor => 0x84,
+                            _ => 0x85,
+                        }
+                    }
+                    IntBitOp::Bnot => {
+                        self.b.const_i64(u64::MAX);
+                        0x85
+                    }
+                    IntBitOp::Shl(amount) | IntBitOp::Sar(amount) => {
+                        self.b.const_i64(u64::from(*amount));
+                        if matches!(bit, IntBitOp::Shl(_)) {
+                            0x86
+                        } else {
+                            0x87
+                        }
+                    }
+                };
+                self.b.byte(opcode);
+                self.put(dsts[0]);
+            }
+            PrimOp::Bif {
+                mod_atom, fun_atom, ..
+            } => {
+                self.xargs(args);
+                self.call_inline_bif(*mod_atom, *fun_atom, args.len() as u64);
+                self.b.get(self.result_local);
+                self.put(dsts[0]);
+                self.non_value(dsts[0]);
+                return Ok(Check::Fail(fail));
+            }
+            PrimOp::IsFunctionArity
+            | PrimOp::IsNativeRecord(_)
+            | PrimOp::IsRecordAccessible
+            | PrimOp::HasMapFields
+            | PrimOp::TupleSetElement { .. }
+            | PrimOp::UpdateRecord { .. }
+            | PrimOp::MapGetElements
+            | PrimOp::MapPutAssoc
+            | PrimOp::MapPutExact
+            | PrimOp::PutRecord { .. }
+            | PrimOp::GetRecordElements { .. }
+            | PrimOp::GetRecordField { .. }
+            | PrimOp::GetException
+            | PrimOp::CatchValue
+            | PrimOp::BuildStacktrace
+            | PrimOp::RawRaise
+            | PrimOp::ReRaise
+            | PrimOp::Raise { .. }
+            | PrimOp::CheckTimeout
+            | PrimOp::RecvNext
+            | PrimOp::RecvTimeout
+            | PrimOp::RecvMarkerReserve
+            | PrimOp::RecvMarkerBind
+            | PrimOp::RecvMarkerUse
+            | PrimOp::RecvMarkerClear
+            | PrimOp::BsStartMatch
+            | PrimOp::BsGetPosition
+            | PrimOp::BsSetPosition
+            | PrimOp::BsGetTail
+            | PrimOp::BsTestTail { .. }
+            | PrimOp::BsTestUnit { .. }
+            | PrimOp::BsEnsureAtLeast { .. }
+            | PrimOp::BsEnsureExactly { .. }
+            | PrimOp::BsMatchString { .. }
+            | PrimOp::BsEqual { .. }
+            | PrimOp::BsGet { .. }
+            | PrimOp::BsSkip { .. }
+            | PrimOp::BsInitWritable
+            | PrimOp::BsCreateBin { .. }
+            | PrimOp::NifStart => return Ok(self.generic_primitive(dsts, op, args, fail)),
+        }
+        Ok(Check::None)
+    }
+
+    fn float_from_term(
+        &mut self,
+        dst: ValId,
+        op: &PrimOp,
+        src: ValId,
+        fail: Option<BlockId>,
+    ) -> Check {
+        let convert_integer = matches!(op, PrimOp::FloatFromTerm);
+        if convert_integer {
+            self.tag_is(src, TAG_SMALL_MASK, TAG_SMALL);
+            self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+            self.int_value(src);
+            self.b.byte(0xb9); // f64.convert_i64_s
+            self.put(dst);
+            self.b.const_i32(0);
+            self.b.byte(0x05);
+        }
+        self.header_test(src, HDR_SUBTAG_MASK, &[HDR_FLOAT]);
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        self.ptr(src);
+        self.b.load(F64, 8);
+        self.put(dst);
+        self.b.const_i32(0);
+        self.b.byte(0x05);
+        self.generic_primitive(&[dst], op, &[src], fail);
+        // The result already lives in a typed local. Later helpers may scan
+        // the x bank as tagged terms.
+        self.b.get(CTX);
+        self.b.const_i64(TERM_NIL);
+        self.b.store(I64, CTX_OFF_X_REGS as u32);
+        self.b.byte(0x0b);
+        if convert_integer {
+            self.b.byte(0x0b);
+        }
+        Check::Fail(fail)
+    }
+
+    fn call_primitive(&mut self, op: &PrimOp, nargs: u64) {
+        let desc = self.global.prims.intern(op);
+        let call = self.helper(Helper::Prim, SYM_PRIM, &[I32, I64, I64]);
+        self.save_site();
+        self.b.get(CTX);
+        self.b.const_i64(u64::from(desc));
+        self.b.const_i64(nargs);
+        self.b.call(call);
+        self.after_helper();
+    }
+
+    fn call_inline_bif(&mut self, mod_atom: u32, fun_atom: u32, nargs: u64) {
+        let call = self.helper(Helper::InlineBif, SYM_INLINE_BIF, &[I32, I64, I64, I64]);
+        self.save_site();
+        self.b.get(CTX);
+        self.b.const_i64(encode_atom(mod_atom));
+        self.b.const_i64(encode_atom(fun_atom));
+        self.b.const_i64(nargs);
+        self.b.call(call);
+        self.after_helper();
+    }
+
+    fn generic_primitive(
+        &mut self,
+        dsts: &[ValId],
+        op: &PrimOp,
+        args: &[ValId],
+        fail: Option<BlockId>,
+    ) -> Check {
+        self.xargs(args);
+        let mut nargs = args.len() as u64;
+        if matches!(
+            op,
+            PrimOp::MapGetElements
+                | PrimOp::BsStartMatch
+                | PrimOp::BsGet { .. }
+                | PrimOp::BsSkip { .. }
+        ) && prim_branch_only(self.f, fail)
+        {
+            nargs |= PRIM_BRANCH_ONLY;
+        }
+        self.call_primitive(op, nargs);
+        if dsts.len() == 1 && self.val(dsts[0]) == ssa::ValType::Bool {
+            self.b.get(self.result_local);
+            self.b.byte(0xa7);
+            self.put(dsts[0]);
+            return Check::None;
+        }
+        for (i, &dst) in dsts.iter().enumerate() {
+            self.b.read_x(i, ty(self.val(dst)));
+            self.put(dst);
+        }
+        self.b.get(self.result_local);
+        self.b.byte(0x50); // i64.eqz
+        Check::Fail(fail)
+    }
+}
+
+/// A guard failure is only an internal edge; a catch or try must see the exception fields.
+pub(super) fn prim_branch_only(f: &SsaFunction, fail: Option<BlockId>) -> bool {
+    let Some(mut target) = fail else { return false };
+    for _ in 0..f.blocks.len() {
+        let block = &f.blocks[target.0 as usize];
+        if block.instrs.iter().any(|instr| {
+            matches!(
+                instr,
+                SsaInstr::Prim {
+                    op: PrimOp::GetException | PrimOp::CatchValue,
+                    ..
+                }
+            )
+        }) {
+            return false;
+        }
+        let SsaTerm::Jump { target: next, .. } = block.term else {
+            return true;
+        };
+        if !block.instrs.iter().all(|instr| {
+            matches!(
+                instr,
+                SsaInstr::Line { .. } | SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. }
+            )
+        }) {
+            return true;
+        }
+        target = next;
+    }
+    true
+}
+
+fn bounded_leaf(f: &SsaFunction, consts: &[Option<u64>], instr: &SsaInstr) -> bool {
+    match instr {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::UnboxI64 { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::TupleGet { .. }
+        | SsaInstr::MakeCons { .. }
+        | SsaInstr::ConsHead { .. }
+        | SsaInstr::ConsTail { .. }
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => true,
+        SsaInstr::Add { lhs, .. }
+        | SsaInstr::Sub { lhs, .. }
+        | SsaInstr::Mul { lhs, .. }
+        | SsaInstr::IntDiv { lhs, .. }
+        | SsaInstr::IntRem { lhs, .. } => lower_rt::val_type(f, *lhs) == ssa::ValType::I64,
+        SsaInstr::CmpEq { lhs, .. } => {
+            lower_rt::val_type(f, *lhs) != ssa::ValType::Term
+                || lower_rt::term_eq_is_pure(f, consts, instr)
+        }
+        SsaInstr::CmpLt { lhs, .. } => lower_rt::val_type(f, *lhs) != ssa::ValType::Term,
+        SsaInstr::Prim { op, args, .. } => match op {
+            PrimOp::FloatUnbox | PrimOp::FloatFromTerm | PrimOp::FloatArith(_) => true,
+            _ => lower_rt::prim_class(consts, op, args) == lower_rt::PrimClass::Pure,
+        },
+        SsaInstr::CallDirect { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::MakeFun { .. }
+        | SsaInstr::Send { .. }
+        | SsaInstr::RecvPeek { .. }
+        | SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove => false,
+    }
+}
+
+/// Mirror native C4: omit only a unit entry check on a forward-only, bounded-work leaf.
+pub(super) fn elide_entry_reds(f: &SsaFunction, consts: &[Option<u64>]) -> bool {
+    if !matches!(
+        f.blocks.first().and_then(|block| block.instrs.first()),
+        Some(SsaInstr::RedsCheck { cost: 1 })
+    ) {
+        return false;
+    }
+    let mut successors = Vec::new();
+    f.blocks.iter().enumerate().all(|(index, block)| {
+        if matches!(
+            block.term,
+            SsaTerm::TailCallDirect { .. }
+                | SsaTerm::TailCallApply { .. }
+                | SsaTerm::TailCallFun { .. }
+                | SsaTerm::TailCallBif { .. }
+        ) {
+            return false;
+        }
+        successors.clear();
+        lower_rt::term_succs(&block.term, &mut successors);
+        successors.iter().all(|target| target.0 as usize > index)
+            && block.instrs.iter().all(|instr| {
+                lower_rt::instr_side_exit(instr).is_none_or(|target| target.0 as usize > index)
+                    && bounded_leaf(f, consts, instr)
+            })
+    })
+}
+
+fn local_nothrow(f: &SsaFunction, instr: &SsaInstr) -> bool {
+    match instr {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::UnboxI64 { .. }
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::MakeCons { .. }
+        | SsaInstr::Prim {
+            op: PrimOp::IntBitOp(_),
+            fail: None,
+            ..
+        } => true,
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
+            lower_rt::val_type(f, *dst) == ssa::ValType::I64
+        }
+        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => {
+            lower_rt::val_type(f, *lhs) == ssa::ValType::I64
+        }
+        _ => false,
+    }
+}
+
+/// Propagate local exceptions and possible stack-growth failures to callers.
+pub(super) fn nothrow(low: &LowProgram, frames: impl ExactSizeIterator<Item = u32>) -> Vec<bool> {
+    let count = low.functions.len();
+    assert_eq!(frames.len(), count);
+    let indexes: BTreeMap<_, _> = low
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, function)| (function.ssa.id.0, i))
+        .collect();
+    let mut callers = vec![Vec::new(); count];
+    let mut unsafe_functions = Vec::new();
+    for (i, (low, frame)) in low.functions.iter().zip(frames).enumerate() {
+        let f = &low.ssa;
+        let mut local = frame == 0;
+        for block in &f.blocks {
+            for instr in &block.instrs {
+                if let SsaInstr::CallDirect { callee, .. } = instr {
+                    if let Some(&callee) = indexes.get(&callee.0) {
+                        callers[callee].push(i);
+                    } else {
+                        local = false;
+                    }
+                } else {
+                    local &= local_nothrow(f, instr);
+                }
+            }
+            match block.term {
+                SsaTerm::Return(_)
+                | SsaTerm::Jump { .. }
+                | SsaTerm::Branch { .. }
+                | SsaTerm::Unreachable => {}
+                SsaTerm::TailCallDirect { callee, .. } => {
+                    if let Some(&callee) = indexes.get(&callee.0) {
+                        callers[callee].push(i);
+                    } else {
+                        local = false;
+                    }
+                }
+                _ => local = false,
+            }
+        }
+        if !local {
+            unsafe_functions.push(i);
+        }
+    }
+
+    let mut nothrow = vec![true; count];
+    while let Some(index) = unsafe_functions.pop() {
+        if nothrow[index] {
+            nothrow[index] = false;
+            unsafe_functions.extend(&callers[index]);
+        }
+    }
+    nothrow
+}

@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Compare the native, WASI and reactor executions of the same BEAM files.
+
+Requires Node 24, an OTP 29 erlc for the deep fixture and both Rust Wasm
+targets. For the quick loop, reuse built archives and run e.g.
+  python3 scripts/test-beamc-wasm.py --no-build --case 'e2e*arith*'
+The corpus runs in normal, GC, Reds and Stack modes. The separate deep-stack
+fixture runs in normal, Reds and Stack modes. Native-only assertions remain in
+the Rust tests.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from typing import Optional
+
+
+ROOT = Path(__file__).resolve().parent.parent
+TESTS = ROOT / "crates/beamc-driver/tests"
+E2E = TESTS / "e2e_fixtures"
+CLBG = TESTS / "clbg_fixtures"
+FLOAT = TESTS / "float_fixtures"
+BEAMS = ROOT / "tests/fixtures"
+WASM_TARGETS = ("wasm32-wasip1", "wasm32-unknown-unknown")
+MODES = ("normal", "gc", "reds", "stack")
+HOST = ROOT / "scripts/run-wasm-corpus.mjs"
+
+
+@dataclass(frozen=True)
+class Invocation:
+    args: tuple = ()
+    expected: Optional[Path] = None
+
+
+@dataclass(frozen=True)
+class Case:
+    suite: str
+    test: str
+    entry: str
+    beams: tuple
+    name: str = ""
+    equivalent_tests: tuple = ()
+    flags: tuple = ()
+    invocations: tuple = (Invocation(),)
+    status: int = 0
+    error_text: bytes = b""
+    modes: tuple = MODES
+
+    @property
+    def label(self):
+        return self.name or self.test
+
+
+def e2e(test, module, paths=(), **options):
+    paths = paths or (f"{module}.beam",)
+    entry = options.pop("entry", f"{module}:main/0")
+    return Case("e2e_beamrt", test, entry, tuple(E2E / p for p in paths), **options)
+
+
+ARITH = (BEAMS / "arith.beam", "e2e_arith.beam")
+DATA = (BEAMS / "data_ops.beam", "e2e_data.beam", "otp29_lists.beam")
+NO_OPT = ("--no-opt",)
+E2E_CASES = [
+    e2e("e2e_process_memory_grows_with_owned_heap", "process_memory"),
+    e2e("e2e_min_bin_vheap_size", "min_bin_vheap_size"),
+    e2e("e2e_ram_file_driver", "ram_file_driver"),
+    e2e("e2e_process_max_heap_size", "process_max_heap"),
+    e2e("e2e_legacy_system_monitor", "system_monitor", ("system_monitor.beam", "otp29_lists.beam")),
+    e2e("e2e_linked_module_reflection", "module_reflection"),
+    e2e("e2e_local_fun_identity_across_linked_modules", "local_fun_identity",
+        ("local_fun_identity.beam", "local_fun_neighbor.beam")),
+    e2e("e2e_closed_world_code_registry_precedes_linked_code_server_calls", "code_registry_probe",
+        ("code_registry/code_registry_probe.beam", "code_registry/code.beam")),
+    e2e("e2e_dynamic_apply_precedes_linked_preload_exports", "apply_dispatch_probe",
+        ("apply_dispatch/apply_dispatch_probe.beam", "apply_dispatch/erlang.beam")),
+    e2e("e2e_hibernate_with_otp_preloaded_erlang", "hibernate_probe",
+        ("preloaded_overrides/hibernate_probe.beam", "preloaded_overrides/erlang.beam")),
+    e2e("e2e_counters_mix_static_and_dynamic_calls_with_otp_module", "counter_dispatch_probe",
+        ("preloaded_overrides/counter_dispatch_probe.beam", "preloaded_overrides/counters.beam")),
+    e2e("e2e_isatty_with_otp_prim_tty", "tty_dispatch_probe",
+        ("preloaded_overrides/tty_dispatch_probe.beam", "preloaded_overrides/prim_tty.beam")),
+    e2e("e2e_arith_fib_loops_bignums_and_exceptions", "e2e_arith", ARITH,
+        equivalent_tests=("e2e_beamc_cli_emits_standalone_executable",)),
+    e2e("e2e_arith_without_oracle_witnesses", "e2e_arith", ARITH, flags=NO_OPT),
+    e2e("e2e_data_ops_tuples_lists_maps_binaries_and_gc", "e2e_data", DATA,
+        equivalent_tests=("e2e_cas_assisted_multi_module_compile_links_and_runs",)),
+    e2e("e2e_proc_ring_spawn_messages_and_selective_receive", "e2e_ring",
+        (BEAMS / "proc_ring.beam", "e2e_ring.beam", "otp29_lists.beam")),
+    e2e("e2e_native_records_eep79", "e2e_rec", (BEAMS / "native_rec.beam", "e2e_rec.beam")),
+    e2e("e2e_system_logger_receives_emulator_process_errors", "system_logger_flag"),
+    e2e("e2e_message_queue_data_survives_storage_changes_and_gc", "message_queue_data"),
+    e2e("e2e_spawn_opt_installs_tagged_monitors_and_aliases", "spawn_monitor_options"),
+    e2e("e2e_monitor_registered_name_on_the_local_node", "local_name_monitor"),
+    e2e("e2e_concurrent_persistent_term_slabs", "persistent_term_slabs"),
+    e2e("e2e_system_info_scheduler_id_is_the_running_scheduler", "scheduler_id",
+        ("scheduler_id.beam", "otp29_lists.beam")),
+    e2e("e2e_l4h_sandbox_gleam_modules_and_otp29_bifs_match_erl", "e2e_l4h",
+        ("e2e_l4h.beam", "otp29_lists.beam", *sorted((E2E / "l4h").glob("*.beam"))),
+        flags=NO_OPT, invocations=(Invocation(expected=E2E / "e2e_l4h.expected"),)),
+    e2e("e2e_l4h_sandbox_f2_sbx_config_match_erl", "e2e_l4h_f2",
+        ("e2e_l4h_f2.beam", "otp29_lists.beam", *sorted((E2E / "l4h").glob("*.beam")),
+         *sorted((E2E / "l4h_f2").glob("*.beam"))),
+        flags=NO_OPT, invocations=(Invocation(expected=E2E / "e2e_l4h_f2.expected"),)),
+    e2e("e2e_magic_resource_is_reference", "e2e_magic_reference", flags=NO_OPT),
+    e2e("e2e_runtime_allocations_are_collected_at_reduction_yields", "e2e_map_loop_gc"),
+    e2e("e2e_standalone_control_bifs_do_not_require_nif_exports", "e2e_family_controls"),
+    e2e("e2e_backtrace_depth_bounds_exception_stacktraces", "e2e_backtrace_depth"),
+    e2e("e2e_entry_stubs_preserve_indirect_calls_and_on_load", "entry_stubs", flags=NO_OPT),
+    e2e("e2e_embedded_priv_files_are_read_from_the_executable", "beamc_embedded_files",
+        ("embedded_files/beamc_embedded_files.beam", "embedded_files/otp/prim_file.beam",
+         "embedded_files/otp/prim_buffer.beam", "static_nif_app/otp/filename.beam",
+         CLBG / "otp29/lists.beam"),
+        entry="beamc_embedded_files:virtual/0",
+        flags=("--embed", f"beamc_files_app/priv={E2E / 'embedded_files/priv'}")),
+    e2e("e2e_uncaught_exception_exits_nonzero_with_reason", "e2e_crash",
+        (BEAMS / "arith.beam", "e2e_crash.beam"), status=1,
+        error_text=b"init process exited: {function_clause,[{arith,fib,1,"),
+    e2e("e2e_entry_with_argv_and_system_bifs", "e2e_argv", entry="e2e_argv:main/1",
+        invocations=(Invocation(("foo", "bar baz")),)),
+    e2e("e2e_persistent_term_get_raises_badarg_for_absent_key", "persistent_term_missing_key"),
+    e2e("e2e_cmp_thunk_matches_otp_across_all_boundaries", "e2e_cmp_thunk"),
+]
+
+for test, module, inputs in [
+    ("e2e_wide_bitstring_match_sizes_take_the_failure_edge", "e2e_wide_bs", ()),
+    ("e2e_bs_ensure_at_least_subtracts_bits_before_unit_check", "e2e_bs_ensure_at_least", ()),
+    ("e2e_clauseless_receive_sleep_ignores_messages", "e2e_recv_sleep", ()),
+    ("e2e_f2_more_than_16_x_registers_match_erl", "e2e_f2", ("e2e_f2.beam", "otp29_lists.beam")),
+]:
+    for flags in ((), NO_OPT):
+        E2E_CASES.append(e2e(test, module, inputs, flags=flags, name=test + ("_no_opt" if flags else "")))
+
+for version in ("v1", "v2"):
+    test = "e2e_cli_executable_cache_hits_only_on_identical_inputs"
+    E2E_CASES.append(e2e(test, "e2e_cache_const", (f"cache_const/{version}/e2e_cache_const.beam",),
+                         name=f"{test}_{version}"))
+
+for module in ("re_static", "re_apply", "re_list_to_atom", "re_binary_to_term", "re_attr",
+               "none", "ets_static", "file_apply", "ets_file_attr", "ets_literal"):
+    module = f"e2e_family_{module}"
+    E2E_CASES.append(e2e("e2e_bif_families_link_only_when_the_program_can_reach_them", module, name=module))
+
+
+def float_case(test, module, directory=FLOAT, flags=()):
+    beams = (directory / f"{module}.beam",) + tuple(
+        CLBG / f"{name}.beam" for name in
+        ("otp29/lists", "otp29/io_lib", "otp29/io_lib_format", "shim/io", "shim/file", "shim/rpc", "shim/clbg_stdin")
+    )
+    return Case("float_opt", test, f"{module}:main/1", beams,
+                name=f"float_{module}" + ("_no_opt" if flags else ""), flags=flags,
+                invocations=(Invocation(("1",), directory / f"{module}.out"),))
+
+
+FLOAT_CASES = [float_case(test, module) for test, module in [
+    ("float_opt_e2e_matches_otp", "float_opt"),
+    ("t10a_inline_trunc_e2e_matches_otp", "trunc_bif"),
+    ("t9a_inline_bif_e2e_matches_otp", "inline_bif"),
+    ("t11c_float_trunc_e2e_matches_otp", "float_trunc"),
+    ("t12a_bitwise_bif_e2e_matches_otp", "bitwise_bif"),
+    ("t12a_float_chain_e2e_matches_otp", "float_chain"),
+    ("t12a_bs_var_size_web_e2e_matches_otp", "bs_var"),
+    ("t9a_bs_web_escape_mark_survives_union", "bs_web"),
+]]
+FLOAT_CASES += [float_case("t10a_eex_like_and_wide_ops_e2e_match_otp", module, TESTS / "t10a_fixtures", flags)
+                for module in ("eex_like", "wide_ops") for flags in ((), NO_OPT)]
+
+
+def clbg_case(task, n, test=None, expected=True):
+    otp = ["lists", "io_lib", "io_lib_format", "io_real"]
+    if task in ("fannkuchredux", "rt_probe"):
+        otp += ["io_lib_pretty", "epp"]
+    beams = [CLBG / ("probe/rt_probe.beam" if task == "rt_probe" else f"{task}.beam")]
+    beams += [CLBG / f"otp29/{module}.beam" for module in otp]
+    if task == "binarytrees":
+        beams.append(CLBG / "shim/rpc.beam")
+    args = (Invocation((n,), CLBG / f"expected/{task}.out" if expected else None),)
+    if task == "rt_probe":
+        args = tuple(Invocation((mode,), CLBG / f"probe/{mode}.out")
+                     for mode in ("late", "chain", "stuck", "undef", "st"))
+    return Case("clbg", test or f"clbg_{task}", f"{task}:main/1", tuple(beams), invocations=args)
+
+
+CLBG_CASES = [clbg_case(task, n) for task, n in [
+    ("binarytrees", "10"), ("fannkuchredux", "7"), ("fasta", "1000"),
+    ("mandelbrot", "200"), ("nbody", "1000"), ("pidigits", "30"), ("spectralnorm", "100"),
+]]
+CLBG_CASES += [
+    clbg_case("mandelbrot", "1600", "clbg_mandelbrot_trapping_bifs_under_gc_pressure", expected=False),
+    clbg_case("rt_probe", "", "clbg_runtime_probe"),
+]
+
+# Record each excluded Rust test, or parts of a test with comparable subcases.
+# Inputs requiring OS resources cannot be replaced while claiming the same BEAM.
+SKIPS = {
+    "e2e_beamrt": {
+        "e2e_check_io_reports_the_inherited_file_descriptor_limit": "OS RLIMIT_NOFILE",
+        "e2e_executable_arguments_precede_linked_init_server_calls": "on-disk OTP release and ERTS bindir",
+        "e2e_dynamic_so_nif_loaded_and_called_from_compiled_beam": "dynamic NIF",
+        "e2e_nif_load_preserves_module_across_optimized_calls": "dynamic NIF",
+        "e2e_dynamic_nif_load_preserves_module_across_optimized_calls": "dynamic NIF",
+        "e2e_nif_start_direct_local_call_and_dirty_nifs": "dynamic and dirty NIF",
+        "e2e_beamc_cli_native_lld_packs_relative_relocations": "native ELF DT_RELR inspection",
+        "e2e_link_extra_can_reference_cabi_wrapper": "native C ABI wrapper and linked harness",
+        "e2e_standalone_with_static_nif_omits_cabi_wrappers": "static NIF, PR-5",
+        "e2e_static_nif_archive_loads_from_the_bundle_without_glue": "static NIF, PR-5",
+        "e2e_inet_gethost_of_the_release_tree_is_served_by_the_runtime": "OS resolver port and release tree",
+        "embed_collects_regular_files_and_refuses_what_leaves_the_directory": "host bundle builder API, no executable",
+        "bundle_tree_is_laid_out_as_an_otp_release": "native bundle builder API, no executable",
+        "on_load_modules_have_their_object_digest_in_the_tree": "host object digest inspection, no executable",
+        "only_applications_with_a_module_among_the_inputs_are_compiled_in": "host release builder API, no executable",
+        "bundle_descriptor_lists_static_nifs_and_apps_on_every_target": "native object and static NIF inspection",
+        "entry_stub_modes_share_function_cache_with_distinct_program_objects": "native machine cache and object inspection",
+        "e2e_temp_dir_reclaims_on_drop_and_panic": "Rust TempDir helper, no BEAM input",
+        "e2e_inline_bif_fast_paths_and_boundaries": "hand-built SSA, no BEAM input",
+        "standalone_os_signal_default_and_lifecycle": "OS signals and external OS processes",
+        "csr_gc_yield_tailcall_and_exception_e2e": "native register allocation and hand-built SSA",
+        "e2e_int_bitwise_unbox_spec_and_edge_cases": "hand-built SSA, no BEAM input",
+    },
+    "float_opt": {
+        test: "native code generation or SSA inspection, no comparative BEAM execution"
+        for test in (
+            "box_unbox_cancellation_and_literals", "loop_carried_f64_phi", "f64_dual_abi_param_and_return",
+            "f64_return_witness_must_be_provable", "mach_inlines_float_box_and_unbox",
+            "spectralnorm_inner_loops_carry_floats_unboxed", "nbody_boxes_only_tuple_fields",
+            "t9a_hot_loops_have_no_main_path_calls", "t9a_mach_selects_hardware_fp_and_inline_bifs",
+            "t12a_float_check_elision", "t9a_x86_sse_encodings_match_llvm", "t9a_a64_fp_encodings_and_alu_fusion",
+            "t9a_a64_fusion_applies_to_real_code", "dump_task", "t11c_fpr_sets_agree",
+        )
+    },
+    "clbg": {
+        "clbg_knucleotide": "OS stdin group leader",
+        "clbg_regexredux": "OS {fd, 0, 1} port consumes stdin",
+        "clbg_revcomp": "OS stdin group leader",
+        "clbg_bench": "native performance measurement, correctness inputs covered separately",
+    },
+}
+SKIPS["float_opt"]["t9a_inline_bif_e2e_aarch64_qemu"] = "QEMU repeats the same fixtures under native AArch64"
+PARTIAL_SKIPS = {
+    "e2e_cas_assisted_multi_module_compile_links_and_runs": "native per-function IRC assertions",
+    "e2e_cli_executable_cache_hits_only_on_identical_inputs": "native link flags and archive mtime assertions",
+    "e2e_bif_families_link_only_when_the_program_can_reach_them": "dynamic NIF, ELF exports and regexredux stdin",
+    "e2e_embedded_priv_files_are_read_from_the_executable": "external OS path, release override and ERL_LIBS variants",
+    "e2e_system_info_scheduler_id_is_the_running_scheduler": "multischeduler runs; common one-scheduler path covered",
+    "clbg_runtime_probe/gl": "OS stdin group leader",
+}
+
+
+def inventory(cases):
+    for suite, excluded in SKIPS.items():
+        source = (TESTS / f"{suite}_tests.rs").read_text()
+        tests = set(re.findall(r"^#\[test\]\s*(?:#\[.*?\]\s*)*fn (\w+)", source, re.M))
+        covered = {test for case in cases if case.suite == suite for test in (case.test, *case.equivalent_tests)}
+        unknown = tests ^ (covered | excluded.keys())
+        if unknown or covered & excluded.keys():
+            raise SystemExit(f"{suite} fixture inventory out of sync: {sorted(unknown | (covered & excluded.keys()))}")
+        print(f"{suite}: {len(covered)} comparative / {len(tests)} Rust tests, {len(excluded)} excluded")
+        for test, reason in sorted(excluded.items()):
+            print(f"  SKIP {test}: {reason}")
+    for test, reason in PARTIAL_SKIPS.items():
+        print(f"  PARTIAL {test}: {reason}")
+
+
+def checked(command, **kwargs):
+    return subprocess.run(command, cwd=ROOT, check=True, **kwargs)
+
+
+def build(profile):
+    flags = ["--release"] if profile == "release" else []
+    checked(["cargo", "build", *flags, "-p", "beamc-driver", "-p", "beamrt",
+             "-p", "beamc-core", "-p", "beamc-wasm-abi"])
+    for target in WASM_TARGETS:
+        checked(["cargo", "build", *flags, "-p", "beamrt", "--target", target])
+
+
+def generate_abi(scratch, host_build):
+    executable = scratch / "abi-header"
+    output = scratch / "abi.mjs"
+    checked(["rustc", "--edition=2021", "-L", f"dependency={host_build / 'deps'}",
+             "--extern", f"beamc_core={host_build / 'libbeamc_core.rlib'}",
+             "--extern", f"beamc_wasm_abi={host_build / 'libbeamc_wasm_abi.rlib'}",
+             ROOT / "crates/beamrt/tests/wasm/abi_header.rs", "-o", executable])
+    checked([executable, output], stdout=subprocess.DEVNULL)
+    return output
+
+
+def run(command, timeout, **kwargs):
+    return subprocess.run(command, cwd=ROOT, timeout=timeout, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+
+
+def check_status(out, status, error_text):
+    if out.returncode != status or error_text not in out.stderr:
+        raise ValueError(f"exit {out.returncode}, expected {status}\n"
+                         f"{out.stderr.decode(errors='replace')[-5000:]}")
+
+
+def compare(actual, expected):
+    if actual != expected:
+        at = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
+                  min(len(actual), len(expected)))
+        raise ValueError(f"stdout differs at byte {at} ({len(actual)} vs {len(expected)} bytes)\n"
+                         f"  got: {actual[at:at + 100]!r}\n  expected: {expected[at:at + 100]!r}")
+
+
+def run_case(case, args, root, abi, target_dir):
+    out = root / case.label
+    out.mkdir()
+    host_build = target_dir / args.profile
+    beamc = host_build / "beamc"
+    targets = ("native", *WASM_TARGETS)
+    results = []
+    reference = {}
+    env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+    for target in targets:
+        exe = out / ("native" if target == "native" else f"{target}.wasm")
+        runtime = (host_build if target == "native" else target_dir / target / args.profile) / "libbeamrt.a"
+        target_flags = [] if target == "native" else ["--target", target]
+        try:
+            result = run([beamc, *target_flags, "--emit", "exe", "--entry", case.entry,
+                          "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
+                          "-o", exe, *case.beams], args.timeout)
+            check_status(result, 0, b"")
+        except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+            results.append((target, "link", "FAIL", str(error)))
+            continue
+        size = exe.stat().st_size
+        results.append((target, "link", "PASS", f"{size / 1000:.1f} KB ({size} bytes)"))
+        for index, invocation in enumerate(case.invocations):
+            modes = ("normal",) if target == "native" else case.modes
+            for mode in modes:
+                name = ",".join(invocation.args)
+                label = f"{mode}/{name}" if name else mode
+                try:
+                    command = [exe] if target == "native" else ["node", "--no-warnings", HOST, abi, target, mode, exe]
+                    child = run(command + list(invocation.args), args.timeout, env=env)
+                    check_status(child, case.status, case.error_text)
+                    if target == "native":
+                        if invocation.expected:
+                            compare(child.stdout, invocation.expected.read_bytes())
+                        reference[index] = child.stdout
+                    elif index in reference:
+                        compare(child.stdout, reference[index])
+                    else:
+                        raise ValueError("no passing native baseline")
+                    results.append((target, label, "PASS", f"{len(child.stdout)} stdout bytes"))
+                except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                    results.append((target, label, "FAIL", str(error)))
+    return case, results
+
+
+def deep_fixture(root, compiler):
+    module = "wasm_deep_recursion"
+    source = TESTS / f"wasm_fixtures/{module}.erl"
+    checked([compiler, "+deterministic", "-o", root, source])
+    # The corpus covers forced collections separately. Scanning a million live
+    # frames at every allocation would measure quadratic GC work instead of stack depth.
+    return Case("deep", module, f"{module}:main/0", (root / f"{module}.beam", E2E / "otp29_lists.beam"),
+                modes=("normal", "reds", "stack"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("release", "debug"), default="release")
+    parser.add_argument("--no-build", action="store_true", help="reuse compiler and three runtime archives")
+    parser.add_argument("--list", action="store_true", help="check inventory without compiling")
+    parser.add_argument("--case", action="append", default=[], help="select tests by shell glob (repeatable)")
+    parser.add_argument("--jobs", type=int, default=1, help="number of simultaneous fixture processes")
+    parser.add_argument("--timeout", type=int, default=300, help="timeout per build or execution in seconds")
+    otp = os.environ.get("BEAMC_OTP29")
+    parser.add_argument("--erlc", default=Path(otp) / "bin/erlc" if otp else "erlc")
+    args = parser.parse_args()
+
+    cases = E2E_CASES + FLOAT_CASES + CLBG_CASES
+    inventory(cases)
+
+    def selected(*names):
+        return not args.case or any(fnmatchcase(name, glob) for glob in args.case for name in names)
+
+    if args.list:
+        for case in cases:
+            if selected(case.label, case.test, *case.equivalent_tests):
+                tests = ", ".join(case.equivalent_tests)
+                alias = f" (also {tests})" if tests else ""
+                print(f"  COMPARE {case.suite}/{case.label}{alias}")
+        if selected("wasm_deep_recursion"):
+            print("  COMPARE deep/wasm_deep_recursion")
+        return 0
+    cases = [case for case in cases if selected(case.label, case.test, *case.equivalent_tests)]
+    deep = selected("wasm_deep_recursion")
+    if not cases and not deep:
+        parser.error("no fixtures matched --case")
+    target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+    if not args.no_build:
+        build(args.profile)
+    totals = Counter()
+    with TemporaryDirectory(prefix="beamc-wasm-corpus-") as temp:
+        scratch = Path(temp)
+        abi = generate_abi(scratch, target_dir / args.profile)
+        if deep:
+            cases.append(deep_fixture(scratch, args.erlc))
+        for case in cases:
+            for beam in case.beams:
+                if not beam.is_file():
+                    parser.error(f"{case.label}: missing BEAM {beam}")
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            results = [pool.submit(run_case, case, args, scratch, abi, target_dir) for case in cases]
+            for finished in as_completed(results):
+                case, rows = finished.result()
+                for target, mode, status, detail in rows:
+                    totals[target, mode.split("/", 1)[0], status] += 1
+                    print(f"{status} {case.label} {target} {mode}: {detail}", flush=True)
+    print(f"Summary for {len(cases)} linked fixture configurations")
+    for (target, mode, status), count in sorted(totals.items()):
+        print(f"  {target:25} {mode:6} {status} {count}")
+    return int(any(status == "FAIL" for _, _, status in totals))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

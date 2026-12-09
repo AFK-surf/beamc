@@ -547,24 +547,22 @@ mod code_table_tests {
                 len: 64,
                 tables,
             })];
-            let frames = symbolize_in(&mods, &[137]);
-            assert_eq!(
-                frames,
-                [
-                    Frame {
-                        module: 12,
-                        function: 13,
-                        arity: 2,
-                        line: 5
-                    },
-                    Frame {
-                        module: 10,
-                        function: 11,
-                        arity: 0,
-                        line: 4
-                    },
-                ]
-            );
+            let expected = [
+                Frame {
+                    module: 12,
+                    function: 13,
+                    arity: 2,
+                    line: 5,
+                },
+                Frame {
+                    module: 10,
+                    function: 11,
+                    arity: 0,
+                    line: 4,
+                },
+            ];
+            assert_eq!(symbolize_in(&mods, &[136]), expected);
+            assert_eq!(symbolize_in(&mods, &[137]), expected);
         }
     }
 }
@@ -875,7 +873,10 @@ fn walk_site_frames(p: &Process, mut visit: impl FnMut(u32, &SiteDesc, usize) ->
     let Some(stack) = p.stack.as_ref() else { return };
     let mut chunks = stack.chunk_bounds().rev();
     let Some(mut chunk) = chunks.next() else { return };
-    let (mut site, mut sp) = (p.ctx.saved_pc() as u32, p.ctx.saved_sp());
+    let (mut site, mut sp) = (
+        beamc_wasm_abi::site_id(p.ctx.saved_pc() as u32),
+        p.ctx.saved_sp(),
+    );
     let mut top = true;
     loop {
         if sp < chunk.start
@@ -1623,7 +1624,18 @@ fn collect_inner(
     } else {
         None
     };
-    if retries == 0 {
+    // Forced Wasm safepoint collections still move live objects, but their
+    // frequency does not measure allocation pressure. Keep the normal tuning
+    // for demand-driven collections and explicitly requested fullsweeps.
+    #[cfg(target_arch = "wasm32")]
+    let stress_only = crate::wasm::stress_gc()
+        && !force_major
+        && p.heap_free() >= need
+        && !p.gc_wanted()
+        && p.heap.minor_since_major < p.heap.fullsweep_after;
+    #[cfg(not(target_arch = "wasm32"))]
+    let stress_only = false;
+    if retries == 0 && !stress_only {
         adapt_young_target(p, force_major);
     }
     let force_major = force_major || p.heap.binary_gc_due() || retired.is_some();
@@ -1865,7 +1877,10 @@ fn collect_inner(
         c.evacuate(&mut term.0);
     }
     let mut rebase = std::mem::take(&mut p.heap.gc_rebase);
+    #[cfg(not(target_arch = "wasm32"))]
     scan_stack_roots(p, &mut c, &mut rebase);
+    #[cfg(target_arch = "wasm32")]
+    scan_stack_roots(p, &mut c, &mut rebase, major);
     c.scan(old_scan_start);
     // Match states are rebased once every object (incl. sub-binary originals) is fixed.
     for (s, rel, rel_end) in rebase.drain(..) {
@@ -2158,10 +2173,33 @@ unsafe fn scan_stack_root(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize, u64, u64)>) {
-    use beamc_wasm_abi::{ROOT_BINARY_MATCH_BASE, ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM};
+fn scan_stack_roots(
+    p: &mut Process,
+    c: &mut Collector,
+    rebase: &mut Vec<(usize, u64, u64)>,
+    major: bool,
+) {
+    use beamc_wasm_abi::{
+        site_id, ROOT_BINARY_MATCH_BASE, ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_OLD_ROOTS,
+    };
 
-    walk_site_frames(p, |_, site, sp| {
+    // An unchanged suffix of frames with exclusively old or immediate roots
+    // cannot reference this minor collection's from-space. The compiler
+    // clears the bit when publishing updated frame roots. A fullsweep
+    // invalidates the cache before relocating the old generation.
+    let cache = !major && crate::wasm::stress_gc();
+    let mut suffix = Vec::new();
+    walk_site_frames(p, |word, site, sp| {
+        if cache && word & SITE_OLD_ROOTS != 0 {
+            return false;
+        }
+        let header = sp as *mut FrameHeader;
+        let real_frame = site.frame_bytes != 0
+            && unsafe { site_id((*header).site) == site_id(word) };
+        if major && real_frame {
+            unsafe { (*header).site = site_id(word) };
+        }
+        let mut stable = cache && real_frame;
         for root in crate::program::site_roots(site) {
             let kind = match root.kind {
                 ROOT_TAGGED_TERM => GcRootKind::TaggedTerm,
@@ -2171,9 +2209,28 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
             };
             let slot = (sp + root.byte_offset as usize) as *mut u64;
             unsafe { scan_stack_root(c, slot, kind, rebase) };
+            if stable {
+                let bits = unsafe { *slot };
+                let tagged = kind != GcRootKind::RawHeapPtr;
+                let tag = bits & abi::TAG_PRIMARY_MASK;
+                stable = if tagged {
+                    (tag != abi::TAG_PRIMARY_BOXED && tag != abi::TAG_PRIMARY_LIST)
+                        || c.is_old((bits - tag) as usize)
+                } else {
+                    bits == 0 || c.is_old(bits as usize)
+                };
+            }
+        }
+        if stable {
+            suffix.push((header, word));
+        } else {
+            suffix.clear();
         }
         true
     });
+    for (header, word) in suffix {
+        unsafe { (*header).site = word | SITE_OLD_ROOTS };
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2207,7 +2264,7 @@ fn capture_trace_into(p: &Process, limit: usize, v: &mut Vec<usize>) {
     }
     #[cfg(target_arch = "wasm32")]
     walk_site_frames(p, |site, _, _| {
-        v.push(site as usize);
+        v.push(beamc_wasm_abi::site_id(site) as usize);
         v.len() < limit
     });
 }
@@ -2279,7 +2336,15 @@ fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame>
         let Some(m) = module_for(mods, address) else {
             continue;
         };
-        let off = (address - m.base) as u32;
+        // Compiled safepoint rows are keyed by the exact return PC.
+        // The preceding address selects the owning module and remains the
+        // fallback for addresses without an exact stack map.
+        let return_off = (pc - m.base) as u32;
+        let off = if m.tables.stack_map_index(return_off).is_some() {
+            return_off
+        } else {
+            (address - m.base) as u32
+        };
         let Some(mut idx) = m.tables.line_index(off) else {
             continue;
         };
