@@ -76,6 +76,7 @@ inductive Prim where
   | bsStartMatch
   | bsEnsure (width : Nat) (unit : Option Nat)
   | bsEnsureAtLeast (width unit : Nat) (boxed : Bool)
+  | bsTestTail (width : Nat)
   | bsGetInteger (unit : Nat) (endian : Endian) (signed : Bool)
   | bsGetBinary (unit : Nat)
   | bsGetPosition
@@ -347,6 +348,11 @@ private def integerFloatBits (value : Int) : Option UInt64 :=
     | some (_, ctx) =>
       let enough := decide (width ≤ ctx.remaining) && ((ctx.remaining - width) % max 1 unit == 0)
       .values [if boxed then .atom (if enough then atomTrue else atomFalse) else .bool enough] process
+  | .bsTestTail width, [ref] =>
+    let matched := match getCtx process ref with
+      | some (_, ctx) => ctx.remaining == width
+      | none => false
+    .values [.bool matched] process
   | .bsGetInteger unit endian signed, [ref, size] =>
     consume process ref (fun _ => segmentWidth size unit) fun bits => [.int (bits.integer endian signed)]
   | .bsGetBinary unit, [ref, size] =>
@@ -489,6 +495,21 @@ theorem Prim.eval_bsEnsureAtLeast_missing (runtime : Runtime World) (caller : Na
     Prim.eval runtime caller process (.bsEnsureAtLeast width unit boxed) [.matchCtx address] =
       .failed ⟨.error, .atom atomBadarg, .nil⟩ process := by
   simp only [Prim.eval, evalIndependent, getCtx, missing, Option.map_none, badarg]
+
+/-- The Boolean tail test reads the live cursor without advancing it. -/
+theorem Prim.eval_bsTestTail_live (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {address width : Nat} {ctx : MatchCtx}
+    (live : process.heap[address]? = some ctx) :
+    Prim.eval runtime caller process (.bsTestTail width) [.matchCtx address] =
+      .values [.bool (ctx.remaining == width)] process := by
+  simp only [Prim.eval, evalIndependent, getCtx, live, Option.map_some]
+
+theorem Prim.eval_bsTestTail_missing (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {address width : Nat}
+    (missing : process.heap[address]? = none) :
+    Prim.eval runtime caller process (.bsTestTail width) [.matchCtx address] =
+      .values [.bool false] process := by
+  simp only [Prim.eval, evalIndependent, getCtx, missing, Option.map_none]
 
 theorem Prim.eval_callBitstringSize (runtime : Runtime World) (caller : Nat)
     (process : Process World) (modAtom funAtom : Nat) (args : List FullVal) :

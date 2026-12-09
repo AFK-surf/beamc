@@ -2,6 +2,9 @@ import BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 open Spec FullMachine LiftSsaExt
 open BeamcProofs.Opt.FullPassSound (ExternalTraceRefines executionTraces)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
@@ -15,6 +18,8 @@ def lowerBlock (block : LiftSsaExt.Block) (pc : Nat) : Option FullSsa.Block :=
   match block with
   | .reference block => some block
   | .primitive (.reference op) args writes failure => some (.prim ⟨op, args, writes, failure⟩)
+  | .primitive (.bsTestTail width) args writes failure =>
+    some (.prim ⟨.bsTestTail width, args, writes, failure⟩)
   | .primitive (.raise kind) [arg] _ none =>
     some (.control (.throwException kind arg (.constant .nil)))
   | .select kind (.constant value) cases fallback =>
@@ -190,6 +195,9 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
           case reference =>
             cases lowered
             apply LiftSsaExt.exec_reference_primitive
+          case bsTestTail =>
+            cases lowered
+            apply LiftSsaExt.exec_test_tail_primitive
           case raise =>
             cases args with
             | nil => cases lowered
