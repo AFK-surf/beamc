@@ -1,4 +1,4 @@
-use alloc::{collections::VecDeque, vec, vec::Vec};
+use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use beamc_core::{
     lower_rt::{instr_side_exit, term_succs},
     ssa::{BlockId, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId},
@@ -15,6 +15,7 @@ pub(crate) struct Node {
     pub next: Option<NodeId>,
     /// The previous instruction ends in a typed continuation at this node.
     pub resumes: bool,
+    pub cold_resume: bool,
     successors: Vec<NodeId>,
 }
 
@@ -24,6 +25,7 @@ pub(crate) struct Graph {
     pub entries: Vec<NodeId>,
     pub owner: Vec<NodeId>,
     pub loops: Vec<bool>,
+    pub cold: Vec<bool>,
     // Only dominator-tree children with multiple incoming forward edges need
     // labels. Single-predecessor subtrees are emitted at their incoming edge.
     pub merges: Vec<Vec<NodeId>>,
@@ -38,6 +40,25 @@ pub(crate) fn splits_call(instr: &SsaInstr) -> bool {
             | SsaInstr::CallApply { .. }
             | SsaInstr::RecvWait { .. }
     )
+}
+
+pub(crate) fn direct_bif_key(
+    atoms: &[String],
+    module: u32,
+    function: u32,
+    arity: usize,
+) -> Option<u32> {
+    use beamc_core::abi_names::direct_bif::{MAX_ARITY, MFAS, MODULE_LIMIT};
+
+    if module >= MODULE_LIMIT || arity > MAX_ARITY {
+        return None;
+    }
+    let m = atoms.get(module as usize)?.as_str();
+    let f = atoms.get(function as usize)?.as_str();
+    let id = MFAS
+        .iter()
+        .position(|&(name, fun, nargs)| (name, fun, nargs as usize) == (m, f, arity))?;
+    Some(((id as u32) * MODULE_LIMIT) | module)
 }
 
 /// Term arithmetic can enter a resumable runtime kernel. Unboxed
@@ -66,12 +87,22 @@ pub(crate) fn trapping_arith(f: &SsaFunction, instr: &SsaInstr) -> Option<ValId>
 }
 
 impl Graph {
-    pub fn new(fun: &SsaFunction, elide_entry_reds: bool, leaf: impl Fn(FuncId) -> bool) -> Self {
+    pub fn new(
+        fun: &SsaFunction,
+        elide_entry_reds: bool,
+        leaf: impl Fn(FuncId) -> bool,
+        atoms: &[String],
+    ) -> Self {
+        let cold_after = |instr: &SsaInstr| {
+            trapping_arith(fun, instr).is_some()
+                || matches!(instr, SsaInstr::CallBif { mod_atom, fun_atom, args, .. }
+                    if direct_bif_key(atoms, *mod_atom, *fun_atom, args.len()).is_some())
+        };
         let resumes_after = |instr: &SsaInstr| {
             if let SsaInstr::CallDirect { callee, .. } = instr {
                 !leaf(*callee)
             } else {
-                splits_call(instr) || trapping_arith(fun, instr).is_some()
+                splits_call(instr) && !cold_after(instr)
             }
         };
         let mut nodes: Vec<Node> = Vec::new();
@@ -81,16 +112,21 @@ impl Graph {
             starts.push(nodes.len());
             let mut start = 0;
             let mut resumes = false;
+            let mut cold_resume = false;
             for (index, instr) in bb.instrs.iter().enumerate() {
-                if matches!(instr, SsaInstr::RedsCheck { .. }) && (start != index || resumes) {
-                    Self::split(&mut nodes, block, start, index, resumes);
+                if matches!(instr, SsaInstr::RedsCheck { .. })
+                    && (start != index || resumes || cold_resume)
+                {
+                    Self::split(&mut nodes, block, start, index, resumes, cold_resume);
                     start = index;
                     resumes = false;
+                    cold_resume = false;
                 }
-                if instr_side_exit(instr).is_some() || resumes_after(instr) {
-                    Self::split(&mut nodes, block, start, index + 1, resumes);
+                if instr_side_exit(instr).is_some() || resumes_after(instr) || cold_after(instr) {
+                    Self::split(&mut nodes, block, start, index + 1, resumes, cold_resume);
                     start = index + 1;
                     resumes = resumes_after(instr);
+                    cold_resume = cold_after(instr);
                 }
             }
             nodes.push(Node {
@@ -99,6 +135,7 @@ impl Graph {
                 end: bb.instrs.len(),
                 next: None,
                 resumes,
+                cold_resume,
                 successors: Vec::new(),
             });
         }
@@ -130,7 +167,8 @@ impl Graph {
             }
             if id == 0
                 || node.resumes
-                || (matches!(bb.instrs.get(node.start), Some(SsaInstr::RedsCheck { .. }))
+                || (node.start < node.end
+                    && matches!(bb.instrs.get(node.start), Some(SsaInstr::RedsCheck { .. }))
                     && !(id == 0 && elide_entry_reds))
             {
                 headers.push(id);
@@ -188,25 +226,56 @@ impl Graph {
                 }
             }
             if !promoted {
+                // Emit one cold copy of each reachable node until an existing
+                // region entry can take over. Each node is visited at most once,
+                // even when multiple suspensions reach the same suffix.
+                let mut cold = vec![false; nodes.len()];
+                let mut pending = Vec::new();
+                for (id, node) in nodes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, node)| node.cold_resume)
+                {
+                    pending.push(id);
+                    if let Some(side) =
+                        instr_side_exit(&fun.blocks[node.block].instrs[node.start - 1])
+                    {
+                        pending.push(starts[side.0 as usize]);
+                    }
+                }
+                while let Some(id) = pending.pop() {
+                    if !forced[id] && !core::mem::replace(&mut cold[id], true) {
+                        pending.extend(nodes[id].successors.iter().copied());
+                    }
+                }
                 return Self {
                     nodes,
                     starts,
                     entries,
                     owner,
                     loops,
+                    cold,
                     merges,
                 };
             }
         }
     }
 
-    fn split(nodes: &mut Vec<Node>, block: usize, start: usize, end: usize, resumes: bool) {
+    fn split(
+        nodes: &mut Vec<Node>,
+        block: usize,
+        start: usize,
+        end: usize,
+        resumes: bool,
+        cold_resume: bool,
+    ) {
         nodes.push(Node {
             block,
             start,
             end,
             next: Some(nodes.len() + 1),
             resumes,
+            cold_resume,
             successors: Vec::new(),
         });
     }
@@ -364,7 +433,7 @@ mod tests {
             jump(1),
             SsaTerm::Return(vec![ValId(0)]),
         ]);
-        let cfg = Graph::new(&f, false, |_| false);
+        let cfg = Graph::new(&f, false, |_| false, &[]);
         assert_eq!(cfg.entries, [0]);
         assert_eq!(cfg.loops, [false, true, false, false]);
         assert_eq!(cfg.owner, [0, 0, 0, 0]);
@@ -373,7 +442,7 @@ mod tests {
     #[test]
     fn promotes_a_secondary_loop_entry() {
         let f = function(vec![branch(1, 2), jump(2), jump(1)]);
-        let cfg = Graph::new(&f, false, |_| false);
+        let cfg = Graph::new(&f, false, |_| false, &[]);
         assert!(cfg.entries.len() > 1);
         assert_ne!(cfg.owner[1], cfg.owner[2]);
         assert!(cfg.loops.iter().all(|&is_loop| !is_loop));
@@ -405,17 +474,36 @@ mod tests {
             jump(1),
             jump(1),
         ]);
-        let cfg = Graph::new(&f, false, |_| false);
+        let cfg = Graph::new(&f, false, |_| false, &[]);
         assert!(cfg.entries.contains(&1));
         assert_ne!(cfg.owner[1], cfg.owner[2]);
         assert_ne!(cfg.owner[1], cfg.owner[3]);
     }
 
     #[test]
+    fn direct_bifs_share_the_hot_region_and_the_cold_suffix() {
+        let mut f = function(vec![SsaTerm::Return(vec![ValId(0)])]);
+        let call = SsaInstr::CallBif {
+            mod_atom: 0,
+            fun_atom: 1,
+            args: vec![ValId(0)],
+            dst: ValId(0),
+            exc: None,
+        };
+        f.blocks[0].instrs = vec![call.clone(), call, SsaInstr::RedsCheck { cost: 1 }];
+        let atoms = ["erlang".into(), "get".into()];
+        let cfg = Graph::new(&f, false, |_| false, &atoms);
+        assert_eq!(cfg.entries, [0, 3]);
+        assert_eq!(cfg.owner, [0, 0, 0, 3]);
+        assert_eq!(cfg.cold, [false, true, true, false]);
+        assert!(cfg.nodes[1].cold_resume && cfg.nodes[2].cold_resume);
+    }
+
+    #[test]
     fn an_interior_reduction_starts_a_region() {
         let mut f = function(vec![SsaTerm::Return(vec![ValId(0)])]);
         f.blocks[0].instrs = vec![SsaInstr::Line { line: 1 }, SsaInstr::RedsCheck { cost: 3 }];
-        let cfg = Graph::new(&f, false, |_| false);
+        let cfg = Graph::new(&f, false, |_| false, &[]);
         assert_eq!(cfg.entries, [0, 1]);
         assert_eq!(cfg.nodes[0].next, Some(1));
         assert_eq!(cfg.nodes[1].start, 1);

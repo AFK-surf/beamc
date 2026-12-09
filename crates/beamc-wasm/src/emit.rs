@@ -14,7 +14,7 @@ use beamc_wasm_abi::{
 };
 
 use crate::{
-    cfg::{splits_call, trapping_arith, Graph, NodeId},
+    cfg::{direct_bif_key, splits_call, trapping_arith, Graph, NodeId},
     obj::{Code, Func, Object, Sig, ValType},
     tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs},
 };
@@ -170,6 +170,8 @@ struct PlannedFunction {
     entry: Func,
     graph: Graph,
     regions: Vec<Option<Func>>,
+    cold_regions: Vec<Option<Func>>,
+    cold_resumes: Vec<Option<Func>>,
     inputs: Vec<Vec<ValId>>,
     slotted_inputs: Vec<bool>,
     resumes: Vec<Option<Func>>,
@@ -216,6 +218,12 @@ fn roots_for(
 }
 
 impl PlannedFunction {
+    fn new_frame(&self, b: &mut Code) {
+        if self.leaf.is_none() {
+            b.const_i32(0);
+        }
+    }
+
     fn new(global: &mut ProgramState<'_>, low: &LowFunction) -> Result<Self, CompileError> {
         let f = &low.ssa;
         if f.blocks.is_empty() {
@@ -224,9 +232,12 @@ impl PlannedFunction {
         let constant = lower_rt::const_table(f);
         let elide_reds = ops::elide_entry_reds(f, &constant);
         let leaf = global.leaves.get(&f.id.0).copied();
-        let graph = Graph::new(f, elide_reds, |callee| {
-            global.leaves.contains_key(&callee.0)
-        });
+        let graph = Graph::new(
+            f,
+            elide_reds,
+            |callee| global.leaves.contains_key(&callee.0),
+            &global.low.atom_table,
+        );
         let lv = lower_rt::compute_liveness(f);
         let webs = lower_rt::bs_webs_lv(f, &lv);
         let details: Vec<_> = (0..f.blocks.len())
@@ -235,21 +246,41 @@ impl PlannedFunction {
 
         let returns = global.return_abi(&f.ret_types);
         let name = format!("beamw_{}_{}_{}", f.mod_atom, f.fun_atom, f.id.0);
+        // The first region accepts either a caller SP or its own existing
+        // frame on a cross-region edge / reduction retry.
         let entry = global.object.function(
             &name,
-            &cps_params(f.param_types.iter().copied().map(ty)),
+            &cps_params(
+                f.param_types
+                    .iter()
+                    .copied()
+                    .map(ty)
+                    .chain(leaf.is_none().then_some(I32)),
+            ),
             &[I32],
         );
 
         let mut required = vec![false; f.val_types.len()];
         let mut regions = vec![None; graph.nodes.len()];
+        let mut cold_regions = vec![None; graph.nodes.len()];
+        let mut cold_resumes = vec![None; graph.nodes.len()];
         let mut resumes = vec![None; graph.nodes.len()];
         let mut inputs = vec![Vec::new(); graph.nodes.len()];
         let mut slotted_inputs = vec![false; graph.nodes.len()];
         let mut live = vec![Vec::new(); graph.nodes.len()];
         let mut site_slots = BTreeMap::<_, Vec<ValId>>::new();
-        for &id in &graph.entries {
-            let n = &graph.nodes[id];
+        for (id, n) in graph.nodes.iter().enumerate() {
+            let hot_entry = graph.owner[id] == id;
+            if n.cold_resume {
+                cold_resumes[id] = Some(global.object.function(
+                    &format!("{name}_cold_resume_{id}"),
+                    &[I32, I32, I64],
+                    &[I32],
+                ));
+            }
+            if !hot_entry && !graph.cold[id] && !n.cold_resume {
+                continue;
+            }
             let bb = &f.blocks[n.block];
             let detail = &details[n.block];
             let args = if n.resumes {
@@ -276,7 +307,8 @@ impl PlannedFunction {
                 } else {
                     detail.before(n.start).to_vec()
                 };
-                if matches!(bb.instrs.get(n.start), Some(SsaInstr::RedsCheck { .. }))
+                if n.start < n.end
+                    && matches!(bb.instrs.get(n.start), Some(SsaInstr::RedsCheck { .. }))
                     && !(id == 0 && elide_reds)
                 {
                     live[id] = inputs[id].clone();
@@ -299,19 +331,31 @@ impl PlannedFunction {
                     cps_params(inputs[id].iter().map(|&v| ty(lower_rt::val_type(f, v))))
                 }
             };
+            if n.cold_resume {
+                live[id] = lower_rt::across_set(f, detail, n.block, n.start - 1);
+            }
             if !live[id].is_empty() {
                 site_slots.insert(
-                    (n.block, n.start - usize::from(n.resumes)),
+                    (n.block, n.start - usize::from(n.resumes || n.cold_resume)),
                     live[id].clone(),
                 );
             }
-            regions[id] = leaf.or_else(|| {
-                Some(
+            if hot_entry {
+                regions[id] = Some(if id == 0 {
+                    leaf.unwrap_or(entry)
+                } else {
                     global
                         .object
-                        .function(&format!("{name}_region_{id}"), &args, &[I32]),
-                )
-            });
+                        .function(&format!("{name}_region_{id}"), &args, &[I32])
+                });
+            }
+            if graph.cold[id] {
+                cold_regions[id] = Some(global.object.function(
+                    &format!("{name}_cold_{id}"),
+                    &args,
+                    &[I32],
+                ));
+            }
         }
 
         let leaves = &global.leaves;
@@ -430,6 +474,8 @@ impl PlannedFunction {
             entry,
             graph,
             regions,
+            cold_regions,
+            cold_resumes,
             inputs,
             slotted_inputs,
             resumes,
@@ -469,6 +515,7 @@ struct ProgramState<'a> {
     indexes: BTreeMap<u32, usize>,
     leaves: BTreeMap<u32, Func>,
     nothrow: Vec<bool>,
+    stress_gc: bool,
 }
 
 impl ProgramState<'_> {
@@ -583,6 +630,7 @@ pub(super) fn compile(
         roots: Vec::new(),
         sites: Vec::new(),
         nothrow: Vec::new(),
+        stress_gc: options.stress_gc,
     };
     let k_term = global.return_abi(&[ssa::ValType::Term]);
     let xret = global.object.global_function(SYM_XRET, &[I32, I32], &[I32]);
@@ -720,7 +768,12 @@ impl Code {
         self.get(SP);
         self.const_i32(site);
         self.store(I32, SITE);
-        self.publish_parent();
+        self.get(CTX);
+        self.get(SP);
+        self.store(I32, CTX_OFF_SAVED_SP as u32);
+        self.get(CTX);
+        self.const_i32(site);
+        self.store(I32, CTX_OFF_SAVED_PC as u32);
     }
 
     fn publish_parent(&mut self) {
@@ -741,61 +794,20 @@ fn emit_function<'a>(
     plan: &PlannedFunction,
 ) -> Result<(), CompileError> {
     let f = &low.ssa;
-    let mut b = Code::default();
-    let pcount = f.param_types.len() as u32 + 2;
-    if plan.frame != 0 {
-        let grow = global
-            .object
-            .import(SYM_STACK_GROW, &[I32, I32, I32, I32], &[I32]);
-        b.get(SP);
-        b.const_i32(plan.frame);
-        b.byte(0x6b); // i32.sub
-        b.tee(pcount);
-        b.ctx_load(I32, CTX_OFF_STACK_LIMIT);
-        b.byte(0x49); // i32.lt_u
-        b.get(SP);
-        b.const_i32(plan.frame);
-        b.byte(0x49);
-        b.byte(0x72); // i32.or, detect subtraction wraparound
-        b.open(0x04);
-        b.publish_parent();
-        b.get(CTX);
-        b.get(SP);
-        b.const_i32(plan.frame);
-        b.table_index(plan.returns.link);
-        b.call(grow);
-        b.tee(pcount);
-        b.byte(0x45);
-        b.open(0x04);
-        b.get(CTX);
-        b.get(SP);
-        b.failure_values(&f.ret_types);
-        b.get(SP);
-        b.load(I32, CONT);
-        b.return_call_indirect(plan.returns.sig);
-        b.byte(0x0b);
-        b.byte(0x0b);
-    }
-    if plan.leaf.is_some() {
-        b.get(CTX);
-        b.get(SP);
-    }
-    b.get(CTX);
-    b.get(if plan.frame == 0 { SP } else { pcount });
-    for p in 2..pcount {
-        b.get(p);
-    }
     assert_eq!(plan.inputs[0].len(), f.param_types.len());
     if let Some(leaf) = plan.leaf {
+        let mut b = Code::default();
+        b.get(CTX);
+        b.get(SP);
+        for param in 0..f.param_types.len() as u32 + 2 {
+            b.get(param);
+        }
         b.call(leaf);
         b.get(SP);
         b.load(I32, CONT);
         b.return_call_indirect(plan.returns.sig);
-    } else {
-        b.return_call(plan.regions[0].unwrap());
+        global.object.define(plan.entry, &[], b);
     }
-    let locals: &[_] = if plan.frame == 0 { &[] } else { &[I32] };
-    global.object.define(plan.entry, locals, b);
 
     if let Some(xentry) = global.xentries[f.id.0 as usize] {
         if f.param_types.iter().any(|&t| t != ssa::ValType::Term)
@@ -809,14 +821,48 @@ fn emit_function<'a>(
         for (x, _) in f.param_types.iter().enumerate() {
             b.read_x(x, I64);
         }
+        plan.new_frame(&mut b);
         b.return_call(plan.entry);
         global.object.define(xentry, &[], b);
     }
 
     let constant = lower_rt::const_table(f);
-    for &region in &plan.graph.entries {
+    let hot = plan.graph.entries.iter().map(|&id| (id, BodyKind::Hot));
+    let cold = plan
+        .cold_regions
+        .iter()
+        .enumerate()
+        .filter_map(|(id, f)| f.map(|_| (id, BodyKind::Cold)));
+    let cold_resumes = plan
+        .cold_resumes
+        .iter()
+        .enumerate()
+        .filter_map(|(id, f)| f.map(|_| (id, BodyKind::Resume)));
+    let mut state_per_node = Vec::with_capacity(plan.graph.nodes.len());
+    let mut state_per_region = vec![StateUse::default(); plan.graph.nodes.len()];
+    for (id, node) in plan.graph.nodes.iter().enumerate() {
+        let mut usage = StateUse::default();
+        for (offset, instr) in f.blocks[node.block].instrs[node.start..node.end]
+            .iter()
+            .enumerate()
+        {
+            usage.heap |=
+                matches!(instr, SsaInstr::HeapCheck { .. }) || lower_rt::alloc_words(f, instr) > 0;
+            usage.reds |= matches!(instr, SsaInstr::RedsCheck { .. })
+                && !(plan.elide_reds && id == 0 && offset == 0);
+        }
+        state_per_node.push(usage);
+        let owner = plan.graph.owner[id];
+        if owner != usize::MAX {
+            state_per_region[owner].heap |= usage.heap;
+            state_per_region[owner].reds |= usage.reds;
+        }
+    }
+    for (region, kind) in hot.chain(cold).chain(cold_resumes) {
         let node = &plan.graph.nodes[region];
-        let params = if node.resumes {
+        let params = if kind == BodyKind::Resume {
+            1
+        } else if node.resumes {
             match &f.blocks[node.block].instrs[node.start - 1] {
                 SsaInstr::CallDirect { callee, .. } => global.function(*callee).ret_types.len(),
                 _ => 1,
@@ -826,18 +872,28 @@ fn emit_function<'a>(
         } else {
             plan.inputs[region].len()
         };
-        let param_count = 2 + params;
+        let at_entry = kind == BodyKind::Hot && region == 0 && plan.leaf.is_none();
+        let param_count = 2 + params + usize::from(at_entry);
         let temp = param_count as u32;
+        let usage = match kind {
+            BodyKind::Hot => state_per_region[region],
+            BodyKind::Cold => state_per_node[region],
+            BodyKind::Resume => StateUse::default(),
+        };
+        let mut local_types = SCRATCH_LOCALS.to_vec();
+        let state = StateCache::new(usage, param_count, &mut local_types);
         let mut emitter = Emitter {
             global,
             f,
             plans,
             plan,
             region,
+            kind,
             b: Code::default(),
             param_count,
             local_indices: BTreeMap::new(),
-            local_types: SCRATCH_LOCALS.to_vec(),
+            local_types,
+            state,
             labels: Vec::new(),
             switch_defaults: Vec::new(),
             work: Vec::new(),
@@ -850,9 +906,14 @@ fn emit_function<'a>(
             i64_aux: temp + 3,
             f64_temp: temp + 4,
             result_local: temp + 5,
+            suspend_at: None,
             constant: &constant,
         };
-        if !node.resumes {
+        if at_entry && plan.frame != 0 {
+            emitter.allocate_frame(temp - 1);
+        }
+        emitter.state.reload(&mut emitter.b);
+        if !node.resumes && kind != BodyKind::Resume {
             for (i, &val) in plan.inputs[region].iter().enumerate() {
                 if plan.slotted_inputs[region] {
                     if let Some(off) = plan.input_slots[val.0 as usize] {
@@ -866,7 +927,16 @@ fn emit_function<'a>(
                 }
             }
         }
-        emitter.work.push(Work::Tree(region));
+        match kind {
+            BodyKind::Hot => emitter.work.push(Work::Tree(region)),
+            BodyKind::Cold => emitter.work.push(Work::Body(region)),
+            BodyKind::Resume => {
+                emitter.index -= 1;
+                let check = emitter.continuation(&f.blocks[node.block].instrs[emitter.index]);
+                emitter.work.push(Work::Edge(region, &[]));
+                emitter.check(check);
+            }
+        }
         emitter.emit_regions()?;
         if param_count + emitter.local_types.len() > MAX_WASM_LOCALS {
             return Err(CompileError::new(
@@ -879,12 +949,17 @@ fn emit_function<'a>(
         }
         emitter.b.byte(0x00); // structured branches exhaust the region
         emitter.global.object.define(
-            plan.regions[region].unwrap(),
+            match kind {
+                BodyKind::Hot => plan.regions[region],
+                BodyKind::Cold => plan.cold_regions[region],
+                BodyKind::Resume => plan.cold_resumes[region],
+            }
+            .unwrap(),
             &emitter.local_types,
             emitter.b,
         );
 
-        if let Some(resume) = plan.resumes[region] {
+        if let Some(resume) = plan.resumes[region].filter(|_| kind == BodyKind::Hot) {
             let SsaInstr::RedsCheck { cost } = f.blocks[node.block].instrs[node.start] else {
                 unreachable!("only reduction sites use a retry continuation");
             };
@@ -909,6 +984,9 @@ fn emit_function<'a>(
                 for &val in &plan.inputs[region] {
                     reload_value(&mut b, f, plan, (node.block, node.start), val);
                 }
+            }
+            if region == 0 {
+                b.const_i32(1); // retry using the existing entry frame
             }
             b.return_call(plan.regions[region].unwrap());
             global.object.define(resume, &[], b);
@@ -980,18 +1058,82 @@ struct SwitchArm<'a> {
     args: &'a [ValId],
 }
 
+#[derive(Clone, Copy, Default)]
+struct StateUse {
+    heap: bool,
+    reds: bool,
+}
+
+/// A region owns these values until a runtime safepoint or a CPS transfer.
+/// Leaf helpers have no access to the process state.
+struct StateCache {
+    heap_top: Option<u32>,
+    heap_limit: Option<u32>,
+    reds: Option<u32>,
+}
+
+impl StateCache {
+    fn new(usage: StateUse, params: usize, locals: &mut Vec<V>) -> Self {
+        let mut local = |typ| {
+            let index = (params + locals.len()) as u32;
+            locals.push(typ);
+            index
+        };
+        Self {
+            heap_top: usage.heap.then(|| local(I32)),
+            heap_limit: usage.heap.then(|| local(I32)),
+            reds: usage.reds.then(|| local(I64)),
+        }
+    }
+
+    fn sync(&self, b: &mut Code) {
+        for (local, typ, offset) in [
+            (self.heap_top, I32, CTX_OFF_HEAP_TOP),
+            (self.reds, I64, CTX_OFF_REDS_LEFT),
+        ] {
+            if let Some(local) = local {
+                b.get(CTX);
+                b.get(local);
+                b.store(typ, offset as u32);
+            }
+        }
+    }
+
+    fn reload(&self, b: &mut Code) {
+        for (local, typ, offset) in [
+            (self.heap_top, I32, CTX_OFF_HEAP_TOP),
+            (self.heap_limit, I32, CTX_OFF_HEAP_LIMIT),
+            (self.reds, I64, CTX_OFF_REDS_LEFT),
+        ] {
+            if let Some(local) = local {
+                b.ctx_load(typ, offset);
+                b.set(local);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyKind {
+    Hot,
+    Cold,
+    Resume,
+}
+
 struct Emitter<'a, 'state> {
     global: &'state mut ProgramState<'a>,
     f: &'a SsaFunction,
     plans: &'state [PlannedFunction],
     plan: &'state PlannedFunction,
     region: NodeId,
+    kind: BodyKind,
     block: usize,
     index: usize,
     node: NodeId,
     param_count: usize,
     local_indices: BTreeMap<ValId, u32>,
     local_types: Vec<V>,
+    state: StateCache,
     b: Code,
     labels: Vec<Option<NodeId>>,
     switch_defaults: Vec<usize>,
@@ -1002,6 +1144,7 @@ struct Emitter<'a, 'state> {
     i64_aux: u32,
     f64_temp: u32,
     result_local: u32,
+    suspend_at: Option<NodeId>,
     constant: &'state [Option<u64>],
 }
 
@@ -1141,7 +1284,8 @@ impl<'a> Emitter<'a, '_> {
         for (offset, instr) in bb.instrs[n.start..n.end].iter().enumerate() {
             let index = n.start + offset;
             self.index = index;
-            if self.plan.sites.contains_key(&(self.block, self.index))
+            if self.global.stress_gc
+                && self.plan.sites.contains_key(&(self.block, self.index))
                 && !matches!(
                     instr,
                     SsaInstr::RedsCheck { .. }
@@ -1175,22 +1319,46 @@ impl<'a> Emitter<'a, '_> {
                     continue;
                 }
             }
-            if splits_call(instr) {
+            let direct_bif = match instr {
+                SsaInstr::CallBif {
+                    mod_atom,
+                    fun_atom,
+                    args,
+                    ..
+                } => direct_bif_key(
+                    &self.global.low.atom_table,
+                    *mod_atom,
+                    *fun_atom,
+                    args.len(),
+                ),
+                _ => None,
+            };
+            if splits_call(instr) && direct_bif.is_none() {
                 self.call(instr, n.next.expect("call continuation"));
                 return Ok(());
             }
-            if let Some(dst) = trapping_arith(f, instr) {
-                let resume = n.next.expect("arithmetic continuation");
-                self.install_continuation(resume);
-                let _ = self.instruction(instr)?;
-                self.b.byte(0x1a); // The continuation handles the failure predicate.
-                self.b.get(CTX);
-                self.b.get(SP);
-                self.get(dst);
-                self.b.return_call(self.plan.regions[resume].unwrap());
-                return Ok(());
-            }
-            let check = self.instruction(instr)?;
+            self.suspend_at = n
+                .next
+                .filter(|&next| index + 1 == n.end && self.plan.graph.nodes[next].cold_resume);
+            let check = if let Some(key) = direct_bif {
+                let SsaInstr::CallBif {
+                    dst,
+                    exc,
+                    mod_atom,
+                    fun_atom,
+                    args,
+                } = instr
+                else {
+                    unreachable!()
+                };
+                self.direct_bif(key, *mod_atom, *fun_atom, args);
+                self.put(*dst);
+                self.non_value(*dst);
+                Check::Fail(*exc)
+            } else {
+                self.instruction(instr)?
+            };
+            self.suspend_at = None;
             if let Check::Fail(Some(_)) = check {
                 // Side exits are last in their synthetic CFG node.
                 assert_eq!(index + 1, n.end);
@@ -1205,7 +1373,7 @@ impl<'a> Emitter<'a, '_> {
             self.work.push(Work::Edge(next, &[]));
         } else {
             self.index = bb.instrs.len();
-            if self.plan.sites.contains_key(&(self.block, self.index)) {
+            if self.global.stress_gc && self.plan.sites.contains_key(&(self.block, self.index)) {
                 let mut operands = Vec::new();
                 lower_rt::term_uses(&bb.term, &mut operands);
                 self.stress_site(operands);
@@ -1244,7 +1412,7 @@ impl<'a> Emitter<'a, '_> {
             &[]
         };
         assert_eq!(params.len(), args.len(), "Wasm block parameter arity");
-        if self.plan.graph.owner[id] != self.region {
+        if self.kind != BodyKind::Hot || self.plan.graph.owner[id] != self.region {
             if self.plan.slotted_inputs[id] {
                 for (i, &dst) in self.plan.inputs[id].iter().enumerate() {
                     let src = args.get(i).copied().unwrap_or(dst);
@@ -1264,8 +1432,15 @@ impl<'a> Emitter<'a, '_> {
                     self.get(args.get(i).copied().unwrap_or(val));
                 }
             }
-            self.b
-                .return_call(self.plan.regions[id].expect("cross-region target has an entry"));
+            if id == 0 {
+                self.b.const_i32(1); // existing frame on the incoming edge
+            }
+            self.state.sync(&mut self.b);
+            self.b.return_call(
+                self.plan.regions[id]
+                    .or(self.plan.cold_regions[id])
+                    .expect("cross-region target has an entry"),
+            );
         } else {
             self.parallel_copy(params, args);
             if let Some(depth) = self
@@ -1334,6 +1509,7 @@ impl<'a> Emitter<'a, '_> {
             self.b.byte(0x0f); // return
             return;
         }
+        self.state.sync(&mut self.b);
         self.pop_frame();
         self.b.get(CTX);
         self.b.get(SP);
@@ -1346,6 +1522,7 @@ impl<'a> Emitter<'a, '_> {
     }
 
     fn propagate(&mut self) {
+        self.state.sync(&mut self.b);
         self.pop_frame();
         self.b.get(CTX);
         self.b.get(SP);
@@ -1410,14 +1587,16 @@ impl<'a> Emitter<'a, '_> {
             }
             SsaTerm::TailCallDirect { callee, args } if *callee == self.f.id => self.edge(0, args),
             SsaTerm::TailCallDirect { callee, args } => {
+                self.state.sync(&mut self.b);
                 self.pop_frame();
                 self.b.get(CTX);
                 self.b.get(SP);
                 for &arg in args {
                     self.get(arg);
                 }
-                self.b
-                    .return_call(self.plans[self.global.indexes[&callee.0]].entry);
+                let callee = &self.plans[self.global.indexes[&callee.0]];
+                callee.new_frame(&mut self.b);
+                self.b.return_call(callee.entry);
             }
             SsaTerm::Raise { class, reason } => {
                 self.save_site();
@@ -1445,7 +1624,25 @@ impl<'a> Emitter<'a, '_> {
                 fun_atom,
                 args,
             } => {
-                self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, None);
+                if let Some(key) = direct_bif_key(
+                    &self.global.low.atom_table,
+                    *mod_atom,
+                    *fun_atom,
+                    args.len(),
+                ) {
+                    self.direct_bif(key, *mod_atom, *fun_atom, args);
+                    self.b.set(self.result_local);
+                    self.state.sync(&mut self.b);
+                    self.pop_frame();
+                    self.b.get(CTX);
+                    self.b.get(SP);
+                    self.b.get(self.result_local);
+                    self.b.get(SP);
+                    self.b.load(I32, CONT);
+                    self.b.return_call_indirect(self.plan.returns.sig);
+                } else {
+                    self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, None);
+                }
             }
             SsaTerm::Unreachable => self.b.byte(0x00),
         }
@@ -1632,6 +1829,47 @@ impl Emitter<'_, '_> {
         self.global.object.import(name, inputs, &[I64])
     }
 
+    fn allocate_frame(&mut self, existing_frame: u32) {
+        let grow = self
+            .global
+            .object
+            .import(SYM_STACK_GROW, &[I32, I32, I32, I32], &[I32]);
+        let b = &mut self.b;
+        b.get(existing_frame);
+        b.byte(0x45); // i32.eqz
+        b.open(0x04);
+        b.get(SP);
+        b.const_i32(self.plan.frame);
+        b.byte(0x6b); // i32.sub
+        b.tee(self.i32_temp);
+        b.ctx_load(I32, CTX_OFF_STACK_LIMIT);
+        b.byte(0x49); // i32.lt_u
+        b.get(SP);
+        b.const_i32(self.plan.frame);
+        b.byte(0x49);
+        b.byte(0x72); // i32.or, detect subtraction wraparound
+        b.open(0x04);
+        b.publish_parent();
+        b.get(CTX);
+        b.get(SP);
+        b.const_i32(self.plan.frame);
+        b.table_index(self.plan.returns.link);
+        b.call(grow);
+        b.tee(self.i32_temp);
+        b.byte(0x45);
+        b.open(0x04);
+        b.get(CTX);
+        b.get(SP);
+        b.failure_values(&self.f.ret_types);
+        b.get(SP);
+        b.load(I32, CONT);
+        b.return_call_indirect(self.plan.returns.sig);
+        b.raw(&[0x0b, 0x0b]);
+        b.get(self.i32_temp);
+        b.set(SP);
+        b.byte(0x0b);
+    }
+
     fn spill(&mut self, val: ValId) {
         if self.plan.webs.of(val) == BS_WEB_NONE {
             self.b.get(SP);
@@ -1664,6 +1902,7 @@ impl Emitter<'_, '_> {
     }
 
     fn save_site(&mut self) {
+        self.state.sync(&mut self.b);
         let site = self.plan.sites[&(self.block, self.index)];
         let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
         let at = low
@@ -1680,6 +1919,20 @@ impl Emitter<'_, '_> {
         self.b.const_i64(BLOCK);
         self.b.byte(0x51);
         self.b.open(0x04);
+        if let Some(resume) = self.suspend_at {
+            // save_site published the GC roots before the helper. It may
+            // already have moved them, so only spill the remaining values.
+            for &val in &self.plan.live[resume] {
+                if self
+                    .site_roots()
+                    .binary_search_by_key(&val, |root| root.0)
+                    .is_err()
+                {
+                    self.spill(val);
+                }
+            }
+            self.write_continuation(self.plan.cold_resumes[resume].unwrap());
+        }
         self.b.const_i32(EXEC_SUSPENDED as u32);
         self.b.byte(0x0f);
         self.b.byte(0x0b);
@@ -1687,6 +1940,7 @@ impl Emitter<'_, '_> {
 
     fn after_helper(&mut self) {
         self.return_if_block();
+        self.state.reload(&mut self.b);
         let n = self.site_roots().len();
         for i in 0..n {
             let (root, _) = self.site_roots()[i];
@@ -1710,13 +1964,15 @@ impl Emitter<'_, '_> {
             words <= lower_rt::alloc_words(self.f, ins),
             "bump exceeds LowSSA reservation"
         );
-        self.b.ctx_load(I32, CTX_OFF_HEAP_TOP);
-        self.b.tee(self.i32_temp);
-        self.b.get(CTX);
-        self.b.get(self.i32_temp);
+        let hp = self
+            .state
+            .heap_top
+            .expect("allocation needs a cached heap pointer");
+        self.b.get(hp); // Return the old top to the allocation instruction.
+        self.b.get(hp);
         self.b.const_i32(words * 8);
         self.b.byte(0x6a);
-        self.b.store(I32, CTX_OFF_HEAP_TOP as u32);
+        self.b.set(hp);
     }
 
     fn xargs(&mut self, args: &[ValId]) {
@@ -1744,9 +2000,12 @@ impl Emitter<'_, '_> {
         for &val in &self.plan.live[node] {
             self.spill(val);
         }
+        self.write_continuation(self.plan.regions[node].expect("call continuation entry"));
+    }
+
+    fn write_continuation(&mut self, continuation: Func) {
         self.b.get(SP);
-        self.b
-            .table_index(self.plan.regions[node].expect("call continuation entry"));
+        self.b.table_index(continuation);
         self.b.store(I32, CONT);
     }
 
@@ -1813,8 +2072,20 @@ impl Emitter<'_, '_> {
         use beamc_wasm_abi::Helper;
         match instr {
             SsaInstr::CallDirect { callee, args, .. } => {
+                self.state.sync(&mut self.b);
                 self.install_continuation(resume);
-                self.save_site();
+                let site = self.plan.sites[&(self.block, self.index)];
+                // The callee publishes its own site at the next runtime
+                // boundary. Walking its parent frame only needs this header.
+                for i in 0..self.site_roots().len() {
+                    let (root, _) = self.site_roots()[i];
+                    if self.plan.live[resume].binary_search(&root).is_err() {
+                        self.spill(root);
+                    }
+                }
+                self.b.get(SP);
+                self.b.const_i32(site);
+                self.b.store(I32, SITE);
                 if self.global.function(*callee).ret_types.first() != Some(&ssa::ValType::Term) {
                     self.b.get(CTX);
                     self.b.const_i64(EXC_NONE);
@@ -1825,8 +2096,9 @@ impl Emitter<'_, '_> {
                 for &arg in args {
                     self.get(arg);
                 }
-                self.b
-                    .return_call(self.plans[self.global.indexes[&callee.0]].entry);
+                let callee = &self.plans[self.global.indexes[&callee.0]];
+                callee.new_frame(&mut self.b);
+                self.b.return_call(callee.entry);
             }
             SsaInstr::CallBif {
                 mod_atom,
@@ -2020,19 +2292,40 @@ impl Emitter<'_, '_> {
 }
 
 impl Emitter<'_, '_> {
+    fn charge_bif(&mut self) {
+        // The resolver charges one reduction when it enters a BIF. Keep that
+        // charge for the new inline paths, including an existing deficit.
+        let reds = self.state.reds.unwrap_or(self.result_local);
+        if self.state.reds.is_none() {
+            self.b.get(CTX);
+            self.b.ctx_load(I64, CTX_OFF_REDS_LEFT);
+            self.b.set(reds);
+        }
+        self.b.get(reds);
+        self.b.get(reds);
+        self.b.const_i64(i64::MIN as u64);
+        self.b.raw(&[0x52, 0xad, 0x7d]); // i64.ne; i64.extend_i32_u; i64.sub
+        if self.state.reds.is_some() {
+            self.b.set(reds);
+        } else {
+            self.b.store(I64, CTX_OFF_REDS_LEFT as u32);
+        }
+    }
+
     fn reductions(&mut self, cost: u32) {
         if self.plan.elide_reds && self.block == 0 && self.index == 0 {
             return;
         }
         assert_eq!(self.plan.graph.nodes[self.node].start, self.index);
         let resume = self.plan.resumes[self.node].expect("reduction resume");
-        self.b.get(CTX);
-        self.b.ctx_load(I64, CTX_OFF_REDS_LEFT);
+        let reds = self
+            .state
+            .reds
+            .expect("reduction check needs a cached counter");
+        self.b.get(reds);
         self.b.const_i64(u64::from(cost));
         self.b.byte(0x7d);
-        self.b.tee(self.i64_temp);
-        self.b.store(I64, CTX_OFF_REDS_LEFT as u32);
-        self.b.get(self.i64_temp);
+        self.b.tee(reds);
         self.b.const_i64(0);
         self.b.byte(0x57); // i64.le_s
         self.b.open(0x04);
@@ -2053,15 +2346,25 @@ impl Emitter<'_, '_> {
     }
 
     fn heap_check(&mut self, words: u32) {
-        self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
+        self.b.get(
+            self.state
+                .heap_limit
+                .expect("heap check needs a cached limit"),
+        );
         self.b.byte(0xad);
-        self.b.ctx_load(I32, CTX_OFF_HEAP_TOP);
+        self.b.get(
+            self.state
+                .heap_top
+                .expect("heap check needs a cached heap pointer"),
+        );
         self.b.byte(0xad);
         self.b.const_i64(u64::from(words) * 8);
         self.b.byte(0x7c);
         self.b.byte(0x54); // i64.lt_u
-        self.stress_gc_enabled();
-        self.b.byte(0x72);
+        if self.global.stress_gc {
+            self.stress_gc_enabled();
+            self.b.byte(0x72);
+        }
         self.b.open(0x04);
         self.save_site();
         let gc_alloc = self.helper(beamc_wasm_abi::Helper::GcAlloc, SYM_GC_ALLOC, &[I32, I64]);

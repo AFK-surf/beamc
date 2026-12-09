@@ -2173,6 +2173,7 @@ pub fn encode_func_masks_salt(func_masks: Option<&[Option<Vec<bool>>]>, out: &mu
 pub struct PreTreeShakeKeyInputs<'a, T = Target> {
     pub raw_beams: &'a [&'a [u8]],
     pub target: T,
+    pub wasm_stress_gc: bool,
     pub prune_functions: bool,
     pub entry: Option<(&'a str, &'a str, u16)>,
     pub default_entry: Option<(&'a str, u16)>,
@@ -2213,6 +2214,7 @@ pub fn pre_treeshake_cache_key<T: Into<target::BuildTarget> + Copy>(
         u8::from(inputs.defer_on_load),
         u8::from(inputs.native_inputs),
         u8::from(inputs.strip_exec_symbols),
+        u8::from(inputs.wasm_stress_gc),
     ]);
     match inputs.entry {
         Some((m, f, a)) => {
@@ -3194,7 +3196,8 @@ mod pre_treeshake_cas_tests {
 
         let base_inputs = || PreTreeShakeKeyInputs {
             raw_beams: &beams_base,
-            target: Target::LinuxX86_64,
+            target: target::BuildTarget::LinuxX86_64,
+            wasm_stress_gc: false,
             prune_functions: true,
             entry: Some(("init", "boot", 1)),
             default_entry: None,
@@ -3226,8 +3229,14 @@ mod pre_treeshake_cas_tests {
         assert_ne!(k_base, pre_treeshake_cache_key(&x));
 
         let mut x = base_inputs();
-        x.target = Target::LinuxAArch64;
+        x.target = target::BuildTarget::LinuxAArch64;
         assert_ne!(k_base, pre_treeshake_cache_key(&x));
+
+        let mut x = base_inputs();
+        x.target = target::BuildTarget::Wasm32Unknown;
+        let production = pre_treeshake_cache_key(&x);
+        x.wasm_stress_gc = true;
+        assert_ne!(production, pre_treeshake_cache_key(&x));
 
         let mut x = base_inputs();
         x.entry = Some(("init", "boot", 0));

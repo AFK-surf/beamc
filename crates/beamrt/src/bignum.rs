@@ -402,7 +402,11 @@ fn divrem_mag(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
 // nothing but its result on the process heap. All outputs are trimmed (no zero top limb).
 // ------------------------------------------------------------------------------------------
 
+// Keep the native iterator kernels. Pre-sizing the output avoids per-limb
+// Vec bookkeeping on Wasm, but costs more on native pidigits.
+
 /// `out = a + b`.
+#[cfg(not(target_arch = "wasm32"))]
 fn add_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     out.clear();
@@ -425,7 +429,29 @@ fn add_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     trim(out);
 }
 
+/// `out = a + b`.
+#[cfg(target_arch = "wasm32")]
+fn add_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    out.resize(a.len(), 0);
+    let mut carry = false;
+    for ((slot, &x), &y) in out[..b.len()].iter_mut().zip(a).zip(b) {
+        let (s1, c1) = x.overflowing_add(y);
+        let (s2, c2) = s1.overflowing_add(u64::from(carry));
+        *slot = s2;
+        carry = c1 | c2;
+    }
+    for (slot, &x) in out[b.len()..].iter_mut().zip(&a[b.len()..]) {
+        (*slot, carry) = x.overflowing_add(u64::from(carry));
+    }
+    if carry {
+        out.push(1);
+    }
+    trim(out);
+}
+
 /// `out = a - b` with `a >= b`.
+#[cfg(not(target_arch = "wasm32"))]
 fn sub_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     debug_assert!(cmp_mag(a, b) != Ordering::Less);
     out.clear();
@@ -445,7 +471,50 @@ fn sub_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     trim(out);
 }
 
+/// `out = a - b` with `a >= b`.
+#[cfg(target_arch = "wasm32")]
+fn sub_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    debug_assert!(cmp_mag(a, b) != Ordering::Less);
+    out.resize(a.len(), 0);
+    let mut borrow = false;
+    for ((slot, &x), &y) in out[..b.len()].iter_mut().zip(a).zip(b) {
+        let (d1, b1) = x.overflowing_sub(y);
+        let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
+        *slot = d2;
+        borrow = b1 | b2;
+    }
+    for (slot, &x) in out[b.len()..].iter_mut().zip(&a[b.len()..]) {
+        (*slot, borrow) = x.overflowing_sub(u64::from(borrow));
+    }
+    trim(out);
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline(always)]
+fn mul_u64_wide(a: u64, b: u64) -> (u64, u64) {
+    let a0 = u64::from(a as u32);
+    let a1 = a >> 32;
+    let b0 = u64::from(b as u32);
+    let b1 = b >> 32;
+    let low = a0 * b0;
+    let cross = a1 * b0 + (low >> 32);
+    let middle = a0 * b1 + u64::from(cross as u32);
+    let high = a1 * b1 + (cross >> 32) + (middle >> 32);
+    ((middle << 32) | u64::from(low as u32), high)
+}
+
+/// Multiply a limb by a 32-bit value and add the preceding limb's carry.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline(always)]
+fn mul_u32_add(a: u64, b: u32, carry: u32) -> (u64, u32) {
+    let b = u64::from(b);
+    let low = u64::from(a as u32) * b + u64::from(carry);
+    let high = (a >> 32) * b + (low >> 32);
+    ((high << 32) | u64::from(low as u32), (high >> 32) as u32)
+}
+
 /// `out = a * m` for one limb `m`.
+#[cfg(not(target_arch = "wasm32"))]
 fn mul_small_into(out: &mut Vec<u64>, a: &[u64], m: u64) {
     out.clear();
     if a.is_empty() || m == 0 {
@@ -458,6 +527,36 @@ fn mul_small_into(out: &mut Vec<u64>, a: &[u64], m: u64) {
         carry = (t >> 64) as u64;
         t as u64
     }));
+    if carry != 0 {
+        out.push(carry);
+    }
+    trim(out);
+}
+
+/// `out = a * m` for one limb `m`.
+#[cfg(target_arch = "wasm32")]
+fn mul_small_into(out: &mut Vec<u64>, a: &[u64], m: u64) {
+    if a.is_empty() || m == 0 {
+        out.clear();
+        return;
+    }
+    out.resize(a.len(), 0);
+    let carry = if let Ok(m) = u32::try_from(m) {
+        let mut carry = 0;
+        for (slot, &x) in out.iter_mut().zip(a) {
+            (*slot, carry) = mul_u32_add(x, m, carry);
+        }
+        u64::from(carry)
+    } else {
+        let mut carry = 0;
+        for (slot, &x) in out.iter_mut().zip(a) {
+            let (lo, hi) = mul_u64_wide(x, m);
+            let (lo, overflow) = lo.overflowing_add(carry);
+            *slot = lo;
+            carry = hi + u64::from(overflow);
+        }
+        carry
+    };
     if carry != 0 {
         out.push(carry);
     }
@@ -480,6 +579,15 @@ fn mul_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     out.resize(a.len() + b.len(), 0);
     for (i, &x) in a.iter().enumerate() {
         let mut carry = 0u64;
+        #[cfg(target_arch = "wasm32")]
+        for (slot, &y) in out[i..i + b.len()].iter_mut().zip(b) {
+            let (lo, hi) = mul_u64_wide(x, y);
+            let (lo, c1) = lo.overflowing_add(*slot);
+            let (lo, c2) = lo.overflowing_add(carry);
+            *slot = lo;
+            carry = hi + u64::from(c1) + u64::from(c2);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         for (j, &y) in b.iter().enumerate() {
             let t = x as u128 * y as u128 + out[i + j] as u128 + carry as u128;
             out[i + j] = t as u64;
@@ -1033,6 +1141,52 @@ pub fn from_twos_complement_le<A: TermAlloc + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limb_products_match_wide_arithmetic_at_split_boundaries() {
+        let split = 1u64 << 32;
+        let values = [0, 1, split - 1, split, split + 1, u64::MAX - 1, u64::MAX];
+        for a in values {
+            for b in values {
+                let expected = u128::from(a) * u128::from(b);
+                assert_eq!(
+                    mul_u64_wide(a, b),
+                    (expected as u64, (expected >> 64) as u64)
+                );
+                if let Ok(b) = u32::try_from(b) {
+                    let carry = b.saturating_sub(1);
+                    let expected = expected + u128::from(carry);
+                    assert_eq!(
+                        mul_u32_add(a, b, carry),
+                        (expected as u64, (expected >> 64) as u32)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn magnitude_kernels_preserve_carry_and_borrow_through_reused_buffers() {
+        let mut out = vec![42; 12];
+        add_mag_into(&mut out, &[u64::MAX; 3], &[1]);
+        assert_eq!(out, [0, 0, 0, 1]);
+        sub_mag_into(&mut out, &[0, 0, 0, 1], &[1]);
+        assert_eq!(out, [u64::MAX; 3]);
+        for multiplier in [u64::from(u32::MAX), 1 << 32, u64::MAX] {
+            mul_small_into(&mut out, &[u64::MAX; 3], multiplier);
+            assert_eq!(
+                out,
+                [
+                    multiplier.wrapping_neg(),
+                    u64::MAX,
+                    u64::MAX,
+                    multiplier - 1
+                ]
+            );
+        }
+        mul_mag_into(&mut out, &[u64::MAX; 2], &[u64::MAX; 2]);
+        assert_eq!(out, [1, 0, u64::MAX - 1, u64::MAX]);
+    }
 
     fn int(s: &str) -> Int {
         Int::parse(s, 10).unwrap()

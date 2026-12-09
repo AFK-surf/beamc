@@ -439,6 +439,9 @@ fn main() {
         .as_ref()
         .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
 
+    let wasm_stress_gc = target.is_wasm()
+        && std::env::var_os("BEAMC_WASM_STRESS_GC").is_some_and(|value| value == "1");
+
     let mut func_masks: Option<Vec<Option<Vec<bool>>>> = None;
     let mut predecoded: Option<Vec<beamc_core::beam::BeamModule>> = None;
     let mut pre_ts_key: Option<beamc_driver::cas::CacheKey> = None;
@@ -477,6 +480,7 @@ fn main() {
             let key = pre_treeshake_cache_key(&PreTreeShakeKeyInputs {
                 raw_beams: &slices,
                 target,
+                wasm_stress_gc,
                 prune_functions,
                 entry: entry.as_ref().map(|(m, f, a)| (m.as_str(), f.as_str(), *a)),
                 default_entry: default_entry.as_ref().map(|(m, a)| (m.as_str(), *a)),
@@ -587,6 +591,7 @@ fn main() {
             (cache, None) => {
                 let options = beamc_driver::wasm::Options {
                     target,
+                    stress_gc: wasm_stress_gc,
                     use_oracle,
                     defer_on_load,
                     entry: startup_entry,

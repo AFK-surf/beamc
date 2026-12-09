@@ -329,23 +329,33 @@ def run_case(case, args, root, abi, target_dir):
         exe = out / ("native" if target == "native" else f"{target}.wasm")
         runtime = (host_build if target == "native" else target_dir / target / args.profile) / "libbeamrt.a"
         target_flags = [] if target == "native" else ["--target", target]
-        try:
-            extra = dict(case.link_extra).get(target)
-            extra_flags = ["--link-extra", extra] if extra else []
-            result = run([beamc, *target_flags, *extra_flags, "--emit", "exe", "--entry", case.entry,
-                          "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
-                          "-o", exe, *case.beams], args.timeout)
-            check_status(result, 0, b"")
-        except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-            results.append((target, "link", "FAIL", str(error)))
-            continue
-        size = exe.stat().st_size
-        results.append((target, "link", "PASS", f"{size / 1000:.1f} KB ({size} bytes)"))
+        builds = [(False, exe)]
+        if target != "native" and "gc" in case.modes:
+            builds.append((True, exe.with_suffix(".gc.wasm")))
+        linked = {}
+        for stress_gc, artifact in builds:
+            link_mode = "link-gc" if stress_gc else "link"
+            try:
+                extra = dict(case.link_extra).get(target)
+                extra_flags = ["--link-extra", extra] if extra else []
+                result = run([beamc, *target_flags, *extra_flags, "--emit", "exe", "--entry", case.entry,
+                              "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
+                              "-o", artifact, *case.beams], args.timeout,
+                             env={**os.environ, "BEAMC_WASM_STRESS_GC": str(int(stress_gc))})
+                check_status(result, 0, b"")
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                results.append((target, link_mode, "FAIL", str(error)))
+                continue
+            size = artifact.stat().st_size
+            results.append((target, link_mode, "PASS", f"{size / 1000:.1f} KB ({size} bytes)"))
+            linked[stress_gc] = artifact
         for index, invocation in enumerate(case.invocations):
             modes = ("normal",) if target == "native" else case.modes
             for mode in modes:
                 name = ",".join(invocation.args)
                 label = f"{mode}/{name}" if name else mode
+                if (exe := linked.get(mode == "gc")) is None:
+                    continue
                 try:
                     command = [exe] if target == "native" else ["node", "--no-warnings", HOST, abi, target, mode, exe]
                     child = run(command + list(invocation.args), args.timeout, env=env)
@@ -471,7 +481,8 @@ def main():
             source = TESTS / "wasm_fixtures/wasm_fast_ops.erl"
             checked([args.erlc, "+deterministic", "-o", scratch, source])
             cases.append(Case("wasm", "wasm_fast_ops", "wasm_fast_ops:main/0",
-                              (scratch / "wasm_fast_ops.beam", E2E / "otp29_lists.beam")))
+                              (scratch / "wasm_fast_ops.beam", E2E / "otp29_lists.beam"),
+                              flags=("--tree-shake",)))
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         for case in cases:
