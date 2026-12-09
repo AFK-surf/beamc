@@ -178,6 +178,7 @@ import BeamcProofs.Sim.EndToEnd.OptimizerStatic
 import BeamcProofs.Sim.EndToEnd.LiftOptimizer
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerExtended
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerEscape
+import BeamcProofs.Sim.EndToEnd.LiftOptimizerRows
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVerticalWitness
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
