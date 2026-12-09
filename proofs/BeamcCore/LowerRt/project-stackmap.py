@@ -114,7 +114,6 @@ def main():
     stubs = re.findall(
         r"^axiom ([^\s]+)", (generated / "FunsExternal_Template.lean").read_text(), re.M
     )
-    # Both stubs are only reached by code that earlier slices already extract.
     # The stubs are only reached by code that earlier slices extract (and model).
     assert set(stubs) <= {
         "core.option.Option.Insts.CoreCloneClone.clone",
@@ -144,7 +143,8 @@ def main():
     # `find_atom_id` compares atoms with the `String == str` model of `Opt/FunsExternal.lean`.
     modeled = {"alloc.string.String.Insts.CoreCmpPartialEqStr.eq"}
     for stub in set(stubs) - modeled:
-        assert not any(stub + " " in chunk or stub + "\n" in chunk for chunk in selected), stub
+        used = re.compile(r"(?<![\w.])" + re.escape(stub) + r"(?![\w.])")
+        assert not any(used.search(chunk) for chunk in selected), stub
     imports = "public import BeamcCore.LowerRt.Types\npublic import BeamcCore.LowerRt.FunsExternal\n"
     assert header.count(imports) == 1
     header = header.replace(imports, "public import BeamcCore.Mach.Funs\npublic import BeamcCore.LowerRt.Shape\n")
