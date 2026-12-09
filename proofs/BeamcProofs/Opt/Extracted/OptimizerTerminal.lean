@@ -1,5 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Opt.Extracted.ForwardRewrite
+import BeamcProofs.Spec.FullBeamSpec
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -77,30 +78,31 @@ private theorem eval_terminal (runtime : Runtime World) (caller : Nat) (process 
 
 end
 
-private def marksFinal : TracedStep (State World) → Prop
+/-- A transition emits its terminal event exactly when it returns or exits. -/
+def MarksFinal {S : Type} : TracedStep S → Prop
   | .next trace _ | .blocked trace _ => terminalEvents trace = []
   | .done trace final => terminalEvents trace = [final]
   | .stuck => True
 
 private theorem prepend_terminal {trace : Trace} {step : TracedStep (State World)}
-    (prefixNoExit : terminalEvents trace = []) (stepOk : marksFinal step) :
-    marksFinal (step.prepend trace) := by
-  cases step <;> simp only [TracedStep.prepend, marksFinal, terminal_append, prefixNoExit, List.nil_append] at stepOk ⊢ <;> assumption
+    (prefixNoExit : terminalEvents trace = []) (stepOk : MarksFinal step) :
+    MarksFinal (step.prepend trace) := by
+  cases step <;> simp only [TracedStep.prepend, MarksFinal, terminal_append, prefixNoExit, List.nil_append] at stepOk ⊢ <;> assumption
 
 private theorem charge_terminal (s : State World) (runtime : Runtime World) (cost : Nat) :
     terminalEvents (s.charge runtime cost).1 = [] := by
   unfold State.charge Spec.charge
   by_cases enough : s.process.reds < cost <;> simp [enough, yieldTrace, terminalEvents]
 
-private theorem jump_terminal (s : State World) (runtime : Runtime World) (pc : Nat) :
-    marksFinal (jump runtime s pc) := by
+theorem jump_terminal (s : State World) (runtime : Runtime World) (pc : Nat) :
+    MarksFinal (jump runtime s pc) := by
   unfold jump
   split
   · exact charge_terminal _ _ _
   · rfl
 
 private theorem unwind_terminal (process : Process World) (exc : Exception) (frame : Frame)
-    (stack : List Continuation) : marksFinal (unwind process exc frame stack) := by
+    (stack : List Continuation) : MarksFinal (unwind process exc frame stack) := by
   induction stack generalizing frame with
   | nil =>
     rw [unwind.eq_1]
@@ -111,11 +113,11 @@ private theorem unwind_terminal (process : Process World) (exc : Exception) (fra
     · rfl
     · exact ih caller.frame
 
-private theorem raise_terminal (s : State World) (e : Exception) : marksFinal (s.raise e) :=
+theorem raise_terminal (s : State World) (e : Exception) : MarksFinal (s.raise e) :=
   unwind_terminal _ _ _ _
 
 private theorem return_terminal (s : State World) (values : List FullVal) :
-    marksFinal (returnValues s values) := by
+    MarksFinal (returnValues s values) := by
   unfold returnValues
   split <;> split <;> trivial
 
@@ -123,18 +125,18 @@ section
 open private popHandler returnCall from BeamcProofs.Spec.FullMachine
 
 private theorem pop_terminal (s : State World) (i : Nat) (kind : HandlerKind) :
-    marksFinal (popHandler s i kind) := by
+    MarksFinal (popHandler s i kind) := by
   unfold popHandler
   repeat first | rfl | trivial | split
 
 private theorem return_call_terminal (s : State World) (mode : CallMode) (val : FullVal) :
-    marksFinal (returnCall s mode val) := by
+    MarksFinal (returnCall s mode val) := by
   unfold returnCall
   split <;> first | exact return_terminal s [val] | rfl | trivial
 
 private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (s : State World)
     (m n : Nat) (args : List FullVal) (mode : CallMode) :
-    marksFinal (invokeExport runtime exports s m n args mode) := by
+    MarksFinal (invokeExport runtime exports s m n args mode) := by
   unfold invokeExport
   split
   · rfl
@@ -148,7 +150,7 @@ private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (s
 
 private theorem apply_terminal (runtime : Runtime World) (exports : Exports) (s : State World)
     (m n : FullVal) (args : List FullVal) (mode : CallMode) :
-    marksFinal (FullMachine.apply runtime exports s m n args mode) := by
+    MarksFinal (FullMachine.apply runtime exports s m n args mode) := by
   unfold FullMachine.apply
   apply prepend_terminal (charge_terminal _ _ _)
   split
@@ -157,7 +159,7 @@ private theorem apply_terminal (runtime : Runtime World) (exports : Exports) (s 
 
 private theorem call_fun_terminal (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (f : FullVal) (args : List FullVal) (mode : CallMode) :
-    marksFinal (callFun runtime exports funs s f args mode) := by
+    MarksFinal (callFun runtime exports funs s f args mode) := by
   unfold callFun
   apply prepend_terminal (charge_terminal _ _ _)
   split
@@ -171,7 +173,7 @@ private theorem call_fun_terminal (runtime : Runtime World) (exports : Exports) 
   · exact raise_terminal _ _
 
 private theorem wait_terminal (runtime : Runtime World) (s : State World) (resume : Nat)
-    (timeout : FullVal) : marksFinal (waitTimeout runtime s resume timeout) := by
+    (timeout : FullVal) : MarksFinal (waitTimeout runtime s resume timeout) := by
   unfold waitTimeout
   split
   · exact raise_terminal _ _
@@ -188,7 +190,7 @@ private theorem wait_terminal (runtime : Runtime World) (s : State World) (resum
         · rfl
 
 private theorem term_terminal (runtime : Runtime World) (p : Program) (s : State World)
-    (term : Term) : marksFinal (execTerm runtime p s term) := by
+    (term : Term) : MarksFinal (execTerm runtime p s term) := by
   cases term <;> simp only [execTerm]
   all_goals
     repeat first
@@ -212,10 +214,59 @@ private theorem term_terminal (runtime : Runtime World) (p : Program) (s : State
       | unfold catchEnd
       | unfold callLocal
 
+theorem beam_exec_terminal (runtime : Runtime World) (p : FullBeam.Program) (s : State World)
+    (instr : FullBeam.Instr) : MarksFinal (FullBeam.exec runtime p s instr) := by
+  cases instr with
+  | exec op args dsts fail =>
+    simp only [FullBeam.exec]
+    cases read : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none => trivial
+    | some args =>
+      have noExit := eval_terminal runtime s.currentModule s.process op args
+      cases ran : op.eval runtime s.currentModule s.process args with
+      | malformed => simp only [ran]; trivial
+      | values defs updated trace =>
+        simp only [ran] at noExit ⊢
+        split
+        · trivial
+        · exact noExit
+      | failed exception updated trace =>
+        simp only [ran] at noExit ⊢
+        apply prepend_terminal noExit
+        split
+        · exact jump_terminal _ _ _
+        · exact raise_terminal _ _
+  | _ =>
+    simp only [FullBeam.exec]
+    repeat first
+      | exact jump_terminal _ _ _
+      | exact raise_terminal _ _
+      | exact return_terminal _ _
+      | exact pop_terminal _ _ _
+      | exact prepend_terminal (charge_terminal _ _ _) (by rfl)
+      | exact prepend_terminal (charge_terminal _ _ _) (invoke_terminal _ _ _ _ _ _ _)
+      | exact apply_terminal _ _ _ _ _ _ _
+      | exact call_fun_terminal _ _ _ _ _ _ _
+      | exact wait_terminal _ _ _ _
+      | exact charge_terminal _ _ _
+      | rfl
+      | trivial
+      | split
+      | unfold tryCase
+      | unfold catchEnd
+      | unfold callLocal
+
+theorem beam_step_terminal (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
+    MarksFinal (FullBeam.step runtime p s) := by
+  unfold FullBeam.step
+  cases (p.code s.currentModule)[s.frame.point.pc]? with
+  | none => trivial
+  | some instr => exact beam_exec_terminal _ _ _ _
+
 end
 
 private theorem exec_terminal (runtime : Runtime World) (p : Program) (s : State World)
-    (block : Block) : marksFinal (FullSsa.exec runtime p s block) := by
+    (block : Block) : MarksFinal (FullSsa.exec runtime p s block) := by
   cases block with
   | control term => exact term_terminal _ _ _ _
   | prim block =>
@@ -238,35 +289,62 @@ private theorem exec_terminal (runtime : Runtime World) (p : Program) (s : State
         · exact jump_terminal _ _ _
         · exact raise_terminal _ _
 
-private theorem step_terminal (runtime : Runtime World) (p : Program) (s : State World) :
-    marksFinal (FullSsa.step runtime p s) := by
+theorem ssa_step_terminal (runtime : Runtime World) (p : Program) (s : State World) :
+    MarksFinal (FullSsa.step runtime p s) := by
   unfold FullSsa.step
   cases h : (p.blocks s.currentModule)[s.frame.point.pc]? with
   | none => trivial
   | some block => exact exec_terminal _ _ _ _
 
-private theorem run_terminal (runtime : Runtime World) (p : Program) (fuel : Nat)
-    (s : State World) :
-    terminalEvents (TracedStep.run (FullSsa.step runtime p) fuel s).1 =
-      match (TracedStep.run (FullSsa.step runtime p) fuel s).2 with
+private theorem run_terminal {S : Type} {step : S → TracedStep S}
+    (marks : ∀ s, MarksFinal (step s)) (fuel : Nat) (s : S) :
+    terminalEvents (TracedStep.run step fuel s).1 =
+      match (TracedStep.run step fuel s).2 with
       | some (.inl final) => [final]
       | _ => [] := by
   induction fuel generalizing s with
   | zero => rfl
   | succ fuel ih =>
-    have marked := step_terminal runtime p s
-    cases ran : FullSsa.step runtime p s with
+    have marked := marks s
+    cases ran : step s with
     | stuck => simp only [TracedStep.run, ran]; rfl
-    | blocked trace state => simpa only [TracedStep.run, ran, marksFinal] using marked
-    | done trace final => simpa only [TracedStep.run, ran, marksFinal] using marked
+    | blocked trace state => simpa only [TracedStep.run, ran, MarksFinal] using marked
+    | done trace final => simpa only [TracedStep.run, ran, MarksFinal] using marked
     | next trace state =>
-      simp only [ran, marksFinal] at marked
-      cases tail : TracedStep.run (FullSsa.step runtime p) fuel state with
+      simp only [ran, MarksFinal] at marked
+      cases tail : TracedStep.run step fuel state with
       | mk events finish =>
         have actual := ih state
         simp only [tail] at actual
         simpa only [TracedStep.run, ran, tail, terminal_append, marked, List.nil_append]
           using actual
+
+/-- Equal visible traces recover the same final outcome when both step
+functions mark their returns and exits. -/
+theorem match_terminal {S T : Type} {sourceStep : S → TracedStep S} {targetStep : T → TracedStep T}
+    (sourceMarks : ∀ s, MarksFinal (sourceStep s)) (targetMarks : ∀ s, MarksFinal (targetStep s))
+    {source : S} {target : T} {sourceFuel targetFuel : Nat} {sourceTrace targetTrace : Trace} {final : Final}
+    (before : (TracedStep.run sourceStep sourceFuel source).1 = sourceTrace)
+    (after : TracedStep.run targetStep targetFuel target = (targetTrace, some (.inl final)))
+    (visible : eraseRuntimeEvents sourceTrace = eraseRuntimeEvents targetTrace) :
+    TracedStep.run sourceStep sourceFuel source = (sourceTrace, some (.inl final)) := by
+  have targetFinal := run_terminal targetMarks targetFuel target
+  rw [after] at targetFinal
+  have sourceFinal := run_terminal sourceMarks sourceFuel source
+  rw [before] at sourceFinal
+  have sameFinal : terminalEvents sourceTrace = terminalEvents targetTrace := by
+    simpa only [terminal_erase] using congrArg terminalEvents visible
+  refine Prod.ext before ?_
+  rw [sameFinal, targetFinal] at sourceFinal
+  generalize (TracedStep.run sourceStep sourceFuel source).2 = result at sourceFinal ⊢
+  cases result with
+  | none => simp at sourceFinal
+  | some ending =>
+    cases ending with
+    | inl ending =>
+      have same : final = ending := List.singleton_inj.mp sourceFinal
+      rw [same]
+    | inr waiting => simp at sourceFinal
 
 /-- Observable FullSSA traces record exactly one terminal event on a
 terminating run and none before termination. Therefore refinement of all
@@ -280,22 +358,8 @@ theorem forward_refines_of_observable {World : Type} {runtime : Runtime World}
   intro fuel trace final returned
   obtain ⟨events, ⟨steps, sourceTrace⟩, agrees⟩ :=
     finite (eraseRuntimeEvents trace) ⟨trace, ⟨fuel, congrArg Prod.fst returned⟩, rfl⟩
-  have targetFinal := run_terminal runtime target fuel finish
-  rw [returned] at targetFinal
-  have sourceFinal := run_terminal runtime source steps start
-  rw [sourceTrace] at sourceFinal
-  have sameFinal : terminalEvents events = terminalEvents trace := by
-    simpa only [terminal_erase] using congrArg terminalEvents agrees
-  refine ⟨steps, events, Prod.ext sourceTrace ?_, agrees⟩
-  rw [sameFinal, targetFinal] at sourceFinal
-  generalize (TracedStep.run (FullSsa.step runtime source) steps start).2 = result at sourceFinal ⊢
-  cases result with
-  | none => simp at sourceFinal
-  | some ending =>
-    cases ending with
-    | inl ending =>
-      have same : final = ending := List.singleton_inj.mp sourceFinal
-      rw [same]
-    | inr waiting => simp at sourceFinal
+  exact ⟨steps, events,
+    match_terminal (ssa_step_terminal runtime source) (ssa_step_terminal runtime target)
+      sourceTrace returned agrees, agrees⟩
 
 end BeamcProofs.Opt.FullPassSound

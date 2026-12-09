@@ -1,5 +1,4 @@
 import BeamcProofs.Opt.Extracted.ForwardRewrite
-import BeamcProofs.Opt.Extracted.UnrollCounted
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -102,18 +101,27 @@ theorem forwarding_zero {f g : ssa.SsaFunction} (scan : ForwardRewrite.Forwardin
         change _ < 0 at increased
         omega
 
-private theorem no_application {f g : ssa.SsaFunction} {found : UnrollCounted.Candidates}
-    {i : Usize} (applied : UnrollCounted.Applied found f i g) (empty : found.val = []) : g = f := by
-  cases applied with
-  | initial => rfl
-  | next _ selected _ _ => simp [empty] at selected
-
 def NoCountedLoops (f : ssa.SsaFunction) : Prop :=
   ∃ graph loops defs,
     opt.cfg.build f = ok graph ∧ opt.cfg.natural_loops f graph = ok loops ∧
     opt.cfg.def_sites f = ok defs ∧
     opt.spec.unroll_counted_loop0 f loops defs (alloc.vec.Vec.new _) 0#usize =
       ok (alloc.vec.Vec.new _)
+
+private theorem unroll_empty {f g : ssa.SsaFunction} {u : U32}
+    (checked : NoCountedLoops f) (ran : opt.spec.unroll_counted f = ok (u, g)) :
+    g = f := by
+  obtain ⟨graph, loops, defs, built, natural, sites, scanned⟩ := checked
+  have empty : opt.spec.unroll_counted_loop1 f (alloc.vec.Vec.new _) 0#usize = ok f := by
+    unfold opt.spec.unroll_counted_loop1
+    rw [loop.eq_1]
+    have stop : ¬(0#usize : Usize) < (alloc.vec.Vec.new opt.spec.Counted).len := by
+      change ¬(0#usize : Usize) < 0#usize
+      exact lt_irrefl _
+    simp only [opt.spec.unroll_counted_loop1.body, ite_eq_right stop, bind_ok]
+  unfold opt.spec.unroll_counted at ran
+  simp only [built, natural, sites, scanned, empty, lift, bind_ok] at ran
+  exact (congrArg Prod.snd (ok_injective ran)).symm
 
 /-- Check only the inputs to the two auxiliary scans. A no-copy result is
 checked by exact equality of the production rematerializer's output. -/
@@ -133,16 +141,7 @@ theorem remat_of_run {f g : ssa.SsaFunction}
   subst n
   have forwardSame := forwarding_zero edited
   subst forwarded
-  obtain ⟨unrolledBy⟩ := UnrollCounted.production unrollRun
-  obtain ⟨graph, loops, defs, graphRun, loopRun, defRun, scanned⟩ := checked
-  rw [unrolledBy.cfg] at graphRun
-  cases ok_injective graphRun
-  rw [unrolledBy.natural] at loopRun
-  cases ok_injective loopRun
-  rw [unrolledBy.sites] at defRun
-  cases ok_injective defRun
-  rw [unrolledBy.scan] at scanned
-  have unrollSame := no_application unrolledBy.applied (congrArg (·.val) (ok_injective scanned))
+  have unrollSame := unroll_empty checked unrollRun
   subst unrolled
   have rematZero : r = 0#u32 := UScalar.eq_of_val_eq (by change _ = 0; omega)
   exact rematZero ▸ rematRun
