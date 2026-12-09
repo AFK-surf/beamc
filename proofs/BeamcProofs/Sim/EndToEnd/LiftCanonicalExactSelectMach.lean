@@ -88,9 +88,9 @@ def ExactSelectSuccessor {World : Type} (core : ssa.SsaProgram) (f : ssa.SsaFunc
   let targetFrame := (lifted.atPc (CoreToFullSsa.blockPc f base label.val)).frame
   LiftMixed.FrameSite core sourceFrame targetFrame ∨ LiftMixed.PendingBlockLabel core sourceFrame targetFrame
 
-/-- A register-selected table with two arms requires the extended
+/-- A register-selected table with at least two arms requires the extended
 semantics at this actual linked PC. -/
-theorem linked_two_arm_outside_projection {core : ssa.SsaProgram} {external : Exports}
+theorem linked_multi_arm_outside_projection {core : ssa.SsaProgram} {external : Exports}
     {f : ssa.SsaFunction} {program : LiftSsaExt.Program} {base row : Nat} {block : ssa.SsaBlock}
     {selector : ssa.ValId} {cases : alloc.vec.Vec ssa.SwitchCase}
     {fallback : U32} {args : alloc.vec.Vec ssa.ValId}
@@ -98,14 +98,20 @@ theorem linked_two_arm_outside_projection {core : ssa.SsaProgram} {external : Ex
     (member : f ∈ core.functions.val) (linked : LiftSsaExt.program core external = some program)
     (atBlock : f.blocks.val[row]? = some block)
     (control : block.term = .Switch selector .Exact cases fallback args)
-    (two : cases.val.length = 2) :
+    (atLeastTwo : 2 ≤ cases.val.length) :
     ¬ LiftVertical.Representable program := by
   obtain ⟨_, edges, _, _, ordered, _, fetched⟩ :=
     LiftBranchSites.linked_switch member placed linked atBlock control
-  obtain ⟨first, second, rfl⟩ := List.length_eq_two.mp (ordered.length_eq.symm.trans two)
+  have size : 2 ≤ edges.length := ordered.length_eq ▸ atLeastTwo
   intro coverage
   have lower := coverage _ _ fetched
-  simp [CoreToFullSsa.operand, LiftVertical.lowerBlock] at lower
+  cases edges with
+  | nil => simp at size
+  | cons first rest =>
+    cases rest with
+    | nil => simp at size
+    | cons second more =>
+      simp [CoreToFullSsa.operand, LiftVertical.lowerBlock] at lower
 
 /-- The canonical BEAM SELECT_VAL, the lifted block, its retained optimizer
 output, and the linear production Mach selector all agree on the chosen
@@ -143,7 +149,7 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
     (entryAt : build.source.blocks.val.head? = some entry)
     (beforeAt : build.source.blocks.val[row]? = some beforeBlock)
     (beforeTerm : beforeBlock.term = .Switch selector .Exact cases fallback args)
-    (twoArms : cases.val.length = 2)
+    (atLeastTwo : 2 ≤ cases.val.length)
     (beforePC : liftedState.frame.point = ⟨build.source.mod_atom.val,
       CoreToFullSsa.blockPc build.source base row + beforeBlock.instrs.val.length⟩)
     (selectorRead : (CoreToFullSsa.operand entry.params.val selector).read liftedState.frame.regs =
@@ -225,10 +231,10 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
     rcases sourceMatches with placed | pending
     · exact .inl placed
     · exact .inr (.inr pending)
-  have outsideBefore := linked_two_arm_outside_projection beforePlaced
-    (List.mem_of_getElem? build.selected) build.linked beforeAt beforeTerm twoArms
-  have outsideAfter := linked_two_arm_outside_projection afterPlaced build.optimized_member
-    build.linkedOptimized site.blockAt site.control (site.ordered.length_eq.symm.trans twoArms)
+  have outsideBefore := linked_multi_arm_outside_projection beforePlaced
+    (List.mem_of_getElem? build.selected) build.linked beforeAt beforeTerm atLeastTwo
+  have outsideAfter := linked_multi_arm_outside_projection afterPlaced build.optimized_member
+    build.linkedOptimized site.blockAt site.control (site.ordered.length_eq ▸ atLeastTwo)
   exact ⟨build.function_rows, outsideBefore, outsideAfter, coupled, relocated, beamStep,
     liftedStep, stepped, endMach, ran, regs, mem, label⟩
 
