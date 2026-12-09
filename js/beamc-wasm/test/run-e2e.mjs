@@ -1,0 +1,301 @@
+// End-to-end HTTP tests of the ingress app (js_host_suite.erl, SCENARIO=ingress) over real
+// sockets: a Node server (toNodeListener), a Bun server (Bun.serve), or workerd with a
+// BeamDurableObject and handleRequest. Samples the server process's RSS during the 100 MB
+// transfers.
+// node test/run-e2e.mjs SUITE.wasm --server node|bun|workerd [--runtime PATH]
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { connect, createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bundle, start } from './tools.mjs';
+
+const args = process.argv.slice(2);
+const option = name => args.flatMap((arg, i) => (args[i - 1] === `--${name}` ? [arg] : []))[0];
+const [wasmPath] = args;
+const kind = option('server') ?? 'node';
+const runtime = option('runtime') ?? (kind === 'workerd' ? process.env.WORKERD ?? 'workerd' : kind);
+const HUNDRED_MB = Number(process.env.E2E_BYTES ?? 100 * 1000 * 1000);
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; ++k) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(crc, bytes) {
+  let c = ~crc >>> 0;
+  for (let i = 0; i < bytes.length; ++i) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+  return ~c >>> 0;
+}
+// 64 KiB + 256 of the pattern: any 64 KiB run of it starts at offset % 256.
+const BLOCK = Uint8Array.from({ length: 65536 + 256 }, (_, i) => (i * 31 + 7) % 256);
+const patternAt = (offset, n) => BLOCK.subarray(offset % 256, offset % 256 + n);
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const freePort = () => new Promise(resolve => {
+  const server = createServer().listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    server.close(() => resolve(port));
+  });
+});
+
+/** RSS in bytes of a process and its children, sampled until stopped. */
+function rssSampler(pid) {
+  const rss = () => {
+    try {
+      const out = execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' });
+      return Number(out.trim()) * 1024;
+    } catch {
+      return 0;
+    }
+  };
+  let peak = 0;
+  const timer = setInterval(() => {
+    peak = Math.max(peak, rss());
+  }, 50);
+  return { now: rss, peak: () => peak, reset: () => { peak = rss(); }, stop: () => clearInterval(timer) };
+}
+
+async function startServer(scratch) {
+  if (kind === 'workerd') {
+    bundle(new URL('./workerd-app.mjs', import.meta.url).pathname, join(scratch, 'app.js'),
+      { platform: 'browser', conditions: ['workerd', 'worker'], external: ['./suite.wasm', 'cloudflare:*'] });
+    copyFileSync(wasmPath, join(scratch, 'suite.wasm'));
+    const port = await freePort();
+    writeFileSync(join(scratch, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (
+  services = [ (name = "main", worker = .app) ],
+  sockets = [ (name = "http", address = "127.0.0.1:${port}", http = (), service = "main") ],
+);
+const app :Workerd.Worker = (
+  modules = [
+    (name = "app.js", esModule = embed "app.js"),
+    (name = "suite.wasm", wasm = embed "suite.wasm"),
+  ],
+  compatibilityDate = "2026-11-29",
+  durableObjectNamespaces = [ (className = "App", uniqueKey = "beamc-wasm-e2e") ],
+  durableObjectStorage = (inMemory = void),
+  bindings = [
+    (name = "APP", durableObjectNamespace = "App"),
+    (name = "SCENARIO", text = "ingress"),
+  ],
+);
+`);
+    const child = start(runtime, ['serve', join(scratch, 'config.capnp')]);
+    child.stderr.on('data', data => process.stderr.write(data));
+    return { child, base: `http://127.0.0.1:${port}` };
+  }
+  const child = start(runtime, [new URL('./serve.mjs', import.meta.url).pathname, wasmPath]);
+  child.stderr.on('data', data => process.stderr.write(data));
+  const port = await new Promise((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', data => {
+      out += data;
+      const match = /listening (\d+)/.exec(out);
+      if (match) resolve(Number(match[1]));
+    });
+    child.exited.then(status => reject(new Error(`the server exited: ${JSON.stringify(status)}`)));
+  });
+  return { child, base: `http://127.0.0.1:${port}` };
+}
+
+async function waitReady(base) {
+  for (let attempt = 0; ; ++attempt) {
+    try {
+      const response = await fetch(`${base}/hello`);
+      if (response.status === 200) return;
+    } catch (error) {
+      if (attempt > 100) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-e2e-'));
+let server;
+let sampler;
+const results = {};
+try {
+  server = await startServer(scratch);
+  const { base } = server;
+  await waitReady(base);
+  const rss = (sampler = rssSampler(server.child.pid));
+
+  const hello = await fetch(`${base}/hello`);
+  check(hello.status === 200 && (await hello.text()) === 'hello', 'hello');
+  check(JSON.stringify(hello.headers.getSetCookie()) === '["a=1","b=2"]', `set-cookie ${hello.headers.getSetCookie()}`);
+  results.set_cookie = hello.headers.getSetCookie();
+
+  const pids = await Promise.all(Array.from({ length: 100 }, () => fetch(`${base}/pid`).then(r => r.text())));
+  check(new Set(pids).size === 100, `${new Set(pids).size} distinct handler processes for 100 concurrent requests`);
+  results.concurrent_distinct_processes = new Set(pids).size;
+
+  // 100 MB upload, streamed, after a 20 MB one that warms the server up (JIT, linear memory
+  // growth, socket buffers): the measured transfer must not add memory in proportion.
+  const upload = async total => {
+    let sent = 0;
+    let crc = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (sent >= total) return controller.close();
+        const n = Math.min(65536, total - sent);
+        const chunk = patternAt(sent, n).slice();
+        crc = crc32(crc, chunk);
+        controller.enqueue(chunk);
+        sent += n;
+      },
+    }, { highWaterMark: 0 });
+    const answer = await (await fetch(`${base}/upload`, { method: 'POST', body, duplex: 'half' })).text();
+    check(answer === `${total}:${crc}`, `upload ${answer}`);
+  };
+  const download = async total => {
+    const response = await fetch(`${base}/download?bytes=${total}`);
+    let got = 0;
+    let crc = 0;
+    let expected = 0;
+    for (const reader = response.body.getReader(); ;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      crc = crc32(crc, value);
+      for (let at = 0; at < value.length; at += 65536) {
+        expected = crc32(expected, patternAt(got + at, Math.min(65536, value.length - at)));
+      }
+      got += value.length;
+    }
+    check(response.status === 200 && got === total && crc === expected, `download ${got} bytes`);
+  };
+  // Bounded memory means the peak stops rising while data keeps flowing: after the 100 MB
+  // transfer, two more of 300 MB each; the second may raise the peak by at most 48 MiB, and
+  // the whole 700 MB by at most 160 MiB.
+  // (What a transfer adds at first is garbage-collector lag: copies awaiting collection.)
+  const plateau = async (record, transfer) => {
+    await transfer();
+    record.rss_peak_after_400mb_mib = +(rss.peak() / 2 ** 20).toFixed(1);
+    await transfer();
+    record.rss_peak_after_700mb_mib = +(rss.peak() / 2 ** 20).toFixed(1);
+    const rise = record.rss_peak_after_700mb_mib - record.rss_peak_after_400mb_mib;
+    // V8 grows its heap in steps, so on Node one step can land in the last 300 MB; buffering
+    // them would add about 286 MiB.
+    check(rise < 48, `300 MB more raised the peak by ${rise.toFixed(1)} MiB`);
+    // And a ceiling on the constant part, the garbage-collector lag.
+    const total = record.rss_peak_after_700mb_mib - record.rss_baseline_mib;
+    check(total < 160, `700 MB raised the peak by ${total.toFixed(1)} MiB in all`);
+  };
+  await upload(20e6);
+  await download(20e6);
+  rss.reset();
+  const uploadBaseline = rss.now();
+  let started = performance.now();
+  await upload(HUNDRED_MB);
+  const uploadMs = performance.now() - started;
+  results.upload = {
+    bytes: HUNDRED_MB, ms: Math.round(uploadMs),
+    rss_baseline_mib: +(uploadBaseline / 2 ** 20).toFixed(1), rss_peak_mib: +(rss.peak() / 2 ** 20).toFixed(1),
+  };
+  await plateau(results.upload, () => upload(3 * HUNDRED_MB));
+
+  // 100 MB download, then a Range request into it.
+  rss.reset();
+  const downloadBaseline = rss.now();
+  started = performance.now();
+  await download(HUNDRED_MB);
+  const downloadMs = performance.now() - started;
+  const range = await fetch(`${base}/download?bytes=${HUNDRED_MB}`, { headers: { range: 'bytes=50000000-50999999' } });
+  const part = new Uint8Array(await range.arrayBuffer());
+  let partCrc = 0;
+  let wantCrc = 0;
+  partCrc = crc32(partCrc, part);
+  for (let at = 0; at < 1000000; at += 65536) wantCrc = crc32(wantCrc, patternAt(50000000 + at, Math.min(65536, 1000000 - at)));
+  check(range.status === 206 && part.length === 1000000 && partCrc === wantCrc, `range ${range.status} ${part.length}`);
+  results.download = {
+    bytes: HUNDRED_MB, ms: Math.round(downloadMs), range_status: range.status,
+    rss_baseline_mib: +(downloadBaseline / 2 ** 20).toFixed(1), rss_peak_mib: +(rss.peak() / 2 ** 20).toFixed(1),
+  };
+  await plateau(results.download, () => download(3 * HUNDRED_MB));
+  rss.stop();
+
+  // A handler that answers before reading a 1 MiB body: the client gets the answer.
+  const rejected = await fetch(`${base}/reject`, { method: 'POST', body: new Uint8Array(1 << 20) });
+  check(rejected.status === 413 && (await rejected.text()) === 'too large', `early 413: ${rejected.status}`);
+  results.early_413 = 'ok';
+
+  // SSE: the client goes away; the handler ends with econnreset.
+  const before = await (await fetch(`${base}/sse-stats`)).text();
+  const count = Number(before.split(':')[1]);
+  const abort = new AbortController();
+  const sse = await fetch(`${base}/sse`, { signal: abort.signal });
+  const events = sse.body.getReader();
+  for (let i = 0; i < 3; ++i) await events.read();
+  const gone = performance.now();
+  abort.abort();
+  let stats = before;
+  while (performance.now() - gone < 3000) {
+    stats = await (await fetch(`${base}/sse-stats`)).text();
+    if (stats === `econnreset:${count + 1}`) break;
+  }
+  const sseMs = performance.now() - gone;
+  check(stats === `econnreset:${count + 1}`, `after the disconnect the SSE handler stats are ${stats}`);
+  results.sse_handler_exit = { reason: 'econnreset', observed_within_ms: Math.round(sseMs) };
+
+  if (kind === 'node') {
+    // toNodeListener: the guest's URL comes from the request target on the Host header's
+    // origin, and a Host header that is not a plain host[:port] is refused.
+    const { port } = new URL(base);
+    const raw = (target, host) => new Promise((resolve, reject) => {
+      const socket = connect(Number(port), '127.0.0.1', () => {
+        socket.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      });
+      let answer = '';
+      socket.on('data', data => { answer += data; });
+      socket.on('end', () => resolve(answer));
+      socket.on('error', reject);
+    });
+    const status = answer => Number(answer.split(' ')[1]);
+    const body = answer => answer.slice(answer.indexOf('\r\n\r\n') + 4);
+    const smuggled = await raw('/hello', 'h/admin#');
+    check(status(smuggled) === 400, `Host h/admin#: ${status(smuggled)}`);
+    for (const target of ['/\\evil.example/admin', '/\\/evil.example/admin']) {
+      const answer = await raw(target, `127.0.0.1:${port}`);
+      check(status(answer) === 400, `${target}: ${status(answer)}`);
+    }
+    const doubled = await raw('//url', `127.0.0.1:${port}`);
+    check(status(doubled) === 200 && body(doubled).includes(`http://127.0.0.1:${port}//url`), `//url: ${body(doubled)}`);
+    for (const [target, seen] of [
+      ['/url?tags[]=a&tags[]=b', '/url?tags[]=a&tags[]=b'],
+      ["/url?a='b'", '/url?a=%27b%27'],
+    ]) {
+      const answer = await raw(target, `127.0.0.1:${port}`);
+      check(status(answer) === 200 && body(answer).includes(`http://127.0.0.1:${port}${seen}`), `${target}: ${body(answer)}`);
+    }
+    const absolute = await raw('http://elsewhere.example/url?x=1', `127.0.0.1:${port}`);
+    check(status(absolute) === 200 && body(absolute).includes(`http://127.0.0.1:${port}/url?x=1`), `absolute form: ${body(absolute)}`);
+    results.node_request_target = 'ok';
+  }
+
+  if (kind === 'workerd') {
+    const stateless = await fetch(`${base}/stateless/hello`);
+    check(stateless.status === 200 && (await stateless.text()) === 'hello', 'handleRequest');
+    const statelessUpload = await (await fetch(`${base}/stateless/upload`, { method: 'POST', body: patternAt(0, 65536).slice() })).text();
+    check(statelessUpload === `65536:${crc32(0, patternAt(0, 65536))}`, `stateless upload ${statelessUpload}`);
+    results.handle_request = 'ok';
+    // A Durable Object whose VM exited starts a new one for the next request.
+    const halted = await fetch(`${base}/halt`);
+    check(halted.status >= 500, `the halting request: ${halted.status}`);
+    const again = await fetch(`${base}/hello`);
+    check(again.status === 200 && (await again.text()) === 'hello', `after the VM exited: ${again.status}`);
+    results.vm_restart_after_exit = 'ok';
+  }
+
+  console.log(JSON.stringify({ server: kind, ok: true, results }));
+} catch (error) {
+  console.log(JSON.stringify({ server: kind, ok: false, error: String(error?.stack ?? error), results }));
+  process.exitCode = 1;
+} finally {
+  sampler?.stop();
+  server?.child.kill();
+  await server?.child.exited;
+  rmSync(scratch, { recursive: true, force: true });
+}

@@ -46,9 +46,112 @@ jobs:
           path: target/wasm32-unknown-unknown/release/libbeamrt.a
           if-no-files-found: error
 
+  wasm-js:
+    name: Build the @beamc/wasm JS package
+    needs: wasm-runtimes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${INPUT_VERSION:-v2026.12.0-dryrun}"
+          fi
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the package, share/beamc/wasm and the tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/wasm-js"
+          SHARE="${OUT}/share/wasm"
+          mkdir -p "${OUT}/package" "${SHARE}/js" "${SHARE}/erlang/src" "${SHARE}/erlang/ebin"
+          cd js/beamc-wasm
+          npm ci --no-audit --no-fund
+          npm version --no-git-tag-version --allow-same-version "${BEAMC_VERSION#v}"
+          npm run build
+          npm pack --pack-destination "${OUT}/package"
+          mv "${OUT}"/package/*.tgz "${OUT}/package/beamc-wasm-js-${BEAMC_VERSION}.tgz"
+          tar -xzf "${OUT}/package/beamc-wasm-js-${BEAMC_VERSION}.tgz" -C "${SHARE}/js" --strip-components=1
+          cp erlang/src/*.erl "${SHARE}/erlang/src/"
+          erlc +deterministic -o "${SHARE}/erlang/ebin" erlang/src/*.erl
+          cp README.md "${SHARE}/README.md"
+          find "${OUT}" -type f | sort
+
+      - name: Download the bare Wasm runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: runtime-wasm32-unknown-unknown
+          path: wasm-runtime
+
+      - name: Run the conformance suite on Node against the tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --bin beamc
+          OUT="${RUNNER_TEMP}/wasm-js"
+          SMOKE="${RUNNER_TEMP}/wasm-js-smoke"
+          GUEST="${SMOKE}/guest"
+          mkdir -p "${GUEST}" "${SMOKE}/app/test"
+          # The guest uses the shipped Erlang modules, not the checkout's.
+          node js/beamc-wasm/test/gen-vectors-erl.mjs "${GUEST}"
+          erlc +deterministic -o "${GUEST}" "${OUT}"/share/wasm/erlang/src/*.erl \
+            js/beamc-wasm/test/erlang/*.erl "${GUEST}/beamc_wasm_vectors_data.erl"
+          STDLIB="$(erl -noshell -eval 'io:format("~n~s~n", [code:lib_dir(stdlib)]), halt().' | tail -n 1)/ebin"
+          clang --target=wasm32-unknown-unknown -nostdlibinc -O2 -DSTATIC_ERLANG_NIF -I crates/beamrt/include \
+            -c js/beamc-wasm/test/erlang/js_host_trap.c -o "${GUEST}/js_host_trap.o"
+          RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+          export WASM_LD="$(rustc --print sysroot)/lib/rustlib/${RUST_HOST}/bin/gcc-ld/wasm-ld"
+          BEAMC_WASM_MAX_MEMORY=100663296 target/release/beamc --target wasm32-unknown-unknown --emit exe \
+            --entry js_host_suite:main/0 --runtime wasm-runtime/libbeamrt.a \
+            --link-extra "${GUEST}/js_host_trap.o" -o "${SMOKE}/suite.wasm" \
+            "${GUEST}"/*.beam "${STDLIB}/lists.beam" "${STDLIB}/maps.beam"
+          # A fresh project that installs only the tarball.
+          cp js/beamc-wasm/test/*.mjs js/beamc-wasm/test/vectors.json "${SMOKE}/app/test/"
+          cd "${SMOKE}/app"
+          npm init -y > /dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund "${OUT}/package/beamc-wasm-js-${BEAMC_VERSION}.tgz"
+          node test/run-node.mjs "${SMOKE}/suite.wasm"
+          node test/run-e2e.mjs "${SMOKE}/suite.wasm" --server node
+
+      - name: Upload the JS package tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-js-package
+          path: ${{ runner.temp }}/wasm-js/package/*.tgz
+          if-no-files-found: error
+
+      - name: Upload share/beamc/wasm
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-js-share
+          path: ${{ runner.temp }}/wasm-js/share
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.target }}
-    needs: wasm-runtimes
+    needs: [wasm-runtimes, wasm-js]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -196,6 +299,12 @@ jobs:
           pattern: runtime-wasm32-*
           path: wasm-runtimes
 
+      - name: Download share/beamc/wasm
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-js-share
+          path: wasm-js-share
+
       - name: Stage and smoke-test release package
         shell: bash
         run: |
@@ -212,6 +321,11 @@ jobs:
           done
           cp LICENSE README.md "${STAGE}/"
           cp docs/CROSS_COMPILATION.md "${STAGE}/docs/"
+          # The JS host package and its Erlang modules, built once by the wasm-js job.
+          mkdir -p "${STAGE}/share/beamc"
+          cp -R wasm-js-share/wasm "${STAGE}/share/beamc/wasm"
+          test -s "${STAGE}/share/beamc/wasm/js/package.json"
+          test -s "${STAGE}/share/beamc/wasm/erlang/ebin/beamc_wasm_ingress.beam"
 
           if [[ "${{ matrix.cross_openbsd }}" == "true" ]]; then
             llvm-strip "${STAGE}/bin/beamc"
@@ -285,7 +399,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, wasm-js]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -312,6 +426,12 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Download the JS package tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-js-package
+          path: release-assets
+
       - name: Download all cross-compilation runtimes
         uses: actions/download-artifact@v4
         with:
@@ -336,7 +456,7 @@ jobs:
           tar -C runtimes-bundle -czf "release-assets/beamc-${BEAMC_VERSION}-runtimes.tar.gz" lib
           (
             cd release-assets
-            sha256sum -- *.tar.gz > SHA256SUMS.txt
+            sha256sum -- *.tar.gz *.tgz > SHA256SUMS.txt
             cat SHA256SUMS.txt
             ls -lh
           )

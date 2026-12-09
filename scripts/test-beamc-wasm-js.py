@@ -10,11 +10,14 @@
    js/beamc-wasm/test/suite.mjs on each runtime given: Node (--node, repeatable), Bun (--bun),
    workerd as a stateless Worker and a Durable Object (--workerd), and browsers through
    Playwright (--browser NAME=PLAYWRIGHT_CORE_DIR, on the main thread and in a Worker).
-4. Runs examples/wasm-workers on Node and, with workerd, as a Durable Object.
+4. Runs the ingress app over real HTTP (test/run-e2e.mjs) on Node, Bun and workerd, sampling
+   the server's RSS during 100 MB transfers.
+5. Runs examples/wasm-workers on Node and, with workerd, as a Durable Object.
 
 A runtime that is not available is skipped with a message, unless --require names it
 (node22, node24, bun, workerd, chromium, webkit, firefox). This script never installs
-browsers. Requires OTP 29 erlc, both Rust Wasm targets, npm and npx (esbuild).
+browsers. Requires OTP 29 erlc, both Rust Wasm targets, clang with the wasm32 target
+($WASM_CLANG), npm and npx (esbuild).
 """
 
 import argparse
@@ -23,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -42,7 +46,7 @@ PLATFORM_FILES = {
     "platform/bun.ts": ("node",),
     "platform/workers.ts": ("cloudflare",),
 }
-BROWSER_ENTRIES = ["index", "protocol", "rpc", "platform/web", "platform/workers"]
+BROWSER_ENTRIES = ["index", "protocol", "rpc", "net/index", "platform/web", "platform/workers"]
 
 
 def run(command, timeout=600, stream=False, **kwargs):
@@ -76,8 +80,9 @@ def import_hygiene(scratch):
                     raise SystemExit(f"{path.relative_to(ROOT)} imports the platform entry {target}")
             checked += 1
     for entry in BROWSER_ENTRIES:
+        # cloudflare:workers is the Workers runtime's own module: external, never bundled.
         run([*ESBUILD, PACKAGE / f"dist/{entry}.js", "--bundle", "--format=esm", "--platform=browser",
-             "--log-level=warning", f"--outfile={scratch / 'bundle' / (entry + '.js')}"])
+             "--external:cloudflare:*", "--log-level=warning", f"--outfile={scratch / 'bundle' / (entry + '.js')}"])
     print(f"ok import hygiene: {checked} source and build files; {', '.join(BROWSER_ENTRIES)} "
           "bundle for the browser without platform modules")
 
@@ -123,7 +128,7 @@ def example_on_workerd(scratch, workerd):
     work = scratch / "example-workerd"
     work.mkdir()
     run([*ESBUILD, EXAMPLE / "worker.mjs", "--bundle", "--format=esm", "--platform=browser",
-         "--conditions=workerd,worker", "--external:./guest.wasm", "--log-level=warning",
+         "--conditions=workerd,worker", "--external:./guest.wasm", "--external:cloudflare:*", "--log-level=warning",
          f"--outfile={work / 'worker.js'}"])
     shutil.copy(EXAMPLE / "guest.wasm", work / "guest.wasm")
     port = free_port()
@@ -178,6 +183,9 @@ def main():
     parser.add_argument("--workerd", help="the workerd binary (default: $WORKERD or workerd)")
     parser.add_argument("--browser", action="append", default=[], metavar="NAME=DIR",
                         help="chromium, webkit or firefox and a playwright-core directory")
+    parser.add_argument("--browser-runner", default="",
+                        help="a command prefix for the browser runs, such as a docker run of the "
+                             "Playwright image that has the browsers' system packages")
     parser.add_argument("--require", default="", help="comma-separated runtimes that must pass")
     parser.add_argument("--only", action="append", default=[], help="run suite cases matching NAME")
     args = parser.parse_args()
@@ -206,6 +214,7 @@ def main():
         nodes = args.node or ["node"]
         for node in nodes:
             major = node_major(node)
+            print(run([node, PACKAGE / "test/request-url.mjs"]).stdout.decode().strip() + f" (Node {major})")
             run([node, PACKAGE / "test/run-node.mjs", wasm, *only], stream=True)
             print(f"ok Node {major}: suite passed")
             passed.add(f"node{major}")
@@ -230,10 +239,28 @@ def main():
 
         for spec_text in args.browser:
             name, _, directory = spec_text.partition("=")
-            out = run(["node", PACKAGE / "test/run-browser.mjs", wasm, "--browser", name,
-                       "--playwright", directory, *only], stream=True)
+            out = run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
+                       "--browser", name, "--playwright", directory, *only], stream=True)
             print(f"ok {name} {json.loads(out.stdout)['version']}: suite passed on the main thread and in a Worker")
             passed.add(name)
+
+        # Real HTTP: 100 concurrent requests, 100 MB upload and download with the server's RSS
+        # sampled, Range, SSE disconnect, set-cookie (and handleRequest on workerd).
+        servers = [("node", nodes[0])] + ([("bun", bun)] if bun else []) + ([("workerd", workerd)] if workerd else [])
+        for server, binary in servers:
+            out = run(["node", PACKAGE / "test/run-e2e.mjs", wasm, "--server", server, "--runtime", binary],
+                      timeout=900, stream=True)
+            report = json.loads(out.stdout.decode().strip().splitlines()[-1])
+            upload, download = report["results"]["upload"], report["results"]["download"]
+            print(f"ok {server} end to end: 100 concurrent requests on distinct processes; RSS peak "
+                  f"(MiB) at 100/400/700 MB: upload {upload['rss_baseline_mib']} -> {upload['rss_peak_mib']}/"
+                  f"{upload['rss_peak_after_400mb_mib']}/{upload['rss_peak_after_700mb_mib']}, download "
+                  f"{download['rss_baseline_mib']} -> {download['rss_peak_mib']}/"
+                  f"{download['rss_peak_after_400mb_mib']}/{download['rss_peak_after_700mb_mib']}; 413 before the "
+                  f"body; Range 206, "
+                  f"SSE handler ended with econnreset within {report['results']['sse_handler_exit']['observed_within_ms']} ms"
+                  + (", handleRequest" if server == "workerd" else ""))
+            passed.add(f"e2e-{server}")
 
         run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
         run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])

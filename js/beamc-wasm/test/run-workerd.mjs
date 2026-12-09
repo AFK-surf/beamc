@@ -25,7 +25,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-workerd-'));
 let child;
 try {
   bundle(new URL('./workerd-entry.mjs', import.meta.url).pathname, join(scratch, 'entry.js'),
-    { platform: 'browser', conditions: ['workerd', 'worker'], external: ['./suite.wasm'] });
+    { platform: 'browser', conditions: ['workerd', 'worker'], external: ['./suite.wasm', 'cloudflare:*'] });
   copyFileSync(wasmPath, join(scratch, 'suite.wasm'));
   const port = await freePort();
   writeFileSync(join(scratch, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";

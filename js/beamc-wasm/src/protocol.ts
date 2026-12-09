@@ -157,6 +157,14 @@ export class FrameReader {
   }
 }
 
+/** <<Op, Data/binary>> in one allocation: the data frames of the streaming helpers. */
+export function dataFrame(op: number, data: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(1 + data.length);
+  frame[0] = op;
+  frame.set(data, 1);
+  return frame;
+}
+
 /** <<Op, Bytes:32>> */
 export function creditFrame(op: typeof OP_CREDIT_TO_HOST | typeof OP_CREDIT_TO_GUEST, bytes: number): Uint8Array {
   return new FrameWriter().u8(op).u32(bytes).finish();
@@ -282,7 +290,8 @@ export function pumpToGuest(
 /**
  * Pull mode: a ReadableStream of guest data. Each pull() grants the guest the bytes the
  * stream's queue wants (up to `highWaterMark`, by default the reactor's window), delivered
- * as the frame `grant(bytes)` returns. Feed the data of guest frames to push(), and call
+ * as the frame `grant(bytes)` returns. Feed the data of guest frames to push() (which keeps
+ * the chunk without copying it: do not change it afterwards), and call
  * end() or error() for the guest's end or error. A guest that sends beyond its credit
  * fails the port. The stream errors if the port closes first. `opts.onCancel` runs when
  * the consumer cancels; what that means for the port is the caller's choice.
@@ -340,7 +349,8 @@ export function streamFromGuest(
         return;
       }
       outstanding -= chunk.length;
-      controller.enqueue(chunk.slice());
+      // Taken as is, not copied: the caller hands over a chunk it no longer changes.
+      controller.enqueue(chunk);
     },
     end() {
       if (closed) return;

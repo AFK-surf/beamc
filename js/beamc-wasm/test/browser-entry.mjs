@@ -26,7 +26,7 @@ async function run(where) {
     module, adapter, vectors: vectors.vectors, only: only.length ? only : undefined,
     onStart: name => progress(`${where}: start ${name}`),
     log: result => progress(`${where}: ${result.ok ? 'ok' : 'FAIL'} ${result.name} (${result.ms} ms)`),
-    platform: { name: `${navigator.userAgent} (${where})`, compilesAtRuntime: true },
+    platform: { name: `${navigator.userAgent} (${where})`, compilesAtRuntime: true, browser: true },
   });
 }
 

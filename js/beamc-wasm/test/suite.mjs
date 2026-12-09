@@ -6,6 +6,7 @@ import { createReactor, HOST_REASONS } from '@beamc/wasm';
 import {
   FrameReader, FrameWriter, OP_CREDIT_TO_GUEST, creditFrame, errorFrame, finishPort, streamFromGuest,
 } from '@beamc/wasm/protocol';
+import { httpDriver, ingressDriver, supportsStreamingUploads } from '@beamc/wasm/net';
 import { rpcDriver } from '@beamc/wasm/rpc';
 import { kvDriver } from './thirdparty-kv.mjs';
 
@@ -147,6 +148,65 @@ function oldAbiModule() {
     ...section(7, exports),
     ...section(10, [1, 4, 0, 0x41, 1, 0x0b]),
   ]);
+}
+
+
+// CRC-32 (IEEE), incremental like erlang:crc32/2.
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; ++k) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(crc, bytes) {
+  let c = ~crc >>> 0;
+  for (let i = 0; i < bytes.length; ++i) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+  return ~c >>> 0;
+}
+
+/** A pull-based stream of `total` pattern bytes in `chunk`-byte pieces, counting what it made. */
+function patternStream(total, chunk, counter = { made: 0 }) {
+  return new ReadableStream({
+    pull(controller) {
+      if (counter.made >= total) return controller.close();
+      const n = Math.min(chunk, total - counter.made);
+      controller.enqueue(pattern(n, counter.made));
+      counter.made += n;
+    },
+  }, { highWaterMark: 0 });
+}
+
+function patternCrc(total, from = 0) {
+  let crc = 0;
+  for (let at = from; at < from + total; at += 1 << 20) crc = crc32(crc, pattern(Math.min(1 << 20, from + total - at), at));
+  return crc;
+}
+
+async function bodyBytes(body) {
+  if (body instanceof Uint8Array) return body.length;
+  let n = 0;
+  const reader = body.getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return n;
+    n += value.length;
+  }
+}
+
+/** Counts the CREDIT frames a guest sends through a driver. */
+function creditObserver(driver) {
+  const counter = { credit: 0 };
+  return {
+    counter,
+    driver: {
+      ...driver,
+      handle: driver.handle,
+      command(port, payload) {
+        if (payload[0] === 0x0f) counter.credit += new DataView(payload.buffer, payload.byteOffset).getUint32(1);
+        return driver.command(port, payload);
+      },
+    },
+  };
 }
 
 export function cases({ module, adapter: baseAdapter, vectors, platform }) {
@@ -563,6 +623,197 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       await ctl.expect('golden:ok');
       await exitsWith(reactor, 0);
       metrics.vectors = vectors.length;
+    },
+
+    async 'http: headers, a 48 MiB download, streamed and buffered uploads, refusals and terminal frames'(metrics) {
+      const ctl = ctlDriver();
+      const seen = {};
+      const large = { made: 0 };
+      const fakeFetch = async (url, init) => {
+        const { pathname, hostname } = new URL(url);
+        if (pathname === '/cookies') {
+          seen.header = init.headers.get('x-req');
+          return new Response('cookies', { headers: [['set-cookie', 'a=1'], ['set-cookie', 'b=2']] });
+        }
+        if (pathname === '/large') return new Response(patternStream(48 << 20, 50000, large));
+        if (pathname === '/upload') {
+          if (hostname === 'buffered') seen.buffered = init.body instanceof Uint8Array;
+          else seen.streamed = init.body instanceof ReadableStream && init.duplex === 'half';
+          if (hostname !== 'buffered' && !seen.streamed) seen.streamed = false;
+          return new Response(String(await bodyBytes(init.body)));
+        }
+        if (pathname === '/fail') throw new TypeError('network down');
+        if (pathname === '/hang') {
+          return new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => {
+            seen.hangAborted = true;
+            reject(init.signal.reason);
+          }));
+        }
+        if (pathname === '/redirect') {
+          seen.redirect = init.redirect;
+          return new Response(null, { status: 302, headers: { location: '/elsewhere' } });
+        }
+        if (pathname === '/huge-head') return new Response('x', { headers: { 'x-big': 'a'.repeat(70000) } });
+        const redirect = location => new Response(null, { status: pathname === '/redir-303' ? 303 : 302, headers: { location } });
+        if (pathname === '/redir-denied') return redirect('http://denied/secret');
+        if (pathname === '/redir-cross') return redirect('http://other/echo-auth');
+        if (pathname === '/redir-same') return redirect('/echo-auth');
+        if (pathname === '/redir-303' || pathname === '/redir-302') return redirect('/echo-method');
+        if (pathname === '/echo-auth') {
+          const h = new Headers(init.headers);
+          return new Response(`auth=${h.get('authorization') ?? 'none'} cookie=${h.get('cookie') ?? 'none'}`);
+        }
+        if (pathname === '/echo-method') return new Response(`${init.method} ${init.body ? await bodyBytes(init.body) : 0}`);
+        if (pathname === '/redirected') {
+          // What a browser's fetch returns after following a redirect itself.
+          const response = new Response('internal');
+          Object.defineProperty(response, 'redirected', { value: true });
+          Object.defineProperty(response, 'url', { value: 'http://denied/after-redirect' });
+          return response;
+        }
+        if (pathname === '/early') return new Response(patternStream(1 << 20, 65536));
+        return new Response('missing', { status: 404 });
+      };
+      const policy = request => (new URL(request.url).hostname === 'denied' ? 'eacces' : true);
+      const http = creditObserver(httpDriver({ fetch: fakeFetch, policy, redirects: 'driver' }));
+      const buffered = httpDriver({ names: ['test:http-buffered'], fetch: fakeFetch, streamingUploads: false, maxBufferedBody: 1 << 20 });
+      const fetchMode = httpDriver({ names: ['test:http-fetchmode'], fetch: fakeFetch, policy, redirects: 'fetch' });
+      const errors = [];
+      const reactor = await reactorFor('http', {
+        drivers: [ctl, http.driver, buffered, fetchMode],
+        onError: error => errors.push(error),
+        env: { BROWSER: platform.browser ? '1' : '0' },
+      });
+      const report = text.decode(await ctl.next());
+      check(report === `http:large:${48 << 20}:${patternCrc(48 << 20)}`, `large download ${report}`);
+      // The 48 MiB source was read only within the guest's credit: at most one chunk ahead.
+      const ahead = large.made - (256 * 1024 + http.counter.credit);
+      check(ahead <= 50000, `the download read ${ahead} bytes beyond the guest's credit`);
+      await ctl.expect('http:ok');
+      await exitsWith(reactor, 0);
+      // Where fetch cannot stream request bodies (Firefox, WebKit), uploads are buffered.
+      const streams = supportsStreamingUploads();
+      check(seen.header === '1' && seen.streamed === streams && seen.buffered === true, `fetch saw ${JSON.stringify(seen)}`);
+      metrics.streaming_uploads = streams;
+      check(seen.hangAborted && seen.redirect === 'manual', 'timeout aborted the fetch; manual redirect passed through');
+      check(errors.length === 1 && /exceeds maxFrameBytes/.test(errors[0].message), `errors: ${errors.map(String)}`);
+      metrics.download_bytes_read_beyond_credit = Math.max(0, ahead);
+    },
+
+    async 'ingress: cookies, 100 concurrent requests, streamed upload and download, Range, SSE, slots and 503'(metrics) {
+      // Browsers serve no inbound requests (README platform matrix), and their Response
+      // objects can carry neither set-cookie nor, outside Chromium, a streamed body.
+      if (platform.browser) return 'skipped: ingress is not a Web platform feature';
+      const ingress = ingressDriver();
+      const observed = creditObserver(ingress);
+      const errors = [];
+      const reactor = await reactorFor('ingress', { drivers: [observed.driver], onError: error => errors.push(error) });
+      const get = (path, init = {}, listener) => ingress.handle(new Request(`http://app${path}`, init), listener);
+
+      const hello = await get('/hello');
+      check(hello.status === 200 && (await hello.text()) === 'hello', 'hello');
+      check(JSON.stringify(hello.headers.getSetCookie()) === '["a=1","b=2"]', `cookies ${hello.headers.getSetCookie()}`);
+
+      const concurrent = await Promise.all(Array.from({ length: 100 }, () => get('/pid')));
+      check(concurrent.every(r => r.status === 200), `statuses ${new Set(concurrent.map(r => r.status))}`);
+      const pids = await Promise.all(concurrent.map(r => r.text()));
+      check(new Set(pids).size === 100, `${new Set(pids).size} distinct handler processes for 100 requests`);
+
+      // A 10 MiB upload read only as fast as the guest grants credit.
+      const upload = { made: 0 };
+      const creditBefore = observed.counter.credit;
+      const uploaded = await get('/upload', { method: 'POST', body: patternStream(10 << 20, 65536, upload), duplex: 'half' });
+      check((await uploaded.text()) === `${10 << 20}:${patternCrc(10 << 20)}`, 'upload size and checksum');
+      const uploadAhead = upload.made - (observed.counter.credit - creditBefore);
+      check(uploadAhead <= 65536, `the upload was read ${uploadAhead} bytes beyond the guest's credit`);
+
+      // A 40 MiB streamed download and a Range request.
+      const download = await get(`/download?bytes=${40 << 20}`);
+      let downloaded = 0;
+      let crc = 0;
+      for (const reader = download.body.getReader(); ;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        crc = crc32(crc, value);
+        downloaded += value.length;
+      }
+      check(download.status === 200 && downloaded === 40 << 20 && crc === patternCrc(40 << 20), 'download');
+      const range = await get(`/download?bytes=${40 << 20}`, { headers: { range: 'bytes=1000-1999' } });
+      const part = new Uint8Array(await range.arrayBuffer());
+      check(range.status === 206 && equalBytes(part, pattern(1000, 1000)), 'range');
+
+      // SSE: the client cancels, and the handler ends with econnreset within a slice or so.
+      const sse = await get('/sse');
+      const events = sse.body.getReader();
+      for (let i = 0; i < 3; ++i) await events.read();
+      const cancelled = performance.now();
+      await events.cancel('client gone');
+      let stats = '';
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        stats = await (await get('/sse-stats')).text();
+        if (stats === 'econnreset:1') break;
+        await sleep(1);
+      }
+      const sseExitMs = performance.now() - cancelled;
+      check(stats === 'econnreset:1', `the SSE handler ended with ${stats}`);
+
+      check((await get('/crash')).status === 502, 'a crashed handler is a 502');
+      const bigHead = await get('/hello', { headers: { 'x-big': 'a'.repeat(70000) } });
+      check(bigHead.status === 431, `a request head over one frame is a 431, got ${bigHead.status}`);
+      check((await get('/hello')).status === 200, 'the slot served the next request');
+
+      // Clients that go away at once leave no handler process behind.
+      const before = Number(await (await get('/procs')).text());
+      await Promise.all(Array.from({ length: 30 }, () => {
+        const abort = new AbortController();
+        const response = get('/slow', { signal: abort.signal });
+        abort.abort();
+        return response;
+      }));
+      await sleep(300);
+      const after = Number(await (await get('/procs')).text());
+      check(after <= before + 2, `processes went from ${before} to ${after} after 30 aborted requests`);
+
+      check(errors.length === 0, `errors: ${errors.map(String)}`);
+      reactor.dispose();
+
+      // When the VM ends, waiting and later requests answer at once, as handleRequest and
+      // BeamDurableObject wire it: before any ACCEPT, after one, and on a trap.
+      const ended = async (scenario, path) => {
+        const driver = ingressDriver();
+        const vm = await reactorFor(scenario, { drivers: [driver] });
+        vm.exited.then(() => driver.close('exited'), () => driver.close('failed'));
+        const started = Date.now();
+        const first = path ? await driver.handle(new Request(`http://app${path}`)) : undefined;
+        const next = await driver.handle(new Request('http://app/hello'));
+        const ms = Date.now() - started;
+        vm.dispose();
+        return { first: first?.status, next: next.status, ms };
+      };
+      const early = await ended('ingress-exit-early');
+      check(early.next === 503 && early.ms < 2000, `exit before ACCEPT: ${JSON.stringify(early)}`);
+      const halted = await ended('ingress', '/halt');
+      check(halted.first === 502 && halted.next === 503 && halted.ms < 2000, `exit after ACCEPT: ${JSON.stringify(halted)}`);
+      const trapped = await ended('ingress', '/trap');
+      check(trapped.first === 502 && trapped.next === 503 && trapped.ms < 2000, `trap: ${JSON.stringify(trapped)}`);
+
+      // No acceptor on 'limited': three requests wait, the fourth is refused at once.
+      const small = ingressDriver({ maxPending: 3, acceptTimeoutMs: 300 });
+      const limited = await reactorFor('ingress', { drivers: [small] });
+      const getSmall = (path, listener) => small.handle(new Request(`http://app${path}`), listener);
+      const waitingRequests = [0, 1, 2].map(() => getSmall('/hello', 'limited'));
+      await sleep(10);
+      const refused = await getSmall('/hello', 'limited');
+      check(refused.status === 503, `a fourth waiting request is a 503, got ${refused.status}`);
+      check((await getSmall('/open-limited')).status === 200, 'open-limited');
+      const served = await Promise.all(waitingRequests);
+      check(served.every(r => r.status === 200), `queued requests: ${served.map(r => r.status)}`);
+      const started = Date.now();
+      const timedOut = await getSmall('/hello', 'nobody');
+      check(timedOut.status === 503 && Date.now() - started >= 250, 'a request no acceptor takes is a 503 after acceptTimeoutMs');
+      limited.dispose();
+      Object.assign(metrics, { upload_bytes_read_beyond_credit: Math.max(0, uploadAhead), sse_exit_ms: +sseExitMs.toFixed(1) });
     },
   };
 }
