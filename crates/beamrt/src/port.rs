@@ -1052,29 +1052,20 @@ pub(crate) fn host_exit(tag: Eterm, code: i32) -> bool {
     use beamc_wasm_abi::HostReason;
     let Some(port) = get(tag) else { return false };
     let reason = HostReason::from_code(code);
-    let mut unlinked = None;
+    let mut owner = None;
     {
         let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed || !st.host {
             return false;
         }
         if reason == HostReason::Normal {
-            let owner = st.owner;
-            let linked = st.links.len();
-            st.links.retain(|l| *l != owner);
-            unlinked = (st.links.len() != linked).then_some(owner);
+            owner = Some(st.owner);
+            st.links.retain(|l| Some(*l) != owner);
         }
     }
     close_with(&port, host_reason(reason), Closer::Host);
-    // The owner drops its side of the link, as it would on an exit signal.
-    if let Some(owner) = unlinked.filter(|owner| owner.is_local_pid()) {
-        if let Some(process) = scheduler::lookup(owner.pid_id()) {
-            scheduler::push_signal(
-                &process,
-                crate::mailbox::Signal::Unlink { from: tag },
-                false,
-            );
-        }
+    if let Some(owner) = owner {
+        unlink_owner(tag, owner);
     }
     true
 }
@@ -1758,16 +1749,36 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
 pub(crate) fn driver_exit(port: Eterm, serial: u64, reason: Eterm) {
     if let Some(pt) = get(port) {
         if pt.inet.as_ref().is_some_and(|inet| inet.serial() == serial) {
+            let mut owner = None;
             if reason == Eterm::NORMAL {
                 // As in ERTS (OTP 29): ending normally sends no `{'EXIT', Port, normal}` to the
                 // owner (the connected process, which has `tcp_closed`), also when it traps
                 // exits; other linked processes that trap exits do get it.
                 let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-                let owner = st.owner;
-                st.links.retain(|l| *l != owner);
+                if st.closed {
+                    return;
+                }
+                owner = Some(st.owner);
+                st.links.retain(|l| Some(*l) != owner);
             }
             close(&pt, reason);
+            if let Some(owner) = owner {
+                unlink_owner(port, owner);
+            }
         }
+    }
+}
+
+/// A port that ended normally without an exit signal to its owner: the owner drops its
+/// side of the link and the port from the ports it owns, as an exit signal would make it.
+/// Sent also when the owner had unlinked, so no closed port stays in its port list.
+#[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
+fn unlink_owner(port: Eterm, owner: Eterm) {
+    if !owner.is_local_pid() {
+        return;
+    }
+    if let Some(process) = scheduler::lookup(owner.pid_id()) {
+        scheduler::push_signal(&process, crate::mailbox::Signal::Unlink { from: port }, false);
     }
 }
 
@@ -2162,6 +2173,49 @@ mod tests {
             spawn_with_host_mask(libc::SIG_UNBLOCK).signal(),
             Some(libc::SIGUSR2)
         );
+    }
+
+    /// A TCP port that ends normally (`exit_on_close`, ERTS `driver_exit`) sends its owner no
+    /// exit signal, and the owner forgets the port: no link and no owned port remain, whether
+    /// the owner was still linked or had unlinked. Another linked process gets the exit.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn normal_driver_exit_unlinks_the_owner_without_an_exit_signal() {
+        use crate::net::prim_inet::{Driver, Protocol};
+
+        for (pid, unlinked_first) in [(990_331u64, false), (990_332, true)] {
+            let owner = scheduler::TestProcGuard::register(pid);
+            let other = scheduler::TestProcGuard::register(pid + 100);
+            let owner_pid = owner.pid();
+            let port = insert_inet(owner_pid, |tag| Driver::new(tag, owner_pid, Protocol::Tcp));
+            {
+                let p = unsafe { owner.cell.proc_mut() };
+                p.add_link(port, None);
+                p.ports.push(port.port_id());
+                if unlinked_first {
+                    scheduler::unlink(p, port);
+                }
+                let q = unsafe { other.cell.proc_mut() };
+                q.trap_exit = true;
+                scheduler::link(q, port);
+            }
+            let serial = get(port).unwrap().inet.as_ref().unwrap().serial();
+            driver_exit(port, serial, Eterm::NORMAL);
+            assert!(get(port).is_none());
+
+            let p = unsafe { owner.cell.proc_mut() };
+            scheduler::fetch_signals(p);
+            assert!(p.links.iter().all(|l| l.peer != port), "owner still linked");
+            assert!(!p.ports.contains(&port.port_id()), "owner still owns the closed port");
+            assert!(p.mbox.peek().is_none(), "owner got an exit message");
+
+            let q = unsafe { other.cell.proc_mut() };
+            scheduler::fetch_signals(q);
+            let exit = q.mbox.peek().expect("linked process gets the exit");
+            assert_eq!(exit.tuple_elems()[0], crate::atom!("EXIT"));
+            assert_eq!(exit.tuple_elems()[1], port);
+            assert!(q.links.iter().all(|l| l.peer != port));
+        }
     }
 
     #[test]
