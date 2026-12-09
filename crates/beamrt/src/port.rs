@@ -1052,20 +1052,17 @@ pub(crate) fn host_exit(tag: Eterm, code: i32) -> bool {
     use beamc_wasm_abi::HostReason;
     let Some(port) = get(tag) else { return false };
     let reason = HostReason::from_code(code);
-    let mut owner = None;
     {
-        let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+        let st = port.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed || !st.host {
             return false;
         }
-        if reason == HostReason::Normal {
-            owner = Some(st.owner);
-            st.links.retain(|l| Some(*l) != owner);
-        }
     }
-    close_with(&port, host_reason(reason), Closer::Host);
-    if let Some(owner) = owner {
-        unlink_owner(tag, owner);
+    let normal = reason == HostReason::Normal;
+    if let Some(owner) = close_with(&port, host_reason(reason), Closer::Host, normal) {
+        if normal {
+            unlink_owner(tag, owner);
+        }
     }
     true
 }
@@ -1634,7 +1631,7 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
     }
     p.remove_link(port);
     p.ports.retain(|x| *x != pt.id);
-    close_with(&pt, Eterm::NORMAL, Closer::PortClose);
+    close_with(&pt, Eterm::NORMAL, Closer::PortClose, false);
     Ok(())
 }
 
@@ -1749,21 +1746,14 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
 pub(crate) fn driver_exit(port: Eterm, serial: u64, reason: Eterm) {
     if let Some(pt) = get(port) {
         if pt.inet.as_ref().is_some_and(|inet| inet.serial() == serial) {
-            let mut owner = None;
-            if reason == Eterm::NORMAL {
-                // As in ERTS (OTP 29): ending normally sends no `{'EXIT', Port, normal}` to the
-                // owner (the connected process, which has `tcp_closed`), also when it traps
-                // exits; other linked processes that trap exits do get it.
-                let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-                if st.closed {
-                    return;
+            // As in ERTS (OTP 29): ending normally sends no `{'EXIT', Port, normal}` to the
+            // owner (the connected process, which has `tcp_closed`), also when it traps
+            // exits; other linked processes that trap exits do get it.
+            let normal = reason == Eterm::NORMAL;
+            if let Some(owner) = close_with(&pt, reason, Closer::Runtime, normal) {
+                if normal {
+                    unlink_owner(port, owner);
                 }
-                owner = Some(st.owner);
-                st.links.retain(|l| Some(*l) != owner);
-            }
-            close(&pt, reason);
-            if let Some(owner) = owner {
-                unlink_owner(port, owner);
             }
         }
     }
@@ -1793,7 +1783,7 @@ pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
 
 /// Closes a port: pipes closed, child left to finish and be reaped, links notified.
 fn close(pt: &Arc<Port>, reason: Eterm) {
-    close_with(pt, reason, Closer::Runtime);
+    close_with(pt, reason, Closer::Runtime, false);
 }
 
 /// What closes a port. A reactor host hears of every close of its ports except its own.
@@ -1808,15 +1798,28 @@ enum Closer {
     Host,
 }
 
-fn close_with(pt: &Arc<Port>, reason: Eterm, closer: Closer) {
+/// Returns the owner when this call closed the port, `None` when it was closed already.
+/// With `without_owner` the owner leaves the links under the same lock that closes the
+/// port, so it gets no exit signal from this close and still gets one from any close
+/// that came first.
+fn close_with(
+    pt: &Arc<Port>,
+    reason: Eterm,
+    closer: Closer,
+    without_owner: bool,
+) -> Option<Eterm> {
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     let mut notify_host = false;
-    let (links, monitors) = {
+    let (owner, links, monitors) = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed {
-            return;
+            return None;
         }
         st.closed = true;
+        let owner = st.owner;
+        if without_owner {
+            st.links.retain(|l| *l != owner);
+        }
         st.data = None;
         if pt.id < PORT_DIRECT_CAP as u64 {
             table().store_data_immed(pt.id, 0);
@@ -1844,6 +1847,7 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closer: Closer) {
             }
         }
         (
+            owner,
             std::mem::take(&mut st.links),
             std::mem::take(&mut st.monitors),
         )
@@ -1878,6 +1882,7 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closer: Closer) {
     if pt.inet.is_none() && table().wake_w.get().is_some() {
         wake_io();
     }
+    Some(owner)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2216,6 +2221,40 @@ mod tests {
             assert_eq!(exit.tuple_elems()[1], port);
             assert!(q.links.iter().all(|l| l.peer != port));
         }
+    }
+
+    /// The owner leaves a port's links in the same step that closes it. A close for another
+    /// reason that comes first reaches the owner as its exit signal, and the normal end
+    /// that follows neither closes the port again nor unlinks the owner separately.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn abnormal_close_before_a_normal_end_still_exits_the_owner() {
+        use crate::net::prim_inet::{Driver, Protocol};
+
+        let owner = scheduler::TestProcGuard::register(990_341);
+        let owner_pid = owner.pid();
+        let port = insert_inet(owner_pid, |tag| Driver::new(tag, owner_pid, Protocol::Tcp));
+        let pt = get(port).unwrap();
+        {
+            let p = unsafe { owner.cell.proc_mut() };
+            p.trap_exit = true;
+            p.add_link(port, None);
+            p.ports.push(port.port_id());
+        }
+        let reason = crate::atom!("killed");
+        assert_eq!(close_with(&pt, reason, Closer::Runtime, false), Some(owner_pid));
+        assert_eq!(close_with(&pt, Eterm::NORMAL, Closer::Runtime, true), None);
+
+        let p = unsafe { owner.cell.proc_mut() };
+        scheduler::fetch_signals(p);
+        let exit = p.mbox.peek().expect("owner gets the exit of the first close");
+        assert_eq!(exit.tuple_elems()[0], crate::atom!("EXIT"));
+        assert_eq!(exit.tuple_elems()[1], port);
+        assert_eq!(exit.tuple_elems()[2], reason);
+        let _ = p.mbox.remove();
+        assert!(p.mbox.peek().is_none());
+        assert!(p.links.iter().all(|l| l.peer != port));
+        assert!(!p.ports.contains(&port.port_id()));
     }
 
     #[test]
