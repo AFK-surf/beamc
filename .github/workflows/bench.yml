@@ -56,7 +56,9 @@ jobs:
             bench_sha="${TARGET_REF}"
           fi
           echo "bench_sha=${bench_sha}" >> "$GITHUB_OUTPUT"
-          echo "Resolved bench base key commit: ${bench_sha} (from ${TARGET_REF})"
+          img="${ImageVersion:-$(cc --version | head -n 1 | sha256sum | cut -c1-12)}"
+          echo "image_ver=${img}" >> "$GITHUB_OUTPUT"
+          echo "Resolved bench base key commit: ${bench_sha} (from ${TARGET_REF}), image: ${img}"
 
       - name: Restore Cargo registry and build artifacts
         id: bench-cargo-cache
@@ -95,7 +97,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/bench-bins/base
-          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.ImageVersion }}-${{ steps.cache-keys.outputs.bench_sha }}
+          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.image_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Save Cargo registry and build artifacts (main)
         if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
@@ -115,7 +117,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/bench-bins/base
-          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.ImageVersion }}-${{ steps.cache-keys.outputs.bench_sha }}
+          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.image_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Build base beamc and libbeamrt.a for PR A/B comparison (cache miss)
         if: github.event_name == 'pull_request' && steps.base-bin-cache.outputs.cache-hit != 'true'
