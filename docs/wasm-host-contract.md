@@ -101,6 +101,19 @@ ends on the host side, deliver any final packet and then call `beamrt_wasm_port_
 Messages and exit signals from one port reach the guest in that order. A process blocked in
 `receive` with no timer is woken only by host input, and the reactor reports `IDLE` until then.
 
+## The `crypto` subset
+
+Both Wasm targets carry OTP's OpenSSL `crypto` NIF as runtime functions for a subset of the
+API: `hash/2`, `hash_init/1`, `hash_update/2`, `hash_final/1`, `mac/4` with `hmac`,
+`hash_equals/2` and `strong_rand_bytes/1`. The digests are `sha`, `sha224`, `sha256`,
+`sha384`, `sha512` and `md5`. Results and exceptions match OTP 29. Other digests that OTP
+knows raise its `notsup` error, and other `crypto` functions are `undef`. A hash state is an
+immutable binary: `hash_update/2` returns a new state, and an abandoned state needs no
+cleanup. Large inputs are processed across reduction slices. When the compiler inputs
+include the `crypto` application's modules, the driver leaves them out of a Wasm program and
+says so on stderr. Calls then reach the runtime functions, and the application's `crypto.app`
+is still bundled, so `application:ensure_all_started(crypto)` succeeds.
+
 ## Memory and Durable Objects
 
 By default the driver lets wasm-ld size the initial linear memory to the 1 MiB runtime stack

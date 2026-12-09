@@ -26,6 +26,9 @@ pub mod atom;
 pub mod bif;
 pub mod bif_apps;
 pub mod bif_ext;
+// Registered on Wasm only; native unit tests cover the digests.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod bif_crypto;
 mod bif_fast;
 pub mod bignum;
 pub mod binary;

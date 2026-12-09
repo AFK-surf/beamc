@@ -89,6 +89,7 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         with:
           otp-version: '29.1.2'
+          gleam-version: '1.19.2'
           version-type: strict
       - name: Set up Wasm toolchain
         if: steps.wasm-paths.outputs.skip != 'true'
@@ -121,6 +122,9 @@ jobs:
       - name: Host ABI v2 and adaptive initial memory
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-host-abi.py --no-build
+      - name: Wasm crypto subset gate
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam
       - name: Static C NIF and core differential corpus
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |

@@ -850,84 +850,118 @@ impl Digest {
     }
 }
 
-struct ChecksumState {
-    digest: Digest,
+/// Bytes of a binary consumed per reduction by [`IodataWalk`].
+pub(crate) const IODATA_BYTES_PER_RED: usize = 256;
+
+/// A preemptible walk over iodata (bytes, binaries and nested lists, binary tails
+/// included) that charges reductions as it goes: the engine of the checksum BIFs and of
+/// the Wasm `crypto` subset.
+pub(crate) struct IodataWalk {
     // Process-owned terms, pinned by the trap between slices.
     current: Eterm,
     tails: Vec<Eterm>,
     offset: usize,
 }
 
+impl IodataWalk {
+    pub(crate) fn new(data: Eterm) -> Self {
+        Self {
+            current: data,
+            tails: Vec::new(),
+            offset: 0,
+        }
+    }
+
+    /// Feeds the bytes to `sink` until the data ends (`Ok(true)`) or the slice runs out
+    /// of reductions with data left (`Ok(false)`, the caller traps). Anything that is not
+    /// iodata raises `badarg`.
+    pub(crate) fn run(
+        &mut self,
+        p: &mut Process,
+        sink: &mut dyn FnMut(&[u8]),
+    ) -> Result<bool, Exc> {
+        use crate::bif::{budget_chunk, charge};
+        use crate::binary;
+
+        let mut bytes = [0; IODATA_BYTES_PER_RED];
+        let mut used = 0;
+        let mut steps = 0;
+        loop {
+            let current = self.current;
+            if current.is_nil() {
+                let Some(tail) = self.tails.pop() else {
+                    sink(&bytes[..used]);
+                    return Ok(true);
+                };
+                self.current = tail;
+                continue;
+            }
+            let exhausted = if current.is_cons() {
+                let head = current.head();
+                self.current = current.tail();
+                if let Some(byte) = head.as_small() {
+                    bytes[used] = u8::try_from(byte).map_err(|_| Exc::badarg())?;
+                    used += 1;
+                    if used == bytes.len() {
+                        sink(&bytes);
+                        used = 0;
+                    }
+                } else if !head.is_nil() {
+                    if !self.current.is_nil() {
+                        self.tails.push(self.current);
+                    }
+                    self.current = head;
+                }
+                budget_chunk(p, &mut steps)
+            } else if current.is_binary() {
+                sink(&bytes[..used]);
+                used = 0;
+                let size = binary::byte_size(current) as usize;
+                let end = (self.offset + IODATA_BYTES_PER_RED).min(size);
+                if let Some(data) = binary::as_bytes(current) {
+                    sink(&data[self.offset..end]);
+                } else {
+                    let chunk = &mut bytes[..end - self.offset];
+                    binary::read_bytes_range_into(current, self.offset, chunk);
+                    sink(chunk);
+                }
+                self.offset = end;
+                if end == size {
+                    self.current = Eterm::NIL;
+                    self.offset = 0;
+                }
+                charge(p, 1);
+                p.ctx.reds_left <= 0
+            } else {
+                return Err(Exc::badarg());
+            };
+            if exhausted && (!self.current.is_nil() || !self.tails.is_empty()) {
+                sink(&bytes[..used]);
+                return Ok(false);
+            }
+        }
+    }
+}
+
+struct ChecksumState {
+    digest: Digest,
+    walk: IodataWalk,
+}
+
 fn checksum(p: &mut Process, data: Eterm, digest: Digest) -> BifResult {
-    use crate::bif::{budget_chunk, charge, set_trap, take_trap, BIF_CHECKSUM};
-    use crate::binary;
+    use crate::bif::{set_trap, take_trap, BIF_CHECKSUM};
 
     let mut state = take_trap::<ChecksumState>(p, BIF_CHECKSUM)
         .map(|state| *state)
         .unwrap_or(ChecksumState {
             digest,
-            current: data,
-            tails: Vec::new(),
-            offset: 0,
+            walk: IodataWalk::new(data),
         });
-    const BYTES_PER_RED: usize = 256;
-    let mut bytes = [0; BYTES_PER_RED];
-    let mut used = 0;
-    let mut steps = 0;
-    loop {
-        let current = state.current;
-        if current.is_nil() {
-            let Some(tail) = state.tails.pop() else {
-                state.digest.update(&bytes[..used]);
-                return Ok(state.digest.finish(p));
-            };
-            state.current = tail;
-            continue;
-        }
-        let exhausted = if current.is_cons() {
-            let head = current.head();
-            state.current = current.tail();
-            if let Some(byte) = head.as_small() {
-                bytes[used] = u8::try_from(byte).map_err(|_| Exc::badarg())?;
-                used += 1;
-                if used == bytes.len() {
-                    state.digest.update(&bytes);
-                    used = 0;
-                }
-            } else if !head.is_nil() {
-                if !state.current.is_nil() {
-                    state.tails.push(state.current);
-                }
-                state.current = head;
-            }
-            budget_chunk(p, &mut steps)
-        } else if current.is_binary() {
-            state.digest.update(&bytes[..used]);
-            used = 0;
-            let size = binary::byte_size(current) as usize;
-            let end = (state.offset + BYTES_PER_RED).min(size);
-            if let Some(data) = binary::as_bytes(current) {
-                state.digest.update(&data[state.offset..end]);
-            } else {
-                let chunk = &mut bytes[..end - state.offset];
-                binary::read_bytes_range_into(current, state.offset, chunk);
-                state.digest.update(chunk);
-            }
-            state.offset = end;
-            if end == size {
-                state.current = Eterm::NIL;
-                state.offset = 0;
-            }
-            charge(p, 1);
-            p.ctx.reds_left <= 0
-        } else {
-            return Err(Exc::badarg());
-        };
-        if exhausted && (!state.current.is_nil() || !state.tails.is_empty()) {
-            state.digest.update(&bytes[..used]);
-            return Err(set_trap(p, BIF_CHECKSUM, state));
-        }
+    let ChecksumState { digest, walk } = &mut state;
+    if walk.run(p, &mut |bytes| digest.update(bytes))? {
+        return Ok(state.digest.finish(p));
     }
+    Err(set_trap(p, BIF_CHECKSUM, state))
 }
 
 fn seeded_checksum(

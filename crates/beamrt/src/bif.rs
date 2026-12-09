@@ -787,6 +787,11 @@ pub(crate) const BIF_ETF_ENCODE: usize = 20;
 pub(crate) const BIF_ETF_DECODE: usize = 21;
 pub(crate) const BIF_UNICODE: usize = 22;
 pub(crate) const BIF_BINARY_SEARCH: usize = 23;
+pub(crate) const BIF_CRYPTO_DIGEST: usize = 24;
+pub(crate) const BIF_CRYPTO_MAC: usize = 25;
+pub(crate) const BIF_CRYPTO_EQUALS: usize = 26;
+#[cfg(target_arch = "wasm32")]
+pub(crate) const BIF_CRYPTO_RAND: usize = 27;
 
 struct SuspendTrap {
     ref_id: u64,
@@ -4055,16 +4060,49 @@ pub(crate) fn linked_bif_families() -> Vec<&'static BifFamily> {
         .clone()
 }
 
-/// Wasm-only BIFs for OTP library functions that native programs get from a NIF.
-/// They follow [`BIFS`], which stays the same on every target.
+/// Wasm-only BIFs for OTP library functions that native programs get from a NIF: the
+/// `crypto` subset of [`crate::bif_crypto`]. They follow [`BIFS`], which stays the same on
+/// every target.
 #[cfg(target_arch = "wasm32")]
-static WASM_BIFS: &[BifEntry] = &[BifEntry {
-    module: "crypto",
-    name: "strong_rand_bytes",
-    arity: 1,
-    family: false,
-    f: crate::bif_ext::crypto_strong_rand_bytes,
-}];
+static WASM_BIFS: &[BifEntry] = &[
+    crypto_bif("hash", 2, crate::bif_crypto::hash),
+    crypto_bif("hash_init", 1, crate::bif_crypto::hash_init),
+    crypto_bif("hash_update", 2, crate::bif_crypto::hash_update),
+    crypto_bif("hash_final", 1, crate::bif_crypto::hash_final),
+    crypto_bif("mac", 4, crate::bif_crypto::mac),
+    crypto_bif("hash_equals", 2, crate::bif_crypto::hash_equals),
+    crypto_bif("strong_rand_bytes", 1, crate::bif_crypto::strong_rand_bytes),
+];
+// The Wasm table only adds MFAs: an entry that shadowed a BIF would silently replace it.
+#[cfg(target_arch = "wasm32")]
+const _: () = {
+    let mut i = 0;
+    while i < WASM_BIFS.len() {
+        let w = &WASM_BIFS[i];
+        let mut j = 0;
+        while j < BIFS.len() + i {
+            let b = if j < BIFS.len() {
+                &BIFS[j]
+            } else {
+                &WASM_BIFS[j - BIFS.len()]
+            };
+            let same = b.arity == w.arity && same_name(b.module, w.module);
+            assert!(!(same && same_name(b.name, w.name)), "duplicate MFA in WASM_BIFS");
+            j += 1;
+        }
+        i += 1;
+    }
+};
+#[cfg(target_arch = "wasm32")]
+const fn crypto_bif(name: &'static str, arity: u8, f: BifFn) -> BifEntry {
+    BifEntry {
+        module: "crypto",
+        name,
+        arity,
+        family: false,
+        f,
+    }
+}
 #[cfg(not(target_arch = "wasm32"))]
 static WASM_BIFS: &[BifEntry] = &[];
 
@@ -4623,6 +4661,28 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every MFA is registered once: with a duplicate, the later entry silently wins.
+    #[test]
+    fn bif_index_has_no_duplicate_mfa() {
+        let families: Vec<&'static BifFamily> = MODULE_BIF_FAMILIES
+            .iter()
+            .chain(CONTROL_FAMILIES)
+            .copied()
+            .collect();
+        let index = BifIndex::build(&families);
+        let mut seen = std::collections::HashMap::new();
+        for (i, b) in index.entries.iter().enumerate() {
+            let key = (b.module, b.name, b.arity);
+            if let Some(first) = seen.insert(key, i) {
+                let (m, f, a) = key;
+                panic!("{m}:{f}/{a} is registered twice (entries {first} and {i})");
+            }
+            let id = |name| atom::intern(name);
+            let key = BifIndex::key(id(b.module), id(b.name), b.arity);
+            assert_eq!(index.get(key), Some(i), "{}:{}/{}", b.module, b.name, b.arity);
+        }
+    }
 
     #[test]
     fn erl_integer_to_usize_never_wraps() {
