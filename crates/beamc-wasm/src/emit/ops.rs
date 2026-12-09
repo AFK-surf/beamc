@@ -1,6 +1,10 @@
 //! Scalar LowSSA operations and synchronous runtime primitives.
 
-use beamc_core::abi_names::term_layout::{MATCH_CTX_FLAG, SUB_BIN_OFFSET, SUB_BIN_SIZE};
+use beamc_core::abi_names::nif::{module_bit, NIF_MODULES_PTR};
+use beamc_core::abi_names::term_layout::{
+    MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
+    MATCH_CTX_FLAG, SUB_BIN_OFFSET, SUB_BIN_SIZE,
+};
 use beamc_core::abi_names::PRIM_BRANCH_ONLY;
 use beamc_core::ssa::{CmpOp, FloatOp, InlineBif, IntBitOp, PrimOp, TypeTest};
 use beamc_wasm_abi::{Helper, SYM_INLINE_BIF};
@@ -12,6 +16,17 @@ const _: () = {
     assert!(TAG_SMALL == TAG_SMALL_MASK);
     assert!(HDR_HEAP_BIN == HDR_REFC_BIN + 4 && HDR_SUB_BIN == HDR_HEAP_BIN + 4);
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BifFast {
+    Inline(InlineBif),
+    Abs,
+    MapSize,
+    Max,
+    Min,
+    Not,
+    SelfPid,
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Arith {
@@ -479,7 +494,13 @@ impl Emitter<'_, '_> {
             } else {
                 (Helper::BifIntDiv, SYM_BIF_DIV)
             };
+            self.small_divisor(lhs, rhs, !rem);
+            self.b.open(0x04);
+            self.emit_small_divrem(lhs, rhs, rem);
+            self.put(dst);
+            self.b.byte(0x05);
             self.runtime_arith(helper, symbol, dst, lhs, rhs);
+            self.b.byte(0x0b);
             self.non_value(dst);
             return Check::Fail(Some(fail));
         }
@@ -521,7 +542,7 @@ impl Emitter<'_, '_> {
         self.put(dst);
     }
 
-    fn non_value(&mut self, val: ValId) {
+    pub(super) fn non_value(&mut self, val: ValId) {
         self.get(val);
         self.b.const_i64(TERM_THE_NON_VALUE);
         self.b.byte(0x51);
@@ -854,7 +875,7 @@ impl Emitter<'_, '_> {
                 mod_atom,
                 fun_atom,
             } => {
-                let inline = self.inline_bif_fast(*bif, args);
+                let inline = self.inline_bif_fast(BifFast::Inline(*bif), args, None);
                 if inline {
                     self.b.byte(0x05); // else
                 }
@@ -914,71 +935,291 @@ impl Emitter<'_, '_> {
 
     /// Open a result-valued fast path only for cases that cannot fail or
     /// allocate. The caller emits the general BIF on the other branch.
-    fn inline_bif_fast(&mut self, bif: InlineBif, args: &[ValId]) -> bool {
+    fn inline_bif_fast(&mut self, bif: BifFast, args: &[ValId], module: Option<u32>) -> bool {
+        use BifFast::*;
         use InlineBif::*;
-        let lhs = args[0];
+
         match bif {
-            Hd | Tl => self.tag_is(lhs, TAG_PRIMARY_MASK, TAG_PRIMARY_LIST),
-            TupleSize => self.header_test(lhs, HDR_SUBTAG_MASK, &[HDR_TUPLE]),
-            Trunc | Bnot => self.tag_is(lhs, TAG_SMALL_MASK, TAG_SMALL),
-            Band | Bor | Bxor => self.both_small(lhs, args[1]),
-            Div | Rem => {
-                self.both_small(lhs, args[1]);
-                self.get(args[1]);
-                self.b.const_i64(encode_small(0).unwrap());
-                self.b.byte(0x52); // i64.ne
+            Inline(Hd | Tl) => self.tag_is(args[0], TAG_PRIMARY_MASK, TAG_PRIMARY_LIST),
+            Inline(TupleSize) => self.header_test(args[0], HDR_SUBTAG_MASK, &[HDR_TUPLE]),
+            Inline(Trunc | Bnot) => self.tag_is(args[0], TAG_SMALL_MASK, TAG_SMALL),
+            Inline(Band | Bor | Bxor) | Max | Min => self.both_small(args[0], args[1]),
+            Inline(Div | Rem) => self.small_divisor(args[0], args[1], bif == Inline(Div)),
+            Inline(Element) => {
+                self.tag_is(args[0], TAG_SMALL_MASK, TAG_SMALL);
+                self.header_test(args[1], HDR_SUBTAG_MASK, &[HDR_TUPLE]);
                 self.b.byte(0x71); // i32.and
-                if bif == Div {
-                    // The only two-small quotient outside the small range is
-                    // MIN_SMALL div -1. Use the helper for -1.
-                    self.get(args[1]);
-                    self.b.const_i64(encode_small(-1).unwrap());
-                    self.b.raw(&[0x52, 0x71]); // i64.ne, i32.and
+                self.b.raw(&[0x04, I32 as u8]);
+                self.int_value(args[0]);
+                self.b.const_i64(1);
+                self.b.byte(0x7d); // i64.sub
+                self.ptr(args[1]);
+                self.b.tee(self.i32_temp);
+                self.b.load(I64, 0);
+                self.b.const_i64(u64::from(HDR_ARITY_SHIFT));
+                self.b.raw(&[0x88, 0x54]); // i64.shr_u; i64.lt_u
+                self.b.byte(0x05);
+                self.b.const_i32(0);
+                self.b.byte(0x0b);
+            }
+            Inline(Bsl | Bsr) => {
+                self.both_small(args[0], args[1]);
+                self.int_value(args[1]);
+                self.b.tee(self.i64_aux);
+                if bif == Inline(Bsl) {
+                    self.b.const_i64(u64::from(64 - SMALL_SHIFT));
+                    self.b.raw(&[0x54, 0x71]); // i64.lt_u; i32.and
+                    self.b.raw(&[0x04, I32 as u8]);
+                    self.int_value(args[0]);
+                    self.b.get(self.i64_aux);
+                    self.b.byte(0x86); // i64.shl
+                    self.b.tee(self.i64_temp);
+                    self.b.get(self.i64_aux);
+                    self.b.byte(0x87); // i64.shr_s
+                    self.int_value(args[0]);
+                    self.b.byte(0x51);
+                    self.fits_small(self.i64_temp);
+                    self.b.byte(0x71);
+                    self.b.byte(0x05);
+                    self.b.const_i32(0);
+                    self.b.byte(0x0b);
+                } else {
+                    self.b.const_i64(0);
+                    self.b.raw(&[0x59, 0x71]); // i64.ge_s; i32.and
                 }
             }
-            _ => return false,
+            Inline(ByteSize | BitSize) => self.binary_type_test(args[0], false),
+            Abs => {
+                self.tag_is(args[0], TAG_SMALL_MASK, TAG_SMALL);
+                self.get(args[0]);
+                self.b
+                    .const_i64(encode_small(-(1_i64 << (63 - SMALL_SHIFT))).unwrap());
+                self.b.raw(&[0x52, 0x71]); // i64.ne; i32.and
+            }
+            MapSize => {
+                self.header_test(args[0], HDR_SUBTAG_MASK, &[HDR_MAP]);
+                self.b.raw(&[0x04, I32 as u8]);
+                self.ptr(args[0]);
+                self.b.tee(self.i32_temp);
+                self.b.load(I64, (MAP_META * size_of::<u64>()) as u32);
+                self.b.const_i64(u64::from(SMALL_SHIFT));
+                self.b.byte(0x87); // i64.shr_s
+                self.b.tee(self.i64_aux);
+                self.b.const_i64(MAP_KIND_MASK as u64);
+                self.b.byte(0x83); // i64.and
+                self.b.tee(self.i64_temp);
+                self.b.const_i64(MAP_KIND_FLAT as u64);
+                self.b.byte(0x51);
+                self.b.get(self.i64_temp);
+                self.b.const_i64(MAP_KIND_ROOT as u64);
+                self.b.raw(&[0x51, 0x72]); // i64.eq; i32.or
+                self.b.byte(0x05);
+                self.b.const_i32(0);
+                self.b.byte(0x0b);
+            }
+            Not => self.type_test(TypeTest::Boolean, args[0]),
+            SelfPid => self.b.const_i32(1),
+            Inline(MathSqrt) => return false,
+        }
+        if let Some(module) = module {
+            // CallBif observes statically linked NIF overrides, as on native.
+            let (word, bit) = module_bit(module);
+            self.b.ctx_load(I32, NIF_MODULES_PTR);
+            self.b.load(I64, word * 8);
+            self.b.const_i64(1 << bit);
+            self.b.raw(&[0x83, 0x50, 0x71]); // i64.and; i64.eqz; i32.and
         }
         self.b.raw(&[0x04, I64 as u8]); // if (result i64)
         match bif {
-            Hd | Tl => {
-                self.ptr(lhs);
-                self.b.load(I64, if bif == Hd { 0 } else { 8 });
+            Inline(Hd | Tl) => {
+                self.ptr(args[0]);
+                self.b.load(I64, if bif == Inline(Hd) { 0 } else { 8 });
             }
-            TupleSize => {
-                self.ptr(lhs);
+            Inline(Element) => {
+                self.b.get(self.i32_temp);
+                self.int_value(args[0]);
+                self.b.byte(0xa7); // i32.wrap_i64
+                self.b.const_i32(3);
+                self.b.raw(&[0x74, 0x6a]); // i32.shl; i32.add
+                self.b.load(I64, 0);
+            }
+            Inline(TupleSize) => {
+                self.ptr(args[0]);
                 self.b.load(I64, 0);
                 self.b.const_i64(u64::from(HDR_ARITY_SHIFT));
                 self.b.byte(0x88); // i64.shr_u
                 self.tag_small();
             }
-            Trunc => self.get(lhs),
-            Bnot => {
-                self.get(lhs);
+            Inline(Trunc) => self.get(args[0]),
+            Inline(Bnot) => {
+                self.get(args[0]);
                 self.b.const_i64(!TAG_SMALL_MASK);
                 self.b.byte(0x85); // i64.xor
             }
-            Band | Bor | Bxor => {
-                self.get(lhs);
+            Inline(Band | Bor | Bxor) => {
+                self.get(args[0]);
                 self.get(args[1]);
                 self.b.byte(match bif {
-                    Band => 0x83,
-                    Bor => 0x84,
+                    Inline(Band) => 0x83,
+                    Inline(Bor) => 0x84,
                     _ => 0x85,
                 });
-                if bif == Bxor {
+                if bif == Inline(Bxor) {
                     self.b.const_i64(TAG_SMALL);
                     self.b.byte(0x84);
                 }
             }
-            Div | Rem => {
-                self.int_value(lhs);
-                self.int_value(args[1]);
-                self.b.byte(if bif == Div { 0x7f } else { 0x81 });
+            Inline(Div | Rem) => self.emit_small_divrem(args[0], args[1], bif == Inline(Rem)),
+            Inline(Bsl) => {
+                self.b.get(self.i64_temp);
                 self.tag_small();
             }
-            _ => unreachable!(),
+            Inline(Bsr) => {
+                self.int_value(args[0]);
+                self.b.get(self.i64_aux);
+                self.b.const_i64(63);
+                self.b.get(self.i64_aux);
+                self.b.const_i64(63);
+                self.b.raw(&[0x54, 0x1b, 0x87]); // i64.lt_u; select; i64.shr_s
+                self.tag_small();
+            }
+            Inline(ByteSize | BitSize) => {
+                self.b.get(self.i32_temp);
+                self.b.load(I64, (SUB_BIN_SIZE * size_of::<u64>()) as u32);
+                self.b.set(self.i64_aux);
+                self.b.get(self.i64_temp);
+                self.b.const_i64(HDR_REFC_BIN);
+                self.b.byte(0x51);
+                self.b.raw(&[0x04, I64 as u8]);
+                self.b.get(self.i64_aux);
+                if bif == Inline(BitSize) {
+                    self.b.const_i64(3);
+                    self.b.byte(0x86); // byte count to bit count
+                }
+                self.b.byte(0x05);
+                self.b.get(self.i64_aux);
+                if bif == Inline(ByteSize) {
+                    self.b.const_i64(7);
+                    self.b.byte(0x7c);
+                    self.b.const_i64(3);
+                    self.b.byte(0x88);
+                }
+                self.b.byte(0x0b);
+                self.tag_small();
+            }
+            Abs => {
+                self.b.const_i64(0);
+                self.int_value(args[0]);
+                self.b.byte(0x7d); // i64.sub
+                self.int_value(args[0]);
+                self.int_value(args[0]);
+                self.b.const_i64(0);
+                self.b.raw(&[0x53, 0x1b]); // i64.lt_s; select
+                self.tag_small();
+            }
+            MapSize => {
+                self.b.get(self.i64_temp);
+                self.b.const_i64(MAP_KIND_FLAT as u64);
+                self.b.byte(0x51);
+                self.b.raw(&[0x04, I64 as u8]);
+                self.b.get(self.i64_aux);
+                self.b.const_i64(u64::from(MAP_KIND_SHIFT));
+                self.b.byte(0x87); // i64.shr_s
+                self.tag_small();
+                self.b.byte(0x05);
+                self.b.get(self.i32_temp);
+                self.b.load(I64, (MAP_ROOT_SIZE * size_of::<u64>()) as u32);
+                self.b.byte(0x0b);
+            }
+            Max | Min => {
+                self.get(args[0]);
+                self.get(args[1]);
+                self.get(args[0]);
+                self.get(args[1]);
+                self.b.byte(if bif == Min { 0x53 } else { 0x55 }); // i64.lt_s / i64.gt_s
+                self.b.byte(0x1b); // select
+            }
+            Not => {
+                self.get(args[0]);
+                self.b
+                    .const_i64(encode_atom(ATOM_TRUE) ^ encode_atom(ATOM_FALSE));
+                self.b.byte(0x85);
+            }
+            SelfPid => self.b.ctx_load(I64, CTX_OFF_PID),
+            Inline(MathSqrt) => unreachable!(),
+        }
+        if module.is_some() || matches!(bif, Inline(Element | Bsl | Bsr | ByteSize | BitSize)) {
+            self.charge_bif();
         }
         true
+    }
+
+    fn small_divisor(&mut self, lhs: ValId, rhs: ValId, div: bool) {
+        self.both_small(lhs, rhs);
+        self.get(rhs);
+        self.b.const_i64(encode_small(0).unwrap());
+        self.b.raw(&[0x52, 0x71]); // i64.ne; i32.and
+        if div {
+            // The only two-small quotient outside the small range is MIN_SMALL div -1.
+            self.get(rhs);
+            self.b.const_i64(encode_small(-1).unwrap());
+            self.b.raw(&[0x52, 0x71]);
+        }
+    }
+
+    fn emit_small_divrem(&mut self, lhs: ValId, rhs: ValId, rem: bool) {
+        self.int_value(lhs);
+        self.int_value(rhs);
+        self.b.byte(if rem { 0x81 } else { 0x7f });
+        self.tag_small();
+    }
+
+    pub(super) fn direct_bif(&mut self, key: u32, module: u32, function: u32, args: &[ValId]) {
+        use BifFast::*;
+        let atoms = &self.global.low.atom_table;
+        let fast = match (
+            atoms[module as usize].as_str(),
+            atoms[function as usize].as_str(),
+            args.len(),
+        ) {
+            ("erlang", "self", 0) => Some(SelfPid),
+            ("erlang", "max", 2) => Some(Max),
+            ("erlang", "min", 2) => Some(Min),
+            ("erlang", "not", 1) => Some(Not),
+            ("erlang", "abs", 1) => Some(Abs),
+            ("erlang", "map_size", 1) | ("maps", "size", 1) => Some(MapSize),
+            ("erlang", "element", 2) => Some(Inline(InlineBif::Element)),
+            ("erlang", "hd", 1) => Some(Inline(InlineBif::Hd)),
+            ("erlang", "tl", 1) => Some(Inline(InlineBif::Tl)),
+            ("erlang", "tuple_size", 1) => Some(Inline(InlineBif::TupleSize)),
+            ("erlang", "byte_size", 1) => Some(Inline(InlineBif::ByteSize)),
+            ("erlang", "bit_size", 1) => Some(Inline(InlineBif::BitSize)),
+            _ => None,
+        };
+        if fast.is_some_and(|bif| self.inline_bif_fast(bif, args, Some(module))) {
+            self.b.byte(0x05);
+        }
+        self.save_site();
+        let direct = self.helper(
+            Helper::CallBif,
+            beamc_wasm_abi::SYM_CALL_BIF_DIRECT,
+            &[I32, I32, I64, I64, I64],
+        );
+        self.b.get(CTX);
+        self.b.const_i32(key);
+        for i in 0..beamc_core::abi_names::direct_bif::MAX_ARITY {
+            if let Some(&arg) = args.get(i) {
+                self.get(arg);
+            } else {
+                self.b.const_i64(0);
+            }
+        }
+        self.b.call(direct);
+        self.after_helper();
+        self.b.get(self.result_local);
+        if fast.is_some() {
+            self.b.byte(0x0b);
+        }
     }
 
     fn float_from_term(

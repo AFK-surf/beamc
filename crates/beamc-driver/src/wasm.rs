@@ -17,6 +17,7 @@ pub struct Options<'a> {
     pub target: BuildTarget,
     pub use_oracle: bool,
     pub defer_on_load: bool,
+    pub stress_gc: bool,
     pub entry: Option<(&'a str, &'a str, u16)>,
     pub bundle: &'a Bundle,
 }
@@ -39,6 +40,7 @@ fn object_key(
             &[
                 u8::from(options.use_oracle),
                 u8::from(options.defer_on_load),
+                u8::from(options.stress_gc),
                 u8::from(options.entry.is_some()),
             ],
             module.as_bytes(),
@@ -134,6 +136,7 @@ pub fn compile_beams(
     });
     let codegen = beamc_wasm::CompileOptions {
         entry: options.entry,
+        stress_gc: options.stress_gc,
         command: options.target == BuildTarget::Wasm32Wasi && options.entry.is_some(),
         bif_families: &bif_families,
         bundle: beamc_wasm::Bundle {
@@ -165,10 +168,14 @@ mod tests {
             target: BuildTarget::Wasm32Wasi,
             use_oracle: true,
             defer_on_load: false,
+            stress_gc: false,
             entry: Some(("entry", "main", 0)),
             bundle: &Bundle::default(),
         };
         let command = object_key(raw, &options, None);
+        options.stress_gc = true;
+        assert_ne!(command, object_key(raw, &options, None));
+        options.stress_gc = false;
         assert_ne!(command, object_key(&[b"two", b"one"], &options, None));
         options.target = BuildTarget::Wasm32Unknown;
         let reactor = object_key(raw, &options, None);
@@ -183,6 +190,7 @@ mod tests {
             target: BuildTarget::Wasm32Wasi,
             use_oracle: true,
             defer_on_load: false,
+            stress_gc: false,
             entry: Some(("entry", "main", 0)),
             bundle,
         };
@@ -202,6 +210,7 @@ mod tests {
             target: BuildTarget::Wasm32Wasi,
             use_oracle: true,
             defer_on_load: false,
+            stress_gc: false,
             entry: None,
             bundle: &Bundle::default(),
         };

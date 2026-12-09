@@ -43,6 +43,8 @@ const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
 pub struct CompileOptions<'a> {
     pub entry: Option<(&'a str, &'a str, u16)>,
     pub command: bool,
+    /// Emit safepoint instrumentation for the runtime's GC stress flag.
+    pub stress_gc: bool,
     pub bif_families: &'a [&'a str],
     pub bundle: Bundle<'a>,
     /// Present for OTP boot, keyed by the on-load modules' names.

@@ -313,6 +313,7 @@ pub const MATCH_STATE_POSITION: u32 = 16;
 pub const MATCH_STATE_END: u32 = 24;
 
 pub const SYM_STRESS_FLAGS: &str = "beamrt_wasm_stress_flags";
+pub const SYM_CALL_BIF_DIRECT: &str = "beamrt_call_bif_direct";
 pub const SYM_INLINE_BIF: &str = "beamrt_wasm_inline_bif";
 pub const SYM_GC_ROOTS: &str = "beamrt_wasm_gc_roots";
 pub const SYM_GC_WITH_ROOTS: &str = "beamrt_wasm_gc_with_roots";
