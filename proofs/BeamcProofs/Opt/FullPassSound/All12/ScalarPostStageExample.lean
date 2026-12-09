@@ -22,7 +22,7 @@ private noncomputable def static_input {source target : Program}
     (lowerSource : CoreToFullSsa.program input external = some source)
     (lowerTarget : CoreToFullSsa.program output external = some target)
     (phases : Execution input output 0#usize facts facts) :
-    StaticInput phases beforeFn external source := by
+    StaticInput phases beforeFn external := by
   rcases phases with ⟨peeled, numbered, hoisted, localFacts, beforeFirst, firstClean, beforeSecond,
     secondClean, sunk, removed, moved, boxes, peephole, gvn, firstSelected, cleanupFirst,
     licm, secondSelected, cleanupSecond, sinkSelected, sink, saved⟩
