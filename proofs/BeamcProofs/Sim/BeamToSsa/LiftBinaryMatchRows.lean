@@ -444,4 +444,139 @@ theorem get_binary_all {World : Type} (runtime : Runtime World) (caller : Nat)
   rw [get_binary_live runtime caller unit _ live]
   by_cases aligned : ctx.remaining % max 1 unit = 0 <;> simp [aligned, take]
 
+private def ensureMinimum (width : U64) (unit : U32) (context flag : ssa.ValId) : ssa.SsaInstr :=
+  .Prim (alloc.vec.Vec.from [flag] (by scalar_tac)) (.BsEnsureAtLeast width unit)
+    (alloc.vec.Vec.from [context] (by scalar_tac)) none
+
+private def minimumEntry (b : ssa.SsaBlock) (width : U64) (unit : U32)
+    (input context flag : ssa.ValId) : ssa.SsaBlock :=
+  { b with
+    instrs := alloc.vec.Vec.from [startMatch input context 2#u32, ensureMinimum width unit context flag]
+      (by scalar_tac)
+    term := .Branch flag 1#u32 (alloc.vec.Vec.new _) 2#u32 (alloc.vec.Vec.new _) }
+
+private def minimumRead (unit : U32) (context size result : ssa.ValId) : ssa.SsaBlock :=
+  ⟨1#u32, alloc.vec.Vec.new _,
+    alloc.vec.Vec.from [readMatch unit .binary context size result 2#u32] (by scalar_tac),
+    .Return (alloc.vec.Vec.from [result] (by scalar_tac))⟩
+
+private def minimumMiss (onMiss : ssa.ValId) : ssa.SsaBlock :=
+  { matchMiss onMiss with id := 2#u32 }
+
+private def minimumFunction (f : ssa.SsaFunction) (b : ssa.SsaBlock) (width : U64)
+    (guardUnit readUnit : U32) (input context flag size result onMiss : ssa.ValId) : ssa.SsaFunction :=
+  { f with
+    blocks := alloc.vec.Vec.from
+      [minimumEntry b width guardUnit input context flag, minimumRead readUnit context size result,
+        minimumMiss onMiss] (by scalar_tac) }
+
+/-- A compound match starts a context and checks its minimum width and
+alignment before reaching a checked binary read. -/
+def binaryEnsureAtLeastProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (width : U64) (guardUnit readUnit : U32) (input context flag size result onMiss : ssa.ValId) :
+    ssa.SsaProgram :=
+  { p with
+    functions := alloc.vec.Vec.from
+      [minimumFunction f b width guardUnit readUnit input context flag size result onMiss]
+      (by scalar_tac) }
+
+/-- The real linked guard gates entry to the read. Failed start, guard or
+read goes to the common failure return. -/
+theorem binary_ensure_at_least_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (external : Exports) (width : U64) (guardUnit readUnit : U32)
+    (input context flag size result onMiss : ssa.ValId) :
+    let core := binaryEnsureAtLeastProgram p f b width guardUnit readUnit input context flag size result onMiss
+    let operand := CoreToFullSsa.operand b.params.val
+    let slot := CoreToFullSsa.slot b.params.val
+    let code := ([FullSsa.Block.prim ⟨.bsStartMatch, [operand input], [slot context], some 5⟩,
+      .prim ⟨.bsEnsureAtLeast width.val guardUnit.val false, [operand context], [slot flag], none⟩,
+      .control (.condBr (operand flag) ⟨3, []⟩ ⟨5, []⟩),
+      .prim ⟨.bsGetBinary readUnit.val, [operand context, operand size], [slot result], some 5⟩,
+      .control (.retMany [operand result]), .control (.retMany [operand onMiss])].map
+      LiftSsaExt.Block.reference).toArray
+    ∃ tables rows,
+      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LinkedFunctionRows core ∧ rows f.mod_atom.val = code := by
+  intro core operand slot code
+  let entry := minimumEntry b width guardUnit input context flag
+  let reader := minimumRead readUnit context size result
+  let miss := minimumMiss onMiss
+  let fn := minimumFunction f b width guardUnit readUnit input context flag size result onMiss
+  let link := CoreToFullSsa.programLink core
+  let startRow : FullSsa.Block := .prim ⟨.bsStartMatch, [operand input], [slot context], some 5⟩
+  let guardRow : FullSsa.Block :=
+    .prim ⟨.bsEnsureAtLeast width.val guardUnit.val false, [operand context], [slot flag], none⟩
+  let branchRow : FullSsa.Block := .control (.condBr (operand flag) ⟨3, []⟩ ⟨5, []⟩)
+  let readRow : FullSsa.Block :=
+    .prim ⟨.bsGetBinary readUnit.val, [operand context, operand size], [slot result], some 5⟩
+  let returned : FullSsa.Block := .control (.retMany [operand result])
+  let missed : FullSsa.Block := .control (.retMany [operand onMiss])
+  have blocks : fn.blocks.val = [entry, reader, miss] := rfl
+  have readInstructions : reader.instrs.val = [readMatch readUnit .binary context size result 2#u32] := rfl
+  have rejectedRead : CoreToFullSsa.instr fn 0 entry.params.val
+      (readMatch readUnit .binary context size result 2#u32) link = none := rfl
+  have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
+    simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, readInstructions, rejectedRead]
+  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+      some ([startRow, guardRow, branchRow].map LiftSsaExt.Block.reference) := rfl
+  have readCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link reader =
+      some ([readRow, returned].map LiftSsaExt.Block.reference) := rfl
+  have missCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link miss =
+      some [.reference missed] := rfl
+  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code := by
+    simp [LiftSsaExt.function, blocks, entryCode, readCode, missCode, code, startRow, guardRow,
+      branchRow, readRow, returned, missed]
+  have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
+      (lowerBlock row offset).isSome := by
+    dsimp only [code] at fetched
+    rw [List.getElem?_toArray, List.getElem?_map] at fetched
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp fetched
+    rfl
+  obtain ⟨tables, rows, linked, covered, installed⟩ :=
+    singleton_extended_link (p := core) (f := fn) (external := external) rfl rejected lowered coverage
+  exact ⟨tables, rows, linked, (extended_representable_iff linked).mp covered, installed⟩
+
+/-- The source guard and the emitted Boolean agree on the minimum width
+and on the alignment of the excess. Both outcomes retain the cursor. -/
+theorem source_minimum_guard_live {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address width unit : Nat} {ctx : MatchCtx}
+    (live : proc.heap[address]? = some ctx) :
+    let enough := decide (width ≤ ctx.remaining) && ((ctx.remaining - width) % max 1 unit == 0)
+    Prim.eval runtime caller proc (.bsEnsure width (some unit)) [.matchCtx address] =
+      (if enough then .values [] proc else .failed ⟨.error, .atom atomBadarg, .nil⟩ proc) ∧
+    Prim.eval runtime caller proc (.bsEnsureAtLeast width unit false) [.matchCtx address] =
+      .values [.bool enough] proc := by
+  intro enough
+  refine ⟨?_, Prim.eval_bsEnsureAtLeast runtime caller false live⟩
+  unfold Prim.eval
+  dsimp only
+  unfold_prim evalIndependent
+  dsimp only
+  unfold_prim getCtx
+  dsimp only
+  rw [live]
+  rfl
+
+/-- A passing minimum-width guard leaves enough input for any numeric read
+within its bound. The read returns those bits and advances by its width. -/
+theorem read_after_minimum_guard {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address minimum guardUnit readUnit width : Nat} {ctx : MatchCtx}
+    (size : Int) (live : proc.heap[address]? = some ctx)
+    (inBounds : ctx.position ≤ ctx.slice.bits.length)
+    (enough : minimum ≤ ctx.remaining)
+    (aligned : (ctx.remaining - minimum) % max 1 guardUnit = 0)
+    (sized : segmentWidth (.int size) readUnit = some width) (within : width ≤ minimum) :
+    Prim.eval runtime caller proc (.bsEnsureAtLeast minimum guardUnit false) [.matchCtx address] =
+      .values [.bool true] proc ∧
+    Prim.eval runtime caller proc (.bsGetBinary readUnit) [.matchCtx address, .int size] =
+      .values [.bitstring ⟨(ctx.slice.bits.drop ctx.position).take width⟩]
+        { proc with heap := proc.heap.set! address { ctx with position := ctx.position + width } } := by
+  have fits : ctx.position + width ≤ ctx.slice.bits.length := by
+    unfold MatchCtx.remaining at enough
+    omega
+  constructor
+  · simpa [enough, aligned] using
+      (Prim.eval_bsEnsureAtLeast (width := minimum) (unit := guardUnit) runtime caller false live)
+  · simpa only [fits, ite_true] using get_binary_numeric runtime caller size live sized
+
 end BeamcProofs.Sim.BeamToSsa.LiftVertical
