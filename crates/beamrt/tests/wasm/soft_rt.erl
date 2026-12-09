@@ -12,6 +12,14 @@ main(["frozen"]) ->
     receive {computed, Hash} -> erlang:display({frozen_result, Hash}) end,
     erlang:display(frozen_wait),
     receive after 10 -> erlang:display(frozen_done) end;
+main(["bulk_groups"]) ->
+    [erlang:display_string(stdout, atom_to_list(Name) ++ "\n") || {Name, _, _} <- bulk_groups()],
+    ok;
+main(["bulk" | Groups]) ->
+    Ticker = spawn_opt(fun ticker/0, [{priority, high}]),
+    {Worker, Watch} = spawn_opt(fun() -> bulk_worker(Groups) end, [monitor, {priority, low}]),
+    receive {'DOWN', Watch, process, Worker, Reason} -> normal = Reason end,
+    Ticker ! stop;
 main(["measure"]) ->
     Ticker = spawn_opt(fun ticker/0, [{priority, high}]),
     {Worker, Watch} = spawn_opt(fun() -> worker() end, [monitor, {priority, low}]),
@@ -249,3 +257,83 @@ downs(Owner,[_|Refs]) ->
 acks(_,0) -> ok;
 acks(Owner,N) ->
     receive {ack,Owner} -> acks(Owner,N - 1) end.
+
+-define(MIB, 1048576).
+
+%% Bulk byte BIFs over inputs up to 64 MiB, each step held under 50 ms, one group per
+%% reactor (large blocks fragment a 128 MiB linear memory between groups). Within 128 MiB,
+%% a BIF that keeps its input and builds an output of the same size gets 48 MiB, and 32 MiB
+%% when it cannot know the output's length up front (its chunks and the joined result live
+%% at once). A BIF that builds a list gets 288 KiB (two steps of it): the collection of its
+%% 4.5 MiB result lands in the last measured step.
+bulk_worker(Only) ->
+    [bulk(Name, Input, Fun) || {Name, Input, Fun} <- bulk_groups(),
+                               Only =:= [] orelse [atom_to_list(Name)] -- Only =:= []],
+    ok.
+
+bulk_groups() ->
+    Text = <<"0123456789abcdef">>,
+    Bytes = fun(N) -> dup(N div 256, sequence(255, [0]), []) end,
+    [
+        {copy_repeat, fun() -> Text end, fun(B) -> binary:copy(B, 4 * ?MIB) end},
+        {copy_whole, fun() -> binary:copy(Text, 3 * ?MIB) end, fun(B) -> binary:copy(B) end},
+        {copy_twice, fun() -> binary:copy(Text, 2 * ?MIB) end, fun(B) -> binary:copy(B, 2) end},
+        {copy_unaligned, fun() -> <<1:3, (binary:copy(Text, ?MIB))/binary, 0:5>> end,
+         fun(<<_:3, B:(16 * ?MIB)/binary, _:5>>) -> binary:copy(B) end},
+        {iolist_binaries, fun() -> big_iodata(binary:copy(Text, ?MIB div 16), 64) end,
+         fun(Io) -> iolist_to_binary(Io) end},
+        {iolist_bytes, fun() -> Bytes(64 * ?MIB) end, fun(Io) -> iolist_to_binary(Io) end},
+        {list_to_binary, fun() -> [binary:copy(Text, 3 * ?MIB), $x] end,
+         fun(Io) -> list_to_binary(Io) end},
+        {list_to_bin, fun() -> [binary:copy(Text, 3 * ?MIB), $x] end,
+         fun(Io) -> binary:list_to_bin(Io) end},
+        {iolist_size_bytes, fun() -> Bytes(64 * ?MIB) end, fun(Io) -> iolist_size(Io) end},
+        {iolist_size_binaries, fun() -> big_iodata(binary:copy(Text, ?MIB div 16), 64) end,
+         fun(Io) -> iolist_size(Io) end},
+        {iolist_to_iovec, fun() -> Bytes(64 * ?MIB) end, fun(Io) -> erlang:iolist_to_iovec(Io) end},
+        {binary_to_list, fun() -> binary:copy(Text, 18432) end, fun(B) -> binary_to_list(B) end},
+        {bin_to_list, fun() -> binary:copy(Text, 18432) end, fun(B) -> binary:bin_to_list(B) end},
+        {bitstring_to_list, fun() -> <<(binary:copy(Text, 18432))/binary, 5:3>> end,
+         fun(B) -> bitstring_to_list(B) end},
+        {list_to_bitstring, fun() -> [binary:copy(Text, 3 * ?MIB), $x, <<5:3>>] end,
+         fun(Io) -> list_to_bitstring(Io) end},
+        {part, fun() -> binary:copy(Text, 4 * ?MIB) end,
+         fun(B) -> {binary:part(B, 1, 64 * ?MIB - 2), binary_part(B, 3, 64 * ?MIB - 5),
+                    split_binary(B, 32 * ?MIB)} end},
+        {common_prefix, fun() -> B = binary:copy(Text, 2 * ?MIB), [B, binary:copy(B)] end,
+         fun(L) -> {binary:longest_common_prefix(L), binary:longest_common_suffix(L)} end},
+        {replace, fun() -> binary:copy(Text, 2 * ?MIB) end,
+         fun(B) -> binary:replace(B, <<"f0">>, <<"F0">>, [global]) end},
+        {term_to_binary, fun() -> binary:copy(Text, 2 * ?MIB) end, fun(B) -> term_to_binary(B) end},
+        {binary_to_term, fun() -> term_to_binary(binary:copy(Text, 2 * ?MIB)) end,
+         fun(B) -> binary_to_term(B) end},
+        {phash2, fun() -> binary:copy(Text, 4 * ?MIB) end, fun(B) -> erlang:phash2(B) end},
+        {unicode, fun() -> binary:copy(Text, 2 * ?MIB) end,
+         fun(B) -> unicode:characters_to_binary(B) end}
+    ].
+
+bulk(Group, Input, Fun) ->
+    In = Input(),
+    %% Building the input is not the BIF's work: keep it out of the measured steps.
+    receive after 1 -> ok end,
+    start(Group),
+    Out = Fun(In),
+    erlang:display({finish, Group}),
+    receive after 1 -> ok end,
+    erlang:display({result, Group, erlang:phash2(Out), shape(Out)}),
+    true = erlang:garbage_collect().
+
+shape(B) when is_bitstring(B) -> bit_size(B);
+shape(L) when is_list(L) -> length(L);
+shape(T) when is_tuple(T) -> [shape(E) || E <- tuple_to_list(T)];
+shape(X) -> X.
+
+dup(0, _, Acc) -> Acc;
+dup(N, X, Acc) -> dup(N - 1, X, [X | Acc]).
+
+%% One MiB per element: a byte, sub-binaries and a binary tail, nested right.
+big_iodata(_, 0) -> [];
+big_iodata(Chunk, N) ->
+    Entry = [N band 255, binary:part(Chunk, 1, 1000),
+             [binary:part(Chunk, 1001, ?MIB div 2 - 1001) | binary:part(Chunk, ?MIB div 2, ?MIB div 2)]],
+    [Entry, big_iodata(Chunk, N - 1)].

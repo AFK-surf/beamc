@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-const [abiPath, reactorPath, mode, baselinePath] = process.argv.slice(2);
+// node run-wasm-soft-rt.mjs ABI.mjs REACTOR.wasm measure|frozen|bulk NATIVE.out [GROUP...]
+// `bulk` runs the bulk byte BIF groups of soft_rt.erl (the named ones, or all), prints every
+// group's step count, slowest step, ticker gap and linear memory, then holds each group's
+// steps under 50 ms with the ticker running.
+const [abiPath, reactorPath, mode, baselinePath, ...only] = process.argv.slice(2);
 const abi = await import(pathToFileURL(abiPath));
 const bytes = readFileSync(reactorPath);
 assert(WebAssembly.validate(bytes));
@@ -52,15 +56,19 @@ const { exports: wasm } = new WebAssembly.Instance(module, {
 });
 assert.equal(wasm.beamrt_wasm_abi_version(), abi.HOST_ABI_VERSION);
 
-const arg = Buffer.from(`${mode}\0`);
-const argv = wasm.beamrt_wasm_alloc(16 + arg.length);
+const args = ["rt", mode, ...only].map(arg => Buffer.from(`${arg}\0`));
+const vectorBytes = 4 * (args.length + 1);
+const argvBytes = args.reduce((n, arg) => n + arg.length, vectorBytes);
+const argv = wasm.beamrt_wasm_alloc(argvBytes);
 assert(argv !== 0);
-new DataView(wasm.memory.buffer).setUint32(argv, argv + 12, true);
-new DataView(wasm.memory.buffer).setUint32(argv + 4, argv + 16, true);
-new Uint8Array(wasm.memory.buffer, argv + 12, 4).set([114, 116, 0, 0]);
-new Uint8Array(wasm.memory.buffer, argv + 16, arg.length).set(arg);
-assert.equal(wasm.beamrt_wasm_init_argv(wasm.beamc_program_desc.value, 2, argv), abi.HOST_OK);
-assert.equal(wasm.beamrt_wasm_free(argv, 16 + arg.length), abi.HOST_OK);
+let argAt = argv + vectorBytes;
+for (const [index, arg] of args.entries()) {
+  new DataView(wasm.memory.buffer).setUint32(argv + 4 * index, argAt, true);
+  new Uint8Array(wasm.memory.buffer, argAt, arg.length).set(arg);
+  argAt += arg.length;
+}
+assert.equal(wasm.beamrt_wasm_init_argv(wasm.beamc_program_desc.value, args.length, argv), abi.HOST_OK);
+assert.equal(wasm.beamrt_wasm_free(argv, argvBytes), abi.HOST_OK);
 peak = wasm.memory.buffer.byteLength;
 const initialBytes = peak;
 
@@ -69,19 +77,20 @@ function line(text) {
     if (active) stats.get(active).ticks.push(stepNumber);
     return;
   }
-  const start = /^\{start,([a-z]+)\}$/.exec(text);
+  const start = /^\{start,([a-z_0-9]+)\}$/.exec(text);
   if (start) {
     assert.equal(active, undefined, "overlapping phases");
     active = start[1];
     assert(!stats.has(active), `duplicate group ${active}`);
-    stats.set(active, { start: stepNumber, samples: [], ticks: [] });
+    stats.set(active, { start: stepNumber, samples: [], ticks: [], memory: wasm.memory.buffer.byteLength });
     groups.add(active);
     return;
   }
-  const finish = /^\{finish,([a-z]+)\}$/.exec(text);
+  const finish = /^\{finish,([a-z_0-9]+)\}$/.exec(text);
   if (finish) {
     assert.equal(active, finish[1]);
     stats.get(active).end = stepNumber;
+    stats.get(active).peak = wasm.memory.buffer.byteLength;
     active = undefined;
     return;
   }
@@ -94,9 +103,16 @@ while (exitCode === undefined) {
     `reactor did not finish. Clock ${clock}, active ${active}, output lines ${results.length}`);
   groups = new Set(active === undefined ? [] : [active]);
   inStep = true;
+  const cpuBefore = process.cpuUsage();
   const before = performance.now();
   const result = wasm.beamrt_wasm_step(clock, budget);
-  const elapsed = performance.now() - before;
+  const wall = performance.now() - before;
+  // In bulk mode a step's cost is its wall time unless the process ran for less than that
+  // (a busy machine preempts a 2 ms step for 100 ms); CPU time also counts Node's
+  // background threads, so the smaller of the two is the step's own work. Time the step
+  // spends blocked (page faults served from disk, for one) is not counted.
+  const { user, system } = process.cpuUsage(cpuBefore);
+  const elapsed = mode === "bulk" ? Math.min(wall, (user + system) / 1000) : wall;
   inStep = false;
   for (const group of groups) stats.get(group).samples.push(elapsed);
   peak = Math.max(peak, wasm.memory.buffer.byteLength);
@@ -104,7 +120,7 @@ while (exitCode === undefined) {
   switch (Number(result & 255n)) {
     case abi.MORE_WORK:
       more += 1;
-      if (mode === "measure") clock += 1n;
+      if (mode !== "frozen") clock += 1n;
       break;
     case abi.WAIT_TIMER: {
       const delay = BigInt.asUintN(64, result) >> 8n;
@@ -134,7 +150,22 @@ const baseline = readFileSync(baselinePath, "utf8").trim().split("\n")
   .filter(text => text !== "tick" && !/^\{(?:start|finish),/.test(text));
 assert.equal(results.join("\n"), baseline.join("\n"), "native and Wasm result bytes differ");
 
-if (mode === "frozen") {
+if (mode === "bulk") {
+  const failures = [];
+  for (const [group, { start, end, samples, ticks, memory, peak: groupPeak }] of stats) {
+    const max = Math.max(...samples);
+    const positions = [start, ...ticks, end];
+    const gap = Math.max(...positions.slice(1).map((step, i) => step - positions[i]));
+    console.log(JSON.stringify({ group, samples: samples.length, max: Number(max.toFixed(3)), gap,
+      memoryMiB: [memory, groupPeak].map(bytes => Number((bytes / 2 ** 20).toFixed(1))) }));
+    if (max >= maxStepMs) failures.push(`${group} step took ${max.toFixed(3)} ms`);
+    if (gap > maxTickerGap) failures.push(`${group} ticker gap ${gap} exceeds ${maxTickerGap}`);
+  }
+  assert.deepEqual(failures, []);
+  assert.equal(stats.size, only.length || stats.size);
+  assert(stats.size > 0);
+  console.log(JSON.stringify({ mode, initialBytes, peak }));
+} else if (mode === "frozen") {
   assert(more > 0);
   assert.equal(frozenWaits, 4);
   assert(results.includes("frozen_done"));

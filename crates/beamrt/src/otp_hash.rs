@@ -51,21 +51,30 @@ fn pair(hash: Word, x: Word, y: Word, factor: u32) -> Word {
     mix(base + x, base + y, hash).2
 }
 
-fn block_hash(mut hash: Word, bytes: &[u8]) -> Word {
-    let (mut a, mut b) = (GOLDEN, GOLDEN);
+fn block_hash(hash: Word, bytes: &[u8]) -> Word {
+    let mut state = (GOLDEN, GOLDEN, hash);
     let (blocks, tail) = bytes.as_chunks::<12>();
+    hash_blocks(&mut state, blocks);
+    finish_blocks(state, tail, bytes.len())
+}
+
+fn hash_blocks((a, b, hash): &mut (Word, Word, Word), blocks: &[[u8; 12]]) {
     let get = |b: &[u8]| {
         word(u32::from_le_bytes(
             b.try_into().expect("four bytes of a hash block"),
         ))
     };
     for block in blocks {
-        a += get(&block[..4]);
-        b += get(&block[4..8]);
-        hash += get(&block[8..]);
-        (a, b, hash) = mix(a, b, hash);
+        *a += get(&block[..4]);
+        *b += get(&block[4..8]);
+        *hash += get(&block[8..]);
+        (*a, *b, *hash) = mix(*a, *b, *hash);
     }
-    hash += word(bytes.len() as u32);
+}
+
+/// Ends a [`block_hash`] of `len` bytes whose last `tail.len() < 12` bytes are `tail`.
+fn finish_blocks((mut a, mut b, mut hash): (Word, Word, Word), tail: &[u8], len: usize) -> Word {
+    hash += word(len as u32);
     for (index, &byte) in tail.iter().enumerate() {
         match index {
             0..=3 => a += word(byte) << (8 * index),
@@ -116,6 +125,82 @@ fn magnitude(term: Eterm, small: &[u64; 1]) -> (&[u64], bool) {
     }
 }
 
+/// Bytes of a binary hashed between budget checks; longer binaries hash a chunk per task.
+const HASH_CHUNK: usize = 12 * 1024;
+const _: () = assert!(HASH_CHUNK.is_multiple_of(12));
+
+/// [`binary_hash`] of a binary over `HASH_CHUNK` bytes, a chunk at a time.
+struct BinaryHash {
+    term: Eterm,
+    done: usize,
+    end: usize,
+    legacy: bool,
+    state: (Word, Word, Word),
+}
+
+impl BinaryHash {
+    fn new(hash: Word, term: Eterm, legacy: bool) -> Self {
+        let whole = (crate::binary::bit_size(term) / 8) as usize;
+        let (end, state) = if legacy {
+            (whole, (hash, GOLDEN, GOLDEN))
+        } else {
+            // ERTS hashes the low 32 bits' worth of bytes.
+            (whole & u32::MAX as usize, (GOLDEN, GOLDEN, GOLDEN * word(13u32) + hash))
+        };
+        Self {
+            term,
+            done: 0,
+            end,
+            legacy,
+            state,
+        }
+    }
+
+    /// Hashes the next chunk: the hash once the binary is done, else `None`.
+    fn step(&mut self) -> Option<Word> {
+        let n = (self.end - self.done).min(HASH_CHUNK);
+        let mut buf = [0; HASH_CHUNK];
+        let bytes = crate::bulk::bytes_at(self.term, self.done, &mut buf[..n]);
+        self.done += n;
+        let last = self.done == self.end;
+        if self.legacy {
+            self.state.0 = bytes
+                .iter()
+                .fold(self.state.0, |h, &b| h * word(PRIMES[0]) + word(b));
+            if !last {
+                return None;
+            }
+            let bits = crate::binary::bit_size(self.term);
+            let (whole, extra) = (bits / 8, (bits % 8) as u32);
+            let mut hash = self.state.0;
+            if extra != 0 {
+                let last = word(self.last_bits(extra));
+                hash = (hash * word(PRIMES[0]) + last) * word(PRIMES[11]) + word(extra);
+            }
+            return Some(hash * word(PRIMES[3]) + word(whole as u32));
+        }
+        let (blocks, tail) = bytes.as_chunks::<12>();
+        hash_blocks(&mut self.state, blocks);
+        if !last {
+            debug_assert!(tail.is_empty());
+            return None;
+        }
+        let hash = finish_blocks(self.state, tail, self.end);
+        let extra = (crate::binary::bit_size(self.term) % 8) as u32;
+        Some(if extra == 0 {
+            hash
+        } else {
+            pair(hash, word(extra), word(self.last_bits(extra)), 15)
+        })
+    }
+
+    /// The trailing `extra < 8` bits, right-aligned.
+    fn last_bits(&self, extra: u32) -> u32 {
+        let (base, off, size) = crate::binary::parts(self.term);
+        crate::binary::read_bits(base, off + size - u64::from(extra), extra) as u32
+    }
+}
+
 fn binary_hash(hash: Word, term: Eterm, legacy: bool) -> Word {
     let bits = crate::binary::bit_size(term);
     let bytes = crate::binary::as_bytes(term).map_or_else(
@@ -149,6 +234,7 @@ fn binary_hash(hash: Word, term: Eterm, legacy: bool) -> Word {
 
 enum Task {
     Term(Eterm),
+    Binary(Box<BinaryHash>),
     Finish(Word, Word),
     EndPair,
     EndMap {
@@ -176,9 +262,20 @@ impl Hash {
         }
     }
 
-    fn step(&mut self, task: Task) {
+    /// Runs `task`; returns the binary bytes it hashed.
+    fn step(&mut self, task: Task) -> usize {
         match task {
             Task::Term(term) => self.term(term),
+            Task::Binary(mut binary) => {
+                let before = binary.done;
+                let value = binary.step();
+                let hashed = binary.done - before;
+                match value {
+                    Some(value) => self.value = value,
+                    None => self.stack.push(Task::Binary(binary)),
+                }
+                return hashed;
+            }
             Task::Finish(prime, value) => self.value = self.value * prime + value,
             Task::EndPair => {
                 self.xor_pairs ^= self.value;
@@ -200,6 +297,7 @@ impl Hash {
                 self.legacy = legacy;
             }
         }
+        0
     }
 
     fn term(&mut self, term: Eterm) {
@@ -208,7 +306,12 @@ impl Hash {
         } else if term.is_cons() {
             self.list(term);
         } else if term.is_bitstring() {
-            self.value = binary_hash(self.value, term, self.legacy);
+            if crate::binary::byte_size(term) > HASH_CHUNK as u64 {
+                let binary = BinaryHash::new(self.value, term, self.legacy);
+                self.stack.push(Task::Binary(Box::new(binary)));
+            } else {
+                self.value = binary_hash(self.value, term, self.legacy);
+            }
         } else if term.is_tuple() {
             self.sequence(term.arity(), term.tuple_elems());
         } else if term.is_fun() {
@@ -521,8 +624,13 @@ fn hash(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
         .map_or_else(|| Hash::new(args[0], legacy), |state| *state);
     let mut steps = 0;
     while let Some(task) = hash.stack.pop() {
-        hash.step(task);
-        if crate::bif::budget_chunk(p, &mut steps) {
+        let hashed = hash.step(task);
+        if hashed != 0 {
+            crate::bif::charge(p, hashed.div_ceil(crate::bif_apps::IODATA_BYTES_PER_RED) as i64);
+            if p.ctx.reds_left <= 0 && !hash.stack.is_empty() {
+                return Err(crate::bif::set_trap(p, HASH_TRAP, hash));
+            }
+        } else if crate::bif::budget_chunk(p, &mut steps) && !hash.stack.is_empty() {
             return Err(crate::bif::set_trap(p, HASH_TRAP, hash));
         }
     }

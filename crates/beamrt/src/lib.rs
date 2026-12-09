@@ -32,6 +32,7 @@ mod bif_crypto;
 mod bif_fast;
 pub mod bignum;
 pub mod binary;
+mod bulk;
 mod closed_world_bifs;
 mod code_reg;
 mod ddll;

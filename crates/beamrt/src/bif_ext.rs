@@ -13,7 +13,7 @@
 use crate::atom;
 use crate::bif::{BifResult, Exc};
 use crate::bignum::Int;
-use crate::binary::{self, BitWriter};
+use crate::binary;
 use crate::dist::etf;
 use crate::ets::{
     self, Access, Atomics, Counters, EtsError, MatchSpec, MatchSpecMode, SelectCont, Table,
@@ -1383,53 +1383,6 @@ pub fn error_2(_: &mut Process, x: &[Eterm]) -> BifResult {
     Err(Exc::error(x[0]))
 }
 
-fn put_bitlist(w: &mut BitWriter, root: Eterm) -> Result<(), Exc> {
-    let mut stack = vec![root];
-    while let Some(mut cur) = stack.pop() {
-        while cur.is_cons() {
-            let h = cur.head();
-            let tail = cur.tail();
-            if let Some(b) = h.as_small() {
-                if !(0..=255).contains(&b) {
-                    return Err(Exc::badarg());
-                }
-                w.put_bits(b as u64, 8);
-                cur = tail;
-            } else if h.is_bitstring() {
-                let (base, off, n) = binary::parts(h);
-                w.put_bitstring(base, off, n);
-                cur = tail;
-            } else if h.is_cons() {
-                if !tail.is_nil() {
-                    stack.push(tail);
-                }
-                cur = h;
-            } else if h.is_nil() {
-                cur = tail;
-            } else {
-                return Err(Exc::badarg());
-            }
-        }
-        if cur.is_bitstring() {
-            let (base, off, n) = binary::parts(cur);
-            w.put_bitstring(base, off, n);
-        } else if !cur.is_nil() {
-            return Err(Exc::badarg());
-        }
-    }
-    Ok(())
-}
-
-pub fn list_to_bitstring(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if !(x[0].is_cons() || x[0].is_nil()) {
-        return Err(Exc::badarg());
-    }
-    let mut w = BitWriter::default();
-    put_bitlist(&mut w, x[0])?;
-    charge(p, w.bytes.len());
-    Ok(w.finish(p))
-}
-
 // ------------------------------------------------------------------------------------------
 // binary
 // ------------------------------------------------------------------------------------------
@@ -1609,45 +1562,12 @@ pub fn binary_last(_: &mut Process, x: &[Eterm]) -> BifResult {
         .ok_or_else(Exc::badarg)
 }
 
-fn bin_list(t: Eterm) -> Result<Vec<Cow<'static, [u8]>>, Exc> {
-    let v = list_vec(t)?;
-    if v.is_empty() {
-        return Err(Exc::badarg());
-    }
-    v.into_iter().map(bin_bytes).collect()
-}
-
 pub fn binary_longest_common_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let bins = bin_list(x[0])?;
-    let first: &[u8] = &bins[0];
-    let n = bins.iter().fold(first.len(), |acc, b| {
-        acc.min(
-            first
-                .iter()
-                .zip(b.iter())
-                .take_while(|(c, d)| c == d)
-                .count(),
-        )
-    });
-    charge(p, n * bins.len());
-    Ok(Eterm::small(n as i64))
+    crate::bulk::common_affix(p, x, false)
 }
 
 pub fn binary_longest_common_suffix(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let bins = bin_list(x[0])?;
-    let first: &[u8] = &bins[0];
-    let n = bins.iter().fold(first.len(), |acc, b| {
-        acc.min(
-            first
-                .iter()
-                .rev()
-                .zip(b.iter().rev())
-                .take_while(|(c, d)| c == d)
-                .count(),
-        )
-    });
-    charge(p, n * bins.len());
-    Ok(Eterm::small(n as i64))
+    crate::bulk::common_affix(p, x, true)
 }
 
 fn endianness(t: Option<&Eterm>) -> Result<bool, Exc> {
@@ -1698,26 +1618,17 @@ pub fn binary_decode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
     ))
 }
 
+/// `binary:bin_to_list/1,2,3`: the preemptible `binary_to_list/3` walk over the range.
 pub fn binary_bin_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
-    let (s, e) = match x.len() {
-        1 => (0, n),
-        2 => scope_of(x[1], n)?,
-        _ => part_range(n, x[1], x[2])?,
-    };
-    let len = e - s;
-    charge(p, len);
-    if let Some(hay) = binary::as_bytes(x[0]) {
-        return Ok(heap::make_bytelist(p, &hay[s..e]));
-    }
-    if len <= crate::term::HEAP_BIN_LIMIT {
-        let mut buf = [0u8; crate::term::HEAP_BIN_LIMIT];
-        binary::read_bytes_range_into(x[0], s, &mut buf[..len]);
-        return Ok(heap::make_bytelist(p, &buf[..len]));
-    }
-    let mut buf = vec![0u8; len];
-    binary::read_bytes_range_into(x[0], s, &mut buf);
-    Ok(heap::make_bytelist(p, &buf))
+    crate::bif::bytes_to_list(p, x[0], |_| {
+        let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
+        let (s, e) = match x.len() {
+            1 => (0, n),
+            2 => scope_of(x[1], n)?,
+            _ => part_range(n, x[1], x[2])?,
+        };
+        Ok((s, e, Eterm::NIL))
+    })
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2268,7 +2179,7 @@ enum UnicodeOutput {
     List(heap::ListBuilder),
     Binary {
         encoding: Enc,
-        bytes: Vec<u8>,
+        bytes: crate::bulk::OutBuf,
         invalid: Option<heap::ListBuilder>,
     },
 }
@@ -2285,7 +2196,9 @@ impl UnicodeOutput {
             } => {
                 if let Some(rest) = invalid {
                     rest.push(p, term);
-                } else if !encode_cp(bytes, cp, *encoding) {
+                    return;
+                }
+                if !encode_cp(bytes.tail(4), cp, *encoding) {
                     let mut rest = heap::ListBuilder::new();
                     rest.push(p, term);
                     *invalid = Some(rest);
@@ -2294,11 +2207,19 @@ impl UnicodeOutput {
         }
     }
 
+    /// Joins a large binary output: false when the BIF should trap first.
+    fn flatten(&mut self, p: &mut Process) -> bool {
+        match self {
+            Self::List(_) => true,
+            Self::Binary { bytes, .. } => bytes.flatten(p),
+        }
+    }
+
     fn finish(self, p: &mut Process, stop: Option<(Eterm, bool)>) -> Eterm {
         let output = match self {
             Self::List(list) => list.finish(Eterm::NIL),
             Self::Binary { bytes, invalid, .. } => {
-                let bin = heap::make_binary_from_vec(p, bytes);
+                let bin = heap::make_binary_from_vec(p, bytes.into_vec());
                 if let Some(mut rest) = invalid {
                     if let Some((tail, _)) = stop {
                         rest.push(p, tail);
@@ -2325,6 +2246,7 @@ struct UnicodeState {
     cursor: Chardata,
     output: UnicodeOutput,
     rest: Option<(Eterm, bool)>,
+    done: bool,
 }
 
 fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifResult {
@@ -2336,14 +2258,18 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifRe
             cursor: Chardata::new(x[0], encoding(x.get(1))?)?,
             output,
             rest: None,
+            done: false,
         }
     };
     let mut steps = 0;
-    while state.rest.is_none() {
+    while state.rest.is_none() && !state.done {
         match state.cursor.step()? {
             CharStep::Codepoint(cp) => state.output.push(p, cp),
             CharStep::Pending => {}
-            CharStep::Done => return Ok(state.output.finish(p, None)),
+            CharStep::Done => {
+                state.done = true;
+                break;
+            }
             CharStep::Stop {
                 incomplete,
                 rest,
@@ -2363,12 +2289,17 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifRe
             return Err(set_trap(p, BIF_UNICODE, state));
         }
     }
-    while let Some(tail) = state.cursor.tails.pop() {
-        let (rest, incomplete) = state.rest.expect("chardata stopped");
+    while let Some((rest, incomplete)) = state.rest {
+        let Some(tail) = state.cursor.tails.pop() else {
+            break;
+        };
         state.rest = Some((heap::make_cons(p, rest, tail), incomplete));
         if budget_chunk(p, &mut steps) {
             return Err(set_trap(p, BIF_UNICODE, state));
         }
+    }
+    if !state.output.flatten(p) {
+        return Err(set_trap(p, BIF_UNICODE, state));
     }
     Ok(state.output.finish(p, state.rest))
 }
@@ -2383,7 +2314,7 @@ pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
         x,
         UnicodeOutput::Binary {
             encoding: encoding(x.get(2))?,
-            bytes: Vec::new(),
+            bytes: crate::bulk::OutBuf::default(),
             invalid: None,
         },
     )
@@ -2544,15 +2475,21 @@ mod tests {
     }
 
     #[test]
-    fn iterative_put_bitlist_and_chardata_handle_deep_nesting() {
+    fn iterative_bitlist_and_chardata_handle_deep_nesting() {
         let mut f = heap::HeapFrag::new();
         let mut deep_bits = heap::make_list(&mut f, &[Eterm::small(b'a' as i64)]);
         for _ in 0..10_000 {
             deep_bits = heap::make_cons(&mut f, deep_bits, Eterm::NIL);
         }
-        let mut w = BitWriter::default();
-        put_bitlist(&mut w, deep_bits).expect("deep bitlist");
-        assert_eq!(w.bytes, b"a");
+        let mut p = Process::new(
+            990_320,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        p.ctx.reds_left = i64::MAX;
+        let bits = crate::bulk::list_to_bitstring(&mut p, &[deep_bits]).expect("deep bitlist");
+        assert_eq!(binary::as_bytes(bits), Some(&b"a"[..]));
 
         // Shared iterative chardata walker (used by both unicode and re).
         let mut deep_utf8 = heap::make_binary(&mut f, "λ".as_bytes());
@@ -2774,7 +2711,7 @@ mod tests {
     /// `binary::as_bytes()` returns `None`).
     fn make_unaligned_binary(p: &mut Process, bit_offset: u32, bytes: &[u8]) -> Eterm {
         assert!((1..8).contains(&bit_offset));
-        let mut w = BitWriter::default();
+        let mut w = binary::BitWriter::default();
         // Distinctive non-zero prefix & suffix bits to catch any bit-shift off-by-one.
         w.put_bits(0b1010_1010, bit_offset);
         for &b in bytes {
@@ -2808,7 +2745,7 @@ mod tests {
         let empty_unaligned = make_unaligned_binary(&mut p, 3, b"");
 
         // Non-whole-byte bitstring (15 bits, unaligned offset 3): NOT a binary -> badarg.
-        let mut bw = BitWriter::default();
+        let mut bw = binary::BitWriter::default();
         bw.put_bits(0b111, 3);
         bw.put_bits(0xABCD, 15);
         let backing_bits = bw.finish(&mut p);

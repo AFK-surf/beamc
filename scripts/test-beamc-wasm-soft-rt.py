@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check one-quantum Wasm latency, priority fairness and frozen time against native results."""
+"""Check one-quantum Wasm latency (bulk byte BIFs over up to 64 MiB included), priority
+fairness and frozen time against native results."""
 
 import argparse
 import importlib.util
@@ -42,13 +43,19 @@ def main():
                  scratch / "soft_rt.beam"],
                 cwd=root, check=True, timeout=120,
             )
-        for mode in ("measure", "frozen"):
-            baseline = scratch / f"{mode}.out"
-            env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+        env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+        groups = subprocess.run([scratch / "native", "bulk_groups"], stdout=subprocess.PIPE, check=True,
+                                env=env, timeout=120).stdout.decode().split()
+        assert len(groups) >= 20, groups
+        runs = [("measure",), ("frozen",)] + [("bulk", group) for group in groups]
+        for mode, *only in runs:
+            baseline = scratch / f"{'_'.join([mode, *only])}.out"
             with baseline.open("wb") as output:
-                subprocess.run([scratch / "native", mode], stdout=output, check=True, env=env, timeout=120)
+                subprocess.run([scratch / "native", mode, *only], stdout=output, check=True, env=env,
+                               timeout=120)
             subprocess.run(
-                ["node", root / "scripts/run-wasm-soft-rt.mjs", abi, scratch / "reactor.wasm", mode, baseline],
+                ["node", root / "scripts/run-wasm-soft-rt.mjs", abi, scratch / "reactor.wasm", mode, baseline,
+                 *only],
                 check=True, timeout=120,
             )
 

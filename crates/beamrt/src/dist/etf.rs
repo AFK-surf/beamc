@@ -156,8 +156,15 @@ pub fn encode_with(t: Term, opts: EncodeOpts) -> Result<Vec<u8>, EtfError> {
     Ok(job.finish())
 }
 
+/// The most one unit of [`EncodeState::step`] writes: an atom (up to 255 characters of
+/// 4 bytes) and a pid with a node atom (a fun header), or 256 bytes of a binary or bignum.
+const UNIT_BYTES: usize = 4096;
+
 pub(crate) struct EncodeJob {
     cursor: EncodeState,
+    /// The encoding while terms are written, in chunks once large (`bulk::OutBuf`).
+    out: crate::bulk::OutBuf,
+    /// The joined encoding, for the local hash, compression and the result.
     body: Vec<u8>,
     stage: EncodeStage,
     compressed: bool,
@@ -166,6 +173,7 @@ pub(crate) struct EncodeJob {
 
 enum EncodeStage {
     Terms,
+    Join,
     Local(LocalHash),
     Compress(zlib::Deflater),
     Done,
@@ -180,7 +188,8 @@ impl EncodeJob {
         }
         Self {
             cursor: EncodeState::new(term),
-            body,
+            out: crate::bulk::OutBuf::new(body),
+            body: Vec::new(),
             stage: EncodeStage::Terms,
             compressed: opts.compressed,
             local: opts.local,
@@ -192,9 +201,24 @@ impl EncodeJob {
         while budget != 0 {
             match &mut self.stage {
                 EncodeStage::Terms => {
-                    let (used, done) = self.cursor.step(budget, &mut self.body)?;
+                    // At most UNIT_BYTES a unit, so `room / UNIT_BYTES` units never make a
+                    // large chunk reallocate. A fun's size is patched in after its
+                    // environment: its bytes stay in the chunk being written until then.
+                    let units = if self.cursor.patches == 0 {
+                        self.out.tail(UNIT_BYTES);
+                        budget.min((self.out.room() / UNIT_BYTES).max(1))
+                    } else {
+                        budget
+                    };
+                    let (used, done) = self.cursor.step(units, self.out.head())?;
                     budget -= used;
                     if done {
+                        self.stage = EncodeStage::Join;
+                    }
+                }
+                EncodeStage::Join => {
+                    if let Some(body) = self.out.join(&mut budget) {
+                        self.body = body;
                         self.stage = if self.local {
                             EncodeStage::Local(LocalHash::new(self.body.len() - 6))
                         } else {
@@ -298,6 +322,8 @@ struct MapEncode {
 pub(crate) struct EncodeState {
     stack: crate::term::InlineStack<EncodeOp, 32>,
     maps: Vec<MapEncode>,
+    /// `PatchFunSize` ops on the stack.
+    patches: usize,
 }
 
 impl EncodeState {
@@ -307,6 +333,7 @@ impl EncodeState {
         Self {
             stack,
             maps: Vec::new(),
+            patches: 0,
         }
     }
 
@@ -460,6 +487,7 @@ impl EncodeState {
                     continue;
                 }
                 EncodeOp::PatchFunSize { start } => {
+                    self.patches -= 1;
                     let size = (out.len() - start - 1) as u32;
                     out[start + 1..start + 5].copy_from_slice(&size.to_be_bytes());
                     continue;
@@ -634,6 +662,7 @@ impl EncodeState {
                     let (node, creation) = local_node();
                     encode_pid(node, 0, 0, creation, out);
                     stack.push(EncodeOp::PatchFunSize { start });
+                    self.patches += 1;
                     stack.push(EncodeOp::Terms(free));
                 }
                 BoxedView::Unknown(_) => {
