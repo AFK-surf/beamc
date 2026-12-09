@@ -168,6 +168,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftVertical
 import BeamcProofs.Sim.BeamToSsa.LiftExtendedRaise
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryReadRows
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryCreateRows
+import BeamcProofs.Sim.BeamToSsa.LiftBinaryLiteralRows
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalBranch
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalEndToEnd
 import BeamcProofs.Sim.MachToIsa.A64Program
@@ -182,6 +183,7 @@ import BeamcProofs.Sim.EndToEnd.LiftOptimizer
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerExtended
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerEscape
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerRows
+import BeamcProofs.Sim.EndToEnd.LiftOptimizerBinaryCanonical
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVerticalWitness
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
