@@ -1,5 +1,8 @@
 import BeamcProofs.Opt.Extracted.PipelineDriverBoundary
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
@@ -45,18 +48,24 @@ theorem DriverProjection.escape {World : Type} (ctx : DriverProjection World)
   intro p q facts hints noescape stats ran
   exact ctx.flags_refine runtime (EscapeFlags.apply_rows ran).1
 
-theorem DriverProjection.finish_flags {World : Type} (ctx : DriverProjection World)
-    (runtime : Runtime World) {before after : opt.OptRun} {plan : witness.ProgramWitness}
+theorem finish_flags_rows {before after : opt.OptRun} {plan : witness.ProgramWitness}
     (ran : opt.opt_finish_flags before plan = ok after) :
-    Between runtime ctx.program ctx.initial before.p after.p := by
+    EscapeFlags.ProgramRows EscapeFlags.SameOperands before.p after.p := by
   unfold opt.opt_finish_flags at ran
   obtain ⟨_, _, next⟩ := (bind_eq_ok _ _ _).mp ran
   split at next
   · cases ok_injective next
-    exact refines_refl runtime _ _
+    exact ⟨rfl, EscapeFlags.all_self
+      (EscapeFlags.FunctionRows.refl (r := EscapeFlags.SameOperands) (fun _ => rfl)) _⟩
   · obtain ⟨⟨_, _⟩, sanitized, saved⟩ := (bind_eq_ok _ _ _).mp next
     cases ok_injective saved
-    exact ctx.flags_refine runtime ((EscapeFlags.sanitize_flags_rows sanitized).1.weaken (fun _ _ h => h.1))
+    exact (EscapeFlags.sanitize_flags_rows sanitized).1.weaken (fun _ _ h => h.1)
+
+theorem DriverProjection.finish_flags {World : Type} (ctx : DriverProjection World)
+    (runtime : Runtime World) {before after : opt.OptRun} {plan : witness.ProgramWitness}
+    (ran : opt.opt_finish_flags before plan = ok after) :
+    Between runtime ctx.program ctx.initial before.p after.p :=
+  ctx.flags_refine runtime (finish_flags_rows ran)
 
 theorem replaceFunction_self {p : ssa.SsaProgram} {i : Usize} {f : ssa.SsaFunction}
     (selected : p.functions.val[i.val]? = some f) : replaceFunction p i f = p := by

@@ -1,6 +1,9 @@
 import BeamcProofs.Opt.Extracted.EscapeProjection
 import BeamcProofs.Opt.Extracted.ForwardRewrite
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 namespace BeamcProofs.Opt.Extracted.EscapeFlags
 
 open Aeneas.Std BeamcCore.Opt Lean
@@ -16,7 +19,7 @@ local macro "unfold_bridge " field:ident : tactic =>
     (`BeamcProofs.Opt.Extracted.CoreToFullSsa ++ field.getId))
   `(tactic| unfold $actual:ident)
 
-private def Placed (f g : ssa.SsaFunction × Nat) : Prop :=
+def Placed (f g : ssa.SsaFunction × Nat) : Prop :=
   FunctionRows SameOperands f.1 g.1 ∧ f.2 = g.2
 
 private theorem place_functions {left right : List ssa.SsaFunction}
@@ -43,11 +46,11 @@ private theorem filter_module {left right : List ssa.SsaFunction}
     · exact .cons same ih
     · exact ih
 
-private theorem layouts {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) (m : Nat) :
+theorem layouts {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) (m : Nat) :
     List.Forall₂ Placed ((bridge moduleLayout) p m) ((bridge moduleLayout) q m) :=
   place_functions (filter_module rows.2 m) 0
 
-private theorem find_entry {left right : List (ssa.SsaFunction × Nat)}
+theorem find_entry {left right : List (ssa.SsaFunction × Nat)}
     (rows : List.Forall₂ Placed left right) (id : ssa.FuncId) :
     (bridge findEntry) left id = (bridge findEntry) right id := by
   induction rows with
@@ -132,7 +135,7 @@ private theorem closure_entries {p q : ssa.SsaProgram} (rows : ProgramRows SameO
     simp only [Option.bind_some, captures_agree rows, id, modId, params, convention,
       find_entry (layouts rows m)]
 
-private theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
+theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
     SameLink (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink q) := by
   have exports := congrArg ssa.SsaProgram.exports rows.1
   change q.exports = p.exports at exports
@@ -186,26 +189,28 @@ private theorem module_code {p q : ssa.SsaProgram} (rows : ProgramRows SameOpera
   dsimp only
   rw [funcs]
 
+theorem ProgramRows.module_ids {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) :
+    p.functions.val.map (·.mod_atom.val) = q.functions.val.map (·.mod_atom.val) := by
+  have relation := rows.2
+  generalize p.functions.val = left at relation ⊢
+  generalize q.functions.val = right at relation ⊢
+  induction relation with
+  | nil => rfl
+  | cons first _ ih =>
+    have same := congrArg ssa.SsaFunction.mod_atom first.1
+    simp only [List.map_cons, same, ih]
+
 /-- A change of either optimization flag has exactly the same normalized
 FullSsa image, including linking and PCs. This projection models language
 values and observable evaluation. Low-level tuple placement and transfer
 of heap ownership are governed by their separate safety predicates. -/
 theorem program_projection {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q) (external : Exports) :
     CoreToFullSsa.program p external = CoreToFullSsa.program q external := by
-  have ids : (p.functions.val.map (·.mod_atom.val)) = (q.functions.val.map (·.mod_atom.val)) := by
-    have relation := rows.2
-    generalize p.functions.val = left at relation ⊢
-    generalize q.functions.val = right at relation ⊢
-    induction relation with
-    | nil => rfl
-    | cons first _ ih =>
-      have same := congrArg ssa.SsaFunction.mod_atom first.1
-      simp only [List.map_cons, same, ih]
   have atoms := congrArg ssa.SsaProgram.atom_table rows.1
   change q.atom_table = p.atom_table at atoms
   have links := agree_links rows
   have code := funext (module_code rows)
-  simp only [CoreToFullSsa.program, ids, code, atoms, links.closures, links.exports,
+  simp only [CoreToFullSsa.program, rows.module_ids, code, atoms, links.closures, links.exports,
     find_entry (layouts rows _)]
 
 theorem projection_refines {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q)
