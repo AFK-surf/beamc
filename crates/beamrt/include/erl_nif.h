@@ -8,6 +8,8 @@
  * nif_init, or static `.a` via <lib>_nif_init + beamrt_register_static_nif).
  *
  * Copyright (c) 2026 AFK AI, Inc. Licensed under the MIT License.
+ * Wasm static NIFs use 64-bit terms with 32-bit pointers, long and size_t.
+ * With no Wasm C sysroot, Clang's -nostdlibinc selects its own target headers.
  * Interface names and layouts follow Erlang/OTP's erl_nif.h (Apache-2.0).
  */
 #ifndef __ERL_NIF_H__
@@ -15,11 +17,24 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdarg.h>
-#include <string.h>
-#include <sys/types.h>
-#include <sys/uio.h>
+
+#if defined(__wasm32__) && !__has_include(<stdio.h>)
+typedef struct beamrt_nif_file FILE;
+#else
+#  include <stdio.h>
+#  include <string.h>
+#endif
+
+#if defined(__wasm32__) && !__has_include(<sys/uio.h>)
+struct iovec {
+    void *iov_base;
+    size_t iov_len;
+};
+#else
+#  include <sys/types.h>
+#  include <sys/uio.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {

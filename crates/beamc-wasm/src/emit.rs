@@ -180,6 +180,7 @@ struct PlannedFunction {
     tuple_slots: BTreeMap<(usize, usize), u32>,
     sites: BTreeMap<(usize, usize), u32>,
     frame: u32,
+    leaf: Option<Func>,
     returns: ReturnAbi,
     elide_reds: bool,
     webs: lower_rt::BsWebs,
@@ -222,7 +223,10 @@ impl PlannedFunction {
         }
         let constant = lower_rt::const_table(f);
         let elide_reds = ops::elide_entry_reds(f, &constant);
-        let graph = Graph::new(f, elide_reds);
+        let leaf = global.leaves.get(&f.id.0).copied();
+        let graph = Graph::new(f, elide_reds, |callee| {
+            global.leaves.contains_key(&callee.0)
+        });
         let lv = lower_rt::compute_liveness(f);
         let webs = lower_rt::bs_webs_lv(f, &lv);
         let details: Vec<_> = (0..f.blocks.len())
@@ -301,14 +305,23 @@ impl PlannedFunction {
                     live[id].clone(),
                 );
             }
-            regions[id] = Some(global.object.function(
-                &format!("{name}_region_{id}"),
-                &args,
-                &[I32],
-            ));
+            regions[id] = leaf.or_else(|| {
+                Some(
+                    global
+                        .object
+                        .function(&format!("{name}_region_{id}"), &args, &[I32]),
+                )
+            });
         }
 
-        let use_site = |sp: &lower_rt::Safepoint| !(elide_reds && sp.block == 0 && sp.instr == 0);
+        let leaves = &global.leaves;
+        let use_site = |sp: &lower_rt::Safepoint| {
+            !(elide_reds && sp.block == 0 && sp.instr == 0
+                || matches!(
+                    f.blocks[sp.block as usize].instrs.get(sp.instr as usize),
+                    Some(SsaInstr::CallDirect { callee, .. }) if leaves.contains_key(&callee.0)
+                ))
+        };
         for sp in low.safepoints.iter().filter(|sp| use_site(sp)) {
             site_slots
                 .entry((sp.block as usize, sp.instr as usize))
@@ -358,6 +371,7 @@ impl PlannedFunction {
         if frame == size_of::<FrameHeader>() as u32 && !low.safepoints.iter().any(use_site) {
             frame = 0;
         }
+        assert!(leaf.is_none() || (frame == 0 && graph.entries == [0]));
         let mut sites = BTreeMap::new();
         for sp in low.safepoints.iter().filter(|sp| use_site(sp)) {
             let key = (sp.block as usize, sp.instr as usize);
@@ -426,6 +440,7 @@ impl PlannedFunction {
             tuple_slots,
             sites,
             frame,
+            leaf,
             returns,
             elide_reds,
             webs,
@@ -452,6 +467,7 @@ struct ProgramState<'a> {
     sites: Vec<SiteDesc>,
     roots: Vec<RootDesc>,
     indexes: BTreeMap<u32, usize>,
+    leaves: BTreeMap<u32, Func>,
     nothrow: Vec<bool>,
 }
 
@@ -544,6 +560,16 @@ pub(super) fn compile(
                 Some(object.function(&format!("beamwx_{}", f.ssa.id.0), &[I32, I32], &[I32]));
         }
     }
+    let mut leaves = BTreeMap::new();
+    for low in &low.functions {
+        if ops::direct_leaf(low) {
+            let f = &low.ssa;
+            let params = cps_params(f.param_types.iter().copied().map(ty));
+            let results: Vec<_> = f.ret_types.iter().copied().map(ty).collect();
+            let func = object.function(&format!("beamw_leaf_{}", f.id.0), &params, &results);
+            leaves.insert(f.id.0, func);
+        }
+    }
     let mut global = ProgramState {
         object,
         low,
@@ -551,6 +577,7 @@ pub(super) fn compile(
         xentry,
         literals,
         indexes,
+        leaves,
         links: Vec::new(),
         prims: Prims::default(),
         roots: Vec::new(),
@@ -749,13 +776,24 @@ fn emit_function<'a>(
         b.byte(0x0b);
         b.byte(0x0b);
     }
+    if plan.leaf.is_some() {
+        b.get(CTX);
+        b.get(SP);
+    }
     b.get(CTX);
     b.get(if plan.frame == 0 { SP } else { pcount });
     for p in 2..pcount {
         b.get(p);
     }
     assert_eq!(plan.inputs[0].len(), f.param_types.len());
-    b.return_call(plan.regions[0].unwrap());
+    if let Some(leaf) = plan.leaf {
+        b.call(leaf);
+        b.get(SP);
+        b.load(I32, CONT);
+        b.return_call_indirect(plan.returns.sig);
+    } else {
+        b.return_call(plan.regions[0].unwrap());
+    }
     let locals: &[_] = if plan.frame == 0 { &[] } else { &[I32] };
     global.object.define(plan.entry, locals, b);
 
@@ -1120,6 +1158,23 @@ impl<'a> Emitter<'a, '_> {
                 lower_rt::instr_uses(instr, &mut operands);
                 self.stress_site(operands);
             }
+            if let SsaInstr::CallDirect {
+                callee, args, dsts, ..
+            } = instr
+            {
+                if let Some(&leaf) = self.global.leaves.get(&callee.0) {
+                    self.b.get(CTX);
+                    self.b.get(SP);
+                    for &arg in args {
+                        self.get(arg);
+                    }
+                    self.b.call(leaf);
+                    for &dst in dsts.iter().rev() {
+                        self.put(dst);
+                    }
+                    continue;
+                }
+            }
             if splits_call(instr) {
                 self.call(instr, n.next.expect("call continuation"));
                 return Ok(());
@@ -1272,6 +1327,13 @@ impl<'a> Emitter<'a, '_> {
     }
 
     fn return_to_caller(&mut self, vals: &[ValId]) {
+        if self.plan.leaf.is_some() {
+            for &v in vals {
+                self.get(v);
+            }
+            self.b.byte(0x0f); // return
+            return;
+        }
         self.pop_frame();
         self.b.get(CTX);
         self.b.get(SP);

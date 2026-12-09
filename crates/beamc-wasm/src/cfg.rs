@@ -1,7 +1,7 @@
 use alloc::{collections::VecDeque, vec, vec::Vec};
 use beamc_core::{
     lower_rt::{instr_side_exit, term_succs},
-    ssa::{BlockId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId},
+    ssa::{BlockId, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId},
 };
 
 pub(crate) type NodeId = usize;
@@ -65,12 +65,15 @@ pub(crate) fn trapping_arith(f: &SsaFunction, instr: &SsaInstr) -> Option<ValId>
     (beamc_core::lower_rt::val_type(f, dst) == beamc_core::ssa::ValType::Term).then_some(dst)
 }
 
-fn resumes_after(f: &SsaFunction, instr: &SsaInstr) -> bool {
-    splits_call(instr) || trapping_arith(f, instr).is_some()
-}
-
 impl Graph {
-    pub fn new(fun: &SsaFunction, elide_entry_reds: bool) -> Self {
+    pub fn new(fun: &SsaFunction, elide_entry_reds: bool, leaf: impl Fn(FuncId) -> bool) -> Self {
+        let resumes_after = |instr: &SsaInstr| {
+            if let SsaInstr::CallDirect { callee, .. } = instr {
+                !leaf(*callee)
+            } else {
+                splits_call(instr) || trapping_arith(fun, instr).is_some()
+            }
+        };
         let mut nodes: Vec<Node> = Vec::new();
         let mut starts = Vec::with_capacity(fun.blocks.len());
         let mut headers = Vec::new();
@@ -84,10 +87,10 @@ impl Graph {
                     start = index;
                     resumes = false;
                 }
-                if instr_side_exit(instr).is_some() || resumes_after(fun, instr) {
+                if instr_side_exit(instr).is_some() || resumes_after(instr) {
                     Self::split(&mut nodes, block, start, index + 1, resumes);
                     start = index + 1;
-                    resumes = resumes_after(fun, instr);
+                    resumes = resumes_after(instr);
                 }
             }
             nodes.push(Node {
@@ -110,7 +113,7 @@ impl Graph {
             }
             if let Some(next) = node.next {
                 if let Some(instr) = bb.instrs.get(node.end - 1) {
-                    if !resumes_after(fun, instr) {
+                    if !resumes_after(instr) {
                         if let Some(side) = instr_side_exit(instr) {
                             successors.push(starts[side.0 as usize]);
                         }
@@ -361,7 +364,7 @@ mod tests {
             jump(1),
             SsaTerm::Return(vec![ValId(0)]),
         ]);
-        let cfg = Graph::new(&f, false);
+        let cfg = Graph::new(&f, false, |_| false);
         assert_eq!(cfg.entries, [0]);
         assert_eq!(cfg.loops, [false, true, false, false]);
         assert_eq!(cfg.owner, [0, 0, 0, 0]);
@@ -370,7 +373,7 @@ mod tests {
     #[test]
     fn promotes_a_secondary_loop_entry() {
         let f = function(vec![branch(1, 2), jump(2), jump(1)]);
-        let cfg = Graph::new(&f, false);
+        let cfg = Graph::new(&f, false, |_| false);
         assert!(cfg.entries.len() > 1);
         assert_ne!(cfg.owner[1], cfg.owner[2]);
         assert!(cfg.loops.iter().all(|&is_loop| !is_loop));
@@ -402,7 +405,7 @@ mod tests {
             jump(1),
             jump(1),
         ]);
-        let cfg = Graph::new(&f, false);
+        let cfg = Graph::new(&f, false, |_| false);
         assert!(cfg.entries.contains(&1));
         assert_ne!(cfg.owner[1], cfg.owner[2]);
         assert_ne!(cfg.owner[1], cfg.owner[3]);
@@ -412,7 +415,7 @@ mod tests {
     fn an_interior_reduction_starts_a_region() {
         let mut f = function(vec![SsaTerm::Return(vec![ValId(0)])]);
         f.blocks[0].instrs = vec![SsaInstr::Line { line: 1 }, SsaInstr::RedsCheck { cost: 3 }];
-        let cfg = Graph::new(&f, false);
+        let cfg = Graph::new(&f, false, |_| false);
         assert_eq!(cfg.entries, [0, 1]);
         assert_eq!(cfg.nodes[0].next, Some(1));
         assert_eq!(cfg.nodes[1].start, 1);

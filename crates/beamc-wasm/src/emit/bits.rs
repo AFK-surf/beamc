@@ -7,10 +7,12 @@ use beamc_core::{
         SYM_PRIM, TAG_SMALL, TAG_SMALL_MASK, TERM_THE_NON_VALUE,
     },
     lower_rt::{bs_const_bits, bs_match_code, BSM_GET_TAIL, BS_WEB_NONE},
-    ssa::{BlockId, BsKind, PrimOp, ValId, ValType},
+    ssa::{
+        BlockId, BsKind, PrimOp, ValId, ValType, BS_FLAG_LITTLE, BS_FLAG_NATIVE, BS_FLAG_SIGNED,
+    },
     CompileError,
 };
-use beamc_wasm_abi::{Helper, MATCH_STATE_END, MATCH_STATE_POSITION};
+use beamc_wasm_abi::{Helper, MATCH_STATE_BASE, MATCH_STATE_END, MATCH_STATE_POSITION};
 
 use super::{error, ops::prim_branch_only, Check, Emitter, CTX, I32, I64, SP};
 
@@ -97,6 +99,15 @@ impl Emitter<'_, '_> {
                     self.b.raw(&[0x04, I32 as u8]); // if (result i32)
                     self.b.const_i32(1);
                     self.b.byte(0x05); // else
+                }
+                if let (BsKind::Integer, MatchSize::Fixed(bits @ (8 | 16 | 32))) = (kind, size) {
+                    if flags & !(BS_FLAG_LITTLE | BS_FLAG_SIGNED | BS_FLAG_NATIVE) == 0 {
+                        self.binary_integer_fast(slot, bits, *flags, dsts[0]);
+                        self.b.byte(0x05); // else: unaligned or too few bits
+                        self.binary_get(slot, code, size, *flags, dsts[0]);
+                        self.b.byte(0x0b);
+                        return Ok(Check::Fail(fail));
+                    }
                 }
                 self.binary_get(slot, code, size, *flags, dsts[0]);
                 if matches!(size, MatchSize::Variable { .. }) {
@@ -257,6 +268,67 @@ impl Emitter<'_, '_> {
                 self.b.byte(0x86); // i64.shl
             }
         }
+    }
+
+    fn binary_integer_fast(&mut self, slot: u32, bits: u64, flags: u32, dst: ValId) {
+        self.b.get(SP);
+        self.b.load(I64, slot + MATCH_STATE_POSITION);
+        self.b.tee(self.i64_temp);
+        self.b.const_i64(7);
+        self.b.byte(0x83); // i64.and
+        self.b.byte(0x50); // i64.eqz
+        self.b.get(SP);
+        self.b.load(I64, slot + MATCH_STATE_END);
+        self.b.get(self.i64_temp);
+        self.b.const_i64(bits);
+        self.b.byte(0x7c); // i64.add
+        self.b.tee(self.i64_aux);
+        self.b.byte(0x5a); // i64.ge_u
+        self.b.byte(0x71); // i32.and
+        self.b.get(self.i64_aux);
+        self.b.get(self.i64_temp);
+        self.b.byte(0x5a); // i64.ge_u, reject unsigned addition wrap
+        self.b.byte(0x71);
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+
+        self.b.get(SP);
+        self.b.load(I32, slot + MATCH_STATE_BASE);
+        self.b.get(self.i64_temp);
+        self.b.const_i64(3);
+        self.b.byte(0x88); // i64.shr_u
+        self.b.byte(0xa7); // i32.wrap_i64
+        self.b.byte(0x6a); // i32.add
+
+        let bytes = (bits / 8) as u8;
+        let signed = flags & BS_FLAG_SIGNED != 0;
+        if bytes == 1 || flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0 {
+            let opcode = match bytes {
+                1 => 0x31, // i64.load8_u
+                2 => 0x33, // i64.load16_u
+                4 => 0x35, // i64.load32_u
+                _ => unreachable!(),
+            };
+            self.b.raw(&[opcode - u8::from(signed), 0, 0]);
+        } else {
+            self.b.tee(self.i32_temp);
+            self.b.raw(&[0x31, 0, 0]); // i64.load8_u
+            for offset in 1..bytes {
+                self.b.const_i64(8);
+                self.b.byte(0x86); // i64.shl
+                self.b.get(self.i32_temp);
+                self.b.raw(&[0x31, 0, offset]);
+                self.b.byte(0x84); // i64.or
+            }
+            if signed {
+                self.b.byte(if bytes == 2 { 0xc3 } else { 0xc4 }); // i64.extend16/32_s
+            }
+        }
+        self.tag_small();
+        self.put(dst);
+        self.b.get(SP);
+        self.b.get(self.i64_aux);
+        self.b.store(I64, slot + MATCH_STATE_POSITION);
+        self.b.const_i32(0); // success
     }
 
     fn binary_get(&mut self, slot: u32, op: u32, size: MatchSize, flags: u32, destination: ValId) {

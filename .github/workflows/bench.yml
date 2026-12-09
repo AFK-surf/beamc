@@ -67,9 +67,10 @@ jobs:
       - name: Build base beamc and libbeamrt.a for PR A/B comparison
         if: github.event_name == 'pull_request'
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
           git worktree add --detach "${RUNNER_TEMP}/base-src" "${BASE_SHA}"
           mkdir -p "${RUNNER_TEMP}/bench-bins/base"
           (

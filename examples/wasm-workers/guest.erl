@@ -8,6 +8,9 @@ main() ->
 
 loop(Port) ->
     receive
+        {Port, {data, <<>>}} ->
+            true = erlang:port_command(Port, <<5>>),
+            loop(Port);
         {Port, {data, <<1, Payload/binary>>}} ->
             true = erlang:port_command(Port, <<2, Payload/binary>>),
             loop(Port);

@@ -24,3 +24,49 @@ jobs:
           cargo check --workspace --all-targets
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: Set up Wasm toolchain
+        run: |
+          rustup target add wasm32-wasip1 wasm32-unknown-unknown
+          if ! clang --print-targets | grep -q wasm32 || ! command -v llvm-ar; then
+            sudo apt-get update
+            sudo apt-get install -y clang llvm
+          fi
+          # Use the LLD shipped with rustc, matching the runtime's LLVM bitcode.
+          rust_root="$(rustc --print sysroot)"
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "WASM_LD=$rust_root/lib/rustlib/$rust_host/bin/gcc-ld/wasm-ld" >> "$GITHUB_ENV"
+          echo "LLVM_AR=$(command -v llvm-ar)" >> "$GITHUB_ENV"
+      - name: Build compiler and runtimes
+        run: |
+          cargo check -p beamc-wasm --target wasm32-unknown-unknown
+          cargo build --release -p beamc-driver -p beamrt -p beamc-core -p beamc-wasm-abi
+          cargo build --release -p beamrt --target wasm32-wasip1 --target wasm32-unknown-unknown
+      - name: Runtime and reactor host fixtures
+        run: |
+          bash scripts/test-beamrt-wasm.sh --release --no-build
+          erlc +deterministic -o examples/wasm-workers examples/wasm-workers/guest.erl
+          target/release/beamc --target wasm32-unknown-unknown --emit exe --entry guest:main/0 \
+            --runtime target/wasm32-unknown-unknown/release/libbeamrt.a \
+            -o examples/wasm-workers/guest.wasm examples/wasm-workers/guest.beam
+          node examples/wasm-workers/test.mjs
+      - name: Static C NIF and core differential corpus
+        run: |
+          python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_static_nif_*' --case wasm_fast_ops --case '*inline_bif*' --case '*bs_web*' \
+            --case 'clbg_binarytrees' --case 'clbg_mandelbrot'
+      - name: Single-scheduler latency and frozen-clock gate
+        run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build

@@ -32,4 +32,7 @@ now = 110;
 await reactor.wake();
 assert.deepEqual(packets[2], Uint8Array.of(4));
 assert.equal(alarm, undefined);
+reactor.deliver(port, new Uint8Array());
+await reactor.wake();
+assert.deepEqual(packets[3], Uint8Array.of(5));
 console.log("reactor port delivery, frozen timer and alarm wake passed");

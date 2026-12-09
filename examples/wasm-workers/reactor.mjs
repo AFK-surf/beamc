@@ -53,15 +53,15 @@ export class Reactor {
     if (this.#exitCode !== undefined) throw new Error(`reactor has exited (${this.#exitCode})`);
     if (bytes.length > PACKET_LIMIT) throw new RangeError("packet exceeds 64 KiB");
     const wasm = this.#wasm;
-    const ptr = wasm.beamrt_wasm_alloc(bytes.length);
-    if (!ptr) throw new Error("reactor allocation failed");
+    const ptr = bytes.length === 0 ? 0 : wasm.beamrt_wasm_alloc(bytes.length);
+    if (bytes.length !== 0 && !ptr) throw new Error("reactor allocation failed");
     try {
-      this.#view(ptr, bytes.length).set(bytes);
+      if (ptr) this.#view(ptr, bytes.length).set(bytes);
       if (wasm.beamrt_wasm_deliver(dest, ptr, bytes.length) !== OK) {
         throw new Error("reactor delivery failed");
       }
     } finally {
-      wasm.beamrt_wasm_free(ptr, bytes.length);
+      if (ptr) wasm.beamrt_wasm_free(ptr, bytes.length);
     }
     this.#requested = true;
   }

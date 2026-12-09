@@ -69,7 +69,7 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                executable, with the .app files of the applications compiled in
   --runtime PATH               use a specific runtime archive
   --runtime-dir DIR            search DIR/<target>/libbeamrt.a
-  --link-extra FILE            also link a native object or archive. A static NIF library in
+  --link-extra FILE            also link a target object or archive. A static NIF library in
                                it (built with -DSTATIC_ERLANG_NIF: a global <name>_nif_init)
                                needs no registration code: erlang:load_nif/2 finds it by
                                module name, and code:priv_dir/1 of an application compiled in
@@ -306,9 +306,11 @@ fn main() {
     }
     let target = target.unwrap_or_else(|| fail("unsupported host platform; pass --target"));
     let core_target = target.core_target();
-    if target.is_wasm() && !extra.is_empty() {
-        fail("--link-extra is unsupported on Wasm targets");
-    }
+    let wasm_static_nifs = if target.is_wasm() {
+        beamc_driver::wasm_link_extra_static_nifs(&extra).unwrap_or_else(|error| fail(error))
+    } else {
+        Vec::new()
+    };
     if pack_relative_relocs == Some(true) && (!emit_exe || !target.is_linux()) {
         fail("--pack-relative-relocs requires a Linux --emit exe target");
     }
@@ -323,7 +325,8 @@ fn main() {
     timings.mark("read_inputs");
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
     // module's exported `main/1` (argv) or `main/0`.
-    let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && extra.is_empty() {
+    let may_default_entry = target.is_wasm() || extra.is_empty();
+    let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && may_default_entry {
         slices
             .first()
             .and_then(|b| decode_beam(b).ok())
@@ -361,8 +364,9 @@ fn main() {
         .unwrap_or_else(|e| fail(e));
         runtime_libs = vec![rt];
     }
-    let emit_cabi_wrappers = should_emit_cabi_wrappers(emit_exe, standalone, &extra);
-    if emit_exe && standalone && !extra.is_empty() {
+    let emit_cabi_wrappers =
+        !target.is_wasm() && should_emit_cabi_wrappers(emit_exe, standalone, &extra);
+    if !target.is_wasm() && emit_exe && standalone && !extra.is_empty() {
         timings.mark(if emit_cabi_wrappers {
             "cabi_scan(emit)"
         } else {
@@ -376,7 +380,10 @@ fn main() {
     // What the executable carries besides code: the static NIF libraries among the native
     // inputs and the applications compiled in (those whose `.app` lies beside an input, and
     // `--keep-app`'s).
-    let mut bundle = Bundle::default();
+    let mut bundle = Bundle {
+        static_nifs: wasm_static_nifs,
+        ..Bundle::default()
+    };
     if !boot_args.is_empty() && !defer_on_load {
         fail("--boot-arg requires --emit exe --entry init:boot/1 (the arguments are OTP init's)");
     }
@@ -384,7 +391,9 @@ fn main() {
         fail("--embed requires --emit exe with an entry (--entry or a default main module)");
     }
     if standalone {
-        bundle.static_nifs = link_extra_static_nifs(&extra);
+        if !target.is_wasm() {
+            bundle.static_nifs = link_extra_static_nifs(&extra);
+        }
         let mut app_files = sibling_app_files(&inputs);
         if !keep_apps.is_empty() {
             // --keep-app names applications of the program, with or without tree-shaking
@@ -767,7 +776,7 @@ fn main() {
         };
         if target.is_wasm() {
             if !keep_symbols {
-                extra_args.push("--strip-debug".into());
+                extra_args.extend(["--strip-all".into(), "--compress-relocations".into()]);
             }
         } else if standalone {
             if target.os() == OperatingSystem::MacOs {

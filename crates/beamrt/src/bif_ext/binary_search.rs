@@ -6,6 +6,7 @@ use crate::process::Process;
 use crate::term::{Eterm, HEAP_BIN_LIMIT};
 
 const WINDOW: usize = 1024;
+const ALIGNED_WINDOW: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -29,19 +30,25 @@ impl Bytes {
         })
     }
 
-    fn range(self, from: usize, to: usize, scratch: &mut [u8]) -> &[u8] {
+    fn with_range<const N: usize, T>(
+        self,
+        from: usize,
+        to: usize,
+        apply: impl FnOnce(&[u8]) -> T,
+    ) -> T {
         if let Some(bytes) = binary::as_bytes(self.term) {
-            return &bytes[from..to];
+            return apply(&bytes[from..to]);
         }
+        let mut scratch = [0; N];
         let scratch = &mut scratch[..to - from];
         binary::read_bytes_range_into(self.term, from, scratch);
-        scratch
+        apply(scratch)
     }
 
     fn part(self, p: &mut Process, from: usize, to: usize) -> Eterm {
         if to - from <= HEAP_BIN_LIMIT {
-            let mut scratch = [0; HEAP_BIN_LIMIT];
-            return heap::make_binary(p, self.range(from, to, &mut scratch));
+            return self
+                .with_range::<HEAP_BIN_LIMIT, _>(from, to, |bytes| heap::make_binary(p, bytes));
         }
         let (root, offset) = binary::unwrap_root(self.term);
         heap::make_sub_binary(p, root, offset + from as u64 * 8, (to - from) as u64 * 8)
@@ -52,6 +59,7 @@ struct Cursor {
     hay: Bytes,
     pending: Eterm,
     patterns: Vec<Bytes>,
+    finder: Option<memchr::memmem::Finder<'static>>,
     pos: usize,
     end: usize,
     pattern: usize,
@@ -82,6 +90,13 @@ impl Cursor {
             if bytes.len == 0 {
                 return Err(Exc::badarg());
             }
+            if self.pending.is_nil() && self.patterns.is_empty() && bytes.len <= WINDOW {
+                // Copy a bounded needle. Heap storage may move between reductions.
+                let finder = bytes.with_range::<WINDOW, _>(0, bytes.len, |needle| {
+                    memchr::memmem::Finder::new(needle).into_owned()
+                });
+                self.finder = Some(finder);
+            }
             self.patterns.push(bytes);
             return Ok(SearchStep::Pending);
         }
@@ -91,26 +106,28 @@ impl Cursor {
         if self.pos >= self.end {
             return Ok(SearchStep::Done);
         }
-        if let &[pat] = self.patterns.as_slice() {
-            if pat.len <= WINDOW {
-                // Overlap the window by the needle width so a match starting
-                // near its boundary is still compared in full.
+        if let Some(finder) = &self.finder {
+            let width = finder.needle().len();
+            // Overlap by the needle width to cover matches across window boundaries.
+            let (stop, found) = if let Some(bytes) = binary::as_bytes(self.hay.term) {
+                let stop = self.end.min(self.pos + ALIGNED_WINDOW);
+                let to = self.end.min(stop + width - 1);
+                (stop, finder.find(&bytes[self.pos..to]))
+            } else {
                 let stop = self.end.min(self.pos + WINDOW);
-                let to = self.end.min(stop + pat.len - 1);
-                let mut needle = [0; WINDOW];
-                let mut hay = [0; 2 * WINDOW];
-                let needle = pat.range(0, pat.len, &mut needle);
-                let window = self.hay.range(self.pos, to, &mut hay);
-                if let Some(found) =
-                    memchr::memmem::find(window, needle).filter(|&i| self.pos + i < stop)
-                {
-                    let start = self.pos + found;
-                    self.pos = start + pat.len;
-                    return Ok(SearchStep::Found(start, pat.len));
-                }
-                self.pos = stop;
-                return Ok(SearchStep::Pending);
+                let to = self.end.min(stop + width - 1);
+                let found = self
+                    .hay
+                    .with_range::<{ 2 * WINDOW }, _>(self.pos, to, |bytes| finder.find(bytes));
+                (stop, found)
+            };
+            if let Some(found) = found.filter(|&i| self.pos + i < stop) {
+                let start = self.pos + found;
+                self.pos = start + width;
+                return Ok(SearchStep::Found(start, width));
             }
+            self.pos = stop;
+            return Ok(SearchStep::Pending);
         }
         let Some(&pat) = self.patterns.get(self.pattern) else {
             let start = self.pos;
@@ -129,11 +146,11 @@ impl Cursor {
         }
         let from = self.compared;
         let to = pat.len.min(from + WINDOW);
-        let mut needle = [0; WINDOW];
-        let mut hay = [0; WINDOW];
-        if pat.range(from, to, &mut needle)
-            != self.hay.range(self.pos + from, self.pos + to, &mut hay)
-        {
+        let equal = pat.with_range::<WINDOW, _>(from, to, |needle| {
+            self.hay
+                .with_range::<WINDOW, _>(self.pos + from, self.pos + to, |hay| needle == hay)
+        });
+        if !equal {
             self.compared = 0;
             self.pattern += 1;
         } else if to == pat.len {
@@ -204,9 +221,7 @@ impl Replace {
     fn emit(&mut self, hay: Bytes, positions: &[usize]) -> bool {
         if let Some((source, from, to)) = self.pending.take() {
             let end = to.min(from + WINDOW);
-            let mut scratch = [0; WINDOW];
-            self.bytes
-                .extend_from_slice(source.range(from, end, &mut scratch));
+            source.with_range::<WINDOW, _>(from, end, |bytes| self.bytes.extend_from_slice(bytes));
             if end < to {
                 self.pending = Some((source, end, to));
             }
@@ -287,6 +302,7 @@ impl Search {
                 hay,
                 pending,
                 patterns: Vec::new(),
+                finder: None,
                 pos: opts.scope.0,
                 end: opts.scope.1,
                 pattern: 0,
