@@ -104,6 +104,9 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .BsSkip .Integer unit flags =>
       if flags.val = 0 then some (.bsSkipInteger unit.val) else none
     | .BsTestTail width => some (.bsTestTail width.val)
+    -- The unit test reads a live match context. A zero lower bound tests
+    -- only divisibility and returns the unboxed flag used by the branch.
+    | .BsTestUnit unit => some (.reference (.bsEnsureAtLeast 0 unit.val false))
     | .BsCreateBin _ segments =>
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
     | .CheckTimeout => some .checkTimeout
