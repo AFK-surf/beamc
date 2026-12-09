@@ -19,8 +19,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  wasm-runtimes:
+    name: Build Wasm runtimes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+
+      - name: Build Wasm runtime archives
+        run: cargo build --locked --release --lib -p beamrt --target wasm32-wasip1 --target wasm32-unknown-unknown
+
+      - name: Upload WASI runtime archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-wasm32-wasip1
+          path: target/wasm32-wasip1/release/libbeamrt.a
+          if-no-files-found: error
+
+      - name: Upload bare Wasm runtime archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-wasm32-unknown-unknown
+          path: target/wasm32-unknown-unknown/release/libbeamrt.a
+          if-no-files-found: error
+
   build:
     name: Build ${{ matrix.target }}
+    needs: wasm-runtimes
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -162,6 +190,12 @@ jobs:
           cargo build --locked --release --bin beamc --target "${{ matrix.triple }}" -Z build-std=std,panic_abort
           bash scripts/build-cross-runtime.sh "${{ matrix.target }}"
 
+      - name: Download Wasm runtime archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-wasm32-*
+          path: wasm-runtimes
+
       - name: Stage and smoke-test release package
         shell: bash
         run: |
@@ -172,6 +206,10 @@ jobs:
 
           cp "target/${{ matrix.triple }}/release/beamc" "${STAGE}/bin/beamc"
           cp "target/${{ matrix.triple }}/release/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          for wasm_target in wasm32-wasip1 wasm32-unknown-unknown; do
+            mkdir -p "${STAGE}/lib/beamc/${wasm_target}"
+            cp "wasm-runtimes/runtime-${wasm_target}/libbeamrt.a" "${STAGE}/lib/beamc/${wasm_target}/libbeamrt.a"
+          done
           cp LICENSE README.md "${STAGE}/"
           cp docs/CROSS_COMPILATION.md "${STAGE}/docs/"
 
@@ -211,6 +249,19 @@ jobs:
             "${SMOKE_DIR}/fannkuchredux" 7 > "${SMOKE_DIR}/fannkuchredux.out"
             diff -u "${CLBG}/expected/fannkuchredux.out" "${SMOKE_DIR}/fannkuchredux.out"
             echo "Native E2E smoke test OK (${{ matrix.target }})"
+
+            # Link outside the checkout so the compiler must use the packaged runtime.
+            RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+            WASM_LD="$(rustc --print sysroot)/lib/rustlib/${RUST_HOST}/bin/gcc-ld/wasm-ld"
+            (
+              cd "${SMOKE_DIR}"
+              unset BEAMRT_LIB BEAMRT_LIB_WASM32_UNKNOWN_UNKNOWN CARGO_TARGET_DIR
+              WASM_LD="${WASM_LD}" "${STAGE}/bin/beamc" --target wasm32-unknown-unknown --emit exe \
+                --entry v3_mod:val/1 -o v3_mod.wasm \
+                "${GITHUB_WORKSPACE}/crates/beamc-driver/tests/v3_fixtures/base/v3_mod.beam"
+              test -s v3_mod.wasm
+            )
+            echo "Packaged bare Wasm runtime smoke test OK (${{ matrix.target }})"
           fi
 
           mkdir -p dist/packages "dist/runtimes/${{ matrix.target }}"
@@ -278,10 +329,14 @@ jobs:
             mkdir -p "runtimes-bundle/lib/beamc/${target}"
             mv "${d}/libbeamrt.a" "runtimes-bundle/lib/beamc/${target}/libbeamrt.a"
           done
+          for target in linux-x86_64 linux-aarch64 macos-aarch64 openbsd-x86_64 openbsd-aarch64 \
+            wasm32-wasip1 wasm32-unknown-unknown; do
+            test -s "runtimes-bundle/lib/beamc/${target}/libbeamrt.a"
+          done
           tar -C runtimes-bundle -czf "release-assets/beamc-${BEAMC_VERSION}-runtimes.tar.gz" lib
           (
             cd release-assets
-            sha256sum *.tar.gz > SHA256SUMS.txt
+            sha256sum -- *.tar.gz > SHA256SUMS.txt
             cat SHA256SUMS.txt
             ls -lh
           )
