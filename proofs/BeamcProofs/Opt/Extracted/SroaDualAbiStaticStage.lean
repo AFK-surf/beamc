@@ -24,6 +24,26 @@ theorem no_type_hints {p : ssa.SsaProgram} {facts : opt.facts.Facts}
   rw [loop.eq_1]
   simp only [opt.dualabi.dual_abi_loop.body, ite_eq_right outside, bind_ok]
 
+theorem WitnessSequence.unchanged_of_no_specs {p q : ssa.SsaProgram}
+    {hints : Slice witness.FuncTypeWitness} {i : Nat}
+    (scan : WitnessSequence hints p i q []) : q = p := by
+  have unchanged {j after entries} (history : WitnessSequence hints p j after entries) :
+      entries = [] → after = p := by
+    induction history with
+    | initial => intro; rfl
+    | advance _ step ih =>
+      cases step with
+      | skip => exact ih
+      | apply => simp
+  exact unchanged scan rfl
+
+theorem unchanged_of_no_specs {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {hints : Slice witness.FuncTypeWitness} {marked finalMarks : opt.util.BitSet}
+    {specs : alloc.vec.Vec opt.dualabi.Spec}
+    (ran : opt.dualabi.dual_abi p facts hints marked = ok (specs, q, updated, finalMarks))
+    (noSpecs : specs.val = []) : q = p :=
+  WitnessSequence.unchanged_of_no_specs (noSpecs ▸ production_sequence ran)
+
 private theorem RedirectSequence.empty {specs : Slice opt.dualabi.Spec} {p q : ssa.SsaProgram}
     (seq : RedirectSequence specs p q) (empty : specs.val = []) : q = p := by
   cases seq with
@@ -52,15 +72,25 @@ theorem PlanSequence.empty {plans : Slice witness.SroaReturnPlan} {callers : Cal
 
 /-- Static source checks for applying tuple-return plans. An empty plan
 takes the same production scan and needs no tuple representation checks. -/
-structure DriverChecks (run : opt.OptRun) (plan : witness.ProgramWitness)
+structure DriverChecks (run out : opt.OptRun) (plan : witness.ProgramWitness)
     (external : Exports) : Prop where
-  noHints : plan.type_hints.val = []
-  emptySpecs : run.specs.val = []
+  noSpecializations : out.specs.val = []
   sroa : plan.sroa_returns.val ≠ [] →
     PlanReady (PlanTargets plan.sroa_returns.deref) external run.p ∧
       FullPassSound.Gvn.FunctionIds run.p ∧ AllVerified run.p ∧
       ∀ {callers : Callers} {i : Usize} {p}, PlanSequence plan.sroa_returns.deref callers run.p i p →
         Room p.functions ∧ p.functions.val.length < 2 ^ 32
+
+theorem no_specializations_of_empty_hints {run out : opt.OptRun} {plan : witness.ProgramWitness}
+    (empty : plan.type_hints.val = []) (initial : run.specs.val = [])
+    (ran : opt.opt_sroa_dualabi run plan = ok out) : out.specs.val = [] := by
+  rcases Pipeline.sroa_dualabi_execution ran with rfl |
+    ⟨_, _, _, _, _, _, _, _, ⟨_, _, abi⟩, installed⟩
+  · exact initial
+  · have result := ok_injective (abi.symm.trans (DualAbi.no_type_hints
+      (by simpa only [BeamcProofs.Ssa.deref_val] using empty)))
+    rw [installed]
+    exact congrArg (fun tuple => tuple.1.val) result
 
 end Sroa
 
@@ -98,26 +128,21 @@ namespace BeamcProofs.Opt.FullPassSound
 open Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
 
-/-- With no type hints, the real Dual ABI scan cannot install a worker.
-SROA still executes and may transform any functions selected by its plans. -/
+/-- Certify actually applied SROA plans. The ensuing Dual ABI scan may
+visit hints, provided it installs no specialization. -/
 theorem ProductionOptStage.ofOptSroaDualAbiStatic {contract : ProgramPassContract}
     {run out : opt.OptRun} {plan : witness.ProgramWitness} {external : Exports}
     {source target : Program} (ran : opt.opt_sroa_dualabi run plan = ok out)
     (before : CoreToFullSsa.program run.p external = some source)
     (after : CoreToFullSsa.program out.p external = some target)
-    (outside : Sroa.NoFunctionEntries external) (checked : Sroa.DriverChecks run plan external) :
+    (outside : Sroa.NoFunctionEntries external) (checked : Sroa.DriverChecks run out plan external) :
     ProductionOptStage contract source target ∧ out.specs.val = [] := by
   rcases Pipeline.sroa_dualabi_execution ran with rfl |
     ⟨_, _, mid, facts, marked, _, specs, sroa, ⟨updated, final, abi⟩, installed⟩
-  · exact ⟨.ofIdentity contract (Option.some.inj (before.symm.trans after)), checked.emptySpecs⟩
-  · have abiResult := ok_injective (abi.symm.trans (DualAbi.no_type_hints
-      (by simpa only [BeamcProofs.Ssa.deref_val] using checked.noHints)))
-    have programSame : out.p = mid := congrArg (fun result => result.2.1) abiResult
-    have specsEmpty : out.specs.val = [] := by
-      have specsResult : specs = alloc.vec.Vec.new _ := congrArg Prod.fst abiResult
-      rw [installed, specsResult]
-      rfl
-    refine ⟨?_, specsEmpty⟩
+  · exact ⟨.ofIdentity contract (Option.some.inj (before.symm.trans after)), checked.noSpecializations⟩
+  · have noSpecs := installed ▸ checked.noSpecializations
+    have programSame : out.p = mid := DualAbi.unchanged_of_no_specs abi noSpecs
+    refine ⟨?_, checked.noSpecializations⟩
     rw [programSame] at after
     by_cases empty : plan.sroa_returns.val = []
     · obtain ⟨_, _, _, seq⟩ := Sroa.production_sequence sroa

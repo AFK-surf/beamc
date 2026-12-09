@@ -24,13 +24,20 @@ theorem output_changed : tcoBeforeProg ≠ tcoAfterProg := by
   change some 1 = some 2 at blocks
   cases blocks
 
-theorem fixture_checks {source mid target : Program}
+theorem fixture_checks_of_runs {plan : witness.ProgramWitness} {source mid target : Program}
     (before : CoreToFullSsa.program tcoBeforeProg external = some source)
     (between : CoreToFullSsa.program converted.p external = some mid)
     (after : CoreToFullSsa.program tcoAfterProg external = some target)
-    (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness tcoAfterProg tcoExpectedStats) :
+    (execution : OptimizerPrefix.Execution tcoBeforeProg plan tcoAfterProg tcoExpectedStats)
+    (beginRun : opt.opt_begin_checked tcoBeforeProg plan = ok begun)
+    (specializeRun : opt.opt_sroa_dualabi converted plan = ok converted)
+    (noPlans : plan.sroa_returns.val = []) :
     Nonempty (OptimizerPrefix.StaticInput execution external) := by
-  obtain ⟨atBegin, atFold, atInline, atPrepare⟩ := OptimizerPrefixExample.fixture_states execution
+  obtain ⟨atBegin, atFold, atInline, atPrepare⟩ :=
+    OptimizerPrefixExample.fixture_states_of_runs execution beginRun specializeRun
+  have ran := execution.specializeRun
+  rw [atInline, specializeRun] at ran
+  have atSpecialize : execution.specialized = converted := ok_injective ran.symm
   refine ⟨{
     foldedCode := source
     inlinedCode := mid
@@ -41,8 +48,8 @@ theorem fixture_checks {source mid target : Program}
     noKeys := atFold.symm ▸ (show folded.keys.val = [] from rfl)
     fold := atBegin.symm ▸ OptimizerPrefixExample.fold_checks before
     inlineTco := atFold.symm ▸ InlineTcoExample.checked_fixture between
-    specialize := atInline.symm ▸ (show Sroa.DriverChecks converted emptyProgramWitness external from
-      ⟨rfl, rfl, fun different => (different rfl).elim⟩)
+    specialize := ⟨atSpecialize.symm ▸ (show converted.specs.val = [] from rfl),
+      fun different => (different noPlans).elim⟩
     rounds := atPrepare.symm ▸ OptimizerMiddleExample.round_checks between after
     finish := ?_ }⟩
   intro last reached
@@ -57,6 +64,14 @@ theorem fixture_checks {source mid target : Program}
       exact ok_injective (loopRun.symm.trans roundsEval)
   rw [same]
   exact @OptimizerFinishExample.checked external
+
+theorem fixture_checks {source mid target : Program}
+    (before : CoreToFullSsa.program tcoBeforeProg external = some source)
+    (between : CoreToFullSsa.program converted.p external = some mid)
+    (after : CoreToFullSsa.program tcoAfterProg external = some target)
+    (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness tcoAfterProg tcoExpectedStats) :
+    Nonempty (OptimizerPrefix.StaticInput execution external) :=
+  fixture_checks_of_runs before between after execution beginEval replaceEval rfl
 
 /-- Both platform widths execute the real optimizer on a self tail call.
 The optimizer adopts the changed loop after both input and output checks. -/
