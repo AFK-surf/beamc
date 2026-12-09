@@ -200,6 +200,7 @@ import BeamcProofs.Sim.EndToEnd.LiftOptimizerMergeTrace
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerCompactionSites
 import BeamcProofs.Sim.EndToEnd.LiftCanonicalCompaction
 import BeamcProofs.Sim.EndToEnd.LiftCanonicalMerge
+import BeamcProofs.Sim.EndToEnd.LiftCanonicalExactSelectMach
 import BeamcProofs.Sim.EndToEnd.LiftReceiveCanonical
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerReceiveCompaction
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
