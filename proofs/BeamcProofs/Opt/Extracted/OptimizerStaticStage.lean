@@ -20,7 +20,7 @@ structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness
   foldLowered : CoreToFullSsa.program execution.foldChecked.p external = some foldedCode
   inlineLowered : CoreToFullSsa.program execution.inlineChecked.p external = some inlinedCode
   prepareLowered : CoreToFullSsa.program execution.prepared.p external = some preparedCode
-  noKeys : execution.foldChecked.keys.val = []
+  inlineKeys : InlineTco.CheckedKeys execution.foldChecked
   fold : OptFold.StaticInput execution.begun external
   inlineTco : InlineTco.StaticInput execution.foldChecked external
   specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
@@ -62,7 +62,7 @@ theorem ProductionOptStage.ofOptimizeProgramStatic {contract : ProgramPassContra
   obtain ⟨checks⟩ := checked execution
   obtain ⟨last, _, reached, finished, lowered, earlier⟩ :=
     ofOptimizeProgramThroughRoundsStatic (contract := contract) execution before checks.foldLowered
-      checks.inlineLowered checks.prepareLowered checks.noKeys outside checks.fold
+      checks.inlineLowered checks.prepareLowered checks.inlineKeys outside checks.fold
       checks.inlineTco checks.specialize checks.rounds
   exact Finish.stage finished before lowered after earlier outside (checks.finish reached)
 

@@ -86,7 +86,7 @@ theorem self_tail_call_prefix (contract : ProgramPassContract) :
     exact InlineTcoExample.changed
   · apply ProductionOptStage.ofOptimizeProgramPrefixStatic execution before loweredFold loweredInline
     · rw [atFold]
-      rfl
+      exact InlineTco.CheckedKeys.of_empty rfl
     · intro _ _ _ _ impossible
       cases impossible
     · rw [atBegin]

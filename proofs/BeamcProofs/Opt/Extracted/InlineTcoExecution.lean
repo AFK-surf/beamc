@@ -6,7 +6,7 @@ set_option maxHeartbeats 3000000
 namespace BeamcProofs.Opt.Extracted.InlineTco
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
-open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open Pipeline (RunResult replaceFunction function_writeback)
 
 structure Row (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.Facts) where
@@ -74,6 +74,139 @@ theorem inline_unchanged {run out : opt.OptRun} (noKeys : run.keys.val = [])
     cases ok_injective executed
     rfl
 
+/-- The actual inline sweep succeeded without incrementing its acceptance
+counter. The input key vector may contain any number of declined keys. -/
+def CheckedKeys (run : opt.OptRun) : Prop :=
+  ∀ {out}, opt.opt_inline run = ok out → out.st.inlined = run.st.inlined
+
+theorem CheckedKeys.of_empty {run : opt.OptRun} (empty : run.keys.val = []) :
+    CheckedKeys run :=
+  fun ran => congrArg (fun out => out.st.inlined) (inline_unchanged empty ran)
+
+/-- Check the counter directly when the successful driver result is available. -/
+theorem CheckedKeys.of_count {run out : opt.OptRun} (executed : opt.opt_inline run = ok out)
+    (count : out.st.inlined = run.st.inlined) : CheckedKeys run := by
+  intro observed actual
+  have same : observed = out := ok_injective (actual.symm.trans executed)
+  exact same.symm ▸ count
+
+private abbrev InlineRows :=
+  ssa.SsaProgram × opt.facts.Facts × opt.OptStats × alloc.vec.Vec U32 ×
+    opt.util.BitSet × alloc.vec.Vec opt.inline.InlineKey × alloc.vec.Vec opt.dualabi.Spec ×
+    opt.util.BitSet × Bool × Bool
+
+private def inlineRowsRun : InlineRows → opt.OptRun
+  | (program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty) =>
+    ⟨program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty⟩
+
+private def InlineCount (start out : opt.OptRun) : Prop :=
+  start.st.inlined.val ≤ out.st.inlined.val ∧
+    (out.st.inlined.val = start.st.inlined.val → out = start)
+
+private theorem inline_loop_count {start : opt.OptRun} {i : Usize} {rows : InlineRows}
+    (executed : opt.opt_inline_loop start i = ok rows) :
+    InlineCount start (inlineRowsRun rows) := by
+  unfold opt.opt_inline_loop at executed
+  refine loop_partial _ (fun (current, _) => InlineCount start current)
+    (fun rows => InlineCount start (inlineRowsRun rows)) ?_ _ ⟨Nat.le_refl _, fun _ => rfl⟩ _ executed
+  rintro ⟨current, index⟩ ⟨monotone, unchanged⟩
+  constructor
+  · intro result stop
+    simp only [opt.opt_inline_loop.body] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · cases ok_injective stop
+      cases current
+      exact ⟨monotone, unchanged⟩
+  · rintro ⟨updated, nextIndex⟩ advance
+    simp only [opt.opt_inline_loop.body] at advance
+    split at advance
+    · obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      obtain ⟨⟨accepted, program, facts⟩, edit, advance⟩ := (bind_eq_ok _ _ _).mp advance
+      cases accepted
+      · change Std.bind (ok current.st) _ = _ at advance
+        rw [bind_ok] at advance
+        obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advance
+        cases ok_injective saved
+        obtain ⟨rfl, rfl⟩ := Pipeline.inline_declined edit
+        cases current
+        exact ⟨monotone, unchanged⟩
+      · obtain ⟨_, counted, advance⟩ := (bind_eq_ok _ _ _).mp advance
+        obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advance
+        cases ok_injective saved
+        obtain ⟨count, incremented, setCount⟩ := (bind_eq_ok _ _ _).mp counted
+        cases ok_injective setCount
+        have step := UScalar.add_equiv current.st.inlined 1#u32
+        rw [incremented] at step
+        have increased : count.val = current.st.inlined.val + 1 := step.2.1
+        have strict : start.st.inlined.val < count.val := by omega
+        exact ⟨Nat.le_of_lt strict, fun same => (Nat.ne_of_gt strict same).elim⟩
+    · cases ok_injective advance
+
+/-- On a successful run each accepted site strictly raises the counter.
+If the final counter is unchanged, every step preserved the entire run. -/
+theorem inline_unchanged_of_checked {run out : opt.OptRun} (checked : CheckedKeys run)
+    (executed : opt.opt_inline run = ok out) : out = run := by
+  have count := congrArg UScalar.val (checked executed)
+  unfold opt.opt_inline at executed
+  obtain ⟨_, _, executed⟩ := (bind_eq_ok _ _ _).mp executed
+  split at executed
+  · exact (ok_injective executed).symm
+  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, scan, saved⟩ := (bind_eq_ok _ _ _).mp executed
+    cases ok_injective saved
+    exact (inline_loop_count scan).2 count
+
+/-- Each key can be checked on the initial state when the site pass declines it. -/
+theorem CheckedKeys.of_declined {run : opt.OptRun}
+    (declined : ∀ key ∈ run.keys.val, opt.inline.inline_site run.p run.fx key =
+      ok (false, run.p, run.fx)) :
+    CheckedKeys run := by
+  intro out executed
+  unfold opt.opt_inline at executed
+  obtain ⟨_, _, executed⟩ := (bind_eq_ok _ _ _).mp executed
+  split at executed
+  · cases ok_injective executed
+    rfl
+  · obtain ⟨⟨program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty⟩,
+      scan, saved⟩ := (bind_eq_ok _ _ _).mp executed
+    cases ok_injective saved
+    unfold opt.opt_inline_loop at scan
+    have same : inlineRowsRun (program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty) =
+        run := by
+      refine loop_partial _ (fun (current, _) => current = run)
+        (fun rows => inlineRowsRun rows = run) ?_ _ rfl _ scan
+      rintro ⟨current, i⟩ rfl
+      constructor
+      · intro result stop
+        simp only [opt.opt_inline_loop.body] at stop
+        split at stop
+        · simp [bind_eq_ok] at stop
+        · cases ok_injective stop
+          cases current
+          rfl
+      · rintro ⟨updated, nextIndex⟩ advance
+        simp only [opt.opt_inline_loop.body] at advance
+        split at advance
+        · obtain ⟨key, read, advance⟩ := (bind_eq_ok _ _ _).mp advance
+          obtain ⟨_, keyAt⟩ := vidx_ok _ _ _ read
+          have decline := declined key (keyAt ▸ List.getElem_mem _)
+          rw [decline, bind_ok] at advance
+          change Std.bind (ok current.st) _ = _ at advance
+          rw [bind_ok] at advance
+          obtain ⟨_, _, next⟩ := (bind_eq_ok _ _ _).mp advance
+          cases ok_injective next
+          cases current
+          rfl
+        · cases ok_injective advance
+    exact congrArg (fun out => out.st.inlined) same
+
+/-- Missing calls are declined before either function is read for rewriting. -/
+theorem CheckedKeys.of_missing_calls {run : opt.OptRun}
+    (missing : ∀ key ∈ run.keys.val, opt.inline.find_call run.p key = ok none) :
+    CheckedKeys run :=
+  CheckedKeys.of_declined fun key member => by
+    simp only [opt.inline.inline_site, lift, bind_ok, missing key member]
+
 /-- The states and slot updates in the order returned by the production sweep. -/
 inductive History (initial : opt.OptRun) : opt.OptRun → Usize → Prop
   | start : History initial initial 0#usize
@@ -117,7 +250,7 @@ private theorem loop_history {initial : opt.OptRun} {rows : RunResult}
 
 /-- The real combined driver produces the loop history, then only refreshes
 executable facts. A skipped run has an empty history. -/
-theorem history_of_run {initial out : opt.OptRun} (noKeys : initial.keys.val = [])
+theorem history_of_run {initial out : opt.OptRun} (keys : CheckedKeys initial)
     (run : opt.opt_inline_tco initial = ok out) :
     ∃ last i, History initial last i ∧ last.p = out.p := by
   unfold opt.opt_inline_tco at run
@@ -126,7 +259,7 @@ theorem history_of_run {initial out : opt.OptRun} (noKeys : initial.keys.val = [
   · cases ok_injective run
     exact ⟨initial, 0#usize, .start, rfl⟩
   · obtain ⟨inlined, inlineRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    have same := inline_unchanged noKeys inlineRun
+    have same := inline_unchanged_of_checked keys inlineRun
     subst inlined
     obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ :=
       (bind_eq_ok _ _ _).mp run

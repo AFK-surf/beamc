@@ -147,7 +147,8 @@ theorem scalar_rounds_change_loop (contract : ProgramPassContract) :
     atPrepare.symm ▸ round_checks midCode targetCode
   obtain ⟨last, code, reached, finished, lowered, stage⟩ :=
     ProductionOptStage.ofOptimizeProgramThroughRoundsStatic (contract := contract) execution
-      sourceCode foldLow inlineLow prepareLow noKeys outside foldChecks inlineChecks sroaChecks checked
+      sourceCode foldLow inlineLow prepareLow (InlineTco.CheckedKeys.of_empty noKeys) outside
+      foldChecks inlineChecks sroaChecks checked
   have active : opt.rounds_enabled prepared = ok true := by
     have skip : opt.skip prepared = ok false := rfl
     simp [opt.rounds_enabled, skip, bind_ok]

@@ -37,7 +37,7 @@ theorem ProductionOptStage.ofOptimizeProgramPrefixStatic {contract : ProgramPass
     (before : CoreToFullSsa.program p external = some source)
     (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
     (afterInline : CoreToFullSsa.program execution.inlineChecked.p external = some target)
-    (noKeys : execution.foldChecked.keys.val = [])
+    (inlineKeys : InlineTco.CheckedKeys execution.foldChecked)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (foldChecks : OptFold.StaticInput execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external) :
@@ -51,7 +51,7 @@ theorem ProductionOptStage.ofOptimizeProgramPrefixStatic {contract : ProgramPass
   have fold : ProductionOptStage contract source folded :=
     .ofOptFoldStatic execution.foldRun begun foldCode outside foldChecks
   have inline : ProductionOptStage contract folded target :=
-    .ofOptInlineTcoStatic execution.inlineRun noKeys afterFold inlineCode outside inlineChecks
+    .ofOptInlineTcoStatic execution.inlineRun inlineKeys afterFold inlineCode outside inlineChecks
   exact ⟨fun runtime valid => (fold.sound runtime valid).trans (inline.sound runtime valid)⟩
 
 end BeamcProofs.Opt.FullPassSound

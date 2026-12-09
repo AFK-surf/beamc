@@ -45,7 +45,7 @@ theorem fixture_checks_of_runs {plan : witness.ProgramWitness} {source mid targe
     foldLowered := atFold.symm ▸ before
     inlineLowered := atInline.symm ▸ between
     prepareLowered := atPrepare.symm ▸ between
-    noKeys := atFold.symm ▸ (show folded.keys.val = [] from rfl)
+    inlineKeys := InlineTco.CheckedKeys.of_empty (atFold.symm ▸ (show folded.keys.val = [] from rfl))
     fold := atBegin.symm ▸ OptimizerPrefixExample.fold_checks before
     inlineTco := atFold.symm ▸ InlineTcoExample.checked_fixture between
     specialize := ⟨atSpecialize.symm ▸ (show converted.specs.val = [] from rfl),

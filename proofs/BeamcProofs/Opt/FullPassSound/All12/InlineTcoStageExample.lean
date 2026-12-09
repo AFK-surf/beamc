@@ -122,7 +122,7 @@ theorem self_tail_call_stage (contract : ProgramPassContract) :
   obtain ⟨source, before⟩ := lower_before
   obtain ⟨target, after⟩ := lower_after
   exact ⟨source, target, tcoEval, changed, before_verified, after_verified, before, after,
-    .ofOptInlineTcoStatic tcoEval rfl before after
+    .ofOptInlineTcoStatic tcoEval (InlineTco.CheckedKeys.of_empty rfl) before after
       (by intro _ _ _ _ impossible; cases impossible) (checked_fixture after)⟩
 
 end BeamcProofs.Opt.FullPassSound.InlineTcoExample

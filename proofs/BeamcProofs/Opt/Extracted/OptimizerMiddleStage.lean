@@ -84,7 +84,7 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
     (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
     (afterInline : CoreToFullSsa.program execution.inlineChecked.p external = some inlined)
     (afterPrepare : CoreToFullSsa.program execution.prepared.p external = some prepared)
-    (noKeys : execution.foldChecked.keys.val = [])
+    (inlineKeys : InlineTco.CheckedKeys execution.foldChecked)
     (outside : ScalarPost.ExternalWithoutCode external)
     (foldChecks : OptFold.StaticInput execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external)
@@ -95,7 +95,7 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
       CoreToFullSsa.program finishInput.p external = some target ∧
       ProductionOptStage contract source target := by
   have prefixStage : ProductionOptStage contract source inlined :=
-    .ofOptimizeProgramPrefixStatic execution before afterFold afterInline noKeys outside foldChecks inlineChecks
+    .ofOptimizeProgramPrefixStatic execution before afterFold afterInline inlineKeys outside foldChecks inlineChecks
   obtain ⟨last, target, reached, finished, lowered, middle⟩ := ofOptimizeProgramMiddleStatic (contract := contract)
     execution afterInline afterPrepare outside sroaChecks roundChecks
   exact ⟨last, target, reached, finished, lowered,
