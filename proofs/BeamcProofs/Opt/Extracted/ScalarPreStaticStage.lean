@@ -131,7 +131,7 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   firstCleanLowered : CoreToFullSsa.program (replaceFunction phases.folded fi phases.firstClean)
     external = some firstCleanCode
   unboxedLowered : CoreToFullSsa.program phases.unboxed external = some unboxedCode
-  fold : p ≠ phases.folded → FoldChecks phases.compared phases.folded fi phases.foldInput
+  fold : phases.compared ≠ phases.folded → FoldChecks phases.compared phases.folded fi phases.foldInput
   cleanupFirst : phases.firstOriginal ≠ phases.firstClean →
     ∀ run : Cleanup.Execution phases.firstOriginal phases.firstClean,
       Cleanup.StaticInput phases.folded fi run external foldedCode
@@ -167,8 +167,8 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
   have comparedLowered : CoreToFullSsa.program phases.compared external = some source :=
     compared.symm ▸ before
   have fold : ProductionOptStage contract source checks.foldedCode := by
-    by_cases same : p = phases.folded
-    · exact .ofIdentity contract (Option.some.inj ((same ▸ before).symm.trans checks.foldedLowered))
+    by_cases same : phases.compared = phases.folded
+    · exact .ofIdentity contract (Option.some.inj ((same ▸ comparedLowered).symm.trans checks.foldedLowered))
     · let domain := checks.fold same
       exact .ofFoldLiteralInputs phases.fold domain.selected comparedLowered checks.foldedLowered
         outside domain.declarations domain.checked domain.structural domain.bounds domain.shapes
