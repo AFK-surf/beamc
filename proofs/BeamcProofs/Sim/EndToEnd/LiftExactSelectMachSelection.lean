@@ -234,8 +234,11 @@ theorem LinearExactSelection.of_aligned_block
       Nonempty (LinearExactOperands input.before start.f index selector cases fallback args))
     (labels : ∀ label, label = fallback ∨ label ∈ cases.val.map ssa.SwitchCase.target →
       ∃ pc, LabelAt emitted.ops.val label pc) :
-    ∃ selection : LinearExactSelection start.f index.val aligned.selected.block selector cases fallback args,
-      selection.emitted = emitted := by
+    ∃ (input : BlockTerminatorInput aligned.selected.entry index aligned.selected.block)
+      (path : LinearExactOperands input.before start.f index selector cases fallback args)
+      (selection : LinearExactSelection start.f index.val aligned.selected.block selector cases fallback args),
+      selection.emitted = emitted ∧ selection.functionInput = start ∧
+        selection.before = input.before ∧ selection.key = path.key := by
   obtain ⟨input, output, selected, outputAt⟩ := selected_block_terminator aligned.selected
   obtain ⟨path⟩ := operands input
   rw [control] at selected
@@ -243,7 +246,7 @@ theorem LinearExactSelection.of_aligned_block
     linear_switch_comparisons path.tagged path.loaded path.linearPath selected
   have same := empty_edge_moves_result emptyDefault moves
   subst moved
-  refine ⟨{
+  refine ⟨input, path, {
     functionInput := start
     emitted := emitted
     liveness := live
@@ -272,7 +275,7 @@ theorem LinearExactSelection.of_aligned_block
     blockOutput := outputAt
     ordered := path.ordered
     keyRegister := path.gpr
-    targets := ?_ }, rfl⟩
+    targets := ?_ }, rfl, rfl, rfl, rfl⟩
   rw [directIntegerArm_labels path.ordered] at labels
   exact labels
 

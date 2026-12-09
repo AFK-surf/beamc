@@ -17,6 +17,7 @@ open BeamcProofs.Opt.Extracted
 open BeamToSsa
 open private linked_return_value from BeamcProofs.Sim.EndToEnd.LiftOptimizerCompactionSites
 open private return_term_block from BeamcProofs.Sim.EndToEnd.LiftCanonicalCompaction
+open private prepared_entry_lookup from BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 open BeamcProofs.Ssa (bind_eq_ok)
 
 private theorem return_moves_of_selected {s out : mach.Sel}
@@ -87,29 +88,28 @@ structure AlignedReturnBlock {f : ssa.SsaFunction} {code : List mach.MachOp} {in
   emitted : row.selected.after.ops.val =
     row.selected.entry.ops.val ++ bodyOps ++ [.FrameExit frame, .Ret]
 
-/-- Recover a return block's actual ABI moves and epilogue from the
-production selector. Only the hot-prefix and frame invariant is checked
-at the selected move result. -/
+/-- Recover the actual ABI moves and epilogue and retain the supplied
+body prefix and return operands. -/
 theorem AlignedReturnBlock.of_aligned_block {f : ssa.SsaFunction} {code : List mach.MachOp}
-    {index : Usize} {values : alloc.vec.Vec ssa.ValId}
+    {index : Usize} {values : alloc.vec.Vec ssa.ValId} {bodyOps : List mach.MachOp}
     (row : AlignedBlock f code index)
     (control : row.selected.block.term = .Return values)
     (hotPrefix : ∀ (input : BlockTerminatorInput row.selected.entry index row.selected.block)
       (rets : alloc.vec.Vec mach.MLoc) (moved : mach.Sel),
       mach.abi_locs input.before.target values.len true = ok (.Ok rets) →
       mach.move_vals input.before values.deref rets.deref = ok (.Ok (), moved) →
-      row.selected.entry.ops.val <+: moved.ops.val ∧
+      moved.ops.val = row.selected.entry.ops.val ++ bodyOps ∧
         moved.in_cold = false ∧ moved.frame ≤ mach.MAX_FRAME_BYTES) :
-    Nonempty (AlignedReturnBlock row) := by
+    ∃ selected : AlignedReturnBlock row, selected.values = values ∧ selected.bodyOps = bodyOps := by
   obtain ⟨input, output, selected, stateAt⟩ := selected_block_terminator row.selected
   rw [control] at selected
   obtain ⟨rets, moved, types, abi, moves⟩ := return_moves_of_selected selected
-  obtain ⟨⟨bodyOps, prefixAt⟩, hot, bounded⟩ := hotPrefix input rets moved abi moves
+  obtain ⟨prefixAt, hot, bounded⟩ := hotPrefix input rets moved abi moves
   have suffix := (sel_term_return_hot_suffix types abi moves hot selected).1
   have same := congrArg mach.SelectionState.ops (ok_injective stateAt)
   change output.ops = row.selected.after.ops at same
-  refine ⟨⟨values, control, bodyOps, moved.frame, bounded, ?_⟩⟩
-  rw [← same, suffix, ← prefixAt]
+  refine ⟨⟨values, control, bodyOps, moved.frame, bounded, ?_⟩, rfl, rfl⟩
+  rw [← same, suffix, prefixAt]
 
 /-- The selected label advances through the actual prefix and frame
 teardown to the emitted return opcode, in the production Mach semantics. -/
@@ -297,10 +297,33 @@ theorem LinearExactSelection.continue_to_small_integer_return {World : Type}
       (fun state _ _ _ => prefixValid state) stackRegister
   exact ⟨finish, ranSSA, ranNative, ret, encode, immediate_return_word nativePrefix wordAt⟩
 
-/-- A canonical BEAM dispatch and the linked compaction choose the same
-successor. The compacted SSA run then returns the integer materialized by
-that block, and the actual selected Mach stream reaches its return boundary
-with the corresponding ABI word. -/
+private theorem source_small_integer_return {World : Type} (runtime : Runtime World)
+    (source : LiftGuard.SourceProgram) (state : State World) (result : I64)
+    (atLabel : source.fetch state.frame.point =
+      some (.reference (.jump (state.frame.point.pc + 1))))
+    (atMove : source.fetch state.advance.frame.point =
+      some (.reference (.exec .move [.lit (.int result.val)] [0])))
+    (atReturn : source.fetch state.advance.advance.frame.point = some (.reference (.ret (.reg 0))))
+    (top : state.stack = []) :
+    TracedStep.run (LiftGuard.sourceStep runtime source) 3 state =
+      ([.evReturn (.int result.val)], some (.inl (.returned (.int result.val)))) := by
+  let next := state.advance.advance.withRegs (state.frame.regs.write 0 (.int result.val))
+  have labelStep : LiftGuard.sourceStep runtime source state = .next [] state.advance := by
+    rw [LiftGuard.source_fetch_reference runtime source state atLabel]
+    simp [FullBeam.exec, jump, State.advance]
+  have moveStep : LiftGuard.sourceStep runtime source state.advance = .next [] next := by
+    rw [LiftGuard.source_fetch_reference runtime source state.advance atMove]
+    rfl
+  have returnStep : LiftGuard.sourceStep runtime source next =
+      .done [.evReturn (.int result.val)] (.returned (.int result.val)) := by
+    rw [LiftGuard.source_fetch_reference runtime source next atReturn]
+    simp [FullBeam.exec, FullBeam.Src.read, next, State.advance, State.atPc, State.withRegs,
+      RegFile.write, returnValue, returnValues, top]
+  simp only [TracedStep.run, labelStep, moveStep, returnStep, List.nil_append]
+
+/-- The canonical BEAM arm executes its label, literal move and return.
+The relocated SSA arm returns the same integer, and the selected Mach
+stream reaches its return opcode with the corresponding ABI word. -/
 theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     (runtime : Runtime World) (build : ProductionCompaction)
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
@@ -355,6 +378,13 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     (labelIndex : (UScalar.cast .U32 destination).val = destination.val)
     (unique : ∀ pc pc', LabelAt mach.emitted.ops.val (UScalar.cast .U32 destination) pc →
       LabelAt mach.emitted.ops.val (UScalar.cast .U32 destination) pc' → pc = pc')
+    (sourceReturn :
+      let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
+      let moduleAtom := beamState.frame.point.modAtom
+      sourceModule.fetch ⟨moduleAtom, sourcePc⟩ = some (.reference (.jump (sourcePc + 1))) ∧
+      sourceModule.fetch ⟨moduleAtom, sourcePc + 1⟩ =
+        some (.reference (.exec .move [.lit (.int result.val)] [0])) ∧
+      sourceModule.fetch ⟨moduleAtom, sourcePc + 1 + 1⟩ = some (.reference (.ret (.reg 0))))
     (body : returnRow.selected.block.instrs.val = [.ConstSmall dst result])
     (singleton : returns.values.val = [dst])
     (typed : build.target.val_types.val[dst.val]? = some .Term)
@@ -363,11 +393,18 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     (resultEncoded : beamc_core.abi.encode_small result = ok (some resultWord))
     (stackRegister : mach.functionInput.ri.sp.val ≠ 0) :
     let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
+    let oldLabel := exactBlockChoice input cases.val fallback
+    let newLabel := exactBlockChoice input site.casesAfter.val site.fallbackAfter
     let optimized := liftedState.atPc
       (CoreToFullSsa.blockPc build.target afterBase site.rowAfter + site.block.instrs.val.length)
     (¬ LiftVertical.Representable build.lifted) ∧ (¬ LiftVertical.Representable build.compacted) ∧
+    LiftMixed.StatesAgree build.original build.lifted (beamState.atPc sourcePc)
+      (liftedState.atPc (CoreToFullSsa.blockPc build.source base oldLabel.val)) ∧
+    CompactedLabel site.layout oldLabel newLabel ∧
     LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw) beamState =
       .next [] (beamState.atPc sourcePc) ∧
+    TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw)) 4 beamState =
+      ([.evReturn (.int result.val)], some (.inl (.returned (.int result.val)))) ∧
     TracedStep.run (LiftSsaExt.step runtime build.compacted) 3 optimized =
       ([.evReturn (.int result.val)], some (.inl (.returned (.int result.val)))) ∧
     ∃ finish : MState,
@@ -376,11 +413,35 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
   let optimized := liftedState.atPc
     (CoreToFullSsa.blockPc build.target afterBase site.rowAfter + site.block.instrs.val.length)
   let destinationPc := CoreToFullSsa.blockPc build.target afterBase destination.val
-  obtain ⟨_, outsideBefore, outsideAfter, _, _, beam, _, dispatch, arrived⟩ :=
+  let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
+  let canonical := LiftSourceNames.canonicalModules names raw
+  obtain ⟨_, outsideBefore, outsideAfter, coupled, relocated, beam, _, dispatch, arrived⟩ :=
     build.canonical_exact_select_to_mach runtime site mach projected moduleRange moduleRun sourceAt
       kind sourceRead sourceKeys agreement sourceTable sourceDefault sourceForward beforePlaced
       afterPlaced entryAt beforeAt beforeTerm atLeastTwo beforePC selectorRead emptyArgs emptyDefault
       forwardBefore forwardAfter nativePC nativeInput encoded
+  obtain ⟨atLabel, atMove, atReturn⟩ := sourceReturn
+  have sourceFetch := (prepared_entry_lookup projected moduleRange moduleRun).2.2.2
+  have sourceTop : beamState.stack = [] := by
+    simpa [top] using agreement.saved.length_eq
+  have selectedReturns := source_small_integer_return runtime canonical (beamState.atPc sourcePc) result
+    (by
+      change canonical.fetch ⟨beamState.frame.point.modAtom, sourcePc⟩ = _
+      rw [LiftSourceNames.canonical_fetch, sourceFetch, atLabel]
+      rfl)
+    (by
+      change canonical.fetch ⟨beamState.frame.point.modAtom, sourcePc + 1⟩ = _
+      rw [LiftSourceNames.canonical_fetch, sourceFetch, atMove]
+      rfl)
+    (by
+      change canonical.fetch ⟨beamState.frame.point.modAtom, sourcePc + 1 + 1⟩ = _
+      rw [LiftSourceNames.canonical_fetch, sourceFetch, atReturn]
+      rfl)
+    sourceTop
+  have beamReturns : TracedStep.run (LiftGuard.sourceStep runtime canonical) 4 beamState =
+      ([.evReturn (.int result.val)], some (.inl (.returned (.int result.val)))) := by
+    rw [TracedStep.run, beam]
+    exact selectedReturns
   have entry : (optimized.atPc destinationPc).frame.point =
       ⟨build.target.mod_atom.val, destinationPc⟩ := by
     simp [optimized, State.atPc, beforePC, site.same_module]
@@ -392,7 +453,7 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
   have atDestination : LiftSsaExt.step runtime build.compacted optimized =
       .next [] (optimized.atPc destinationPc) := by
     simpa only [destinationPc, label, labelIndex] using dispatch
-  refine ⟨outsideBefore, outsideAfter, beam, ?_, finish, ran, atRet, bits⟩
+  refine ⟨outsideBefore, outsideAfter, coupled, relocated, beam, beamReturns, ?_, finish, ran, atRet, bits⟩
   change TracedStep.run (LiftSsaExt.step runtime build.compacted) 3 optimized = _
   rw [TracedStep.run, atDestination]
   exact returned
