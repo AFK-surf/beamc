@@ -1,5 +1,8 @@
-import BeamcProofs.Sim.EndToEnd.Optimizer
+import BeamcProofs.Sim.EndToEnd.OptimizerNative
 import BeamcProofs.Opt.FullPassSound.All12.RealOptimizeProgram
+
+set_option Elab.async false
+set_option maxHeartbeats 3000000
 
 namespace BeamcProofs.Sim.EndToEnd.OptimizerWitness
 

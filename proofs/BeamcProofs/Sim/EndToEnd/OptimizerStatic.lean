@@ -1,6 +1,6 @@
 import BeamcProofs.Opt.Extracted.OptimizerStaticStage
 import BeamcProofs.Opt.Extracted.OptimizerTerminal
-import BeamcProofs.Sim.EndToEnd.Optimizer
+import BeamcProofs.Sim.EndToEnd.OptimizerRun
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -50,5 +50,26 @@ theorem VerifiedOptimizerRun.of_optimize_program_static {World : Type} {runtime 
     VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) :=
   .of_static valid (.withStats ran) before after frontend
     (.ofOptimizeProgramStatic ran before after outside checked) linked callValid sourceEntry targetEntry
+
+theorem VerifiedOptimizerRun.of_optimize_program_plain_static {World : Type} {runtime : Runtime World}
+    {contract : ProgramPassContract} (valid : contract runtime)
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {source input target : FullSsa.Program} {external : Exports} {start : State World}
+    {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
+    (ran : opt.optimize_program p plan = ok (.Ok q))
+    (before : CoreToFullSsa.program p external = some input)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (checked : ∀ {stats : opt.OptStats},
+      opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
+      ∀ execution : OptimizerPrefix.Execution p plan q stats,
+        Nonempty (OptimizerPrefix.StaticInput execution external))
+    (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
+    (linked : input.RuntimeLinked runtime)
+    (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
+    (targetEntry : call.entry target = some targetPoint) :
+    VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) :=
+  .of_static valid (.plain ran) before after frontend
+    (.ofOptimizeProgramPlainStatic ran before after outside checked) linked callValid sourceEntry targetEntry
 
 end BeamcProofs.Sim.EndToEnd
