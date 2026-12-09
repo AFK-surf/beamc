@@ -401,6 +401,7 @@ impl Emitter<'_, '_> {
             cold_frame: false,
             suspend_at: None,
             constant: &clause.constant,
+            pending_finite: Vec::new(),
         };
         for step in &clause.steps {
             match step {

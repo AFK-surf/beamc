@@ -450,6 +450,9 @@ EMITTER_CASES = (
          modes=("normal", "cps")),
     Case("wasm", "wasm_emitter_call_protocol", "wasm_call_protocol:main/0", (),
          modes=(*MODES, "liftoff")),
+    # Deferred float checks report the first failing operation, like native.
+    Case("wasm", "wasm_emitter_float_chain", "wasm_float_chain:main/0", (),
+         modes=(*MODES, "liftoff")),
 )
 
 

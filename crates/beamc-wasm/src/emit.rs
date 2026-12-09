@@ -252,13 +252,14 @@ mod tests {
             .windows(site_table.len())
             .any(|bytes| bytes == site_table));
         // In the Wasm body, site 1 is published as an immediate for stress
-        // GC. Site 2 is assigned to a local and branches to the outer block.
-        // The tail block publishes the selected local to both site fields.
+        // GC. Site 2 is assigned to a local, and the failed header test
+        // branches to the outer block. The tail block publishes the selected
+        // local to both site fields.
         let branch = [0x41, 2, 0x21]; // i32.const 2; local.set
         let exc_site = object
-            .windows(7)
+            .windows(6)
             .find_map(|bytes| {
-                (bytes.starts_with(&branch) && bytes[4..] == [0x0c, 1, 0x0b]).then_some(bytes[3])
+                (bytes.starts_with(&branch) && bytes[4..] == [0x0d, 0]).then_some(bytes[3])
             })
             .expect("branch to the badarith sink");
         let publish = [
@@ -1042,6 +1043,8 @@ struct ProgramState<'a> {
     stress_gc: bool,
     tier: Tier,
     pending_xentry: Global,
+    /// A word that is no float header, read by unboxing a non-pointer.
+    not_float: Option<crate::obj::Data>,
     boundary: direct::StateBoundary,
 }
 
@@ -1186,6 +1189,7 @@ pub(super) fn compile(
         stress_gc: options.stress_gc,
         tier: options.tier,
         pending_xentry,
+        not_float: None,
         boundary,
     };
     let k_term = global.return_abi(&[ssa::ValType::Term]);
@@ -1730,6 +1734,9 @@ struct Emitter<'a, 'state> {
     cold_frame: bool,
     suspend_at: Option<NodeId>,
     constant: &'state [Option<u64>],
+    /// Results of checked float operations whose finiteness test is
+    /// deferred, each with the dead-frame site of its own badarith.
+    pending_finite: Vec<(ValId, u32)>,
 }
 
 impl<'a, 'state> Emitter<'a, 'state> {
@@ -1804,6 +1811,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
             cold_frame: false,
             suspend_at: None,
             constant,
+            pending_finite: Vec::new(),
         }
     }
 
@@ -2034,6 +2042,9 @@ impl<'a, 'state> Emitter<'a, 'state> {
             {
                 continue;
             }
+            if !ops::defers_finite_checks(instr) {
+                self.flush_finite()?;
+            }
             if self.global.stress_gc
                 && self.plan.sites.contains_key(&(self.block, self.index))
                 && !matches!(
@@ -2129,6 +2140,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
             }
             self.check(check);
         }
+        self.flush_finite()?;
         if let Some(next) = n.next {
             self.work.push(Work::Edge(next, &[], self.frame_live));
         } else {
@@ -2851,8 +2863,24 @@ impl Emitter<'_, '_> {
     }
 
     fn branch_badarith(&mut self) -> Result<(), CompileError> {
+        self.badarith_branch(0x0c)
+    }
+
+    /// Branches to the badarith sink with `br`, or with `br_if` on the i32
+    /// on the stack.
+    fn badarith_branch(&mut self, opcode: u8) -> Result<(), CompileError> {
+        let site = self.badarith_site()?;
+        self.badarith_branch_to(site, opcode);
+        Ok(())
+    }
+
+    /// The dead-frame site that a badarith of the current instruction reports.
+    fn badarith_site(&mut self) -> Result<u32, CompileError> {
         let rooted_site = self.plan.sites[&(self.block, self.index)];
-        let site = self.global.dead_frame_site(rooted_site)?;
+        self.global.dead_frame_site(rooted_site)
+    }
+
+    fn badarith_branch_to(&mut self, site: u32, opcode: u8) {
         let exc_site = *self.exc_site.get_or_insert_with(|| {
             let local = (self.param_count + self.local_types.len()) as u32;
             self.local_types.push(I32);
@@ -2872,17 +2900,75 @@ impl Emitter<'_, '_> {
             self.frameless_sink = true;
             self.labels.len()
         };
-        self.b.byte(0x0c); // br
+        self.b.byte(opcode);
         self.b.u32(depth as u32);
-        Ok(())
     }
 
-    fn check_badarith(&mut self) -> Result<(), CompileError> {
+    /// Branches to the badarith sink on the i32 on the stack. Deferred float
+    /// checks are older, so their first failure is reported instead.
+    pub(super) fn fail_badarith(&mut self) -> Result<(), CompileError> {
+        if self.pending_finite.is_empty() {
+            return self.badarith_branch(0x0d); // br_if
+        }
         self.open(0x04, None);
-        self.branch_badarith()?;
+        self.recheck_finite();
+        self.badarith_branch(0x0c)?;
         self.labels.pop();
         self.b.byte(0x0b);
         Ok(())
+    }
+
+    /// Tests the deferred float results together. `x - x` is +0.0 exactly
+    /// for finite x and NaN otherwise, and a sum with a NaN is NaN.
+    pub(super) fn flush_finite(&mut self) -> Result<(), CompileError> {
+        if self.pending_finite.is_empty() {
+            return Ok(());
+        }
+        self.sum_not_finite(0, self.pending_finite.len());
+        self.b.raw(&[0x44, 0, 0, 0, 0, 0, 0, 0, 0]); // f64.const 0
+        self.b.byte(0x62); // f64.ne
+        if self.pending_finite.len() == 1 {
+            let (_, site) = self.pending_finite[0];
+            self.badarith_branch_to(site, 0x0d);
+        } else {
+            self.open(0x04, None);
+            self.recheck_finite();
+            self.b.byte(0x00); // one of them was not finite
+            self.labels.pop();
+            self.b.byte(0x0b);
+        }
+        self.pending_finite.clear();
+        Ok(())
+    }
+
+    /// Pushes the sum of `x - x` over deferred results `start..end`, as a
+    /// balanced tree so that the additions do not form one long chain.
+    fn sum_not_finite(&mut self, start: usize, end: usize) {
+        if end - start == 1 {
+            let value = self.pending_finite[start].0;
+            self.get(value);
+            self.get(value);
+            self.b.byte(0xa1); // f64.sub
+        } else {
+            let middle = start + (end - start) / 2;
+            self.sum_not_finite(start, middle);
+            self.sum_not_finite(middle, end);
+            self.b.byte(0xa0); // f64.add
+        }
+    }
+
+    /// In order, branches to the sink for the first deferred result that is
+    /// not finite, with that operation's site.
+    fn recheck_finite(&mut self) {
+        for i in 0..self.pending_finite.len() {
+            let (value, site) = self.pending_finite[i];
+            self.get(value);
+            self.get(value);
+            self.b.byte(0xa1); // f64.sub
+            self.b.raw(&[0x44, 0, 0, 0, 0, 0, 0, 0, 0]); // f64.const 0
+            self.b.byte(0x62); // f64.ne
+            self.badarith_branch_to(site, 0x0d);
+        }
     }
 
     fn bump(&mut self, words: u32) {

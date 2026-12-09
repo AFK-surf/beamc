@@ -82,3 +82,25 @@ min-budget tiers, with and without reduction stress (`check_reductions` in
 `scripts/test-beamc-wasm.py`). It does not compare them with native code. The
 min-budget tier makes every call, so it also checks that inlined base clauses
 charge what their calls charged.
+
+## Float checks
+
+A checked float operation raises `badarith` when its result is not finite.
+`x - x` is `+0.0` exactly when `x` is finite and NaN otherwise, so the backend
+tests finiteness with that difference.
+
+An operation whose failure leaves the function (no `try` in it) defers its
+test. The deferred results are tested together, by whether the sum of their
+differences is NaN, before the first instruction that is not a float
+operation, a float comparison, a float unboxing, a tuple or list field read or
+a `Line`, and at the end of each node. A deferred result changes only values
+computed from it, and none of those instructions has an effect, so nothing
+observable happens before the test. When the test fails, the code tests the
+deferred results again in program order and raises at the first one that is
+not finite, with that operation's site. A float unboxing that fails while
+tests are deferred does the same before it reports its own failure. The
+reason, line and stack trace are those of the same failure without deferral.
+
+A float unboxing that can fail reads the header word of its argument, or of a
+static word that is not a float header when the argument is not a pointer, and
+compares it with the one float header that every float box has.

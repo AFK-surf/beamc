@@ -882,16 +882,19 @@ impl Emitter<'_, '_> {
                 self.b.tee(self.f64_temp);
                 self.put(dsts[0]);
                 if matches!(op, PrimOp::FloatArith(float) if *float != FloatOp::Neg) {
-                    self.b.get(self.f64_temp);
-                    self.b.byte(0x99); // f64.abs
-                    self.b.const_i64(f64::MAX.to_bits());
-                    self.b.byte(0xbf); // f64.reinterpret_i64
-                    self.b.byte(0x65); // f64.le (also false for NaN)
                     if fail.is_none() {
-                        self.b.byte(0x45); // i32.eqz
-                        self.check_badarith()?;
+                        // Until the next effect, a non-finite result changes
+                        // only the values computed from it.
+                        let site = self.badarith_site()?;
+                        self.pending_finite.push((dsts[0], site));
                         return Ok(Check::None);
                     }
+                    // x - x is +0.0 exactly for finite x and NaN otherwise.
+                    self.b.get(self.f64_temp);
+                    self.b.get(self.f64_temp);
+                    self.b.byte(0xa1); // f64.sub
+                    self.b.raw(&[0x44, 0, 0, 0, 0, 0, 0, 0, 0]); // f64.const 0
+                    self.b.byte(0x61); // f64.eq
                     self.b.byte(0x04); // if (result i32)
                     self.b.byte(I32 as u8);
                     self.b.const_i32(0);
@@ -1346,13 +1349,26 @@ impl Emitter<'_, '_> {
         let convert_integer = matches!(op, PrimOp::FloatFromTerm);
         if !convert_integer {
             let is_float = self.plan.graph.unboxes_known_float[dst.0 as usize];
-            if is_float || fail.is_none() {
-                if !is_float {
-                    self.header_test(src, HDR_SUBTAG_MASK, &[HDR_FLOAT]);
-                    self.b.byte(0x45); // i32.eqz
-                    self.check_badarith()?;
-                }
+            if is_float {
                 self.ptr(src);
+                self.b.load(F64, 8);
+                self.put(dst);
+                return Ok(Check::None);
+            }
+            if fail.is_none() {
+                // One branch: a non-pointer reads a word that is no float
+                // header, and every float box has exactly this header.
+                self.ptr(src);
+                let not_float = self.not_float_word();
+                self.b.address(not_float, 0);
+                self.tag_is(src, TAG_PRIMARY_MASK, TAG_PRIMARY_BOXED);
+                self.b.byte(0x1b); // select
+                self.b.tee(self.i32_temp);
+                self.b.load(I64, 0);
+                self.b.const_i64(make_header(HDR_FLOAT, 1));
+                self.b.byte(0x52); // i64.ne
+                self.fail_badarith()?;
+                self.b.get(self.i32_temp);
                 self.b.load(F64, 8);
                 self.put(dst);
                 return Ok(Check::None);
@@ -1389,6 +1405,14 @@ impl Emitter<'_, '_> {
             self.b.byte(0x0b);
         }
         Ok(Check::Fail(fail))
+    }
+
+    fn not_float_word(&mut self) -> crate::obj::Data {
+        *self.global.not_float.get_or_insert_with(|| {
+            self.global
+                .object
+                .data("beamw_not_float", false, vec![0; 8])
+        })
     }
 
     fn call_primitive(&mut self, op: &PrimOp, nargs: u64) {
@@ -1447,6 +1471,26 @@ impl Emitter<'_, '_> {
         self.b.byte(0x50); // i64.eqz
         Check::Fail(fail)
     }
+}
+
+/// Instructions that keep deferred float checks pending: they have no
+/// effect, and the only one that can raise reports deferred failures first.
+pub(super) fn defers_finite_checks(instr: &SsaInstr) -> bool {
+    matches!(
+        instr,
+        SsaInstr::Line { .. }
+            | SsaInstr::TupleGet { .. }
+            | SsaInstr::ConsHead { .. }
+            | SsaInstr::ConsTail { .. }
+            | SsaInstr::Prim {
+                op: PrimOp::FloatArith(_)
+                    | PrimOp::FloatArithUnchecked(_)
+                    | PrimOp::FloatUnbox
+                    | PrimOp::FloatCmp(_),
+                fail: None,
+                ..
+            }
+    )
 }
 
 /// A guard failure is only an internal edge; a catch or try must see the exception fields.
