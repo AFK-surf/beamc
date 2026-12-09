@@ -76,3 +76,13 @@ Lake verifies declaration availability, elaboration, and the actual build.
 No `sorry`, `admit`, `native_decide`, `bv_decide`, custom `axiom`, `implemented_by`, `#eval`
 in proof files; every constant of `BeamcProofs.*` may only depend on `propext`,
 `Classical.choice`, `Quot.sound` (`scripts/audit.sh`, also run in CI).
+
+## Runtime assumptions (trusted, not proved)
+
+Statements about `beamrt` (not extracted) that compiler-side theorems rely on. Each entry
+names the statement, the checker or theorem that depends on it, and the runtime code that
+implements it. Add new runtime or cache assumptions here.
+
+| Id | Statement | Relied on by | Runtime implementation |
+|---|---|---|---|
+| R-GC-1 | The operands of every safepoint call — instruction safepoints (`CallBif`, `CallApply`, `CallFun`, `Send`, `Prim`, Term arithmetic / compare slow paths, …) and terminator safepoints (`Raise`, `TailCallApply`, `TailCallFun`, `TailCallBif`) — are either held as GC roots by the runtime (arguments in `ctx.x_regs[0..live_x]`, a raise reason as the pending exception) or fully consumed before any collection; a term operand passed outside `x_regs` (the `mod_val` / `fun_val` of `apply`, C arguments `m` / `f` of `resolve_mfa_impl`) must not be used after a GC. Operands are therefore not part of a safepoint's across-set, and a terminator safepoint's StackMap entry has no roots. **Known violation (native targets):** in `resolve_mfa_impl` a pending GC runs `gc::collect_at_call` before `resolve_call`, whose `undef` path for a non-atom M / F then builds the stack-trace frame from the possibly moved `m` / `f`; the Wasm path reports `undef` before collecting. To be closed by a separate `beamrt` fix; remove this note then. | `lower_rt::verify_lower_rt` (`crates/beamc-core/src/lower_rt/stackmap_check.rs`: roots are compared before an instruction's operands are added; terminator entries must have empty roots) | Roots: `crates/beamrt/src/gc.rs:1833` (`x_regs[0..live_x]`), `crates/beamrt/src/gc.rs:1332` (`collect_at_call`, `live_x = arity`), `crates/beamrt/src/exports.rs:1273` (`run_bif_xregs`), `crates/beamrt/src/gc.rs:6` (pending exception). Violation: `crates/beamrt/src/exports.rs:1338` (`resolve_mfa_impl`), `:1355` (`collect_at_call`), `:1363` (`resolve_call`), `:1245` (`undef` frame `make_tuple(p, &[m, f, ..])`), Wasm guard `:1346-1351`. |

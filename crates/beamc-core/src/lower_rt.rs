@@ -3335,6 +3335,7 @@ fn lower_split_function(split: &SsaFunction) -> Result<LowFunction, CompileError
         return Err(err("value used before definition on some path"));
     }
     let safepoints = compute_safepoints_w(&with_heap, &lv, &webs);
+    verify_lower_rt(&with_heap, &lv, &webs, &safepoints)?;
     Ok(LowFunction {
         ssa: with_heap,
         safepoints,
@@ -3392,3 +3393,7 @@ pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, C
         records: prog.records.clone(),
     })
 }
+
+mod stackmap_check;
+
+pub use stackmap_check::verify_lower_rt;
