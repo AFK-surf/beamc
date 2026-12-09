@@ -453,12 +453,12 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         "heap_size" => heap::make_int(out, process.heap.young.words() as i64),
         "min_bin_vheap_size" => heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
         "stack_size" => {
-            let sp = if process.ctx.saved_sp == 0 {
-                process.switch_sp
+            let sp = if process.ctx.saved_sp() == 0 {
+                process.switch_sp()
             } else {
-                process.ctx.saved_sp
+                process.ctx.saved_sp()
             };
-            heap::make_int(out, (process.stack_hi.saturating_sub(sp) / 8) as i64)
+            heap::make_int(out, (process.stack_hi().saturating_sub(sp) / 8) as i64)
         }
         "reductions" => heap::make_int_i128(out, i128::from(process.reductions)),
         "max_heap_size" => process.max_heap.as_map(out),

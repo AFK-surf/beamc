@@ -118,7 +118,7 @@ impl<T: Clear> TableLock<T> {
                         core::hint::spin_loop();
                         spins += 1;
                     } else {
-                        std::thread::yield_now();
+                        crate::sys::thread::yield_now();
                     }
                 }
             }

@@ -20,8 +20,9 @@ use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
-use std::thread::Thread;
-use std::time::{Duration, Instant};
+use crate::sys::thread::Thread;
+use crate::sys::clock::Instant;
+use std::time::Duration;
 
 // ------------------------------------------------------------------------------------------
 // Configuration & runtime singleton
@@ -45,7 +46,7 @@ impl Default for Config {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or_else(|| {
-                std::thread::available_parallelism()
+                crate::sys::thread::available_parallelism()
                     .map(|n| n.get())
                     .unwrap_or(4)
             });
@@ -400,7 +401,7 @@ pub fn start(config: Config) -> &'static Runtime {
     });
     if fresh {
         for i in 0..rt.schedulers.len() {
-            let h = std::thread::Builder::new()
+            let h = crate::sys::thread::Builder::new()
                 .name(format!("beamrt-sched-{i}"))
                 .stack_size(rt.config.os_stack)
                 .spawn(move || runtime().schedulers[i].run_loop())
@@ -971,7 +972,7 @@ pub struct Scheduler {
     urgent: AtomicUsize,
     sleeping: AtomicBool,
     /// True while this sleeping scheduler is parked inside `io_poller::poll_blocking()`
-    /// rather than `std::thread::park()`, so `wake()` interrupts it via `break_netpoll()`.
+    /// rather than `crate::sys::thread::park()`, so `wake()` interrupts it via `break_netpoll()`.
     netpoller: AtomicBool,
     /// Set by [`wake_spinner`] together with unparking this scheduler: the wake-up also handed
     /// it one `Runtime::spinners` slot (it starts spinning instead of being counted again).
@@ -1090,7 +1091,7 @@ fn should_skip_idle_spin(
 
 /// Computes the exact idle park duration for a scheduler with no immediately runnable work.
 /// Returns `None` when no timer, peer locality grace, or deferred large-block release is pending
-/// (allowing an indefinite event-driven `std::thread::park()` with zero periodic polling).
+/// (allowing an indefinite event-driven `crate::sys::thread::park()` with zero periodic polling).
 #[inline]
 fn compute_idle_park_wait(
     now_ms: u64,
@@ -1594,7 +1595,7 @@ impl Scheduler {
         crate::os_signals::block_on_scheduler().expect("block scheduler signals");
         // Publish thread handle before any `sleeping = true` / `park()` so an early wake can
         // never race with the spawning thread's `OnceLock::set`.
-        let _ = self.thread.set(std::thread::current());
+        let _ = self.thread.set(crate::sys::thread::current());
         SCHED_ID.with(|s| s.set(self.id));
         crate::nif::set_thread_type(crate::nif::ffi::ERL_NIF_THR_NORMAL_SCHEDULER);
         let mut mfa_cache = Box::new(crate::exports::fast_mfa::Cache::new());
@@ -1786,8 +1787,8 @@ impl Scheduler {
                                     idle_parked = true;
                                 } else if self.sleeping.load(Ordering::SeqCst) {
                                     match other {
-                                        Some(d) => std::thread::park_timeout(d),
-                                        None => std::thread::park(),
+                                        Some(d) => crate::sys::thread::park_timeout(d),
+                                        None => crate::sys::thread::park(),
                                     }
                                     did_park = true;
                                     idle_parked = true;
@@ -2037,7 +2038,7 @@ impl Scheduler {
                     std::hint::spin_loop();
                 }
                 if iter & 3 == 0 {
-                    std::thread::yield_now();
+                    crate::sys::thread::yield_now();
                 }
             } else {
                 for _ in 0..32 {
@@ -2110,15 +2111,15 @@ impl Scheduler {
         let mut solo_continuations = 0u8;
         loop {
             p.ctx.reds_left = abi::CONTEXT_REDS;
-            p.ctx.scheduler_ptr = self as *const Scheduler as *mut u8;
+            p.ctx.set_scheduler_ptr(self as *const Scheduler as *mut u8);
             p.yield_reason = Y_NONE;
             p.started = true;
             p.context_switches += 1;
             self.context_switches.fetch_add(1, Ordering::Relaxed);
             let system_monitor = crate::trace::system::schedule_in(p);
-            p.fast_mfa_cache = mfa_cache;
+            p.set_fast_mfa_cache(mfa_cache);
             unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
-            p.fast_mfa_cache = core::ptr::null_mut();
+            p.set_fast_mfa_cache(core::ptr::null_mut());
             if let Some(slice) = system_monitor {
                 slice.complete(p);
             }
@@ -2182,7 +2183,7 @@ impl Scheduler {
 #[inline]
 fn check_stack_overflow(p: &Process) {
     if let Some(s) = &p.stack {
-        if !s.sp_ok(p.switch_sp) {
+        if !s.sp_ok(p.switch_sp()) {
             eprintln!(
                 "beamrt: process <0.{}.0> overflowed its {} KiB stack reservation",
                 p.id,
@@ -2242,14 +2243,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             park_process(pr, runnable, None);
         }
         Y_DIRTY => {
-            let io = p.dirty.as_ref().map(|d| d.io).unwrap_or(false);
-            let rt = runtime();
-            let now = rt.now_ns();
-            if io {
-                rt.dirty_io.push(pr, now);
-            } else {
-                rt.dirty_cpu.push(pr, now);
-            }
+            let io = p.dirty.as_ref().is_some_and(|call| call.io);
+            enqueue_dirty_process(pr, io);
         }
         _ => {
             // Y_YIELD, Y_DIRTY_DONE, Y_NONE: runnable again.
@@ -2288,12 +2283,13 @@ fn reset_hibernating_process(p: &mut Process) {
     let ctx = p.ctx_ptr();
     if let Some(stack) = &p.stack {
         // The process has switched out and does not resume the abandoned stack.
-        p.switch_sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
-        p.ctx.stack_limit = ((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64;
+        let sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
+        p.ctx.set_stack_limit(((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64);
+        p.set_switch_sp(sp);
     }
-    p.ctx.saved_pc = 0;
-    p.ctx.saved_sp = 0;
-    p.ctx.catch_sp = core::ptr::null_mut();
+    p.ctx.set_saved_pc(0);
+    p.ctx.set_saved_sp(0);
+    p.ctx.set_catch_sp(core::ptr::null_mut());
     p.ctx.exc_class = abi::EXC_NONE;
     p.ctx.exc_reason = Eterm::NIL.0;
     p.ctx.exc_trace = Eterm::NIL.0;
@@ -2302,7 +2298,7 @@ fn reset_hibernating_process(p: &mut Process) {
     p.roots.clear();
     p.live_x = 1;
     p.trap = None;
-    p.resume_fn = 0;
+    p.set_resume_fn(0);
     p.resume_args = [0; 3];
     p.mbox.reset();
     if p.recv_timer.take().is_some() {
@@ -2422,8 +2418,8 @@ fn wake_process(c: &ProcRef) {
 
 fn current_scheduler(p: &Process) -> &'static Scheduler {
     let rt = runtime();
-    if !p.ctx.scheduler_ptr.is_null() {
-        let s = p.ctx.scheduler_ptr as *const Scheduler;
+    if !p.ctx.scheduler_ptr().is_null() {
+        let s = p.ctx.scheduler_ptr() as *const Scheduler;
         if rt.schedulers.iter().any(|x| std::ptr::eq(x, s)) {
             return unsafe { &*s };
         }
@@ -2513,9 +2509,15 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
+fn enqueue_dirty_process(pr: ProcRef, io: bool) {
+    let rt = runtime();
+    let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
+    pool.push(pr, rt.now_ns());
+}
+
 fn spawn_dirty_thread(io: bool, i: usize) {
     let name = format!("beamrt-dirty-{}-{i}", if io { "io" } else { "cpu" });
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name(name)
         .stack_size(runtime().config.os_stack)
         .spawn(move || {
@@ -2533,7 +2535,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 pool.wall_time[i].begin();
                 let p = unsafe { pr.proc_mut() };
                 pr.sh.state.store(ST_DIRTY_RUNNING, Ordering::Release);
-                p.ctx.scheduler_ptr = core::ptr::null_mut();
+                p.ctx.set_scheduler_ptr(core::ptr::null_mut());
                 p.yield_reason = Y_NONE;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
                 after_switch_out(pr, true);
@@ -2559,10 +2561,15 @@ extern "C" fn dirty_exec_impl(ctx: *mut ProcessCtx) -> u64 {
     }
 }
 
-/// Migrates the calling process to a dirty pool, runs `f` there, and migrates back.
-/// Must be called on the process stack (Rust-native body or a blocking helper).
+/// Runs a dirty process job. Native callers enter on the process stack so
+/// the dedicated pool can migrate the caller out and back.
 pub fn run_dirty(p: &mut Process, io: bool, f: Box<dyn FnOnce(&mut Process) -> u64 + Send>) -> u64 {
-    p.dirty = Some(DirtyCall { io, f, result: 0 });
+    dispatch_dirty_process(p, DirtyCall { io, f, result: 0 })
+}
+
+#[inline]
+fn dispatch_dirty_process(p: &mut Process, call: DirtyCall) -> u64 {
+    p.dirty = Some(call);
     p.yield_reason = Y_DIRTY;
     unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
     // Now on a dirty thread.
@@ -2636,7 +2643,7 @@ extern "C" fn rust_entry(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let f = match &mut p.entry {
         Entry::Rust(f) => f.take(),
-        Entry::Compiled(_) => None,
+        Entry::Compiled(_) | Entry::UserIo(_) => None,
     };
     if let Some(f) = f {
         let mut h = unsafe { Proc::from_raw(p) };
@@ -2669,6 +2676,7 @@ fn make_process(
     let code = match &entry {
         Entry::Compiled(c) => *c,
         Entry::Rust(_) => rust_entry as *const () as usize,
+        Entry::UserIo(_) => crate::stdio::user_entry as *const () as usize,
     };
     let stack = asm_ctx::alloc_stack(opts.stack_reserve);
     let proc = Process::new(id, entry, opts.min_heap, stack);
@@ -2693,7 +2701,7 @@ fn make_process(
     });
     let p = unsafe { cell.proc_mut() };
     let ctx = p.ctx_ptr();
-    p.switch_sp = unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) };
+    p.set_switch_sp(unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) });
     p.trap_exit = opts.trap_exit;
     p.mbox.set_data(opts.message_queue_data);
     if let Some(call) = opts.initial_call {
@@ -2757,6 +2765,20 @@ fn make_process(
         register_name(n, Eterm::from_pid(id));
     }
     (cell, mon)
+}
+
+/// Starts the standard I/O service with a process-owned continuation.
+pub(crate) fn spawn_user_io() -> Eterm {
+    let opts = SpawnOpts {
+        stack_reserve: crate::exports::COMPILED_STACK_RESERVE,
+        system: true,
+        ..Default::default()
+    };
+    let state = Entry::UserIo(Some(Box::new(crate::stdio::UserIo::new())));
+    let (cell, _) = make_process(state, &opts, None);
+    let pid = cell.pid();
+    enqueue(cell);
+    pid
 }
 
 /// Spawns a Rust-native process.
@@ -3415,7 +3437,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
         }
         Signal::InlineMsg(msg) => {
             if p.pending_exit.is_none() {
-                let avail = (p.ctx.heap_limit as usize).saturating_sub(p.ctx.heap_top as usize);
+                let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
                 let words = msg.words();
                 let owned = if p.mbox.data() == MessageQueueData::OnHeap
                     && p.max_heap.size() == 0
@@ -3791,7 +3813,7 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
 pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u64 {
     fetch_signals(p);
     if p.pending_exit.is_some() {
-        die_now(p);
+        return exit_helper(p);
     }
     if !ignore_msgs && p.mbox.has_unexamined() {
         return 1;
@@ -3888,17 +3910,36 @@ pub fn read_timer(tref: u64) -> Option<u64> {
 // Exit
 // ------------------------------------------------------------------------------------------
 
-/// Terminates the calling process now (never returns): unwinds a Rust-native body, or
-/// switches out for good from compiled code / OS-stack helpers.
-pub fn die_now(p: &mut Process) -> ! {
-    if let Some(r) = p.pending_exit.take() {
-        p.exit_reason = Some(r);
-    }
-    let sp = asm_ctx::current_sp();
-    if p.is_rust_native() && sp >= p.stack_lo && sp < p.stack_hi {
-        std::panic::resume_unwind(Box::new(KillToken));
+/// Records a terminal slice outcome. The reason is already owned by the
+/// process, so the scheduler can finalize it after the execution stack returns.
+pub(crate) fn mark_exit(p: &mut Process) {
+    if let Some(reason) = p.pending_exit.take() {
+        p.exit_reason = Some(reason);
     }
     p.yield_reason = Y_EXIT;
+}
+
+/// Terminal result of a helper. Native targets leave their process stack at
+/// this boundary. A stackless caller receives BLOCK and returns to its driver.
+pub(crate) fn exit_helper(p: &mut Process) -> u64 {
+    mark_exit(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    leave_process_stack(p);
+    #[cfg(target_arch = "wasm32")]
+    return BLOCK;
+}
+
+/// Terminates a stackful Rust `Proc` body and runs its destructors.
+pub fn die_now(p: &mut Process) -> ! {
+    mark_exit(p);
+    leave_process_stack(p)
+}
+
+fn leave_process_stack(p: &mut Process) -> ! {
+    let sp = asm_ctx::current_sp();
+    if matches!(p.entry, Entry::Rust(_)) && sp >= p.stack_lo() && sp < p.stack_hi() {
+        std::panic::resume_unwind(Box::new(KillToken));
+    }
     unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
     unreachable!("exited process resumed");
 }
@@ -4011,8 +4052,8 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     if let Some(s) = p.stack.take() {
         asm_ctx::free_stack(s);
     }
-    p.stack_lo = 0;
-    p.stack_hi = 0;
+    p.set_stack_lo(0);
+    p.set_stack_hi(0);
     rt.live_processes.fetch_sub(1, Ordering::Relaxed);
     USER_EXIT.ring();
     if let Some(tx) = EXIT_WAITERS
@@ -4302,14 +4343,14 @@ mod tests {
             let p = unsafe { pr.proc_mut() };
             p.started = true;
             p.yield_reason = Y_WAIT;
-            p.resume_fn = crate::exports::beamrt_recv_wait as *const () as usize;
+            p.set_resume_fn(crate::exports::beamrt_recv_wait as *const () as usize);
             p.resume_args[0] = Eterm::small(-1).0;
-            p.ctx.saved_pc = base + 8;
-            p.ctx.saved_sp = p.stack_hi - 32;
+            p.ctx.set_saved_pc(base + 8);
+            p.ctx.set_saved_sp(p.stack_hi() - 32);
             p.heap.young = heap::Block::new(next_heap_size(700_000));
-            p.ctx.heap_top = p.heap.young.start();
-            p.ctx.heap_limit = p.heap.young.end();
-            p.heap.high_water = p.ctx.heap_top as usize;
+            p.ctx.set_heap_top(p.heap.young.start());
+            p.ctx.set_heap_limit(p.heap.young.end());
+            p.heap.high_water = p.ctx.heap_top() as usize;
 
             let dead = heap::make_list(p, &vec![Eterm::small(9); 300_000]);
             let live = heap::make_list(p, &vec![Eterm::small(7); live_elements]);
@@ -4317,7 +4358,7 @@ mod tests {
             p.heap.last_live = 245_000;
             // The receiver's live term is in the stack map. The return slots are
             // zero for both x86-64 and AArch64 to end the frame walk.
-            let sp = p.ctx.saved_sp as *mut u64;
+            let sp = p.ctx.saved_sp() as *mut u64;
             unsafe {
                 sp.write(live.0);
                 sp.add(1).write(0);
@@ -4339,7 +4380,7 @@ mod tests {
                 p.heap.young.words(),
                 next_heap_size((4 * live_elements).max(16 * 1024))
             );
-            assert_eq!(p.ctx.heap_limit, p.heap.young.end());
+            assert_eq!(p.ctx.heap_limit(), p.heap.young.end());
             assert_eq!(p.ctx.x_regs[0], Eterm::NIL.0);
             let survivor = Eterm(unsafe { sp.read() });
             assert_eq!(survivor.proper_list_len(), Some(live_elements));
@@ -5615,10 +5656,10 @@ mod tests {
                 crate::max_heap::process_flag(p, Eterm::small(1000)).unwrap();
             }
             if !has_space {
-                p.ctx.heap_limit = p.ctx.heap_top;
+                p.ctx.set_heap_limit(p.ctx.heap_top());
             }
             let direct = mode == MessageQueueData::OnHeap && has_space && !has_max_heap;
-            let before = p.ctx.heap_top;
+            let before = p.ctx.heap_top();
             handle_signal(
                 p,
                 Signal::InlineMsg(InlineMessage::from_term(message).unwrap()),
@@ -5633,11 +5674,11 @@ mod tests {
             assert_eq!(owned.frag.is_empty(), direct);
             assert!(p.heap.overflow.is_empty());
             if direct {
-                assert_eq!(p.ctx.heap_top, unsafe { before.add(6) });
+                assert_eq!(p.ctx.heap_top(), unsafe { before.add(6) });
                 assert_eq!(p.heap.mso.len(), 1);
                 assert!(p.heap.binary_gc_due());
             } else {
-                assert_eq!(p.ctx.heap_top, before);
+                assert_eq!(p.ctx.heap_top(), before);
                 assert!(p.heap.mso.is_empty());
             }
         }
@@ -6123,10 +6164,10 @@ mod tests {
         assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, true));
 
         // 5. GC wanted (heap_limit lowered below heap_top).
-        let saved_limit = p.ctx.heap_limit;
-        p.ctx.heap_limit = p.ctx.heap_top;
+        let saved_limit = p.ctx.heap_limit();
+        p.ctx.set_heap_limit(p.ctx.heap_top());
         assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
-        p.ctx.heap_limit = saved_limit;
+        p.ctx.set_heap_limit(saved_limit);
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
 
         // 6. Pending exit.

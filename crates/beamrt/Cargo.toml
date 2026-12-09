@@ -13,6 +13,7 @@ all-bif-families = []
 
 [dependencies]
 beamc-core = { path = "../beamc-core" }
+beamc-wasm-abi = { path = "../beamc-wasm-abi" }
 # Pure-Rust regular expressions for `re` (no PCRE / C library on any target).
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf", "unicode"] }

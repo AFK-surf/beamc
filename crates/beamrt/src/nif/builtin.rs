@@ -32,7 +32,7 @@ pub fn integer<T: TryFrom<i128>>(term: Term) -> Result<T> {
 pub unsafe extern "C" fn load_resource<T: Send + Sync>(
     env: *mut ErlNifEnv,
     private: *mut *mut c_void,
-    _info: usize,
+    _info: Term,
 ) -> c_int {
     // The loader supplies a live load environment and a private-data slot.
     let ty = resource::open_type(
@@ -170,7 +170,7 @@ macro_rules! entry {
             ) -> ErlNifTerm {
                 let env = unsafe { &mut *env };
                 if argc != $arity {
-                    return $crate::nif::builtin::raise(env, "badarg") as ErlNifTerm;
+                    return $crate::nif::builtin::raise(env, "badarg");
                 }
                 let args = if argc == 0 {
                     &[]
@@ -179,8 +179,8 @@ macro_rules! entry {
                     unsafe { core::slice::from_raw_parts(argv.cast::<u64>(), argc as usize) }
                 };
                 match $handler(env, args) {
-                    Ok(term) => term as ErlNifTerm,
-                    Err(reason) => $crate::nif::builtin::raise(env, reason) as ErlNifTerm,
+                    Ok(term) => term,
+                    Err(reason) => $crate::nif::builtin::raise(env, reason),
                 }
             }
             ErlNifFunc {

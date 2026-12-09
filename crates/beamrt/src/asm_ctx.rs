@@ -166,29 +166,8 @@ const _: () = {
     check_direct(180, "erlang", "is_tuple", 1);
 };
 
-const STACK_MAP_FLAGS: i32 = libc::MAP_PRIVATE | libc::MAP_ANON | STACK_MAP_EXTRA;
 #[cfg(target_os = "linux")]
-const STACK_MAP_EXTRA: i32 = libc::MAP_NORESERVE;
-#[cfg(target_os = "macos")]
-const STACK_MAP_EXTRA: i32 = 0;
-#[cfg(target_os = "openbsd")]
-const STACK_MAP_EXTRA: i32 = libc::MAP_STACK;
-
-#[cfg(target_os = "linux")]
-const MADV_RELEASE: i32 = libc::MADV_DONTNEED;
-#[cfg(any(target_os = "macos", target_os = "openbsd"))]
-const MADV_RELEASE: i32 = libc::MADV_FREE;
-
-/// Pages of `[lo, hi)` currently resident (Linux `mincore`; diagnostics and tests).
-#[cfg(target_os = "linux")]
-pub fn resident_pages(lo: usize, hi: usize) -> usize {
-    let n = (hi - lo).div_ceil(4096);
-    let mut v = vec![0u8; n];
-    if unsafe { libc::mincore(lo as *mut core::ffi::c_void, hi - lo, v.as_mut_ptr()) } != 0 {
-        return 0;
-    }
-    v.iter().filter(|b| **b & 1 != 0).count()
-}
+pub use crate::sys::memory::resident_pages;
 
 /// A process stack: a fixed virtual reservation `[lo, hi)` inside a slab.
 pub struct Stack {
@@ -255,45 +234,7 @@ pub fn alloc_stack(reserve: usize) -> Stack {
         Some(s) => s,
         None => {
             let capacity = stacks_per_slab(reserve);
-            let len = reserve * capacity;
-            let base = unsafe {
-                libc::mmap(
-                    core::ptr::null_mut(),
-                    len,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    STACK_MAP_FLAGS,
-                    -1,
-                    0,
-                )
-            };
-            if base == libc::MAP_FAILED {
-                panic!(
-                    "beamrt: mmap of {len}-byte process stack slab failed: {}",
-                    std::io::Error::last_os_error()
-                );
-            }
-            let base = base as usize;
-            #[cfg(target_os = "linux")]
-            unsafe {
-                libc::madvise(base as *mut core::ffi::c_void, len, libc::MADV_NOHUGEPAGE)
-            };
-            #[cfg(target_os = "openbsd")]
-            let guard = {
-                let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-                assert!(page_size > 0 && (page_size as usize) < reserve);
-                let page_size = page_size as usize;
-                for i in 0..capacity {
-                    let addr = (base + i * reserve) as *mut core::ffi::c_void;
-                    if unsafe { libc::mprotect(addr, page_size, libc::PROT_NONE) } != 0 {
-                        let error = std::io::Error::last_os_error();
-                        unsafe { libc::munmap(base as *mut core::ffi::c_void, len) };
-                        panic!("beamrt: mprotect of process stack guard failed: {error}");
-                    }
-                }
-                page_size
-            };
-            #[cfg(not(target_os = "openbsd"))]
-            let guard = 0;
+            let (base, guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity);
             let slab = pool.slabs.len();
             pool.slabs.push(Slab {
                 base,
@@ -344,13 +285,7 @@ pub fn free_stack(s: Stack) {
         let base = slab.base;
         // `pools` stays locked until the pages are released (see above).
         SLAB_RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        unsafe {
-            libc::madvise(
-                base as *mut core::ffi::c_void,
-                reserve * capacity,
-                MADV_RELEASE,
-            )
-        };
+        unsafe { crate::sys::memory::release_stack_slab(base, reserve * capacity) };
     }
     drop(pools);
 }

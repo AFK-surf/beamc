@@ -50,10 +50,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "beamc-wasm-abi"
+version = "0.1.0"
+
+[[package]]
 name = "beamrt"
 version = "0.1.0"
 dependencies = [
  "beamc-core",
+ "beamc-wasm-abi",
  "fancy-regex",
  "libc",
  "memchr",

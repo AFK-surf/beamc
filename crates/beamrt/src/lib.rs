@@ -15,6 +15,7 @@
 //! and dirty CPU/IO pools for blocking work.
 #![allow(clippy::missing_safety_doc)]
 
+mod abi_slot;
 mod alloc_info;
 pub mod asm_ctx;
 pub mod atom;
@@ -64,6 +65,7 @@ pub mod scheduler;
 mod scheduler_diag;
 mod stackmap;
 pub mod stdio;
+mod sys;
 mod system_logger;
 pub mod term;
 mod trace;
@@ -72,3 +74,14 @@ mod zlib;
 pub use process::{Proc, ProcessCtx};
 pub use scheduler::{runtime, spawn_and_wait, spawn_rust, SpawnOpts};
 pub use term::Eterm;
+
+
+// The Wasm ABI crate has no dependencies. Assert its root kinds match the
+// existing precise walker where the runtime can see both contracts.
+const _: () = {
+    use beamc_core::abi::GcRootKind;
+    use beamc_wasm_abi::{ROOT_BINARY_MATCH_BASE, ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM};
+    assert!(ROOT_TAGGED_TERM == GcRootKind::TaggedTerm as u32);
+    assert!(ROOT_RAW_HEAP_PTR == GcRootKind::RawHeapPtr as u32);
+    assert!(ROOT_BINARY_MATCH_BASE == GcRootKind::BinaryMatchBase as u32);
+};

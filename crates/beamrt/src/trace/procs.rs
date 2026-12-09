@@ -83,8 +83,8 @@ static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp(fragment: &mut HeapFrag, flags: u32) -> Option<Eterm> {
     if flags & TIMESTAMP != 0 {
-        let us = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let us = crate::sys::clock::SystemTime::now()
+            .duration_since(crate::sys::clock::UNIX_EPOCH)
             .unwrap_or_default()
             .as_micros() as i64;
         return Some(heap::make_tuple(

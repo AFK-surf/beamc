@@ -12,6 +12,7 @@
 //! * `beamc_on_load_table`: x-entries of `-on_load` functions (run before the entry).
 //! * `beamc_prim_table`: `beamrt_prim` descriptors. `beamc_literals`: the literal area.
 
+use crate::abi_slot::{self, AbiUsize};
 use crate::exports::{CodeExportRows, CodeExports};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
@@ -51,19 +52,43 @@ pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
 pub struct ProgramDesc {
     pub magic: u64,
     pub text_len: u64,
-    pub code_start: usize,
-    pub atom_table: usize,
-    pub export_table: usize,
-    pub record_table: usize,
-    pub stackmap_table: usize,
-    pub pcln_table: usize,
-    pub on_load_table: usize,
-    pub prim_table: usize,
-    pub literals: usize,
-    pub xret: usize,
-    pub entry: usize,
+    pub code_start: AbiUsize,
+    pub atom_table: AbiUsize,
+    pub export_table: AbiUsize,
+    pub record_table: AbiUsize,
+    pub stackmap_table: AbiUsize,
+    pub pcln_table: AbiUsize,
+    pub on_load_table: AbiUsize,
+    pub prim_table: AbiUsize,
+    pub literals: AbiUsize,
+    pub xret: AbiUsize,
+    pub entry: AbiUsize,
     /// 0: `mod:fun()`; 1: `mod:fun(Argv)` (argv strings as charlists).
     pub entry_arity: u64,
+}
+
+impl ProgramDesc {
+    pub(crate) fn code_start(&self) -> usize { abi_slot::unpack(&self.code_start) }
+
+    pub(crate) fn atom_table(&self) -> usize { abi_slot::unpack(&self.atom_table) }
+
+    pub(crate) fn export_table(&self) -> usize { abi_slot::unpack(&self.export_table) }
+
+    pub(crate) fn record_table(&self) -> usize { abi_slot::unpack(&self.record_table) }
+
+    pub(crate) fn stackmap_table(&self) -> usize { abi_slot::unpack(&self.stackmap_table) }
+
+    pub(crate) fn pcln_table(&self) -> usize { abi_slot::unpack(&self.pcln_table) }
+
+    pub(crate) fn on_load_table(&self) -> usize { abi_slot::unpack(&self.on_load_table) }
+
+    pub(crate) fn prim_table(&self) -> usize { abi_slot::unpack(&self.prim_table) }
+
+    pub(crate) fn literals(&self) -> usize { abi_slot::unpack(&self.literals) }
+
+    pub(crate) fn xret(&self) -> usize { abi_slot::unpack(&self.xret) }
+
+    pub(crate) fn entry(&self) -> usize { abi_slot::unpack(&self.entry) }
 }
 
 /// Links the BIF families the descriptor lists and returns it with
@@ -78,10 +103,10 @@ pub struct ProgramDesc {
 /// then that many addresses of [`crate::bif::BifFamily`] statics); with
 /// `PROGRAM_DESC_FLAG_BUNDLE`, a sixteenth is the address of the program's `BundleDesc`,
 /// which is installed here too and the flag cleared.
-pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, RegisterError> {
+pub unsafe fn link_bif_families(d: *const ProgramDesc) -> Result<ProgramDesc, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
     let mut desc = *d;
-    if d.magic & PROGRAM_DESC_FLAG_BIF_FAMILIES == 0 {
+    if desc.magic & PROGRAM_DESC_FLAG_BIF_FAMILIES == 0 {
         return Err(RegisterError(
             "beamc_program_desc has an incompatible runtime family table version: \
              recompile with the beamc for this runtime"
@@ -89,15 +114,17 @@ pub unsafe fn link_bif_families(d: &ProgramDesc) -> Result<ProgramDesc, Register
         ));
     }
     desc.magic &= !PROGRAM_DESC_FLAG_BIF_FAMILIES;
-    let table = *(d as *const ProgramDesc).add(1).cast::<*const u64>();
+    let trailing = d.add(1).cast::<u64>();
+    let table = *trailing as usize as *const u64;
     let count = *table as usize;
-    let families =
-        core::slice::from_raw_parts(table.add(1).cast::<&'static crate::bif::BifFamily>(), count);
-    crate::bif::link_bif_families(families);
-    if d.magic & PROGRAM_DESC_FLAG_BUNDLE != 0 {
+    let addresses = core::slice::from_raw_parts(table.add(1), count);
+    crate::bif::link_bif_families_iter(
+        addresses.iter().map(|&address| &*(address as usize as *const crate::bif::BifFamily)),
+    );
+    if desc.magic & PROGRAM_DESC_FLAG_BUNDLE != 0 {
         desc.magic &= !PROGRAM_DESC_FLAG_BUNDLE;
         // The word after the family table's address.
-        let bundle = *(d as *const ProgramDesc).add(1).cast::<*const BundleDesc>().add(1);
+        let bundle = *trailing.add(1) as usize as *const BundleDesc;
         install_bundle(&*bundle)?;
     }
     Ok(desc)
@@ -175,6 +202,7 @@ const _: () = {
 
     assert!(size_of::<FunEntry>() == 40);
     assert!(offset_of!(FunEntry, code) == 0);
+    assert!(size_of::<AbiUsize>() == 8);
     assert!(offset_of!(FunEntry, module) == 8);
     assert!(offset_of!(FunEntry, name) == 16);
     assert!(offset_of!(FunEntry, arity) == 24);
@@ -381,7 +409,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
-    let pcln_header = d.pcln_table as *const TableHeader;
+    let pcln_header = d.pcln_table() as *const TableHeader;
     let line_flags = COMPACT_PCLN | PAGED_PCLN;
     let flags = (*pcln_header).extra & line_flags;
     let has_paged_pcln = flags == line_flags;
@@ -392,7 +420,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     if !packed_pcln && !non_paged_compact_pcln && (delta_pcln || paged_pcln != has_paged_pcln) {
         return Err(RegisterError("line table does not match the program descriptor version".into()));
     }
-    let stackmap_header = d.stackmap_table as *const TableHeader;
+    let stackmap_header = d.stackmap_table() as *const TableHeader;
     let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
         || ((delta_pcln || compact_metadata)
             && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS)
@@ -406,21 +434,21 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         RegisterError("stack map table does not match the program descriptor version".into())
     })?;
     // 1. Atoms: program ids are global ids.
-    let atom_extra = rd32(d.atom_table + offset_of!(TableHeader, extra));
+    let atom_extra = rd32(d.atom_table() + offset_of!(TableHeader, extra));
     if packed_startup && (atom_extra == PACKED_ATOMS || atom_extra == PACKED_ATOMS_DEFLATED_DIR) {
         packed_atoms::register(d)?;
     } else {
-        let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table);
+        let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table());
         // The encoder writes atom names from Rust Strings.
         let names = atom_bytes(atoms, strings).map(|bytes| core::str::from_utf8_unchecked(bytes));
         atom::register_static_program_atoms(names).map_err(RegisterError)?;
     }
 
     // 2. Publish native literal storage before any compiled entry point can run.
-    let record_header = &*(d.record_table as *const TableHeader);
+    let record_header = &*(d.record_table() as *const TableHeader);
     let literals = literals::register(d, record_header.extra, compact_metadata)?;
     // 3. Exports: borrow the sorted relative table, or index an older absolute table.
-    let export_header = &*(d.export_table as *const TableHeader);
+    let export_header = &*(d.export_table() as *const TableHeader);
     let compact_exports = export_header.extra & CODE_EXPORT_COMPACT_ENTRIES != 0;
     let reflected_exports = export_header.extra & CODE_EXPORT_REFLECTION != 0;
     let compact_rows = if compact_exports {
@@ -430,7 +458,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             ));
         }
         Some(
-            compact_export_rows(d.export_table, export_header)
+            compact_export_rows(d.export_table(), export_header)
                 .ok_or_else(|| RegisterError("invalid compact export directory".into()))?,
         )
     } else {
@@ -442,7 +470,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             return Err(RegisterError("packed reflection requires a packed startup descriptor".into()));
         }
         let offset = (export_header.extra & !CODE_EXPORT_FLAGS) as usize;
-        let (entries, len, data) = table(d.export_table + offset);
+        let (entries, len, data) = table(d.export_table() + offset);
         let local_funs = if export_header.extra & CODE_EXPORT_LOCAL_FUNS != 0 {
             let start = (data as usize + len).next_multiple_of(8);
             table::<LocalFunEntry>(start).0
@@ -464,15 +492,15 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         || reflection.is_some()
     {
         let rows = compact_rows
-            .unwrap_or_else(|| CodeExportRows::Legacy(table::<CodeExportEntry>(d.export_table).0));
+            .unwrap_or_else(|| CodeExportRows::Legacy(table::<CodeExportEntry>(d.export_table()).0));
         let code = CodeExports {
-            base: d.code_start,
+            base: d.code_start(),
             rows,
         };
         crate::exports::register_program_exports(code);
         (Some(code), &[][..])
     } else {
-        let (entries, _, _) = table::<ExportTableEntry>(d.export_table);
+        let (entries, _, _) = table::<ExportTableEntry>(d.export_table());
         crate::exports::register_absolute_exports(entries);
         (None, entries)
     };
@@ -487,7 +515,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             .map_err(|error| RegisterError(error.into()))?;
         (pcln, Cow::Borrowed(modules))
     } else {
-        let (rows, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table);
+        let (rows, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table());
         let modules = if module_count == 0 {
             // Older objects omit the module inventory.
             let unique: BTreeSet<_> = rows
@@ -509,10 +537,10 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         };
         (gc::PclnTable::Flat(rows), modules)
     };
-    gc::register_static_code_module(d.code_start, d.text_len as usize, stack_maps, pcln);
+    gc::register_static_code_module(d.code_start(), d.text_len as usize, stack_maps, pcln);
 
     // 5. Native record definitions + defaults.
-    let rt = d.record_table;
+    let rt = d.record_table();
     let rn = record_header.count as usize;
     let entries = rt + size_of::<TableHeader>();
     let fields_base = entries + size_of::<RecordTableEntry>() * rn;
@@ -550,10 +578,10 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         .write()
         .unwrap_or_else(|e| e.into_inner()) = Some(declarations);
     // 6. Primitive descriptors, `beamc_xret`.
-    crate::prim::set_prim_table(d.prim_table);
-    crate::exports::set_xret(d.xret);
+    crate::prim::set_prim_table(d.prim_table());
+    crate::exports::set_xret(d.xret());
     // 7. on_load functions.
-    let on = d.on_load_table;
+    let on = d.on_load_table();
     let on_load_format = (*(on as *const TableHeader)).extra;
     let otp_boot = on_load_format == ON_LOAD_OTP_BOOT_TABLE;
     let on_load = match on_load_format {
@@ -564,7 +592,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
                 .enumerate()
                 .map(|(i, row)| OnLoad {
                     module: Some(row.mod_atom),
-                    entry: d.code_start + row.xentry as usize,
+                    entry: d.code_start() + row.xentry as usize,
                     digest: otp_boot.then(|| {
                         *(extra.add(i * ON_LOAD_DIGEST_LEN) as *const [u8; ON_LOAD_DIGEST_LEN])
                     }),
@@ -577,7 +605,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
                 .iter()
                 .map(|&off| OnLoad {
                     module: None,
-                    entry: d.code_start + off as usize,
+                    entry: d.code_start() + off as usize,
                     digest: None,
                 })
                 .collect()
@@ -646,7 +674,7 @@ pub fn fun_owner(addr: usize) -> (Eterm, Eterm) {
 pub(crate) fn local_fun(code: usize, nfree: u32) -> Option<&'static LocalFunEntry> {
     let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
     let program = guard.as_ref()?;
-    let offset = u32::try_from(code.checked_sub(program.desc.code_start)?).ok()?;
+    let offset = u32::try_from(code.checked_sub(program.desc.code_start())?).ok()?;
     let rows = program.reflection?.local_funs;
     let index = rows
         .binary_search_by_key(&(offset, nfree), LocalFunEntry::key)
@@ -751,7 +779,7 @@ pub fn register_fun_entry(fe: &'static FunEntry) -> [u8; 16] {
     let mut uniq = [0u8; 16];
     uniq[0..4].copy_from_slice(&fe.uniq.to_be_bytes());
     uniq[4..8].copy_from_slice(&fe.index.to_be_bytes());
-    uniq[8..16].copy_from_slice(&(fe.code as u64).to_be_bytes());
+    uniq[8..16].copy_from_slice(&(fe.code() as u64).to_be_bytes());
     let key: FunLookupKey = (fe.module, fe.arity, fe.num_free, fe.index, uniq);
     let mut g = FUN_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
     let reg = g.get_or_insert_with(FunRegistry::default);
@@ -776,7 +804,7 @@ pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
     let mut uniq = [0u8; 16];
     uniq[0..4].copy_from_slice(&fe.uniq.to_be_bytes());
     uniq[4..8].copy_from_slice(&fe.index.to_be_bytes());
-    uniq[8..16].copy_from_slice(&(fe.code as u64).to_be_bytes());
+    uniq[8..16].copy_from_slice(&(fe.code() as u64).to_be_bytes());
     uniq
 }
 

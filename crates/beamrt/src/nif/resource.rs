@@ -133,10 +133,7 @@ pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
             return core::ptr::null_mut();
         }
         p.write(ResourceHdr {
-            offheap: OffHeapHeader {
-                refc: AtomicUsize::new(1),
-                destroy: destroy_resource,
-            },
+            offheap: OffHeapHeader::new(destroy_resource),
             rtype,
             size,
             owned_bytes: 0,
@@ -167,7 +164,7 @@ pub fn obj_of(hdr: *mut ResourceHdr) -> *mut c_void {
 /// `hdr` must be a live resource the caller holds a reference to.
 pub unsafe fn keep(hdr: *mut ResourceHdr) {
     // SAFETY: caller holds a reference.
-    unsafe { (*hdr).offheap.refc.fetch_add(1, Ordering::Relaxed) };
+    unsafe { (*hdr).offheap.refc().fetch_add(1, Ordering::Relaxed) };
 }
 
 /// Current refcount.
@@ -176,7 +173,7 @@ pub unsafe fn keep(hdr: *mut ResourceHdr) {
 /// `hdr` must be a live resource.
 pub unsafe fn refcount(hdr: *const ResourceHdr) -> usize {
     // SAFETY: caller holds a reference.
-    unsafe { (*hdr).offheap.refc.load(Ordering::Acquire) }
+    unsafe { (*hdr).offheap.refc().load(Ordering::Acquire) }
 }
 
 /// Decrements the refcount; runs the destructor and frees at zero.

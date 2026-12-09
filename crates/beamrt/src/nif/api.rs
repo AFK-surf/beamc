@@ -24,7 +24,7 @@ unsafe fn envr<'a, 'p>(env: *mut ErlNifEnv<'p>) -> &'a mut ErlNifEnv<'p> {
 
 #[inline]
 fn r(x: Term) -> ErlNifTerm {
-    x as ErlNifTerm
+    x
 }
 
 #[inline]
@@ -243,20 +243,19 @@ pub extern "C" fn enif_make_uint(_env: *mut ErlNifEnv, i: c_uint) -> ErlNifTerm 
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_long(env: *mut ErlNifEnv, i: c_long) -> ErlNifTerm {
-    if let Some(s) = beamc_core::abi::encode_small(i) {
-        return r(s);
-    }
-    r(envr(env).heap.int(i))
+    make_signed(env, i)
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_ulong(env: *mut ErlNifEnv, i: c_ulong) -> ErlNifTerm {
-    if i <= (i64::MAX >> beamc_core::abi::SMALL_SHIFT) as c_ulong {
-        return r(crate::term::Eterm::small(i as i64).0);
-    }
-    r(envr(env).heap.uint(i))
+    make_unsigned(env, i)
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_int64(env: *mut ErlNifEnv, i: i64) -> ErlNifTerm {
+    make_signed(env, i)
+}
+
+unsafe fn make_signed(env: *mut ErlNifEnv, i: impl Into<i64>) -> ErlNifTerm {
+    let i = i.into();
     if let Some(s) = beamc_core::abi::encode_small(i) {
         return r(s);
     }
@@ -264,6 +263,11 @@ pub unsafe extern "C" fn enif_make_int64(env: *mut ErlNifEnv, i: i64) -> ErlNifT
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_uint64(env: *mut ErlNifEnv, i: u64) -> ErlNifTerm {
+    make_unsigned(env, i)
+}
+
+unsafe fn make_unsigned(env: *mut ErlNifEnv, i: impl Into<u64>) -> ErlNifTerm {
+    let i = i.into();
     if i <= (i64::MAX >> beamc_core::abi::SMALL_SHIFT) as u64 {
         return r(crate::term::Eterm::small(i as i64).0);
     }
@@ -532,7 +536,7 @@ pub unsafe extern "C" fn enif_make_tuple(
 ) -> ErlNifTerm {
     let mut v = Vec::with_capacity(cnt as usize);
     for _ in 0..cnt {
-        v.push(args.next_arg::<usize>() as Term);
+        v.push(args.next_arg::<ErlNifTerm>());
     }
     r(envr(env).heap.tuple(&v))
 }
@@ -545,7 +549,7 @@ pub unsafe extern "C" fn enif_make_tuple_from_array(
     let s = if cnt == 0 {
         &[][..]
     } else {
-        core::slice::from_raw_parts(arr as *const Term, cnt as usize)
+        core::slice::from_raw_parts(arr, cnt as usize)
     };
     r(envr(env).heap.tuple(s))
 }
@@ -559,7 +563,7 @@ pub unsafe extern "C" fn enif_get_tuple(
     match heap::tuple_elems(t(tpl)) {
         Some(e) => {
             *arity = e.len() as c_int;
-            *array = e.as_ptr() as *const ErlNifTerm;
+            *array = e.as_ptr();
             1
         }
         None => 0,
@@ -573,7 +577,7 @@ pub unsafe extern "C" fn enif_make_list(
 ) -> ErlNifTerm {
     let mut v = Vec::with_capacity(cnt as usize);
     for _ in 0..cnt {
-        v.push(args.next_arg::<usize>() as Term);
+        v.push(args.next_arg::<ErlNifTerm>());
     }
     r(envr(env).heap.list(&v))
 }
@@ -586,7 +590,7 @@ pub unsafe extern "C" fn enif_make_list_from_array(
     let s = if cnt == 0 {
         &[][..]
     } else {
-        core::slice::from_raw_parts(arr as *const Term, cnt as usize)
+        core::slice::from_raw_parts(arr, cnt as usize)
     };
     r(envr(env).heap.list(s))
 }
@@ -751,9 +755,9 @@ pub unsafe extern "C" fn enif_alloc_binary(size: usize, bin: *mut ErlNifBinary) 
     match heap::BinBlob::alloc(size) {
         Some(blob) => {
             (*bin).size = size;
-            (*bin).data = (*blob).data;
+            (*bin).data = (*blob).data();
             (*bin).ref_bin = blob.cast();
-            (*bin).spare = [core::ptr::null_mut(); 2];
+            (*bin).set_source(0);
             1
         }
         None => 0,
@@ -767,9 +771,9 @@ pub unsafe extern "C" fn enif_realloc_binary(bin: *mut ErlNifBinary, size: usize
         let Some(blob) = heap::BinBlob::alloc(size) else {
             return 0;
         };
-        core::ptr::copy_nonoverlapping(old.as_ptr(), (*blob).data, old.len());
+        core::ptr::copy_nonoverlapping(old.as_ptr(), (*blob).data(), old.len());
         b.ref_bin = blob.cast();
-        b.data = (*blob).data;
+        b.data = (*blob).data();
         b.size = size;
         return 1;
     }
@@ -777,7 +781,7 @@ pub unsafe extern "C" fn enif_realloc_binary(bin: *mut ErlNifBinary, size: usize
     if !heap::BinBlob::realloc(blob, size) {
         return 0;
     }
-    b.data = (*blob).data;
+    b.data = (*blob).data();
     b.size = size;
     1
 }
@@ -798,10 +802,11 @@ pub unsafe extern "C" fn enif_inspect_binary(
     match heap::binary_data(t(term)) {
         Some((data, bits)) if bits % 8 == 0 => {
             let b = &mut *bin;
-            b.size = bits / 8;
+            let Ok(size) = usize::try_from(bits / 8) else { return 0 };
+            b.size = size;
             b.data = data as *mut u8;
             b.ref_bin = core::ptr::null_mut();
-            b.spare = [term as *mut c_void, core::ptr::null_mut()];
+            b.set_source(term);
             1
         }
         _ => 0,
@@ -836,11 +841,12 @@ pub unsafe extern "C" fn enif_make_binary(
         let blob = b.ref_bin as *mut heap::BinBlob;
         b.ref_bin = core::ptr::null_mut();
         let term = e.heap.refc_binary_owned(blob, b.data, b.size);
-        b.spare[0] = term as *mut c_void;
+        b.set_source(term);
         return r(term);
     }
-    if !b.spare[0].is_null() {
-        return b.spare[0] as ErlNifTerm;
+    let source = b.source();
+    if source != 0 {
+        return source;
     }
     match e.heap.try_binary(bytes(b.data as *const c_char, b.size)) {
         Some(t) => r(t),
@@ -996,10 +1002,10 @@ pub unsafe extern "C" fn enif_map_iterator_create(
     };
     let it = &mut *iter;
     it.map = map;
-    it.size = ks.len();
+    it.size = ks.len() as u64;
     it.idx = match entry {
         ERL_NIF_MAP_ITERATOR_FIRST => 1,
-        ERL_NIF_MAP_ITERATOR_LAST => ks.len(),
+        ERL_NIF_MAP_ITERATOR_LAST => it.size,
         _ => return 0,
     };
     it.u.ks = ks.as_ptr() as *mut ErlNifTerm;
@@ -1056,8 +1062,9 @@ pub unsafe extern "C" fn enif_map_iterator_get_pair(
     if it.idx == 0 || it.idx > it.size {
         return 0;
     }
-    *key = *it.u.ks.add(it.idx - 1);
-    *value = *it.u.vs.add(it.idx - 1);
+    let Ok(index) = usize::try_from(it.idx - 1) else { return 0 };
+    *key = *it.u.ks.add(index);
+    *value = *it.u.vs.add(index);
     1
 }
 
@@ -1551,6 +1558,26 @@ pub unsafe extern "C" fn enif_dynamic_resource_call(
     }
 }
 
+fn monitor_token(reference: [u32; 3], id: u64, owner: usize) -> ErlNifMonitor {
+    let mut token = ErlNifMonitor::default();
+    for (slot, word) in token.data[..12].as_chunks_mut::<4>().0.iter_mut().zip(reference) {
+        slot.copy_from_slice(&word.to_ne_bytes());
+    }
+    token.data[16..24].copy_from_slice(&id.to_ne_bytes());
+    token.data[24..32].copy_from_slice(&(owner as u64).to_ne_bytes());
+    token
+}
+
+#[cfg(test)]
+#[test]
+fn monitor_token_uses_fixed_width_slots() {
+    let token = monitor_token([3, 5, 7], (1 << 44) + 11, 0x1234_5678);
+    assert_eq!(token.data[..4], 3u32.to_ne_bytes());
+    assert_eq!(token.data[12..16], [0; 4]);
+    assert_eq!(token.data[16..24], ((1u64 << 44) + 11).to_ne_bytes());
+    assert_eq!(token.data[24..], 0x1234_5678u64.to_ne_bytes());
+}
+
 static MONITOR_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[no_mangle]
@@ -1564,14 +1591,8 @@ pub unsafe extern "C" fn enif_monitor_process(
     if (*(*hdr).rtype).callbacks().down.is_none() {
         return -1;
     }
-    let mut mon = ErlNifMonitor::default();
     let id = MONITOR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let w = new_ref_words();
-    mon.data[..4].copy_from_slice(&w[0].to_ne_bytes());
-    mon.data[4..8].copy_from_slice(&w[1].to_ne_bytes());
-    mon.data[8..12].copy_from_slice(&w[2].to_ne_bytes());
-    mon.data[16..24].copy_from_slice(&id.to_ne_bytes());
-    mon.data[24..32].copy_from_slice(&(hdr as u64).to_ne_bytes());
+    let mon = monitor_token(new_ref_words(), id, hdr as usize);
     resource::add_monitor(hdr, mon);
     if !hooks().monitor_process(hdr, t((*target_pid).pid), &mon) {
         resource::remove_monitor(hdr, &mon);

@@ -230,8 +230,8 @@ pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 fn now_ns() -> i128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    crate::sys::clock::SystemTime::now()
+        .duration_since(crate::sys::clock::UNIX_EPOCH)
         .map(|d| d.as_nanos() as i128)
         .unwrap_or(0)
 }
@@ -1004,7 +1004,7 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
         },
         Some("index") => match local {
             Some((fe, _)) => {
-                let index = crate::program::local_fun(fe.code, fe.num_free)
+                let index = crate::program::local_fun(fe.code(), fe.num_free)
                     .map_or(fe.index, |fun| fun.old_index);
                 Eterm::small(index as i64)
             }
@@ -1628,7 +1628,7 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
         Some("scheduler_wall_time") => crate::scheduler_diag::statistics(p, false),
         Some("scheduler_wall_time_all") => crate::scheduler_diag::statistics(p, true),
         Some("runtime") => {
-            let cpu = process_cpu_ms();
+            let cpu = crate::sys::clock::process_cpu_ms();
             two(p, cpu, 0)
         }
         Some("reductions" | "exact_reductions") => two(p, p.reductions as i64, 0),
@@ -1656,18 +1656,6 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
         _ => return Err(Exc::badarg()),
     })
-}
-
-fn process_cpu_ms() -> i64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: the out-pointer refers to a writable timespec.
-    if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts) } != 0 {
-        return 0;
-    }
-    ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000
 }
 
 static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);

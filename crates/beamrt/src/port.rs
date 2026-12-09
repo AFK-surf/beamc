@@ -11,6 +11,7 @@
 mod inet_gethost;
 mod ram_file;
 
+use crate::sys::fd as sys;
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::net::prim_inet::{Driver, Protocol};
@@ -43,7 +44,7 @@ fn spawn_child(mut command: Command) -> io::Result<Child> {
             spawner.clone()
         } else {
             let (send, receive) = mpsc::channel::<SpawnRequest>();
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("beamrt-spawner".into())
                 .spawn(move || {
                     for SpawnRequest {
@@ -74,46 +75,6 @@ fn spawn_child(mut command: Command) -> io::Result<Child> {
         })
         .map_err(|_| io::ErrorKind::BrokenPipe)?;
     receive.recv().map_err(|_| io::ErrorKind::BrokenPipe)?
-}
-
-mod sys {
-    use libc::{fcntl, F_GETFL, F_SETFL, O_NONBLOCK};
-    pub use libc::{
-        nfds_t, poll, pollfd, read, signal, write, EAGAIN, EINTR, POLLIN, POLLOUT, SIGPIPE, SIG_IGN,
-    };
-
-    /// Writes all of `data` to `fd` (blocking; retries `EINTR`, waits out `EAGAIN` with
-    /// poll(2) in case the descriptor was left non-blocking by someone else).
-    pub fn write_all(fd: i32, mut data: &[u8]) -> Result<(), i32> {
-        while !data.is_empty() {
-            let w = unsafe { write(fd, data.as_ptr().cast(), data.len()) };
-            if w > 0 {
-                data = &data[w as usize..];
-                continue;
-            }
-            let e = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-            if w < 0 && e == EINTR {
-                continue;
-            }
-            if w < 0 && e == EAGAIN {
-                let mut p = pollfd {
-                    fd,
-                    events: POLLOUT,
-                    revents: 0,
-                };
-                unsafe { poll(&mut p, 1, 100) };
-                continue;
-            }
-            return Err(e);
-        }
-        Ok(())
-    }
-    pub fn set_nonblocking(fd: i32) {
-        unsafe {
-            let fl = fcntl(fd, F_GETFL);
-            fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -389,12 +350,7 @@ impl PortTable {
 
 /// Ignores `SIGPIPE` process-wide (once). A `beamc` binary has no Rust `lang_start` doing
 /// it, and a write to a port whose program exited must fail with `EPIPE`, not kill the node.
-pub fn ignore_sigpipe() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| unsafe {
-        sys::signal(sys::SIGPIPE, sys::SIG_IGN);
-    });
-}
+pub use crate::sys::fd::ignore_sigpipe;
 
 fn table() -> &'static PortTable {
     static T: OnceLock<PortTable> = OnceLock::new();
@@ -416,7 +372,7 @@ fn wake_io() {
         let (r, w) = std::io::pipe().expect("port wake pipe");
         sys::set_nonblocking(r.as_raw_fd());
         sys::set_nonblocking(w.as_raw_fd());
-        std::thread::Builder::new()
+        crate::sys::thread::Builder::new()
             .name("beamrt-port-io".into())
             .spawn(move || io_loop(r))
             .expect("port I/O thread");
@@ -631,7 +587,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
                 _ => return Err(badopt()),
             };
         } else if k == a("line") {
-            o.line = Some(v.as_small().filter(|n| *n > 0).ok_or_else(badopt)? as usize);
+            o.line = Some(crate::bif::as_usize(v).ok().filter(|n| *n > 0).ok_or_else(badopt)?);
         } else if k == a("args") {
             if v.proper_list_len().is_none() {
                 return Err(badopt());
@@ -835,7 +791,7 @@ fn open_fd_port(
     t.insert(id, Arc::clone(&port));
     if let Some(fd) = fd_in {
         FD_READERS.fetch_add(1, Ordering::SeqCst);
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::sys::thread::Builder::new()
             .name(format!("beamrt-fd{fd}-reader"))
             .stack_size(256 << 10)
             .spawn(move || {
@@ -1027,10 +983,7 @@ pub(crate) fn demonitor(port: Eterm, reference: u64) -> bool {
 }
 
 /// Blocking `write_all` on an OS file descriptor (`Err(errno)` on failure, e.g. `EPIPE`).
-pub fn write_fd_all(fd: i32, data: &[u8]) -> Result<(), i32> {
-    ignore_sigpipe();
-    sys::write_all(fd, data)
-}
+pub use crate::sys::fd::write_fd_all;
 
 /// `{fd, In, _}` reader threads still able to deliver input.
 static FD_READERS: AtomicU64 = AtomicU64::new(0);

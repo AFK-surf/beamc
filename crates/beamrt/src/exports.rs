@@ -482,11 +482,11 @@ pub(crate) mod fast_mfa {
     #[repr(C)]
     pub(crate) struct Entry {
         pub(crate) key: u64,
-        pub(crate) xentry: usize, // BIF registry index when the key is tagged.
+        pub(crate) xentry: crate::abi_slot::AbiUsize, // BIF registry index when the key is tagged.
     }
 
     impl Entry {
-        const EMPTY: Self = Self { key: 0, xentry: 0 };
+        const EMPTY: Self = Self { key: 0, xentry: crate::abi_slot::pack(0) };
     }
 
     /// Owned by a normal scheduler. Only its currently executing process can
@@ -534,7 +534,7 @@ pub(crate) mod fast_mfa {
             }
             self.entries[index] = Entry {
                 key: packed | NIF,
-                xentry: nif_ptr,
+                xentry: crate::abi_slot::pack(nif_ptr),
             };
         }
 
@@ -555,10 +555,10 @@ pub(crate) mod fast_mfa {
             let entry = self.entries[index];
             if self.generation == generation {
                 if entry.key == packed {
-                    return CallResolution::Export(entry.xentry);
+                    return CallResolution::Export(crate::abi_slot::unpack(&entry.xentry));
                 }
                 if entry.key == (packed | BIF) {
-                    return CallResolution::Bif(entry.xentry);
+                    return CallResolution::Bif(crate::abi_slot::unpack(&entry.xentry));
                 }
             }
 
@@ -570,7 +570,7 @@ pub(crate) mod fast_mfa {
             let entry = match target {
                 CallResolution::Bif(index) if cacheable_bif(m, f) => Entry {
                     key: packed | BIF,
-                    xentry: index,
+                    xentry: crate::abi_slot::pack(index),
                 },
                 CallResolution::Export(xentry)
                     if xentry != 0
@@ -579,7 +579,7 @@ pub(crate) mod fast_mfa {
                         && m != crate::atom!("code")
                         && crate::on_load::is_available(m) =>
                 {
-                    Entry { key: packed, xentry }
+                    Entry { key: packed, xentry: crate::abi_slot::pack(xentry) }
                 }
                 _ => return target,
             };
@@ -810,7 +810,7 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     if p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
         gc::collect(p, need, false);
         if p.pending_exit.is_some() {
-            scheduler::die_now(p);
+            return scheduler::exit_helper(p);
         }
         if p.heap_free() < need {
             // The caller bump-allocates `need` words next: never let it write past the block.
@@ -822,7 +822,7 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         }
     }
     p.live_x = abi::CTX_X_REG_COUNT;
-    p.ctx.heap_top as u64
+    p.ctx.heap_top() as u64
 }
 crate::gc_thunk!(
     /// `beamrt_gc_alloc(ctx, need_words)`: guarantees `heap_top + need_words <= heap_limit`
@@ -845,31 +845,31 @@ const _: () = assert!(
 
 extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let limit = p.ctx.stack_limit as usize;
-    let min_limit = p.stack_lo.saturating_add(STACK_GUARD);
+    let limit = p.ctx.stack_limit() as usize;
+    let min_limit = p.stack_lo().saturating_add(STACK_GUARD);
     let avail = limit.saturating_sub(min_limit) & !15;
     let need_aligned = usize::try_from(need)
         .ok()
         .and_then(|n| n.checked_next_multiple_of(16));
     let Some(need_aligned) = need_aligned.filter(|&n| n <= avail) else {
-        if !p.ctx.sched_os_sp.is_null() && !p.is_rust_native() {
+        if !p.ctx.sched_os_sp().is_null() && !p.is_rust_native() {
             // beamc code does not check the result: the process cannot continue, so it
             // exits with `system_limit` (instead of running off its reservation).
             p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(
                 Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT),
             ));
-            scheduler::die_now(p);
+            return scheduler::exit_helper(p);
         }
         fail(p, Exc::system_limit());
         return 0;
     };
-    let used = (p.stack_hi & !15).saturating_sub(limit);
+    let used = (p.stack_hi() & !15).saturating_sub(limit);
     // Double the committed window while room remains, clamping to `avail` so `used > reserve/2`
     // can still commit the upper half of the virtual stack reservation instead of faulting early.
     let doubled = used.checked_next_multiple_of(16).unwrap_or(avail);
     let grow = need_aligned.max(doubled).min(avail);
     let new_limit = limit - grow;
-    p.ctx.stack_limit = new_limit as *mut u64;
+    p.ctx.set_stack_limit(new_limit as *mut u64);
     new_limit as u64
 }
 crate::os_thunk!(
@@ -1025,6 +1025,8 @@ pub(crate) fn bif_failure_with(
         bif::EXC_TRAP => p.yield_reason = Y_YIELD,
         bif::EXC_WAIT => p.yield_reason = Y_WAIT,
         bif::EXC_HIBERNATE => p.yield_reason = Y_HIBERNATE,
+        #[cfg(target_arch = "wasm32")]
+        bif::EXC_KILL => return scheduler::exit_helper(p),
         bif::EXC_FALLBACK => {
             debug_assert!(false, "EXC_FALLBACK must be handled in run_bif_xregs");
             let m = Eterm::from_atom(crate::atom::intern(entry.module));
@@ -1254,7 +1256,7 @@ pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, 
         // argument registers rather than the original `apply` arity.
         gc::collect_at_call(p, live_x as usize);
         if p.pending_exit.is_some() {
-            scheduler::die_now(p);
+            return scheduler::exit_helper(p);
         }
     }
     resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity)
@@ -1314,7 +1316,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         if let Some(nif) = crate::nif::lookup_export(key.0, key.1, key.2) {
             if crate::on_load::can_call_nif(m, p.pid()) {
                 if crate::on_load::is_available(m) {
-                    if let Some(cache) = unsafe { p.fast_mfa_cache.as_mut() } {
+                    if let Some(cache) = unsafe { p.fast_mfa_cache().as_mut() } {
                         cache.insert_nif(m, f, arity, Arc::as_ptr(nif) as usize);
                     }
                 }
@@ -1396,7 +1398,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         }
         // SAFETY: The normal scheduler publishes its cache only
         // while this process is executing on its thread.
-        let resolution = match unsafe { p.fast_mfa_cache.as_mut() } {
+        let resolution = match unsafe { p.fast_mfa_cache().as_mut() } {
             Some(cache) => cache.resolve(m, f, arity, key),
             None => lookup_target::<true>(key).1,
         };
@@ -1468,7 +1470,7 @@ fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     for i in 0..nfree {
         p.set_x(arity as usize + i, Eterm(fun.word(1 + i)));
     }
-    fe.code as u64
+    fe.code() as u64
 }
 fn badarity(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     let args: Vec<Eterm> = (0..arity as usize).map(|i| p.x(i)).collect();
@@ -1513,7 +1515,7 @@ pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
         .try_with(|cache| {
             let slot = &cache[hash & (FUN_CACHE_SIZE - 1)];
             if let Some(entry) = slot.get() {
-                if entry.code == code && entry.arity == arity && entry.num_free == nfree {
+                if entry.code() == code && entry.arity == arity && entry.num_free == nfree {
                     return entry;
                 }
             }
@@ -1546,7 +1548,7 @@ fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
             }
         };
         Box::leak(Box::new(FunEntry {
-            code,
+            code: crate::abi_slot::pack(code),
             module: module.0,
             name: name.0,
             arity,
@@ -1626,7 +1628,7 @@ pub(crate) extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
 fn recv_peek_after_signals(p: &mut Process) -> u64 {
     scheduler::fetch_signals(p);
     if p.pending_exit.is_some() {
-        scheduler::die_now(p);
+        return scheduler::exit_helper(p);
     }
     p.mbox.peek().map(|t| t.0).unwrap_or(NON_VALUE)
 }
@@ -1859,30 +1861,38 @@ crate::os_thunk!(
 // Spawn BIFs and the program entry point
 // ------------------------------------------------------------------------------------------
 
-/// Entry of processes spawned through `spawn(Fun)` / `spawn(M, F, Args)`: `x0` holds the
-/// fun or `{M, F, Args}`. Resolves the target like a dynamic call (x-entry, BIF or NIF) and
-/// runs it with the BEAM ABI on this process stack.
-extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
+/// Prepares the root call of a spawned process. Arguments are staged in the
+/// x registers before handing the target to the platform resolver.
+fn prepare_apply_entry(p: &mut Process) -> (CallTarget, u64) {
     let what = p.x(0);
-    let code = if what.is_fun() {
-        unsafe { beamrt_apply_fun_legacy(ctx, what.0, 0) }
-    } else {
-        let e = what.tuple_elems();
-        let (m, f, args) = (e[0], e[1], e[2]);
-        let n = args
-            .proper_list_len()
-            .unwrap_or(0)
-            .min(abi::CTX_X_MAX_ARGS - 1);
-        for (i, a) in args.list_iter().enumerate().take(n) {
-            p.set_x(i, a);
-        }
-        unsafe { beamrt_apply_mfa_legacy(ctx, m.0, f.0, n as u64) }
-    };
-    if code == 0 || code == BLOCK {
-        return NON_VALUE;
+    if what.is_fun() {
+        return (CallTarget::Fun(what), 0);
     }
-    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) }
+    let e = what.tuple_elems();
+    let (module, function, args) = (e[0], e[1], e[2]);
+    let n = args
+        .proper_list_len()
+        .unwrap_or(0)
+        .min(abi::CTX_X_MAX_ARGS - 1);
+    for (i, arg) in args.list_iter().enumerate().take(n) {
+        p.set_x(i, arg);
+    }
+    (CallTarget::Mfa(module, function), n as u64)
+}
+
+/// Entry of processes spawned through `spawn(Fun)` / `spawn(M, F, Args)`.
+extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
+    let (target, arity) = prepare_apply_entry(unsafe { from_ctx(ctx) });
+    let code = unsafe {
+        match target {
+            CallTarget::Fun(fun) => beamrt_apply_fun_legacy(ctx, fun.0, arity),
+            CallTarget::Mfa(module, function) => beamrt_apply_mfa_legacy(ctx, module.0, function.0, arity),
+        }
+    };
+    match code {
+        0 | BLOCK => NON_VALUE,
+        code => unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) },
+    }
 }
 
 /// OTP hibernate/0 parks the process while keeping its continuation and stack.
@@ -2074,17 +2084,11 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
         }
         Some("min_heap_size") => {
             // OTP rounds the requested size up to the next size of its heap ladder.
-            let words = value
-                .as_small()
-                .filter(|size| *size >= 0)
-                .ok_or_else(Exc::badarg)? as usize;
-            opts.min_heap = crate::process::next_heap_size(words)
+            let words = bif::as_usize(value)?;
+            opts.min_heap = crate::process::min_heap_floor(words).ok_or_else(Exc::badarg)?
         }
         Some("min_bin_vheap_size") => {
-            let words = value
-                .as_small()
-                .filter(|size| *size >= 0)
-                .ok_or_else(Exc::badarg)? as usize;
+            let words = bif::as_usize(value)?;
             opts.min_bin_vheap_size = Some(crate::process::binary_heap_floor(words))
         }
         Some("max_heap_size") => {
@@ -2286,51 +2290,82 @@ pub(crate) fn spawn_system_process(p: &mut Process, args: &[Eterm]) -> Result<Et
 }
 pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
     let n = a[2].as_small().ok_or_else(Exc::badarg)?;
+    let Ok(arity) = u32::try_from(n) else {
+        return Ok(Eterm::FALSE);
+    };
     Ok(Eterm::from_bool(
-        (lookup_export(a[0], a[1], n as u32).is_some() && crate::on_load::is_available(a[0]))
-            || bif::lookup(a[0], a[1], n as usize).is_some(),
+        (lookup_export(a[0], a[1], arity).is_some() && crate::on_load::is_available(a[0]))
+            || bif::lookup(a[0], a[1], arity as usize).is_some(),
     ))
 }
 
-/// Init process of a standalone executable: runs the `-on_load` functions, then the entry
-/// x-entry; returns its result (THE_NON_VALUE + pending exception on failure).
-extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
-    let Some(prog) = crate::program::current() else {
-        return NON_VALUE;
-    };
-    // Stock preloaded network modules are initialized by erl_init in OTP,
-    // so their on_load/0 is exported rather than declared as -on_load.
-    let network = ["prim_socket", "prim_net"].into_iter().filter_map(|name| {
-        let module = Eterm::from_atom(crate::atom::lookup(name)?);
-        let fun = Eterm::from_atom(crate::atom::lookup("on_load")?);
-        lookup_export(module, fun, 0)
-    });
-    let eager = prog.on_load.iter().filter(|_| !crate::on_load::enabled());
-    for entry in network.chain(eager.map(|hook| hook.entry)) {
-        let r = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) };
-        if r == NON_VALUE {
-            return r;
-        }
+/// Advances boot when a root call completes. A native driver calls the next
+/// x-entry immediately. A stackless driver can retain this state across slices.
+struct Boot {
+    program: crate::program::Program,
+    network: usize,
+    on_load: usize,
+    main_called: bool,
+}
+
+enum BootAction {
+    Call(usize),
+    Return(u64),
+}
+
+impl Boot {
+    fn new() -> Option<Self> {
+        Some(Self {
+            program: crate::program::current()?,
+            network: 0,
+            on_load: 0,
+            main_called: false,
+        })
     }
+
+    fn advance(&mut self, p: &mut Process, result: u64) -> BootAction {
+        if result == NON_VALUE || self.main_called {
+            return BootAction::Return(result);
+        }
+        let prog = &self.program;
+        // OTP's erl_init calls exported on_load/0 for the preloaded network
+        // modules. They come before the compiler's own on-load table.
+        const NETWORK: [&str; 2] = ["prim_socket", "prim_net"];
+        while let Some(name) = NETWORK.get(self.network) {
+            self.network += 1;
+            let Some(module) = crate::atom::lookup(name).map(Eterm::from_atom) else { continue };
+            let Some(fun) = crate::atom::lookup("on_load").map(Eterm::from_atom) else { continue };
+            if let Some(entry) = lookup_export(module, fun, 0) {
+                return BootAction::Call(entry);
+            }
+        }
+        if !crate::on_load::enabled() {
+            if let Some(hook) = prog.on_load.get(self.on_load) {
+                self.on_load += 1;
+                return BootAction::Call(hook.entry);
+            }
+        }
+        prepare_main_entry(p, prog);
+        self.main_called = true;
+        BootAction::Call(prog.desc.entry())
+    }
+}
+
+fn prepare_main_entry(p: &mut Process, prog: &crate::program::Program) {
     if prog.otp_boot {
         let module = crate::atom!("erts_code_purger");
         let start = crate::atom!("start");
         if lookup_export(module, start, 0).is_some() {
-            let p = unsafe { from_ctx(ctx) };
             let mfa = heap::make_tuple(p, &[module, start, Eterm::NIL]);
             scheduler::spawn_compiled(
                 apply_entry as *const () as usize,
                 &[mfa],
-                SpawnOpts {
-                    system: true,
-                    ..Default::default()
-                },
+                SpawnOpts { system: true, ..Default::default() },
                 Some(p),
             );
         }
     }
     if prog.desc.entry_arity == 1 {
-        let p = unsafe { from_ctx(ctx) };
         let args = PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let items: Vec<Eterm> = if crate::on_load::enabled() {
             args.iter()
@@ -2342,7 +2377,23 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
         let argv = heap::make_list(p, &items);
         p.set_x(0, argv);
     }
-    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, prog.desc.entry) }
+}
+
+/// Init process of a standalone executable. Runs on-load hooks, the entry
+/// function, and returns its result to the native process trampoline.
+extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
+    let Some(mut boot) = Boot::new() else {
+        return NON_VALUE;
+    };
+    let mut result = Eterm::OK.0;
+    loop {
+        match boot.advance(unsafe { from_ctx(ctx) }, result) {
+            BootAction::Call(entry) => {
+                result = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) };
+            }
+            BootAction::Return(result) => return result,
+        }
+    }
 }
 
 /// Program entry called by the `main` that `beamc-driver` links into every standalone
@@ -2359,7 +2410,7 @@ pub unsafe extern "C" fn beamrt_entry_main(
     argv: *const *const core::ffi::c_char,
     desc: *const crate::program::ProgramDesc,
 ) -> i32 {
-    let prog = match crate::program::link_bif_families(&*desc)
+    let prog = match crate::program::link_bif_families(desc)
         .and_then(|desc| crate::program::register(&desc))
     {
         Ok(prog) => prog,
@@ -2448,6 +2499,29 @@ mod resolve_call_tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         )
+    }
+
+    #[test]
+    fn spawn_heap_floors_do_not_wrap_at_the_address_width() {
+        let mut p = test_proc();
+        let mut opts = SpawnOpts::default();
+        let value = Eterm::small((1 << 32) + 1);
+        for flag in [crate::atom!("min_heap_size"), crate::atom!("min_bin_vheap_size")] {
+            let opt = heap::make_tuple(&mut p, &[flag, value]);
+            let result = spawn_option(&mut opts, opt);
+            if usize::BITS == 32 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap());
+                let actual = if flag == crate::atom!("min_heap_size") {
+                    opts.min_heap
+                } else {
+                    opts.min_bin_vheap_size.unwrap()
+                };
+                assert!(actual as u64 > (1u64 << 32));
+            }
+        }
+        assert!(crate::process::min_heap_floor(usize::MAX).is_none());
     }
 
     #[test]
@@ -2631,18 +2705,18 @@ mod resolve_call_tests {
     fn grow_stack_clamps_to_available_reservation_past_halfway() {
         let mut p = test_proc();
         let reserve = 64 * 1024;
-        p.stack_lo = 0x1000_0000;
-        p.stack_hi = p.stack_lo + reserve;
+        p.set_stack_lo(0x1000_0000);
+        p.set_stack_hi(p.stack_lo() + reserve);
         // Simulate already using > 50% of the virtual stack reservation (40 KiB of 64 KiB).
         let used = 40 * 1024;
-        p.ctx.stack_limit = (p.stack_hi - used) as *mut u64;
-        let expected_min = p.stack_lo + STACK_GUARD;
+        p.ctx.set_stack_limit((p.stack_hi() - used) as *mut u64);
+        let expected_min = p.stack_lo() + STACK_GUARD;
 
         // Doubling `used` (40 KiB) would overshoot `stack_lo + STACK_GUARD`, so `grow_stack_impl`
         // must clamp to the remaining available window instead of failing with `system_limit`.
         let new_limit = grow_stack_impl(&mut p.ctx, 256);
         assert_eq!(new_limit as usize, expected_min);
-        assert_eq!(p.ctx.stack_limit as usize, expected_min);
+        assert_eq!(p.ctx.stack_limit() as usize, expected_min);
         assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
 
         // Once the window is exhausted, requesting any more bytes must fail with `system_limit`.
@@ -2655,7 +2729,7 @@ mod resolve_call_tests {
         );
 
         // Extreme `need` near `u64::MAX` must not panic or wrap in alignment rounding.
-        p.ctx.stack_limit = (p.stack_hi - used) as *mut u64;
+        p.ctx.set_stack_limit((p.stack_hi() - used) as *mut u64);
         p.ctx.exc_class = abi::EXC_NONE;
         let overflow_limit = grow_stack_impl(&mut p.ctx, u64::MAX);
         assert_eq!(overflow_limit, 0);
@@ -2757,10 +2831,10 @@ mod resolve_call_tests {
         let fake_stack = [0u64; 8];
         let lo = fake_stack.as_ptr() as usize;
         let hi = lo + core::mem::size_of_val(&fake_stack);
-        p.stack_lo = lo;
-        p.stack_hi = hi;
-        p.ctx.saved_sp = hi - 16;
-        p.ctx.saved_pc = FAKE_PC_BASE;
+        p.set_stack_lo(lo);
+        p.set_stack_hi(hi);
+        p.ctx.set_saved_sp(hi - 16);
+        p.ctx.set_saved_pc(FAKE_PC_BASE);
 
         // Simulate re-entering `resolve_mfa_impl(ctx, erlang, apply, 2)` after `apply/2`
         // unwrapped a 3-argument target into `x_regs[0..3]` and blocked: `x_regs[2]` holds

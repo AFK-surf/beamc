@@ -7,7 +7,7 @@ use crate::process::Process;
 use crate::{gc, scheduler, Eterm};
 use std::sync::atomic::{fence, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use crate::sys::clock::Instant;
 
 const GC: u8 = 1;
 const MESSAGE_QUEUE: u8 = 2;
@@ -264,12 +264,12 @@ fn elapsed_ms(started: Instant) -> u64 {
 }
 
 fn gc_info(frag: &mut HeapFrag, p: &Process, timeout: Option<u64>) -> Eterm {
-    let young_top = p.ctx.heap_top as usize;
+    let young_top = p.ctx.heap_top() as usize;
     let young_start = p.heap.young.start() as usize;
     let old = p.heap.old.as_ref();
     let stack_words = p.stack.as_ref().map_or(0, |stack| {
-        if (stack.lo..stack.hi).contains(&p.ctx.saved_sp) {
-            (stack.hi - p.ctx.saved_sp) / 8
+        if (stack.lo..stack.hi).contains(&p.ctx.saved_sp()) {
+            (stack.hi - p.ctx.saved_sp()) / 8
         } else {
             0
         }
@@ -321,7 +321,7 @@ pub(crate) fn schedule_in(p: &Process) -> Option<Schedule> {
     }
     Some(Schedule {
         started: Instant::now(),
-        entry: p.ctx.saved_pc,
+        entry: p.ctx.saved_pc(),
         threshold,
     })
 }
@@ -342,7 +342,7 @@ impl Schedule {
             let time = info_pair(frag, atom!("timeout"), ms);
             let entry = location(frag, self.entry);
             let entry = heap::make_tuple(frag, &[atom!("in"), entry]);
-            let exit = location(frag, p.ctx.saved_pc);
+            let exit = location(frag, p.ctx.saved_pc());
             let exit = heap::make_tuple(frag, &[atom!("out"), exit]);
             heap::make_list(frag, &[time, entry, exit])
         });

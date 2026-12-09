@@ -71,7 +71,7 @@ fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
     EXITS
         .get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::channel::<(Eterm, u64)>();
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("inet-exit".into())
                 .spawn(move || {
                     for (port, serial) in rx {

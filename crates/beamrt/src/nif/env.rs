@@ -184,5 +184,5 @@ pub(crate) unsafe fn env_mut<'a, 'p>(env: *mut ErlNifEnv<'p>) -> Option<&'a mut 
 
 #[inline]
 pub(crate) fn t(x: ErlNifTerm) -> Term {
-    x as Term
+    x
 }

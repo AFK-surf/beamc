@@ -21,10 +21,6 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 
-#if !defined(__LP64__) && !defined(_LP64)
-#  error "beamrt supports LP64 targets only (x86-64 / AArch64)"
-#endif
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -36,7 +32,11 @@ extern "C" {
 #define ERL_NIF_VM_VARIANT "beam.vanilla"
 
 #ifndef SIZEOF_LONG
-#  define SIZEOF_LONG 8
+#  if defined(__wasm32__)
+#    define SIZEOF_LONG 4
+#  else
+#    define SIZEOF_LONG 8
+#  endif
 #endif
 
 /* Like OTP: 64-bit integers are `long` on LP64 targets, so `enif_get_int64` can map to
@@ -56,7 +56,13 @@ typedef ErlNapiSInt64 ErlNifSInt64;
 typedef ErlNapiUInt ErlNifUInt;
 typedef ErlNapiSInt ErlNifSInt;
 
+#if defined(__LP64__) || defined(_LP64)
 typedef ErlNifUInt ERL_NIF_TERM;
+#elif defined(__wasm32__)
+typedef uint64_t ERL_NIF_TERM;
+#else
+#  error "beamrt supports x86-64, AArch64 and wasm32"
+#endif
 typedef ERL_NIF_TERM ERL_NIF_UINT;
 
 typedef ErlNifSInt64 ErlNifTime;
@@ -125,7 +131,8 @@ typedef enum {
 
 typedef struct { ERL_NIF_TERM pid; } ErlNifPid;
 typedef struct { ERL_NIF_TERM port_id; } ErlNifPort;
-typedef struct { unsigned char data[sizeof(void *) * 4]; } ErlDrvMonitor;
+/* Opaque monitor token shared with the runtime. */
+typedef struct { unsigned char data[32]; } ErlDrvMonitor;
 typedef ErlDrvMonitor ErlNifMonitor;
 
 typedef void ErlNifOnHaltCallback(void *priv_data);
@@ -489,10 +496,12 @@ ERL_NIF_API int beamrt_register_static_nif(ErlNifEntry* (*init)(void));
     enif_select_x(ENV, E, ERL_NIF_SELECT_ERROR | ERL_NIF_SELECT_CUSTOM_MSG, OBJ, PID, MSG, MSG_ENV)
 
 /* LP64: the 64-bit variants are the long variants (as in OTP). */
+#if SIZEOF_LONG == 8
 #define enif_get_int64 enif_get_long
 #define enif_get_uint64 enif_get_ulong
 #define enif_make_int64 enif_make_long
 #define enif_make_uint64 enif_make_ulong
+#endif
 
 /* ---- Entry point -------------------------------------------------------- */
 

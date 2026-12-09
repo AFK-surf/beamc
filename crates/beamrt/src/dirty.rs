@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use crate::sys::clock::Instant;
+use std::time::Duration;
 
 const HANDOFF_IDLE: u8 = 0;
 const HANDOFF_WAITING: u8 = 1;
@@ -217,7 +218,7 @@ impl<T> DirtyQueue<T> {
                             // does not pin this worker for a full scheduling quantum.
                             claimed_spins = claimed_spins.wrapping_add(1);
                             if claimed_spins & 63 == 0 {
-                                std::thread::yield_now();
+                                crate::sys::thread::yield_now();
                             } else {
                                 std::hint::spin_loop();
                             }
@@ -253,7 +254,7 @@ impl<T> DirtyQueue<T> {
                                 std::hint::spin_loop();
                             }
                             if iter & 3 == 0 {
-                                std::thread::yield_now();
+                                crate::sys::thread::yield_now();
                             }
                         } else {
                             for _ in 0..4 {
@@ -281,7 +282,7 @@ impl<T> DirtyQueue<T> {
                         while self.handoff.state.load(Ordering::Acquire) != HANDOFF_READY {
                             wait_spins = wait_spins.wrapping_add(1);
                             if wait_spins & 63 == 0 {
-                                std::thread::yield_now();
+                                crate::sys::thread::yield_now();
                             } else {
                                 std::hint::spin_loop();
                             }

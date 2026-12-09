@@ -30,7 +30,7 @@ pub mod printf;
 pub mod resource;
 pub mod select;
 pub mod sync;
-pub mod sys;
+pub use crate::sys::nif as sys;
 
 use crate::process::Process;
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -168,7 +168,7 @@ impl DirtyPool {
                 DirtyKind::Cpu => format!("dirty_cpu_{}", i + 1),
                 DirtyKind::Io => format!("dirty_io_{}", i + 1),
             };
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name(name)
                 .spawn(move || {
                     set_thread_type(match kind {
@@ -701,7 +701,7 @@ fn install(
         env.load_priv = &mut priv_data;
         drop(reg);
         // SAFETY: calling the library's load callback per the erl_nif contract.
-        let rc = unsafe { load(&mut env, &mut priv_data, load_info as ErlNifTerm) };
+        let rc = unsafe { load(&mut env, &mut priv_data, load_info) };
         reg = registry().write().unwrap_or_else(|e| e.into_inner());
         if rc != 0 {
             return Err(NifLoadError::Load(rc));
@@ -927,33 +927,37 @@ struct SendPtr<T>(*mut T);
 // SAFETY: the caller blocks until the dirty job finishes, so the pointee is never shared concurrently.
 unsafe impl<T> Send for SendPtr<T> {}
 
+/// Calls a dirty NIF job synchronously from a caller outside the process
+/// migration path. Platform dispatch owns the wait for completion.
+fn call_on_dirty(kind: DirtyKind, job: impl FnOnce() -> Term + Send + 'static) -> Term {
+    let (send, receive) = mpsc::channel();
+    submit_dirty(kind, move || {
+        let _ = send.send(job());
+    });
+    receive.recv().expect("dirty scheduler returned")
+}
+
 fn invoke(env: &mut ErlNifEnv<'static>, fptr: NifFptr, args: &[Term], dirty: Option<DirtyKind>) -> Term {
     let argc = args.len() as c_int;
-    let argv = args.as_ptr() as *const ErlNifTerm;
-    match dirty {
-        None => {
-            let _g = if thread_type() == ERL_NIF_THR_UNDEFINED {
-                Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
-            } else {
-                None
-            };
-            // SAFETY: erl_nif calling convention.
-            unsafe { fptr(env, argc, argv) as Term }
-        }
-        Some(kind) => {
-            let (tx, rx) = mpsc::channel::<Term>();
-            let envp = SendPtr(env as *mut ErlNifEnv);
-            let argvp = SendPtr(argv as *mut ErlNifTerm);
-            submit_dirty(kind, move || {
-                let envp = envp;
-                let argvp = argvp;
-                // SAFETY: the submitting thread blocks on `rx` until this returns.
-                let r = unsafe { fptr(envp.0, argc, argvp.0) } as Term;
-                let _ = tx.send(r);
-            });
-            rx.recv().expect("dirty scheduler returned")
-        }
+    let argv = args.as_ptr();
+    if let Some(kind) = dirty {
+        let envp = SendPtr(env as *mut ErlNifEnv);
+        let argvp = SendPtr(argv.cast_mut());
+        return call_on_dirty(kind, move || {
+            let envp = envp;
+            let argvp = argvp;
+            // SAFETY: the call completes before the submitting thread
+            // accesses either borrowed pointer again.
+            unsafe { fptr(envp.0, argc, argvp.0) }
+        });
     }
+    let _guard = if thread_type() == ERL_NIF_THR_UNDEFINED {
+        Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
+    } else {
+        None
+    };
+    // SAFETY: erl_nif calling convention.
+    unsafe { fptr(env, argc, argv) }
 }
 
 /// Calls `nif` with `args` (which must stay valid for the call) on behalf of `caller`.
@@ -1074,7 +1078,7 @@ impl NifCall {
         // SAFETY: `words[..arity]` was initialized above and `env` stays live for the call.
         let result = unsafe {
             (nif.fptr)(&mut env, arity as c_int, words.as_ptr().cast())
-        } as Term;
+        };
         if env.has_exception() {
             return Ok(NifOutcome::Error(env.exception));
         }
@@ -1139,7 +1143,7 @@ impl NifCall {
             // for the duration of this invocation.
             let result = unsafe {
                 (self.fptr)(&mut env, args.len() as c_int, args.as_ptr().cast())
-            } as Term;
+            };
             if env.has_exception() {
                 return Some(NifOutcome::Error(env.exception));
             }
@@ -1278,7 +1282,7 @@ mod registry_tests {
         _priv_data: *mut *mut c_void,
         info: ErlNifTerm,
     ) -> c_int {
-        if info as Term == heap::NIL {
+        if info == heap::NIL {
             1
         } else {
             0

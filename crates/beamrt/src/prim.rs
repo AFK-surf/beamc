@@ -539,7 +539,7 @@ fn mc_state_with_off0(mc: Eterm) -> (BsMatchState, u64) {
     (
         BsMatchState {
             bin: orig.0,
-            base,
+            base: crate::abi_slot::pack(base),
             offset: off0 + pos,
             end: off0 + pos + rem,
         },
@@ -593,7 +593,7 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
     if kind == BSK_INTEGER && flags == 0 {
         let n = seg_bits(*args.get(1)?, unit)?;
         if n <= rem && (st.offset & 7) == 0 && matches!(n, 8 | 16 | 32 | 64) {
-            let ptr = unsafe { st.base.add((st.offset >> 3) as usize) };
+            let ptr = unsafe { st.base().add((st.offset >> 3) as usize) };
             let val: u64 = unsafe {
                 match n {
                     8 => *ptr as u64,
@@ -1224,7 +1224,7 @@ fn bs_match_string_fast(p: &Process, mut rd: Rd, nargs: usize) -> u64 {
         let start = (st.offset >> 3) as usize;
         let len = (bits >> 3) as usize;
         // SAFETY: `st.remaining() >= bits` guarantees `st.base[start..start + len]` is readable.
-        let slice = unsafe { core::slice::from_raw_parts(st.base.add(start), len) };
+        let slice = unsafe { core::slice::from_raw_parts(st.base().add(start), len) };
         if slice != &bytes[..len] {
             return 0;
         }
@@ -1232,7 +1232,7 @@ fn bs_match_string_fast(p: &Process, mut rd: Rd, nargs: usize) -> u64 {
         let mut i = 0u64;
         while i < bits {
             let n = (bits - i).min(8) as u32;
-            let have = binary::read_bits(st.base, st.offset + i, n);
+            let have = binary::read_bits(st.base(), st.offset + i, n);
             let want = (bytes[(i / 8) as usize] as u64) >> (8 - n);
             if have != want {
                 return 0;
@@ -1261,17 +1261,17 @@ fn bs_equal_fast(p: &Process, mut rd: Rd, nargs: usize) -> u64 {
         let off = (st.offset >> 3) as usize;
         // SAFETY: `st.remaining() >= bits` guarantees `bits / 8` bytes at `st.base + off` are readable.
         unsafe {
-            let ptr = st.base.add(off);
+            let ptr = st.base().add(off);
             match bits {
                 8 => *ptr as u64,
                 16 => u16::from_be_bytes(ptr.cast::<[u8; 2]>().read_unaligned()) as u64,
                 32 => u32::from_be_bytes(ptr.cast::<[u8; 4]>().read_unaligned()) as u64,
                 64 => u64::from_be_bytes(ptr.cast::<[u8; 8]>().read_unaligned()),
-                _ => binary::read_bits(st.base, st.offset, bits),
+                _ => binary::read_bits(st.base(), st.offset, bits),
             }
         }
     } else {
-        binary::read_bits(st.base, st.offset, bits)
+        binary::read_bits(st.base(), st.offset, bits)
     };
     if have != value {
         return 0;

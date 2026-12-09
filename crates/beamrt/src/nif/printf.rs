@@ -4,7 +4,8 @@
 
 #![allow(clippy::missing_safety_doc)]
 
-use super::heap::{self, Term};
+use super::ffi::ErlNifTerm;
+use super::heap;
 use super::sys;
 use core::ffi::{c_char, c_int, c_void, CStr, VaList};
 
@@ -76,7 +77,8 @@ pub unsafe fn format(fmt: &[u8], args: &mut VaList<'_>) -> Vec<u8> {
                 b'l' => len = if len == Len::L { Len::Ll } else { Len::L },
                 b'q' => len = Len::Ll,
                 b'L' => len = Len::BigL,
-                b'j' | b'z' | b't' => len = Len::Size,
+                b'j' => len = Len::Ll,
+                b'z' | b't' => len = Len::Size,
                 _ => break,
             }
             i += 1;
@@ -89,11 +91,13 @@ pub unsafe fn format(fmt: &[u8], args: &mut VaList<'_>) -> Vec<u8> {
         i += 1;
         match conv {
             b'T' => {
-                let t = args.next_arg::<usize>() as Term;
+                let t = args.next_arg::<ErlNifTerm>();
                 out.extend_from_slice(heap::format_term(t).as_bytes());
             }
             b'd' | b'i' => {
-                let wide = matches!(len, Len::L | Len::Ll | Len::Size);
+                let wide = len == Len::Ll
+                    || (len == Len::L && size_of::<core::ffi::c_long>() == 8)
+                    || (len == Len::Size && usize::BITS == 64);
                 spec.extend_from_slice(if wide { b"lld" } else { b"d" });
                 if wide {
                     emit(&mut out, &spec, Arg::I64(args.next_arg::<i64>()));
@@ -108,7 +112,9 @@ pub unsafe fn format(fmt: &[u8], args: &mut VaList<'_>) -> Vec<u8> {
                 }
             }
             b'u' | b'o' | b'x' | b'X' => {
-                let wide = matches!(len, Len::L | Len::Ll | Len::Size);
+                let wide = len == Len::Ll
+                    || (len == Len::L && size_of::<core::ffi::c_long>() == 8)
+                    || (len == Len::Size && usize::BITS == 64);
                 if wide {
                     spec.extend_from_slice(b"ll");
                 }

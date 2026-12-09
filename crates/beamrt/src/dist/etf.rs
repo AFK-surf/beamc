@@ -105,7 +105,7 @@ fn local_ext_salt() -> u64 {
         let mut s = std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15;
         let ptr = &SALT as *const _ as usize as u64;
         s ^= ptr.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        if let Ok(d) = crate::sys::clock::SystemTime::now().duration_since(crate::sys::clock::UNIX_EPOCH) {
             s ^= d.as_nanos() as u64;
         }
         // Final SplitMix64 avalanche.
@@ -706,7 +706,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         }
                     } else {
                         let raw = self.take(n)?;
-                        self.heap.bitstring(raw, (n - 1) * 8 + bits)
+                        self.heap.bitstring(raw, (n as u64 - 1) * 8 + bits as u64)
                     }
                 }
                 PID_EXT | NEW_PID_EXT => {

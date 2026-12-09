@@ -222,15 +222,14 @@ impl Int {
     }
     /// Arithmetic shift right (floor division by 2^n).
     pub fn shr(&self, n: u64) -> Int {
-        let words = (n / 64) as usize;
-        let bits = (n % 64) as u32;
-        if words >= self.mag.len() {
+        let Some(words) = usize::try_from(n / 64).ok().filter(|w| *w < self.mag.len()) else {
             return if self.neg {
                 Int::from_i64(-1)
             } else {
                 Int::zero()
             };
-        }
+        };
+        let bits = (n % 64) as u32;
         let mut v: Vec<u64> = Vec::with_capacity(self.mag.len() - words);
         let src = &self.mag[words..];
         let mut lost = self.mag[..words].iter().any(|&x| x != 0);
@@ -1023,6 +1022,15 @@ mod tests {
 
     fn int(s: &str) -> Int {
         Int::parse(s, 10).unwrap()
+    }
+
+    #[test]
+    fn arithmetic_right_shift_larger_than_the_address_space() {
+        let shift = (1u64 << 32) * 64;
+        let positive = Int::from_i64(123);
+        let negative = Int::from_i64(-123);
+        assert!(positive.shr(shift).is_zero());
+        assert_eq!(negative.shr(shift).to_string_radix(10), "-1");
     }
 
     #[test]

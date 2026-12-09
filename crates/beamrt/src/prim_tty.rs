@@ -1,11 +1,11 @@
 //! Built-in Unix NIFs for OTP 29's `prim_tty` module so `standard_error` and
 //! `prim_tty` boot cleanly without an external `prim_tty.so`.
 
+use crate::sys::tty;
 use crate::nif::builtin::{self, integer, ok};
 use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::{ErlNifEntry, ERL_NIF_DIRTY_JOB_IO_BOUND as IO};
 use crate::nif::heap::{self, Term};
-use std::io;
 
 struct Tty {
     ofd: i32,
@@ -49,9 +49,9 @@ fn enotsup(env: &mut ErlNifEnv) -> Result {
 
 fn parse_fd(term: Term) -> builtin::Result<i32> {
     match heap::atom_text(term) {
-        Some("stdin") => Ok(libc::STDIN_FILENO),
-        Some("stdout") => Ok(libc::STDOUT_FILENO),
-        Some("stderr") => Ok(libc::STDERR_FILENO),
+        Some("stdin") => Ok(tty::STDIN_FILENO),
+        Some("stdout") => Ok(tty::STDOUT_FILENO),
+        Some("stderr") => Ok(tty::STDERR_FILENO),
         _ => integer::<i32>(term).map_err(|_| "badarg"),
     }
 }
@@ -60,7 +60,7 @@ fn isatty(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let Ok(fd) = parse_fd(args[0]) else {
         return enotsup(env);
     };
-    let is_tty = unsafe { libc::isatty(fd) } == 1;
+    let is_tty = unsafe { tty::isatty(fd) } == 1;
     Ok(heap::mk_atom(if is_tty { "true" } else { "false" }))
 }
 
@@ -93,54 +93,19 @@ fn tty_encoding(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 fn tty_is_open(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let tty = unsafe { builtin::get_resource::<Tty>(env, &args[0]) }?;
     let fd = match heap::atom_text(args[1]) {
-        Some("read") => libc::STDIN_FILENO,
+        Some("read") => tty::STDIN_FILENO,
         Some("write") => tty.ofd,
         _ => return Err("badarg"),
     };
-    let open = unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1;
+    let open = tty::is_open(fd);
     Ok(heap::mk_atom(if open { "true" } else { "false" }))
 }
 
-fn write_all_fd(fd: i32, mut data: &[u8]) -> io::Result<()> {
-    while !data.is_empty() {
-        let written = unsafe { libc::write(fd, data.as_ptr().cast(), data.len()) };
-        if written < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            if err.kind() == io::ErrorKind::WouldBlock {
-                // `write_nif` runs on a dirty-IO thread; wait for writability if
-                // stdout/stderr is `O_NONBLOCK` instead of crashing `standard_error`.
-                let mut pfd = libc::pollfd {
-                    fd,
-                    events: libc::POLLOUT,
-                    revents: 0,
-                };
-                let rc = unsafe { libc::poll(&mut pfd, 1, -1) };
-                if rc < 0 {
-                    let poll_err = io::Error::last_os_error();
-                    if poll_err.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    return Err(poll_err);
-                }
-                continue;
-            }
-            return Err(err);
-        }
-        if written == 0 {
-            return Err(io::Error::from_raw_os_error(libc::EIO));
-        }
-        data = &data[written as usize..];
-    }
-    Ok(())
-}
 
 fn write_nif(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let tty = unsafe { builtin::get_resource::<Tty>(env, &args[0]) }?;
     let data = heap::iodata_bytes(args[1]).ok_or("badarg")?;
-    match write_all_fd(tty.ofd, &data) {
+    match crate::sys::fd::write_all_tty(tty.ofd, &data) {
         Ok(()) => Ok(heap::mk_atom("ok")),
         Err(e) => Ok(error(env, crate::os_error::atom_name(&e))),
     }
@@ -153,11 +118,9 @@ fn read_nif(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 
 fn tty_window_size(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let tty = unsafe { builtin::get_resource::<Tty>(env, &args[0]) }?;
-    let mut ws: libc::winsize = unsafe { core::mem::zeroed() };
-    let rc = unsafe { libc::ioctl(tty.ofd, libc::TIOCGWINSZ as _, &mut ws) };
-    if rc == 0 && ws.ws_col > 0 && ws.ws_row > 0 {
-        let cols = env.heap.int(i64::from(ws.ws_col));
-        let rows = env.heap.int(i64::from(ws.ws_row));
+    if let Some((cols, rows)) = tty::window_size(tty.ofd).filter(|(cols, rows)| *cols > 0 && *rows > 0) {
+        let cols = env.heap.int(i64::from(cols));
+        let rows = env.heap.int(i64::from(rows));
         let dims = env.heap.tuple(&[cols, rows]);
         Ok(ok(env, dims))
     } else {
@@ -176,7 +139,7 @@ fn wcwidth(env: &mut ErlNifEnv, _args: &[Term]) -> Result {
 }
 
 fn sizeof_wchar(env: &mut ErlNifEnv, _args: &[Term]) -> Result {
-    Ok(env.heap.int(size_of::<libc::wchar_t>() as i64))
+    Ok(env.heap.int(size_of::<tty::wchar_t>() as i64))
 }
 
 fn wcswidth(env: &mut ErlNifEnv, _args: &[Term]) -> Result {
@@ -219,7 +182,7 @@ mod tests {
         assert_eq!(entry.num_of_funcs, 20);
 
         let (mut reader, writer) = std::io::pipe().expect("pipe");
-        write_all_fd(writer.as_raw_fd(), b"hello stderr\n").expect("write_all_fd");
+        crate::sys::fd::write_all_tty(writer.as_raw_fd(), b"hello stderr\n").expect("write_all_fd");
         drop(writer);
         let mut received = Vec::new();
         reader.read_to_end(&mut received).expect("read");
@@ -239,7 +202,7 @@ mod tests {
         let payload = vec![b'x'; 512 * 1024];
         let expected = payload.clone();
         let t = std::thread::spawn(move || {
-            write_all_fd(wfd, &payload).expect("nonblocking write_all_fd");
+            crate::sys::fd::write_all_tty(wfd, &payload).expect("nonblocking write_all_fd");
             drop(writer);
         });
         let mut got = Vec::new();
@@ -250,9 +213,9 @@ mod tests {
 
     #[test]
     fn parse_fd_accepts_stdio_atoms_and_integers() {
-        assert_eq!(parse_fd(heap::mk_atom("stdin")), Ok(libc::STDIN_FILENO));
-        assert_eq!(parse_fd(heap::mk_atom("stdout")), Ok(libc::STDOUT_FILENO));
-        assert_eq!(parse_fd(heap::mk_atom("stderr")), Ok(libc::STDERR_FILENO));
+        assert_eq!(parse_fd(heap::mk_atom("stdin")), Ok(tty::STDIN_FILENO));
+        assert_eq!(parse_fd(heap::mk_atom("stdout")), Ok(tty::STDOUT_FILENO));
+        assert_eq!(parse_fd(heap::mk_atom("stderr")), Ok(tty::STDERR_FILENO));
         assert_eq!(parse_fd(heap::mk_atom("bogus")), Err("badarg"));
     }
 }

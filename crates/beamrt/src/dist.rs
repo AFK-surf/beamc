@@ -834,13 +834,13 @@ impl Connection {
         {
             let writer = Arc::clone(&writer);
             let stop = Arc::clone(&stop);
-            std::thread::Builder::new()
+            crate::sys::thread::Builder::new()
                 .name("beamrt_dist_tick".into())
                 .spawn(move || {
                     let step = Duration::from_millis(100);
                     let mut waited = Duration::ZERO;
                     while !stop.load(Ordering::Acquire) {
-                        std::thread::sleep(step);
+                        crate::sys::thread::sleep(step);
                         waited += step;
                         if waited >= tick {
                             waited = Duration::ZERO;
@@ -1008,9 +1008,9 @@ impl Connection {
             let m = self.pending.remove(i).expect("index");
             return Ok(adopt_message(m, heap));
         }
-        let deadline = std::time::Instant::now() + timeout;
+        let deadline = crate::sys::clock::Instant::now() + timeout;
         loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = deadline.saturating_duration_since(crate::sys::clock::Instant::now());
             if left.is_zero() {
                 return Err(DistError::Io(io::Error::new(
                     io::ErrorKind::TimedOut,

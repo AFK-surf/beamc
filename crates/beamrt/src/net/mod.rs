@@ -975,7 +975,7 @@ macro_rules! builtin_nif {
                         let Some(env) = env.as_mut() else { return 0 };
                         if argc != $arity || (argc != 0 && argv.is_null()) {
                             env.exception = super::atom("badarg");
-                            return env.exception as ErlNifTerm;
+                            return env.exception;
                         }
                         let argv: &[super::Term] = if argc == 0 {
                             &[]
@@ -992,7 +992,7 @@ macro_rules! builtin_nif {
                                 env.heap.tuple(&[super::atom("error"), super::atom(reason)]),
                             Err(super::Failure::Invalid(reason)) =>
                                 env.heap.tuple(&[super::atom("invalid"), super::atom(reason)]),
-                        }) as ErlNifTerm
+                        })
                     }
                     ErlNifFunc {
                         name: concat!($name, "\0").as_ptr().cast(),
