@@ -5,18 +5,9 @@ set_option maxHeartbeats 2000000
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 
-open Aeneas Aeneas.Std BeamcCore.Opt Lean
+open Aeneas Aeneas.Std BeamcCore.Opt
 open Spec FullMachine
 open BeamcProofs.Opt.Extracted
-
-local macro "liftLowering " field:ident : term =>
-  pure (mkIdent (mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftSsaExt
-    (`BeamcProofs.Sim.BeamToSsa.LiftSsaExt ++ field.getId)))
-
-local macro "unfold_lift " field:ident : tactic =>
-  let actual := mkIdent (mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftSsaExt
-    (`BeamcProofs.Sim.BeamToSsa.LiftSsaExt ++ field.getId))
-  `(tactic| unfold $actual:ident)
 
 /-- Accepted construction descriptors translate to the same FullSSA primitive
 at every PC, with the operands and ordinary failure PC from the function layout. -/
@@ -33,15 +24,8 @@ theorem binary_create_row {f : ssa.SsaFunction} {names : List String} {base pc :
       some (CoreToFullSsa.blockPc f base failure.val)⟩
     LiftSsaExt.instr names f base entry (.Prim dsts (.BsCreateBin unit segments) args (some failure))
       link = some (.reference block) ∧ lowerBlock (.reference block) pc = some block := by
-  have next := LiftSsaExt.continuation_some (base := base) found empty
-  have noHandler : LiftSsaExt.exceptionTarget f base failure = none := by
-    simp [LiftSsaExt.exceptionTarget, ordinary]
-  have notCall : (liftLowering callEdge) (.Prim dsts (.BsCreateBin unit segments) args (some failure)) =
-      none := rfl
-  refine ⟨?_, rfl⟩
-  simp only [LiftSsaExt.instr, notCall, CoreToFullSsa.instr, CoreToFullSsa.prim, recognized, next]
-  unfold_lift primitiveBlock
-  simp [noHandler]
+  exact ⟨LiftSsaExt.binary_create_instruction
+    (LiftSsaExt.primitiveWithOperands_of_prim _ recognized) found empty ordinary, rfl⟩
 
 def binaryCreateProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (unit : U32) (segments : alloc.vec.Vec ssa.BsSegment) (args : alloc.vec.Vec ssa.ValId)
@@ -61,16 +45,18 @@ def binaryCreateProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaB
 /-- Link a construction with arbitrary accepted descriptors and SSA argument
 slots. Both returns are present in the installed rows, and the ordinary
 failure continuation lands at PC 2. -/
-theorem binary_create_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+theorem binary_create_link_with_operands (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (external : Exports) (unit : U32) (segments : alloc.vec.Vec ssa.BsSegment)
     (args : alloc.vec.Vec ssa.ValId) (result onMiss : ssa.ValId) {translated : List BinSegment}
-    (recognized : LiftSsaExt.prim p.atom_table.val (.BsCreateBin unit segments) =
-      some (.reference (.bsCreateBin translated))) :
+    {operands : List FullSsa.Operand}
+    (projected : LiftSsaExt.primitiveWithOperands p.atom_table.val (.BsCreateBin unit segments)
+      (args.val.map (CoreToFullSsa.operand b.params.val)) =
+      some (.reference (.bsCreateBin translated), operands)) :
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,
       LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
-        some (.reference (.prim ⟨.bsCreateBin translated, args.val.map (CoreToFullSsa.operand b.params.val),
+        some (.reference (.prim ⟨.bsCreateBin translated, operands,
           [CoreToFullSsa.slot b.params.val result], some 2⟩)) ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 1⟩ =
         some (.reference (.control (.retMany [CoreToFullSsa.operand b.params.val result]))) ∧
@@ -89,11 +75,29 @@ theorem binary_create_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
   let code := { f with blocks := alloc.vec.Vec.from [entry, miss] (by scalar_tac) }
   have atMiss : code.blocks.val[failure.val]? = some miss := rfl
   have ordinary : LiftSsaExt.handlerAt code failure = none := rfl
-  have lowered := (binary_create_row (base := 0) (pc := 0) (entry := entry.params.val)
+  have lowered := LiftSsaExt.binary_create_instruction (base := 0) (entry := entry.params.val)
     (link := CoreToFullSsa.programLink core) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
-    (args := args) recognized atMiss rfl ordinary).1
+    (args := args) projected atMiss rfl ordinary
   exact singleton_primitive_branch_link (p := core) (f := code) (entry := entry) (miss := miss)
     (external := external) rfl rfl rfl rfl rfl rfl rfl lowered
+
+theorem binary_create_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (external : Exports) (unit : U32) (segments : alloc.vec.Vec ssa.BsSegment)
+    (args : alloc.vec.Vec ssa.ValId) (result onMiss : ssa.ValId) {translated : List BinSegment}
+    (recognized : LiftSsaExt.prim p.atom_table.val (.BsCreateBin unit segments) =
+      some (.reference (.bsCreateBin translated))) :
+    let core := binaryCreateProgram p f b unit segments args result onMiss
+    ∃ tables rows,
+      LiftSsaExt.program core external = some (.extended tables rows) ∧ LinkedFunctionRows core ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
+        some (.reference (.prim ⟨.bsCreateBin translated, args.val.map (CoreToFullSsa.operand b.params.val),
+          [CoreToFullSsa.slot b.params.val result], some 2⟩)) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 1⟩ =
+        some (.reference (.control (.retMany [CoreToFullSsa.operand b.params.val result]))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
+        some (.reference (.control (.retMany [CoreToFullSsa.operand b.params.val onMiss]))) :=
+  binary_create_link_with_operands p f b external unit segments args result onMiss
+    (LiftSsaExt.primitiveWithOperands_of_prim _ recognized)
 
 /-- The production order for a dynamic integer followed by a binary is
 value/size, then value/size. The segment units and four slots are arbitrary. -/

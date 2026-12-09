@@ -51,6 +51,33 @@ private def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
     else none
   | _, _ => none
 
+private def utfBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
+  match segment.kind, segment.flags.val with
+  | .Utf8, _ => some .utf8
+  | .Utf16, 0 => some (.utf16 .big)
+  | .Utf16, 2 => some (.utf16 .little)
+  | .Utf32, 0 => some (.utf32 .big)
+  | .Utf32, 2 => some (.utf32 .little)
+  | _, _ => none
+
+/-- The primitive table reads a value and a size for each non-string
+descriptor. A UTF descriptor discards its size, while the other
+descriptors retain their usual operand layout. -/
+def createBinWithUtf {α : Type} : List ssa.BsSegment → List α → Option (List BinSegment × List α)
+  | [], [] => some ([], [])
+  | [], _ :: _ => none
+  | segment :: tail, args => do
+    let (op, kept, remaining) ←
+      match segment.kind, args with
+      | .String, _ => (createBinSegment segment).map fun op => (op, [], args)
+      | _, value :: size :: rest =>
+        match utfBinSegment segment with
+        | some op => some (op, [value], rest)
+        | none => (createBinSegment segment).map fun op => (op, [value, size], rest)
+      | _, _ => none
+    let (suffix, operands) ← createBinWithUtf tail remaining
+    return (op :: suffix, kept ++ operands)
+
 private def getInteger (unit flags : U32) : Option Primitive :=
   match flags.val with
   | 0 => some (.reference (.bsGetInteger unit.val .big false))
@@ -147,6 +174,22 @@ theorem prim_create_literal_rejected {names : List String} {unit strUnit flags :
       then some (BinSegment.string (bytes.val.map fun byte => UInt8.ofNat byte.val)) else none) = none
     exact ite_eq_right invalid
   simp [prim, CoreToFullSsa.prim, segments, head]
+
+/-- Success carries the operands expected by FullSSA. Previously supported
+primitives use the original layout, and UTF construction adapts its sizes. -/
+def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List FullSsa.Operand) :
+    Option (Primitive × List FullSsa.Operand) :=
+  match prim names op with
+  | some translated => some (translated, args)
+  | none => do
+    let .BsCreateBin _ descriptors := op | none
+    let (segments, operands) ← createBinWithUtf descriptors.val args
+    return (Primitive.reference (.bsCreateBin segments), operands)
+
+@[simp] theorem primitiveWithOperands_of_prim {names : List String} {op : ssa.PrimOp}
+    {translated : Primitive} (args : List FullSsa.Operand) (known : prim names op = some translated) :
+    primitiveWithOperands names op args = some (translated, args) := by
+  simp [primitiveWithOperands, known]
 
 theorem prim_reference {names : List String} {op : ssa.PrimOp} {old : Spec.Prim}
     (existing : CoreToFullSsa.prim op = some old) :
@@ -342,11 +385,29 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
         | .GetException, [], none => some (.landing .tryHandler writes)
         | .CatchValue, [], none => some (.landing .catchHandler writes)
         | _, _, _ => do
-          let translated ← prim names op
+          let (translated, operands) ← primitiveWithOperands names op
+            (args.val.map (CoreToFullSsa.operand entry))
           let failure ← (coreLowering% continuation) f base fail
-          return primitiveBlock f base translated (args.val.map (CoreToFullSsa.operand entry))
-            writes fail failure
+          return primitiveBlock f base translated operands writes fail failure
       | _ => none
+
+/-- A translated binary construction uses its projected operands and the
+same ordinary failure continuation as the other bitstring primitives. -/
+theorem binary_create_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {unit : U32}
+    {descriptors : alloc.vec.Vec ssa.BsSegment} {segments : List BinSegment}
+    {dsts args : alloc.vec.Vec ssa.ValId} {edge : ssa.BlockId} {target : ssa.SsaBlock}
+    {operands : List FullSsa.Operand}
+    (projected : primitiveWithOperands names (.BsCreateBin unit descriptors)
+      (args.val.map (CoreToFullSsa.operand entry)) = some (.reference (.bsCreateBin segments), operands))
+    (found : f.blocks.val[edge.val]? = some target) (empty : target.params.val = [])
+    (ordinary : handlerAt f edge = none) :
+    instr names f base entry (.Prim dsts (.BsCreateBin unit descriptors) args (some edge)) link =
+      some (.reference (.prim ⟨.bsCreateBin segments, operands, dsts.val.map (CoreToFullSsa.slot entry),
+        some (CoreToFullSsa.blockPc f base edge.val)⟩)) := by
+  have next := continuation_some (base := base) found empty
+  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, projected, next,
+    primitiveBlock, exceptionTarget, ordinary]
 
 theorem landing_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (kind : HandlerKind)
