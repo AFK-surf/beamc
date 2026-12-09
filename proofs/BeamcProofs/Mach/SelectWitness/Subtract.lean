@@ -1,5 +1,6 @@
 import BeamcProofs.Mach.SelectWitness.Subtract.Blocks
 import BeamcProofs.Mach.SelectFunction
+import BeamcProofs.Mach.SelectBranchWitnessSelect
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -11,16 +12,6 @@ set_option cbv.maxSteps 2000000
 
 open WitnessFixture SubtractFixture
 open scoped BeamcProofs.Mach.SelectRefinement.SelectorEvaluation BeamcProofs.Mach.SelectRefinement.WitnessFixture
-
-section
-
-attribute [local cbv_opaque] mach.recolor
-
-open Lean Meta in
-local cbv_simproc ↓ recolorSubtractFixture (mach.recolor _ _ _ _ _ _ _) := fun e => do
-  let proof := mkApp (mkConst ``recolorSubtract) e.getAppArgs[6]!
-  let some (_, _, rhs) := (← inferType proof).eq? | return .rfl
-  return .step rhs proof
 
 open BeamcProofs.Sim (MState MachStep LabelAt machLTS cmpCond aluVal aluFlags)
 open BeamcProofs.Spec.Mach (Star)
@@ -96,13 +87,10 @@ theorem subtract_if_returns (m : MState) (entry : m.pc = 0) :
       MState.goto, zero]
 
 private def subtractEntryStart : mach.Sel :=
-  { subtractBlockStart with
-    ops := alloc.vec.Vec.new _
-    cold := alloc.vec.Vec.new _
-    save_off := alloc.vec.Vec.from (List.replicate 64 (-1)#i32) (by simp; scalar_tac) }
+  BranchWitness.initial
 
 private def subtractGrowCheck : List mach.MachOp :=
-  stackGrowCheck mach.X86_REGS (-40)#i32 4#u32 5#u32
+  BranchWitness.stackCheckRows
 
 private def subtractGrowCold : List mach.MachOp :=
   [.Label 4#u32, .GrowStack 8#u32, .Jmp 5#u32]
@@ -120,38 +108,34 @@ private theorem subtractEntryFastRun : mach.emit_entry_fast_return subtractEntry
   rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> conv_rhs => cbv
 
 private def subtractPrologue : mach.Sel :=
-  { subtractEntryFast with
-    ops := fixtureVec (subtractGrowCheck ++ [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8])
-      (by change 8 ≤ Usize.max; scalar_tac)
-    cold := fixtureVec subtractGrowCold (by change 3 ≤ Usize.max; scalar_tac)
-    next_label := 6#u32 }
+  BranchWitness.prologue
 
 private theorem subtractPrologueRun :
-    mach.emit_function_prologue subtractEntryStart = ok (.Ok 0#usize, subtractPrologue) := by
-  fixture_run
+    mach.emit_function_prologue subtractEntryStart = ok (.Ok 0#usize, subtractPrologue) :=
+  BranchWitness.prologueRun
 
 private theorem subtractPrologueRows : subtractPrologue.ops.val =
     subtractGrowCheck ++ [.FrameEnter 8#u32, .MovRR 1#u8 7#u8, .MovRR 0#u8 6#u8] := rfl
 
-private def subtractEntrySelected : mach.Sel :=
-  { subtractPrologue with
-    ops := fixtureVec (subtractGrowCheck ++ subtractBlockCode)
-      (by change 18 ≤ Usize.max; scalar_tac)
-    det := subtractLastBlockLive
-    cur_b := 1#usize
-    cur_k := 1#usize }
+private noncomputable def subtractEntrySelected : mach.Sel :=
+  BranchWitness.selected
 
 private theorem subtractEntrySelectRun :
     mach.select_function_blocks subtractPrologue subtractLive subtractSafepointRows 0#usize =
-      ok (.Ok subtractEntrySelected) := by fixture_run
+      ok (.Ok subtractEntrySelected) :=
+  BranchWitness.selectBlocksRun
 
 private theorem subtractEntryRawRows : subtractEntrySelected.ops.val =
-    subtractGrowCheck ++ subtractBlockCode := rfl
+    subtractGrowCheck ++ subtractBlockCode :=
+  congrArg alloc.vec.Vec.val BranchWitness.selectedOps
 
-private theorem subtractEntryColdRows : subtractEntrySelected.cold.val = subtractGrowCold := rfl
+private theorem subtractEntryColdRows : subtractEntrySelected.cold.val = subtractGrowCold :=
+  congrArg alloc.vec.Vec.val BranchWitness.selectedCold
 
 private theorem subtractOmitStack :
     omitStackGrowth 8#u32 subtractEntrySelected.ops subtractEntrySelected.cold = ok true := by
+  change omitStackGrowth 8#u32 BranchWitness.selected.ops BranchWitness.selected.cold = ok true
+  rw [BranchWitness.selectedOps, BranchWitness.selectedCold]
   fixture_run
 
 private def subtractMerged : alloc.vec.Vec mach.MachOp :=
@@ -159,7 +143,8 @@ private def subtractMerged : alloc.vec.Vec mach.MachOp :=
 
 private theorem subtractMergedRun :
     mach.merge_function_ops 8#u32 0#usize subtractEntrySelected.ops subtractEntrySelected.cold =
-      ok subtractMerged := by fixture_run
+      ok subtractMerged :=
+  BranchWitness.selectedMerge
 
 open BeamcProofs.Sim (effOp)
 open BeamcProofs.Sim.SsaToMach.MachLowerMoveEffects (applyMoveOps MoveExecutable)
@@ -194,12 +179,12 @@ private theorem subtractRawTargets :
   change 8 ≤ pc at inside
   change pc < 18 at beforeEnd
   interval_cases pc <;> rcases jump with read | ⟨_, read⟩ <;>
-    simp [subtractGrowCheck, stackGrowCheck, subtractBlockCode] at read
+    simp [subtractGrowCheck, BranchWitness.stackCheckRows, subtractBlockCode] at read
   have labelAt : label = 1#u32 := read.2.symm
   rw [labelAt] at hit
   have afterGrow : 5 ≤ k := by
     by_contra! early
-    interval_cases k <;> simp [LabelAt, subtractGrowCheck, stackGrowCheck, subtractBlockCode] at hit
+    interval_cases k <;> simp [LabelAt, subtractGrowCheck, BranchWitness.stackCheckRows, subtractBlockCode] at hit
   rw [LabelAt, List.getElem?_append_right (by simpa only [n] using afterGrow)] at hit
   rcases subtractBlockLabels hit with ⟨_, h⟩ | ⟨_, h⟩ | ⟨nine, _⟩
   · contradiction
@@ -268,7 +253,7 @@ theorem subtract_if_merged_from_entry (m : MState) (entry : m.pc = 0) :
       exact ⟨Or.inl (by unfold BeamcProofs.Sim.IsGpr; decide),
         Or.inl (by unfold BeamcProofs.Sim.IsGpr; decide)⟩
   have stackReg : subtractEntryStart.ri.sp = 4#u8 := by
-    simp [subtractEntryStart, subtractBlockStart, answerBlockSel, mach.X86_REGS]
+    simp [subtractEntryStart, BranchWitness.initial, mach.X86_REGS]
   rw [← stackReg]
   change ∃ last, Star (functionLTS subtractEntryStart.target subtractEntryStart.ri.sp subtractMerged.val)
     m [] last ∧ subtractMerged.val[last.pc]? = some (.FrameExit 8#u32) ∧
@@ -286,45 +271,41 @@ theorem subtract_if_merged_from_entry (m : MState) (entry : m.pc = 0) :
     change ready.regs = _ at registers
     refine ⟨last, trace, exitAt, retAt, ?_⟩
     rw [value, registers]
-    simp [subtractEntryStart, subtractBlockStart, answerBlockSel, mach.X86_REGS,
-      fragmentState, subtractEntryFast, subtractEntryLabelled, frameEffect, subtractCopyOps,
+    simp [subtractEntryStart, BranchWitness.initial, mach.X86_REGS,
+      fragmentState, BranchWitness.vec, alloc.vec.Vec.from_val, subtractEntryFast, subtractEntryLabelled, frameEffect, subtractCopyOps,
       applyMoveOps, effOp, MState.goto, MState.adv, MState.set, MState.setFlags]
   · intro state a b related
     exact related
 
-private theorem subtractMergedRows : subtractMerged.val = subtractBlockCode := rfl
-
-section
-
-attribute [local cbv_opaque] mach.emit_function_prologue mach.select_function_blocks
+-- Both inputs have the same plan and recolored allocation. Reuse the proof
+-- of the production selector for the witness with that allocation.
+private theorem subtractSelectionAgrees :
+    mach.select_function subtractProgram 0#usize .LinuxX86_64 subtractWitnesses
+      BranchWitness.flags false =
+    mach.select_function BranchWitness.subtractProgram 0#usize .LinuxX86_64
+      BranchWitness.subtractWitnesses BranchWitness.flags false := by
+  have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
+      subtractProgram.functions 0#usize = ok ⟨subtractFunc, alloc.vec.Vec.new _⟩ :=
+    BeamcProofs.Sim.vec_index_at _ _ _ rfl
+  simp only [mach.select_function, mach.select_function_with_match_ctx, read,
+    BranchWitness.atFunction, bind_ok, subtractLiveRun, subtractWebsRun,
+    BranchWitness.subtractLiveRun, BranchWitness.subtractWebsRun, allocateSubtract,
+    BranchWitness.allocateSubtract, core.result.Result.Insts.CoreOpsTry.branch]
+  change Std.bind (mach.make_plan subtractFunc webs _ .LinuxX86_64 subtractProgram.literals.deref false) _ =
+    Std.bind (mach.make_plan BranchWitness.subtractFunc BranchWitness.webs _
+      .LinuxX86_64 BranchWitness.subtractProgram.literals.deref false) _
+  rw [subtractPlanRun, bind_ok, BranchWitness.planRun, bind_ok]
+  have phantomRun : mach.phantom_values subtractFunc subtractPlan = ok BranchWitness.phantoms :=
+    BranchWitness.phantomRun
+  simp only [phantomRun, BranchWitness.phantomRun, bind_ok, recolorSubtract, BranchWitness.recolorRun]
+  rfl
 
 /-- The extracted production selector emits both arms and the
     validated allocation after register targeting and peephole cleanup. -/
 theorem select_subtract_if :
     mach.select_function subtractProgram 0#usize .LinuxX86_64 subtractWitnesses
-      (Slice.from [true] (by scalar_tac)) false = ok (.Ok subtractMach) := by
-  have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
-      subtractProgram.functions 0#usize = ok ⟨subtractFunc, alloc.vec.Vec.new _⟩ :=
-    BeamcProofs.Sim.vec_index_at _ _ _ rfl
-  simp only [mach.select_function, mach.select_function_with_match_ctx,
-    read, bind_ok, subtractLiveRun, subtractWebsRun, allocateSubtract,
-    core.result.Result.Insts.CoreOpsTry.branch]
-  change Std.bind (mach.make_plan subtractFunc webs _ .LinuxX86_64 subtractProgram.literals.deref false) _ = _
-  rw [subtractPlanRun, bind_ok]
-  simp only [recolorSubtract, bind_ok]
-  rcases System.Platform.numBits_eq with h | h
-  all_goals
-    have prologue := subtractPrologueRun
-    have blocks := subtractEntrySelectRun
-    conv_lhs at prologue => cbv
-    conv_lhs at blocks => cbv
-    conv_lhs => cbv
-    simp only [prologue, bind_ok]
-    conv_lhs => cbv
-    simp only [blocks, bind_ok]
-    (conv_lhs => cbv) <;> (first | rfl | (conv_rhs => cbv))
-
-end
+      (Slice.from [true] (by scalar_tac)) false = ok (.Ok subtractMach) :=
+  subtractSelectionAgrees.trans BranchWitness.selected_function
 
 /-- End-to-end witness using the actual selected Mach program. -/
 theorem subtract_if_selected_returns (m : MState) (entry : m.pc = 0) :
@@ -347,7 +328,5 @@ theorem subtract_if_selected_from_entry (m : MState) (entry : m.pc = 0) :
       last.regs 0 = if m.regs 7 = 0#64 then m.regs 6 else m.regs 6 - m.regs 2 := by
   obtain ⟨last, trace, retAt, value⟩ := subtract_if_returns m entry
   exact ⟨select_subtract_if, last, local_function_trace trace, retAt, value⟩
-
-end
 
 end BeamcProofs.Mach.SelectRefinement
