@@ -14,24 +14,37 @@ open BeamcProofs.Ssa (bind_eq_ok)
 intermediate program is taken from that execution. -/
 structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports)
-    (finishCheck : opt.OptRun → Exports → Prop := Finish.StaticInput) where
+    (finishCheck : opt.OptRun → Exports → Prop := Finish.StaticInput)
+    (inlineMode : InlineTco.CheckMode := .unchanged) where
   foldedCode : Program
   inlinedCode : Program
   preparedCode : Program
   foldLowered : CoreToFullSsa.program execution.foldChecked.p external = some foldedCode
   inlineLowered : CoreToFullSsa.program execution.inlineChecked.p external = some inlinedCode
   prepareLowered : CoreToFullSsa.program execution.prepared.p external = some preparedCode
-  inlineKeys : InlineTco.CheckedKeys execution.foldChecked
+  inlineKeys : inlineMode.inlineInput execution.foldChecked external
   fold : OptFold.StaticInput execution.begun external
-  inlineTco : InlineTco.StaticInput execution.foldChecked external
+  inlineTco : inlineMode.tcoInput execution.foldChecked external
   specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
   rounds : ScalarRounds.StaticInput execution.prepared external
   finish : ∀ {last}, ScalarRounds.ReachedFinish execution.prepared last → finishCheck last external
 
+abbrev RecordedInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports) :=
+  StaticInput execution external Finish.RecordedInput .recorded
+
+def StaticInput.withRecordedInline {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {stats : opt.OptStats} {execution : Execution p plan output stats} {external : Exports}
+    {finishCheck : opt.OptRun → Exports → Prop} (checked : StaticInput execution external finishCheck) :
+    StaticInput execution external finishCheck .recorded :=
+  { checked with
+    inlineKeys := InlineTco.CheckedKeys.recorded checked.inlineKeys
+    inlineTco := InlineTco.StaticInput.recorded checked.inlineTco checked.inlineKeys }
+
 def StaticInput.withRecordedFinish {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} {execution : Execution p plan output stats} {external : Exports}
-    (checked : StaticInput execution external) : StaticInput execution external Finish.RecordedInput :=
-  { checked with finish := fun reached => Finish.StaticInput.recorded (checked.finish reached) }
+    (checked : StaticInput execution external) : RecordedInput execution external :=
+  { checked.withRecordedInline with finish := fun reached => Finish.StaticInput.recorded (checked.finish reached) }
 
 theorem with_stats_of_plain {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
     (ran : opt.optimize_program p plan = ok (.Ok q)) :
@@ -52,7 +65,7 @@ structure StageHistory {p output : ssa.SsaProgram} {plan : witness.ProgramWitnes
   foldIndex : Usize
   fold : OptFold.History execution.begun.p execution.begun.fx execution.folded.p foldFacts foldIndex
   foldStages : OptFold.CleanupHistory fold
-  inlineTco : InlineTco.Execution execution.foldChecked execution.inlined
+  inlineTco : InlineTco.RecordedExecution execution.foldChecked execution.inlined
   last : opt.OptRun
   reached : ScalarRounds.ReachedFinish execution.prepared last
   rounds : ScalarRounds.FinishHistory execution.prepared last
@@ -75,7 +88,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
-    (checked : OptimizerPrefix.StaticInput execution external Finish.RecordedInput) :
+    (checked : OptimizerPrefix.RecordedInput execution external) :
     ∃ _ : OptimizerPrefix.StageHistory execution, ProductionOptStage contract source target := by
   have begun := (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
   obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
@@ -86,9 +99,9 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
   have sameFolded := Option.some.inj (foldedLowered.symm.trans foldCode)
   have inlineCode : CoreToFullSsa.program execution.inlined.p external = some checked.inlinedCode := by
     simpa only [Pipeline.checkpoint_preserves_program execution.inlineCheck] using checked.inlineLowered
-  obtain ⟨inlineRun⟩ := InlineTco.execution_of_run checked.inlineKeys execution.inlineRun
+  obtain ⟨inlineRun⟩ := InlineTco.recorded_execution_of_run execution.inlineRun
   have inlined : ProductionOptStage contract checked.foldedCode checked.inlinedCode :=
-    .ofInlineTcoExecution inlineRun checked.foldLowered inlineCode outside checked.inlineTco
+    .ofRecordedInlineTcoExecution inlineRun checked.foldLowered inlineCode outside checked.inlineKeys checked.inlineTco
   have afterSroa : CoreToFullSsa.program execution.specialized.p external = some checked.preparedCode := by
     simpa only [execution.prepared_program] using checked.prepareLowered
   obtain ⟨sroa, specs⟩ := ofOptSroaDualAbiStatic (contract := contract) execution.specializeRun
