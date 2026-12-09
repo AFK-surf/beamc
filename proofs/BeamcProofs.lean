@@ -228,6 +228,7 @@ import BeamcProofs.Opt.Extracted.LiftReceive
 import BeamcProofs.Opt.Extracted.NativeTco
 import BeamcProofs.Opt.Extracted.RemoveUnreachable
 import BeamcProofs.Opt.Extracted.RemoveUnreachableRegionStage
+import BeamcProofs.Opt.Extracted.FoldRemoveUnreachableRegion
 import BeamcProofs.Opt.Extracted.MergeBlocks
 import BeamcProofs.Opt.Extracted.ForwardRewrite
 import BeamcProofs.Opt.Extracted.RematConsts
