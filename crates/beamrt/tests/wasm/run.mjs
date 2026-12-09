@@ -8,8 +8,8 @@ import { WASI } from 'node:wasi';
 const [directory, mode, number, pressure] = process.argv.slice(2);
 const abi = await import(pathToFileURL(join(directory, 'fixture_abi.mjs')));
 const {
-  MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_REENTRANT,
-  STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK,
+  MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_ERROR, HOST_REENTRANT,
+  STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK, HOST_ABI_VERSION,
 } = abi;
 const timer = (delay) => (BigInt(delay) << 8n) | BigInt(WAIT_TIMER);
 const tag = (result) => Number(result & 255n);
@@ -53,11 +53,25 @@ function runReactor(scenario, stress) {
   let now = 1000n;
   const writes = [];
   const portCommands = [];
+  const portEvents = [];
   let callsRejected = 0;
   let held;
   let descriptor;
   let numberOfSteps = 0;
   const bytes = (ptr, len) => Buffer.from(new Uint8Array(wasm.memory.buffer, ptr, len));
+  // Every export rejects a call from inside an import and leaves its guard intact.
+  function assertReentryRejected(len) {
+    assert.equal(wasm.beamrt_wasm_init(descriptor), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_step(now, 1n), STEP_ERROR);
+    assert.equal(wasm.beamrt_wasm_alloc(len), 0);
+    assert.equal(wasm.beamrt_wasm_free(held, 1), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_deliver(wasm.fixture_owner(), held, 1), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_exit_code(), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_set_stress(0), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_abi_version(), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_port_exit(wasm.fixture_port(), 0), HOST_REENTRANT);
+    assert.equal(wasm.beamrt_wasm_setenv(held, 1, 0), HOST_REENTRANT);
+  }
   const imports = {
     beamrt_host: {
       monotonic_ms: () => now,
@@ -70,20 +84,27 @@ function runReactor(scenario, stress) {
         }
         assert.equal(fd, 1);
         writes.push(content);
-        assert.equal(wasm.beamrt_wasm_init(descriptor), HOST_REENTRANT);
-        assert.equal(wasm.beamrt_wasm_step(now, 1n), STEP_ERROR);
-        assert.equal(wasm.beamrt_wasm_alloc(len), 0);
-        assert.equal(wasm.beamrt_wasm_free(held, 1), HOST_REENTRANT);
-        assert.equal(wasm.beamrt_wasm_deliver(wasm.fixture_owner(), held, 1), HOST_REENTRANT);
-        assert.equal(wasm.beamrt_wasm_exit_code(), HOST_REENTRANT);
-        assert.equal(wasm.beamrt_wasm_set_stress(0), HOST_REENTRANT);
+        assertReentryRejected(len);
         ++callsRejected;
         return len;
       },
+      port_open(port, ptr, len) {
+        portEvents.push(['open', port, bytes(ptr, len).toString()]);
+        assertReentryRejected(len);
+        return HOST_OK;
+      },
       port_command(port, ptr, len) {
         portCommands.push([port, bytes(ptr, len).toString()]);
+        portEvents.push(['command', port]);
         assert.equal(wasm.beamrt_wasm_step(now, 1n), STEP_ERROR);
         return HOST_OK;
+      },
+      port_closed(port) {
+        portEvents.push(['closed', port]);
+        assertReentryRejected(1);
+      },
+      random_bytes() {
+        throw new Error('the fixture does not use random bytes');
       },
     },
   };
@@ -118,6 +139,8 @@ function runReactor(scenario, stress) {
   }
 
   descriptor = wasm.fixture_select(scenario);
+  assert.equal(wasm.beamrt_wasm_abi_version(), HOST_ABI_VERSION);
+  assert.equal(wasm.beamrt_wasm_port_exit(1n, 0), HOST_ERROR, 'no port before init');
   assert.equal(wasm.beamrt_wasm_set_stress(stress), HOST_OK);
   assert.equal(wasm.beamrt_wasm_init(descriptor), HOST_OK);
   assert.equal(phase(), 0);
@@ -148,9 +171,13 @@ function runReactor(scenario, stress) {
     deliver(wasm.fixture_name(), 'named');
     assert.equal(untilIdleOrTimer(), BigInt(IDLE));
     assert.equal(phase(), 5);
-    assert.deepEqual(portCommands, [[wasm.fixture_port(), 'host command']]);
-    deliver(wasm.fixture_port(), 'host reply');
+    const port = wasm.fixture_port();
+    assert.deepEqual(portCommands, [[port, 'host command']]);
+    deliver(port, 'host reply');
     result = untilIdleOrTimer();
+    // port_close/1 notifies the host once, after the command, and ends the port.
+    assert.deepEqual(portEvents, [['open', port, 'fixture'], ['command', port], ['closed', port]]);
+    assert.equal(wasm.beamrt_wasm_port_exit(port, 0), HOST_ERROR, 'closed port');
   } else {
     result = untilIdleOrTimer();
     if (scenario === 1) {
@@ -164,6 +191,7 @@ function runReactor(scenario, stress) {
   }
   assert.equal(result, BigInt(EXITED));
   assert.equal(wasm.beamrt_wasm_exit_code(), 0);
+  assert.equal(wasm.beamrt_wasm_abi_version(), HOST_ABI_VERSION, 'guard released');
   assert.equal(phase(), 100);
   assert.equal(new Uint8Array(wasm.memory.buffer, held, 1)[0], 43);
   assert.equal(wasm.beamrt_wasm_free(held, 1), HOST_OK);

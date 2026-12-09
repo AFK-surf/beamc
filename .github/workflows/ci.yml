@@ -118,6 +118,9 @@ jobs:
             --runtime target/wasm32-unknown-unknown/release/libbeamrt.a \
             -o examples/wasm-workers/guest.wasm examples/wasm-workers/guest.beam
           node examples/wasm-workers/test.mjs
+      - name: Host ABI v2 and adaptive initial memory
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/test-beamc-wasm-host-abi.py --no-build
       - name: Static C NIF and core differential corpus
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |

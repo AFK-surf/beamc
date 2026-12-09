@@ -1,8 +1,11 @@
 pub(crate) mod clock;
+#[cfg(not(target_os = "wasi"))]
+pub(crate) mod env;
 pub(crate) mod errno;
 pub(crate) mod fd;
 pub(crate) mod memory;
 pub mod nif;
+pub(crate) mod random;
 
 pub(crate) mod tty {
     pub(crate) use super::fd::{STDERR_FILENO, STDIN_FILENO, STDOUT_FILENO};

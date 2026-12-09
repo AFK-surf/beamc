@@ -3,7 +3,8 @@
 
 main() ->
     Port = erlang:open_port({host, "example"}, [binary]),
-    true = erlang:port_command(Port, <<0>>),
+    Greeting = list_to_binary(os:getenv("GREETING", "")),
+    true = erlang:port_command(Port, <<0, Greeting/binary>>),
     loop(Port).
 
 loop(Port) ->
@@ -17,5 +18,7 @@ loop(Port) ->
         {Port, {data, <<3>>}} ->
             receive after 10 -> ok end,
             true = erlang:port_command(Port, <<4>>),
-            loop(Port)
+            loop(Port);
+        {Port, {data, <<6>>}} ->
+            true = erlang:port_close(Port)
     end.

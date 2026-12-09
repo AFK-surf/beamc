@@ -11,10 +11,12 @@ pub use unix::nif;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use unix::{clock, fd, memory, signal, thread, tty};
 
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub(crate) use wasm::env;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::nif;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm::{clock, errno, fd, memory, tty};
+pub(crate) use wasm::{clock, errno, fd, memory, random, tty};
 
 pub(crate) fn process_id() -> u32 {
     #[cfg(target_arch = "wasm32")]

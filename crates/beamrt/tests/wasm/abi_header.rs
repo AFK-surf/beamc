@@ -11,14 +11,22 @@ fn main() {
         js,
         format!(
             "export const {{
-                MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_REENTRANT,
-                STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK
+                MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_ERROR, HOST_REENTRANT,
+                STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK, HOST_ABI_VERSION
             }} = {{
                 MORE_WORK: {MORE_WORK}, WAIT_TIMER: {WAIT_TIMER}, IDLE: {IDLE},
-                EXITED: {EXITED}, HOST_OK: {HOST_OK}, HOST_REENTRANT: {HOST_REENTRANT},
+                EXITED: {EXITED}, HOST_OK: {HOST_OK}, HOST_ERROR: {HOST_ERROR},
+                HOST_REENTRANT: {HOST_REENTRANT},
                 STEP_ERROR: BigInt.asIntN(64, {STEP_ERROR}n), STRESS_GC: {STRESS_GC},
-                STRESS_REDS: {STRESS_REDS}, STRESS_STACK: {STRESS_STACK}
-            }};\n"
+                STRESS_REDS: {STRESS_REDS}, STRESS_STACK: {STRESS_STACK},
+                HOST_ABI_VERSION: {HOST_ABI_VERSION}
+            }};\nexport const HOST_REASONS = Object.freeze({reasons});\n",
+            reasons = format!(
+                "{{{}}}",
+                HostReason::ALL
+                    .map(|reason| format!("{}: {}", reason.name(), reason.code()))
+                    .join(", ")
+            ),
         ),
     )
     .unwrap();
@@ -134,6 +142,7 @@ fn main() {
         "unicode",
         "io_reply",
         "register",
+        "port_close",
     ]);
     let mut strings = Vec::new();
     let mut entries = Vec::new();

@@ -350,6 +350,19 @@ pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
 pub const SYM_TYPE_TEST: &str = "beamrt_wasm_type_test";
 pub const SYM_SET_STRESS: &str = "beamrt_wasm_set_stress";
 
+/// Reactor host ABI version, returned by [`SYM_ABI_VERSION`].
+pub const HOST_ABI_VERSION: i32 = 2;
+/// Reactor export `() -> i32` returning [`HOST_ABI_VERSION`].
+pub const SYM_ABI_VERSION: &str = "beamrt_wasm_abi_version";
+/// Reactor export `(port: i64, reason: i32) -> i32`. Called between steps, it
+/// ends a host port with a [`HostReason`] code: zero like a normal ERTS
+/// `driver_exit`, any other code like `driver_failure_posix`.
+pub const SYM_PORT_EXIT: &str = "beamrt_wasm_port_exit";
+/// Reactor export `(ptr: i32, key_len: i32, value_len: i32) -> i32`. Sets the
+/// variable named by the first `key_len` bytes of an allocated buffer to the
+/// next `value_len` bytes, or unsets it when `value_len` is -1.
+pub const SYM_SETENV: &str = "beamrt_wasm_setenv";
+
 pub const HOST_MODULE: &str = "beamrt_host";
 pub const HOST_MONOTONIC_MS: &str = "monotonic_ms";
 pub const HOST_SYSTEM_TIME_MS: &str = "system_time_ms";
@@ -358,6 +371,78 @@ pub const HOST_WRITE: &str = "write";
 /// tagged term. Returning HOST_OK accepts the payload; the host may deliver
 /// a reply to that term after the current step returns.
 pub const HOST_PORT_COMMAND: &str = "port_command";
+/// Reactor import `(port: i64, name_ptr: i32, name_len: i32) -> i32`, called
+/// before a `{host, Name}` port exists. Zero admits it; any other value is a
+/// [`HostReason`] code that `open_port/2` raises as `error:Reason`.
+pub const HOST_PORT_OPEN: &str = "port_open";
+/// Reactor import `(port: i64)`, called once when guest code or the exit of a
+/// linked process closes an admitted host port. A host `SYM_PORT_EXIT` does not call it.
+pub const HOST_PORT_CLOSED: &str = "port_closed";
+/// Reactor import `(ptr: i32, len: i32) -> i32` filling the range with
+/// cryptographically secure random bytes. A nonzero result is a failure.
+pub const HOST_RANDOM_BYTES: &str = "random_bytes";
+
+/// Reasons exchanged by `port_open` and `beamrt_wasm_port_exit`. The guest
+/// sees the atom of the same name. Unknown codes mean `eio`.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostReason {
+    Normal = 0,
+    Eio = 1,
+    Enoent = 2,
+    Eacces = 3,
+    Enotsup = 4,
+    Enomem = 5,
+    Emfile = 6,
+    Econnrefused = 7,
+    Econnreset = 8,
+    Etimedout = 9,
+    Epipe = 10,
+}
+
+impl HostReason {
+    pub const ALL: [Self; 11] = [
+        Self::Normal,
+        Self::Eio,
+        Self::Enoent,
+        Self::Eacces,
+        Self::Enotsup,
+        Self::Enomem,
+        Self::Emfile,
+        Self::Econnrefused,
+        Self::Econnreset,
+        Self::Etimedout,
+        Self::Epipe,
+    ];
+
+    pub const fn from_code(code: i32) -> Self {
+        if code >= 0 && (code as usize) < Self::ALL.len() {
+            Self::ALL[code as usize]
+        } else {
+            Self::Eio
+        }
+    }
+
+    pub const fn code(self) -> i32 {
+        self as i32
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Eio => "eio",
+            Self::Enoent => "enoent",
+            Self::Eacces => "eacces",
+            Self::Enotsup => "enotsup",
+            Self::Enomem => "enomem",
+            Self::Emfile => "emfile",
+            Self::Econnrefused => "econnrefused",
+            Self::Econnreset => "econnreset",
+            Self::Etimedout => "etimedout",
+            Self::Epipe => "epipe",
+        }
+    }
+}
 
 /// Layout of the runtime's inline stack binary-match state, including its GC root.
 pub const MATCH_STATE_BYTES: u32 = 32;
@@ -401,6 +486,19 @@ mod tests {
             assert_eq!(result.tag(), EXITED);
             assert_eq!(result.exit_code(), Some(code));
             assert_eq!(result.delay_ms(), None);
+        }
+    }
+
+    #[test]
+    fn host_reason_codes() {
+        for (index, reason) in HostReason::ALL.into_iter().enumerate() {
+            assert_eq!(reason.code(), index as i32);
+            assert_eq!(HostReason::from_code(reason.code()), reason);
+        }
+        assert_eq!(HostReason::Normal.name(), "normal");
+        assert_eq!(HostReason::Econnreset.code(), 8);
+        for code in [-1, 11, i32::MIN, i32::MAX] {
+            assert_eq!(HostReason::from_code(code), HostReason::Eio);
         }
     }
 }

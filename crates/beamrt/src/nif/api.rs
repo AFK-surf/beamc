@@ -1753,10 +1753,14 @@ pub unsafe extern "C" fn enif_getenv(
     value_size: *mut usize,
 ) -> c_int {
     let k = String::from_utf8_lossy(cstr_bytes(key)).into_owned();
-    let Some(v) = std::env::var_os(&k) else {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    let Some(v) = crate::sys::env::var(&k) else {
         return -1;
     };
-    let v = v.to_string_lossy().into_owned();
+    #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+    let Some(v) = std::env::var_os(&k).map(|v| v.to_string_lossy().into_owned()) else {
+        return -1;
+    };
     if v.len() + 1 > *value_size {
         *value_size = v.len() + 1;
         return 1;

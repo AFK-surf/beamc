@@ -71,7 +71,9 @@ fi
     "$wasm_ld" --fatal-warnings --gc-sections --strip-debug --no-entry --export-memory \
         --export=beamrt_wasm_init --export=beamrt_wasm_step --export=beamrt_wasm_alloc \
         --export=beamrt_wasm_free --export=beamrt_wasm_deliver --export=beamrt_wasm_exit_code \
-        --export=beamrt_wasm_set_stress --export=fixture_select --export=fixture_phase \
+        --export=beamrt_wasm_set_stress --export=beamrt_wasm_abi_version \
+        --export=beamrt_wasm_port_exit --export=beamrt_wasm_setenv \
+        --export=fixture_select --export=fixture_phase \
         --export=fixture_failure_line --export=fixture_tail_calls --export=fixture_deep_links \
         --export=fixture_owner --export=fixture_name --export=fixture_port \
         -o "$out/unknown-reactor.wasm" "$out/wasm32-unknown-unknown.fixture.o" \

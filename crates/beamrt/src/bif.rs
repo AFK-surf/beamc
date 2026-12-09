@@ -2963,9 +2963,9 @@ fn format_float_e(f: f64) -> String {
 }
 /// `os:getenv/1`: the value as a charlist, or `false`.
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-fn b_os_getenv(_: &mut Process, a: &[Eterm]) -> BifResult {
-    path_text(a[0]).ok_or_else(Exc::badarg)?;
-    Ok(Eterm::FALSE)
+fn b_os_getenv(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let name = path_text(a[0]).ok_or_else(Exc::badarg)?;
+    Ok(crate::sys::env::var(&name).map_or(Eterm::FALSE, |v| heap::make_charlist(p, &v)))
 }
 
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
@@ -4055,7 +4055,20 @@ pub(crate) fn linked_bif_families() -> Vec<&'static BifFamily> {
         .clone()
 }
 
-/// Every registered BIF: [`BIFS`] and the linked families.
+/// Wasm-only BIFs for OTP library functions that native programs get from a NIF.
+/// They follow [`BIFS`], which stays the same on every target.
+#[cfg(target_arch = "wasm32")]
+static WASM_BIFS: &[BifEntry] = &[BifEntry {
+    module: "crypto",
+    name: "strong_rand_bytes",
+    arity: 1,
+    family: false,
+    f: crate::bif_ext::crypto_strong_rand_bytes,
+}];
+#[cfg(not(target_arch = "wasm32"))]
+static WASM_BIFS: &[BifEntry] = &[];
+
+/// Every registered BIF: [`BIFS`], the Wasm additions and the linked families.
 pub fn registered() -> &'static [BifEntry] {
     &index().entries
 }
@@ -4385,6 +4398,7 @@ impl BifIndex {
     fn build(families: &[&'static BifFamily]) -> BifIndex {
         let entries: Box<[BifEntry]> = BIFS
             .iter()
+            .chain(WASM_BIFS)
             .chain(families.iter().flat_map(|f| f.entries))
             .copied()
             .collect();
