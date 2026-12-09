@@ -1,0 +1,54 @@
+import BeamcProofs.Opt.Extracted.OptimizerStaticStage
+import BeamcProofs.Opt.Extracted.OptimizerTerminal
+import BeamcProofs.Sim.EndToEnd.Optimizer
+
+set_option Elab.async false
+set_option maxHeartbeats 3000000
+
+namespace BeamcProofs.Sim.EndToEnd
+
+open Aeneas.Std Result BeamcCore.Opt
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Opt.FullPassSound
+open BeamcProofs.Opt.Extracted
+
+/-- Link the extracted invocation certified by the static optimizer theorem
+to the existing native end-to-end entry. The frontend supplies only the
+refinement to the optimizer's actual input entry. -/
+theorem VerifiedOptimizerRun.of_static {World : Type} {runtime : Runtime World}
+    {contract : ProgramPassContract} (valid : contract runtime)
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {source input target : FullSsa.Program} {external : Exports} {start : State World}
+    {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
+    (ran : OptimizerResult p plan q)
+    (before : CoreToFullSsa.program p external = some input)
+    (after : CoreToFullSsa.program q external = some target)
+    (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
+    (stage : ProductionOptStage contract input target) (linked : input.RuntimeLinked runtime)
+    (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
+    (targetEntry : call.entry target = some targetPoint) :
+    VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) :=
+  ⟨ran, external, external, input, _, before, after, frontend,
+    forward_refines_of_observable ((stage.sound runtime valid).finite linked call process
+      callValid targetEntry sourceEntry)⟩
+
+theorem VerifiedOptimizerRun.of_optimize_program_static {World : Type} {runtime : Runtime World}
+    {contract : ProgramPassContract} (valid : contract runtime)
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
+    {source input target : FullSsa.Program} {external : Exports} {start : State World}
+    {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
+    (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
+    (before : CoreToFullSsa.program p external = some input)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
+      Nonempty (OptimizerPrefix.StaticInput execution external))
+    (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
+    (linked : input.RuntimeLinked runtime)
+    (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
+    (targetEntry : call.entry target = some targetPoint) :
+    VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) :=
+  .of_static valid (.withStats ran) before after frontend
+    (.ofOptimizeProgramStatic ran before after outside checked) linked callValid sourceEntry targetEntry
+
+end BeamcProofs.Sim.EndToEnd

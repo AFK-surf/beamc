@@ -173,6 +173,7 @@ import BeamcProofs.Sim.MachToIsa.RedsBridge
 import BeamcProofs.Sim.EndToEnd
 import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.EndToEnd.Optimizer
+import BeamcProofs.Sim.EndToEnd.OptimizerStatic
 import BeamcProofs.Sim.EndToEnd.LiftOptimizer
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVerticalWitness
@@ -350,6 +351,7 @@ import BeamcProofs.Opt.FullPassSound.All12.InlineTcoStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptFoldStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerPrefixStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerMiddleStageExample
+import BeamcProofs.Opt.FullPassSound.All12.OptimizeProgramStaticExample
 import BeamcProofs.Opt.Extracted.SinkLowering
 import BeamcProofs.Opt.Extracted.SinkVerified
 import BeamcProofs.Opt.Extracted.SinkReads
