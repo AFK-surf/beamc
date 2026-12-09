@@ -7,7 +7,7 @@ set_option maxHeartbeats 3000000
 
 namespace BeamcProofs.Sim.EndToEnd
 
-open Aeneas.Std Result BeamcCore.Opt
+open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.FullPassSound
 open BeamcProofs.Opt.Extracted
@@ -50,6 +50,36 @@ theorem VerifiedOptimizerRun.of_optimize_program_static {World : Type} {runtime 
     VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) :=
   .of_static valid (.withStats ran) before after frontend
     (.ofOptimizeProgramStatic ran before after outside checked) linked callValid sourceEntry targetEntry
+
+/-- Return the actual Fold and cleanup history and the verified executable
+result from one production optimizer run. The result uses that invocation's
+finish decision, including fallback, without a separate optimizer premise. -/
+theorem VerifiedOptimizerRun.of_optimize_program_fold_cleanup_static {World : Type} {runtime : Runtime World}
+    {contract : ProgramPassContract} (valid : contract runtime)
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
+    {source input target : FullSsa.Program} {external : Exports} {start : State World}
+    {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
+    (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
+    (before : CoreToFullSsa.program p external = some input)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
+      Nonempty (OptimizerPrefix.StaticInput execution external))
+    (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
+    (linked : input.RuntimeLinked runtime)
+    (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
+    (targetEntry : call.entry target = some targetPoint) :
+    ∃ (execution : OptimizerPrefix.Execution p plan q stats) (facts : opt.facts.Facts) (i : Usize)
+      (history : OptFold.History execution.begun.p execution.begun.fx execution.folded.p facts i)
+      (last : opt.OptRun), OptFold.CleanupHistory history ∧
+      ScalarRounds.ReachedFinish execution.prepared last ∧ opt.opt_finish last p plan = ok (q, stats) ∧
+      VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) := by
+  obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run ran
+  obtain ⟨checks⟩ := checked execution
+  obtain ⟨facts, i, history, last, phases, reached, finished, stage⟩ :=
+    ProductionOptStage.ofOptimizeProgramExecutionStatic (contract := contract) execution before after outside checks
+  exact ⟨execution, facts, i, history, last, phases, reached, finished,
+    .of_static valid (.withStats ran) before after frontend stage linked callValid sourceEntry targetEntry⟩
 
 theorem VerifiedOptimizerRun.of_optimize_program_plain_static {World : Type} {runtime : Runtime World}
     {contract : ProgramPassContract} (valid : contract runtime)

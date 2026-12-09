@@ -11,6 +11,35 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound Fold
 open Pipeline (replaceFunction)
 
+/-- The actual Fold sweep, annotated with the cleanup stages run on each slot.
+Each annotation retains Fold's function lookup and the ordered prune and merge
+equations from the cleanup of that same function. -/
+inductive CleanupHistory {initial : ssa.SsaProgram} {facts : opt.facts.Facts} :
+    {p : ssa.SsaProgram} → {next : opt.facts.Facts} → {i : Usize} →
+    History initial facts p next i → Prop where
+  | start : CleanupHistory History.start
+  | step {p q : ssa.SsaProgram} {before after : opt.facts.Facts} {fi nextIndex : Usize}
+      {prior : History initial facts p before fi} {inBounds : fi.val < p.functions.val.length}
+      {run : opt.fold_one p before fi = ok (q, after)} {advance : fi + 1#usize = ok nextIndex}
+      (earlier : CleanupHistory prior) (row : Row p q fi before after)
+      (phases : Cleanup.Execution row.beforeCleanup row.cleaned) :
+      CleanupHistory (History.step prior inBounds run advance)
+
+theorem History.with_cleanup {initial p : ssa.SsaProgram} {facts next : opt.facts.Facts}
+    {i : Usize} (history : History initial facts p next i) : CleanupHistory history := by
+  induction history with
+  | start => exact .start
+  | step _ inBounds run advance ih =>
+    obtain ⟨row⟩ := row_of_run run
+    obtain ⟨phases⟩ := Cleanup.execution row.cleanup
+    exact .step (inBounds := inBounds) (run := run) (advance := advance) ih row phases
+
+theorem cleanup_history_of_run {initial out : opt.OptRun} (run : opt.opt_fold initial = ok out) :
+    ∃ (facts : opt.facts.Facts) (i : Usize) (history : History initial.p initial.fx out.p facts i),
+      CleanupHistory history := by
+  obtain ⟨facts, i, history⟩ := history_of_run run
+  exact ⟨facts, i, history, history.with_cleanup⟩
+
 structure LiteralChecks (p q : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts) where
   function : ssa.SsaFunction
   selected : p.functions.val[fi.val]? = some function
@@ -47,7 +76,8 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
 private theorem row_stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {external : Exports} {source : Program}
-    (row : Row p q fi facts next) (checks : RowChecks row external)
+    (row : Row p q fi facts next) (phases : Cleanup.Execution row.beforeCleanup row.cleaned)
+    (checks : RowChecks row external)
     (before : CoreToFullSsa.program p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
     ProductionOptStage contract source checks.resultCode := by
@@ -64,8 +94,25 @@ private theorem row_stage {contract : ProgramPassContract}
     by_cases same : row.beforeCleanup = row.cleaned
     · rw [← same, Cleanup.replace_self row.selected] at after
       exact .ofIdentity contract (Option.some.inj (checks.foldedLowered.symm.trans after))
-    · exact .ofCleanupStatic row.cleanup row.selected checks.foldedLowered after outside (checks.cleanup same)
+    · exact .ofCleanupExecution phases row.selected checks.foldedLowered after outside (checks.cleanup same phases)
   exact ⟨fun runtime valid => (folded.sound runtime valid).trans (cleaned.sound runtime valid)⟩
+
+theorem cleanup_history_stage {contract : ProgramPassContract}
+    {initial : opt.OptRun} {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {external : Exports} {source : Program}
+    {history : History initial.p initial.fx p facts fi} (cleanup : CleanupHistory history)
+    (before : CoreToFullSsa.program initial.p external = some source)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : StaticInput initial external) :
+    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStage contract source code := by
+  induction cleanup with
+  | start => exact ⟨source, before, .ofIdentity contract rfl⟩
+  | @step _ _ _ _ _ _ prior inBounds actual _ _ row phases ih =>
+    obtain ⟨middle, lowered, earlier⟩ := ih
+    obtain ⟨checks⟩ := checked prior inBounds actual row
+    have next := row_stage (contract := contract) row phases checks lowered outside
+    exact ⟨checks.resultCode, checks.resultLowered,
+      ⟨fun runtime valid => (earlier.sound runtime valid).trans (next.sound runtime valid)⟩⟩
 
 theorem history_stage {contract : ProgramPassContract}
     {initial : opt.OptRun} {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
@@ -74,16 +121,8 @@ theorem history_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStage contract source code := by
-  induction history with
-  | start => exact ⟨source, before, .ofIdentity contract rfl⟩
-  | step prior inBounds actual _ ih =>
-    obtain ⟨middle, lowered, earlier⟩ := ih
-    obtain ⟨row⟩ := row_of_run actual
-    obtain ⟨checks⟩ := checked prior inBounds actual row
-    have next := row_stage (contract := contract) row checks lowered outside
-    exact ⟨checks.resultCode, checks.resultLowered,
-      ⟨fun runtime valid => (earlier.sound runtime valid).trans (next.sound runtime valid)⟩⟩
+    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStage contract source code :=
+  cleanup_history_stage history.with_cleanup before outside checked
 
 end BeamcProofs.Opt.Extracted.OptFold
 

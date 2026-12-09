@@ -6,7 +6,7 @@ set_option maxHeartbeats 3000000
 
 namespace BeamcProofs.Opt.Extracted.OptimizerPrefix
 
-open Aeneas.Std Result BeamcCore.Opt
+open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Ssa (bind_eq_ok)
 
@@ -43,8 +43,44 @@ end BeamcProofs.Opt.Extracted.OptimizerPrefix
 
 namespace BeamcProofs.Opt.FullPassSound
 
-open Aeneas.Std Result BeamcCore.Opt
+open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
+
+/-- Replay the recorded Fold and cleanup stages of this execution, then
+certify the exact result selected by its finish stage. -/
+theorem ProductionOptStage.ofOptimizeProgramExecutionStatic {contract : ProgramPassContract}
+    {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
+    (execution : OptimizerPrefix.Execution p plan output stats)
+    {external : Exports} {source target : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program output external = some target)
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (checked : OptimizerPrefix.StaticInput execution external) :
+    ∃ (facts : opt.facts.Facts) (i : Usize) (history : OptFold.History execution.begun.p execution.begun.fx execution.folded.p facts i)
+      (last : opt.OptRun), OptFold.CleanupHistory history ∧
+      ScalarRounds.ReachedFinish execution.prepared last ∧
+      opt.opt_finish last p plan = ok (output, stats) ∧ ProductionOptStage contract source target := by
+  have begun := (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
+  obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
+  obtain ⟨foldedCode, foldedLowered, folded⟩ := OptFold.cleanup_history_stage (contract := contract)
+    phases begun outside checked.fold
+  have foldCode : CoreToFullSsa.program execution.folded.p external = some checked.foldedCode := by
+    simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using checked.foldLowered
+  have sameFolded := Option.some.inj (foldedLowered.symm.trans foldCode)
+  have inlineCode : CoreToFullSsa.program execution.inlined.p external = some checked.inlinedCode := by
+    simpa only [Pipeline.checkpoint_preserves_program execution.inlineCheck] using checked.inlineLowered
+  have inlined : ProductionOptStage contract checked.foldedCode checked.inlinedCode :=
+    .ofOptInlineTcoStatic execution.inlineRun checked.inlineKeys checked.foldLowered inlineCode
+      outside checked.inlineTco
+  obtain ⟨last, _, reached, finished, atFinish, middle⟩ :=
+    ofOptimizeProgramMiddleStatic (contract := contract) execution checked.inlineLowered checked.prepareLowered
+      outside checked.specialize checked.rounds
+  have foldedToCheckpoint : ProductionOptStage contract source checked.foldedCode := sameFolded ▸ folded
+  have earlier : ProductionOptStage contract source _ :=
+    ⟨fun runtime valid => (foldedToCheckpoint.sound runtime valid).trans
+      ((inlined.sound runtime valid).trans (middle.sound runtime valid))⟩
+  exact ⟨facts, i, history, last, phases, reached, finished,
+    Finish.stage finished before atFinish after earlier outside (checked.finish reached)⟩
 
 /-- A certificate for the actual optimizer result, including the branch
 that discards a rejected candidate and returns the original program. -/
@@ -60,11 +96,9 @@ theorem ProductionOptStage.ofOptimizeProgramStatic {contract : ProgramPassContra
     ProductionOptStage contract source target := by
   obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run ran
   obtain ⟨checks⟩ := checked execution
-  obtain ⟨last, _, reached, finished, lowered, earlier⟩ :=
-    ofOptimizeProgramThroughRoundsStatic (contract := contract) execution before checks.foldLowered
-      checks.inlineLowered checks.prepareLowered checks.inlineKeys outside checks.fold
-      checks.inlineTco checks.specialize checks.rounds
-  exact Finish.stage finished before lowered after earlier outside (checks.finish reached)
+  obtain ⟨_, _, _, _, _, _, _, stage⟩ :=
+    ofOptimizeProgramExecutionStatic (contract := contract) execution before after outside checks
+  exact stage
 
 /-- The plain entry point projects the output of the same checked run. -/
 theorem ProductionOptStage.ofOptimizeProgramPlainStatic {contract : ProgramPassContract}
