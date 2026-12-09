@@ -31,12 +31,13 @@ private theorem begin_loop_preserves_program
   · intro _ _
     trivial
 
-theorem begin_with_facts_refines {World : Type} (runtime : Runtime World)
-    (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
-    (escape : EscapeLink runtime program initial)
+/-- The planning sweep preserves code, and the nonempty arm writes back the
+program returned by the extracted escape pass. -/
+theorem begin_with_facts_result
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {facts : opt.facts.Facts}
     {run : opt.OptRun} (ran : opt.opt_begin_with_facts p plan facts = ok run) :
-    Between runtime program initial p run.p := by
+    run.p = p ∨ ∃ fx hints noescape stats,
+      opt.escape.apply p fx hints noescape = ok (stats, run.p) := by
   unfold opt.opt_begin_with_facts at ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -45,7 +46,7 @@ theorem begin_with_facts_refines {World : Type} (runtime : Runtime World)
     obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
-    exact refines_refl runtime _ _
+    exact .inl rfl
   · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
     simp only [clone_program, bind_ok] at ran
     obtain ⟨⟨_, _, _, _, _, fromLoop⟩, loopRun, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -56,7 +57,18 @@ theorem begin_with_facts_refines {World : Type} (runtime : Runtime World)
     obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨⟨_, _⟩, rewritten, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
-    exact escape rewritten
+    exact .inr ⟨_, _, _, _, rewritten⟩
+
+theorem begin_with_facts_refines {World : Type} (runtime : Runtime World)
+    (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
+    (escape : EscapeLink runtime program initial)
+    {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {facts : opt.facts.Facts}
+    {run : opt.OptRun} (ran : opt.opt_begin_with_facts p plan facts = ok run) :
+    Between runtime program initial p run.p := by
+  rcases begin_with_facts_result ran with same | ⟨_, _, _, _, applied⟩
+  · rw [same]
+    exact refines_refl runtime _ _
+  · exact escape applied
 
 private theorem begin_checked_refines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)

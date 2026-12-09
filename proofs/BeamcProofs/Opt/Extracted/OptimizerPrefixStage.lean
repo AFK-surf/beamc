@@ -1,0 +1,57 @@
+import BeamcProofs.Opt.Extracted.OptimizerPrefixExecution
+import BeamcProofs.Opt.Extracted.PipelineDriverChecks
+import BeamcProofs.Opt.Extracted.EscapeRefinement
+import BeamcProofs.Opt.Extracted.OptFoldStaticStage
+import BeamcProofs.Opt.Extracted.InlineTcoStaticStage
+
+set_option Elab.async false
+set_option maxHeartbeats 3000000
+
+namespace BeamcProofs.Opt.Extracted.OptimizerPrefix
+
+open Aeneas.Std Result BeamcCore.Opt
+open BeamcProofs.Spec FullMachine FullSsa
+
+theorem begin_preserves_lowering {p : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {begun : opt.OptRun} (run : opt.opt_begin p plan = ok (.Ok begun)) (external : Exports) :
+    CoreToFullSsa.program begun.p external = CoreToFullSsa.program p external := by
+  obtain ⟨_, _, _, started⟩ := Pipeline.begin_checks run
+  rcases Pipeline.begin_with_facts_result started with same | ⟨_, _, _, _, escaped⟩
+  · rw [same]
+  · exact (EscapeFlags.program_projection (EscapeFlags.apply_rows escaped).1 external).symm
+
+end BeamcProofs.Opt.Extracted.OptimizerPrefix
+
+namespace BeamcProofs.Opt.FullPassSound
+
+open Aeneas.Std Result BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted
+
+/-- The extracted begin pass keeps the lowered program, including when it
+installs escape flags. Fold and Inline/TCO then use the static checks of the
+sweeps that ran, through the second checkpoint. -/
+theorem ProductionOptStage.ofOptimizeProgramPrefixStatic {contract : ProgramPassContract}
+    {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
+    (execution : OptimizerPrefix.Execution p plan output stats)
+    {external : Exports} {source folded target : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
+    (afterInline : CoreToFullSsa.program execution.inlineChecked.p external = some target)
+    (noKeys : execution.foldChecked.keys.val = [])
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (foldChecks : OptFold.StaticInput execution.begun external)
+    (inlineChecks : InlineTco.StaticInput execution.foldChecked external) :
+    ProductionOptStage contract source target := by
+  have begun : CoreToFullSsa.program execution.begun.p external = some source :=
+    (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
+  have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by
+    simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using afterFold
+  have inlineCode : CoreToFullSsa.program execution.inlined.p external = some target := by
+    simpa only [Pipeline.checkpoint_preserves_program execution.inlineCheck] using afterInline
+  have fold : ProductionOptStage contract source folded :=
+    .ofOptFoldStatic execution.foldRun begun foldCode outside foldChecks
+  have inline : ProductionOptStage contract folded target :=
+    .ofOptInlineTcoStatic execution.inlineRun noKeys afterFold inlineCode outside inlineChecks
+  exact ⟨fun runtime valid => (fold.sound runtime valid).trans (inline.sound runtime valid)⟩
+
+end BeamcProofs.Opt.FullPassSound

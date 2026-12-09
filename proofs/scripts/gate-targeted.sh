@@ -136,9 +136,10 @@ for module in targets:
         failed = True
         continue
     first, last, anon, rss = measurements[module]
-    exceeded = anon > anon_limit or rss > rss_limit
+    elapsed = last - first + interval
+    exceeded = anon > anon_limit or rss > rss_limit or elapsed > 120.0
     prefix = "OVER LIMIT " if exceeded else ""
-    print(f"{prefix}{module}: {last - first + interval:.2f}s, "
+    print(f"{prefix}{module}: {elapsed:.2f}s, "
           f"sampled peak RssAnon {anon / 1024:.1f} MiB, VmHWM {rss / 1024**2:.3f} GiB")
     failed |= exceeded
 print(f"gate: Lake wall time {time.monotonic() - start:.2f}s", flush=True)

@@ -73,7 +73,7 @@ private theorem tco_checks : InlineTco.TailChecks folded.p 0#usize := by
     rw [original_at read]
     rfl
 
-private theorem checked_fixture {target : Program}
+theorem checked_fixture {target : Program}
     (lowered : CoreToFullSsa.program converted.p external = some target) :
     InlineTco.StaticInput folded external := by
   intro before fi p fx stats prior inBounds actual
