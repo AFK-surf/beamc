@@ -125,6 +125,7 @@ pub(crate) fn set_wall_time(process: &mut Process, args: &[Eterm]) -> BifResult 
     let enabled = args[0] == Eterm::TRUE;
     process_request::wait_for(process, WALL_TIME_REQUEST, |complete| {
         let old = WALL_TIME.swap(enabled, Ordering::AcqRel);
+        #[cfg(not(target_arch = "wasm32"))]
         for timer in scheduler::runtime()
             .dirty_cpu
             .wall_time
@@ -146,8 +147,11 @@ pub(crate) fn statistics(process: &mut Process, all: bool) -> Eterm {
     let timers = rt
         .schedulers
         .iter()
-        .map(|s| &s.wall_time)
-        .chain(&rt.dirty_cpu.wall_time)
+        .map(|s| &s.wall_time);
+    #[cfg(target_arch = "wasm32")]
+    let _ = all;
+    #[cfg(not(target_arch = "wasm32"))]
+    let timers = timers.chain(&rt.dirty_cpu.wall_time)
         .chain(rt.dirty_io.wall_time.iter().take(if all {
             rt.dirty_io.wall_time.len()
         } else {

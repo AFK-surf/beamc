@@ -1,11 +1,11 @@
 //! `enif_{,v}{s,f}printf`: C `printf` formatting plus the ERTS `%T` term
-//! conversion. Standard conversions are delegated one at a time to the C
-//! library's `snprintf`, so their output is byte-identical to C.
+//! conversion. Hosted builds delegate standard conversions to C `snprintf`.
 
 #![allow(clippy::missing_safety_doc)]
 
 use super::ffi::ErlNifTerm;
 use super::heap;
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 use super::sys;
 use core::ffi::{c_char, c_int, c_void, CStr, VaList};
 
@@ -175,6 +175,7 @@ enum Arg {
     Ptr(*const c_void),
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 unsafe fn emit(out: &mut Vec<u8>, spec: &[u8], arg: Arg) {
     let mut cspec = spec.to_vec();
     cspec.push(0);
@@ -197,6 +198,12 @@ unsafe fn emit(out: &mut Vec<u8>, spec: &[u8], arg: Arg) {
     call(buf.as_mut_ptr() as *mut c_char, buf.len());
     out.extend_from_slice(&buf[..need as usize]);
 }
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+#[path = "printf/wasm.rs"]
+mod wasm;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+use wasm::emit;
 
 unsafe fn write_buf(buffer: *mut c_char, size: usize, data: &[u8]) -> c_int {
     if size > 0 && !buffer.is_null() {
@@ -236,8 +243,7 @@ pub unsafe extern "C" fn enif_vfprintf(
     mut ap: VaList,
 ) -> c_int {
     let data = format(CStr::from_ptr(fmt).to_bytes(), &mut ap);
-    sys::fwrite(data.as_ptr().cast(), 1, data.len(), filep);
-    data.len() as c_int
+    write_file(filep, &data)
 }
 
 #[no_mangle]
@@ -247,6 +253,17 @@ pub unsafe extern "C" fn enif_fprintf(
     mut args: ...
 ) -> c_int {
     let data = format(CStr::from_ptr(fmt).to_bytes(), &mut args);
+    write_file(filep, &data)
+}
+
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+unsafe fn write_file(filep: *mut c_void, data: &[u8]) -> c_int {
     sys::fwrite(data.as_ptr().cast(), 1, data.len(), filep);
     data.len() as c_int
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+unsafe fn write_file(_: *mut c_void, _: &[u8]) -> c_int {
+    // The reactor has no libc FILE streams. Buffer formatting remains available.
+    -1
 }

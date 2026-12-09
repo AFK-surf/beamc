@@ -1,0 +1,315 @@
+//! Downward-growing, non-moving BEAM frames in Wasm linear memory.
+
+use crate::bif::Exc;
+use crate::process::{from_ctx, Process, ProcessCtx};
+use beamc_wasm_abi::{ChunkLink, FrameHeader, SITE_CHUNK_LINK, SITE_ROOT};
+use core::alloc::Layout;
+use core::mem::{align_of, size_of};
+use core::ops::Range;
+use core::ptr::NonNull;
+use std::alloc::{alloc, dealloc, handle_alloc_error};
+
+const LINK_BYTES: usize = size_of::<ChunkLink>();
+const ALIGN: usize = align_of::<u64>();
+const STACK_INITIAL: usize = 2048;
+const MAX_STACK_BYTES: usize = 64 << 20;
+
+struct Chunk {
+    ptr: NonNull<u8>,
+    layout: Layout,
+}
+
+// A chunk exclusively owns its allocation. Moving it between process owners
+// does not change the address of any initialized frame.
+unsafe impl Send for Chunk {}
+
+impl Chunk {
+    fn allocate(bytes: usize) -> Option<Self> {
+        let layout = Layout::from_size_align(bytes, ALIGN).ok()?;
+        let ptr = NonNull::new(unsafe { alloc(layout) })?;
+        Some(Self { ptr, layout })
+    }
+
+    fn bytes(&self) -> usize {
+        self.layout.size()
+    }
+
+    fn bounds(&self) -> Range<usize> {
+        let start = self.ptr.as_ptr() as usize;
+        start..start + self.bytes()
+    }
+
+    fn link_sp(&self) -> usize {
+        self.bounds().end - LINK_BYTES
+    }
+}
+
+impl Drop for Chunk {
+    fn drop(&mut self) {
+        unsafe { dealloc(self.ptr.as_ptr(), self.layout) };
+    }
+}
+
+/// Process-owned chunks, with the current chunk at the end and at most one
+/// spare allocation. Every chunk owns its bytes for the entire frame lifetime.
+pub struct Stack {
+    pub lo: usize,
+    pub hi: usize,
+    chunks: Vec<Chunk>,
+    spare: Option<Chunk>,
+    active_bytes: usize,
+    max_bytes: usize,
+    minimal_chunks: bool,
+}
+
+impl Stack {
+    pub fn new(reserve: usize) -> Self {
+        let minimal_chunks = crate::wasm::stress_stack();
+        let initial = if minimal_chunks {
+            LINK_BYTES
+        } else {
+            STACK_INITIAL
+        };
+        let chunk = Chunk::allocate(initial).unwrap_or_else(|| {
+            handle_alloc_error(Layout::from_size_align(initial, ALIGN).unwrap())
+        });
+        let bounds = chunk.bounds();
+        Self {
+            lo: bounds.start,
+            hi: bounds.end,
+            chunks: vec![chunk],
+            spare: None,
+            active_bytes: initial,
+            max_bytes: reserve.clamp(STACK_INITIAL, MAX_STACK_BYTES) & !(ALIGN - 1),
+            minimal_chunks,
+        }
+    }
+
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.active_bytes + self.spare.as_ref().map_or(0, Chunk::bytes)
+    }
+
+    pub(crate) fn live_bytes(&self, mut sp: usize) -> usize {
+        let mut bytes = 0;
+        for (index, chunk) in self.chunks.iter().enumerate().rev() {
+            let link_sp = chunk.link_sp();
+            if sp < chunk.bounds().start || sp > link_sp || !sp.is_multiple_of(ALIGN) {
+                break;
+            }
+            bytes += link_sp - sp;
+            if index == 0 {
+                break;
+            }
+            sp = unsafe { (*(link_sp as *const ChunkLink)).prev_sp as usize };
+        }
+        bytes
+    }
+
+    pub(crate) fn chunk_bounds(&self) -> impl DoubleEndedIterator<Item = Range<usize>> + '_ {
+        self.chunks.iter().map(Chunk::bounds)
+    }
+
+    fn current(&self) -> &Chunk {
+        self.chunks.last().expect("Wasm stack has a root chunk")
+    }
+
+    fn grow(&mut self, sp: usize, need: usize, link_cont: u32) -> Option<usize> {
+        let current = self.current();
+        let bounds = current.bounds();
+        if !bounds.contains(&sp)
+            || !sp.is_multiple_of(ALIGN)
+            || need == 0
+            || !need.is_multiple_of(ALIGN)
+        {
+            return None;
+        }
+        let min_size = need.checked_add(LINK_BYTES)?;
+        let replacing = self.chunks.len() > 1 && sp == current.link_sp();
+        let active_without_top = if replacing {
+            self.active_bytes - current.bytes()
+        } else {
+            self.active_bytes
+        };
+        let limit = self.max_bytes - active_without_top;
+        if min_size > limit {
+            return None;
+        }
+        let link = if replacing {
+            let link = unsafe { (sp as *const ChunkLink).read() };
+            assert_eq!(link.header.continuation, link_cont);
+            link
+        } else {
+            ChunkLink {
+                header: FrameHeader {
+                    continuation: link_cont,
+                    site: SITE_CHUNK_LINK,
+                },
+                prev_sp: sp as u32,
+                reserved: 0,
+            }
+        };
+        let preferred = if self.minimal_chunks {
+            min_size
+        } else {
+            current.bytes().saturating_mul(2).max(min_size).min(limit)
+        };
+        if !replacing {
+            self.chunks.try_reserve(1).ok()?;
+        }
+        let chunk = match self.spare.take() {
+            Some(chunk)
+                if chunk.bytes() >= min_size
+                    && chunk.bytes() <= limit
+                    && (!self.minimal_chunks || chunk.bytes() == min_size) =>
+            {
+                chunk
+            }
+            other => {
+                drop(other);
+                Chunk::allocate(preferred)?
+            }
+        };
+        // Preserve the old frame until allocation succeeds. Empty top chunks
+        // never accumulate when unequal-size frames tail-call one another.
+        if replacing {
+            self.chunks.pop();
+        }
+        let link_sp = chunk.link_sp();
+        unsafe { (link_sp as *mut ChunkLink).write(link) };
+        self.active_bytes = active_without_top + chunk.bytes();
+        self.chunks.push(chunk);
+        Some(link_sp - need)
+    }
+
+    fn shrink(&mut self, sp: usize) -> Option<u32> {
+        if self.chunks.len() < 2 || sp != self.current().link_sp() {
+            return None;
+        }
+        let link = unsafe { (sp as *const ChunkLink).read() };
+        let chunk = self.chunks.pop().expect("Wasm stack link has a chunk");
+        self.active_bytes -= chunk.bytes();
+        self.spare = Some(chunk);
+        Some(link.prev_sp)
+    }
+}
+
+fn publish_bounds(p: &mut Process) {
+    let bounds = p
+        .stack
+        .as_ref()
+        .expect("compiled process stack")
+        .current()
+        .bounds();
+    p.set_stack_lo(bounds.start);
+    p.set_stack_hi(bounds.end);
+    p.ctx.set_stack_limit(bounds.start as *mut u64);
+}
+
+pub(crate) fn bind_root(p: &mut Process, continuation: u32) -> u32 {
+    let stack = p.stack.as_ref().expect("compiled process stack");
+    assert_eq!(stack.chunks.len(), 1);
+    let sp = stack.current().link_sp();
+    unsafe {
+        (sp as *mut FrameHeader).write(FrameHeader {
+            continuation,
+            site: SITE_ROOT,
+        });
+    }
+    publish_bounds(p);
+    sp as u32
+}
+
+/// The compiler calls this before writing a frame that does not fit. Zero
+/// reports system_limit, leaving the previous stack and walk anchor valid.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_stack_grow(
+    ctx: *mut ProcessCtx,
+    sp: u32,
+    need: u32,
+    link_cont: u32,
+) -> u32 {
+    let p = from_ctx(ctx);
+    let result = p
+        .stack
+        .as_mut()
+        .and_then(|s| s.grow(sp as usize, need as usize, link_cont));
+    match result {
+        Some(new_sp) => {
+            publish_bounds(p);
+            new_sp as u32
+        }
+        None => {
+            crate::exports::fail(p, Exc::system_limit());
+            0
+        }
+    }
+}
+
+/// The typed link continuation supplies its own link frame address and
+/// forwards its result to the previous chunk's continuation at the returned SP.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_stack_shrink(ctx: *mut ProcessCtx, sp: u32) -> u32 {
+    shrink(from_ctx(ctx), sp)
+}
+
+fn shrink(p: &mut Process, sp: u32) -> u32 {
+    let previous = p.stack.as_mut().and_then(|s| s.shrink(sp as usize));
+    let previous = previous.expect("shrink requires the current chunk's link frame");
+    publish_bounds(p);
+    previous
+}
+
+/// Pops a resumed tail site; the Rust driver does not call a link continuation
+/// when forwarding directly to an x-entry.
+pub(crate) fn pop_frame(p: &mut Process, sp: u32, frame_bytes: u32) -> u32 {
+    let mut sp = sp.checked_add(frame_bytes).expect("Wasm tail frame bounds");
+    loop {
+        let stack = p.stack.as_ref().expect("compiled process stack");
+        if stack.chunks.len() < 2 || sp as usize != stack.current().link_sp() {
+            return sp;
+        }
+        sp = shrink(p, sp);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_empty_link_chunk_and_reuses_shrunk_allocation() {
+        let mut stack = Stack::new(64 << 10);
+        let root = stack.current().link_sp();
+        let first_frame = STACK_INITIAL * 2;
+        let first_sp = stack.grow(root, first_frame, 17).unwrap();
+        let first_link = first_sp + first_frame;
+        assert_eq!(stack.chunks.len(), 2);
+        assert_eq!(stack.live_bytes(first_sp), first_frame);
+
+        // The large tail callee cannot fit in the empty current chunk.
+        let next_frame = first_frame * 2;
+        let next_sp = stack.grow(first_link, next_frame, 17).unwrap();
+        assert_eq!(stack.chunks.len(), 2);
+        let next_link = next_sp + next_frame;
+        let link = unsafe { (next_link as *const ChunkLink).read() };
+        assert_eq!(link.header.continuation, 17);
+        assert_eq!(link.prev_sp, root as u32);
+        assert_eq!(stack.live_bytes(next_sp), next_frame);
+
+        assert_eq!(stack.shrink(next_link), Some(root as u32));
+        assert_eq!(stack.grow(root, next_frame, 17), Some(next_sp));
+    }
+
+    #[test]
+    fn system_limit_keeps_preexisting_stack() {
+        let mut stack = Stack::new(16 << 10);
+        let root = stack.current().link_sp();
+        let frame = STACK_INITIAL * 2;
+        let sp = stack.grow(root, frame, 19).unwrap();
+        let committed = stack.allocated_bytes();
+        assert_eq!(stack.grow(sp, 16 << 10, 19), None);
+        assert_eq!(stack.allocated_bytes(), committed);
+        assert_eq!(stack.live_bytes(sp), frame);
+        assert_eq!(stack.shrink(sp + frame), Some(root as u32));
+    }
+}

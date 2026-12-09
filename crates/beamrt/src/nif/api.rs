@@ -15,6 +15,7 @@ use beamc_core::abi;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::CString;
 
 #[inline]
@@ -1299,7 +1300,7 @@ fn ref_salt() -> u32 {
     static SALT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *SALT.get_or_init(|| {
         let ts = sys::now(sys::CLOCK_REALTIME);
-        (ts.tv_nsec as u32) ^ (std::process::id().rotate_left(16))
+        (ts.tv_nsec as u32) ^ (crate::sys::process_id().rotate_left(16))
     })
 }
 
@@ -1729,8 +1730,8 @@ pub unsafe extern "C" fn enif_system_info(sip: *mut ErlNifSysInfo, si_size: usiz
         driver_minor_version: 3,
         erts_version: ERTS.as_ptr() as *mut c_char,
         otp_release: OTP.as_ptr() as *mut c_char,
-        thread_support: 1,
-        smp_support: 1,
+        thread_support: i32::from(!cfg!(target_arch = "wasm32")),
+        smp_support: i32::from(!cfg!(target_arch = "wasm32")),
         async_threads: 0,
         scheduler_threads: crate::bif::logical_cpus() as c_int,
         nif_major_version: ERL_NIF_MAJOR_VERSION,
@@ -1768,6 +1769,7 @@ pub unsafe extern "C" fn enif_getenv(
 
 type DlErrHandler = Option<unsafe extern "C" fn(*mut c_void, *const c_char)>;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn enif_dlopen(
     lib: *const c_char,
@@ -1788,6 +1790,7 @@ pub unsafe extern "C" fn enif_dlopen(
     }
     h
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn enif_dlsym(
     handle: *mut c_void,
@@ -1803,6 +1806,35 @@ pub unsafe extern "C" fn enif_dlsym(
         }
     }
     p
+}
+
+#[cfg(target_arch = "wasm32")]
+unsafe fn no_dynamic_library(handler: DlErrHandler, arg: *mut c_void) -> *mut c_void {
+    if let Some(handler) = handler {
+        handler(arg, c"dynamic NIF libraries are unavailable on Wasm; link statically".as_ptr());
+    }
+    core::ptr::null_mut()
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn enif_dlopen(
+    _: *const c_char,
+    handler: DlErrHandler,
+    arg: *mut c_void,
+) -> *mut c_void {
+    no_dynamic_library(handler, arg)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn enif_dlsym(
+    _: *mut c_void,
+    _: *const c_char,
+    handler: DlErrHandler,
+    arg: *mut c_void,
+) -> *mut c_void {
+    no_dynamic_library(handler, arg)
 }
 
 #[no_mangle]

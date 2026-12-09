@@ -1910,6 +1910,7 @@ fn text_arg(t: Eterm) -> Result<String, Exc> {
         .ok_or_else(Exc::badarg)
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub fn os_getenv0(p: &mut Process, _: &[Eterm]) -> BifResult {
     let items: Vec<Eterm> = std::env::vars_os()
         .map(|(k, v)| {
@@ -1920,6 +1921,7 @@ pub fn os_getenv0(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &items))
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub fn os_env(p: &mut Process, _: &[Eterm]) -> BifResult {
     let items: Vec<_> = std::env::vars_os()
         .map(|(key, val)| {
@@ -1931,6 +1933,7 @@ pub fn os_env(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &items))
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub fn os_getenv(p: &mut Process, x: &[Eterm]) -> BifResult {
     let name = text_arg(x[0])?;
     match std::env::var_os(&name) {
@@ -1939,6 +1942,7 @@ pub fn os_getenv(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub fn os_putenv(_: &mut Process, x: &[Eterm]) -> BifResult {
     let (k, v) = (text_arg(x[0])?, text_arg(x[1])?);
     if k.is_empty() || k.contains('=') {
@@ -1949,6 +1953,7 @@ pub fn os_putenv(_: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 pub fn os_unsetenv(_: &mut Process, x: &[Eterm]) -> BifResult {
     let k = text_arg(x[0])?;
     if k.is_empty() || k.contains('=') {
@@ -1958,8 +1963,37 @@ pub fn os_unsetenv(_: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub fn os_getenv0(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(Eterm::NIL)
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub use os_getenv0 as os_env;
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub fn os_getenv(_: &mut Process, x: &[Eterm]) -> BifResult {
+    text_arg(x[0])?;
+    Ok(x.get(1).copied().unwrap_or(Eterm::FALSE))
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub fn os_putenv(p: &mut Process, x: &[Eterm]) -> BifResult {
+    text_arg(x[1])?;
+    os_unsetenv(p, x)
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub fn os_unsetenv(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let k = text_arg(x[0])?;
+    if k.is_empty() || k.contains('=') {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::FALSE)
+}
+
 pub fn os_getpid(p: &mut Process, _: &[Eterm]) -> BifResult {
-    Ok(heap::make_charlist(p, &std::process::id().to_string()))
+    Ok(heap::make_charlist(p, &crate::sys::process_id().to_string()))
 }
 
 pub fn os_type(p: &mut Process, _: &[Eterm]) -> BifResult {

@@ -266,7 +266,9 @@ pub(crate) fn finish(_: &mut Process, args: &[Eterm]) -> BifResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::sync::mpsc;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::time::Duration;
 
     #[test]
@@ -280,6 +282,7 @@ mod tests {
         assert!(!accepts(&digest, &[0; ON_LOAD_DIGEST_LEN]));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn callable_modules_do_not_wait_for_the_loader() {
         let mut hooks = Hooks::default();

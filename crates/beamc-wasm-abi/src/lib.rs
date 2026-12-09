@@ -55,6 +55,31 @@ impl SiteFlags {
     }
 }
 
+/// The Wasm program reuses the native descriptor's word layout. Its
+/// `code_start` points to a table of `u32` x-entry indices (the count is
+/// in `text_len`), indexed by ordinal, with entry zero reserved. The
+/// descriptor's `entry` and `xret` are ordinals too.
+///
+/// `stackmap_table` points to a [`SiteTableHeader`] followed by site records
+/// and sorted module atom ids. `pcln_table` points to a [`RootTableHeader`]
+/// followed by root records. Both tables start at eight-byte boundaries.
+pub const SYM_XENTRY_TABLE: &str = "beamc_xentry_table";
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteTableHeader {
+    /// Number of SiteDesc records. Record zero describes site 1.
+    pub site_count: u32,
+    pub module_count: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RootTableHeader {
+    pub root_count: u32,
+    pub reserved: u32,
+}
+
 /// Stack walk and source location information for a compiled call site.
 /// `first_root..first_root + root_count` indexes the program's root table.
 #[repr(C)]
@@ -82,6 +107,12 @@ const _: () = {
     assert!(offset_of!(RootDesc, byte_offset) == 0);
     assert!(offset_of!(RootDesc, kind) == 4);
     assert!(size_of::<SiteFlags>() == 4);
+    assert!(size_of::<SiteTableHeader>() == 8);
+    assert!(offset_of!(SiteTableHeader, site_count) == 0);
+    assert!(offset_of!(SiteTableHeader, module_count) == 4);
+    assert!(size_of::<RootTableHeader>() == 8);
+    assert!(offset_of!(RootTableHeader, root_count) == 0);
+    assert!(offset_of!(RootTableHeader, reserved) == 4);
     assert!(size_of::<SiteDesc>() == 32);
     assert!(offset_of!(SiteDesc, frame_bytes) == 0);
     assert!(offset_of!(SiteDesc, flags) == 4);
@@ -160,6 +191,20 @@ helpers! {
 pub const EXEC_RETURNED: i32 = 0;
 pub const EXEC_SUSPENDED: i32 = 1;
 
+/// Helper result instructing compiled code to return EXEC_SUSPENDED.
+pub const BLOCK: u64 = u64::MAX - 1;
+
+/// Reactor status values. Pointer-returning alloc uses null on error and the
+/// step export returns STEP_ERROR as all ones (an otherwise invalid tag).
+pub const HOST_OK: i32 = 0;
+pub const HOST_ERROR: i32 = -1;
+pub const HOST_REENTRANT: i32 = -2;
+pub const STEP_ERROR: u64 = u64::MAX;
+
+pub const STRESS_GC: u32 = 1 << 0;
+pub const STRESS_REDS: u32 = 1 << 1;
+pub const STRESS_STACK: u32 = 1 << 2;
+
 pub const MORE_WORK: u8 = 0;
 pub const WAIT_TIMER: u8 = 1;
 pub const IDLE: u8 = 2;
@@ -233,11 +278,16 @@ pub const SYM_FREE: &str = "beamrt_wasm_free";
 pub const SYM_DELIVER: &str = "beamrt_wasm_deliver";
 pub const SYM_EXIT_CODE: &str = "beamrt_wasm_exit_code";
 pub const SYM_STACK_GROW: &str = "beamrt_wasm_stack_grow";
+pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
+pub const SYM_SET_STRESS: &str = "beamrt_wasm_set_stress";
 
 pub const HOST_MODULE: &str = "beamrt_host";
 pub const HOST_MONOTONIC_MS: &str = "monotonic_ms";
 pub const HOST_SYSTEM_TIME_MS: &str = "system_time_ms";
 pub const HOST_WRITE: &str = "write";
+/// Reactor import `(port: i64, ptr: i32, len: i32) -> i32`. The port is a
+/// tagged term. Returning HOST_OK accepts the payload; the host may deliver
+/// a reply to that term after the current step returns.
 pub const HOST_PORT_COMMAND: &str = "port_command";
 
 #[cfg(test)]

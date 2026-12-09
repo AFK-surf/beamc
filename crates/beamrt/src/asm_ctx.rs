@@ -34,7 +34,7 @@ use std::sync::Mutex;
 
 /// Sentinel returned by a blocking helper body: "suspend the process, then call me again".
 /// It is a boxed-tagged pointer to an impossible address, so never a valid term.
-pub const BLOCK: u64 = u64::MAX - 1;
+pub use beamc_wasm_abi::BLOCK;
 
 /// Initial logical stack size for compiled BEAM code.
 pub const STACK_INITIAL: usize = 2048;
@@ -741,7 +741,7 @@ macro_rules! gc_thunk {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! blocking_thunk {
-    ($(#[$m:meta])* $name:ident, $legacy:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
+    ($(#[$m:meta])* $name:ident, $legacy:ident => $imp:path; ($($arg:ident : $ty:ty),*) $(; $kind:ident)?) => {
         #[unsafe(naked)]
         #[doc(hidden)]
         pub unsafe extern "C" fn $legacy($($arg: $ty),*) -> u64 {

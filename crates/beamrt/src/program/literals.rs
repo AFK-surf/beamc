@@ -641,6 +641,7 @@ mod tests {
     #[test]
     fn concurrent_and_repeated_registration_discards_only_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        #[cfg(not(target_arch = "wasm32"))]
         use std::sync::Barrier;
 
         let mut storage = [0];
@@ -653,26 +654,32 @@ mod tests {
         area.encoded_len = stream.len() as u32;
         let materialized = Mutex::new(Vec::new());
         let discards = AtomicUsize::new(0);
-        let start = Barrier::new(4);
-        std::thread::scope(|scope| {
-            for _ in 0..4 {
-                scope.spawn(|| {
-                    start.wait();
-                    unsafe {
-                        materialize(
-                            &area,
-                            PACKED_LITERAL_DEFLATE_TABLE,
-                            &materialized,
-                            |bytes| {
-                                assert_eq!(bytes, stream);
-                                discards.fetch_add(1, Ordering::Relaxed);
-                            },
-                        )
-                    }
-                    .unwrap();
-                });
-            }
-        });
+        let register = || unsafe {
+            materialize(
+                &area,
+                PACKED_LITERAL_DEFLATE_TABLE,
+                &materialized,
+                |bytes| {
+                    assert_eq!(bytes, stream);
+                    discards.fetch_add(1, Ordering::Relaxed);
+                },
+            )
+            .unwrap();
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let start = Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        register();
+                    });
+                }
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        register();
         assert_eq!(discards.load(Ordering::Relaxed), 1);
         assert_eq!(storage, [42]);
 

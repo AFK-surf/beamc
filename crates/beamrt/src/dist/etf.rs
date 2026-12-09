@@ -102,12 +102,10 @@ pub struct EncodeOpts {
 fn local_ext_salt() -> u64 {
     static SALT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *SALT.get_or_init(|| {
-        let mut s = std::process::id() as u64 ^ 0x9E37_79B9_7F4A_7C15;
+        let mut s = crate::sys::process_id() as u64 ^ 0x9E37_79B9_7F4A_7C15;
         let ptr = &SALT as *const _ as usize as u64;
         s ^= ptr.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        if let Ok(d) = crate::sys::clock::SystemTime::now().duration_since(crate::sys::clock::UNIX_EPOCH) {
-            s ^= d.as_nanos() as u64;
-        }
+        s ^= crate::sys::clock::system_time_ns() as u64;
         // Final SplitMix64 avalanche.
         s = (s ^ (s >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         s = (s ^ (s >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);

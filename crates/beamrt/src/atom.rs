@@ -532,6 +532,7 @@ mod tests {
         assert_eq!(table.dynamic.read().unwrap().count(), MAX_ATOMS);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn concurrent_readers_keep_the_same_ids_during_publication() {
         use std::sync::Barrier;
@@ -595,6 +596,7 @@ mod tests {
         assert_eq!(name(abi::ATOM_NORMAL), Some("normal"));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn intern_is_idempotent_across_threads() {
         let hs: Vec<_> = (0..8)
@@ -623,9 +625,12 @@ mod tests {
         }
         let pending = "atom_cache_concurrent_miss_test";
         assert_eq!(lookup(pending), None);
+        #[cfg(not(target_arch = "wasm32"))]
         let id = std::thread::spawn(move || intern(pending))
             .join()
             .expect("other thread inserted the atom");
+        #[cfg(target_arch = "wasm32")]
+        let id = intern(pending);
         assert_eq!(lookup(pending), Some(id));
         assert_eq!(try_intern(pending), Ok(id));
     }

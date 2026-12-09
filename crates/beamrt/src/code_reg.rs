@@ -236,6 +236,7 @@ fn executable_from_argv0(arg: &std::ffi::CStr) -> Option<PathBuf> {
         .ok()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>) {
     RELEASE.get_or_init(|| {
         #[cfg(not(target_os = "openbsd"))]
@@ -295,9 +296,24 @@ pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>)
     });
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn init() {
+    RELEASE.get_or_init(|| Release {
+        executable: None,
+        root: None,
+        root_configured: false,
+        bindir: None,
+        erts_major: None,
+        apps: BTreeMap::new(),
+        initial_modules_fetched: AtomicBool::new(false),
+        path: code_dirs_in(embedded_files()).into_iter().map(PathBuf::from).collect(),
+    });
+}
+
 /// Where each application on disk is, as OTP's code server answers `code:lib_dir/1`: from
 /// the first directory of its code path that is the application's. The `ERL_LIBS`
 /// directories come before the release's own `lib`, the first of them first.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn applications(
     release: BTreeMap<String, PathBuf>,
     libraries: Vec<BTreeMap<String, PathBuf>>,
@@ -351,6 +367,7 @@ pub(crate) fn erts_major() -> Option<u32> {
     RELEASE.get()?.erts_major
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn release_info(root: &Path) -> Option<(Option<PathBuf>, Option<u32>)> {
     let data = std::fs::read_to_string(root.join("releases/start_erl.data")).ok()?;
     let mut fields = data.split_whitespace();
@@ -390,6 +407,7 @@ pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &entries))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn discover_apps(lib: &Path) -> BTreeMap<String, PathBuf> {
     let Ok(read) = std::fs::read_dir(lib) else {
         return BTreeMap::new();
@@ -430,6 +448,7 @@ fn discover_apps(lib: &Path) -> BTreeMap<String, PathBuf> {
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn version_key(version: &str) -> Vec<u64> {
     version
         .split('.')
@@ -525,7 +544,19 @@ fn beam_path(module: &str) -> Option<PathBuf> {
         .path
         .iter()
         .map(|dir| dir.join(&file))
-        .find(|path| path.is_file())
+        .find(|path| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                path.is_file()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                path.to_str()
+                    .and_then(|path| embedded_path(path.as_bytes()))
+                    .and_then(|relative| embedded_lookup(&relative))
+                    .is_some_and(|entry| matches!(entry, Embedded::File(_)))
+            }
+        })
 }
 
 pub(crate) fn is_loaded(p: &mut Process, args: &[Eterm]) -> BifResult {

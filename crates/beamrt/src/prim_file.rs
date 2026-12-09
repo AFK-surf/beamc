@@ -1,4 +1,4 @@
-//! Unix implementation of the OTP 29 prim_file NIFs. The Erlang wrappers own
+//! Runtime implementation of the OTP 29 prim_file NIFs. The Erlang wrappers own
 //! filename conversion, file-descriptor ownership checks and read-ahead logic.
 //!
 //! Paths under the bundle root (`/__beamrt__`) name the executable's own read-only file
@@ -12,14 +12,28 @@ use crate::nif::builtin::{self, integer, ok};
 use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::{ErlNifEntry, ERL_NIF_DIRTY_JOB_IO_BOUND as IO};
 use crate::nif::heap::{self, Term};
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 use crate::nif::{self, DirtyKind};
 use crate::process::Process;
 use crate::term::Eterm;
-use std::ffi::{CStr, OsStr};
-use std::fs::{self, File, Metadata, OpenOptions, Permissions};
+#[cfg(target_arch = "wasm32")]
+use crate::sys::errno;
+#[cfg(not(target_arch = "wasm32"))]
+use libc as errno;
+use std::ffi::CStr;
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+use std::ffi::OsStr;
+use std::fs::{self, File, Metadata, OpenOptions};
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::Permissions;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+#[cfg(target_os = "wasi")]
+use std::os::wasi::ffi::OsStrExt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Mutex;
@@ -36,6 +50,7 @@ struct Handle {
     owner: Eterm,
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 impl Drop for Handle {
     fn drop(&mut self) {
         if let Some(Open::Host(file)) = self.file.get_mut().unwrap_or_else(|e| e.into_inner()).take()
@@ -99,6 +114,7 @@ fn raw_error(code: i32) -> io::Error {
     io::Error::from_raw_os_error(code)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn os_result(result: i32) -> io::Result<()> {
     if result == -1 {
         Err(io::Error::last_os_error())
@@ -110,11 +126,18 @@ fn os_result(result: i32) -> io::Result<()> {
 fn path(term: &Term) -> io::Result<&CStr> {
     heap::binary_bytes(*term)
         .and_then(|bytes| CStr::from_bytes_with_nul(bytes).ok())
-        .ok_or_else(|| raw_error(libc::EINVAL))
+        .ok_or_else(|| raw_error(errno::EINVAL))
 }
 
-fn os_path(path: &CStr) -> &Path {
-    Path::new(OsStr::from_bytes(path.to_bytes()))
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+#[allow(clippy::unnecessary_wraps)] // Supports the same call sites as the reactor.
+fn os_path(path: &CStr) -> io::Result<&Path> {
+    Ok(Path::new(OsStr::from_bytes(path.to_bytes())))
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+fn os_path(_: &CStr) -> io::Result<&Path> {
+    Err(raw_error(errno::ENOTSUP))
 }
 
 fn reply<T>(
@@ -147,13 +170,13 @@ fn embedded(path: &CStr) -> Option<String> {
 }
 
 fn embedded_node(relative: &str) -> io::Result<Embedded> {
-    code_reg::embedded_lookup(relative).ok_or_else(|| raw_error(libc::ENOENT))
+    code_reg::embedded_lookup(relative).ok_or_else(|| raw_error(errno::ENOENT))
 }
 
 /// Fails with `erofs` when `path` lies in the executable's file tree, which never changes.
 fn writable(path: &CStr) -> io::Result<&CStr> {
     match embedded(path) {
-        Some(_) => Err(raw_error(libc::EROFS)),
+        Some(_) => Err(raw_error(errno::EROFS)),
         None => Ok(path),
     }
 }
@@ -197,6 +220,7 @@ impl Bytes {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn new_handle(env: &mut ErlNifEnv, file: io::Result<File>) -> Result {
     new_open(env, file.map(Open::Host))
 }
@@ -226,7 +250,7 @@ fn with_open<T>(
     let mut file = handle.file.lock().unwrap_or_else(|e| e.into_inner());
     Ok(match file.as_mut() {
         Some(file) => f(file),
-        None => Err(raw_error(libc::EINVAL)),
+        None => Err(raw_error(errno::EINVAL)),
     })
 }
 
@@ -239,7 +263,7 @@ fn with_handle<T>(
 ) -> builtin::Result<io::Result<T>> {
     with_open(env, arg, |open| match open {
         Open::Host(file) => f(file),
-        Open::Embedded { .. } => Err(raw_error(libc::EBADF)),
+        Open::Embedded { .. } => Err(raw_error(errno::EBADF)),
     })
 }
 
@@ -251,14 +275,14 @@ fn open_embedded(relative: &str, modes: &[Term]) -> io::Result<Open> {
             .any(|&mode| heap::atom_text(mode) == Some(name))
     };
     if has("write") || has("append") || has("exclusive") {
-        return Err(raw_error(libc::EROFS));
+        return Err(raw_error(errno::EROFS));
     }
     match embedded_node(relative)? {
-        Embedded::File(_) if has("directory") => Err(raw_error(libc::ENOTDIR)),
+        Embedded::File(_) if has("directory") => Err(raw_error(errno::ENOTDIR)),
         Embedded::File(bytes) => Ok(Open::Embedded { bytes, position: 0 }),
         // There is no descriptor to give for a directory.
-        Embedded::Directory if has("directory") => Err(raw_error(libc::ENOTSUP)),
-        Embedded::Directory => Err(raw_error(libc::EISDIR)),
+        Embedded::Directory if has("directory") => Err(raw_error(errno::ENOTSUP)),
+        Embedded::Directory => Err(raw_error(errno::EISDIR)),
     }
 }
 
@@ -273,24 +297,42 @@ fn open_path(path: &Path, modes: &[Term]) -> io::Result<File> {
     let write = has("write") || append || exclusive;
     let read = has("read") || !write;
     let directory = has("directory");
-    let mut flags = 0;
-    if has("sync") {
-        flags |= libc::O_SYNC;
-    }
-    if directory {
-        flags |= libc::O_DIRECTORY;
-    }
-    let file = OpenOptions::new()
+    let mut options = OpenOptions::new();
+    options
         .read(read)
         .write(write)
         .append(append)
         .create(write)
         .create_new(exclusive)
-        .truncate(write && !read && !append)
-        .custom_flags(flags)
-        .open(path)?;
+        .truncate(write && !read && !append);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut flags = 0;
+        if has("sync") {
+            flags |= libc::O_SYNC;
+        }
+        if directory {
+            flags |= libc::O_DIRECTORY;
+        }
+        options.custom_flags(flags);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if has("sync") {
+            return Err(raw_error(errno::ENOTSUP));
+        }
+        // Reject mutating directory opens before OpenOptions can create a file.
+        if directory && write {
+            return Err(raw_error(errno::EINVAL));
+        }
+    }
+    let file = options.open(path)?;
+    #[cfg(target_arch = "wasm32")]
+    if directory && !file.metadata()?.is_dir() {
+        return Err(raw_error(errno::ENOTDIR));
+    }
     if !directory && !has("skip_type_check") && file.metadata()?.is_dir() {
-        return Err(raw_error(libc::EISDIR));
+        return Err(raw_error(errno::EISDIR));
     }
     Ok(file)
 }
@@ -299,11 +341,12 @@ fn open(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let modes = heap::list_to_vec(args[1]).ok_or("badarg")?;
     let file = path(&args[0]).and_then(|p| match embedded(p) {
         Some(relative) => open_embedded(&relative, &modes),
-        None => open_path(os_path(p), &modes).map(Open::Host),
+        None => open_path(os_path(p)?, &modes).map(Open::Host),
     });
     new_open(env, file)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn from_fd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let fd: i32 = integer(args[0])?;
     // Duplicate the borrowed OS descriptor so the new resource owns its lifetime.
@@ -312,30 +355,44 @@ fn from_fd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     new_handle(env, file)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn from_fd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let _: i32 = integer(args[0])?;
+    Ok(error(env, "enotsup"))
+}
+
 fn close(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let file = unsafe { builtin::get_resource::<Handle>(env, &args[0]) }?
         .file
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take();
-    let result = file
-        .ok_or_else(|| raw_error(libc::EINVAL))
-        .and_then(|file| match file {
-            // On Linux and Darwin a failed close must not be retried.
-            Open::Host(file) => os_result(unsafe { libc::close(file.into_raw_fd()) }),
-            Open::Embedded { .. } => Ok(()),
-        });
+    let result = file.ok_or_else(|| raw_error(errno::EINVAL));
+    #[cfg(not(target_arch = "wasm32"))]
+    let result = result.and_then(|file| match file {
+        // On Linux and Darwin a failed close must not be retried.
+        Open::Host(file) => os_result(unsafe { libc::close(file.into_raw_fd()) }),
+        Open::Embedded { .. } => Ok(()),
+    });
+    #[cfg(target_arch = "wasm32")]
+    let result = result.map(|_| ());
     status(env, result)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "openbsd")]
 fn get_handle(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     // An embedded file has no descriptor: `file:sendfile/2,5` falls back to reading it.
     let result = with_open(env, &args[0], |open| match open {
         Open::Host(f) => Ok(f.as_raw_fd()),
-        Open::Embedded { .. } => Err(raw_error(libc::ENOTSUP)),
+        Open::Embedded { .. } => Err(raw_error(errno::ENOTSUP)),
     })?;
     reply(env, result, |env, fd| env.heap.binary(&fd.to_ne_bytes()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn get_handle(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = with_open(env, &args[0], |_| Err(raw_error(errno::ENOTSUP)))?;
+    status(env, result)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -360,26 +417,26 @@ fn get_handle(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 pub(crate) fn duplicate_sendfile_source(id: u64, caller: Eterm) -> io::Result<File> {
     use crate::nif::resource;
 
-    let module = nif::loaded_module("prim_file").ok_or_else(|| raw_error(libc::EINVAL))?;
-    let header = resource::acquire_ref(id).ok_or_else(|| raw_error(libc::EBADF))?;
+    let module = nif::loaded_module("prim_file").ok_or_else(|| raw_error(errno::EINVAL))?;
+    let header = resource::acquire_ref(id).ok_or_else(|| raw_error(errno::EBADF))?;
     // SAFETY: acquire_ref pins the resource. The built-in module's resource
     // type is exclusively used for Handle objects. The file lock serializes
     // duplication and close so a reused descriptor cannot be duplicated.
     let result = unsafe {
         if (*header).rtype.cast::<core::ffi::c_void>() != module.priv_data() {
-            Err(raw_error(libc::EBADF))
+            Err(raw_error(errno::EBADF))
         } else {
             let handle = &*resource::obj_of(header).cast::<Handle>();
             if !caller.is_local_pid() || handle.owner != caller {
-                Err(raw_error(libc::EPERM))
+                Err(raw_error(errno::EPERM))
             } else {
                 let file = handle.file.lock().unwrap_or_else(|e| e.into_inner());
                 match file.as_ref() {
                     Some(Open::Host(file)) => file.try_clone(),
                     // No descriptor to send from: `file:sendfile/2,5` falls back to
                     // reading the file and sending what it read.
-                    Some(Open::Embedded { .. }) => Err(raw_error(libc::ENOTSUP)),
-                    None => Err(raw_error(libc::EBADF)),
+                    Some(Open::Embedded { .. }) => Err(raw_error(errno::ENOTSUP)),
+                    None => Err(raw_error(errno::EBADF)),
                 }
             }
         }
@@ -398,7 +455,7 @@ fn nonnegative(term: Term) -> builtin::Result<io::Result<i64>> {
     Ok(integer::<i64>(term)
         .ok()
         .filter(|n| *n >= 0)
-        .ok_or_else(|| raw_error(libc::EINVAL)))
+        .ok_or_else(|| raw_error(errno::EINVAL)))
 }
 
 fn read_up_to(
@@ -412,7 +469,7 @@ fn read_up_to(
         match read(&mut chunk[..len]) {
             Ok(0) => break,
             Ok(n) => {
-                bytes.try_reserve(n).map_err(|_| raw_error(libc::ENOMEM))?;
+                bytes.try_reserve(n).map_err(|_| raw_error(errno::ENOMEM))?;
                 bytes.extend_from_slice(&chunk[..n]);
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -422,7 +479,8 @@ fn read_up_to(
     Ok(bytes)
 }
 
-fn read_at(file: &File, mut offset: u64, limit: u64) -> io::Result<Vec<u8>> {
+#[cfg(not(target_arch = "wasm32"))]
+fn read_at(file: &mut File, mut offset: u64, limit: u64) -> io::Result<Vec<u8>> {
     read_up_to(
         |out| {
             let n = file.read_at(out, offset)?;
@@ -431,6 +489,20 @@ fn read_at(file: &File, mut offset: u64, limit: u64) -> io::Result<Vec<u8>> {
         },
         limit,
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn at<T>(file: &mut File, offset: u64, f: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
+    let position = file.stream_position()?;
+    file.seek(SeekFrom::Start(offset))?;
+    let result = f(file);
+    let restored = file.seek(SeekFrom::Start(position));
+    result.and_then(|value| restored.map(|_| value))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_at(file: &mut File, offset: u64, limit: u64) -> io::Result<Vec<u8>> {
+    at(file, offset, |f| read_up_to(|out| f.read(out), limit))
 }
 
 fn read_result(env: &mut ErlNifEnv, bytes: Bytes) -> Term {
@@ -443,7 +515,7 @@ fn read_result(env: &mut ErlNifEnv, bytes: Bytes) -> Term {
 }
 
 /// Reads at most `limit` bytes at `offset` without moving the read position.
-fn read_open_at(open: &Open, offset: u64, limit: u64) -> io::Result<Bytes> {
+fn read_open_at(open: &mut Open, offset: u64, limit: u64) -> io::Result<Bytes> {
     match open {
         Open::Host(file) => read_at(file, offset, limit).map(Bytes::Copied),
         Open::Embedded { bytes, .. } => Ok(Bytes::Shared(embedded_range(bytes, offset, limit))),
@@ -482,7 +554,16 @@ fn pwrite(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let data = heap::iodata_bytes(args[2]).ok_or("badarg")?;
     status(
         env,
-        with_handle(env, &args[0], |f| f.write_all_at(&data, offset? as u64))?,
+        with_handle(env, &args[0], |f| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                f.write_all_at(&data, offset? as u64)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                at(f, offset? as u64, |f| f.write_all(&data))
+            }
+        })?,
     )
 }
 
@@ -495,7 +576,7 @@ fn seek(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         _ => return Err("badarg"),
     };
     let result = with_open(env, &args[0], |open| {
-        let seek = position.ok_or_else(|| raw_error(libc::EINVAL))?;
+        let seek = position.ok_or_else(|| raw_error(errno::EINVAL))?;
         match open {
             Open::Host(f) => f.seek(seek),
             Open::Embedded { bytes, position } => {
@@ -504,7 +585,7 @@ fn seek(env: &mut ErlNifEnv, args: &[Term]) -> Result {
                     SeekFrom::Current(offset) => position.checked_add_signed(offset),
                     SeekFrom::End(offset) => (bytes.len() as u64).checked_add_signed(offset),
                 };
-                *position = target.ok_or_else(|| raw_error(libc::EINVAL))?;
+                *position = target.ok_or_else(|| raw_error(errno::EINVAL))?;
                 Ok(*position)
             }
         }
@@ -564,7 +645,7 @@ fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
         let code = unsafe { libc::posix_fallocate(file.as_raw_fd(), offset, length) };
         match code {
             0 => return Ok(()),
-            libc::EINTR => continue,
+            errno::EINTR => continue,
             code => return Err(raw_error(code)),
         }
     }
@@ -574,7 +655,7 @@ fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
 fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
     let end = offset
         .checked_add(length)
-        .ok_or_else(|| raw_error(libc::EINVAL))? as u64;
+        .ok_or_else(|| raw_error(errno::EINVAL))? as u64;
     let size = file.metadata()?.len();
     if end <= size {
         return Ok(());
@@ -594,9 +675,9 @@ fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
     file.set_len(end)
 }
 
-#[cfg(target_os = "openbsd")]
+#[cfg(any(target_os = "openbsd", target_arch = "wasm32"))]
 fn allocate_file(_: &File, _: i64, _: i64) -> io::Result<()> {
-    Err(raw_error(libc::ENOTSUP))
+    Err(raw_error(errno::ENOTSUP))
 }
 
 enum Advice {
@@ -618,7 +699,7 @@ fn advise(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         Some("will_need") => Ok(Advice::WillNeed),
         Some("dont_need") => Ok(Advice::DontNeed),
         Some("no_reuse") => Ok(Advice::NoReuse),
-        _ => Err(raw_error(libc::EINVAL)),
+        _ => Err(raw_error(errno::EINVAL)),
     };
     let result = with_open(env, &args[0], |open| match open {
         Open::Host(f) => advise_file(f, offset?, length?, advice?),
@@ -651,11 +732,16 @@ fn advise_file(_: &File, _: i64, _: i64, _: Advice) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
+fn advise_file(_: &File, _: i64, _: i64, _: Advice) -> io::Result<()> {
+    Err(raw_error(errno::ENOTSUP))
+}
+
 fn ipread(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let offset = nonnegative(args[1])?;
     let max = nonnegative(args[2])?;
     let result = with_open(env, &args[0], |f| {
-        let limit = i32::try_from(max?).map_err(|_| raw_error(libc::EINVAL))? as u32;
+        let limit = i32::try_from(max?).map_err(|_| raw_error(errno::EINVAL))? as u32;
         let head = read_open_at(f, offset? as u64, 8)?;
         let [s0, s1, s2, s3, p0, p1, p2, p3] = head.as_slice() else {
             return Ok(None);
@@ -692,10 +778,10 @@ fn read_file(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         if let Some(relative) = embedded(p) {
             return match embedded_node(&relative)? {
                 Embedded::File(bytes) => Ok(Bytes::Shared(bytes)),
-                Embedded::Directory => Err(raw_error(libc::EISDIR)),
+                Embedded::Directory => Err(raw_error(errno::EISDIR)),
             };
         }
-        let mut file = open_path(os_path(p), &[])?;
+        let mut file = open_path(os_path(p)?, &[])?;
         let size = file.metadata()?.len();
         read_up_to(
             |out| file.read(out),
@@ -716,13 +802,18 @@ fn read_info(env: &mut ErlNifEnv, args: &[Term]) -> Result {
             return embedded_node(&relative).map(|node| Info::embedded(node, &relative));
         }
         let metadata = if follow {
-            fs::metadata(os_path(p))
+            fs::metadata(os_path(p)?)
         } else {
-            fs::symlink_metadata(os_path(p))
+            fs::symlink_metadata(os_path(p)?)
         }?;
-        let read = unsafe { libc::access(p.as_ptr(), libc::R_OK) } == 0;
-        let write = unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0;
-        Ok(Info::host(&metadata, read, write))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let read = unsafe { libc::access(p.as_ptr(), libc::R_OK) } == 0;
+            let write = unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0;
+            Ok(Info::host(&metadata, read, write))
+        }
+        #[cfg(target_arch = "wasm32")]
+        Ok(Info::host(&metadata, !metadata.permissions().readonly()))
     });
     reply(env, result, file_info)
 }
@@ -736,15 +827,20 @@ fn handle_info(env: &mut ErlNifEnv, args: &[Term]) -> Result {
             }
         };
         let metadata = f.metadata()?;
-        let shift = if metadata.uid() == unsafe { libc::geteuid() } {
-            6
-        } else if metadata.gid() == unsafe { libc::getegid() } {
-            3
-        } else {
-            0
-        };
-        let mode = metadata.mode() >> shift;
-        Ok(Info::host(&metadata, mode & 4 != 0, mode & 2 != 0))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let shift = if metadata.uid() == unsafe { libc::geteuid() } {
+                6
+            } else if metadata.gid() == unsafe { libc::getegid() } {
+                3
+            } else {
+                0
+            };
+            let mode = metadata.mode() >> shift;
+            Ok(Info::host(&metadata, mode & 4 != 0, mode & 2 != 0))
+        }
+        #[cfg(target_arch = "wasm32")]
+        Ok(Info::host(&metadata, !metadata.permissions().readonly()))
     })?;
     reply(env, result, file_info)
 }
@@ -766,6 +862,7 @@ struct Info {
 }
 
 impl Info {
+    #[cfg(not(target_arch = "wasm32"))]
     fn host(metadata: &Metadata, read: bool, write: bool) -> Self {
         let kind = metadata.file_type();
         let kind = if kind.is_file() {
@@ -798,6 +895,45 @@ impl Info {
             inode: metadata.ino() as u32,
             uid: metadata.uid(),
             gid: metadata.gid(),
+        }
+    }
+
+    // WASI preview1 file metadata has no POSIX permissions or ownership.
+    // Use the standard library's read-only flag and synthetic mode bits.
+    #[cfg(target_arch = "wasm32")]
+    fn host(metadata: &Metadata, write: bool) -> Self {
+        use std::time::UNIX_EPOCH;
+        fn seconds(time: io::Result<std::time::SystemTime>) -> i64 {
+            time.map_or(0, |time| {
+                time.duration_since(UNIX_EPOCH)
+                    .map_or_else(|e| -(e.duration().as_secs() as i64), |d| d.as_secs() as i64)
+            })
+        }
+        let (kind, type_bits) = if metadata.is_file() {
+            ("regular", 0o100000)
+        } else if metadata.is_dir() {
+            ("directory", 0o040000)
+        } else if metadata.is_symlink() {
+            ("symlink", 0o120000)
+        } else {
+            ("other", 0)
+        };
+        Info {
+            size: metadata.len(),
+            kind,
+            access: if write { "read_write" } else { "read" },
+            times: [
+                seconds(metadata.accessed()),
+                seconds(metadata.modified()),
+                seconds(metadata.created()),
+            ],
+            mode: type_bits | if write { 0o666 } else { 0o444 },
+            links: 1,
+            device: 0,
+            raw_device: 0,
+            inode: 0,
+            uid: 0,
+            gid: 0,
         }
     }
 
@@ -860,15 +996,17 @@ fn file_info(env: &mut ErlNifEnv, info: Info) -> Term {
     heap.tuple(&fields)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn set_permissions(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let mode = integer::<u32>(args[1])? & 0o6777;
     let result = path(&args[0]).and_then(writable).and_then(|p| {
-        let set = |mode| fs::set_permissions(os_path(p), Permissions::from_mode(mode));
+        let set = |mode| fs::set_permissions(os_path(p)?, Permissions::from_mode(mode));
         set(mode).or_else(|_| set(mode & 0o777))
     });
     status(env, result)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn set_owner(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let uid = integer::<i32>(args[1])? as libc::uid_t;
     let gid = integer::<i32>(args[2])? as libc::gid_t;
@@ -880,6 +1018,7 @@ fn set_owner(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn set_time(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let times = libc::utimbuf {
         actime: integer(args[1])?,
@@ -894,6 +1033,32 @@ fn set_time(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     )
 }
 
+#[cfg(target_arch = "wasm32")]
+fn unsupported_mutation(env: &mut ErlNifEnv, path_term: &Term) -> Result {
+    status(env, path(path_term).and_then(writable).and(Err(raw_error(errno::ENOTSUP))))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_permissions(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let _: u32 = integer(args[1])?;
+    unsupported_mutation(env, &args[0])
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_owner(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let _: i32 = integer(args[1])?;
+    let _: i32 = integer(args[2])?;
+    unsupported_mutation(env, &args[0])
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_time(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    for &value in &args[1..] {
+        let _: i64 = integer(value)?;
+    }
+    unsupported_mutation(env, &args[0])
+}
+
 fn list_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let result = path(&args[0]).and_then(|p| {
         if let Some(relative) = embedded(p) {
@@ -902,10 +1067,10 @@ fn list_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
                     .into_iter()
                     .map(|name| name.as_bytes().to_vec())
                     .collect()),
-                Embedded::File(_) => Err(raw_error(libc::ENOTDIR)),
+                Embedded::File(_) => Err(raw_error(errno::ENOTDIR)),
             };
         }
-        fs::read_dir(os_path(p))?
+        fs::read_dir(os_path(p)?)?
             .map(|entry| entry.map(|e| e.file_name().into_encoded_bytes()))
             .collect::<io::Result<Vec<Vec<u8>>>>()
     });
@@ -924,19 +1089,19 @@ fn list_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 fn read_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let result = path(&args[0]).and_then(|p| match embedded(p) {
         // The tree has no links.
-        Some(relative) => embedded_node(&relative).and(Err(raw_error(libc::EINVAL))),
-        None => fs::read_link(os_path(p)),
+        Some(relative) => embedded_node(&relative).and(Err(raw_error(errno::EINVAL))),
+        None => fs::read_link(os_path(p)?),
     });
     reply(env, result, |env, name| {
-        binary_reply(env, name.as_os_str().as_bytes())
+        binary_reply(env, name.as_os_str().as_encoded_bytes())
     })
 }
 
 /// For the operations that make or move a name: neither path may be in the executable's tree.
 fn two_paths(args: &[Term], f: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     f(
-        os_path(writable(path(&args[0])?)?),
-        os_path(writable(path(&args[1])?)?),
+        os_path(writable(path(&args[0])?)?)?,
+        os_path(writable(path(&args[1])?)?)?,
     )
 }
 
@@ -944,13 +1109,22 @@ fn hard_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     status(env, two_paths(args, |src, dst| fs::hard_link(src, dst)))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn soft_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     // What a link names is only text: it may name a file of the executable's tree. The
     // link itself cannot be made there.
     let result = path(&args[0]).and_then(|target| {
         let link = writable(path(&args[1])?)?;
-        std::os::unix::fs::symlink(os_path(target), os_path(link))
+        std::os::unix::fs::symlink(os_path(target)?, os_path(link)?)
     });
+    status(env, result)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn soft_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = path(&args[0]).and_then(|_| path(&args[1]))
+        .and_then(writable)
+        .and(Err(raw_error(errno::ENOTSUP)));
     status(env, result)
 }
 
@@ -958,8 +1132,8 @@ fn rename(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     status(
         env,
         two_paths(args, |src, dst| fs::rename(src, dst)).map_err(|e| {
-            if e.raw_os_error() == Some(libc::ENOTEMPTY) {
-                raw_error(libc::EEXIST)
+            if e.raw_os_error() == Some(errno::ENOTEMPTY) {
+                raw_error(errno::EEXIST)
             } else {
                 e
             }
@@ -972,7 +1146,7 @@ fn make_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         env,
         path(&args[0])
             .and_then(writable)
-            .and_then(|p| fs::create_dir(os_path(p))),
+            .and_then(|p| fs::create_dir(os_path(p)?)),
     )
 }
 
@@ -981,10 +1155,10 @@ fn del_file(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         env,
         path(&args[0])
             .and_then(writable)
-            .and_then(|p| fs::remove_file(os_path(p)))
+            .and_then(|p| fs::remove_file(os_path(p)?))
             .map_err(|e| {
-                if e.raw_os_error() == Some(libc::EISDIR) {
-                    raw_error(libc::EPERM)
+                if e.raw_os_error() == Some(errno::EISDIR) {
+                    raw_error(errno::EPERM)
                 } else {
                     e
                 }
@@ -997,7 +1171,7 @@ fn del_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         env,
         path(&args[0])
             .and_then(writable)
-            .and_then(|p| fs::remove_dir(os_path(p))),
+            .and_then(|p| fs::remove_dir(os_path(p)?)),
     )
 }
 
@@ -1006,15 +1180,19 @@ fn set_cwd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         env,
         path(&args[0]).and_then(|p| match embedded(p) {
             // The process cannot be in a directory the host does not have.
-            Some(relative) => embedded_node(&relative).and(Err(raw_error(libc::ENOTSUP))),
-            None => std::env::set_current_dir(os_path(p)),
+            Some(relative) => embedded_node(&relative).and(Err(raw_error(errno::ENOTSUP))),
+            None => std::env::set_current_dir(os_path(p)?),
         }),
     )
 }
 
 fn get_cwd(env: &mut ErlNifEnv, _: &[Term]) -> Result {
-    reply(env, std::env::current_dir(), |env, cwd| {
-        binary_reply(env, cwd.as_os_str().as_bytes())
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    let cwd: io::Result<std::path::PathBuf> = Err(raw_error(errno::ENOTSUP));
+    #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+    let cwd = std::env::current_dir();
+    reply(env, cwd, |env, cwd| {
+        binary_reply(env, cwd.as_os_str().as_encoded_bytes())
     })
 }
 

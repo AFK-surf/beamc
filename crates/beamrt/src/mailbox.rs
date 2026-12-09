@@ -414,6 +414,7 @@ impl SignalQueue {
     }
 
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn lock_head(&self) -> usize {
         let mut spins = 0u32;
         loop {
@@ -438,6 +439,14 @@ impl SignalQueue {
                 crate::sys::thread::yield_now();
             }
         }
+    }
+
+    #[inline]
+    #[cfg(target_arch = "wasm32")]
+    fn lock_head(&self) -> usize {
+        let state = self.state.fetch_or(SIGNAL_LOCKED, Ordering::Acquire);
+        assert_eq!(state & SIGNAL_LOCKED, 0, "signal-queue lock crossed a Wasm scheduler boundary");
+        state
     }
 
     /// Pushes a signal (any thread).
@@ -646,9 +655,11 @@ pub struct MsgQueue {
 // queue, and updating the pointer requires exclusive access to that queue.
 unsafe impl Send for MsgQueue {}
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod scan_layout {
     use super::{MsgQueue, Peeked, ScanNode, SignalQueue};
     use core::mem::offset_of;
+    #[cfg(target_pointer_width = "64")]
     use std::sync::atomic::AtomicUsize;
 
     pub(crate) const PEEKED: usize = offset_of!(MsgQueue, peeked);
@@ -1275,6 +1286,7 @@ mod tests {
         assert_eq!(heap.len(), 4);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn mpsc_preserves_per_sender_order() {
         let q = std::sync::Arc::new(SignalQueue::new());
@@ -1343,6 +1355,7 @@ mod tests {
         assert_eq!(q.approx_len(), 0);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn node_depot_batches_cross_thread_reuse_and_bounds_capacity() {
         let depot = NodeDepot {

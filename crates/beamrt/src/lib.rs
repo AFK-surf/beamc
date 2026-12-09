@@ -17,6 +17,10 @@
 
 mod abi_slot;
 mod alloc_info;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod asm_ctx;
+#[cfg(target_arch = "wasm32")]
+#[path = "wasm/asm_ctx.rs"]
 pub mod asm_ctx;
 pub mod atom;
 pub mod bif;
@@ -28,7 +32,12 @@ pub mod binary;
 mod closed_world_bifs;
 mod code_reg;
 mod ddll;
+#[cfg(not(target_arch = "wasm32"))]
 mod dirty;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dist;
+#[cfg(target_arch = "wasm32")]
+#[path = "sys/wasm/dist.rs"]
 pub mod dist;
 mod erts_debug;
 pub mod ets;
@@ -36,20 +45,30 @@ pub mod exports;
 pub mod float_fmt;
 pub mod gc;
 pub mod heap;
+#[cfg(not(target_arch = "wasm32"))]
 mod io_poller;
 pub mod mailbox;
 pub mod map;
 mod max_heap;
+#[cfg(not(target_arch = "wasm32"))]
+mod net;
+#[cfg(target_arch = "wasm32")]
+#[path = "sys/wasm/net.rs"]
 mod net;
 pub mod nif;
 pub mod nif_bridge;
 mod on_load;
 mod os_error;
+#[cfg(not(target_arch = "wasm32"))]
+mod os_signals;
+#[cfg(target_arch = "wasm32")]
+#[path = "sys/wasm/os_signals.rs"]
 mod os_signals;
 mod otp_hash;
 pub mod packet;
 pub mod pad;
 mod lazy_blocks;
+#[cfg(not(target_arch = "wasm32"))]
 mod pcln;
 pub mod port;
 pub mod prim;
@@ -63,16 +82,23 @@ pub mod re;
 pub mod record;
 pub mod scheduler;
 mod scheduler_diag;
+#[cfg(not(target_arch = "wasm32"))]
 mod stackmap;
 pub mod stdio;
 mod sys;
 mod system_logger;
 pub mod term;
 mod trace;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+mod wasm_stack;
 mod zlib;
 
 pub use process::{Proc, ProcessCtx};
-pub use scheduler::{runtime, spawn_and_wait, spawn_rust, SpawnOpts};
+pub use scheduler::{runtime, SpawnOpts};
+#[cfg(not(target_arch = "wasm32"))]
+pub use scheduler::{spawn_and_wait, spawn_rust};
 pub use term::Eterm;
 
 

@@ -1,0 +1,37 @@
+//! WASI snapshot-preview1 errno values, also used by the reactor write import.
+
+pub(crate) const EACCES: i32 = 2;
+pub(crate) const EAGAIN: i32 = 6;
+pub(crate) const EBADF: i32 = 8;
+pub(crate) const EBUSY: i32 = 10;
+pub(crate) const EDQUOT: i32 = 19;
+pub(crate) const EEXIST: i32 = 20;
+pub(crate) const EFAULT: i32 = 21;
+pub(crate) const EFBIG: i32 = 22;
+pub(crate) const EINTR: i32 = 27;
+pub(crate) const EINVAL: i32 = 28;
+pub(crate) const EIO: i32 = 29;
+pub(crate) const EISDIR: i32 = 31;
+pub(crate) const ELOOP: i32 = 32;
+pub(crate) const EMFILE: i32 = 33;
+pub(crate) const EMLINK: i32 = 34;
+pub(crate) const ENAMETOOLONG: i32 = 37;
+pub(crate) const ENFILE: i32 = 41;
+pub(crate) const ENODEV: i32 = 43;
+pub(crate) const ENOENT: i32 = 44;
+pub(crate) const ENOMEM: i32 = 48;
+pub(crate) const ENOSPC: i32 = 51;
+pub(crate) const ENOSYS: i32 = 52;
+pub(crate) const ENOTDIR: i32 = 54;
+pub(crate) const ENOTEMPTY: i32 = 55;
+pub(crate) const ENOTSUP: i32 = 58;
+pub(crate) const ENXIO: i32 = 60;
+pub(crate) const EOVERFLOW: i32 = 61;
+pub(crate) const EPERM: i32 = 63;
+pub(crate) const EPIPE: i32 = 64;
+pub(crate) const EROFS: i32 = 69;
+pub(crate) const ESPIPE: i32 = 70;
+pub(crate) const ESTALE: i32 = 72;
+pub(crate) const ETXTBSY: i32 = 74;
+pub(crate) const EXDEV: i32 = 75;
+pub(crate) const ENOTCAPABLE: i32 = 76;

@@ -2330,6 +2330,7 @@ mod tests {
         delete_table(&tab, caller)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn direct_takes_return_a_row_to_only_one_concurrent_reader() -> Result<(), EtsError> {
         let caller = Eterm::from_pid(TEST_OWNER_PID).0;

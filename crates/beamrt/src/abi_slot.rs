@@ -49,6 +49,7 @@ pub const fn unpack<T: Copy>(value: &AbiSlot<T>) -> T {
 }
 
 const _: () = {
+    assert!(cfg!(target_endian = "little"));
     assert!(size_of::<AbiUsize>() == 8);
     assert!(size_of::<AbiPtr<u8>>() == 8);
     #[cfg(target_pointer_width = "32")]

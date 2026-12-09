@@ -2,13 +2,18 @@
 //! Independent arenas share the same term layouts, so terms crossing an ownership
 //! boundary can use the common iterative copier.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::asm_ctx::BLOCK;
 use crate::bif::Exc;
 use crate::exports::{fail, xret_addr};
 use crate::heap::{self, TermAlloc};
 use crate::nif::heap as nh;
-use crate::nif::{self, DirtyKind, NifCall, NifExport, NifOutcome, NifPhase, RuntimeHooks};
-use crate::process::{DirtyCall, Process, Y_DIRTY, Y_DIRTY_DONE};
+use crate::nif::{self, NifCall, NifExport, NifOutcome, RuntimeHooks};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::nif::{DirtyKind, NifPhase};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::process::{DirtyCall, Y_DIRTY, Y_DIRTY_DONE};
+use crate::process::Process;
 use crate::scheduler;
 use crate::term::{self, Eterm};
 use std::sync::Arc;
@@ -52,6 +57,7 @@ pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u6
     call_nif_xregs_ref(p, nif, arity)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
     if let Some(call) = p.nif_call.take() {
         return step_nif(p, call);
@@ -76,11 +82,15 @@ pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize)
 /// `erlang:apply/3` unpacked its argument list into the x registers).
 pub fn resume_nif_xregs(p: &mut Process) -> u64 {
     match p.nif_call.take() {
+        #[cfg(not(target_arch = "wasm32"))]
         Some(call) => step_nif(p, call),
+        #[cfg(target_arch = "wasm32")]
+        Some(call) => step_nif_inline(p, *call),
         None => 0,
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     let here = match call.phase {
         NifPhase::Normal => None,
@@ -105,6 +115,7 @@ fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     match call.next_kind() {
         Some(kind) => {
@@ -124,6 +135,29 @@ fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     }
     p.nif_call = Some(call);
     BLOCK
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
+    let call = if nif.dirty().is_none() && arity <= 16 {
+        match NifCall::run_normal_inline(nif, p, arity) {
+            Ok(out) => return finish_nif(p, out),
+            Err(call) => *call,
+        }
+    } else {
+        NifCall::prepare(nif, p, arity)
+    };
+    step_nif_inline(p, call)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn step_nif_inline(p: &mut Process, mut call: NifCall) -> u64 {
+    loop {
+        let kind = call.next_kind();
+        if let Some(out) = call.run_here(p, kind) {
+            return finish_nif(p, out);
+        }
+    }
 }
 
 fn finish_nif(p: &mut Process, out: NifOutcome) -> u64 {
@@ -173,7 +207,7 @@ pub fn install_hooks() {
     nif::set_runtime_hooks(Arc::new(SchedulerHooks));
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::nif::api;

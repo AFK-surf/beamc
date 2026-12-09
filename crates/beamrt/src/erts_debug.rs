@@ -484,6 +484,12 @@ pub(crate) fn dirty_io(p: &mut Process, args: &[Eterm]) -> BifResult {
     run_dirty(p, SchedulerType::Io, args[0], args[1])
 }
 
+#[cfg(target_arch = "wasm32")]
+fn run_dirty(p: &mut Process, kind: SchedulerType, operation: Eterm, value: Eterm) -> BifResult {
+    dirty_operation(p, kind, operation, value)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run_dirty(p: &mut Process, kind: SchedulerType, operation: Eterm, value: Eterm) -> BifResult {
     match kind {
         SchedulerType::Normal => dirty_operation(p, kind, operation, value),
@@ -540,6 +546,9 @@ fn dirty_operation(
             }
             Ok(Eterm::OK)
         }
+        #[cfg(target_arch = "wasm32")]
+        "wait" => Err(Exc::error(atom("notsup"))),
+        #[cfg(not(target_arch = "wasm32"))]
         "wait" => {
             let ms = crate::bignum::Int::from_term(value)
                 .and_then(|v| v.to_i64())

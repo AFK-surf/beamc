@@ -1239,8 +1239,11 @@ impl Drop for ErlNode {
 
 fn start_erl(alive: &str, cookie: &str) -> Option<ErlNode> {
     let erl = find_erl()?;
+    // Both peers use IPv4 TCP on this machine. Avoid depending on hostname
+    // resolution or the order of localhost's IPv4 and IPv6 addresses.
+    let name = format!("{alive}@127.0.0.1");
     let mut child = Command::new(erl)
-        .args(["-sname", alive, "-setcookie", cookie, "-noshell", "-noinput", "-kernel", "start_pg", "true"])
+        .args(["-name", &name, "-setcookie", cookie, "-noshell", "-noinput", "-kernel", "start_pg", "true"])
         .args([
             "-eval",
             "ok = pg:join(g_erl, self()), io:format(\"READY ~s~n\", [node()]), receive stop -> ok end.",

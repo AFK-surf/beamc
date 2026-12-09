@@ -22,25 +22,35 @@
 //! return address is at `sp + frame_size` (x86-64; next `sp = sp + frame_size + 8`) or at
 //! `sp + frame_size - 8` (AArch64, saved `x30` at the top of the frame; next
 //! `sp = sp + frame_size`). The walk stops at the first pc without a stack map (process
-//! entry trampoline or Rust code).
+//! entry trampoline or Rust code). Wasm walks a SiteDesc table indexed by the
+//! saved site id, using frame headers and synthetic chunk links.
 
 use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
 use crate::ets::pterm;
 use crate::pad::StripedCounter;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::pcln::{CompactLines, PackedLines};
 use crate::process::{
     next_heap_size, prev_heap_size, Process, YOUNG_ADAPT_MAX, YOUNG_GROW_GCS_PER_SLICE,
 };
 use crate::term::{header_arity, header_subtag, Eterm};
-use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
+use beamc_core::abi::{self, GcRootKind};
+#[cfg(not(target_arch = "wasm32"))]
+use beamc_core::abi::{GcLocKind, PclnEntry, StackMapEntry, StackMapRoot};
+#[cfg(not(target_arch = "wasm32"))]
 use beamc_core::abi_names::tables::{
     PclnFunction, PclnParent, PclnTableEntry, StackMapTableRoot, PCLN_INLINE_LIMIT,
     SCALED_STACK_MAP_BINARY_BASE, SCALED_V2_BINARY_BASE, SCALED_V2_CSR_MASK_BASE,
     SCALED_V2_REG_BINARY_BASE, SCALED_V2_REG_TERM_BASE, STACK_MAP_SLOT_SCALE,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, RwLock};
+#[cfg(target_arch = "wasm32")]
+use beamc_wasm_abi::{ChunkLink, FrameHeader, SiteDesc, SITE_CHUNK_LINK, SITE_NONE, SITE_ROOT};
 
 /// Global GC statistics (all processes). Striped per scheduler thread (Track 12B): a
 /// minor GC is frequent (every few microseconds per scheduler in allocation-heavy loops)
@@ -54,6 +64,7 @@ pub static GC_WORDS_RECLAIMED: StripedCounter = StripedCounter::new();
 // Code map (stack maps + pc→line tables per compiled module)
 // ------------------------------------------------------------------------------------------
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct CodeModule {
     pub name: Eterm,
     pub base: usize,
@@ -64,6 +75,7 @@ pub struct CodeModule {
     pub pcln: Vec<PclnEntry>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) enum PclnTable {
     Flat(&'static [PclnTableEntry]),
     Packed(Box<PackedLines>),
@@ -74,6 +86,7 @@ pub(crate) enum PclnTable {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum CodeTables {
     Owned {
         stack_maps: Vec<StackMapEntry>,
@@ -85,12 +98,14 @@ enum CodeTables {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct RegisteredCodeModule {
     base: usize,
     len: usize,
     tables: CodeTables,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum FrameRoots<'a> {
     Owned(core::slice::Iter<'a, StackMapRoot>),
     Static(core::slice::Iter<'a, StackMapTableRoot>),
@@ -98,6 +113,7 @@ enum FrameRoots<'a> {
     ScaledV2(core::slice::Iter<'a, u8>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Iterator for FrameRoots<'_> {
     type Item = StackMapRoot;
 
@@ -171,11 +187,13 @@ impl Iterator for FrameRoots<'_> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum StackMapFrame<'a> {
     Owned(&'a StackMapEntry),
     Static(crate::stackmap::StaticStackMapFrame),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'a> StackMapFrame<'a> {
     fn frame_size(&self) -> usize {
         match self {
@@ -200,6 +218,7 @@ impl<'a> StackMapFrame<'a> {
 
 /// Decodes a static stack-map frame's roots via the production `StackMapFrame::roots()`
 /// iterator for cross-crate roundtrip tests.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode_static_frame_roots(
     frame: crate::stackmap::StaticStackMapFrame,
 ) -> Vec<(u8, u8, i16)> {
@@ -209,6 +228,7 @@ pub(crate) fn decode_static_frame_roots(
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl CodeTables {
     fn stack_map_index(&self, off: u32) -> Option<usize> {
         match self {
@@ -297,7 +317,7 @@ impl CodeTables {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod code_table_tests {
     use super::*;
 
@@ -549,14 +569,18 @@ mod code_table_tests {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 static CODE: RwLock<Option<CodeMap>> = RwLock::new(None);
 /// Bumped by every registration; readers keep a per-thread snapshot of the code map and
 /// only take the lock when it changed (Track 9C: stack walks for GC and exceptions run on
 /// every scheduler, and the `RwLock` reader count was one cache line they all bounced).
+#[cfg(not(target_arch = "wasm32"))]
 static CODE_GEN: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
 
+#[cfg(not(target_arch = "wasm32"))]
 type CodeMap = Arc<Vec<Arc<RegisteredCodeModule>>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     static CODE_SNAPSHOT: std::cell::RefCell<(u64, Option<CodeMap>)> =
         const { std::cell::RefCell::new((0, None)) };
@@ -564,6 +588,7 @@ thread_local! {
 
 /// Runs `f` on the current code map (sorted by base address), from this thread's snapshot
 /// (no lock and no shared refcount touched unless a module was registered since).
+#[cfg(not(target_arch = "wasm32"))]
 fn with_code<R>(f: impl FnOnce(u64, &[Arc<RegisteredCodeModule>]) -> R) -> R {
     let gen = CODE_GEN.load(Ordering::Acquire);
     let fresh = || {
@@ -598,6 +623,7 @@ fn with_code<R>(f: impl FnOnce(u64, &[Arc<RegisteredCodeModule>]) -> R) -> R {
 }
 
 /// Registers a compiled module's code range and tables.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn register_code_module(mut m: CodeModule) {
     m.stack_maps.sort_by_key(|e| e.pc_offset);
     // Keep pcln indices stable because inline_parent refers to them.
@@ -613,6 +639,7 @@ pub fn register_code_module(mut m: CodeModule) {
 }
 
 /// Registers executable tables already ordered by the encoder.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn register_static_code_module(
     base: usize,
     len: usize,
@@ -626,6 +653,7 @@ pub(crate) fn register_static_code_module(
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn register_module(m: RegisteredCodeModule) {
     let mut c = CODE.write().unwrap_or_else(|e| e.into_inner());
     let mut v = c.as_deref().cloned().unwrap_or_default();
@@ -635,17 +663,20 @@ fn register_module(m: RegisteredCodeModule) {
     CODE_GEN.fetch_add(1, Ordering::Release);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn module_index(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<usize> {
     let index = mods.partition_point(|m| m.base <= pc).checked_sub(1)?;
     let m = &mods[index];
     (pc - m.base < m.len).then_some(index)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn module_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<&RegisteredCodeModule> {
     Some(&mods[module_index(mods, pc)?])
 }
 
 #[derive(Clone, Copy)]
+#[cfg(not(target_arch = "wasm32"))]
 struct CachedStackMap {
     generation: u64,
     pc: usize,
@@ -654,10 +685,13 @@ struct CachedStackMap {
     record: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const STACK_MAP_CACHE_SIZE: usize = 1024;
+#[cfg(not(target_arch = "wasm32"))]
 const STACK_MAP_NONE: u32 = u32::MAX;
 // CODE_GEN starts at one, so an all-zero slot cannot be a hit. This keeps the
 // cache in zero-fill TLS until a lookup publishes an entry for a generation.
+#[cfg(not(target_arch = "wasm32"))]
 const EMPTY_STACK_MAP: CachedStackMap = CachedStackMap {
     generation: 0,
     pc: 0,
@@ -665,11 +699,13 @@ const EMPTY_STACK_MAP: CachedStackMap = CachedStackMap {
     record: 0,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     static STACK_MAP_CACHE: [std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE] =
         const { [const { std::cell::Cell::new(EMPTY_STACK_MAP) }; STACK_MAP_CACHE_SIZE] };
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn find_stack_map(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<(usize, usize)> {
     let module = module_index(mods, pc)?;
     let record = mods[module]
@@ -679,6 +715,7 @@ fn find_stack_map(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<(usiz
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn stack_map_for_with_cache<'a>(
     cache: Option<&[std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE]>,
     generation: u64,
@@ -725,6 +762,7 @@ fn stack_map_for_with_cache<'a>(
     module.tables.stack_map_at(record, (pc - module.base) as u32)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn stack_map_for(
     generation: u64,
     mods: &[Arc<RegisteredCodeModule>],
@@ -738,6 +776,7 @@ fn stack_map_for(
 /// Validates that a frame at `sp` with size `frame_size` lies completely within
 /// `[lo, hi)`, is 8-byte aligned, and contains a valid return-PC slot.
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn frame_in_bounds(sp: usize, frame_size: usize, lo: usize, hi: usize) -> bool {
     if sp < lo || sp >= hi || !sp.is_multiple_of(8) || !frame_size.is_multiple_of(8) {
         return false;
@@ -755,6 +794,7 @@ fn frame_in_bounds(sp: usize, frame_size: usize, lo: usize, hi: usize) -> bool {
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
     #[cfg(target_arch = "x86_64")]
     {
@@ -769,6 +809,7 @@ fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
 }
 
 /// Visits every compiled frame of `p` from its walk anchor: `f(entry, sp, is_top)`.
+#[cfg(not(target_arch = "wasm32"))]
 fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool)) {
     walk_frame_views_while(p, |frame, sp, top| {
         f(frame, sp, top);
@@ -777,6 +818,7 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
 }
 
 /// [`walk_frame_views`] that stops as soon as `f` returns `false`.
+#[cfg(not(target_arch = "wasm32"))]
 fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool) -> bool) {
     if p.ctx.saved_pc() == 0 {
         return;
@@ -810,6 +852,7 @@ fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usiz
 }
 
 /// Visits every compiled frame, materializing its roots for the caller.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) {
     walk_frame_views(p, |frame, sp, top| match frame {
         StackMapFrame::Owned(entry) => f(entry, sp, top),
@@ -823,6 +866,57 @@ pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) 
             top,
         ),
     });
+}
+
+/// Visits Wasm sites from the saved anchor, following links in decreasing
+/// chunk order. Each frame or link stays within its owning allocation.
+#[cfg(target_arch = "wasm32")]
+fn walk_site_frames(p: &Process, mut visit: impl FnMut(u32, &SiteDesc, usize) -> bool) {
+    let Some(stack) = p.stack.as_ref() else { return };
+    let mut chunks = stack.chunk_bounds().rev();
+    let Some(mut chunk) = chunks.next() else { return };
+    let (mut site, mut sp) = (p.ctx.saved_pc() as u32, p.ctx.saved_sp());
+    let mut top = true;
+    loop {
+        if sp < chunk.start
+            || sp > chunk.end - core::mem::size_of::<FrameHeader>()
+            || !sp.is_multiple_of(core::mem::align_of::<u64>())
+        {
+            break;
+        }
+        let link_sp = chunk.end - core::mem::size_of::<ChunkLink>();
+        match site {
+            SITE_NONE | SITE_ROOT => break,
+            SITE_CHUNK_LINK => {
+                if sp != link_sp {
+                    break;
+                }
+                let Some(previous) = chunks.next() else { break };
+                sp = unsafe { (*(sp as *const ChunkLink)).prev_sp as usize };
+                chunk = previous;
+            }
+            _ => {
+                let Some(desc) = crate::program::site_desc(site as usize) else { break };
+                let bytes = desc.frame_bytes as usize;
+                let Some(next_sp) = sp.checked_add(bytes) else { break };
+                // A frame-less saved site may sit on the caller's header. It
+                // can occur only at the walk anchor, so it cannot cause a cycle.
+                if next_sp > link_sp || (bytes == 0 && !top) || !visit(site, desc, sp) {
+                    break;
+                }
+                sp = next_sp;
+            }
+        }
+        site = if chunk.contains(&sp)
+            && sp <= chunk.end - core::mem::size_of::<FrameHeader>()
+            && sp.is_multiple_of(core::mem::align_of::<u64>())
+        {
+            unsafe { (*(sp as *const FrameHeader)).site }
+        } else {
+            break;
+        };
+        top = false;
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1255,7 +1349,16 @@ fn mapped_stack(p: &Process) -> bool {
     if sp < lo || sp >= hi {
         return false;
     }
-    with_code(|generation, mods| stack_map_for(generation, mods, p.ctx.saved_pc()).is_some())
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        with_code(|generation, mods| stack_map_for(generation, mods, p.ctx.saved_pc()).is_some())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let site = p.ctx.saved_pc() as u32;
+        matches!(site, SITE_ROOT | SITE_CHUNK_LINK)
+            || crate::program::site_desc(site as usize).is_some()
+    }
 }
 
 fn defer_gc(p: &mut Process, major: bool) {
@@ -1295,12 +1398,12 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
     let suspended_receive = is_suspended_receive(p);
     let suspended_hibernate0_bif = p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn() == crate::exports::beamrt_call_bif as *const () as usize;
+        && suspended_helper(p) == crate::exports::beamrt_call_bif as *const () as usize;
     let suspend_live_x = if reduction_yield || suspended_receive || suspended_hibernate0_bif {
         Some(0)
     } else if p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn() == crate::exports::beamrt_apply_mfa as *const () as usize
+        && suspended_helper(p) == crate::exports::beamrt_apply_mfa as *const () as usize
         && Eterm(p.resume_args[0]).is_immed()
         && Eterm(p.resume_args[1]).is_immed()
     {
@@ -1330,9 +1433,20 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
     true
 }
 
+fn suspended_helper(p: &Process) -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        p.resume_fn()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        p.wasm.resume_helper
+    }
+}
+
 fn is_suspended_receive(p: &Process) -> bool {
     p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn() == crate::exports::beamrt_recv_wait as *const () as usize
+        && suspended_helper(p) == crate::exports::beamrt_recv_wait as *const () as usize
         && Eterm(p.resume_args[0]).is_immed()
 }
 
@@ -1912,6 +2026,7 @@ const CSR_COUNT: usize = 7; // x19..x25
 /// - x86-64: `[sp + frame_size - 8 * (saved_count - k)]`
 /// - AArch64: `[sp + frame_size - 8 * (saved_count + 1 - k)]` (LR sits at `frame_size - 8`)
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn csr_save_slot_offset(frame_size: usize, saved_count: usize, k: usize) -> Option<usize> {
     debug_assert!(k < saved_count);
     #[cfg(target_arch = "x86_64")]
@@ -1923,6 +2038,7 @@ fn csr_save_slot_offset(frame_size: usize, saved_count: usize, k: usize) -> Opti
     Some(base + k * 8)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize, u64, u64)>) {
     let mut cs = p.cs_regs;
     let cs_base = cs.as_mut_ptr() as usize;
@@ -1969,46 +2085,7 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                     ptr
                 }
             };
-            unsafe {
-                match r.root_kind {
-                    GcRootKind::TaggedTerm => c.evacuate(&mut *slot),
-                    GcRootKind::RawHeapPtr => {
-                        let raw = *slot;
-                        if raw != 0 {
-                            let mut t = Eterm::make_boxed(raw as *const u64).0;
-                            c.evacuate(&mut t);
-                            *slot = Eterm(t).boxed_ptr() as u64;
-                        }
-                    }
-                    GcRootKind::BinaryMatchBase => {
-                        let ms = &mut *(slot as *mut BsMatchState);
-                        let cur = Eterm(ms.bin);
-                        // The object may already be forwarded by an earlier root.
-                        let h = cur.header();
-                        let obj = if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-                            Eterm(h)
-                        } else {
-                            cur
-                        };
-                        // `BsMatchState::start` always stores the root `HDR_HEAP_BIN` /
-                        // `HDR_REFC_BIN` (`unwrap_root`), so `off0` is invariant 0.
-                        debug_assert_ne!(
-                            obj.subtag(),
-                            abi::HDR_SUB_BIN,
-                            "BsMatchState.bin must be a root binary, not HDR_SUB_BIN"
-                        );
-                        let off0 = if obj.subtag() == abi::HDR_SUB_BIN {
-                            obj.word(1) & !crate::prim::MATCH_CTX_FLAG
-                        } else {
-                            0
-                        };
-                        let mut b = ms.bin;
-                        c.evacuate(&mut b);
-                        ms.bin = b;
-                        rebase.push((slot as usize, ms.offset - off0, ms.end - off0));
-                    }
-                }
-            }
+            unsafe { scan_stack_root(c, slot, r.root_kind, rebase) };
         }
         // After scanning all roots of this frame, advance `csr_locs` for its caller using
         // this frame's canonical prologue save area.
@@ -2033,12 +2110,78 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
     }
 }
 
+#[inline]
+unsafe fn scan_stack_root(
+    c: &mut Collector,
+    slot: *mut u64,
+    kind: GcRootKind,
+    rebase: &mut Vec<(usize, u64, u64)>,
+) {
+    match kind {
+        GcRootKind::TaggedTerm => c.evacuate(&mut *slot),
+        GcRootKind::RawHeapPtr => {
+            let raw = *slot;
+            if raw != 0 {
+                let mut t = Eterm::make_boxed(raw as *const u64).0;
+                c.evacuate(&mut t);
+                *slot = Eterm(t).boxed_ptr() as u64;
+            }
+        }
+        GcRootKind::BinaryMatchBase => {
+            let ms = &mut *(slot as *mut BsMatchState);
+            let cur = Eterm(ms.bin);
+            // The object may already be forwarded by an earlier root.
+            let h = cur.header();
+            let obj = if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+                Eterm(h)
+            } else {
+                cur
+            };
+            // `BsMatchState::start` always stores the root `HDR_HEAP_BIN` /
+            // `HDR_REFC_BIN` (`unwrap_root`), so `off0` is invariant 0.
+            debug_assert_ne!(
+                obj.subtag(),
+                abi::HDR_SUB_BIN,
+                "BsMatchState.bin must be a root binary, not HDR_SUB_BIN"
+            );
+            let off0 = if obj.subtag() == abi::HDR_SUB_BIN {
+                obj.word(1) & !crate::prim::MATCH_CTX_FLAG
+            } else {
+                0
+            };
+            let mut b = ms.bin;
+            c.evacuate(&mut b);
+            ms.bin = b;
+            rebase.push((slot as usize, ms.offset - off0, ms.end - off0));
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize, u64, u64)>) {
+    use beamc_wasm_abi::{ROOT_BINARY_MATCH_BASE, ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM};
+
+    walk_site_frames(p, |_, site, sp| {
+        for root in crate::program::site_roots(site) {
+            let kind = match root.kind {
+                ROOT_TAGGED_TERM => GcRootKind::TaggedTerm,
+                ROOT_RAW_HEAP_PTR => GcRootKind::RawHeapPtr,
+                ROOT_BINARY_MATCH_BASE => GcRootKind::BinaryMatchBase,
+                _ => unreachable!("root kind validated at program registration"),
+            };
+            let slot = (sp + root.byte_offset as usize) as *mut u64;
+            unsafe { scan_stack_root(c, slot, kind, rebase) };
+        }
+        true
+    });
+}
+
 // ------------------------------------------------------------------------------------------
 // Stacktraces
 // ------------------------------------------------------------------------------------------
 
-/// Captures the raw return addresses of the innermost `limit` compiled frames (cheap;
-/// materialized lazily), walking no further than that.
+/// Captures raw return addresses (native) or site ids (Wasm) for up to
+/// `limit` compiled frames, walking no further than that.
 pub fn capture_trace(p: &Process, limit: usize) -> Vec<usize> {
     let mut v = Vec::with_capacity(limit.min(64));
     capture_trace_into(p, limit, &mut v);
@@ -2050,14 +2193,22 @@ fn capture_trace_into(p: &Process, limit: usize, v: &mut Vec<usize>) {
     if p.ctx.saved_pc() == 0 || limit == 0 {
         return;
     }
-    v.push(p.ctx.saved_pc());
-    walk_frame_views_while(p, |e, sp, _| {
-        if v.len() >= limit {
-            return false;
-        }
-        let (ret, _) = next_frame(sp, e.frame_size());
-        v.push(ret);
-        true
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        v.push(p.ctx.saved_pc());
+        walk_frame_views_while(p, |e, sp, _| {
+            if v.len() >= limit {
+                return false;
+            }
+            let (ret, _) = next_frame(sp, e.frame_size());
+            v.push(ret);
+            true
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    walk_site_frames(p, |site, _, _| {
+        v.push(site as usize);
+        v.len() < limit
     });
 }
 
@@ -2078,12 +2229,35 @@ pub struct Frame {
     pub line: u32,
 }
 
-/// Resolves raw return addresses to frames, unfolding inlined (virtual) frames.
+/// Resolves native return addresses or Wasm site ids. Native line tables can
+/// unfold inlined (virtual) frames.
 pub fn symbolize(pcs: &[usize]) -> Vec<Frame> {
-    with_code(|_, mods| symbolize_in(mods, pcs))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        with_code(|_, mods| symbolize_in(mods, pcs))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        pcs.iter()
+            .filter_map(|&site| crate::program::site_desc(site))
+            .map(|desc| Frame {
+                module: desc.mod_atom,
+                function: desc.fun_atom,
+                arity: desc.arity as u16,
+                line: desc.line,
+            })
+            .collect()
+    }
 }
 
-/// Resolve module ownership through the same return-PC code map as stacktraces.
+/// Resolve the module through the same site table as Wasm stacktraces.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn module_at(site: usize) -> Option<u32> {
+    crate::program::site_desc(site).map(|desc| desc.mod_atom)
+}
+
+/// Resolve the module through the same return-PC code map as native stacktraces.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn module_at(pc: usize) -> Option<u32> {
     with_code(|_, mods| {
         let address = pc.checked_sub(1)?;
@@ -2095,6 +2269,7 @@ pub(crate) fn module_at(pc: usize) -> Option<u32> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame> {
     let mut out = Vec::new();
     for &pc in pcs {
@@ -2240,6 +2415,7 @@ mod mailbox_collection_tests {
         let need = 1_000;
         collect(&mut p, need, false);
 
+        #[cfg(not(target_arch = "wasm32"))]
         assert!(p.heap.young.words() <= YOUNG_ADAPT_MAX);
         assert!(p.heap_free() >= need);
         assert_eq!(p.ctx.heap_limit(), p.heap.young.end());
@@ -2538,6 +2714,7 @@ mod mailbox_collection_tests {
         assert_eq!(Eterm(p.ctx.x_regs[0]).word_term(0), Eterm::small(1));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn collect_at_suspend_ignores_stale_x_regs_and_defers_opaque_states() {
         let fake_base = 0x7000_0000usize;
@@ -2909,6 +3086,7 @@ mod mailbox_collection_tests {
 
     /// Helper: writes a synthetic compiled frame's return address at the architecture's
     /// expected return-PC slot (`next_frame` inverse) and returns the caller's `sp`.
+    #[cfg(not(target_arch = "wasm32"))]
     unsafe fn write_frame_ret(sp: usize, frame_size: usize, ret_pc: usize) -> usize {
         #[cfg(target_arch = "x86_64")]
         {
@@ -2922,11 +3100,13 @@ mod mailbox_collection_tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn assert_pair_tuple(t: Eterm, a: i64, b: i64) {
         assert!(t.is_tuple(), "expected tuple, got {:#x}", t.0);
         assert_eq!(t.tuple_elems(), &[Eterm::small(a), Eterm::small(b)]);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn csr_top_frame_physreg_root_evacuates_in_place() {
         use crate::process::{Entry, Process};
@@ -2992,6 +3172,7 @@ mod mailbox_collection_tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn csr_three_nested_frames_unwind_and_forward_in_place() {
         use crate::process::{Entry, Process};
@@ -3125,6 +3306,7 @@ mod mailbox_collection_tests {
         assert_pair_tuple(Eterm(new_slot), 40, 41);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn csr_collect_at_suspend_accepts_physreg_and_updates_cs_regs() {
         use crate::process::{Entry, Process, Y_YIELD};
@@ -3174,6 +3356,7 @@ mod mailbox_collection_tests {
         assert_pair_tuple(Eterm(p.cs_regs[0]), 77, 88);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn csr_malformed_mask_and_oob_physreg_ignored_safely() {
         use crate::process::{Entry, Process};
@@ -3242,6 +3425,7 @@ mod mailbox_collection_tests {
         assert_eq!(p.cs_regs[0], sentinel, "malformed mask must not corrupt cs_regs[0]");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn static_table_decodes_saved_csr_mask_root() {
         use beamc_core::abi_names::tables::{StackMapTableEntry, StackMapTableRoot};
@@ -3322,6 +3506,7 @@ mod mailbox_collection_tests {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn csr_direct_beamrt_yield_suspend_gc_resume_forwards_live_register() {
         use crate::process::{Entry, Process, Y_EXIT, Y_YIELD};
@@ -3386,6 +3571,7 @@ mod mailbox_collection_tests {
         assert_pair_tuple(Eterm(p.ret_val), 900, 901);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn csr_rejects_physreg_binary_match_base_and_oob_frame() {
         use crate::process::{Entry, Process};

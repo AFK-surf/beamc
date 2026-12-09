@@ -64,6 +64,7 @@ fn patterns() -> std::sync::RwLockReadGuard<'static, Vec<Pattern>> {
 
 /// Whether calls to `module:function/arity` are traced (such calls must not be cached
 /// where the resolver would not see them).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_traced(module: u32, function: u32, arity: u32) -> bool {
     active() && patterns().iter().any(|p| p.covers(module, function, arity))
 }

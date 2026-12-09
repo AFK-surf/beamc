@@ -7,6 +7,7 @@ use crate::term::OffHeapHeader;
 use core::ffi::{c_int, c_void};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::CString;
 use std::sync::{Mutex, OnceLock, RwLock};
 
@@ -208,7 +209,7 @@ pub(crate) unsafe fn serial_id(hdr: *mut ResourceHdr) -> u64 {
 pub(crate) fn acquire_ref(id: u64) -> Option<*mut ResourceHdr> {
     let refs = ref_table().lock().unwrap_or_else(|e| e.into_inner());
     let hdr = *refs.get(&id)? as *mut ResourceHdr;
-    let keep = unsafe { &(*hdr).offheap.refc }
+    let keep = unsafe { (*hdr).offheap.refc() }
         .try_update(Ordering::Acquire, Ordering::Relaxed, |count| {
             count.checked_add(1).filter(|_| count != 0)
         })
@@ -317,6 +318,7 @@ pub unsafe fn deliver_down(hdr: *mut ResourceHdr, pid: ErlNifPid, mon: ErlNifMon
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn cstring(s: &str) -> CString {
     CString::new(s.replace('\0', "")).expect("no interior NUL")
 }

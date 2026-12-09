@@ -105,6 +105,7 @@ fn compact_module_range(
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CodeExports {
+    #[cfg(not(target_arch = "wasm32"))]
     pub base: usize,
     pub rows: CodeExportRows,
 }
@@ -166,11 +167,21 @@ impl CodeExports {
                 found?
             }
         };
-        (off != 0).then_some(self.base + off as usize)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            (off != 0).then_some(self.base + off as usize)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::program::xentry_at(off)
+        }
     }
 
     pub fn owner(self, addr: usize) -> Option<(u32, u32)> {
+        #[cfg(not(target_arch = "wasm32"))]
         let off = u32::try_from(addr.checked_sub(self.base)?).ok()?;
+        #[cfg(target_arch = "wasm32")]
+        let off = crate::program::xentry_ordinal(addr)?;
         if off == 0 {
             return None;
         }
@@ -442,7 +453,13 @@ pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
     let index = Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default));
     index.reserve(entries.len());
     for e in entries.iter().filter(|e| e.xentry != 0) {
-        index.insert((e.mod_atom, e.fun_atom, e.arity), e.xentry as usize);
+        #[cfg(not(target_arch = "wasm32"))]
+        let address = Some(e.xentry as usize);
+        #[cfg(target_arch = "wasm32")]
+        let address = u32::try_from(e.xentry).ok().and_then(crate::program::xentry_at);
+        if let Some(address) = address {
+            index.insert((e.mod_atom, e.fun_atom, e.arity), address);
+        }
     }
     EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
@@ -455,6 +472,7 @@ pub fn register_export(m: Eterm, f: Eterm, arity: u32, code: usize) {
     EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod fast_mfa {
     use super::{
         lookup_target, lookup_target_miss, CallResolution, Eterm, ExportKey, EXPORT_GENERATION,
@@ -800,6 +818,20 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
     )
 }
 
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    if p.pending_exit.is_some() {
+        return scheduler::exit_helper(p);
+    }
+    p.set_resume_fn(0);
+    p.wasm.resume_resolver = false;
+    p.wasm.resume_helper = 0;
+    p.yield_reason = Y_YIELD;
+    BLOCK
+}
+
 extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let need = need as usize;
@@ -807,7 +839,11 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     // only hold stale call arguments, which must not be resurrected as roots.
     p.live_x = 0;
     p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
-    if p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
+    #[cfg(target_arch = "wasm32")]
+    let stress = crate::wasm::stress_gc();
+    #[cfg(not(target_arch = "wasm32"))]
+    let stress = false;
+    if stress || p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
         gc::collect(p, need, false);
         if p.pending_exit.is_some() {
             return scheduler::exit_helper(p);
@@ -835,7 +871,9 @@ crate::gc_thunk!(
 /// `STACK_LOW_WATER`, so provably leaf / tail-only functions with
 /// `frame <= LEAF_MAX_FRAME_NO_GROW` can omit prologue `GrowStack` checks without ever
 /// reaching `STACK_LOW_WATER` or the guard page.
+#[cfg(not(target_arch = "wasm32"))]
 const STACK_GUARD: usize = crate::asm_ctx::STACK_LOW_WATER + 4096;
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     STACK_GUARD
         >= crate::asm_ctx::STACK_LOW_WATER
@@ -843,6 +881,7 @@ const _: () = assert!(
             + 1024
 );
 
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let limit = p.ctx.stack_limit() as usize;
@@ -872,6 +911,7 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     p.ctx.set_stack_limit(new_limit as *mut u64);
     new_limit as u64
 }
+#[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// `beamrt_grow_stack(ctx, need_bytes) -> new stack_limit` (O(1): the reservation is
     /// committed lazily). Returns 0 with `system_limit` pending when the reservation is exhausted.
@@ -1160,10 +1200,12 @@ static XRET: crate::pad::CachePadded<AtomicUsize> =
 /// Address of the BEAM-ABI "return `x_regs[0]`" stub resolvers hand out after running a
 /// BIF or NIF themselves.
 pub fn xret_addr() -> usize {
-    match XRET.load(Ordering::Relaxed) {
-        0 => crate::asm_ctx::beamrt_xret as *const () as usize,
-        a => a,
+    let entry = XRET.load(Ordering::Relaxed);
+    #[cfg(not(target_arch = "wasm32"))]
+    if entry == 0 {
+        return crate::asm_ctx::beamrt_xret as *const () as usize;
     }
+    entry
 }
 
 /// Registers the compiled program's `beamc_xret`.
@@ -1176,9 +1218,9 @@ pub fn set_xret(addr: usize) {
 fn undef(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
     fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
     let pcs = std::mem::take(&mut p.raw_trace);
-    let n = (arity as usize).min(abi::CTX_X_MAX_ARGS);
+    let n = arity.min(abi::CTX_X_MAX_ARGS as u64) as usize;
     let args: Vec<Eterm> = (0..n).map(|i| p.x(i)).collect();
-    let args = if arity as usize > n {
+    let args = if arity > n as u64 {
         Eterm::small(arity as i64)
     } else {
         heap::make_list(p, &args)
@@ -1249,7 +1291,19 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
 pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let live_x = p.apply_resume.map_or(arity, |(_, _, a)| a);
-    if p.gc_wanted() && (live_x as usize) < abi::CTX_X_MAX_ARGS {
+    #[cfg(target_arch = "wasm32")]
+    let stress = crate::wasm::stress_gc();
+    #[cfg(not(target_arch = "wasm32"))]
+    let stress = false;
+    // On Wasm a malformed MFA may itself contain movable terms outside the
+    // argument bank. Report undef before the stress collector can move them.
+    #[cfg(target_arch = "wasm32")]
+    if p.apply_resume.is_none() && p.nif_call.is_none() &&
+        !(Eterm(m).is_atom() && Eterm(f).is_atom())
+    {
+        return resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity);
+    }
+    if (stress || p.gc_wanted()) && live_x < abi::CTX_X_MAX_ARGS as u64 {
         // Entered from compiled code at a call safepoint: collect what runtime calls left
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
         // When resuming an `apply/2,3`-unwrapped blocking BIF, scan all `live_x` unwrapped
@@ -1298,7 +1352,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
                 (fun.word_term(0), fun.word_term(1))
             }
         };
-        if arity as usize >= abi::CTX_X_MAX_ARGS {
+        if arity >= abi::CTX_X_MAX_ARGS as u64 {
             return undef(p, m, f, arity);
         }
         if !m.is_atom() || !f.is_atom() {
@@ -1315,6 +1369,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         let key = (m.atom_id(), f.atom_id(), arity as u32);
         if let Some(nif) = crate::nif::lookup_export(key.0, key.1, key.2) {
             if crate::on_load::can_call_nif(m, p.pid()) {
+                #[cfg(not(target_arch = "wasm32"))]
                 if crate::on_load::is_available(m) {
                     if let Some(cache) = unsafe { p.fast_mfa_cache().as_mut() } {
                         cache.insert_nif(m, f, arity, Arc::as_ptr(nif) as usize);
@@ -1398,10 +1453,13 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         }
         // SAFETY: The normal scheduler publishes its cache only
         // while this process is executing on its thread.
+        #[cfg(not(target_arch = "wasm32"))]
         let resolution = match unsafe { p.fast_mfa_cache().as_mut() } {
             Some(cache) => cache.resolve(m, f, arity, key),
             None => lookup_target::<true>(key).1,
         };
+        #[cfg(target_arch = "wasm32")]
+        let resolution = lookup_target::<true>(key).1;
         return match resolution {
             CallResolution::Bif(idx) => {
                 let res = run_bif_xregs(p, idx, arity as usize);
@@ -1448,7 +1506,7 @@ crate::blocking_thunk!(
     /// BIF calls (arguments in `x_regs`). Returns the x-entry to call with the BEAM ABI;
     /// BIFs and NIFs are executed here and `beamc_xret` is returned (result in `x_regs[0]`);
     /// 0 = exception pending (`undef`, BIF/NIF error).
-    beamrt_apply_mfa, beamrt_apply_mfa_legacy => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
+    beamrt_apply_mfa, beamrt_apply_mfa_legacy => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64); resolver
 );
 
 /// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
@@ -1483,7 +1541,7 @@ fn badarity(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
 crate::blocking_thunk!(
     /// `beamrt_apply_fun(ctx, Fun, Arity) -> entry`: resolver for fun calls (closures load
     /// their free variables into `x_regs[Arity..]`); 0 on `badfun`/`badarity`.
-    beamrt_apply_fun, beamrt_apply_fun_legacy => resolve_fun_impl; (ctx: *mut ProcessCtx, fun: u64, arity: u64)
+    beamrt_apply_fun, beamrt_apply_fun_legacy => resolve_fun_impl; (ctx: *mut ProcessCtx, fun: u64, arity: u64); resolver
 );
 
 type FunKey = (usize, u32, u32);
@@ -1577,6 +1635,7 @@ crate::os_thunk!(
 );
 
 // `ctx.x_extra` lives in the bottom of the stack reservation, which the stack never reaches.
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(STACK_GUARD >= abi::CTX_X_EXTRA_COUNT * 8);
 
 extern "C" fn ensure_x_extra_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -1584,9 +1643,8 @@ extern "C" fn ensure_x_extra_impl(ctx: *mut ProcessCtx) -> u64 {
     p.x_extra().as_mut_ptr() as u64
 }
 crate::os_thunk!(
-    /// `beamrt_ensure_x_extra(ctx) -> *mut u64` (F2): the process's overflow x registers
-    /// `x[16..256]` (= `ctx.x_extra`, never null for a process; foreign callers such as C
-    /// hosts may use it instead of reading the field).
+    /// `beamrt_ensure_x_extra(ctx) -> u64` (F2): address of the process's overflow x
+    /// registers `x[16..256]`. Allocates and publishes the bank on first use on Wasm.
     beamrt_ensure_x_extra => ensure_x_extra_impl; (ctx: *mut ProcessCtx)
 );
 
@@ -1881,18 +1939,27 @@ fn prepare_apply_entry(p: &mut Process) -> (CallTarget, u64) {
 }
 
 /// Entry of processes spawned through `spawn(Fun)` / `spawn(M, F, Args)`.
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
+    match resolve_apply_entry(ctx) {
+        0 | BLOCK => NON_VALUE,
+        code => unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) },
+    }
+}
+
+fn resolve_apply_entry(ctx: *mut ProcessCtx) -> u64 {
     let (target, arity) = prepare_apply_entry(unsafe { from_ctx(ctx) });
-    let code = unsafe {
+    unsafe {
         match target {
             CallTarget::Fun(fun) => beamrt_apply_fun_legacy(ctx, fun.0, arity),
             CallTarget::Mfa(module, function) => beamrt_apply_mfa_legacy(ctx, module.0, function.0, arity),
         }
-    };
-    match code {
-        0 | BLOCK => NON_VALUE,
-        code => unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) },
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+extern "C" fn apply_entry(ctx: *mut ProcessCtx, sp: u32) -> i32 {
+    unsafe { crate::wasm::resolve_entry(ctx, sp, resolve_apply_entry(ctx)) }
 }
 
 /// OTP hibernate/0 parks the process while keeping its continuation and stack.
@@ -1971,10 +2038,18 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
 
 /// Entry for `spawn*(Node, ...)` when `Node /= node()` and distribution cannot reach it:
 /// exits immediately with `noconnection`, delivering link/monitor signals like OTP.
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     fail(p, Exc::exit(crate::atom!("noconnection")));
     NON_VALUE
+}
+
+#[cfg(target_arch = "wasm32")]
+extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx, sp: u32) -> i32 {
+    let p = unsafe { from_ctx(ctx) };
+    fail(p, Exc::exit(crate::atom!("noconnection")));
+    unsafe { crate::wasm::continue_term(ctx, sp, NON_VALUE) }
 }
 
 fn spawn_common(
@@ -2301,29 +2376,31 @@ pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> 
 
 /// Advances boot when a root call completes. A native driver calls the next
 /// x-entry immediately. A stackless driver can retain this state across slices.
-struct Boot {
+#[doc(hidden)]
+pub struct Boot {
     program: crate::program::Program,
     network: usize,
     on_load: usize,
     main_called: bool,
 }
 
-enum BootAction {
+pub(crate) enum BootAction {
     Call(usize),
     Return(u64),
 }
 
 impl Boot {
-    fn new() -> Option<Self> {
-        Some(Self {
-            program: crate::program::current()?,
+    pub(crate) fn new(program: crate::program::Program) -> Self {
+        Self {
+            program,
             network: 0,
             on_load: 0,
             main_called: false,
-        })
+        }
     }
 
-    fn advance(&mut self, p: &mut Process, result: u64) -> BootAction {
+
+    pub(crate) fn advance(&mut self, p: &mut Process, result: u64) -> BootAction {
         if result == NON_VALUE || self.main_called {
             return BootAction::Return(result);
         }
@@ -2381,10 +2458,12 @@ fn prepare_main_entry(p: &mut Process, prog: &crate::program::Program) {
 
 /// Init process of a standalone executable. Runs on-load hooks, the entry
 /// function, and returns its result to the native process trampoline.
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
-    let Some(mut boot) = Boot::new() else {
+    let Some(program) = crate::program::current() else {
         return NON_VALUE;
     };
+    let mut boot = Boot::new(program);
     let mut result = Eterm::OK.0;
     loop {
         match boot.advance(unsafe { from_ctx(ctx) }, result) {
@@ -2404,31 +2483,36 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
 ///
 /// # Safety
 /// `argv` must hold `argc` C strings; `desc` must be the program's `beamc_program_desc`.
-#[no_mangle]
-pub unsafe extern "C" fn beamrt_entry_main(
+pub(crate) unsafe fn initialize_program(
     argc: i32,
     argv: *const *const core::ffi::c_char,
     desc: *const crate::program::ProgramDesc,
-) -> i32 {
+) -> Result<crate::program::Program, i32> {
     let prog = match crate::program::link_bif_families(desc)
         .and_then(|desc| crate::program::register(&desc))
     {
         Ok(prog) => prog,
         Err(e) => {
             eprintln!("beamrt: cannot register the compiled program: {}", e.0);
-            return 2;
+            return Err(2);
         }
     };
+    #[cfg(target_arch = "wasm32")]
+    if prog.desc.entry() == 0 || prog.desc.xret() == 0 {
+        let _ = crate::sys::fd::write_fd_all(2, b"beamrt: missing Wasm entry or xret\n");
+        return Err(2);
+    }
     if prog.otp_boot {
         if let Err(error) = crate::on_load::initialize(&prog.on_load) {
             eprintln!("beamrt: cannot initialize the OTP boot lifecycle: {error}");
-            return 2;
+            return Err(2);
         }
     }
     if let Err(e) = crate::nif::load_preloaded() {
         eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());
-        return 2;
+        return Err(2);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fast_mfa::enable();
     #[cfg(not(target_os = "openbsd"))]
     crate::code_reg::init();
@@ -2458,11 +2542,25 @@ pub unsafe extern "C" fn beamrt_entry_main(
     *PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()) = args;
     scheduler::runtime();
     crate::nif_bridge::install_hooks();
+    #[cfg(not(target_arch = "wasm32"))]
     if prog.otp_boot {
         if let Err(error) = crate::os_signals::install_otp_defaults() {
             eprintln!("beamrt: cannot initialize OTP OS signal handling: {error}");
-            return 2;
+            return Err(2);
         }
+    }
+    Ok(prog)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_entry_main(
+    argc: i32,
+    argv: *const *const core::ffi::c_char,
+    desc: *const crate::program::ProgramDesc,
+) -> i32 {
+    if let Err(code) = initialize_program(argc, argv, desc) {
+        return code;
     }
     let reason = scheduler::spawn_compiled_and_wait(
         boot_entry as *const () as usize,
@@ -2569,6 +2667,7 @@ mod resolve_call_tests {
         assert!(badopt, "max_heap_size < min_heap_size must be rejected");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn compact_exports_preserve_order_disabled_entries_and_owners() {
         static MODULES: [CompactExportModule; 2] = [
@@ -2619,6 +2718,7 @@ mod resolve_call_tests {
         assert!(code.module_exports(1).is_empty());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn export_cache_observes_concurrent_registrations_and_cached_misses() {
         let m = crate::atom!("export_cache_registration_test");
@@ -2646,6 +2746,7 @@ mod resolve_call_tests {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn fun_cache_preserves_interning_across_threads_and_keys() {
         let same = fun_entry(0x45670, 2, 3);
@@ -2701,6 +2802,7 @@ mod resolve_call_tests {
         assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn grow_stack_clamps_to_available_reservation_past_halfway() {
         let mut p = test_proc();
@@ -2806,6 +2908,7 @@ mod resolve_call_tests {
         assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn resolve_mfa_reentry_gc_scans_unwrapped_apply_resume_x_regs() {
         use beamc_core::abi::StackMapEntry;
