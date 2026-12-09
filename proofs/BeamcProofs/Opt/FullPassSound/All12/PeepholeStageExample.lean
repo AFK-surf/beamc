@@ -36,10 +36,10 @@ private theorem target_instructions : TupleInstructions afterFn := by
   change _ ∈ [makeTuple] at opcode
   exact .inl (List.mem_singleton.mp opcode)
 
-private theorem TupleInstructions.no_generic {f : ssa.SsaFunction} (layout : TupleInstructions f) :
-    NoGenericPrimitives f := by
-  intro _ _ _ _ _ _ _ listed stored
-  rcases layout listed stored with impossible | impossible <;> cases impossible
+private theorem TupleInstructions.float_wf {f : ssa.SsaFunction} (layout : TupleInstructions f) :
+    PeepholeFloatFunctionWf f := by
+  intro _ _ _ _ listed stored
+  rcases layout listed stored with rfl | rfl <;> trivial
 
 private theorem TupleInstructions.alias_wf {f : ssa.SsaFunction} (layout : TupleInstructions f)
     (types : f.val_types.val = [.Term, .Term, .Term]) : PeepholeAliasFunctionWf f := by
@@ -89,12 +89,12 @@ private theorem checked_input (run : PeepholeExecution input output 0#usize fact
     rowsFit := ?_
     sourceAliasWf := original ▸ source_instructions.alias_wf rfl
     targetAliasWf := updated ▸ target_instructions.alias_wf rfl
-    sourcePrims := original ▸ source_instructions.no_generic
-    targetPrims := updated ▸ target_instructions.no_generic
+    sourceFloatTypes := original ▸ source_instructions.float_wf
+    targetFloatTypes := updated ▸ target_instructions.float_wf
     integerLiteral := original ▸ source_instructions.integer_literals
     ranges := ?_
     table := original ▸ ⟨factRow, rfl, rfl⟩
-    any := fun listed stored => only_any_facts listed stored }
+    values := fun listed stored => only_any_facts listed stored ▸ .any }
   · rw [← original]
     change 2 < 2 ^ 32
     decide

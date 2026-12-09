@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
+import BeamcProofs.Opt.FullPassSound.Fold.ConcreteTransfers
 import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -9,30 +10,119 @@ open Spec FullMachine FullSsa Extracted Gvn
 set_option Elab.async false
 set_option maxHeartbeats 3000000
 
-/-- This fragment uses dedicated SSA instructions rather than generic primitives. -/
-def NoGenericPrimitives (f : ssa.SsaFunction) : Prop :=
-  ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts op args fail},
-    f.blocks.val[row]? = some block → block.instrs.val[column]? = some (.Prim dsts op args fail) → False
+/-- The source fact is unconstrained or determined by the verified
+definition of its slot. -/
+inductive PeepholeSlotFact (f : ssa.SsaFunction) : Nat → witness.ValFact → Prop where
+  | any {index} : PeepholeSlotFact f index .Any
+  | floatLiteral {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId} {bits : U64}
+      (atRow : f.blocks.val[row]? = some block)
+      (atInstruction : block.instrs.val[column]? = some (.ConstFloatBits dst bits)) :
+      PeepholeSlotFact f dst.val .Float
+  | floatBox {row column : Nat} {block : ssa.SsaBlock}
+      {dst args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId}
+      (atRow : f.blocks.val[row]? = some block)
+      (atInstruction : block.instrs.val[column]? = some (.Prim dst .FloatBox args fail))
+      {slot : ssa.ValId} (writes : dst.val = [slot]) : PeepholeSlotFact f slot.val .Float
 
-private theorem float_alias_slots_of_no_generic_primitives
-    {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
-    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
-    {source target : Program} {external : Exports} {linked : LinkedPeephole run coordinates source target external}
-    (before : NoGenericPrimitives run.original) (after : NoGenericPrimitives run.updated) :
-    PeepholeFloatAliasSlots linked := by
-  constructor
-  · intro _ block _ opcode _ _ _ _ _ atRow atOpcode _ _ _ generic _
-    cases opcode
-    all_goals first | exact (before (block := block) atRow atOpcode).elim | cases generic
-  · intro _ block _ _ opcode _ _ _ _ atRow atOpcode _ _ _ _ generic _
-    cases opcode
-    all_goals first | exact (after (block := block) atRow atOpcode).elim | cases generic
+private theorem PeepholeSlotFact.sound {program : Program} {f : ssa.SsaFunction} {base index : Nat}
+    {code : ReferenceFunctionCode program f base} {runtime : Runtime World} {fi : Usize}
+    {fact : witness.ValFact} {value : FullVal} (checked : PeepholeSlotFact f index fact)
+    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (observed : ReferenceSlotValues code runtime fi fi.val index value) :
+    FactsProofs.gamma fact (factValue value) := by
+  cases checked with
+  | any => trivial
+  | floatLiteral atRow atInstruction =>
+    rw [reference_transfer_const_float verified fits atRow atInstruction observed]
+    trivial
+  | @floatBox row column block dsts args fail atRow atInstruction dst writes =>
+    obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
+    have decoded := lowered
+    simp only [CoreToFullSsa.instr, CoreToFullSsa.prim] at decoded
+    obtain ⟨_, op, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj op
+    obtain ⟨exit, _, same⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj same
+    have compiled : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts .FloatBox args fail) code.link =
+        some (.prim ⟨.floatBox, args.val.map (CoreToFullSsa.operand code.entry.params.val),
+          [CoreToFullSsa.slot code.entry.params.val dst], exit⟩) := by
+      simpa only [writes, List.map_singleton] using lowered
+    have defines : dst ∈ verifierDestinations (.Prim dsts .FloatBox args fail) := by
+      simp [verifierDestinations, writes]
+    obtain ⟨_, _, _, _, consumed, _, _, _, _, _, _, evaluated⟩ :=
+      reference_slot_write verified fits atRow atInstruction defines compiled rfl observed
+    cases consumed with
+    | nil => cases evaluated
+    | cons first rest =>
+      cases rest with
+      | nil =>
+        cases first <;> try solve | cases evaluated
+        case f64 bits => cases evaluated; trivial
+      | cons second rest => cases first <;> cases evaluated
 
 variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
   {run : PeepholeExecution input output fi initial final}
 
-/-- Static checks for a Peephole invocation on the non-generic fragment.
-Only facts in the selected function's row need to be unconstrained. -/
+/-- Check the operand and result representations of floating-point
+conversions in the selected function. -/
+def PeepholeFloatOpcodeWf (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .Prim dsts .FloatBox args _ =>
+    (∀ dst ∈ dsts.val, f.val_types.val[dst.val]? = some .Term) ∧
+    ∀ arg ∈ args.val, f.val_types.val[arg.val]? = some .F64
+  | .Prim dsts .FloatUnbox args _ =>
+    (∀ dst ∈ dsts.val, f.val_types.val[dst.val]? = some .F64) ∧
+    ∀ arg ∈ args.val, f.val_types.val[arg.val]? = some .Term
+  | .Prim dsts .FloatFromTerm _ _ =>
+    ∀ dst ∈ dsts.val, f.val_types.val[dst.val]? = some .F64
+  | _ => True
+
+def PeepholeFloatFunctionWf (f : ssa.SsaFunction) : Prop :=
+  ∀ {row position : Nat} {block : ssa.SsaBlock} {opcode : ssa.SsaInstr},
+    f.blocks.val[row]? = some block → block.instrs.val[position]? = some opcode →
+    PeepholeFloatOpcodeWf f opcode
+
+private def genericPrim : ssa.SsaInstr → Prop
+  | .Prim .. => True
+  | _ => False
+
+private theorem PeepholeFloatAliasSlots.of_wf {coordinates : PeepholeCoordinates run}
+    {source target : Program} {external : Exports} {linked : LinkedPeephole run coordinates source target external}
+    (sourceWf : PeepholeFloatFunctionWf run.original) (targetWf : PeepholeFloatFunctionWf run.updated) :
+    PeepholeFloatAliasSlots linked := by
+  constructor
+  · intro row block column opcode start cursor dst rep type atRow atOpcode _ _ selected generic typed
+    have wf := sourceWf atRow atOpcode
+    cases selected
+    case box => cases generic
+    case unbox => cases generic
+    case' projection kind src _ _ _ _ _ _ _ =>
+      have other : ¬ genericPrim (kind.instruction dst src) := by cases kind <;> exact id
+      exact (other generic).elim
+    case' float conversion dsts _ _ _ _ singleton _ _ _ =>
+      have member : dst ∈ dsts.val := singleton.symm ▸ List.mem_cons_self
+      cases conversion <;> cases Option.some.inj typed
+      · exact wf.1 _ member
+      · exact wf.1 _ member
+      · exact wf _ member
+  · intro _ _ _ emitted opcode _ payload _ type atRow atOpcode recorded reads _ maps generic typed
+    have wf := targetWf atRow atOpcode
+    have sourceRead : payload ∈ verifierInstructionUses emitted := by
+      cases recorded <;>
+        simp_all only [OriginReadsRegister, verifierInstructionUses, List.mem_cons, List.not_mem_nil, or_false]
+    have member : replacementId run.resolved payload ∈ verifierInstructionUses opcode := by
+      rw [verifier_reads_substitution maps]
+      exact List.mem_map_of_mem sourceRead
+    cases opcode <;> try solve | cases generic
+    case Prim dsts op args fail =>
+      cases op <;> try solve | change (none : Option ssa.ValType) = some type at typed; cases typed
+      case FloatBox =>
+        cases Option.some.inj typed
+        exact wf.2 _ member
+      case FloatUnbox =>
+        cases Option.some.inj typed
+        exact wf.2 _ member
+
+/-- Static checks for the selected function of a recorded Peephole run. -/
 structure PeepholeStaticInput (run : PeepholeExecution input output fi initial final) : Prop where
   verified : ssa.verify.verify_code run.original = ok 0#u8
   codeFit : instructionCount run.original.blocks.val < 2 ^ 32
@@ -44,12 +134,14 @@ structure PeepholeStaticInput (run : PeepholeExecution input output fi initial f
   rowsFit : run.original.blocks.val.length < 2 ^ 32
   sourceAliasWf : PeepholeAliasFunctionWf run.original
   targetAliasWf : PeepholeAliasFunctionWf run.updated
-  sourcePrims : NoGenericPrimitives run.original
-  targetPrims : NoGenericPrimitives run.updated
+  sourceFloatTypes : PeepholeFloatFunctionWf run.original
+  targetFloatTypes : PeepholeFloatFunctionWf run.updated
   integerLiteral : IntegerLiteralWf run.original
   ranges : FactRowsWellFormed initial.vals
   table : PeepholeFactRowMatches run.original initial fi
-  any : ∀ {row : alloc.vec.Vec witness.ValFact} {column : Nat} {fact : witness.ValFact}, initial.vals.val[fi.val]? = some row → row.val[column]? = some fact → fact = .Any
+  values : ∀ {row : alloc.vec.Vec witness.ValFact} {column : Nat} {fact : witness.ValFact},
+    initial.vals.val[fi.val]? = some row → row.val[column]? = some fact →
+    PeepholeSlotFact run.original column fact
 
 theorem PeepholeStaticInput.replay {coordinates : PeepholeCoordinates run}
     {source target : Program} {external : Exports} (input : PeepholeStaticInput run)
@@ -65,17 +157,19 @@ theorem PeepholeStaticInput.replay {coordinates : PeepholeCoordinates run}
   rowsFit := input.rowsFit
   sourceAliasWf := input.sourceAliasWf
   targetAliasWf := input.targetAliasWf
-  floatAliasSlots := float_alias_slots_of_no_generic_primitives input.sourcePrims input.targetPrims
+  floatAliasSlots := .of_wf input.sourceFloatTypes input.targetFloatTypes
   integerLiteral := input.integerLiteral
   floatLiteralTypes := by
-    intro _ _ _ _ _ _ _ _ _ atRow atOpcode _ _ _
-    exact (input.sourcePrims atRow atOpcode).elim
+    intro _ _ _ _ _ _ _ dst _ atRow atOpcode conversion writes _
+    rcases conversion with rfl | rfl
+    · exact (input.sourceFloatTypes atRow atOpcode).1 dst (writes.symm ▸ List.mem_cons_self)
+    · exact input.sourceFloatTypes atRow atOpcode dst (writes.symm ▸ List.mem_cons_self)
   sourceFacts := {
     values := by
-      intro f _ _ _ _ atRow atFact observed
+      intro _ _ _ _ _ atRow atFact observed
       rw [observed.1] at atRow
-      rw [input.any atRow atFact]
-      trivial
+      exact (input.values atRow atFact).sound (fi := fi) input.verified input.codeFit
+        ⟨rfl, observed.2⟩
     ranges := input.ranges
     table := input.table }
 
