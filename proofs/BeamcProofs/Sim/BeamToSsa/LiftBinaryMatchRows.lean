@@ -54,9 +54,33 @@ private def startMatch (input context : ssa.ValId) (failure : ssa.BlockId) : ssa
   .Prim (alloc.vec.Vec.from [context] (by scalar_tac)) .BsStartMatch
     (alloc.vec.Vec.from [input] (by scalar_tac)) (some failure)
 
-private def readMatch (unit : U32) (endian : Endian) (signed : Bool)
+private inductive ReadKind where
+  | integer (endian : Endian) (signed : Bool)
+  | binary
+
+private def ReadKind.kind : ReadKind → ssa.BsKind
+  | .integer .. => .Integer
+  | .binary => .Binary
+
+private def ReadKind.flags : ReadKind → U32
+  | .integer endian signed => matchIntegerFlags endian signed
+  | .binary => 0#u32
+
+private def ReadKind.primitive (format : ReadKind) (unit : U32) : Prim :=
+  match format with
+  | .integer endian signed => .bsGetInteger unit.val endian signed
+  | .binary => .bsGetBinary unit.val
+
+private theorem ReadKind.recognized (format : ReadKind) (names : List String) (unit : U32) :
+    LiftSsaExt.prim names (.BsGet format.kind unit format.flags) =
+      some (.reference (format.primitive unit)) := by
+  cases format with
+  | integer endian signed => exact match_integer_primitive names unit endian signed
+  | binary => rfl
+
+private def readMatch (unit : U32) (format : ReadKind)
     (context size result : ssa.ValId) (failure : ssa.BlockId) : ssa.SsaInstr :=
-  .Prim (alloc.vec.Vec.from [result] (by scalar_tac)) (.BsGet .Integer unit (matchIntegerFlags endian signed))
+  .Prim (alloc.vec.Vec.from [result] (by scalar_tac)) (.BsGet format.kind unit format.flags)
     (alloc.vec.Vec.from [context, size] (by scalar_tac)) (some failure)
 
 private def getTail (context result : ssa.ValId) : ssa.SsaInstr :=
@@ -75,11 +99,11 @@ theorem get_tail_row (names : List String) (f : ssa.SsaFunction) (base : Nat)
       some (.reference (.prim ⟨.bsGetTail, [CoreToFullSsa.operand entry context],
         [CoreToFullSsa.slot entry result], none⟩)) := rfl
 
-private def matchEntry (b : ssa.SsaBlock) (unit : U32) (endian : Endian) (signed : Bool)
+private def matchEntry (b : ssa.SsaBlock) (unit : U32) (format : ReadKind)
     (input context size result : ssa.ValId) (tail : Option ssa.ValId) : ssa.SsaBlock :=
   { b with
     instrs := alloc.vec.Vec.from
-      ([startMatch input context 1#u32, readMatch unit endian signed context size result 1#u32] ++
+      ([startMatch input context 1#u32, readMatch unit format context size result 1#u32] ++
         tail.toList.map (getTail context)) (by
           cases tail
           · change 2 ≤ Usize.max
@@ -92,41 +116,46 @@ private def matchMiss (onMiss : ssa.ValId) : ssa.SsaBlock :=
   ⟨1#u32, alloc.vec.Vec.new _, alloc.vec.Vec.new _, .Return (alloc.vec.Vec.from [onMiss] (by scalar_tac))⟩
 
 private def matchFunction (f : ssa.SsaFunction) (b : ssa.SsaBlock) (unit : U32)
-    (endian : Endian) (signed : Bool) (input context size result onMiss : ssa.ValId)
+    (format : ReadKind) (input context size result onMiss : ssa.ValId)
     (tail : Option ssa.ValId) : ssa.SsaFunction :=
   { f with
     blocks := alloc.vec.Vec.from
-      [matchEntry b unit endian signed input context size result tail, matchMiss onMiss] (by scalar_tac) }
+      [matchEntry b unit format input context size result tail, matchMiss onMiss] (by scalar_tac) }
 
 private def matchProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
-    (unit : U32) (endian : Endian) (signed : Bool) (input context size result onMiss : ssa.ValId)
+    (unit : U32) (format : ReadKind) (input context size result onMiss : ssa.ValId)
     (tail : Option ssa.ValId) : ssa.SsaProgram :=
   { p with
     functions := alloc.vec.Vec.from
-      [matchFunction f b unit endian signed input context size result onMiss tail] (by scalar_tac) }
+      [matchFunction f b unit format input context size result onMiss tail] (by scalar_tac) }
 
 /-- A match start followed by a sized integer read. Both failures go to the
 same empty-parameter CoreSSA block. -/
 def binaryMatchProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (unit : U32) (endian : Endian) (signed : Bool) (input context size result onMiss : ssa.ValId) :
     ssa.SsaProgram :=
-  matchProgram p f b unit endian signed input context size result onMiss none
+  matchProgram p f b unit (.integer endian signed) input context size result onMiss none
 
 /-- Start matching, read a sized integer, and return the remaining bitstring. -/
 def binaryMatchTailProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (unit : U32) (endian : Endian) (signed : Bool)
     (input context size result tail onMiss : ssa.ValId) : ssa.SsaProgram :=
-  matchProgram p f b unit endian signed input context size result onMiss (some tail)
+  matchProgram p f b unit (.integer endian signed) input context size result onMiss (some tail)
+
+/-- Start matching and read a binary payload with the supplied size operand. -/
+def binaryPayloadProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (unit : U32) (input context size result onMiss : ssa.ValId) : ssa.SsaProgram :=
+  matchProgram p f b unit .binary input context size result onMiss none
 
 private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
-    (external : Exports) (unit : U32) (endian : Endian) (signed : Bool)
+    (external : Exports) (unit : U32) (format : ReadKind)
     (input context size result onMiss : ssa.ValId) (tail : Option ssa.ValId) :
-    let core := matchProgram p f b unit endian signed input context size result onMiss tail
+    let core := matchProgram p f b unit format input context size result onMiss tail
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
     let failure := 3 + tail.toList.length
     let code := ([FullSsa.Block.prim ⟨.bsStartMatch, [operand input], [slot context], some failure⟩,
-      .prim ⟨.bsGetInteger unit.val endian signed, [operand context, operand size],
+      .prim ⟨format.primitive unit, [operand context, operand size],
         [slot result], some failure⟩] ++ tail.toList.map (tailRow b.params.val context) ++
       [FullSsa.Block.control (.retMany [operand (tail.getD result)]),
         FullSsa.Block.control (.retMany [operand onMiss])]).map
@@ -136,11 +165,11 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
       LinkedFunctionRows core ∧
       ∀ pc, (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, pc⟩ = code[pc]? := by
   intro core operand slot failure code
-  let entry := matchEntry b unit endian signed input context size result tail
+  let entry := matchEntry b unit format input context size result tail
   let miss := matchMiss onMiss
-  let fn := matchFunction f b unit endian signed input context size result onMiss tail
+  let fn := matchFunction f b unit format input context size result onMiss tail
   let start := startMatch input context 1#u32
-  let read := readMatch unit endian signed context size result 1#u32
+  let read := readMatch unit format context size result 1#u32
   let link := CoreToFullSsa.programLink core
   have found : fn.blocks.val[(1#u32 : U32).val]? = some miss := rfl
   have empty : miss.params.val = [] := rfl
@@ -148,7 +177,7 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
   have address : CoreToFullSsa.blockPc fn 0 (1#u32 : U32).val = failure := by
     cases tail <;> rfl
   let startRow : FullSsa.Block := .prim ⟨.bsStartMatch, [operand input], [slot context], some failure⟩
-  let readRow : FullSsa.Block := .prim ⟨.bsGetInteger unit.val endian signed,
+  let readRow : FullSsa.Block := .prim ⟨format.primitive unit,
     [operand context, operand size], [slot result], some failure⟩
   let returned : FullSsa.Block := .control (.retMany [operand (tail.getD result)])
   let missed : FullSsa.Block := .control (.retMany [operand onMiss])
@@ -165,10 +194,11 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
     have translated := (bit_read_row (pc := 1) (base := 0) (entry := entry.params.val)
       (link := link) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
       (args := alloc.vec.Vec.from [context, size] (by scalar_tac))
-      (match_integer_primitive core.atom_table.val unit endian signed) found empty ordinary).1
+      (format.recognized core.atom_table.val unit) found empty ordinary).1
     rw [address] at translated
     exact translated
-  have rejectedRead : CoreToFullSsa.instr fn 0 entry.params.val read link = none := rfl
+  have rejectedRead : CoreToFullSsa.instr fn 0 entry.params.val read link = none := by
+    cases format <;> rfl
   have blocks : fn.blocks.val = [entry, miss] := rfl
   have entryInstrs : entry.instrs.val = [start, read] ++ tail.toList.map (getTail context) := by
     cases tail <;> rfl
@@ -223,7 +253,7 @@ theorem binary_match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ss
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 3⟩ =
         some (.reference (.control (.retMany [operand onMiss]))) := by
   obtain ⟨tables, rows, linked, covered, atPc⟩ :=
-    match_link p f b external unit endian signed input context size result onMiss none
+    match_link p f b external unit (.integer endian signed) input context size result onMiss none
   exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3⟩
 
 /-- The tail row uses the same context operand as the integer row.
@@ -249,8 +279,32 @@ theorem binary_match_tail_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : s
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
         some (.reference (.control (.retMany [operand onMiss]))) := by
   obtain ⟨tables, rows, linked, covered, atPc⟩ :=
-    match_link p f b external unit endian signed input context size result onMiss (some tail)
+    match_link p f b external unit (.integer endian signed) input context size result onMiss (some tail)
   exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
+
+/-- The linked binary payload read receives the match context and dynamic
+size. Both the match start and the read target the same ordinary failure. -/
+theorem binary_payload_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (external : Exports) (unit : U32)
+    (input context size result onMiss : ssa.ValId) :
+    let core := binaryPayloadProgram p f b unit input context size result onMiss
+    let operand := CoreToFullSsa.operand b.params.val
+    let slot := CoreToFullSsa.slot b.params.val
+    ∃ tables rows,
+      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LinkedFunctionRows core ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
+        some (.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 3⟩)) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 1⟩ =
+        some (.reference (.prim ⟨.bsGetBinary unit.val,
+          [operand context, operand size], [slot result], some 3⟩)) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
+        some (.reference (.control (.retMany [operand result]))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 3⟩ =
+        some (.reference (.control (.retMany [operand onMiss]))) := by
+  obtain ⟨tables, rows, linked, covered, atPc⟩ :=
+    match_link p f b external unit .binary input context size result onMiss none
+  exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3⟩
 
 local macro "unfold_prim " field:ident : tactic =>
   let actual := mkIdent (mkPrivateNameCore `BeamcProofs.Spec.FullPrim
@@ -325,5 +379,69 @@ theorem get_tail_after_integer {World : Type} (runtime : Runtime World) (caller 
   obtain ⟨pos, original⟩ := MatchCtx.take_position taken
   have tail := get_tail_live runtime caller live
   simpa only [pos, original, Nat.zero_add] using tail
+
+/-- A sized binary read uses the supplied width, including the special
+aligned remainder. Both a rejected size and a short read preserve the process. -/
+theorem get_binary_live {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address : Nat} {ctx : MatchCtx} (unit : Nat) (size : FullVal)
+    (live : proc.heap[address]? = some ctx) :
+    let width : Option Nat :=
+      match size with
+      | .atom atomId =>
+        if atomId = runtime.allAtom ∧ ctx.remaining % max 1 unit = 0 then some ctx.remaining else none
+      | _ => segmentWidth size unit
+    Prim.eval runtime caller proc (.bsGetBinary unit) [.matchCtx address, size] =
+      match width.bind ctx.take with
+      | some (bits, advanced) =>
+        .values [.bitstring bits] { proc with heap := proc.heap.set! address advanced }
+      | none => .failed ⟨.error, .atom atomBadarg, .nil⟩ proc := by
+  unfold Prim.eval
+  dsimp only
+  unfold_prim evalIndependent
+  dsimp only
+  unfold_prim consume
+  unfold_prim getCtx
+  dsimp only
+  rw [live]
+  rfl
+
+/-- A valid numeric size reads the exact slice and advances by its width.
+An out-of-bounds read leaves the live cursor unchanged. -/
+theorem get_binary_numeric {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address : Nat} {ctx : MatchCtx} {unit width : Nat} (size : Int)
+    (live : proc.heap[address]? = some ctx) (sized : segmentWidth (.int size) unit = some width) :
+    Prim.eval runtime caller proc (.bsGetBinary unit) [.matchCtx address, .int size] =
+      if ctx.position + width ≤ ctx.slice.bits.length then
+        .values [.bitstring ⟨(ctx.slice.bits.drop ctx.position).take width⟩]
+          { proc with heap := proc.heap.set! address { ctx with position := ctx.position + width } }
+      else .failed ⟨.error, .atom atomBadarg, .nil⟩ proc := by
+  rw [get_binary_live runtime caller unit _ live]
+  dsimp only
+  rw [sized]
+  by_cases fits : ctx.position + width ≤ ctx.slice.bits.length <;>
+    simp [fits, MatchCtx.take, BitSlice.extract]
+
+/-- On a live cursor, an aligned `all` read returns all remaining bits and
+moves the cursor to the end. Misalignment leaves the cursor unchanged. -/
+theorem get_binary_all {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address : Nat} {ctx : MatchCtx} (unit : Nat)
+    (live : proc.heap[address]? = some ctx) (inBounds : ctx.position ≤ ctx.slice.bits.length) :
+    Prim.eval runtime caller proc (.bsGetBinary unit) [.matchCtx address, .atom runtime.allAtom] =
+      if ctx.remaining % max 1 unit = 0 then
+        .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩]
+          { proc with heap := proc.heap.set! address { ctx with position := ctx.slice.bits.length } }
+      else .failed ⟨.error, .atom atomBadarg, .nil⟩ proc := by
+  have atEnd : ctx.position + ctx.remaining = ctx.slice.bits.length :=
+    Nat.add_sub_of_le inBounds
+  have take : ctx.take ctx.remaining =
+      some (⟨ctx.slice.bits.drop ctx.position⟩, { ctx with position := ctx.slice.bits.length }) := by
+    unfold MatchCtx.take BitSlice.extract
+    simp only [atEnd, Nat.le_refl, ite_true, pure]
+    change some (BitSlice.mk ((ctx.slice.bits.drop ctx.position).take ctx.remaining), _) = _
+    rw [show ctx.remaining = (ctx.slice.bits.drop ctx.position).length by
+      rw [List.length_drop]
+      rfl, List.take_length]
+  rw [get_binary_live runtime caller unit _ live]
+  by_cases aligned : ctx.remaining % max 1 unit = 0 <;> simp [aligned, take]
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical
