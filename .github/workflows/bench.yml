@@ -40,32 +40,87 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust toolchain
+        id: rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+      - name: Resolve cache keys (daily Cargo bucket + last non-ignored bench commit)
+        id: cache-keys
+        shell: bash
+        env:
+          TARGET_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- . ':(exclude)proofs' ':(exclude)docs' ':(glob,exclude)**/*.md' ':(glob,exclude)*.md')"
+          if [[ -z "${bench_sha}" ]]; then
+            bench_sha="${TARGET_REF}"
+          fi
+          echo "bench_sha=${bench_sha}" >> "$GITHUB_OUTPUT"
+          img="${ImageVersion:-$(cc --version | head -n 1 | sha256sum | cut -c1-12)}"
+          echo "image_ver=${img}" >> "$GITHUB_OUTPUT"
+          echo "Resolved bench base key commit: ${bench_sha} (from ${TARGET_REF}), image: ${img}"
+
+      - name: Restore Cargo registry and build artifacts
+        id: bench-cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: bench-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          key: bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-keys.outputs.day }}
           restore-keys: |
+            bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            bench-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-
+            bench-v2-${{ matrix.target }}-
+            bench-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
             bench-${{ matrix.target }}-
 
       - name: Build head beamc and libbeamrt.a (release)
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked --release --bin beamc
-          cargo build --locked --release --lib -p beamrt
+          cargo build --locked --release -p beamc-driver -p beamrt
           mkdir -p "${RUNNER_TEMP}/bench-bins/head"
           cp target/release/beamc "${RUNNER_TEMP}/bench-bins/head/beamc"
           cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
+          if [[ "${GITHUB_REF:-}" == "refs/heads/main" ]]; then
+            mkdir -p "${RUNNER_TEMP}/bench-bins/base"
+            cp target/release/beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
+            cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
+          fi
 
-      - name: Build base beamc and libbeamrt.a for PR A/B comparison
+      - name: Save main release binaries for PR A/B reuse
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/bench-bins/base
+          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.image_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
+
+      - name: Save Cargo registry and build artifacts (main)
+        if: github.ref == 'refs/heads/main' && steps.bench-cargo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.bench-cargo-cache.outputs.cache-primary-key }}
+
+      - name: Restore cached base beamc and libbeamrt.a for PR A/B comparison
+        id: base-bin-cache
         if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/bench-bins/base
+          key: bench-base-bin-v1-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.image_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
+
+      - name: Build base beamc and libbeamrt.a for PR A/B comparison (cache miss)
+        if: github.event_name == 'pull_request' && steps.base-bin-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -75,12 +130,20 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/bench-bins/base"
           (
             cd "${RUNNER_TEMP}/base-src"
-            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release --bin beamc
-            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release --lib -p beamrt
+            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release -p beamc-driver -p beamrt
           )
           cp target/release/beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
           cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
           git worktree remove --force "${RUNNER_TEMP}/base-src"
+
+      - name: Verify base binaries are executable
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x "${RUNNER_TEMP}/bench-bins/base/beamc"
+          test -x "${RUNNER_TEMP}/bench-bins/base/beamc"
+          test -s "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
 
       - name: Run benchmark suite (size, compile speed, runtime speed)
         id: run_bench
