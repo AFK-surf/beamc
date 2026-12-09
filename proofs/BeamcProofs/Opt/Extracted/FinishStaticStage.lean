@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
 import BeamcProofs.Opt.Extracted.FinishExecution
 import BeamcProofs.Opt.Extracted.FinishForwarding
+import BeamcProofs.Opt.Extracted.ForwardStage
 import BeamcProofs.Opt.Extracted.ScalarPreStaticStage
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 
@@ -107,7 +108,8 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
 
 /-- The two recorded cleanup boundaries enclose the exact forwarding
 output. The intervening unrolling and rematerialization must leave it equal
-to the program certified by the branch rows. -/
+to the forwarding output, whose stage follows from the production run and
+the static facts of the cleaned function. -/
 structure BranchRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten g : ssa.SsaFunction)
     (external : Exports) (source : Program) where
   cleanedCode : Program
@@ -116,7 +118,13 @@ structure BranchRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten 
   cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
   forwardedLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some forwardedCode
   resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
-  branch : StaticCfg.Cfg cleanedCode forwardedCode
+  entries : Gvn.ReferenceExternalEntries (replaceFunction p i cleaned) external
+  accepted : ssa.verify.verify_code cleaned = ok 0#u8
+  fits : Gvn.instructionCount cleaned.blocks.val < 2 ^ 32
+  edgesFit : ∀ graph, ssa.verify.build_segments cleaned = ok graph → graph.slist.val.length < 2 ^ 32
+  blocksFit : cleaned.blocks.val.length < 2 ^ 32
+  ids : Gvn.FunctionIds (replaceFunction p i cleaned)
+  exported : Gvn.ExportArity (replaceFunction p i cleaned) cleanedCode cleaned
   first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
     Nonempty (Cleanup.StaticInput p i phases external source)
   last : rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
@@ -190,7 +198,7 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
   obtain ⟨cleaned, rewritten, count, forwarded, unrolled, n, unrolls, copies, _,
     first, forward, ⟨edit⟩, unroll, remat, _, _, last⟩ := stages
   rcases checked prior selected first forward edit unroll remat last before with
-    ⟨rfl, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩
+    ⟨rfl, ⟨row⟩⟩ | ⟨moved, same, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩
   · have same := FinishForwarding.unchanged forward row.checkedForward
     subst rewritten
     have firstStage : ProductionOptStage contract source row.cleanedCode :=
@@ -211,8 +219,17 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
       exact row.resultLowered
     have lastStage : ProductionOptStage contract row.forwardedCode row.resultCode :=
       cleanup_stage (Cleanup.replace_selected selected _) last row.forwardedLowered after outside row.last
-    have forwardedStage : ProductionOptStage contract row.cleanedCode row.forwardedCode :=
-      row.branch.stage row.cleanedLowered row.forwardedLowered
+    have forwardedStage : ProductionOptStage contract row.cleanedCode row.forwardedCode := by
+      have after : CoreToFullSsa.program
+          { replaceFunction p i cleaned with functions := (replaceFunction p i cleaned).functions.set i forwarded }
+            external = some row.forwardedCode := by
+        rw [same]
+        change CoreToFullSsa.program (replaceFunction (replaceFunction p i cleaned) i rewritten) external = _
+        rw [Cleanup.replace_twice]
+        exact row.forwardedLowered
+      exact ⟨fun runtime _ => ForwardAlias.forward_sound runtime edit moved
+        (Cleanup.replace_selected selected _) row.cleanedLowered after row.entries row.accepted row.fits
+        row.edgesFit row.blocksFit row.ids row.exported⟩
     exact ⟨row.resultCode, row.resultLowered, ⟨fun runtime valid =>
       (firstStage.sound runtime valid).trans
         ((forwardedStage.sound runtime valid).trans (lastStage.sound runtime valid))⟩⟩

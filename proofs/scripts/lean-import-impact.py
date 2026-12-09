@@ -163,7 +163,12 @@ def import_impact(repo, base):
     )
     # A deleted module cannot be imported any more. Clients that still need
     # one of its declarations fail to build, so only surviving modules count.
+    # Deeper modules that saw it through other imports must build as well.
     removed = changed - current.keys()
+    indirect = sorted(
+        name for name in current
+        if name not in changed and name not in clients and visible_imports(baseline, name) & removed
+    ) if removed else []
     lost = {}
     if current != baseline:
         lost = {
@@ -183,6 +188,7 @@ def import_impact(repo, base):
         "changed": sorted(targets),
         "removed": sorted(removed),
         "clients": clients,
+        "indirect_clients": indirect,
         "lost_imports": {name: lost.get(name, []) for name in clients},
         "missing_imports": missing,
     }
@@ -214,7 +220,7 @@ def main():
                 for name in modules:
                     print(f"{client} {label} {name}", file=sys.stderr)
     else:
-        for name in sorted(set(impact["changed"] + impact["clients"])):
+        for name in sorted(set(impact["changed"] + impact["clients"] + impact["indirect_clients"])):
             if name.split(".", 1)[0] in {"BeamcProofs", "BeamcCore"}:
                 print(name)
     return int(failed)

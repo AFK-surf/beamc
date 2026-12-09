@@ -49,7 +49,7 @@ theorem jump_step_regs {runtime : Runtime World} {program : Program} {s t : Stat
     · cases stepped
       rfl
 
-private theorem write_outside (regs : RegFile) (pairs : List (Nat × FullVal)) {s : Nat}
+theorem write_outside (regs : RegFile) (pairs : List (Nat × FullVal)) {s : Nat}
     (outside : s ∉ pairs.map Prod.fst) : writeArguments regs pairs s = regs s := by
   induction pairs generalizing regs with
   | nil => rfl
@@ -90,7 +90,7 @@ theorem MergeBlocks.Output.entry_edge_source {program : Program} {f output : ssa
 
 /-! ### 3. Arguments of the jump -/
 
-private theorem read_names {regs : RegFile} :
+theorem read_names {regs : RegFile} :
     ∀ {pairs : List (Nat × Operand)} {values : List (Nat × FullVal)},
       readArguments regs pairs = some values → values.map Prod.fst = pairs.map Prod.fst
   | [], values, read => by
@@ -103,7 +103,7 @@ private theorem read_names {regs : RegFile} :
     obtain ⟨v, _, rfl⟩ := Option.map_eq_some_iff.mp firstRead
     simp only [List.map_cons, read_names restRead]
 
-private theorem read_at {regs : RegFile} :
+theorem read_at {regs : RegFile} :
     ∀ {pairs : List (Nat × Operand)} {values : List (Nat × FullVal)} {k dst : Nat} {op : Operand},
       readArguments regs pairs = some values → pairs[k]? = some (dst, op) →
       ∃ v, op.read regs = some v ∧ values[k]? = some (dst, v)
@@ -122,7 +122,7 @@ private theorem read_at {regs : RegFile} :
       simp only [List.getElem?_cons_succ] at atK ⊢
       exact read_at restRead atK
 
-private theorem write_at (base : RegFile) :
+theorem write_at (base : RegFile) :
     ∀ {values : List (Nat × FullVal)} {k dst : Nat} {v : FullVal},
       (values.map Prod.fst).Nodup → values[k]? = some (dst, v) →
       writeArguments base values dst = some v
@@ -210,7 +210,7 @@ theorem walk_inside {cfg : FunctionCfg} {pc : Nat} (closed : cfg.Closed)
     exact closed.successor ih edge
 
 /-- The last step of a path avoiding `excluded` ends at the target. -/
-private theorem avoiding_last {edge : Nat → Nat → Prop} {excluded start finish : Nat}
+theorem avoiding_last {edge : Nat → Nat → Prop} {excluded start finish : Nat}
     (path : PathAvoids edge excluded start finish) (moved : finish ≠ start) :
     ∃ previous, PathAvoids edge excluded start previous ∧ edge previous finish ∧
       Relation.ReflTransGen edge start previous ∧ (previous = start ∨ previous ≠ excluded) := by
