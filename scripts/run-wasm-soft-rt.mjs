@@ -43,9 +43,14 @@ const { exports: wasm } = new WebAssembly.Instance(module, {
       }
       return len;
     },
-    port_command() { throw new Error("the latency fixture has no host ports"); },
+    // The latency fixture has no host ports or random source.
+    port_open: () => abi.HOST_REASONS.enotsup,
+    port_command: () => abi.HOST_ERROR,
+    port_closed() {},
+    random_bytes: () => 1,
   },
 });
+assert.equal(wasm.beamrt_wasm_abi_version(), abi.HOST_ABI_VERSION);
 
 const arg = Buffer.from(`${mode}\0`);
 const argv = wasm.beamrt_wasm_alloc(16 + arg.length);

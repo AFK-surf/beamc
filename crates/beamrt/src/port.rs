@@ -696,7 +696,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
             if o.exit_status || o.eof || o.line.is_some() || o.packet != 0 {
                 return Err(badopt());
             }
-            return Ok(open_host(p, o, target));
+            return open_host(p, o, target);
         }
         if spawn_driver || kind == a("spawn") || kind == a("spawn_executable") || kind == a("host")
         {
@@ -963,13 +963,31 @@ static HOST_PORTS: AtomicU64 = AtomicU64::new(0);
 extern "C" {
     #[link_name = "port_command"]
     fn host_port_command(port: u64, bytes: *const u8, len: usize) -> i32;
+    #[link_name = "port_open"]
+    fn host_port_open(port: u64, name: *const u8, len: usize) -> i32;
+    #[link_name = "port_closed"]
+    fn host_port_closed(port: u64);
 }
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-fn open_host(p: &mut Process, mut opts: PortOpts, name: String) -> Eterm {
+fn host_reason(reason: beamc_wasm_abi::HostReason) -> Eterm {
+    crate::atom::atom(reason.name())
+}
+
+/// The host admits the port before it exists. A refused port takes an ID that is
+/// never reused but leaves no table entry, link or count behind.
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+fn open_host(p: &mut Process, mut opts: PortOpts, name: String) -> Result<Eterm, Exc> {
     opts.binary = true;
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
+    let tag = Eterm::from_port(id);
+    // The name stays borrowed through the synchronous host call.
+    let status = unsafe { host_port_open(tag.0, name.as_ptr(), name.len()) };
+    if status != beamc_wasm_abi::HOST_OK {
+        let reason = beamc_wasm_abi::HostReason::from_code(status);
+        return Err(Exc::error(host_reason(reason)));
+    }
     let port = Arc::new(Port {
         id,
         name,
@@ -985,10 +1003,9 @@ fn open_host(p: &mut Process, mut opts: PortOpts, name: String) -> Eterm {
     });
     t.insert(id, port);
     HOST_PORTS.fetch_add(1, Ordering::Relaxed);
-    let tag = Eterm::from_port(id);
     p.add_link(tag, None);
     p.ports.push(id);
-    tag
+    Ok(tag)
 }
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -1023,6 +1040,43 @@ pub(crate) fn host_deliver(tag: Eterm, bytes: &[u8]) -> bool {
 #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 pub(crate) fn host_deliver(_: Eterm, _: &[u8]) -> bool {
     false
+}
+
+/// The reactor host ends an open host port. A normal end is an ERTS `driver_exit`:
+/// the owner leaves the links first and is unlinked without an exit signal, so only
+/// other linked processes get one and monitors get `DOWN`. Another reason is a
+/// `driver_failure_posix`, which also ends an owner that does not trap exits. The host
+/// does not hear `port_closed` for it.
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub(crate) fn host_exit(tag: Eterm, code: i32) -> bool {
+    use beamc_wasm_abi::HostReason;
+    let Some(port) = get(tag) else { return false };
+    let reason = HostReason::from_code(code);
+    let mut unlinked = None;
+    {
+        let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed || !st.host {
+            return false;
+        }
+        if reason == HostReason::Normal {
+            let owner = st.owner;
+            let linked = st.links.len();
+            st.links.retain(|l| *l != owner);
+            unlinked = (st.links.len() != linked).then_some(owner);
+        }
+    }
+    close_with(&port, host_reason(reason), Closer::Host);
+    // The owner drops its side of the link, as it would on an exit signal.
+    if let Some(owner) = unlinked.filter(|owner| owner.is_local_pid()) {
+        if let Some(process) = scheduler::lookup(owner.pid_id()) {
+            scheduler::push_signal(
+                &process,
+                crate::mailbox::Signal::Unlink { from: tag },
+                false,
+            );
+        }
+    }
+    true
 }
 
 /// Opens the built-in `inet_gethost`: requests are answered on its worker threads, which
@@ -1589,7 +1643,7 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
     }
     p.remove_link(port);
     p.ports.retain(|x| *x != pt.id);
-    close_with(&pt, Eterm::NORMAL, true);
+    close_with(&pt, Eterm::NORMAL, Closer::PortClose);
     Ok(())
 }
 
@@ -1728,11 +1782,24 @@ pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
 
 /// Closes a port: pipes closed, child left to finish and be reaped, links notified.
 fn close(pt: &Arc<Port>, reason: Eterm) {
-    close_with(pt, reason, false);
+    close_with(pt, reason, Closer::Runtime);
 }
 
-/// `closed_by_process`: closed with `erlang:port_close/1` rather than ending by itself.
-fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
+/// What closes a port. A reactor host hears of every close of its ports except its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closer {
+    /// The port ended by itself, or a linked or owning process ended it.
+    Runtime,
+    /// `erlang:port_close/1`.
+    PortClose,
+    /// The reactor host, with `beamrt_wasm_port_exit`.
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    Host,
+}
+
+fn close_with(pt: &Arc<Port>, reason: Eterm, closer: Closer) {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    let mut notify_host = false;
     let (links, monitors) = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed {
@@ -1749,6 +1816,7 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
         #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
         if st.host {
             HOST_PORTS.fetch_sub(1, Ordering::Relaxed);
+            notify_host = closer != Closer::Host;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1775,13 +1843,18 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
     }
     table().remove(pt.id);
     let me = Eterm::from_port(pt.id);
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if notify_host {
+        // Every earlier command of this port reached the host before this call.
+        unsafe { host_port_closed(me.0) };
+    }
     if let Some(name) = scheduler::registered_name(me) {
         scheduler::unregister_name_of(name, me);
     }
     #[cfg(not(target_arch = "wasm32"))]
     crate::dist::control::owner_exited(me, reason);
     for l in links {
-        if closed_by_process && reason == Eterm::NORMAL && l.is_local_pid() {
+        if closer == Closer::PortClose && reason == Eterm::NORMAL && l.is_local_pid() {
             scheduler::send_port_closed(me, l);
         } else {
             scheduler::send_exit(me, l, reason, true);

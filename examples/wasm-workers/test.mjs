@@ -1,13 +1,19 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { Reactor } from "./reactor.mjs";
+import { Reactor, REASONS } from "./reactor.mjs";
 
 const module = new WebAssembly.Module(readFileSync(new URL("./guest.wasm", import.meta.url)));
 let port;
 let now = 100;
 let alarm;
+let opened;
 const packets = [];
+const closed = [];
 const reactor = new Reactor(module, {
+  env: { GREETING: "hi" },
+  admit: name => (name === "example" ? REASONS.normal : REASONS.enoent),
+  onOpen: dest => { opened = dest; },
+  onClosed: dest => closed.push(dest),
   now: () => now,
   setAlarm: at => { alarm = at; },
   deleteAlarm: () => { alarm = undefined; },
@@ -20,6 +26,8 @@ const reactor = new Reactor(module, {
 
 await reactor.wake();
 assert.equal(typeof port, "bigint");
+assert.equal(opened, port);
+assert.deepEqual(packets[0], Uint8Array.of(0, 104, 105));
 assert.equal(alarm, undefined);
 reactor.deliver(port, Uint8Array.of(1, 72, 105));
 await reactor.wake();
@@ -35,4 +43,9 @@ assert.equal(alarm, undefined);
 reactor.deliver(port, new Uint8Array());
 await reactor.wake();
 assert.deepEqual(packets[3], Uint8Array.of(5));
-console.log("reactor port delivery, frozen timer and alarm wake passed");
+reactor.deliver(port, Uint8Array.of(6));
+await reactor.wake();
+assert.deepEqual(closed, [port]);
+assert.equal(reactor.exitCode, 0);
+assert.equal(reactor.portExit(port), false, "the guest closed the port");
+console.log("reactor ABI v2, env, port delivery, frozen timer, alarm wake and port_closed passed");

@@ -6,19 +6,39 @@ including its atom table, processes, mailboxes, ETS tables and timers.
 
 ## Imports
 
-The module imports these functions from `beamrt_host`. In JavaScript, Wasm `i64` arguments and
-results are `BigInt` values.
+This is host ABI version 2. The module imports these functions from `beamrt_host`. In
+JavaScript, Wasm `i64` arguments and results are `BigInt` values. Every reactor module imports
+all of them. Imports run synchronously inside `step`.
 
 | Import | Contract |
 | --- | --- |
 | `monotonic_ms() -> i64` | Nondecreasing monotonic time in milliseconds. Use the same clock and origin as the argument to `step`. |
 | `system_time_ms() -> i64` | Wall-clock time in milliseconds since the Unix epoch. |
-| `write(fd: i32, ptr: i32, len: i32) -> i32` | Write stdout (fd 1) or stderr (fd 2). Return the number of bytes accepted or a negative error. |
+| `write(fd: i32, ptr: i32, len: i32) -> i32` | Write stdout (fd 1) or stderr (fd 2). Return the number of bytes accepted or a negative error. Buffer the bytes and print them after `step` returns. |
+| `port_open(port: i64, name_ptr: i32, name_len: i32) -> i32` | Admit `open_port({host, Name}, Options)` with the UTF-8 name before the port exists. Return 0 to accept or a reason code from the table below. The guest then raises `error:Reason`, and the refused port leaves no port, link or pending input behind. Decide from the name alone. Start any asynchronous work after `step` returns. |
 | `port_command(port: i64, ptr: i32, len: i32) -> i32` | Accept an outgoing host-port packet. Return 0 for success or a nonzero value to raise `eio` in the guest. |
+| `port_closed(port: i64)` | The guest closed an admitted port, with `port_close/1`, `{Port, close}`, `exit(Port, Reason)` or the exit of its owner or a linked process. Called once per port, after the port's last `port_command`. A close by `beamrt_wasm_port_exit` is not reported. When the VM exits or traps, the runtime does not report each open port. |
+| `random_bytes(ptr: i32, len: i32) -> i32` | Fill the range with cryptographically secure random bytes and return 0, or return nonzero on failure. The runtime asks for at most 65,536 bytes per call, the `crypto.getRandomValues` limit. `crypto:strong_rand_bytes/1` raises `error:low_entropy` on failure. |
 
+Sample both clocks once when a step starts and return the same values until it returns.
 Byte ranges passed to imports are valid for the call. Copy them before returning if the host
 needs to retain them. An allocator or scheduler call can grow linear memory and invalidate
 previous JavaScript views.
+
+An import must never throw. A JavaScript exception unwinding through Wasm skips the runtime's
+reentrancy guard release, so every later export fails as reentrant. Catch errors in each import,
+return an error status and treat the instance as failed.
+
+Reason codes are defined by `beamc_wasm_abi::HostReason`. The guest sees the atom:
+
+| Code | Atom | Code | Atom |
+| --- | --- | --- | --- |
+| 0 | `normal` (open accepted) | 6 | `emfile` |
+| 1 | `eio` | 7 | `econnrefused` |
+| 2 | `enoent` | 8 | `econnreset` |
+| 3 | `eacces` | 9 | `etimedout` |
+| 4 | `enotsup` | 10 | `epipe` |
+| 5 | `enomem` | other | `eio` |
 
 ## Exports
 
@@ -32,9 +52,15 @@ previous JavaScript views.
 | `beamrt_wasm_alloc(len: i32) -> i32` | Allocate a guest-owned host buffer. Zero means allocation failed. |
 | `beamrt_wasm_deliver(dest: i64, ptr: i32, len: i32) -> i32` | Copy bytes from an allocated buffer into the target's mailbox, or deliver them through a host port. The zero pointer is also valid for an empty payload. |
 | `beamrt_wasm_free(ptr: i32, len: i32) -> i32` | Release that host buffer with the length originally passed to `alloc`. |
+| `beamrt_wasm_abi_version() -> i32` | Return the host ABI version, 2. Check it before `init` to reject an older runtime. |
+| `beamrt_wasm_port_exit(port: i64, reason: i32) -> i32` | End an open host port with a reason code. 0 is a normal ERTS `driver_exit`: the owner leaves the port's links first, so it gets no exit signal even when it traps exits, while other linked processes and monitors are notified with `normal`. Other codes are a `driver_failure_posix`: links get an exit signal with the reason, which ends an owner that does not trap exits, and monitors get `DOWN`. The host does not receive `port_closed`. Returns -1 for an unknown or closed port. |
+| `beamrt_wasm_setenv(ptr: i32, key_len: i32, value_len: i32) -> i32` | Set an environment variable read by `os:getenv/0,1,2` and `os:env/0`. `ptr` is the start of an allocated buffer holding the key followed by the value. A `value_len` of -1 unsets the key. The key must be nonempty without `=`, and both must be UTF-8 without NUL. Valid before and after `init` and between steps. |
 
-The status codes for `deliver` and `free` are 0 for success, -1 for invalid input or runtime
-state, and -2 for reentrant use. Initialization returns 0 for success and a nonzero status
+The status codes for `deliver`, `free`, `port_exit` and `setenv` are 0 for success, -1 for
+invalid input or runtime state, and -2 for reentrant use. Call `port_exit` and `setenv`
+between steps. Variables set before `init` are visible to the guest's first step. On the
+reactor, the environment starts empty and lives in the instance: `os:putenv/2` returns `true`
+and `os:unsetenv/1` removes a variable. A WASI command reads the WASI environment. Initialization returns 0 for success and a nonzero status
 for failure. Imports must never call back into exports. Queue input received during `step`
 and deliver it after `step` returns. The runtime guards against reentrancy with errors,
 a zero pointer for `alloc`, or an all-ones status for `step`.
@@ -63,17 +89,25 @@ no external input source.
 ## Port delivery
 
 Guest code opens `erlang:open_port({host, "application"}, [binary])` and sends payloads via
-`erlang:port_command/2`. The host receives the opaque tagged port value in its import and
-can use that same value for a later `beamrt_wasm_deliver`. The guest then receives
-`{Port, {data, Binary}}`. A delivery to a local PID or registered atom instead sends a binary
-directly to its mailbox. These destinations are tagged terms from the current instance.
-For cross-language protocols, a port can publish its destination through an initial packet.
+`erlang:port_command/2`. The host receives the opaque tagged port value in `port_open` and
+later imports, and can use that same value for a later `beamrt_wasm_deliver`. Port values are
+never reused within an instance. The guest then receives `{Port, {data, Binary}}`. A delivery
+to a local PID or registered atom instead sends a binary directly to its mailbox. These
+destinations are tagged terms from the current instance.
+
+Use one port per resource, such as a request or a connection. When its owner exits, the port
+closes and the host receives `port_closed`, so it can cancel the resource. When the resource
+ends on the host side, deliver any final packet and then call `beamrt_wasm_port_exit`.
+Messages and exit signals from one port reach the guest in that order. A process blocked in
+`receive` with no timer is woken only by host input, and the reactor reports `IDLE` until then.
 
 ## Memory and Durable Objects
 
-The driver links both Wasm targets with an 8 MiB initial linear memory and a 128 MiB maximum.
-Set `BEAMC_WASM_INITIAL_MEMORY` and `BEAMC_WASM_MAX_MEMORY` at link time to byte counts aligned
-to 64 KiB. For Workers, set the maximum below the platform's 128 MB **per-isolate** limit to
+By default the driver lets wasm-ld size the initial linear memory to the 1 MiB runtime stack
+and the program's static data, and links a 128 MiB maximum. The runtime grows memory from
+there. Set `BEAMC_WASM_INITIAL_MEMORY` and `BEAMC_WASM_MAX_MEMORY` at link time to byte counts
+aligned to 64 KiB. If either limit is below what the stack and static data need, the driver
+reports the required byte count and the variable to change. For Workers, set the maximum below the platform's 128 MB **per-isolate** limit to
 leave room for the JavaScript heap and other instances. For example, the Workers example
 links at 96 MiB. Linear memory can grow and cannot shrink. Releasing guest allocations
 makes that storage reusable inside the instance.

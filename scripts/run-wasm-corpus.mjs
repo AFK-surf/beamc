@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { webcrypto } from 'node:crypto';
 import { readFileSync, writeSync } from 'node:fs';
 import { basename } from 'node:path';
 import { setImmediate, setTimeout } from 'node:timers/promises';
@@ -35,20 +36,33 @@ if (target === 'wasm32-wasip1') {
   let wasm;
   const start = process.hrtime.bigint();
   const monotonicMs = () => (process.hrtime.bigint() - start) / 1_000_000n;
+  // Both clocks hold one sample for the whole step.
+  let clock = 0n;
+  let wall = 0n;
   ({ exports: wasm } = new WebAssembly.Instance(module, {
     beamrt_host: {
-      monotonic_ms: monotonicMs,
-      system_time_ms: () => BigInt(Date.now()),
+      monotonic_ms: () => clock,
+      system_time_ms: () => wall,
       write(fd, ptr, len) {
         assert(fd === 1 || fd === 2, `unexpected fd ${fd}`);
         return writeSync(fd, new Uint8Array(wasm.memory.buffer, ptr, len));
       },
-      port_command() {
-        throw new Error('the corpus does not provide an external host port');
+      // The corpus provides no host port drivers.
+      port_open: () => abi.HOST_REASONS.enotsup,
+      port_command: () => abi.HOST_ERROR,
+      port_closed() {},
+      random_bytes(ptr, len) {
+        try {
+          webcrypto.getRandomValues(new Uint8Array(wasm.memory.buffer, ptr, len));
+          return 0;
+        } catch {
+          return 1;
+        }
       },
     },
   }));
   reportMemory(wasm.memory);
+  assert.equal(wasm.beamrt_wasm_abi_version(), abi.HOST_ABI_VERSION);
   assert.equal(wasm.beamrt_wasm_set_stress(stress), abi.HOST_OK);
   const desc = wasm.beamc_program_desc.value;
   const strings = argv.map((arg) => Buffer.from(`${arg}\0`));
@@ -70,7 +84,10 @@ if (target === 'wasm32-wasip1') {
   for (;;) {
     // STRESS_REDS limits every process slice to one reduction inside step.
     // A host call can run several slices before it yields back to Node.
-    const result = wasm.beamrt_wasm_step(monotonicMs(), 4000n);
+    const now = monotonicMs();
+    if (now > clock) clock = now;
+    wall = BigInt(Date.now());
+    const result = wasm.beamrt_wasm_step(clock, 4000n);
     assert.notEqual(result, abi.STEP_ERROR);
     const tag = Number(result & 255n);
     switch (tag) {

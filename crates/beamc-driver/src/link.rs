@@ -566,28 +566,12 @@ fn wasm_command<T>(
     target: BuildTarget,
 ) -> Result<(Command, Vec<PathBuf>), String> {
     use beamc_wasm_abi::{
-        SYM_ALLOC, SYM_DELIVER, SYM_EXIT_CODE, SYM_FREE, SYM_INIT, SYM_INIT_ARGV, SYM_SET_STRESS,
-        SYM_STEP,
+        SYM_ABI_VERSION, SYM_ALLOC, SYM_DELIVER, SYM_EXIT_CODE, SYM_FREE, SYM_INIT, SYM_INIT_ARGV,
+        SYM_PORT_EXIT, SYM_SETENV, SYM_SET_STRESS, SYM_STEP,
     };
 
     let mut cmd = Command::new(wasm_linker(target, config)?);
-    for (flag, key, default) in [
-        ("--initial-memory", "BEAMC_WASM_INITIAL_MEMORY", 8 << 20),
-        ("--max-memory", "BEAMC_WASM_MAX_MEMORY", 128 << 20),
-    ] {
-        let bytes = match std::env::var(key) {
-            Ok(value) => value
-                .parse::<u64>()
-                .ok()
-                .filter(|&bytes| bytes <= 1 << 32 && bytes % 65_536 == 0)
-                .ok_or_else(|| {
-                    format!("{key} must be a byte count aligned to a 64 KiB Wasm page")
-                })?,
-            Err(std::env::VarError::NotPresent) => default,
-            Err(e) => return Err(format!("invalid {key}: {e}")),
-        };
-        cmd.arg(format!("{flag}={bytes}"));
-    }
+    cmd.args(wasm_memory_args(|key| std::env::var(key))?);
     // Match rustc's Wasm target stack layout for the runtime. Compiled BEAM frames use
     // their own process stacks and do not consume this space.
     cmd.args([
@@ -614,6 +598,9 @@ fn wasm_command<T>(
             SYM_FREE,
             SYM_DELIVER,
             SYM_EXIT_CODE,
+            SYM_ABI_VERSION,
+            SYM_PORT_EXIT,
+            SYM_SETENV,
             beamc_core::abi_names::PROGRAM_DESC_SYMBOL,
         ] {
             cmd.arg(format!("--export={export}"));
@@ -628,6 +615,68 @@ fn wasm_command<T>(
     }
     cmd.args(&opts.extra_args);
     Ok((cmd, wasi.into_iter().flatten().collect()))
+}
+
+const WASM_PAGE: u64 = 65_536;
+const WASM_INITIAL_MEMORY: &str = "BEAMC_WASM_INITIAL_MEMORY";
+const WASM_MAX_MEMORY: &str = "BEAMC_WASM_MAX_MEMORY";
+
+/// Wasm linear memory limits in bytes, aligned to 64 KiB pages. Without
+/// `BEAMC_WASM_INITIAL_MEMORY`, wasm-ld sizes the initial memory to the stack and static
+/// data, and the runtime grows it from there.
+fn wasm_memory_args(
+    getenv: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    for (flag, key, default) in [
+        ("--initial-memory", WASM_INITIAL_MEMORY, None),
+        ("--max-memory", WASM_MAX_MEMORY, Some(128 << 20)),
+    ] {
+        let bytes = match getenv(key) {
+            Ok(value) => Some(
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&bytes| bytes <= 1 << 32 && bytes % WASM_PAGE == 0)
+                    .ok_or_else(|| {
+                        format!("{key} must be a byte count aligned to a 64 KiB Wasm page")
+                    })?,
+            ),
+            Err(std::env::VarError::NotPresent) => default,
+            Err(e) => return Err(format!("invalid {key}: {e}")),
+        };
+        if let Some(bytes) = bytes {
+            args.push(format!("{flag}={bytes}"));
+        }
+    }
+    Ok(args)
+}
+
+/// Explains a wasm-ld memory limit error (`initial memory too small, N bytes needed`)
+/// in terms of the variable that set the limit.
+fn explain_wasm_memory_error(stderr: &str) -> Option<String> {
+    let (key, kind, needed) = stderr.lines().find_map(|line| {
+        let (kind, key) = if line.contains("initial memory too small") {
+            ("initial", WASM_INITIAL_MEMORY)
+        } else if line.contains("maximum memory too small") {
+            ("maximum", WASM_MAX_MEMORY)
+        } else {
+            return None;
+        };
+        let (_, rest) = line.split_once("too small, ")?;
+        let needed = rest.strip_suffix(" bytes needed")?.parse::<u64>().ok()?;
+        Some((key, kind, needed))
+    })?;
+    let aligned = needed.div_ceil(WASM_PAGE) * WASM_PAGE;
+    let advice = if key == WASM_INITIAL_MEMORY {
+        format!("set {key} to at least {aligned}, or unset it to size the memory automatically")
+    } else {
+        format!("set {key} to at least {aligned}")
+    };
+    Some(format!(
+        "the program needs {needed} bytes of linear memory for its stack and static data, \
+         more than the {kind} memory {key} allows: {advice}"
+    ))
 }
 
 /// DT_RELR by default only with the auto-selected native `ld.lld` (known to support it),
@@ -758,6 +807,16 @@ pub fn link_with_config<T: Into<BuildTarget> + Copy>(
         ));
     }
     if !out.status.success() {
+        if let Some(explanation) = target
+            .is_wasm()
+            .then(|| explain_wasm_memory_error(&stderr))
+            .flatten()
+        {
+            return Err(format!(
+                "{explanation}\nlinker failed ({}) for {target}: {stderr}",
+                out.status
+            ));
+        }
         return Err(format!(
             "linker failed ({}) for {}: {cmd:?}\n{}{}",
             out.status,
@@ -954,11 +1013,73 @@ mod tests {
         let (cmd, libs) = configured_command(&opts, &config).unwrap();
         assert!(libs.is_empty());
         let args: Vec<_> = cmd.get_args().collect();
-        for required in ["--no-entry", "--export=beamc_program_desc", "--export=beamrt_wasm_step"] {
+        for required in [
+            "--no-entry",
+            "--export=beamc_program_desc",
+            "--export=beamrt_wasm_step",
+            "--export=beamrt_wasm_abi_version",
+            "--export=beamrt_wasm_port_exit",
+            "--export=beamrt_wasm_setenv",
+        ] {
             assert!(args.contains(&OsStr::new(required)));
         }
         assert!(!args.contains(&crt.as_os_str()));
         assert_ne!(after, link_cache_key(&opts, &config, b"object").unwrap());
+    }
+
+    #[test]
+    fn wasm_memory_defaults_let_wasm_ld_size_the_initial_memory() {
+        use std::env::VarError;
+        let unset = |_: &str| Err(VarError::NotPresent);
+        assert_eq!(wasm_memory_args(unset).unwrap(), ["--max-memory=134217728"]);
+        let both = |key: &str| {
+            Ok(if key == WASM_INITIAL_MEMORY {
+                "16777216"
+            } else {
+                "100663296"
+            }
+            .to_owned())
+        };
+        assert_eq!(
+            wasm_memory_args(both).unwrap(),
+            ["--initial-memory=16777216", "--max-memory=100663296"]
+        );
+        for bad in ["8388609", "-65536", "8MiB", "4295032832"] {
+            let initial = |key: &str| {
+                if key == WASM_INITIAL_MEMORY {
+                    Ok(bad.to_owned())
+                } else {
+                    Err(VarError::NotPresent)
+                }
+            };
+            let error = wasm_memory_args(initial).unwrap_err();
+            assert!(error.contains(WASM_INITIAL_MEMORY), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn wasm_memory_errors_name_the_needed_bytes_and_variable() {
+        let initial = explain_wasm_memory_error(
+            "wasm-ld: error: initial memory too small, 10551296 bytes needed\n",
+        )
+        .unwrap();
+        assert!(initial.contains("needs 10551296 bytes"), "{initial}");
+        assert!(
+            initial.contains("BEAMC_WASM_INITIAL_MEMORY to at least 10551296"),
+            "{initial}"
+        );
+        let maximum = explain_wasm_memory_error(
+            "rust-lld: error: maximum memory too small, 9437185 bytes needed",
+        )
+        .unwrap();
+        assert!(
+            maximum.contains("BEAMC_WASM_MAX_MEMORY to at least 9502720"),
+            "{maximum}"
+        );
+        assert_eq!(
+            explain_wasm_memory_error("wasm-ld: error: undefined symbol: f"),
+            None
+        );
     }
 
     #[test]

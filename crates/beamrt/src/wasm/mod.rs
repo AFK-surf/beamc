@@ -442,6 +442,82 @@ pub extern "C" fn beamrt_wasm_deliver(dest: u64, ptr: *const u8, len: usize) -> 
     }
 }
 
+/// Returns [`beamc_wasm_abi::HOST_ABI_VERSION`] so a host can reject an older runtime.
+#[cfg(not(target_os = "wasi"))]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_abi_version() -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    beamc_wasm_abi::HOST_ABI_VERSION
+}
+
+/// Ends an open host port between steps with a [`beamc_wasm_abi::HostReason`] code.
+#[cfg(not(target_os = "wasi"))]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_port_exit(port: u64, reason: i32) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    if !INITIALIZED.get() || exit_status().is_some() {
+        return HOST_ERROR;
+    }
+    if crate::port::host_exit(Eterm(port), reason) {
+        HOST_OK
+    } else {
+        HOST_ERROR
+    }
+}
+
+/// Sets or, for a `value_len` of -1, unsets an environment variable between steps,
+/// including before initialization. `ptr` starts an allocated buffer holding the key
+/// followed by the value. Both must be UTF-8 without NUL, and the key must be nonempty
+/// without `=`.
+#[cfg(not(target_os = "wasi"))]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_setenv(ptr: *const u8, key_len: i32, value_len: i32) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    if key_len < 0 || value_len < -1 {
+        return HOST_ERROR;
+    }
+    let key_len = key_len as usize;
+    let Some(total) = key_len.checked_add(value_len.max(0) as usize) else {
+        return HOST_ERROR;
+    };
+    let ok = BUFFERS.with_borrow(|buffers| {
+        let Some(buf) = buffers.get(&(ptr as usize)).filter(|buf| total <= buf.len) else {
+            return false;
+        };
+        // The allocation remains registered while the runtime reads these bytes.
+        let bytes = unsafe { core::slice::from_raw_parts(buf.ptr.cast::<u8>(), total) };
+        let (key, value) = bytes.split_at(key_len);
+        let Ok(key) = core::str::from_utf8(key) else {
+            return false;
+        };
+        if !crate::sys::env::valid_key(key) {
+            return false;
+        }
+        if value_len == -1 {
+            crate::sys::env::remove_var(key);
+            return true;
+        }
+        match core::str::from_utf8(value) {
+            Ok(value) if !value.contains('\0') => {
+                crate::sys::env::set_var(key, value);
+                true
+            }
+            _ => false,
+        }
+    });
+    if ok {
+        HOST_OK
+    } else {
+        HOST_ERROR
+    }
+}
+
 #[cfg(target_os = "wasi")]
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_entry_main(

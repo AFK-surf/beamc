@@ -3767,6 +3767,10 @@ fn handle_signal(p: &mut Process, s: Signal) {
             let port_closed = matches!(kind, ExitKind::PortClosed);
             let (linked, priority, kill_self_on_normal) = match kind {
                 ExitKind::Link | ExitKind::PortClosed => {
+                    if from.is_local_port() {
+                        // A port exits only once it has closed.
+                        p.ports.retain(|&id| id != from.port_id());
+                    }
                     let Some(link) = p.remove_link(from) else {
                         return;
                     };
@@ -3803,6 +3807,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::Unlink { from } => {
+            if from.is_local_port() {
+                p.ports.retain(|&id| id != from.port_id());
+            }
             if p.remove_link(from).is_some() {
                 crate::trace::procs::procs(p.shared(), p.pid(), "getting_unlinked", from);
             }

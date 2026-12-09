@@ -389,6 +389,8 @@ static int host_reply(Context *ctx, u32 sp, Term result) {
     CHECK(inner[0] == ATOM(DATA));
     expect_binary(inner[1], "host reply", 10);
     CHECK(beamrt_recv_remove(ctx) == message);
+    // The host hears port_closed after the command it already accepted.
+    CHECK(bif(ctx, A_PORT_CLOSE, (Term[]){ port_id }, 1) == ATOM(TRUE));
     MUSTTAIL return done(ctx, sp + SMALL_FRAME, ATOM(OK));
 }
 

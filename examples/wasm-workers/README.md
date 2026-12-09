@@ -3,6 +3,9 @@
 One Durable Object runs one reactor. A POST sends its body to a BEAM host port, which replies
 with a packet the object logs. A host acknowledgement starts a timer in the guest. The object
 schedules the deadline with `storage.setAlarm`. It uses a macrotask to yield after `MORE_WORK`.
+`reactor.mjs` implements host ABI 2: it admits ports by name, reports guest closes, supplies
+random bytes, sets environment variables before initialization and can end a port with
+`portExit`.
 
 From the repository root, with OTP 29, Node 24 and the Rust Wasm target installed:
 

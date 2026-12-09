@@ -1784,32 +1784,73 @@ pub fn os_unsetenv(_: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-pub fn os_getenv0(_: &mut Process, _: &[Eterm]) -> BifResult {
-    Ok(Eterm::NIL)
+pub fn os_getenv0(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let items: Vec<Eterm> = crate::sys::env::vars()
+        .into_iter()
+        .map(|(k, v)| heap::make_charlist(p, &format!("{k}={v}")))
+        .collect();
+    Ok(heap::make_list(p, &items))
 }
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-pub use os_getenv0 as os_env;
-
-#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-pub fn os_getenv(_: &mut Process, x: &[Eterm]) -> BifResult {
-    text_arg(x[0])?;
-    Ok(x.get(1).copied().unwrap_or(Eterm::FALSE))
+pub fn os_env(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let items: Vec<Eterm> = crate::sys::env::vars()
+        .into_iter()
+        .map(|(key, val)| {
+            let key = heap::make_charlist(p, &key);
+            let val = heap::make_charlist(p, &val);
+            heap::make_tuple(p, &[key, val])
+        })
+        .collect();
+    Ok(heap::make_list(p, &items))
 }
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-pub fn os_putenv(p: &mut Process, x: &[Eterm]) -> BifResult {
-    text_arg(x[1])?;
-    os_unsetenv(p, x)
+pub fn os_getenv(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let name = text_arg(x[0])?;
+    match crate::sys::env::var(&name) {
+        Some(v) => Ok(heap::make_charlist(p, &v)),
+        None => Ok(x.get(1).copied().unwrap_or(Eterm::FALSE)),
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub fn os_putenv(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let (k, v) = (text_arg(x[0])?, text_arg(x[1])?);
+    if !crate::sys::env::valid_key(&k) {
+        return Err(Exc::badarg());
+    }
+    crate::sys::env::set_var(&k, &v);
+    Ok(Eterm::TRUE)
 }
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 pub fn os_unsetenv(_: &mut Process, x: &[Eterm]) -> BifResult {
     let k = text_arg(x[0])?;
-    if k.is_empty() || k.contains('=') {
+    if !crate::sys::env::valid_key(&k) {
         return Err(Exc::badarg());
     }
-    Ok(Eterm::FALSE)
+    crate::sys::env::remove_var(&k);
+    Ok(Eterm::TRUE)
+}
+
+/// `crypto:strong_rand_bytes/1` on Wasm, from the host's secure random source
+/// (`random_bytes` on the reactor, `random_get` on WASI). A host failure raises
+/// `error:low_entropy`, as OTP does when its source fails.
+#[cfg(target_arch = "wasm32")]
+pub fn crypto_strong_rand_bytes(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_small() || x[0].small_value() < 0 {
+        return Err(Exc::badarg());
+    }
+    let len = usize::try_from(x[0].small_value()).map_err(|_| Exc::system_limit())?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| Exc::system_limit())?;
+    bytes.resize(len, 0);
+    crate::sys::random::fill(&mut bytes).map_err(|_| Exc::error(a("low_entropy")))?;
+    charge(p, len);
+    Ok(heap::make_binary(p, &bytes))
 }
 
 pub fn os_getpid(p: &mut Process, _: &[Eterm]) -> BifResult {
