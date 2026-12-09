@@ -35,6 +35,8 @@ def effOp : mach.MachOp → MState → MState
   | .AluRI op d imm, m => effAluRI op d.val imm m
   | .MulOvf d s, m => m.mulOvf d.val s.val
   | .Shift op d amt, m => m.shift op d.val d.val amt
+  | .Bswap d wide, m => m.set d.val (bswapVal wide (m.regs d.val))
+  | .RorRI d amt, m => (m.set d.val (rorVal (m.regs d.val) amt)).setFlags none
   | .FloatBin op d a b, m => m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))
   | .FloatSqrt d a, m => m.set d.val (F64.sqrtWord (m.regs a.val))
   | .IntToFloat d s, m => m.set d.val (F64.ofSigned (m.regs s.val))

@@ -77,7 +77,7 @@ theorem sim_a64_of_layout {ops code addr pending} (h : A64Layout ops code addr p
       exact ⟨s, Star.refl _, (a64_fused_match_boundary ha).mpr ⟨hr.1.trans haddr.symm, hr.2⟩⟩
     | movRR hl _ _ | movFF hl _ _ | movFG hl _ _ | movGF hl _ _
     | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | load hl _ _ | store hl _ _ | loadF hl _ _ | storeF hl _ _ | lea hl _ _
-    | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ =>
+    | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ | bswap hl _ | rorRI hl _ =>
       exact a64_straight_match h hl trivial hs trivial
     | floatBin hl _ _ _ hen =>
       exact a64_straight_match h hl trivial hs hen

@@ -300,6 +300,8 @@ theorem remap_mach_step {raw final : List mach.MachOp} {pcMap : Nat → Nat}
     | exact MachStep.aluRI (find ‹_›) ‹_›
     | exact MachStep.mulOvf (find ‹_›) ‹_› ‹_›
     | exact MachStep.shift (find ‹_›) ‹_›
+    | exact MachStep.bswap (find ‹_›) ‹_›
+    | exact MachStep.rorRI (find ‹_›) ‹_›
     | exact MachStep.floatBin (find ‹_›) ‹_› ‹_› ‹_› ‹_›
     | exact MachStep.floatSqrt (find ‹_›) ‹_› ‹_› ‹_›
     | exact MachStep.intToFloat (find ‹_›) ‹_› ‹_›

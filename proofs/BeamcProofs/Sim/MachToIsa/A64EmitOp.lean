@@ -8,6 +8,7 @@ import BeamcProofs.Sim.MachToIsa.A64BlockLea
 import BeamcProofs.Sim.MachToIsa.A64BlockMul
 import BeamcProofs.Sim.MachToIsa.A64BlockSetCC
 import BeamcProofs.Sim.MachToIsa.A64BlockFloat
+import BeamcProofs.Sim.MachToIsa.A64BlockBitops
 
 open Aeneas Aeneas.Std Result
 
@@ -24,7 +25,7 @@ def FragA64 : mach.MachOp → Prop
   | .Lea d b _ => A64Base d.val ∧ A64Base b.val
   | .AluRR _ d s | .MulOvf d s => A64Reg d.val ∧ A64Reg s.val
   | .AluRI _ d _ => A64Reg d.val
-  | .Shift _ d _ => A64Reg d.val
+  | .Shift _ d _ | .Bswap d _ | .RorRI d _ => A64Reg d.val
   | .CmpRR a b => A64Reg a.val ∧ A64Reg b.val
   | .CmpRI a _ => A64Reg a.val
   | .Jmp _ => True
@@ -105,6 +106,16 @@ theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.Op
   | Shift op d amt =>
     obtain ⟨e', w, he, hb, hblk⟩ := shift3_block e op d d amt hf hf (by omega)
     exact ⟨e', [w], by simp [encode.aarch64.A64Emitter.shift, he], by simp [hb], by simp, hblk⟩
+  | Bswap d wide =>
+    obtain ⟨w, hw, hdec⟩ := rev_spec d d wide
+    obtain ⟨e', he, hb⟩ := w_spec e w (by omega)
+    exact ⟨e', [w.bv], by simp only [hw, he, bind_ok], by simp [hb], by simp,
+      a64_bswap_block hf hdec⟩
+  | RorRI d amt =>
+    obtain ⟨w, hw, hdec⟩ := ror_imm_spec d d amt
+    obtain ⟨e', he, hb⟩ := w_spec e w (by omega)
+    exact ⟨e', [w.bv], by simp only [hw, he, bind_ok], by simp [hb], by simp,
+      a64_ror_block hf hdec⟩
   | FloatBin bin d a b =>
     obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
       (rfl : floatInst (.FloatBin bin d a b) = some _) (by omega)
