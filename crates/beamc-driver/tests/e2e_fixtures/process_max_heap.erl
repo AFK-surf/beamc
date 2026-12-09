@@ -10,6 +10,8 @@ main() ->
     {garbage_collection, [{max_heap_size, Limit} | _]} =
         erlang:process_info(self(), garbage_collection),
     Limit = erlang:process_flag(max_heap_size, 0),
+    #{size := 0} = Unlimited = heap_limit(self()),
+    Unlimited = erlang:process_flag(max_heap_size, Default),
     Default = heap_limit(self()),
     try erlang:process_flag(max_heap_size, 1) of
         _ -> error(expected_badarg)

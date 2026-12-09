@@ -13,6 +13,7 @@ const LINK_BYTES: usize = size_of::<ChunkLink>();
 const ALIGN: usize = align_of::<u64>();
 const STACK_INITIAL: usize = 2048;
 const MAX_STACK_BYTES: usize = 64 << 20;
+const MAX_SPARE_BYTES: usize = 16 << 10;
 
 struct Chunk {
     ptr: NonNull<u8>,
@@ -51,7 +52,8 @@ impl Drop for Chunk {
 }
 
 /// Process-owned chunks, with the current chunk at the end and at most one
-/// spare allocation. Every chunk owns its bytes for the entire frame lifetime.
+/// spare allocation of at most `MAX_SPARE_BYTES`. Every chunk owns its bytes
+/// for the entire frame lifetime.
 pub struct Stack {
     pub lo: usize,
     pub hi: usize,
@@ -107,6 +109,11 @@ impl Stack {
 
     pub(crate) fn chunk_bounds(&self) -> impl DoubleEndedIterator<Item = Range<usize>> + '_ {
         self.chunks.iter().map(Chunk::bounds)
+    }
+
+    /// Only called by the exit state machine after the process stopped.
+    pub(crate) fn release_chunk(&mut self) -> bool {
+        self.chunks.pop().is_some()
     }
 
     fn current(&self) -> &Chunk {
@@ -188,7 +195,9 @@ impl Stack {
         let link = unsafe { (sp as *const ChunkLink).read() };
         let chunk = self.chunks.pop().expect("Wasm stack link has a chunk");
         self.active_bytes -= chunk.bytes();
-        self.spare = Some(chunk);
+        if chunk.bytes() <= MAX_SPARE_BYTES {
+            self.spare = Some(chunk);
+        }
         Some(link.prev_sp)
     }
 }

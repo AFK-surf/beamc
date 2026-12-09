@@ -2186,7 +2186,9 @@ fn scan_stack_roots(
     // An unchanged suffix of frames with exclusively old or immediate roots
     // cannot reference this minor collection's from-space. The compiler
     // clears the bit when publishing updated frame roots. A fullsweep
-    // invalidates the cache before relocating the old generation.
+    // invalidates the cache before relocating the old generation. GC stress
+    // revisits deep stacks at every safepoint, where remembering the suffix
+    // amortizes scanning. Keep ordinary minor GCs off this bookkeeping path.
     let cache = !major && crate::wasm::stress_gc();
     let mut suffix = Vec::new();
     walk_site_frames(p, |word, site, sp| {

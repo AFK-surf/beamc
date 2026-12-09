@@ -376,6 +376,37 @@ impl Drop for DrainGuard {
     }
 }
 
+pub(crate) struct SignalCleanup {
+    incoming: DrainGuard,
+    reversed: DrainGuard,
+}
+
+// SAFETY: both chains are detached and owned exclusively by the exiting process.
+unsafe impl Send for SignalCleanup {}
+
+impl SignalCleanup {
+    /// Reverses one node, or visits one signal after restoring arrival order.
+    pub(crate) fn step(&mut self, visit: impl FnOnce(Signal)) -> bool {
+        unsafe {
+            if !self.incoming.cur.is_null() {
+                let node = self.incoming.cur;
+                self.incoming.cur = (*node).next;
+                (*node).next = self.reversed.cur;
+                self.reversed.cur = node;
+            } else if !self.reversed.cur.is_null() {
+                let node = self.reversed.cur;
+                let value = ptr::read(node);
+                self.reversed.cur = value.next;
+                recycle_signal_node(node);
+                visit(value.sig);
+            } else {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 const SIGNAL_LOCKED: usize = 1;
 const SIGNAL_COUNT_SHIFT: usize = 1;
 const SIGNAL_COUNT_ONE: usize = 1 << SIGNAL_COUNT_SHIFT;
@@ -472,18 +503,30 @@ impl SignalQueue {
         self.state.load(Ordering::Relaxed) >> SIGNAL_COUNT_SHIFT
     }
 
+    fn detach(&self) -> *mut Node {
+        if self.state.load(Ordering::SeqCst) == 0 {
+            return ptr::null_mut();
+        }
+        let _cur = self.lock_head();
+        let head = unsafe { core::mem::replace(&mut *self.head.get(), ptr::null_mut()) };
+        self.state.store(0, Ordering::SeqCst);
+        head
+    }
+
+    pub(crate) fn detach_for_exit(&self) -> SignalCleanup {
+        SignalCleanup {
+            incoming: DrainGuard { cur: self.detach() },
+            reversed: DrainGuard {
+                cur: ptr::null_mut(),
+            },
+        }
+    }
+
     /// Drains every pending signal in arrival order without allocating a `Vec`,
     /// recycling nodes into the calling thread's local pool (overflow batched to `NODE_DEPOT`).
     /// Returns the count drained.
     pub fn drain_all(&self, mut visit: impl FnMut(Signal)) -> usize {
-        if self.state.load(Ordering::SeqCst) == 0 {
-            return 0;
-        }
-        let _cur = self.lock_head();
-        // SAFETY: `SIGNAL_LOCKED` gives exclusive access to `self.head`.
-        let mut p = unsafe { core::mem::replace(&mut *self.head.get(), ptr::null_mut()) };
-        // Release lock and clear count to 0 in one `SeqCst` store.
-        self.state.store(0, Ordering::SeqCst);
+        let mut p = self.detach();
         if p.is_null() {
             return 0;
         }
@@ -1092,6 +1135,14 @@ impl MsgQueue {
 
     pub fn marker_count(&self) -> usize {
         self.markers.len()
+    }
+
+    pub(crate) fn take_exit_fragment(&mut self) -> Option<HeapFrag> {
+        if self.frags.len() > 2 {
+            self.frags.pop()
+        } else {
+            None
+        }
     }
 
     /// Drains every message (process exit).

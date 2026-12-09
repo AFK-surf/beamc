@@ -806,7 +806,7 @@ pub(crate) fn suspend_process(process: &mut Process, args: &[Eterm]) -> BifResul
     Ok(reference)
 }
 
-fn release_suspension(owner: Eterm, target: Eterm) {
+pub(crate) fn release_suspension(owner: Eterm, target: Eterm) {
     send(
         target,
         Request(Box::new(move |target| {
@@ -834,13 +834,6 @@ pub(crate) fn resume_process(process: &mut Process, args: &[Eterm]) -> BifResult
         release_suspension(process.pid(), target);
     }
     Ok(Eterm::TRUE)
-}
-
-pub(crate) fn release_suspensions(process: &mut Process) {
-    let owner = process.pid();
-    for (target, _) in std::mem::take(&mut process.suspensions) {
-        release_suspension(owner, target);
-    }
 }
 
 enum Task {

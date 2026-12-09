@@ -30,36 +30,109 @@ pub fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>, ZError> {
     inflate_stream(input, limit, true).map(|(out, _)| out)
 }
 
-fn inflate_stream(input: &[u8], limit: usize, wrapped: bool) -> Result<(Vec<u8>, usize), ZError> {
-    let mut stream = Inflate::new(wrapped, 15);
-    let mut out = Vec::new();
-    let mut chunk = [0; 8192];
-    loop {
-        let read = stream.total_in() as usize;
-        // One extra byte distinguishes an exact-size stream needing its trailer
-        // consumed from a stream that would exceed the limit.
-        let room = (limit - out.len()).saturating_add(1).min(chunk.len());
-        let status = stream
-            .decompress(&input[read..], &mut chunk[..room], InflateFlush::NoFlush)
-            .map_err(|err| inflate_error(&stream, err))?;
-        let written = stream.total_out() as usize - out.len();
-        if written > limit - out.len() {
+pub(crate) struct Inflater {
+    stream: Inflate,
+    out: Vec<u8>,
+    limit: usize,
+}
+
+impl Inflater {
+    pub(crate) fn new(limit: usize, wrapped: bool) -> Self {
+        Self {
+            stream: Inflate::new(wrapped, 15),
+            out: Vec::new(),
+            limit,
+        }
+    }
+
+    pub(crate) fn step(&mut self, input: &[u8]) -> Result<bool, ZError> {
+        let read = self.stream.total_in() as usize;
+        // One extra byte lets an exact-size stream consume its trailer.
+        let mut chunk = [0; 8192];
+        let room = (self.limit - self.out.len())
+            .saturating_add(1)
+            .min(chunk.len());
+        let input_end = read.saturating_add(8192).min(input.len());
+        let status = self
+            .stream
+            .decompress(
+                &input[read..input_end],
+                &mut chunk[..room],
+                InflateFlush::NoFlush,
+            )
+            .map_err(|err| inflate_error(&self.stream, err))?;
+        let written = self.stream.total_out() as usize - self.out.len();
+        if written > self.limit - self.out.len() {
             return Err(ZError::TooLarge);
         }
-        let required = out.len() + written;
-        if required > out.capacity() {
-            let capacity = out.capacity().saturating_mul(2).max(required).min(limit);
-            out.try_reserve_exact(capacity - out.len())
-                .map_err(|_| ZError::TooLarge)?;
-        }
-        out.extend_from_slice(&chunk[..written]);
-        let consumed = stream.total_in() as usize;
+        self.out
+            .try_reserve(written)
+            .map_err(|_| ZError::TooLarge)?;
+        self.out.extend_from_slice(&chunk[..written]);
         if status == Status::StreamEnd {
-            return Ok((out, consumed));
+            return Ok(true);
         }
-        if consumed == read && written == 0 {
+        if self.stream.total_in() as usize == read && written == 0 {
             return Err(ZError::Truncated);
         }
+        Ok(false)
+    }
+
+    pub(crate) fn finish(self) -> (Vec<u8>, usize) {
+        (self.out, self.stream.total_in() as usize)
+    }
+}
+
+fn inflate_stream(input: &[u8], limit: usize, wrapped: bool) -> Result<(Vec<u8>, usize), ZError> {
+    let mut stream = Inflater::new(limit, wrapped);
+    while !stream.step(input)? {}
+    Ok(stream.finish())
+}
+
+pub(crate) struct Deflater {
+    stream: zlib_rs::Deflate,
+    out: Vec<u8>,
+}
+
+impl Deflater {
+    pub(crate) fn new(prefix: &[u8]) -> Self {
+        Self {
+            stream: zlib_rs::Deflate::new_with_config(DeflateConfig::default()),
+            out: prefix.to_vec(),
+        }
+    }
+
+    pub(crate) fn step(&mut self, input: &[u8]) -> Result<bool, ZError> {
+        use zlib_rs::DeflateFlush;
+        let start = self.stream.total_in() as usize;
+        let end = (start + 8192).min(input.len());
+        let mut chunk = [0; 8192];
+        let flush = if end == input.len() {
+            DeflateFlush::Finish
+        } else {
+            DeflateFlush::NoFlush
+        };
+        let before = self.stream.total_out();
+        let status = self
+            .stream
+            .compress(&input[start..end], &mut chunk, flush)
+            .map_err(|_| ZError::TooLarge)?;
+        let written = (self.stream.total_out() - before) as usize;
+        self.out
+            .try_reserve(written)
+            .map_err(|_| ZError::TooLarge)?;
+        self.out.extend_from_slice(&chunk[..written]);
+        if status == Status::StreamEnd {
+            return Ok(true);
+        }
+        if self.stream.total_in() as usize == start && written == 0 {
+            return Err(ZError::TooLarge);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn finish(self) -> Vec<u8> {
+        self.out
     }
 }
 

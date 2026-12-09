@@ -73,6 +73,7 @@ dependencies = [
  "libc",
  "memchr",
  "regex",
+ "regex-automata",
  "sha2",
  "unicode-normalization",
  "zlib-rs",

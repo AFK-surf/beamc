@@ -440,6 +440,44 @@ impl HashShard {
         self.remove(hash, key).map_or(0, |o| o.len())
     }
 
+    pub(super) fn slot_for_key(&self, hash: u64, key: Term) -> Option<usize> {
+        self.find(hash, key).map(|(_, slot)| slot)
+    }
+
+    pub(super) fn delete_one_at(&mut self, slot: usize, object: usize) {
+        let hash = self.slots[slot].hash;
+        let key = self.slot_key(&self.slots[slot]);
+        if self.live_at(slot).expect("selected live slot").len() == 1 {
+            drop(self.remove(hash, key));
+        } else {
+            let mut objects = self.get_mut(hash, key).expect("selected live slot");
+            let Objs::Many(values) = &mut *objects else {
+                unreachable!()
+            };
+            values.remove(object);
+        }
+    }
+
+    /// Drops a bounded number of objects or tombstones from a detached shard.
+    /// Once detached, its lookup index is never read again.
+    pub(super) fn drain_detached(&mut self, budget: &mut usize) -> bool {
+        while *budget > 0 {
+            let Some(slot) = self.slots.last_mut() else {
+                return true;
+            };
+            if let State::Live(Objs::Many(objects)) = &mut slot.state {
+                drop(objects.pop());
+                if !objects.is_empty() {
+                    *budget -= 1;
+                    continue;
+                }
+            }
+            drop(self.slots.pop());
+            *budget -= 1;
+        }
+        self.slots.is_empty()
+    }
+
     /// Removes everything (dead slots included).
     pub fn clear(&mut self) {
         self.slots.clear();

@@ -18,6 +18,7 @@
 //! list never holds a scheduler for more than one slice.
 
 mod pcre;
+mod pike;
 
 use crate::bif::{BifResult, Exc};
 use crate::heap;
@@ -156,7 +157,7 @@ impl Flags {
 }
 
 enum Engine {
-    Fast(Regex),
+    Fast(Regex, regex_automata::nfa::thompson::NFA),
     Fancy(fancy_regex::Regex),
 }
 
@@ -211,25 +212,60 @@ fn cache() -> &'static Mutex<PatternCache> {
     })
 }
 
-/// Compiles `src` through the PCRE2 front end ([`pcre`]) onto the engines: the
-/// `regex` crate when the emitted pattern only uses what it supports, else
-/// `fancy_regex`. Errors are `(message, offset)` like PCRE2's.
-fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, (String, usize)> {
-    let bucket = usize::from(flags.bits());
-    if let Some(c) = cache().lock().unwrap_or_else(|e| e.into_inner()).buckets[bucket]
+const ENGINE_SIZE_LIMIT: usize = 8 << 20;
+const DELEGATE_DFA_LIMIT: usize = 1 << 20;
+const BACKTRACK_LIMIT: usize = 50_000;
+
+type CompileError = (String, usize);
+
+fn cached_pattern(src: &[u8], flags: Flags) -> Option<Arc<Compiled>> {
+    cache().lock().unwrap_or_else(|e| e.into_inner()).buckets[usize::from(flags.bits())]
         .as_ref()
         .and_then(|patterns| patterns.get(src))
         .and_then(|v| v.iter().find(|(f, _)| *f == flags))
-    {
-        return Ok(Arc::clone(&c.1));
+        .map(|(_, compiled)| Arc::clone(compiled))
+}
+
+fn fancy_builder(pattern: &str) -> fancy_regex::RegexBuilder {
+    let mut builder = fancy_regex::RegexBuilder::new(pattern);
+    builder
+        .backtrack_limit(BACKTRACK_LIMIT)
+        .delegate_size_limit(ENGINE_SIZE_LIMIT)
+        .delegate_dfa_size_limit(DELEGATE_DFA_LIMIT)
+        .allow_input_assertion_overrides(true);
+    builder
+}
+
+/// Compiles PCRE syntax onto the available Rust engines, with OTP error offsets.
+fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, CompileError> {
+    if let Some(compiled) = cached_pattern(src, flags) {
+        return Ok(compiled);
     }
+    let parsed = parse_pattern(src, flags)?;
+    let emitted = emit_pattern(&parsed)?;
+    build_pattern(src, flags, parsed, emitted)
+}
+
+fn parse_pattern(src: &[u8], flags: Flags) -> Result<pcre::Parsed, CompileError> {
     if flags.never_utf
         && (flags.unicode || src.starts_with(b"(*UTF)") || src.starts_with(b"(*UTF8)"))
     {
         return Err(("using UTF is disabled by the application".to_string(), 0));
     }
-    let parsed = pcre::parse(src, flags.pcre_options()).map_err(|e| (e.msg, e.offset))?;
-    let emitted = pcre::emit(&parsed).map_err(|e| (e.msg, e.offset))?;
+    pcre::parse(src, flags.pcre_options()).map_err(|e| (e.msg, e.offset))
+}
+
+fn emit_pattern(parsed: &pcre::Parsed) -> Result<pcre::Emitted, CompileError> {
+    pcre::emit(parsed).map_err(|e| (e.msg, e.offset))
+}
+
+fn build_pattern(
+    src: &[u8],
+    flags: Flags,
+    parsed: pcre::Parsed,
+    emitted: pcre::Emitted,
+) -> Result<Arc<Compiled>, CompileError> {
+    let bucket = usize::from(flags.bits());
     let key = flags;
     let mut flags = flags;
     // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
@@ -239,7 +275,8 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, (String, usize
     } else {
         match RegexBuilder::new(&emitted.text)
             .unicode(flags.unicode)
-            .size_limit(64 << 20)
+            .size_limit(ENGINE_SIZE_LIMIT)
+            .dfa_size_limit(DELEGATE_DFA_LIMIT)
             .build()
         {
             Ok(re) => Some(re),
@@ -250,10 +287,21 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, (String, usize
         }
     };
     let engine = match fast {
-        Some(re) => Engine::Fast(re),
+        Some(re) => {
+            use regex_automata::{nfa::thompson::NFA, util::syntax};
+            let nfa = NFA::compiler()
+                .configure(
+                    NFA::config()
+                        .utf8(false)
+                        .nfa_size_limit(Some(ENGINE_SIZE_LIMIT)),
+                )
+                .syntax(syntax::Config::new().utf8(false).unicode(flags.unicode))
+                .build(&emitted.text)
+                .map_err(|e| (e.to_string(), 0))?;
+            Engine::Fast(re, nfa)
+        }
         None => Engine::Fancy(
-            fancy_regex::RegexBuilder::new(&emitted.fancy_text)
-                .delegate_size_limit(64 << 20)
+            fancy_builder(&emitted.fancy_text)
                 .build()
                 .map_err(|e| (format!("{e}"), 0))?,
         ),
@@ -518,14 +566,80 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
     make_mp(p, compiled)
 }
 
+enum CompilePhase {
+    Read(crate::bif_ext::Chardata),
+    Emit(pcre::Parsed),
+    Build(pcre::Parsed, Box<pcre::Emitted>),
+}
+
+struct CompileRun {
+    src: Vec<u8>,
+    flags: Flags,
+    phase: CompilePhase,
+}
+
+impl CompileRun {
+    fn resume(mut self, p: &mut Process) -> Result<Result<Arc<Compiled>, CompileError>, Exc> {
+        loop {
+            self.phase = match self.phase {
+                CompilePhase::Read(mut input) => {
+                    let mut steps = 0;
+                    while !input.copy_text_step(&mut self.src)? {
+                        if self.src.len() > pcre::MAX_SOURCE {
+                            return Ok(Err((
+                                "regular expression is too large".to_string(),
+                                pcre::MAX_SOURCE,
+                            )));
+                        }
+                        if crate::bif::budget_chunk(p, &mut steps) {
+                            self.phase = CompilePhase::Read(input);
+                            return Err(crate::bif::set_trap(p, TRAP_RE_COMPILE, self));
+                        }
+                    }
+                    if let Some(compiled) = cached_pattern(&self.src, self.flags) {
+                        return Ok(Ok(compiled));
+                    }
+                    crate::bif::charge(p, 1 + (self.src.len().min(pcre::MAX_SOURCE) / 16) as i64);
+                    match parse_pattern(&self.src, self.flags) {
+                        Ok(parsed) => CompilePhase::Emit(parsed),
+                        Err(e) => return Ok(Err(e)),
+                    }
+                }
+                CompilePhase::Emit(parsed) => {
+                    crate::bif::charge(p, 1 + (parsed.weight / 16) as i64);
+                    match emit_pattern(&parsed) {
+                        Ok(emitted) => CompilePhase::Build(parsed, Box::new(emitted)),
+                        Err(e) => return Ok(Err(e)),
+                    }
+                }
+                CompilePhase::Build(parsed, emitted) => {
+                    crate::bif::charge(p, 1 + (emitted.text.len() / 8) as i64);
+                    return Ok(build_pattern(&self.src, self.flags, parsed, *emitted));
+                }
+            };
+            if p.ctx.reds_left <= 0 {
+                return Err(crate::bif::set_trap(p, TRAP_RE_COMPILE, self));
+            }
+        }
+    }
+}
+
 pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
     let opts = x.get(1).copied().unwrap_or(Eterm::NIL);
     let (flags, export) = compile_flags(opts)?;
-    let src = text_bytes(x[0], flags.unicode)?;
-    match compile_src(&src, flags) {
+    let state = if let Some(state) = crate::bif::take_trap::<CompileRun>(p, TRAP_RE_COMPILE) {
+        *state
+    } else {
+        CompileRun {
+            src: Vec::new(),
+            flags,
+            phase: CompilePhase::Read(crate::bif_ext::Chardata::text(x[0], flags.unicode)?),
+        }
+    };
+    match state.resume(p)? {
         Ok(c) => {
             let mp = if export {
-                export_pattern(p, &src, opts, flags)
+                export_pattern(p, &c.src, opts, flags)
             } else {
                 make_mp(p, c)?
             };
@@ -742,7 +856,7 @@ type Match = Vec<Option<(usize, usize)>>;
 /// (PCRE's retry after an empty global match).
 fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<Match> {
     let m = match &c.engine {
-        Engine::Fast(re) => next_match_fast(c, re, subj, pos, notempty),
+        Engine::Fast(re, _) => next_match_fast(c, re, subj, pos, notempty),
         Engine::Fancy(re) => next_match_fancy(c, re, subj, pos, notempty),
     }?;
     if c.flags.firstline {
@@ -817,8 +931,7 @@ fn next_match_fast(
 /// non-empty match starting there, found by backtracking past the empty one.
 fn retry_nonempty(c: &Compiled, subj: &[u8], pos: usize) -> Option<Match> {
     let retry = c.retry.get_or_init(|| {
-        fancy_regex::RegexBuilder::new(&format!("\\G(?:{})(?!\\G)", c.fancy_text))
-            .delegate_size_limit(64 << 20)
+        fancy_builder(&format!("\\G(?:{})(?!\\G)", c.fancy_text))
             .build()
             .ok()
     });
@@ -983,6 +1096,9 @@ fn global_step(c: &Compiled, st: &mut GlobalState, notempty: bool) {
 }
 
 const TRAP_RE_RUN: usize = 0x7e_0001;
+const TRAP_RE_SINGLE: usize = 0x7e_0004;
+const TRAP_RE_FANCY: usize = 0x7e_0005;
+const TRAP_RE_COMPILE: usize = 0x7e_0006;
 const TRAP_RE_REPLACE: usize = 0x7e_0002;
 const TRAP_RE_SPLIT: usize = 0x7e_0003;
 
@@ -1105,7 +1221,215 @@ fn list_of(p: &mut Process, b: &[u8], unicode: bool) -> Eterm {
     }
 }
 
+struct SingleRun {
+    compiled: Arc<Compiled>,
+    subject: Vec<u8>,
+    opts: RunOpts,
+    groups: Vec<Vec<usize>>,
+    cursor: pike::Search,
+    firstline: Option<usize>,
+}
+
+impl SingleRun {
+    fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
+        let Engine::Fast(_, nfa) = &self.compiled.engine else {
+            unreachable!()
+        };
+        let c = &self.compiled;
+        let mut steps = 0;
+        loop {
+            match self.cursor.step(nfa, &self.subject, self.subject.len()) {
+                pike::Progress::Pending => {
+                    self.firstline = self.firstline.or(self.cursor.first_newline());
+                }
+                pike::Progress::Done(None) => return Ok(a("nomatch")),
+                pike::Progress::Done(Some(mut engine_match)) => {
+                    let (start, end) = engine_match[0].expect("regex reports group zero");
+                    if c.flags.firstline && self.firstline.is_some_and(|line| start > line) {
+                        return Ok(a("nomatch"));
+                    }
+                    let end = if c.final_newline {
+                        engine_match
+                            .get(c.engine_groups + 1)
+                            .and_then(|group| *group)
+                            .map_or(end, |(start, _)| start)
+                    } else {
+                        end
+                    };
+                    if self.opts.notempty && start == end {
+                        if c.flags.anchored || start >= self.subject.len() {
+                            return Ok(a("nomatch"));
+                        }
+                        let pos = next_char(&self.subject, start, c.flags.unicode);
+                        self.cursor = pike::Search::new(nfa, pos, false);
+                    } else if self.opts.spec == CapSpec::None {
+                        return Ok(a("match"));
+                    } else {
+                        engine_match[0] = Some((start, end));
+                        let captures = pcre_groups(c, engine_match);
+                        let term = capture_term(
+                            p,
+                            whole,
+                            &self.subject,
+                            &captures,
+                            &self.groups,
+                            &self.opts.spec,
+                            self.opts.ty,
+                            c.flags.unicode,
+                        );
+                        return Ok(heap::make_tuple(p, &[a("match"), term]));
+                    }
+                }
+            }
+            if crate::bif::budget_chunk(p, &mut steps) {
+                return Err(crate::bif::set_trap(p, TRAP_RE_SINGLE, self));
+            }
+        }
+    }
+}
+
+/// The public fallback engine can anchor a search at a candidate in the full
+/// subject. Advance candidates cooperatively without hiding look-around context
+/// or inventing new end-of-subject positions at a slice boundary.
+struct FancyRun {
+    compiled: Arc<Compiled>,
+    subject: Vec<u8>,
+    opts: RunOpts,
+    groups: Vec<Vec<usize>>,
+    pos: usize,
+    previous_end: usize,
+    latin1: String,
+    byte_offsets: Vec<usize>,
+}
+
+impl FancyRun {
+    fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
+        let c = &self.compiled;
+        let Engine::Fancy(re) = &c.engine else {
+            unreachable!()
+        };
+        if !c.flags.unicode {
+            while self.byte_offsets.len() < self.subject.len() {
+                let at = self.byte_offsets.len();
+                let end = (at + 1024).min(self.subject.len());
+                for &byte in &self.subject[at..end] {
+                    self.byte_offsets.push(self.latin1.len());
+                    self.latin1.push(char::from(byte));
+                }
+                crate::bif::charge(p, 1 + ((end - at) / 16) as i64);
+                if p.ctx.reds_left <= 0 {
+                    return Err(crate::bif::set_trap(p, TRAP_RE_FANCY, self));
+                }
+            }
+            if self.byte_offsets.len() == self.subject.len() {
+                self.byte_offsets.push(self.latin1.len());
+            }
+        }
+        let text = if c.flags.unicode {
+            // text_bytes validated the UTF-8 before this state was created.
+            unsafe { std::str::from_utf8_unchecked(&self.subject) }
+        } else {
+            &self.latin1
+        };
+        let to_byte = |offset: usize| {
+            if c.flags.unicode {
+                Some(offset)
+            } else {
+                self.byte_offsets.binary_search(&offset).ok()
+            }
+        };
+        loop {
+            let at = if c.flags.unicode {
+                self.pos
+            } else {
+                self.byte_offsets[self.pos]
+            };
+            if !text.is_char_boundary(at) {
+                return Ok(a("nomatch"));
+            }
+            let input = fancy_regex::RegexInput::new(text)
+                .from_pos(at)
+                .anchored(true)
+                .continue_from_previous_match_end(self.pos == self.previous_end);
+            // Charge for the attempt, including delegated instructions that
+            // can advance over the remaining subject in one engine call.
+            crate::bif::charge(p, 1 + ((text.len() - at) / 4096) as i64);
+            match re.captures_input(input) {
+                Ok(Some(caps)) => {
+                    let m = caps.get(0).expect("regex reports group zero");
+                    let start = to_byte(m.start()).ok_or_else(Exc::badarg)?;
+                    let end = if c.final_newline {
+                        caps.get(c.engine_groups + 1).map_or(m.end(), |g| g.start())
+                    } else {
+                        m.end()
+                    };
+                    let end = to_byte(end).ok_or_else(Exc::badarg)?;
+                    if c.flags.anchored && start != self.opts.offset {
+                        return Ok(a("nomatch"));
+                    }
+                    if c.flags.firstline
+                        && self
+                            .subject
+                            .get(self.pos..start)
+                            .is_some_and(|s| s.contains(&b'\n'))
+                    {
+                        return Ok(a("nomatch"));
+                    }
+                    if !self.opts.notempty || start != end {
+                        if self.opts.spec == CapSpec::None {
+                            return Ok(a("match"));
+                        }
+                        let captures = std::iter::once(Some((start, end)))
+                            .chain((1..=c.engine_groups).map(|i| {
+                                let group = caps.get(i)?;
+                                Some((to_byte(group.start())?, to_byte(group.end())?))
+                            }))
+                            .collect();
+                        let captures = pcre_groups(c, captures);
+                        let term = capture_term(
+                            p,
+                            whole,
+                            &self.subject,
+                            &captures,
+                            &self.groups,
+                            &self.opts.spec,
+                            self.opts.ty,
+                            c.flags.unicode,
+                        );
+                        return Ok(heap::make_tuple(p, &[a("match"), term]));
+                    }
+                    self.pos = start;
+                    self.previous_end = next_char(&self.subject, start, c.flags.unicode);
+                }
+                Ok(None) => {}
+                Err(fancy_regex::Error::RuntimeError(
+                    fancy_regex::RuntimeError::BacktrackLimitExceeded,
+                )) if self.opts.report_errors => {
+                    return Ok(heap::make_tuple(p, &[a("error"), a("match_limit")]));
+                }
+                Err(_) => return Ok(a("nomatch")),
+            }
+            if c.flags.anchored
+                || self.pos == self.subject.len()
+                || (c.flags.firstline && self.subject[self.pos] == b'\n')
+            {
+                return Ok(a("nomatch"));
+            }
+            self.pos = next_char(&self.subject, self.pos, c.flags.unicode);
+            if p.ctx.reds_left <= 0 {
+                return Err(crate::bif::set_trap(p, TRAP_RE_FANCY, self));
+            }
+        }
+    }
+}
+
 pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let Some(state) = crate::bif::take_trap::<SingleRun>(p, TRAP_RE_SINGLE) {
+        return state.resume(p, x[0]);
+    }
+    if let Some(state) = crate::bif::take_trap::<FancyRun>(p, TRAP_RE_FANCY) {
+        return state.resume(p, x[0]);
+    }
     let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
     NAMED.with(|c| c.borrow_mut().clear());
     let (ro, _) = parse_run_opts(opts, false)?;
@@ -1163,14 +1487,29 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
     if ro.offset > subj.len() {
         return Err(Exc::badarg());
     }
-    match next_match(&c, &subj, ro.offset, ro.notempty) {
-        None => Ok(a("nomatch")),
-        Some(_) if ro.spec == CapSpec::None => Ok(a("match")),
-        Some(m) => {
-            let t = capture_term(p, x[0], &subj, &m, &groups, &ro.spec, ro.ty, unicode);
-            Ok(heap::make_tuple(p, &[a("match"), t]))
+    if let Engine::Fast(_, nfa) = &c.engine {
+        let cursor = pike::Search::new(nfa, ro.offset, c.flags.anchored);
+        return SingleRun {
+            compiled: c,
+            subject: subj.into_owned(),
+            opts: ro,
+            groups,
+            cursor,
+            firstline: None,
         }
+        .resume(p, x[0]);
     }
+    FancyRun {
+        compiled: c,
+        subject: subj.into_owned(),
+        pos: ro.offset,
+        previous_end: ro.offset,
+        opts: ro,
+        groups,
+        latin1: String::new(),
+        byte_offsets: Vec::new(),
+    }
+    .resume(p, x[0])
 }
 
 pub fn internal_run(p: &mut Process, x: &[Eterm]) -> BifResult {

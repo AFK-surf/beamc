@@ -133,7 +133,7 @@ const ELEMS_PER_RED: usize = 16;
 
 #[inline]
 pub(crate) fn charge(p: &mut Process, reds: i64) {
-    p.ctx.reds_left -= reds;
+    p.ctx.reds_left = p.ctx.reds_left.saturating_sub(reds);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -393,12 +393,27 @@ macro_rules! arith2 {
 }
 arith2!(b_add, add);
 arith2!(b_sub, sub);
-arith2!(b_mul, mul);
+fn b_mul(p: &mut Process, a: &[Eterm]) -> BifResult {
+    charge(p, 1);
+    crate::bignum::arithmetic(p, a[0], a[1], crate::bignum::Operation::Mul)
+}
 arith2!(b_fdiv, fdiv);
-arith2!(b_div, int_div);
-arith2!(b_rem, rem);
-arith2!(b_bsl, bsl);
-arith2!(b_bsr, bsr);
+fn b_div(p: &mut Process, a: &[Eterm]) -> BifResult {
+    charge(p, 1);
+    crate::bignum::arithmetic(p, a[0], a[1], crate::bignum::Operation::Div)
+}
+fn b_rem(p: &mut Process, a: &[Eterm]) -> BifResult {
+    charge(p, 1);
+    crate::bignum::arithmetic(p, a[0], a[1], crate::bignum::Operation::Rem)
+}
+fn b_bsl(p: &mut Process, a: &[Eterm]) -> BifResult {
+    charge(p, 1);
+    crate::bignum::arithmetic(p, a[0], a[1], crate::bignum::Operation::ShiftLeft)
+}
+fn b_bsr(p: &mut Process, a: &[Eterm]) -> BifResult {
+    charge(p, 1);
+    crate::bignum::arithmetic(p, a[0], a[1], crate::bignum::Operation::ShiftRight)
+}
 fn b_band(p: &mut Process, a: &[Eterm]) -> BifResult {
     bitop(p, a[0], a[1], b'&')
 }
@@ -609,50 +624,131 @@ fn b_size(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     b_byte_size(p, a)
 }
+struct TupleListState {
+    end: usize,
+    list: Eterm,
+}
+
 fn b_tuple_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() {
         return Err(Exc::badarg());
     }
-    let e = a[0].tuple_elems().to_vec();
-    Ok(heap::make_list(p, &e))
+    let elems = a[0].tuple_elems();
+    let mut state = take_trap::<TupleListState>(p, BIF_TUPLE_TO_LIST)
+        .map(|state| *state)
+        .unwrap_or(TupleListState {
+            end: elems.len(),
+            list: Eterm::NIL,
+        });
+    while state.end >= ELEMS_PER_RED {
+        let start = state.end - ELEMS_PER_RED;
+        state.list = heap::make_list_with_tail(p, &elems[start..state.end], state.list);
+        state.end = start;
+        charge(p, 1);
+        if p.ctx.reds_left <= 0 && state.end != 0 {
+            return Err(set_trap(p, BIF_TUPLE_TO_LIST, state));
+        }
+    }
+    Ok(heap::make_list_with_tail(
+        p,
+        &elems[..state.end],
+        state.list,
+    ))
 }
+
 /// OTP `MAX_ARITYVAL` (`(1 << 24) - 1 = 16_777_215`): maximum tuple arity.
 pub(crate) const MAX_TUPLE_ARITY: usize = (1 << 24) - 1;
 
-fn b_list_to_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let len = a[0].proper_list_len().ok_or_else(Exc::badarg)?;
-    if len > MAX_TUPLE_ARITY {
-        return Err(Exc::badarg());
-    }
-    let mut e = Vec::with_capacity(len);
-    e.extend(a[0].list_iter());
-    Ok(heap::make_tuple(p, &e))
+struct ListTupleState {
+    list: Eterm,
+    count: usize,
+    tuple: Option<heap::TupleBuilder>,
 }
-fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let n = as_usize(a[0])?;
-    if n > MAX_TUPLE_ARITY {
-        return Err(Exc::badarg());
-    }
-    let mut elements = vec![a[1]; n];
-    if let Some(&init) = a.get(2) {
-        if init.proper_list_len().is_none() {
-            return Err(Exc::badarg());
-        }
-        for pair in init.list_iter() {
-            if !pair.is_tuple() {
+
+fn b_list_to_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut state = take_trap::<ListTupleState>(p, BIF_LIST_TO_TUPLE)
+        .map(|state| *state)
+        .unwrap_or(ListTupleState {
+            list: a[0],
+            count: 0,
+            tuple: None,
+        });
+    let mut steps = 0;
+    if state.tuple.is_none() {
+        while state.list.is_cons() {
+            state.count += 1;
+            if state.count > MAX_TUPLE_ARITY {
                 return Err(Exc::badarg());
             }
-            let [index, value] = pair.tuple_elems() else {
-                return Err(Exc::badarg());
-            };
-            let slot = as_usize(*index)?
-                .checked_sub(1)
-                .and_then(|i| elements.get_mut(i))
-                .ok_or_else(Exc::badarg)?;
-            *slot = *value;
+            state.list = state.list.tail();
+            if budget_chunk(p, &mut steps) {
+                return Err(set_trap(p, BIF_LIST_TO_TUPLE, state));
+            }
+        }
+        if !state.list.is_nil() {
+            return Err(Exc::badarg());
+        }
+        state.tuple = Some(heap::TupleBuilder::new(p, state.count));
+        state.list = a[0];
+    }
+    let mut tuple = state.tuple.take().expect("list arity is known");
+    while state.list.is_cons() {
+        tuple.push(state.list.head());
+        state.list = state.list.tail();
+        if budget_chunk(p, &mut steps) && state.list.is_cons() {
+            state.tuple = Some(tuple);
+            return Err(set_trap(p, BIF_LIST_TO_TUPLE, state));
         }
     }
-    Ok(heap::make_tuple(p, &elements))
+    Ok(tuple.finish())
+}
+
+struct MakeTupleState {
+    tuple: heap::TupleBuilder,
+    init: Eterm,
+}
+
+fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut state = if let Some(state) = take_trap::<MakeTupleState>(p, BIF_MAKE_TUPLE) {
+        *state
+    } else {
+        let n = as_usize(a[0])?;
+        if n > MAX_TUPLE_ARITY {
+            return Err(Exc::badarg());
+        }
+        MakeTupleState {
+            tuple: heap::TupleBuilder::new(p, n),
+            init: a.get(2).copied().unwrap_or(Eterm::NIL),
+        }
+    };
+    let mut steps = 0;
+    while state.tuple.remaining() != 0 {
+        state.tuple.push(a[1]);
+        if budget_chunk(p, &mut steps) && (state.tuple.remaining() != 0 || state.init.is_cons()) {
+            return Err(set_trap(p, BIF_MAKE_TUPLE, state));
+        }
+    }
+    while state.init.is_cons() {
+        let pair = state.init.head();
+        if !pair.is_tuple() {
+            return Err(Exc::badarg());
+        }
+        let [index, value] = pair.tuple_elems() else {
+            return Err(Exc::badarg());
+        };
+        let index = as_usize(*index)?.checked_sub(1).ok_or_else(Exc::badarg)?;
+        if !state.tuple.replace(index, *value) {
+            return Err(Exc::badarg());
+        }
+        state.init = state.init.tail();
+        if budget_chunk(p, &mut steps) && state.init.is_cons() {
+            return Err(set_trap(p, BIF_MAKE_TUPLE, state));
+        }
+    }
+    if !state.init.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(state.tuple.finish())
 }
 fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() || a[0].tuple_elems().len() >= MAX_TUPLE_ARITY {
@@ -676,6 +772,21 @@ pub(crate) const BIF_PROCESS_INFO: usize = 5;
 pub(crate) const BIF_GARBAGE_COLLECT: usize = 6;
 const BIF_SUSPEND_PROCESS: usize = 7;
 pub(crate) const BIF_IS_PROCESS_ALIVE: usize = 8;
+const BIF_APPEND: usize = 9;
+const BIF_SUBTRACT: usize = 10;
+const BIF_TUPLE_TO_LIST: usize = 11;
+const BIF_LIST_TO_TUPLE: usize = 12;
+const BIF_MAKE_TUPLE: usize = 13;
+const BIF_BINARY_TO_LIST: usize = 14;
+pub(crate) const BIF_CHECKSUM: usize = 15;
+pub(crate) const BIF_ETS_DRAIN: usize = 16;
+pub(crate) const BIF_ETS_SCAN: usize = 17;
+const BIF_MAP_LIST: usize = 18;
+const BIF_MAP_BUILD: usize = 19;
+pub(crate) const BIF_ETF_ENCODE: usize = 20;
+pub(crate) const BIF_ETF_DECODE: usize = 21;
+pub(crate) const BIF_UNICODE: usize = 22;
+pub(crate) const BIF_BINARY_SEARCH: usize = 23;
 
 struct SuspendTrap {
     ref_id: u64,
@@ -905,32 +1016,98 @@ fn b_keysearch(p: &mut Process, a: &[Eterm]) -> BifResult {
 /// `erlang:'++'/2`, as in ERTS: measure the left list (it must be proper), then copy its
 /// cells straight onto the process heap ending in the right operand. `L ++ []` is `L`
 /// itself. Charged one reduction per `ELEMS_PER_RED` cells walked.
-fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let Some(len) = a[0].proper_list_len() else {
-        return Err(Exc::badarg());
-    };
-    charge(p, (len / ELEMS_PER_RED) as i64);
-    if a[1].is_nil() {
-        return Ok(a[0]);
-    }
-    Ok(heap::copy_list_prefix(p, a[0], len, a[1]))
+// Saved terms point into the process's non-moving heap. While a trap is
+// installed, GC and the persistent-term literal sweep both defer collection.
+struct AppendState {
+    left: Eterm,
+    list: heap::ListBuilder,
 }
-fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].proper_list_len().is_none() || a[1].proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    let mut left: Vec<Option<Eterm>> = a[0].list_iter().map(Some).collect();
-    for r in a[1].list_iter() {
-        if let Some(slot) = left
-            .iter_mut()
-            .find(|x| x.is_some_and(|v| term::eq_exact(v, r)))
-        {
-            *slot = None;
+
+fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut state = take_trap::<AppendState>(p, BIF_APPEND)
+        .map(|state| *state)
+        .unwrap_or_else(|| AppendState {
+            left: a[0],
+            list: heap::ListBuilder::new(),
+        });
+    let mut steps = 0;
+    while state.left.is_cons() {
+        if !a[1].is_nil() {
+            state.list.push(p, state.left.head());
+        }
+        state.left = state.left.tail();
+        if budget_chunk(p, &mut steps) && state.left.is_cons() {
+            return Err(set_trap(p, BIF_APPEND, state));
         }
     }
-    let rest: Vec<Eterm> = left.into_iter().flatten().collect();
-    charge(p, (rest.len() / ELEMS_PER_RED) as i64);
-    Ok(heap::make_list(p, &rest))
+    if !state.left.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(if a[1].is_nil() {
+        a[0]
+    } else {
+        state.list.finish(a[1])
+    })
+}
+
+struct SubtractState {
+    left: Eterm,
+    right: Eterm,
+    counts: std::collections::BTreeMap<term::ExactKey, usize>,
+    list: heap::ListBuilder,
+}
+
+fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut state = take_trap::<SubtractState>(p, BIF_SUBTRACT)
+        .map(|state| *state)
+        .unwrap_or_else(|| SubtractState {
+            left: a[0],
+            right: a[1],
+            counts: Default::default(),
+            list: heap::ListBuilder::new(),
+        });
+    let mut steps = 0;
+    while state.right.is_cons() {
+        *state
+            .counts
+            .entry(term::ExactKey(state.right.head()))
+            .or_default() += 1;
+        state.right = state.right.tail();
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_SUBTRACT, state));
+        }
+    }
+    if !state.right.is_nil() {
+        return Err(Exc::badarg());
+    }
+    // Each occurrence in the right operand removes the first remaining exact
+    // match, so one count per exact key suffices when scanning left to right.
+    while state.left.is_cons() {
+        let value = state.left.head();
+        match state.counts.entry(term::ExactKey(value)) {
+            std::collections::btree_map::Entry::Occupied(mut count) => {
+                if *count.get() == 1 {
+                    count.remove();
+                } else {
+                    *count.get_mut() -= 1;
+                }
+            }
+            std::collections::btree_map::Entry::Vacant(_) => state.list.push(p, value),
+        }
+        state.left = state.left.tail();
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_SUBTRACT, state));
+        }
+    }
+    while state.counts.pop_first().is_some() {
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_SUBTRACT, state));
+        }
+    }
+    if !state.left.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(state.list.finish(Eterm::NIL))
 }
 
 // ---- atoms, strings, numbers ----
@@ -1039,9 +1216,7 @@ fn b_integer_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
         let mut buf = [0; SMALL_INT_TEXT];
         return Ok(heap::make_bytelist(p, small_int_text(i, r, &mut buf)));
     }
-    let i = Int::from_term(a[0]).ok_or_else(Exc::badarg)?;
-    let s = i.to_string_radix(r);
-    Ok(heap::make_charlist(p, &s))
+    crate::bignum::to_list(p, a[0], r)
 }
 fn b_integer_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
@@ -1095,8 +1270,7 @@ fn b_list_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     if cur.is_nil() {
         return parse_integer_bytes(p, &buf[..len], r);
     }
-    let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
-    parse_int(p, &s, r)
+    crate::bignum::parse_list(p, a[0], r)
 }
 fn parse_integer_bytes(p: &mut Process, bytes: &[u8], radix: u32) -> BifResult {
     // Up to 17 decimal digits (99_999_999_999_999_999 < 2^59 - 1 = MAX_SMALL) always fit in a
@@ -1179,32 +1353,61 @@ fn b_bit_size(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(Eterm::small(crate::binary::bit_size(a[0]) as i64))
 }
+struct BinaryListState {
+    first: usize,
+    end: usize,
+    list: Eterm,
+}
+
 fn b_binary_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_binary() {
-        return Err(Exc::badarg());
-    }
-    let size = crate::binary::byte_size(a[0]) as usize;
-    let (first, end) = if a.len() == 3 {
-        let first = as_usize(a[1])?;
-        let end = as_usize(a[2])?;
-        if first == 0 || end < first || end > size {
+    let mut state = if let Some(state) = take_trap::<BinaryListState>(p, BIF_BINARY_TO_LIST) {
+        *state
+    } else {
+        if !a[0].is_binary() {
             return Err(Exc::badarg());
         }
-        (first - 1, end)
-    } else {
-        (0, size)
+        let size = crate::binary::byte_size(a[0]) as usize;
+        let (first, end) = if a.len() == 3 {
+            let first = as_usize(a[1])?;
+            let end = as_usize(a[2])?;
+            if first == 0 || end < first || end > size {
+                return Err(Exc::badarg());
+            }
+            (first - 1, end)
+        } else {
+            (0, size)
+        };
+        BinaryListState {
+            first,
+            end,
+            list: Eterm::NIL,
+        }
     };
-    let bytes = if let Some(bytes) = crate::binary::as_bytes(a[0]) {
-        std::borrow::Cow::Borrowed(&bytes[first..end])
-    } else {
-        let (base, offset, _) = crate::binary::parts(a[0]);
-        let bytes: Vec<u8> = (first..end)
-            .map(|index| crate::binary::read_bits(base, offset + index as u64 * 8, 8) as u8)
-            .collect();
-        std::borrow::Cow::Owned(bytes)
-    };
-    charge(p, (bytes.len() / (ELEMS_PER_RED * 4)) as i64);
-    Ok(heap::make_bytelist(p, &bytes))
+    const BYTES_PER_RED: usize = ELEMS_PER_RED * 4;
+    let mut packed = [0; BYTES_PER_RED];
+    while state.end > state.first {
+        let first = state.end.saturating_sub(BYTES_PER_RED).max(state.first);
+        let bytes = if let Some(bytes) = crate::binary::as_bytes(a[0]) {
+            &bytes[first..state.end]
+        } else {
+            let bytes = &mut packed[..state.end - first];
+            crate::binary::read_bytes_range_into(a[0], first, bytes);
+            bytes
+        };
+        let mut elems = [Eterm::NIL; BYTES_PER_RED];
+        for (elem, &byte) in elems.iter_mut().zip(bytes) {
+            *elem = Eterm::small(i64::from(byte));
+        }
+        state.list = heap::make_list_with_tail(p, &elems[..bytes.len()], state.list);
+        state.end = first;
+        if bytes.len() == BYTES_PER_RED {
+            charge(p, 1);
+            if p.ctx.reds_left <= 0 && state.end > state.first {
+                return Err(set_trap(p, BIF_BINARY_TO_LIST, state));
+            }
+        }
+    }
+    Ok(state.list)
 }
 
 // Most iolists finish within these inline buffers. Deep or large inputs spill
@@ -1305,11 +1508,13 @@ impl<const N: usize> IoBuffer<u8, N> {
 
 struct IoState {
     out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>,
-    stack: IoBuffer<Eterm, 16>,
-    segments: Vec<Eterm>,
+    stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>,
+    segments: heap::ListBuilder,
+    binary_offset: usize,
 }
 
 impl IoState {
+    /// Returns whether more of this binary remains to be copied.
     fn append_binary(
         &mut self,
         p: &mut Process,
@@ -1317,14 +1522,32 @@ impl IoState {
         bytes: &[u8],
         shift: u32,
         iovec: bool,
-    ) {
-        if shift != 0 {
-            self.out.extend_unaligned(bytes, shift);
-        } else if iovec && bytes.len() > 512 {
+    ) -> bool {
+        const COPY_BYTES: usize = 1024;
+        let extra = usize::from(shift != 0);
+        let len = bytes.len() - extra;
+        if shift == 0 && iovec && len > 512 {
             self.flush(p);
-            self.segments.push(term);
+            self.segments.push(p, term);
+            return false;
+        }
+        let start = self.binary_offset;
+        let end = if len > INLINE_IOLIST_BYTES {
+            (start + COPY_BYTES).min(len)
         } else {
-            self.out.extend(bytes);
+            len
+        };
+        if shift != 0 {
+            self.out.extend_unaligned(&bytes[start..end + extra], shift);
+        } else {
+            self.out.extend(&bytes[start..end]);
+        }
+        if end < len {
+            self.binary_offset = end;
+            true
+        } else {
+            self.binary_offset = 0;
+            false
         }
     }
 
@@ -1341,7 +1564,7 @@ impl IoState {
     fn flush(&mut self, p: &mut Process) {
         if !self.out.is_empty() {
             let binary = self.take_binary(p);
-            self.segments.push(binary);
+            self.segments.push(p, binary);
         }
     }
 }
@@ -1642,7 +1865,8 @@ fn short_iolist_to_binary_medium(
     let state = IoState {
         out,
         stack,
-        segments: Vec::new(),
+        segments: heap::ListBuilder::new(),
+        binary_offset: 0,
     };
     continue_iolist(p, state, cur, steps % ELEMS_PER_RED, false)
 }
@@ -1668,7 +1892,8 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
             IoState {
                 out: IoBuffer::new(),
                 stack,
-                segments: Vec::new(),
+                segments: heap::ListBuilder::new(),
+                binary_offset: 0,
             }
         });
     let cur = st.stack.pop().unwrap_or(Eterm::NIL);
@@ -1698,23 +1923,27 @@ fn continue_iolist(
                     }
                     head
                 } else {
-                    let (bytes, shift) =
-                        crate::binary::iolist_bytes(head).ok_or_else(Exc::badarg)?;
-                    // The cons and binary are two steps. If the cons spends
-                    // the last reduction, leave the binary pending as before.
+                    crate::binary::iolist_bytes(head).ok_or_else(Exc::badarg)?;
+                    if !tail.is_nil() {
+                        st.stack.push(tail);
+                    }
                     if budget_chunk(p, &mut steps) {
-                        if !tail.is_nil() {
-                            st.stack.push(tail);
-                        }
                         st.stack.push(head);
                         return Err(set_trap(p, BIF_IOLIST, st));
                     }
-                    st.append_binary(p, head, bytes, shift, iovec);
-                    tail
+                    cur = head;
+                    continue;
                 }
             } else {
                 let (bytes, shift) = crate::binary::iolist_bytes(cur).ok_or_else(Exc::badarg)?;
-                st.append_binary(p, cur, bytes, shift, iovec);
+                if st.append_binary(p, cur, bytes, shift, iovec) {
+                    charge(p, 1);
+                    if p.ctx.reds_left <= 0 {
+                        st.stack.push(cur);
+                        return Err(set_trap(p, BIF_IOLIST, st));
+                    }
+                    continue;
+                }
                 Eterm::NIL
             };
             if budget_chunk(p, &mut steps) && (!cur.is_nil() || !st.stack.is_empty()) {
@@ -1731,7 +1960,7 @@ fn continue_iolist(
     }
     if iovec {
         st.flush(p);
-        Ok(heap::make_list(p, &st.segments))
+        Ok(st.segments.finish(Eterm::NIL))
     } else {
         Ok(st.take_binary(p))
     }
@@ -1857,99 +2086,159 @@ fn b_maps_take(p: &mut Process, a: &[Eterm]) -> BifResult {
         None => Ok(crate::atom!("error")),
     }
 }
+enum MapListItem {
+    Key,
+    Value,
+    Pair,
+}
+
+struct MapListState {
+    cursor: map::Entries,
+    iterator: Eterm,
+    list: heap::ListBuilder,
+}
+
+fn map_list(p: &mut Process, input: Eterm, item: MapListItem) -> BifResult {
+    let mut state = take_trap::<MapListState>(p, BIF_MAP_LIST)
+        .map(|state| *state)
+        .unwrap_or_else(|| MapListState {
+            cursor: map::Entries::new(input),
+            iterator: if input.is_map() {
+                crate::atom!("none")
+            } else {
+                input
+            },
+            list: heap::ListBuilder::new(),
+        });
+    let mut steps = 0;
+    while let Some((key, value)) = state.cursor.next() {
+        let elem = match item {
+            MapListItem::Key => key,
+            MapListItem::Value => value,
+            MapListItem::Pair => heap::make_tuple(p, &[key, value]),
+        };
+        state.list.push(p, elem);
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_MAP_LIST, state));
+        }
+    }
+    while state.iterator != crate::atom!("none") {
+        let next = state.iterator;
+        if next.is_cons() {
+            state.iterator = bif_ext::erts_internal_map_next(
+                p,
+                &[next.head(), next.tail(), crate::atom!("iterator")],
+            )
+            .map_err(|_| badmap(p, input))?;
+        } else if next.is_tuple() {
+            let &[key, value, tail] = next.tuple_elems() else {
+                return Err(badmap(p, input));
+            };
+            let pair = heap::make_tuple(p, &[key, value]);
+            state.list.push(p, pair);
+            state.iterator = tail;
+        } else {
+            return Err(badmap(p, input));
+        }
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_MAP_LIST, state));
+        }
+    }
+    Ok(state.list.finish(Eterm::NIL))
+}
+
 fn b_maps_keys(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_map() {
         return Err(badmap(p, a[0]));
     }
-    let mut ks = Vec::with_capacity(map::size(a[0]));
-    map::for_each(a[0], &mut |key, _| ks.push(key));
-    Ok(heap::make_list(p, &ks))
+    map_list(p, a[0], MapListItem::Key)
 }
+
 fn b_maps_values(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_map() {
         return Err(badmap(p, a[0]));
     }
-    let mut vs = Vec::with_capacity(map::size(a[0]));
-    map::for_each(a[0], &mut |_, value| vs.push(value));
-    Ok(heap::make_list(p, &vs))
+    map_list(p, a[0], MapListItem::Value)
 }
+
 fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let input = a[0];
-    if input.is_map() {
-        let mut pairs = Vec::with_capacity(map::size(input));
-        map::for_each(input, &mut |key, value| {
-            pairs.push(heap::make_tuple(p, &[key, value]));
-        });
-        return Ok(heap::make_list(p, &pairs));
-    }
-    let mut pairs = Vec::new();
-    let mut iter = input;
-    loop {
-        if iter.is_cons() {
-            iter = bif_ext::erts_internal_map_next(
-                p,
-                &[iter.head(), iter.tail(), crate::atom!("iterator")],
-            )
-            .map_err(|_| badmap(p, input))?;
-        } else if iter.is_tuple() {
-            if let &[key, value, next] = iter.tuple_elems() {
-                pairs.push(heap::make_tuple(p, &[key, value]));
-                iter = next;
-            } else {
-                return Err(badmap(p, input));
-            }
-        } else if iter == crate::atom!("none") {
-            return Ok(heap::make_list(p, &pairs));
-        } else {
-            return Err(badmap(p, input));
-        }
-    }
+    map_list(p, a[0], MapListItem::Pair)
 }
-fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let mut cur = a[0];
-    if cur.is_nil() {
-        return Ok(map::empty(p));
-    }
-    let mut inline = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); map::FLAT_MAX];
-    let mut len = 0usize;
-    while cur.is_cons() {
-        let item = cur.head();
-        if !item.is_boxed() || item.header() != term::TUPLE_2_HEADER {
-            return Err(Exc::badarg());
-        }
-        let pair = (item.word_term(0), item.word_term(1));
-        cur = cur.tail();
-        if len < map::FLAT_MAX {
-            // SAFETY: `len < map::FLAT_MAX` checked above.
-            unsafe { inline.get_unchecked_mut(len).write(pair) };
-            len += 1;
-        } else {
-            let mut pairs = Vec::with_capacity(map::FLAT_MAX * 2);
-            // SAFETY: `inline[..map::FLAT_MAX]` was initialized above.
-            pairs.extend_from_slice(unsafe {
-                core::slice::from_raw_parts(inline.as_ptr().cast(), map::FLAT_MAX)
-            });
-            pairs.push(pair);
-            while cur.is_cons() {
-                let item = cur.head();
-                if !item.is_boxed() || item.header() != term::TUPLE_2_HEADER {
+
+enum MapInput {
+    List(Eterm),
+    Merge(Box<[map::Entries; 2]>),
+}
+
+impl MapInput {
+    fn next(&mut self) -> Result<Option<(Eterm, Eterm)>, Exc> {
+        match self {
+            Self::List(list) => {
+                if list.is_nil() {
+                    return Ok(None);
+                }
+                if !list.is_cons() {
                     return Err(Exc::badarg());
                 }
-                pairs.push((item.word_term(0), item.word_term(1)));
-                cur = cur.tail();
+                let item = list.head();
+                if !item.is_tuple() || item.header() != term::TUPLE_2_HEADER {
+                    return Err(Exc::badarg());
+                }
+                *list = list.tail();
+                Ok(Some((item.word_term(0), item.word_term(1))))
             }
-            if !cur.is_nil() {
-                return Err(Exc::badarg());
-            }
-            return Ok(map::from_pairs(p, &pairs));
+            Self::Merge(cursors) => Ok(cursors[0].next().or_else(|| cursors[1].next())),
         }
     }
-    if !cur.is_nil() {
-        return Err(Exc::badarg());
+}
+
+struct MapBuildState {
+    source: MapInput,
+    builder: map::MapBuilder,
+}
+
+fn build_map(p: &mut Process, source: MapInput) -> BifResult {
+    let mut state = take_trap::<MapBuildState>(p, BIF_MAP_BUILD)
+        .map(|state| *state)
+        .unwrap_or_else(|| MapBuildState {
+            source,
+            builder: map::MapBuilder::default(),
+        });
+    while let Some((key, value)) = state.source.next()? {
+        state.builder.insert(key, value);
+        charge(p, 1);
+        if p.ctx.reds_left <= 0 {
+            return Err(set_trap(p, BIF_MAP_BUILD, state));
+        }
     }
-    // SAFETY: `inline[..len]` was initialized in the loop above.
-    let pairs = unsafe { core::slice::from_raw_parts(inline.as_ptr().cast(), len) };
-    Ok(map::from_pairs(p, pairs))
+    let budget = p.ctx.reds_left.max(1) as usize;
+    let (work, done) = state.builder.step(p, budget);
+    charge(p, work as i64);
+    match done {
+        Some(map) => Ok(map),
+        None => Err(set_trap(p, BIF_MAP_BUILD, state)),
+    }
+}
+
+fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if p.trap.is_none() {
+        let mut cur = a[0];
+        let mut data = [(Eterm::NIL, Eterm::NIL); map::FLAT_MAX];
+        let mut len = 0;
+        while cur.is_cons() && len < data.len() {
+            let item = cur.head();
+            if !item.is_tuple() || item.header() != term::TUPLE_2_HEADER {
+                return Err(Exc::badarg());
+            }
+            data[len] = (item.word_term(0), item.word_term(1));
+            len += 1;
+            cur = cur.tail();
+        }
+        if cur.is_nil() {
+            return Ok(map::from_pairs(p, &data[..len]));
+        }
+    }
+    build_map(p, MapInput::List(a[0]))
 }
 fn b_maps_new(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(map::empty(p))
@@ -1993,9 +2282,10 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
             }
         }
     }
-    let mut pairs = map::sorted_entries(a[0]);
-    pairs.extend(map::sorted_entries(a[1]));
-    Ok(map::from_pairs(p, &pairs))
+    build_map(
+        p,
+        MapInput::Merge(Box::new([map::Entries::new(a[0]), map::Entries::new(a[1])])),
+    )
 }
 
 // ---- native records ----
@@ -4558,7 +4848,8 @@ mod tests {
                     IoState {
                         out: IoBuffer::new(),
                         stack: IoBuffer::new(),
-                        segments: Vec::new(),
+                        segments: heap::ListBuilder::new(),
+                        binary_offset: 0,
                     },
                     data,
                     0,

@@ -138,11 +138,20 @@ impl<T: Clear> TableLock<T> {
         })
     }
 
-    /// Closes the lock of a deleted table and empties it.
-    pub fn close(&self) {
-        let mut g = self.write().unwrap_or_else(|e| e.into_inner());
+    /// Closes the lock and detaches its contents under the exclusive guard.
+    /// Destruction can continue outside the lock.
+    pub fn close_take(&self, empty: T) -> T {
+        let mut guard = self.write().unwrap_or_else(|e| e.into_inner());
         self.closed.store(true, Ordering::Relaxed);
-        g.clear_all();
+        core::mem::replace(&mut *guard, empty)
+    }
+
+    #[cfg(test)]
+    fn close(&self)
+    where
+        T: Default,
+    {
+        drop(self.close_take(T::default()));
     }
 }
 

@@ -14,11 +14,18 @@ assert(WebAssembly.validate(bytes), `${file}: WebAssembly.validate failed`);
 const module = new WebAssembly.Module(bytes);
 const argv = [basename(file), ...args];
 
+function reportMemory(memory) {
+  if (process.env.BEAMC_WASM_REPORT_MEMORY !== '1') return;
+  // Linear memory only grows, so the final buffer size is also the peak.
+  process.on('exit', () => writeSync(2, `\nbeamc_wasm_peak_bytes=${memory.buffer.byteLength}\n`));
+}
+
 if (target === 'wasm32-wasip1') {
   assert(WebAssembly.Module.imports(module).every(({ module }) => module === 'wasi_snapshot_preview1'));
   const wasi = new WASI({ version: 'preview1', args: argv, returnOnExit: true });
   const instance = new WebAssembly.Instance(module, wasi.getImportObject());
   assert.equal(instance.exports.beamrt_wasm_set_stress(stress), abi.HOST_OK);
+  reportMemory(instance.exports.memory);
   process.exitCode = wasi.start(instance);
 } else {
   assert.equal(target, 'wasm32-unknown-unknown');
@@ -39,6 +46,7 @@ if (target === 'wasm32-wasip1') {
       },
     },
   }));
+  reportMemory(wasm.memory);
   assert.equal(wasm.beamrt_wasm_set_stress(stress), abi.HOST_OK);
   const desc = wasm.beamc_program_desc.value;
   const strings = argv.map((arg) => Buffer.from(`${arg}\0`));

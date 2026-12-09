@@ -529,7 +529,13 @@ impl Runtime {
     pub fn pids(&self) -> Vec<u64> {
         let mut v = Vec::new();
         for s in self.registry.iter() {
-            v.extend(s.read().unwrap_or_else(|e| e.into_inner()).keys().copied());
+            v.extend(
+                s.read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .filter(|p| p.sh.alive.load(Ordering::Acquire))
+                    .map(|p| p.sh.id),
+            );
         }
         v.sort_unstable();
         v
@@ -543,6 +549,7 @@ pub fn lookup(id: u64) -> Option<ProcRef> {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
+        .filter(|p| p.sh.alive.load(Ordering::Acquire))
         .cloned()
 }
 
@@ -551,9 +558,15 @@ pub(crate) fn wake_literal_readers(generation: u64) {
     let mut readers = Vec::new();
     for shard in &rt.registry {
         let processes = shard.read().unwrap_or_else(|e| e.into_inner());
-        readers.extend(processes.values().filter(|process| {
-            process.sh.literal_generation.load(Ordering::Acquire) < generation
-        }).cloned());
+        readers.extend(
+            processes
+                .values()
+                .filter(|process| {
+                    process.sh.alive.load(Ordering::Acquire)
+                        && process.sh.literal_generation.load(Ordering::Acquire) < generation
+                })
+                .cloned(),
+        );
     }
     for reader in readers {
         push_signal(&reader, Signal::LiteralSweep, false);
@@ -2246,13 +2259,23 @@ impl Scheduler {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
-        let Some(pr) = self.prepare_slice(pr) else { return };
+        if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
+            finalize_slice(pr, EXIT_WORK_PER_SLICE);
+            return;
+        }
+        let Some(pr) = self.prepare_slice(pr) else {
+            return;
+        };
         let cell: &ProcCell = &pr;
         let p = unsafe { cell.proc_mut() };
         let rt = runtime();
         let mut solo_continuations = 0u8;
+        let mut budget = refill_reductions(p, abi::CONTEXT_REDS);
+        if budget <= 0 {
+            requeue(pr);
+            return;
+        }
         loop {
-            p.ctx.reds_left = abi::CONTEXT_REDS;
             p.ctx.set_scheduler_ptr(self as *const Scheduler as *mut u8);
             p.yield_reason = Y_NONE;
             p.started = true;
@@ -2267,17 +2290,19 @@ impl Scheduler {
             }
             if p.yield_reason == Y_YIELD
                 && solo_continuations < SOLO_YIELD_CONTINUE_CAP
+                && p.ctx.reds_left > -abi::CONTEXT_REDS
                 && self.can_continue_solo_yield(rt, cell, p)
             {
                 debug_assert!(!p.hibernating);
                 check_stack_overflow(p);
-                p.reductions += (abi::CONTEXT_REDS - p.ctx.reds_left).max(0) as u64;
+                account_reductions(p, budget);
+                budget = refill_reductions(p, abi::CONTEXT_REDS);
                 solo_continuations += 1;
                 continue;
             }
             break;
         }
-        after_switch_out(pr, false, abi::CONTEXT_REDS);
+        after_switch_out(pr, false, budget);
     }
 
     /// Returns `true` when a process that just yielded on reduction exhaustion (`Y_YIELD`) is
@@ -2339,8 +2364,27 @@ fn check_stack_overflow(p: &Process) {
     }
 }
 
+/// Discard unused credit and carry an overrun across scheduling turns.
+fn refill_reductions(p: &mut Process, quantum: i64) -> i64 {
+    p.ctx.reds_left = p.ctx.reds_left.min(0) + quantum;
+    p.ctx.reds_left
+}
+
 fn reductions_used(p: &Process, budget: i64) -> u64 {
-    budget.saturating_sub(p.ctx.reds_left).max(0) as u64
+    if budget > p.ctx.reds_left {
+        budget.abs_diff(p.ctx.reds_left)
+    } else {
+        0
+    }
+}
+
+fn account_reductions(p: &mut Process, budget: i64) {
+    p.reductions = p.reductions.saturating_add(reductions_used(p, budget));
+}
+
+fn requeue(pr: ProcRef) {
+    pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
+    enqueue(pr);
 }
 
 /// Handles a process that just switched out (normal or dirty scheduler).
@@ -2348,7 +2392,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     let p = unsafe { pr.proc_mut() };
     #[cfg(not(target_arch = "wasm32"))]
     check_stack_overflow(p);
-    p.reductions += reductions_used(p, budget);
+    account_reductions(p, budget);
     match p.yield_reason {
         Y_EXIT => {
             // A compiled entry that returned THE_NON_VALUE propagated an uncaught exception.
@@ -2425,8 +2469,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                     crate::gc::collect_at_suspend(p, false);
                 }
             }
-            pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
-            enqueue(pr);
+            requeue(pr);
         }
     }
 }
@@ -2733,8 +2776,10 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 pr.sh.state.store(ST_DIRTY_RUNNING, Ordering::Release);
                 p.ctx.set_scheduler_ptr(core::ptr::null_mut());
                 p.yield_reason = Y_NONE;
+                // The dirty worker inherits the remainder of the departing slice.
+                let budget = p.ctx.reds_left;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
-                after_switch_out(pr, true, abi::CONTEXT_REDS);
+                after_switch_out(pr, true, budget);
                 drop(_in_flight);
                 pool.wall_time[i].end();
             }
@@ -3244,7 +3289,10 @@ fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> Result<(), BadDest> {
 fn deliver_to_pid(id: u64, sig: Signal, priority: bool) {
     let rt = runtime();
     let shard = rt.shard(id).read().unwrap_or_else(|e| e.into_inner());
-    let Some(c) = shard.get(&id) else {
+    let Some(c) = shard
+        .get(&id)
+        .filter(|p| p.sh.alive.load(Ordering::Acquire))
+    else {
         return;
     };
     c.sh.inbound.push(sig);
@@ -3283,7 +3331,10 @@ fn deliver_local_term(
 ) {
     let rt = runtime();
     let shard = rt.shard(id).read().unwrap_or_else(|e| e.into_inner());
-    let Some(c) = shard.get(&id) else {
+    let Some(c) = shard
+        .get(&id)
+        .filter(|p| p.sh.alive.load(Ordering::Acquire))
+    else {
         return;
     };
     if let Some(owned) = heap::try_copy_small_owned(msg) {
@@ -3788,21 +3839,25 @@ fn handle_signal(p: &mut Process, s: Signal) {
 
 /// Answers link/monitor requests that reached an already-dead process.
 pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
+    for signal in sigs {
+        answer_dead_signal(id, signal);
+    }
+}
+
+fn answer_dead_signal(id: u64, signal: Signal) {
     let me = Eterm::from_pid(id);
     let noproc = crate::atom!("noproc");
-    for s in sigs {
-        match s {
-            Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
-            Signal::Link { from } => send_exit(me, from, noproc, true),
-            Signal::Monitor {
-                from,
-                ref_id,
-                priority,
-            } if from.is_local_pid() => {
-                send_monitor_down(from, ref_id, me, noproc, priority);
-            }
-            _ => {}
+    match signal {
+        Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
+        Signal::Link { from } => send_exit(me, from, noproc, true),
+        Signal::Monitor {
+            from,
+            ref_id,
+            priority,
+        } if from.is_local_pid() => {
+            send_monitor_down(from, ref_id, me, noproc, priority);
         }
+        _ => {}
     }
 }
 
@@ -4180,95 +4235,214 @@ fn leave_process_stack(p: &mut Process) -> ! {
 
 /// Releases everything a process owns and notifies links/monitors. Runs on a scheduler
 /// thread after the process switched out for the last time (or was killed while queued).
+const EXIT_WORK_PER_SLICE: usize = 256;
+#[cfg(target_arch = "wasm32")]
+const EXIT_REDS_PER_WORK: u64 = 16;
+
+pub(crate) struct ExitState {
+    reason: OwnedTerm,
+    table: Option<crate::ets::TableDrain>,
+    ets_done: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    cancel_monitor: usize,
+    link: usize,
+    monitor: usize,
+    port: usize,
+    fragment: Option<heap::FragmentCleanup>,
+    signals: Option<crate::mailbox::SignalCleanup>,
+    cleanup: bool,
+}
+
 fn finalize(pr: ProcRef, reason: OwnedTerm) {
-    let rt = runtime();
     let p = unsafe { pr.proc_mut() };
     let me = p.pid();
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
-    // Cancel driver's pending operations before other watchers see DOWN and
-    // can start a replacement acceptor.
-    #[cfg(not(target_arch = "wasm32"))]
-    for monitor in &p.monitors {
-        if let &MonEntry::In { ref_id, watcher, .. } = monitor {
-            if watcher.is_local_port() {
-                if let Some(driver) = crate::port::inet_driver(watcher) {
-                    driver.accept_caller_exited(ref_id);
-                }
-            }
-        }
-    }
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
     crate::trace::procs::procs(&pr.sh, me, "exit", reason.term);
-    if p.literal_borrower {
-        // Death notifications read these terms after removing this
-        // process from the registry and hence from the slab sweep.
-        for link in &mut p.links {
-            link.peer = heap::copy_term(link.peer, &mut p.heap.overflow);
-        }
-        for monitor in &mut p.monitors {
-            let peer = match monitor {
-                MonEntry::Out { target, .. } => target,
-                MonEntry::In { watcher, .. } => watcher,
-            };
-            *peer = heap::copy_term(*peer, &mut p.heap.overflow);
-        }
+    if let Some(n) = p.name.take() {
+        unregister_name_of(n, me);
     }
+    crate::ets::forget_super_user(me.0);
+    let table = crate::bif::take_trap::<crate::bif_ext::EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)
+        .map(|drain| drain.store);
+    p.exit_state = Some(Box::new(ExitState {
+        reason,
+        table,
+        ets_done: false,
+        #[cfg(not(target_arch = "wasm32"))]
+        cancel_monitor: 0,
+        link: 0,
+        monitor: 0,
+        port: 0,
+        fragment: None,
+        signals: None,
+        cleanup: false,
+    }));
+    // Keep the registry entry pinned for literal-slab reclamation until the
+    // last notification, while live process lookups already exclude it.
+    enqueue(pr);
+}
+
+fn finalize_slice(pr: ProcRef, mut budget: usize) -> usize {
+    let initial = budget;
+    let p = unsafe { pr.proc_mut() };
+    let mut state = p
+        .exit_state
+        .take()
+        .expect("exiting process has a continuation");
+    if state.step(&pr.sh, p, &mut budget) {
+        finish_exit(pr, state.reason);
+    } else {
+        p.exit_state = Some(state);
+        enqueue(pr);
+    }
+    initial - budget
+}
+
+impl ExitState {
+    fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
+        let me = p.pid();
+        let reason = self.reason.term;
+        // Cancel pending driver operations before watchers can receive DOWN.
+        #[cfg(not(target_arch = "wasm32"))]
+        while *budget != 0 && self.cancel_monitor < p.monitors.len() {
+            if let MonEntry::In {
+                ref_id, watcher, ..
+            } = p.monitors[self.cancel_monitor]
+            {
+                if watcher.is_local_port() {
+                    if let Some(driver) = crate::port::inet_driver(watcher) {
+                        driver.accept_caller_exited(ref_id);
+                    }
+                }
+            }
+            self.cancel_monitor += 1;
+            *budget -= 1;
+        }
+        // Publish ETS deletion or ownership transfer before links and monitors.
+        while *budget != 0 && !self.ets_done {
+            if let Some(table) = &mut self.table {
+                if !table.step(budget) {
+                    return false;
+                }
+                self.table = None;
+                continue;
+            }
+            *budget -= 1;
+            match crate::ets::exit_table(me.0) {
+                Some(crate::ets::ExitTable::Delete(table)) => self.table = Some(table),
+                Some(crate::ets::ExitTable::Transfer(heir, msg)) => {
+                    send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(msg.term(), f));
+                }
+                None => self.ets_done = true,
+            }
+        }
+        while *budget != 0 && self.link < p.links.len() {
+            send_exit(me, p.links[self.link].peer, reason, true);
+            self.link += 1;
+            *budget -= 1;
+        }
+        while *budget != 0 && self.monitor < p.monitors.len() {
+            match p.monitors[self.monitor] {
+                MonEntry::In {
+                    ref_id,
+                    watcher,
+                    priority,
+                } => {
+                    if watcher.is_local_pid() {
+                        send_monitor_down(watcher, ref_id, me, reason, priority);
+                    }
+                }
+                MonEntry::Out { ref_id, target, .. } => {
+                    drop(take_monitor_tag(ref_id));
+                    if target.is_local_port() {
+                        crate::port::demonitor(target, ref_id);
+                    } else if target.is_local_pid() {
+                        if let Some(c) = lookup(target.pid_id()) {
+                            push_signal(&c, Signal::Demonitor { from: me, ref_id }, false);
+                        }
+                    }
+                }
+            }
+            self.monitor += 1;
+            *budget -= 1;
+        }
+        while *budget != 0 {
+            if let Some((target, _)) = p.suspensions.pop() {
+                crate::process_request::release_suspension(me, target);
+            } else if let Some(task) = p.system_tasks.pop() {
+                task.run(None);
+            } else if let Some(signals) = &mut self.signals {
+                if signals.step(|signal| answer_dead_signal(p.id, signal)) {
+                    self.signals = None;
+                }
+            } else if !shared.inbound.is_empty() {
+                self.signals = Some(shared.inbound.detach_for_exit());
+            } else if let Some(&port) = p.ports.get(self.port) {
+                crate::port::owner_exited(Eterm::from_port(port), me, reason);
+                self.port += 1;
+            } else if self.cleanup_step(p) {
+                return true;
+            }
+            *budget -= 1;
+        }
+        false
+    }
+
+    fn cleanup_step(&mut self, p: &mut Process) -> bool {
+        if !self.cleanup {
+            // Drop opaque continuations before releasing their inputs and
+            // fragments. They are never resumed once the process is dead.
+            p.trap = None;
+            p.dirty = None;
+            p.nif_call = None;
+            self.cleanup = true;
+            return false;
+        }
+        if let Some(obj) = p.heap.mso.pop().or_else(|| p.heap.old_mso.pop()) {
+            unsafe { heap::release_offheap_obj(obj) };
+            return false;
+        }
+        if let Some(frag) = &mut self.fragment {
+            if frag.step() {
+                self.fragment = None;
+            }
+            return false;
+        }
+        let frag = if !p.heap.frags.is_empty() {
+            Some(core::mem::take(&mut p.heap.frags))
+        } else if let Some(survivor) = p.heap.survivors.pop() {
+            Some(survivor)
+        } else if !p.heap.overflow.is_empty() {
+            Some(core::mem::take(&mut p.heap.overflow))
+        } else {
+            p.mbox.take_exit_fragment()
+        };
+        if let Some(frag) = frag {
+            self.fragment = Some(heap::FragmentCleanup::new(frag));
+            return false;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if p.stack.as_mut().is_some_and(|stack| stack.release_chunk()) {
+            return false;
+        }
+        true
+    }
+}
+
+fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
+    let rt = runtime();
+    let p = unsafe { pr.proc_mut() };
+    #[cfg(not(target_arch = "wasm32"))]
+    let (me, r) = (p.pid(), reason.term);
     rt.shard(p.id)
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&p.id);
     if p.literal_borrower {
         pterm::request_reap();
-    }
-    if let Some(n) = p.name.take() {
-        // Only if the name is still ours: after `unregister(Name)` another process may
-        // already have registered it (CLBG revcomp: each `flush` process re-registers
-        // `collector` right after the previous one unregistered it and exited).
-        unregister_name_of(n, me);
-    }
-    // Publish ETS deletion or ownership transfer before link exits and DOWN.
-    // A watcher can act on either signal on another scheduler immediately.
-    for (heir, msg) in crate::ets::on_process_exit(me.0) {
-        let m = msg.term();
-        send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(m, f));
-    }
-    let r = reason.term;
-    for l in std::mem::take(&mut p.links) {
-        send_exit(me, l.peer, r, true);
-    }
-    for m in std::mem::take(&mut p.monitors) {
-        match m {
-            MonEntry::In {
-                ref_id,
-                watcher,
-                priority,
-            } => {
-                if watcher.is_local_pid() {
-                    send_monitor_down(watcher, ref_id, me, r, priority);
-                }
-            }
-            MonEntry::Out { ref_id, target, .. } => {
-                drop(take_monitor_tag(ref_id));
-                if target.is_local_port() {
-                    crate::port::demonitor(target, ref_id);
-                } else if target.is_local_pid() {
-                    if let Some(c) = lookup(target.pid_id()) {
-                        push_signal(&c, Signal::Demonitor { from: me, ref_id }, false);
-                    }
-                }
-            }
-        }
-    }
-    crate::process_request::release_suspensions(p);
-    for task in std::mem::take(&mut p.system_tasks) {
-        task.run(None);
-    }
-    let sigs = pr.sh.inbound.take_all();
-    answer_dead_signals(p.id, sigs);
-    for port in std::mem::take(&mut p.ports) {
-        crate::port::owner_exited(Eterm::from_port(port), me, r);
     }
     #[cfg(not(target_arch = "wasm32"))]
     crate::net::prim_socket::owner_exited(me);
@@ -4279,9 +4453,6 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     p.heap = ProcHeap::new(1);
     p.mbox.clear();
     p.roots = Vec::new();
-    p.trap = None;
-    p.dirty = None;
-    p.nif_call = None;
     p.aliases = Vec::new();
     p.monitor_aliases = Vec::new();
     p.exit_reason = None;
@@ -4424,7 +4595,7 @@ fn user_state(rt: &Runtime) -> UserState {
     let mut all_blocked = true;
     for shard in rt.registry.iter() {
         for c in shard.read().unwrap_or_else(|e| e.into_inner()).values() {
-            if c.sh.system.load(Ordering::SeqCst) || !c.sh.alive.load(Ordering::SeqCst) {
+            if c.sh.system.load(Ordering::SeqCst) {
                 continue;
             }
             any = true;
@@ -4536,6 +4707,31 @@ pub fn total_context_switches() -> u64 {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduction_debt_consumes_turns_without_double_charging() {
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            asm_ctx::alloc_stack(64 * 1024),
+        );
+        let quantum = abi::CONTEXT_REDS;
+        assert_eq!(refill_reductions(&mut p, quantum), quantum);
+        p.ctx.reds_left = -2 * quantum - 1;
+        account_reductions(&mut p, quantum);
+        let spent = 3 * quantum as u64 + 1;
+        assert_eq!(p.reductions, spent);
+        assert_eq!(refill_reductions(&mut p, quantum), -quantum - 1);
+        assert_eq!(refill_reductions(&mut p, quantum), -1);
+        assert_eq!(p.reductions, spent);
+        assert_eq!(refill_reductions(&mut p, quantum), quantum - 1);
+        p.ctx.reds_left = i64::MIN;
+        p.reductions = u64::MAX - 1;
+        account_reductions(&mut p, quantum - 1);
+        assert_eq!(p.reductions, u64::MAX);
+        asm_ctx::free_stack(p.stack.take().expect("test stack"));
+    }
 
     #[test]
     fn pid_hashes_spread_within_a_registry_shard() {

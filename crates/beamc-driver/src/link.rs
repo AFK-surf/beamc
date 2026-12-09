@@ -571,6 +571,23 @@ fn wasm_command<T>(
     };
 
     let mut cmd = Command::new(wasm_linker(target, config)?);
+    for (flag, key, default) in [
+        ("--initial-memory", "BEAMC_WASM_INITIAL_MEMORY", 8 << 20),
+        ("--max-memory", "BEAMC_WASM_MAX_MEMORY", 128 << 20),
+    ] {
+        let bytes = match std::env::var(key) {
+            Ok(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|&bytes| bytes <= 1 << 32 && bytes % 65_536 == 0)
+                .ok_or_else(|| {
+                    format!("{key} must be a byte count aligned to a 64 KiB Wasm page")
+                })?,
+            Err(std::env::VarError::NotPresent) => default,
+            Err(e) => return Err(format!("invalid {key}: {e}")),
+        };
+        cmd.arg(format!("{flag}={bytes}"));
+    }
     // Match rustc's Wasm target stack layout for the runtime. Compiled BEAM frames use
     // their own process stacks and do not consume this space.
     cmd.args([

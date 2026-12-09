@@ -1038,6 +1038,29 @@ pub fn sort_pairs_by_key_exact(entries: &mut [(Eterm, Eterm)]) {
     entries.sort_by(|a, b| cmp_exact(a.0, b.0));
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ExactKey(pub(crate) Eterm);
+
+impl PartialEq for ExactKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for ExactKey {}
+
+impl PartialOrd for ExactKey {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ExactKey {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        cmp_exact(self.0, other.0)
+    }
+}
+
 /// Total order used for map keys, including exact numeric types.
 #[inline]
 pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {

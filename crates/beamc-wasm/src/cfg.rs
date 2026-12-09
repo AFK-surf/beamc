@@ -1,7 +1,7 @@
 use alloc::{collections::VecDeque, vec, vec::Vec};
 use beamc_core::{
     lower_rt::{instr_side_exit, term_succs},
-    ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm},
+    ssa::{BlockId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId},
 };
 
 pub(crate) type NodeId = usize;
@@ -40,6 +40,35 @@ pub(crate) fn splits_call(instr: &SsaInstr) -> bool {
     )
 }
 
+/// Term arithmetic can enter a resumable runtime kernel. Unboxed
+/// instructions and explicit overflow branches still finish synchronously.
+pub(crate) fn trapping_arith(f: &SsaFunction, instr: &SsaInstr) -> Option<ValId> {
+    let dst = match instr {
+        SsaInstr::Mul {
+            dst,
+            overflow: None,
+            ..
+        }
+        | SsaInstr::IntDiv { dst, .. }
+        | SsaInstr::IntRem { dst, .. } => *dst,
+        SsaInstr::Prim {
+            op:
+                PrimOp::Bif {
+                    bif: InlineBif::Div | InlineBif::Rem | InlineBif::Bsl | InlineBif::Bsr,
+                    ..
+                },
+            dsts,
+            ..
+        } => dsts[0],
+        _ => return None,
+    };
+    (beamc_core::lower_rt::val_type(f, dst) == beamc_core::ssa::ValType::Term).then_some(dst)
+}
+
+fn resumes_after(f: &SsaFunction, instr: &SsaInstr) -> bool {
+    splits_call(instr) || trapping_arith(f, instr).is_some()
+}
+
 impl Graph {
     pub fn new(fun: &SsaFunction, elide_entry_reds: bool) -> Self {
         let mut nodes: Vec<Node> = Vec::new();
@@ -55,10 +84,10 @@ impl Graph {
                     start = index;
                     resumes = false;
                 }
-                if instr_side_exit(instr).is_some() || splits_call(instr) {
+                if instr_side_exit(instr).is_some() || resumes_after(fun, instr) {
                     Self::split(&mut nodes, block, start, index + 1, resumes);
                     start = index + 1;
-                    resumes = splits_call(instr);
+                    resumes = resumes_after(fun, instr);
                 }
             }
             nodes.push(Node {
@@ -81,7 +110,7 @@ impl Graph {
             }
             if let Some(next) = node.next {
                 if let Some(instr) = bb.instrs.get(node.end - 1) {
-                    if !splits_call(instr) {
+                    if !resumes_after(fun, instr) {
                         if let Some(side) = instr_side_exit(instr) {
                             successors.push(starts[side.0 as usize]);
                         }

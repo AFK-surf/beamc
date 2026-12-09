@@ -15,6 +15,7 @@ all-bif-families = []
 beamc-core = { path = "../beamc-core" }
 beamc-wasm-abi = { path = "../beamc-wasm-abi" }
 # Pure-Rust regular expressions for `re` (no PCRE / C library on any target).
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "nfa-thompson", "unicode"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf", "unicode"] }
 # Substring search for `binary:split/match/matches/replace` (already in the tree via `regex`).

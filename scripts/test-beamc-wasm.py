@@ -283,7 +283,10 @@ def build(profile):
 def generate_abi(scratch, host_build):
     executable = scratch / "abi-header"
     output = scratch / "abi.mjs"
-    checked(["rustc", "--edition=2021", "-L", f"dependency={host_build / 'deps'}",
+    # Use rustc's LLVM on release archives built with thin LTO. The system
+    # linker can carry a different LLVM version (e.g. Xcode's libLTO).
+    lto = ["-C", "lto=thin"] if host_build.name == "release" else []
+    checked(["rustc", "--edition=2021", *lto, "-L", f"dependency={host_build / 'deps'}",
              "--extern", f"beamc_core={host_build / 'libbeamc_core.rlib'}",
              "--extern", f"beamc_wasm_abi={host_build / 'libbeamc_wasm_abi.rlib'}",
              ROOT / "crates/beamrt/tests/wasm/abi_header.rs", "-o", executable])
@@ -319,6 +322,8 @@ def run_case(case, args, root, abi, target_dir):
     results = []
     reference = {}
     env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+    if args.report_memory:
+        env["BEAMC_WASM_REPORT_MEMORY"] = "1"
     for target in targets:
         exe = out / ("native" if target == "native" else f"{target}.wasm")
         runtime = (host_build if target == "native" else target_dir / target / args.profile) / "libbeamrt.a"
@@ -350,7 +355,13 @@ def run_case(case, args, root, abi, target_dir):
                         compare(child.stdout, reference[index])
                     else:
                         raise ValueError("no passing native baseline")
-                    results.append((target, label, "PASS", f"{len(child.stdout)} stdout bytes"))
+                    detail = f"{len(child.stdout)} stdout bytes"
+                    if args.report_memory and target != "native":
+                        peak = re.search(rb"(?m)^beamc_wasm_peak_bytes=(\d+)$", child.stderr)
+                        if not peak:
+                            raise ValueError("host did not report peak Wasm memory")
+                        detail += f", peak linear memory {int(peak.group(1))} bytes"
+                    results.append((target, label, "PASS", detail))
                 except (OSError, subprocess.TimeoutExpired, ValueError) as error:
                     results.append((target, label, "FAIL", str(error)))
     return case, results
@@ -370,6 +381,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("release", "debug"), default="release")
     parser.add_argument("--no-build", action="store_true", help="reuse compiler and three runtime archives")
+    parser.add_argument("--report-memory", action="store_true", help="also report peak Wasm linear memory")
     parser.add_argument("--list", action="store_true", help="check inventory without compiling")
     parser.add_argument("--case", action="append", default=[], help="select tests by shell glob (repeatable)")
     parser.add_argument("--jobs", type=int, default=1, help="number of simultaneous fixture processes")
