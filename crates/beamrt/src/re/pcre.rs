@@ -3,7 +3,7 @@
 //! `(?J)`/`dupnames`, `no_auto_capture`/`(?n)`), resolves the option-dependent meaning of
 //! `.`, `^`, `$`, `\Z`, `\R`, `\N`, `\h`, `\v`, `\w`, `\d`, `\s` (newline convention,
 //! `dotall`, `multiline`, `dollar_endonly`, `ucp`, `bsr_*`, `ungreedy`, `extended`), and
-//! emits the pattern for the engines (`regex::bytes`, else `fancy_regex`) together with a
+//! emits the pattern for the engines (`regex_automata::meta`, else `fancy_regex`) together with a
 //! map from PCRE group numbers to engine groups.
 //!
 //! Constructs the engines cannot execute with PCRE semantics (`\X`, callouts, `(*THEN)`,

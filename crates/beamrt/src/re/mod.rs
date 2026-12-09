@@ -1,5 +1,5 @@
 //! `re`: OTP's regular expression BIFs (`re:compile/1,2`, `re:run/2,3`, `re:replace/3,4`,
-//! `re:split/2,3`, `re:version/0`) on pure-Rust regex engines (`regex::bytes` fast path with
+//! `re:split/2,3`, `re:version/0`) on pure-Rust regex engines (`regex_automata::meta` fast path with
 //! `fancy_regex` fallback for look-around, backreferences, and possessive quantifiers), so
 //! every target builds without a PCRE C library.
 //!
@@ -25,7 +25,8 @@ use crate::heap;
 use crate::nif::builtin::MagicRef;
 use crate::process::{Process, Trap};
 use crate::term::Eterm;
-use regex::bytes::{Regex, RegexBuilder};
+use regex_automata::meta::Regex;
+use regex_syntax::hir::Hir;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -259,53 +260,112 @@ fn emit_pattern(parsed: &pcre::Parsed) -> Result<pcre::Emitted, CompileError> {
     pcre::emit(parsed).map_err(|e| (e.msg, e.offset))
 }
 
-fn build_pattern(
-    src: &[u8],
-    flags: Flags,
-    parsed: pcre::Parsed,
-    emitted: pcre::Emitted,
-) -> Result<Arc<Compiled>, CompileError> {
-    let bucket = usize::from(flags.bits());
-    let key = flags;
-    let mut flags = flags;
+/// What `build_pattern` does next. The fast engines share one parsed `Hir`, and
+/// parsing and each build are separate steps, so a long pattern can spread them
+/// over several time slices.
+enum BuildStage {
+    /// Parse the engine text, or build the backtracking engine when it needs one.
+    Parse,
+    Meta(Box<Hir>),
+    Nfa(Box<Hir>, Box<Regex>),
+}
+
+/// The fast engine's syntax: byte-oriented, Unicode as the pattern selects.
+fn engine_syntax(unicode: bool) -> regex_automata::util::syntax::Config {
+    regex_automata::util::syntax::Config::new()
+        .utf8(false)
+        .unicode(unicode)
+}
+
+/// Advances `stage` by one engine build. `Ok(None)` means `stage` holds the next step.
+fn build_step(
+    parsed: &pcre::Parsed,
+    emitted: &pcre::Emitted,
+    stage: &mut BuildStage,
+) -> Result<Option<Engine>, CompileError> {
+    use regex_automata::{meta, nfa::thompson::NFA, util::syntax, MatchKind};
     // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
-    flags.unicode = parsed.opts.unicode;
-    let fast = if emitted.needs_fancy {
-        None
-    } else {
-        match RegexBuilder::new(&emitted.text)
-            .unicode(flags.unicode)
-            .size_limit(ENGINE_SIZE_LIMIT)
-            .dfa_size_limit(DELEGATE_DFA_LIMIT)
+    let unicode = parsed.opts.unicode;
+    let fancy = || {
+        fancy_builder(&emitted.fancy_text)
             .build()
-        {
-            Ok(re) => Some(re),
-            Err(regex::Error::CompiledTooBig(_)) => {
-                return Err(("regular expression is too large".to_string(), 0));
-            }
-            Err(_) => None,
-        }
+            .map(Engine::Fancy)
+            .map_err(|e| (format!("{e}"), 0))
     };
-    let engine = match fast {
-        Some(re) => {
-            use regex_automata::{nfa::thompson::NFA, util::syntax};
+    let engine = match core::mem::replace(stage, BuildStage::Parse) {
+        BuildStage::Parse => {
+            if emitted.needs_fancy {
+                fancy()?
+            } else {
+                match syntax::parse_with(&emitted.text, &engine_syntax(unicode)) {
+                    Ok(hir) => {
+                        *stage = BuildStage::Meta(Box::new(hir));
+                        return Ok(None);
+                    }
+                    Err(_) => fancy()?,
+                }
+            }
+        }
+        BuildStage::Meta(hir) => {
+            // `regex::bytes::RegexBuilder`'s configuration with our limits.
+            let config = meta::Config::new()
+                .match_kind(MatchKind::LeftmostFirst)
+                .utf8_empty(false)
+                .nfa_size_limit(Some(ENGINE_SIZE_LIMIT))
+                .hybrid_cache_capacity(DELEGATE_DFA_LIMIT);
+            match meta::Builder::new().configure(config).build_from_hir(&hir) {
+                Ok(re) => {
+                    *stage = BuildStage::Nfa(hir, Box::new(re));
+                    return Ok(None);
+                }
+                Err(e) if e.size_limit().is_some() => {
+                    return Err(("regular expression is too large".to_string(), 0));
+                }
+                Err(_) => fancy()?,
+            }
+        }
+        BuildStage::Nfa(hir, re) => {
             let nfa = NFA::compiler()
                 .configure(
                     NFA::config()
                         .utf8(false)
                         .nfa_size_limit(Some(ENGINE_SIZE_LIMIT)),
                 )
-                .syntax(syntax::Config::new().utf8(false).unicode(flags.unicode))
-                .build(&emitted.text)
+                .build_from_hir(&hir)
                 .map_err(|e| (e.to_string(), 0))?;
-            Engine::Fast(re, nfa)
+            Engine::Fast(*re, nfa)
         }
-        None => Engine::Fancy(
-            fancy_builder(&emitted.fancy_text)
-                .build()
-                .map_err(|e| (format!("{e}"), 0))?,
-        ),
     };
+    Ok(Some(engine))
+}
+
+/// Builds every engine of `emitted` at once.
+fn build_pattern(
+    src: &[u8],
+    flags: Flags,
+    parsed: pcre::Parsed,
+    emitted: pcre::Emitted,
+) -> Result<Arc<Compiled>, CompileError> {
+    let mut stage = BuildStage::Parse;
+    loop {
+        if let Some(engine) = build_step(&parsed, &emitted, &mut stage)? {
+            return finish_pattern(src, flags, parsed, emitted, engine);
+        }
+    }
+}
+
+fn finish_pattern(
+    src: &[u8],
+    flags: Flags,
+    parsed: pcre::Parsed,
+    emitted: pcre::Emitted,
+    engine: Engine,
+) -> Result<Arc<Compiled>, CompileError> {
+    let bucket = usize::from(flags.bits());
+    let key = flags;
+    let mut flags = flags;
+    // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
+    flags.unicode = parsed.opts.unicode;
     let mut names: Vec<_> = parsed
         .names
         .iter()
@@ -569,13 +629,23 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
 enum CompilePhase {
     Read(crate::bif_ext::Chardata),
     Emit(pcre::Parsed),
-    Build(pcre::Parsed, Box<pcre::Emitted>),
+    Build(pcre::Parsed, Box<pcre::Emitted>, BuildStage),
 }
 
 struct CompileRun {
     src: Vec<u8>,
     flags: Flags,
     phase: CompilePhase,
+}
+
+/// Patterns at least this long compile one phase per time slice: parsing and each
+/// engine build of such a pattern take far longer than their reductions show, so
+/// two of them must not share one slice.
+const LONG_PATTERN: usize = 1024;
+
+/// Ends the current time slice after an expensive compile phase.
+fn end_slice(p: &mut Process) {
+    p.ctx.reds_left = p.ctx.reds_left.min(0);
 }
 
 impl CompileRun {
@@ -600,21 +670,45 @@ impl CompileRun {
                         return Ok(Ok(compiled));
                     }
                     crate::bif::charge(p, 1 + (self.src.len().min(pcre::MAX_SOURCE) / 16) as i64);
-                    match parse_pattern(&self.src, self.flags) {
+                    let parsed = parse_pattern(&self.src, self.flags);
+                    if self.src.len() >= LONG_PATTERN {
+                        end_slice(p);
+                    }
+                    match parsed {
                         Ok(parsed) => CompilePhase::Emit(parsed),
                         Err(e) => return Ok(Err(e)),
                     }
                 }
                 CompilePhase::Emit(parsed) => {
                     crate::bif::charge(p, 1 + (parsed.weight / 16) as i64);
-                    match emit_pattern(&parsed) {
-                        Ok(emitted) => CompilePhase::Build(parsed, Box::new(emitted)),
+                    let emitted = emit_pattern(&parsed);
+                    if self.src.len() >= LONG_PATTERN {
+                        end_slice(p);
+                    }
+                    match emitted {
+                        Ok(emitted) => {
+                            CompilePhase::Build(parsed, Box::new(emitted), BuildStage::Parse)
+                        }
                         Err(e) => return Ok(Err(e)),
                     }
                 }
-                CompilePhase::Build(parsed, emitted) => {
-                    crate::bif::charge(p, 1 + (emitted.text.len() / 8) as i64);
-                    return Ok(build_pattern(&self.src, self.flags, parsed, *emitted));
+                CompilePhase::Build(parsed, emitted, mut stage) => {
+                    // The three builds together keep the former charge of the whole.
+                    crate::bif::charge(p, 1 + (emitted.text.len() / 24) as i64);
+                    let long = emitted.text.len() >= LONG_PATTERN;
+                    let built = build_step(&parsed, &emitted, &mut stage);
+                    if long {
+                        end_slice(p);
+                    }
+                    match built {
+                        Ok(Some(engine)) => {
+                            return Ok(finish_pattern(
+                                &self.src, self.flags, parsed, *emitted, engine,
+                            ));
+                        }
+                        Ok(None) => CompilePhase::Build(parsed, emitted, stage),
+                        Err(e) => return Ok(Err(e)),
+                    }
                 }
             };
             if p.ctx.reds_left <= 0 {
@@ -895,15 +989,18 @@ fn next_match_fast(
     notempty: bool,
 ) -> Option<Match> {
     let mut at = pos;
-    let mut locs = re.capture_locations();
+    let mut caps = re.create_captures();
+    let group = |caps: &regex_automata::util::captures::Captures, i: usize| {
+        caps.get_group(i).map(|span| (span.start, span.end))
+    };
     while at <= subj.len() {
-        let m = re.captures_read_at(&mut locs, subj, at)?;
+        re.search_captures(&regex_automata::Input::new(subj).span(at..subj.len()), &mut caps);
+        let m = caps.get_match()?;
         if c.flags.anchored && m.start() != pos {
             return None;
         }
         let end = if c.final_newline {
-            locs.get(c.engine_groups + 1)
-                .map_or(m.end(), |(start, _)| start)
+            group(&caps, c.engine_groups + 1).map_or(m.end(), |(start, _)| start)
         } else {
             m.end()
         };
@@ -920,7 +1017,7 @@ fn next_match_fast(
         }
         return Some(
             std::iter::once(Some((m.start(), end)))
-                .chain((1..=c.engine_groups).map(|i| locs.get(i)))
+                .chain((1..=c.engine_groups).map(|i| group(&caps, i)))
                 .collect(),
         );
     }

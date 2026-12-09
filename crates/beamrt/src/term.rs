@@ -1356,6 +1356,38 @@ fn entries_in_order(m: Eterm, orders: Option<&MapOrders>) -> Cow<'_, [(Eterm, Et
     }
 }
 
+/// Equality of two same-size maps by hash lookup, without sorting either side.
+/// Applies only when every key of `a` is an immediate, a bitstring or a number,
+/// so the lookup's key comparison never walks into a nested map (no OS-stack
+/// recursion through `cmp_impl`), and when `b` holds every key of `a`. Otherwise
+/// returns `false` and leaves `stack` alone for the ordered walk. On `true`, the
+/// key sets are equal and every value pair is pending on `stack`.
+fn push_map_values_by_key(
+    stack: &mut CompareStack,
+    a: Eterm,
+    b: Eterm,
+    exact: bool,
+) -> bool {
+    let entries = crate::map::entries(a);
+    if !entries
+        .iter()
+        .all(|&(key, _)| key.is_immed() || key.is_bitstring() || key.is_number())
+    {
+        return false;
+    }
+    let mut pairs = Vec::with_capacity(entries.len());
+    for &(key, value) in &entries {
+        let Some(other) = crate::map::get(b, key) else {
+            return false;
+        };
+        pairs.push((value, other));
+    }
+    for &(value, other) in pairs.iter().rev() {
+        stack.push_pair(value, other, exact);
+    }
+    true
+}
+
 #[derive(Clone, Copy)]
 enum CompareFrame {
     Pair(Eterm, Eterm, bool),
@@ -1587,6 +1619,12 @@ fn cmp_impl<const EQUALITY: bool>(
                             (a, b, exact) = pair;
                             continue;
                         }
+                    } else if EQUALITY
+                        && sa > 0
+                        && push_map_values_by_key(&mut stack, a, b, exact)
+                    {
+                        // Equal sizes and every key of `a` found in `b`: equal key sets,
+                        // with each value pair now pending on the stack.
                     } else if sa > 0 {
                         let ea = entries_in_order(a, orders);
                         let eb = entries_in_order(b, orders);
@@ -2748,6 +2786,57 @@ pub(crate) mod tests {
         assert!(eq_exact(left, copy));
         assert!(!eq_exact(left, right));
         assert_eq!(cmp(left, right), Ordering::Greater);
+    }
+
+    #[test]
+    fn large_map_equality_looks_up_keys_without_sorting() {
+        use crate::{heap, map};
+
+        let mut heap = heap::HeapFrag::new();
+        let n = 4 * map::FLAT_MAX as i64;
+        let big = heap::make_bignum(&mut heap, false, &[0, 1 << 20]);
+        let bin = heap::make_binary(&mut heap, b"key");
+        let float = heap::make_float(&mut heap, 1.5);
+        let mut pairs: Vec<_> = (0..n)
+            .map(|i| (Eterm::small(i), Eterm::small(i % 3)))
+            .collect();
+        pairs.extend([(big, Eterm::NIL), (bin, Eterm::OK), (float, Eterm::NIL)]);
+        let left = map::from_pairs(&mut heap, &pairs);
+        assert!(map::flat_parts(left).is_none(), "the test needs a HAMT map");
+        pairs.reverse();
+        let same = map::from_pairs(&mut heap, &pairs);
+        let (copy, _storage) = heap::copy_to_frag(left);
+        assert!(eq_exact(left, same));
+        assert!(eq_exact(left, copy));
+        assert_eq!(cmp(left, same), Ordering::Equal);
+
+        // Same size, but one key of `left` is missing from the other map.
+        let mut other = pairs.clone();
+        other[0].0 = Eterm::small(n + 7);
+        let missing = map::from_pairs(&mut heap, &other);
+        assert!(!eq_exact(left, missing));
+        assert!(!eq(left, missing));
+        assert_ne!(cmp(left, missing), Ordering::Equal);
+
+        // Equal keys, one value differs.
+        let mut changed = pairs.clone();
+        changed[3].1 = Eterm::small(99);
+        let changed = map::from_pairs(&mut heap, &changed);
+        assert!(!eq_exact(left, changed));
+
+        // A value equal only under `==`.
+        let mut values: Vec<_> = (0..n).map(|i| (Eterm::small(i), Eterm::small(1))).collect();
+        let ints = map::from_pairs(&mut heap, &values);
+        values[5].1 = heap::make_float(&mut heap, 1.0);
+        let with_float = map::from_pairs(&mut heap, &values);
+        assert!(eq(ints, with_float));
+        assert!(!eq_exact(ints, with_float));
+        // Map keys match exactly, also under `==`.
+        let mut keys: Vec<_> = (0..n).map(|i| (Eterm::small(i), Eterm::NIL)).collect();
+        let int_keys = map::from_pairs(&mut heap, &keys);
+        keys[5].0 = heap::make_float(&mut heap, 5.0);
+        let float_key = map::from_pairs(&mut heap, &keys);
+        assert!(!eq(int_keys, float_key));
     }
 
     #[test]
