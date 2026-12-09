@@ -248,22 +248,38 @@ private theorem loop_history {initial : opt.OptRun} {rows : RunResult}
       exact .step prior (by simpa using inBounds) selected next
     · cases ok_injective advance
 
-/-- The real combined driver produces the loop history, then only refreshes
-executable facts. A skipped run has an empty history. -/
+/-- The exact program that enters the TCO sweep, including a skipped invocation. -/
+def ReachedTco (initial start : opt.OptRun) : Prop :=
+  (opt.skip initial = ok true ∧ start = initial) ∨
+    (opt.skip initial = ok false ∧ opt.opt_inline initial = ok start)
+
+/-- The TCO sweep starts with the actual result of the inline driver.
+The final driver epilogue only refreshes optimizer facts. -/
+theorem recorded_history_of_run {initial out : opt.OptRun}
+    (run : opt.opt_inline_tco initial = ok out) :
+    ∃ start last i, ReachedTco initial start ∧ History start last i ∧ last.p = out.p := by
+  unfold opt.opt_inline_tco at run
+  obtain ⟨skipped, checked, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases skipped
+  · simp only [Bool.false_eq_true, ite_false] at run
+    obtain ⟨inlined, inlineRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨i, history⟩ := loop_history sweep
+    exact ⟨inlined, _, i, .inr ⟨checked, inlineRun⟩, history, (Pipeline.tco_done_preserves_program done).symm⟩
+  · simp only [ite_true] at run
+    cases ok_injective run
+    exact ⟨initial, initial, 0#usize, .inl ⟨checked, rfl⟩, .start, rfl⟩
+
+/-- The legacy history starts at the pre-inline run when the recorded inline
+phase accepts no edits. -/
 theorem history_of_run {initial out : opt.OptRun} (keys : CheckedKeys initial)
     (run : opt.opt_inline_tco initial = ok out) :
     ∃ last i, History initial last i ∧ last.p = out.p := by
-  unfold opt.opt_inline_tco at run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  split at run
-  · cases ok_injective run
-    exact ⟨initial, 0#usize, .start, rfl⟩
-  · obtain ⟨inlined, inlineRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    have same := inline_unchanged_of_checked keys inlineRun
-    subst inlined
-    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ :=
-      (bind_eq_ok _ _ _).mp run
-    obtain ⟨i, history⟩ := loop_history sweep
-    exact ⟨_, i, history, (Pipeline.tco_done_preserves_program done).symm⟩
+  obtain ⟨start, last, i, entered, history, same⟩ := recorded_history_of_run run
+  have unchanged : start = initial := by
+    rcases entered with ⟨_, same⟩ | ⟨_, finished⟩
+    · exact same
+    · exact inline_unchanged_of_checked keys finished
+  exact ⟨last, i, unchanged ▸ history, same⟩
 
 end BeamcProofs.Opt.Extracted.InlineTco
