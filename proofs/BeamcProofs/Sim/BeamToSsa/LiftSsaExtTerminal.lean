@@ -78,6 +78,23 @@ private theorem edge_terminal (runtime : Runtime World) (s : State World) (edge 
   · trivial
   · exact jump_terminal _ _ _
 
+private theorem exec_wait_terminal (runtime : Runtime World) (p : Program) (s : State World)
+    (value : FullVal) (timedOut : Option Nat) : MarksFinal (execWait runtime p s value timedOut) := by
+  have marked := wait_terminal runtime s s.advance.frame.point.pc value
+  cases result : waitTimeout runtime s s.advance.frame.point.pc value with
+  | next trace next =>
+    simp only [result, MarksFinal] at marked
+    simp only [execWait, result]
+    split
+    · exact marked
+    · split
+      · exact marked
+      · split
+        · exact prepend_terminal marked (edge_terminal _ _ _)
+        · trivial
+  | blocked | done | stuck =>
+    simpa only [execWait, result] using marked
+
 private theorem exec_terminal_extended (runtime : Runtime World) (p : Program) (s : State World)
     (block : Block) : MarksFinal (exec runtime p s block) := by
   cases block with
@@ -106,23 +123,12 @@ private theorem exec_terminal_extended (runtime : Runtime World) (p : Program) (
     · exact edge_terminal _ _ _
   | recvPeek => rfl
   | recvWait duration timedOut =>
-    simp only [exec, execWait]
+    simp only [exec]
     split
-    · rename_i resume _ timeout _ _
-      split
-      · trivial
-      · have marked := wait_terminal runtime s resume timeout
-        cases result : waitTimeout runtime s resume timeout with
-        | next events next =>
-          simp only [result, MarksFinal] at marked ⊢
-          by_cases timeoutEdge : next.frame.point.pc = s.advance.frame.point.pc <;>
-            simpa only [timeoutEdge, ite_true, ite_false, MarksFinal] using marked
-        | blocked | done | stuck =>
-          simp only [result, MarksFinal] at marked ⊢ <;> exact marked
+    · exact exec_wait_terminal _ _ _ _ _
     · trivial
   | recvWaitForever =>
-    simp only [exec]
-    exact wait_terminal _ _ _ _
+    exact exec_wait_terminal _ _ _ _ _
   | landing kind writes =>
     simp only [exec]
     repeat first | rfl | trivial | split
