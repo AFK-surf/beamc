@@ -97,7 +97,6 @@ theorem params_width {f : ssa.SsaFunction}
 theorem dce_term_uses_ok {f g : ssa.SsaFunction} (sel : Selection f g)
     (locations : ProductionDefinitions f sel.defs)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     (edges : ∀ b (hb : b < f.blocks.val.length), BeamcProofs.Ssa.TermOK f f.blocks.val[b].term)
     (width : ∀ block ∈ f.blocks.val, block.params.val.length ≤ 2 ^ 32)
     {G G' : ssa.verify.SegGraph} (runF : ssa.verify.build_segments f = ok G)
@@ -112,11 +111,11 @@ theorem dce_term_uses_ok {f g : ssa.SsaFunction} (sel : Selection f g)
       ∃ node, defs'.node.val[x.val]? = some node ∧ node ≠ ssa.verify.NONE)
     (bU : Std.Usize) (hbg : bU.val < g.blocks.val.length) :
     TermPrecedes g G' defs' bU g.blocks.val[bU.val] := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   have hbf : bU.val < f.blocks.val.length := hlen ▸ hbg
   obtain ⟨uses, node, huses, hnode, hcheck⟩ := (hall bU hbf).1
   obtain ⟨uses', hu', hmem⟩ :=
-    dce_term_uses sel locations fit supported edges width hbf hbg ⟨uses, huses⟩
+    dce_term_uses sel locations fit edges width hbf hbg ⟨uses, huses⟩
   have specF := build_segments_sound (so_instr_sum_lt rowsF) runF
   have specG := build_segments_sound (so_instr_sum_lt rowsG) runG
   obtain ⟨n', hn', hn'v⟩ := term_node_ok runG rowsG bU hbg
@@ -142,7 +141,7 @@ theorem dce_term_uses_ok {f g : ssa.SsaFunction} (sel : Selection f g)
   refine precedes_transfer sound' nodup' complete' walks (hcheck v hvmem)
     (fun lc n p hdef hsite => ?_)
   obtain ⟨l', p', hd', hs', hblk, hrel⟩ :=
-    dce_def_image sel fit supported runF runG rowsF rowsG baseEq live hdef hsite
+    dce_def_image sel fit runF runG rowsF rowsG baseEq live hdef hsite
   refine ⟨l', p', hd', hs', fun hn hlt => ?_⟩
   have hlenG := rows_instr_lt rowsG hbg
   have hcv : (UScalar.hcast .I64 (alloc.vec.Vec.len g.blocks.val[bU.val].instrs) : Std.I64).val =
@@ -180,7 +179,6 @@ theorem dce_term_uses_ok {f g : ssa.SsaFunction} (sel : Selection f g)
 theorem dce_all_uses {f g : ssa.SsaFunction} (sel : Selection f g)
     (locations : ProductionDefinitions f sel.defs)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     (edges : ∀ b (hb : b < f.blocks.val.length), BeamcProofs.Ssa.TermOK f f.blocks.val[b].term)
     (width : ∀ block ∈ f.blocks.val, block.params.val.length ≤ 2 ^ 32)
     {G G' : ssa.verify.SegGraph} (runF : ssa.verify.build_segments f = ok G)
@@ -194,9 +192,9 @@ theorem dce_all_uses {f g : ssa.SsaFunction} (sel : Selection f g)
     (complete' : ∀ x ∈ g.blocks.val.flatMap verifierBlockDefinitions,
       ∃ node, defs'.node.val[x.val]? = some node ∧ node ≠ ssa.verify.NONE) :
     UsesPrecede g G' defs' :=
-  fun b hb => ⟨dce_term_uses_ok sel locations fit supported edges width runF runG rowsF rowsG
+  fun b hb => ⟨dce_term_uses_ok sel locations fit edges width runF runG rowsF rowsG
       baseEq walks hall sound' nodup' complete' b hb,
-    fun i hi => dce_instr_uses sel locations fit supported runF runG rowsF rowsG baseEq walks hall
+    fun i hi => dce_instr_uses sel locations fit runF runG rowsF rowsG baseEq walks hall
       sound' nodup' complete' b i hb hi⟩
 
 theorem sublist_flatMap {α β : Type} (F : α → List β) {l1 l2 : List α} (h : l1.Sublist l2) :
@@ -235,11 +233,10 @@ theorem sum_le_pointwise {α : Type} (F H : α → Nat) :
 
 /-- DCE's output definitions are a sublist of its input's. -/
 theorem dce_defs_sublist {f g : ssa.SsaFunction} (sel : Selection f g)
-    (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term) :
+    (fit : f.blocks.val.length ≤ 2 ^ 32) :
     (g.blocks.val.flatMap verifierBlockDefinitions).Sublist
       (f.blocks.val.flatMap verifierBlockDefinitions) := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   refine flatMap_sublist_pointwise _ _ _ hlen (fun i hg hf => ?_)
   unfold verifierBlockDefinitions
   rw [dce_params sel i hf hg, dce_instrs sel i hf hg, required_eq_filter]
@@ -252,39 +249,31 @@ theorem dce_defs_sublist {f g : ssa.SsaFunction} (sel : Selection f g)
 /-- DCE keeps the row budget. -/
 theorem dce_rows {f g : ssa.SsaFunction} (sel : Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     (rows : RowsFit f.blocks.val) : RowsFit g.blocks.val := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   unfold RowsFit at rows ⊢
   refine Nat.lt_of_le_of_lt (sum_le_pointwise _ _ _ _ hlen (fun i hg hf => ?_)) rows
   rw [dce_instrs sel i hf hg, required_eq_filter]
   have := List.length_filter_le (keepP f.val_types.deref sel.live) f.blocks.val[i].instrs.val
   omega
 
-/-- A switch-free terminator has at most two targets. -/
-theorem noSwitch_targets_small {t : ssa.SsaTerm} (hs : noSwitch t) :
-    (termTargets t).length ≤ Usize.max := by
-  have hu : (2 : Nat) ≤ Usize.max := by scalar_tac
-  cases t <;> simp only [noSwitch, termTargets, List.length_cons, List.length_nil] at hs ⊢ <;> omega
-
-/-- **DCE preserves `VerifiedFacts`** (on switch-free functions within the row budget). -/
+/-- **DCE preserves `VerifiedFacts`** (on functions within the row budget). -/
 theorem dce_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f)
     (rows : RowsFit f.blocks.val)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     (run : opt.rewrite.dce f = ok g) : VerifiedFacts g := by
   obtain ⟨h0, _⟩ := h.struct.1
   obtain ⟨sel⟩ := production_selection (List.getElem?_eq_getElem h0) run
   have fit : f.blocks.val.length ≤ 2 ^ 32 := le_of_lt h.blocks
-  obtain ⟨hlen, hsk⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, hsk⟩ := dce_skeleton sel fit
   obtain ⟨G, defs, runF, hcol, _, hall⟩ := h.dom
-  have rowsG := dce_rows sel fit supported rows
+  have rowsG := dce_rows sel fit rows
   obtain ⟨G', runG, hb, hss, hsl, _, _⟩ := build_segments_skeleton runF hlen hsk rows rowsG
-    (fun i hv => noSwitch_targets_small (supported _ (List.getElem_mem hv)))
+    (fun i hv => term_targets_fit sel fit _ (List.getElem_mem hv))
   have fitsF : instructionCount f.blocks.val < 2 ^ 32 := so_instr_sum_lt rows
   have fitsG : instructionCount g.blocks.val < 2 ^ 32 := so_instr_sum_lt rowsG
   obtain ⟨distinct, inRange⟩ :=
     FullPassSound.Gvn.collect_defs_layout (FullPassSound.Gvn.verifier_definition_nodes_fit runF fitsF) hcol
-  have sub := dce_defs_sublist sel fit supported
+  have sub := dce_defs_sublist sel fit
   have distinctG := sub.nodup distinct
   have inRangeG : ∀ v ∈ g.blocks.val.flatMap verifierBlockDefinitions,
       v.val < g.val_types.val.length := by
@@ -296,14 +285,14 @@ theorem dce_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f)
     distinctG inRangeG
   have sound' := collect_defs_sound g G' defs' hcol'
   have locations := production_definitions distinct inRange sel.definitions
-  refine ⟨dce_struct sel fit supported h.struct, by rw [hlen]; exact h.blocks, ?_, ?_⟩
+  refine ⟨dce_struct sel fit h.struct, by rw [hlen]; exact h.blocks, ?_, ?_⟩
   · obtain ⟨pos, hp⟩ := h.reds
-    exact ⟨pos, dce_reds sel fit supported hp⟩
+    exact ⟨pos, dce_reds sel fit hp⟩
   · have walks : ∀ n path, SegmentWalk G' n path → SegmentWalk G n path :=
       fun _ _ hw => segmentWalk_of_edges (fun a b he => by
         rw [segmentEdge_congr hss hsl] at he; exact he) hw
     exact ⟨G', defs', runG, hcol', sound',
-      dce_all_uses sel locations fit supported (fun b hb => (h.struct.2 b hb).1)
+      dce_all_uses sel locations fit (fun b hb => (h.struct.2 b hb).1)
         (fun _ hm => params_width distinct hm) runF runG rows rowsG hb walks hall sound'
         distinctG complete'⟩
 

@@ -550,7 +550,7 @@ theorem dce_sweep_stage {source out : ssa.SsaFunction}
   subst out
   exact ⟨live, edges, swept, edgeRun, sweep_blocks sweep, params, rfl⟩
 
-private theorem any_dead_parameter {blocks : alloc.vec.Vec ssa.SsaBlock}
+theorem any_dead_parameter {blocks : alloc.vec.Vec ssa.SsaBlock}
     {b : Std.Usize} {block : ssa.SsaBlock} {live : opt.util.BitSet} {anyDead : Bool}
     (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) blocks b =
       ok block)
@@ -832,7 +832,7 @@ private theorem instructionRows_set {blocks : alloc.vec.Vec ssa.SsaBlock} {i : S
     simp only [List.getElem_map, read]
   rw [shape, List.set_getElem_self idx]
 
-private theorem edge_rewrite_projection {α : Type}
+theorem edge_rewrite_projection {α : Type}
     (project : ssa.SsaBlock → α)
     (frame : ∀ b term, project { b with term } = project b)
     {source out : alloc.vec.Vec ssa.SsaBlock}
@@ -919,7 +919,7 @@ private theorem ParameterRows.advance {live source current next cursor}
 
 /-- Rewriting parameters and incoming arguments preserves the instruction
 list and filters exactly the non-ABI parameter rows. -/
-private theorem parameter_rewrite_layout {source out : alloc.vec.Vec ssa.SsaBlock}
+theorem parameter_rewrite_layout {source out : alloc.vec.Vec ssa.SsaBlock}
     {edges live flags}
     (run : opt.rewrite.dce_loop4 source edges live 1#usize flags = ok out) :
     instructionRows out = instructionRows source ∧

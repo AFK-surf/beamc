@@ -15,12 +15,6 @@ open BeamcProofs.Ssa
 open BeamcProofs.Opt.FullPassSound.Dce
 open BeamcProofs.Opt.Extracted.InstDce (selectArguments)
 
-local elab "instDceProof%" helper:ident : term => do
-  let mod := `BeamcProofs.Opt.Extracted.InstDce
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore mod (mod.append helper.getId))
-
-private abbrev parameter_rewrite_layout := instDceProof% parameter_rewrite_layout
-
 theorem selectArguments_cons' (args : List ssa.ValId) (keep : List Bool)
     (arg : ssa.ValId) (head : Bool) (n : Nat) :
     selectArguments (arg :: args) (head :: keep) (n + 1) =
@@ -115,7 +109,7 @@ theorem dce_header_fields {f g : ssa.SsaFunction} (sel : Selection f g) : g.val_
 
 theorem dce_ids {f g : ssa.SsaFunction} (sel : Selection f g) (i : Nat) (hf : i < f.blocks.val.length) (hg : i < g.blocks.val.length) :
     g.blocks.val[i].id = f.blocks.val[i].id := by
-  have rows := (parameter_rewrite_layout sel.parameters).1
+  have rows := (Extracted.InstDce.parameter_rewrite_layout sel.parameters).1
   have rows' : g.blocks.val.map (fun b => (b.id, b.instrs)) =
       sel.swept.val.map (fun b => (b.id, b.instrs)) := rows
   obtain ⟨sw, swAt, same, _⟩ := (Extracted.InstDce.sweep_blocks sel.instructions).2 i
@@ -139,48 +133,35 @@ theorem dce_instrs {f g : ssa.SsaFunction} (sel : Selection f g) (i : Nat) (hf :
   rw [List.getElem?_eq_getElem hg] at nextAt
   rw [Option.some.inj nextAt, instrs]
 
-/-- One normal arm of block `b`, as DCE's parameter sweep sees it. -/
+/-- One normal arm of block `b` (a `Switch` case or default included), as DCE's parameter
+sweep sees it. -/
 theorem dce_arm {f g : ssa.SsaFunction} (sel : Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     {b : Nat} (hb : b < f.blocks.val.length) {arm : U32} {t : ssa.BlockId}
-    {args : alloc.vec.Vec ssa.ValId} (listed : (arm, t, args) ∈ referenceArms f.blocks.val[b].term)
+    {args : alloc.vec.Vec ssa.ValId} (listed : (arm, t, args) ∈ referenceArmsAll f.blocks.val[b].term)
     (ht : t.val < f.blocks.val.length) :
-    argumentsAt g.blocks b arm =
+    argumentsAllAt g.blocks b arm =
       if t.val ≠ 0 ∧ f.blocks.val[t.val].params.val.any (fun id => !bmem sel.live id.val) = true
       then filteredAt sel.live f.blocks.val[t.val].params.val (some args.val)
       else some args.val := by
-  have src : argumentsAt f.blocks b arm = some args.val := by
-    simp only [argumentsAt, List.getElem?_eq_getElem hb, Option.bind_some]
-    clear supported fit
-    generalize f.blocks.val[b].term = term at listed ⊢
-    have ne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-      unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
-    cases term <;> simp only [referenceArms, List.mem_cons, List.mem_singleton, Prod.mk.injEq,
-      List.not_mem_nil] at listed
-    · rcases listed with ⟨rfl, rfl, rfl⟩ | h
-      · simp [armArguments]
-      · exact h.elim
-    · rcases listed with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | h
-      · simp [armArguments]
-      · simp [armArguments, ne]
-      · exact h.elim
-  have q := (parameter_sweep sel fit supported).2
+  have src : argumentsAllAt f.blocks b arm = some args.val := by
+    simp only [argumentsAllAt, List.getElem?_eq_getElem hb, Option.bind_some]
+    exact reference_arm_arguments_all listed
+  have q := (parameter_sweep_all sel fit).2
     ⟨b, f.blocks.val[b], List.getElem?_eq_getElem hb, arm, t, args, listed, f.blocks.val[t.val],
       List.getElem?_eq_getElem ht⟩
   simpa only [src] using q
 
 theorem dce_edge {f g : ssa.SsaFunction} (sel : Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     {b : Nat} (hb : b < f.blocks.val.length) {arm : U32} {t : ssa.BlockId}
     {args : alloc.vec.Vec ssa.ValId} {args' : List ssa.ValId}
-    (listed : (arm, t, args) ∈ referenceArms f.blocks.val[b].term)
-    (after : argumentsAt g.blocks b arm = some args')
+    (listed : (arm, t, args) ∈ referenceArmsAll f.blocks.val[b].term)
+    (after : argumentsAllAt g.blocks b arm = some args')
     (h : BeamcProofs.Ssa.EdgeOK f t args.val) : BeamcProofs.Ssa.EdgeOK g t args' := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   have ht := h.1
-  have harm := dce_arm sel fit supported hb listed ht
+  have harm := dce_arm sel fit hb listed ht
   rw [after] at harm
   refine edgeOK_filter sel.live (dce_header_fields sel).1 hlen
     (fun hf hg => dce_params sel t.val hf hg) (fun _ => ?_) h
@@ -195,47 +176,71 @@ theorem dce_edge {f g : ssa.SsaFunction} (sel : Selection f g)
 
 theorem dce_term {f g : ssa.SsaFunction} (sel : Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     {b : Nat} (hb : b < f.blocks.val.length) (hbg : b < g.blocks.val.length)
     (h : BeamcProofs.Ssa.TermOK f f.blocks.val[b].term) :
     BeamcProofs.Ssa.TermOK g g.blocks.val[b].term := by
-  have shapes := (parameter_sweep sel fit supported).1
+  have shapes := (parameter_sweep_all sel fit).1
   have hshape := congrArg (fun l => l[b]?) shapes
-  simp only [FullPassSound.Dce.shapes, List.getElem?_map, List.getElem?_eq_getElem hb,
+  simp only [shapesAll, List.getElem?_map, List.getElem?_eq_getElem hb,
     List.getElem?_eq_getElem hbg, Option.map_some, Option.some.injEq, Function.comp] at hshape
   have types := (dce_header_fields sel).1
-  have noSw := supported _ (List.getElem_mem hb)
+  obtain ⟨arms, ran⟩ := in_edges_term_arms fit sel.incoming _ (List.getElem_mem hb)
   have edge := fun {arm t args args'} listed after h =>
-    dce_edge sel fit supported (b := b) hb (arm := arm) (t := t) (args := args) (args' := args')
+    dce_edge sel fit (b := b) hb (arm := arm) (t := t) (args := args) (args' := args')
       listed after h
-  have argsG : ∀ arm, argumentsAt g.blocks b arm = armArguments g.blocks.val[b].term arm := by
-    intro arm; simp [argumentsAt, List.getElem?_eq_getElem hbg]
-  generalize f.blocks.val[b].term = tf at h hshape noSw edge
+  have argsG : ∀ arm, argumentsAllAt g.blocks b arm = armArgumentsAll g.blocks.val[b].term arm := by
+    intro arm; simp [argumentsAllAt, List.getElem?_eq_getElem hbg]
+  generalize f.blocks.val[b].term = tf at h hshape edge ran
   generalize g.blocks.val[b].term = tg at hshape argsG ⊢
   have ne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
     unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
-  cases tf <;> cases tg <;> (try simp only [termShape, reduceCtorEq] at hshape) <;>
-    (try simp only [BeamcProofs.Ssa.TermOK, noSwitch] at h noSw ⊢)
+  cases tf <;> cases tg <;> (try simp only [termShapeAll, reduceCtorEq] at hshape) <;>
+    (try simp only [BeamcProofs.Ssa.TermOK] at h ⊢)
+  case Switch.Switch v k cs d da v' k' cs' d' da' =>
+    rw [ssa.SsaTerm.Switch.injEq] at hshape
+    obtain ⟨rfl, rfl, hcs, rfl, -⟩ := hshape
+    have hcs' : cs'.val.map eraseCase = cs.val.map eraseCase := by
+      have := congrArg alloc.vec.Vec.val hcs
+      rwa [alloc.vec.Vec.from_val, alloc.vec.Vec.from_val] at this
+    have hlen : cs'.val.length = cs.val.length := by
+      simpa using congrArg List.length hcs'
+    have fits := switch_arms_fit ran
+    have fits' : cs'.val.length + 4 ≤ 2 ^ 32 := hlen ▸ fits
+    obtain ⟨hcases, hdef⟩ := h
+    refine ⟨fun c hc => ?_, ?_⟩
+    · obtain ⟨i, hi', rfl⟩ := List.getElem_of_mem hc
+      have hi : i < cs.val.length := hlen ▸ hi'
+      have tgt : cs'.val[i].target = cs.val[i].target := by
+        have := congrArg (fun l => l[i]?) hcs'
+        simp only [List.getElem?_map, List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hi',
+          Option.map_some, Option.some.injEq] at this
+        have e := congrArg ssa.SwitchCase.target this
+        exact e
+      rw [tgt]
+      exact edge (switch_case_listed fits hi)
+        (by rw [argsG]; exact reference_arm_arguments_all (switch_case_listed fits' hi'))
+        (hcases _ (List.getElem_mem hi))
+    · exact edge (switch_default_listed fits)
+        (by rw [argsG]; exact reference_arm_arguments_all (switch_default_listed fits'))
+        hdef
   all_goals first
     | trivial
-    | exact noSw.elim
     | (obtain ⟨rfl, -⟩ := Prod.mk.inj hshape
-       exact @edge opt.ir.ARM_JUMP _ _ _ (by simp [referenceArms]) (by rw [argsG]; simp [armArguments]) h)
+       exact @edge opt.ir.ARM_JUMP _ _ _ (by simp [referenceArmsAll]) (by rw [argsG]; simp [armArgumentsAll]) h)
     | (simp only [ssa.SsaTerm.Jump.injEq] at hshape
        obtain ⟨rfl, -⟩ := hshape
-       exact @edge opt.ir.ARM_JUMP _ _ _ (by simp [referenceArms]) (by rw [argsG]; simp [armArguments]) h)
+       exact @edge opt.ir.ARM_JUMP _ _ _ (by simp [referenceArmsAll]) (by rw [argsG]; simp [armArgumentsAll]) h)
     | (simp only [ssa.SsaTerm.Branch.injEq] at hshape
        obtain ⟨rfl, rfl, -, rfl, -⟩ := hshape
        exact ⟨by rw [types]; exact h.1,
-         @edge opt.ir.ARM_THEN _ _ _ (by simp [referenceArms]) (by rw [argsG]; simp [armArguments]) h.2.1,
-         @edge opt.ir.ARM_ELSE _ _ _ (by simp [referenceArms]) (by rw [argsG]; simp [armArguments, ne]) h.2.2⟩)
+         @edge opt.ir.ARM_THEN _ _ _ (by simp [referenceArmsAll]) (by rw [argsG]; simp [armArgumentsAll]) h.2.1,
+         @edge opt.ir.ARM_ELSE _ _ _ (by simp [referenceArmsAll]) (by rw [argsG]; simp [armArgumentsAll, ne]) h.2.2⟩)
 
 /-- DCE keeps the verifier's structural facts. -/
 theorem dce_struct {f g : ssa.SsaFunction} (sel : Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     (h : BeamcProofs.Ssa.StructOK f) : BeamcProofs.Ssa.StructOK g := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   obtain ⟨types, arity, ptypes⟩ := dce_header_fields sel
   obtain ⟨⟨h0, hids, hel, hpl, hety⟩, hblocks⟩ := h
   have h0g : 0 < g.blocks.val.length := hlen ▸ h0
@@ -252,7 +257,7 @@ theorem dce_struct {f g : ssa.SsaFunction} (sel : Selection f g)
     refine ⟨by rw [e, types]; exact hv, ?_⟩
     simp only [e, types, ptypes]
     exact he
-  · exact dce_term sel fit supported (hlen ▸ hb) hb (hblocks b (hlen ▸ hb)).1
+  · exact dce_term sel fit (hlen ▸ hb) hb (hblocks b (hlen ▸ hb)).1
   · intro t ht
     have hbf : b < f.blocks.val.length := hlen ▸ hb
     have key : ∀ x ∈ g.blocks.val[b].instrs.val, x ∈ f.blocks.val[b].instrs.val := by

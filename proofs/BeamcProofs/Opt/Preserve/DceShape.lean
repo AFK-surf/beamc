@@ -3,6 +3,7 @@ import BeamcProofs.Ssa.VerifyBuildSegments
 import BeamcProofs.Opt.FullPassSound.Dce.ParameterSweep
 import BeamcProofs.Opt.Preserve.Skeleton
 import BeamcProofs.Opt.Preserve.Filter
+import BeamcProofs.Opt.Preserve.DceSwitch
 /-
   DCE deletes only edge-free instructions.
 
@@ -81,25 +82,24 @@ theorem termTargets_shape (t : ssa.SsaTerm) :
     termTargets (FullPassSound.Dce.termShape t) = termTargets t := by
   cases t <;> rfl
 
-/-- DCE keeps the block count and every block's skeleton. -/
+/-- DCE keeps the block count and every block's skeleton (`Switch` terminators included). -/
 theorem dce_skeleton {f g : ssa.SsaFunction} (sel : FullPassSound.Dce.Selection f g)
-    (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, FullPassSound.Dce.noSwitch block.term) :
+    (fit : f.blocks.val.length ≤ 2 ^ 32) :
     g.blocks.val.length = f.blocks.val.length ∧
       ∀ i (hv : i < f.blocks.val.length) (hw : i < g.blocks.val.length),
         blockSkeleton g.blocks.val[i] = blockSkeleton f.blocks.val[i] := by
-  have shapes := (FullPassSound.Dce.parameter_sweep sel fit supported).1
+  have shapes := (parameter_sweep_all sel fit).1
   have hlen : g.blocks.val.length = f.blocks.val.length := by
-    simpa [FullPassSound.Dce.shapes] using congrArg List.length shapes
+    simpa [shapesAll] using congrArg List.length shapes
   refine ⟨hlen, fun i hv hw => ?_⟩
   obtain ⟨next, nextAt, instrs, _⟩ := sel.row (List.getElem?_eq_getElem hv)
   have hnext : g.blocks.val[i] = next := by
     rw [List.getElem?_eq_getElem hw] at nextAt; exact Option.some.inj nextAt
   have hshape := congrArg (fun l => l[i]?) shapes
-  simp only [FullPassSound.Dce.shapes, List.getElem?_map, List.getElem?_eq_getElem hv,
+  simp only [shapesAll, List.getElem?_map, List.getElem?_eq_getElem hv,
     List.getElem?_eq_getElem hw, Option.map_some, Option.some.injEq, Function.comp] at hshape
   simp only [blockSkeleton, hnext, instrs, required_filterMap, Prod.mk.injEq, true_and]
-  rw [← termTargets_shape, ← hnext, hshape, termTargets_shape]
+  rw [← termTargets_shape_all, ← hnext, hshape, termTargets_shape_all]
 
 theorem charge_required (types : Slice ssa.ValType) (live : opt.util.BitSet) {ins : ssa.SsaInstr}
     (h : IsCharge ins) : Required types live ins := by
@@ -109,9 +109,8 @@ theorem charge_required (types : Slice ssa.ValType) (live : opt.util.BitSet) {in
 /-- DCE keeps the reduction certificate: the same block positions rank the output. -/
 theorem dce_reds {f g : ssa.SsaFunction} (sel : FullPassSound.Dce.Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, FullPassSound.Dce.noSwitch block.term)
     {pos : List Std.U32} (h : PosCert f pos) : PosCert g pos := by
-  obtain ⟨hlen, hsk⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, hsk⟩ := dce_skeleton sel fit
   intro b hb
   have hbf : b < f.blocks.val.length := hlen ▸ hb
   obtain ⟨hp, hne, s, hs, hlt⟩ := h b hbf

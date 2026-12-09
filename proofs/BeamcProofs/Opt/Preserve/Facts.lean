@@ -124,8 +124,9 @@ theorem dom_checks_of_facts {f : ssa.SsaFunction} (h : VerifiedFacts f) :
   · obtain ⟨uses, _, _, _, hu, _⟩ := (huses b hb).2 i hi
     exact ⟨uses, hu⟩
 
-/-- `Ssa.verify_code_def_before_use`, from the facts (the interval arrays of the `DomInfo` are
-unused by `DefinitionPrecedes`). -/
+/-- `Ssa.verify_code_def_before_use`, from the facts. The `DomInfo` it returns carries the
+definition table only: its interval arrays `pre` / `post` are empty, so callers must not read
+dominance intervals from it (`DefinitionPrecedes` does not). -/
 theorem def_before_use_of_facts {f : ssa.SsaFunction} (h : VerifiedFacts f) :
     ∃ g d, ssa.verify.build_segments f = ok g ∧
       ∀ (b : Std.Usize) (hb : b.val < f.blocks.val.length),
