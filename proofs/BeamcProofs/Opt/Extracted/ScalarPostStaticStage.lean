@@ -47,7 +47,7 @@ structure SinkChecks (f : ssa.SsaFunction) : Prop where
   verified : ssa.verify.verify_code f = ok 0#u8
   fits : instructionCount f.blocks.val < 2 ^ 32
   edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32
-  literals : SinkLayout.LiteralBoxInputs f
+  literals : SinkLayout.RawLiteralBoxInputs f
 
 /-- Structural checks and successful lowerings for the intermediate CoreSSA
 programs returned by the driver. Identical writes need no edit certificate. -/
@@ -155,7 +155,7 @@ private theorem sink_stage {contract : ProgramPassContract}
   · subst g
     exact unchanged ((saved.trans (Cleanup.replace_self selected)).symm) before after
   · have checks := checked same
-    exact .ofSinkLiteralInputs run selected saved before after (external_entries outside)
+    exact .ofSinkRawLiteralInputs run selected saved before after (external_entries outside)
       checks.verified checks.fits checks.edgesFit checks.literals
 
 /-- The recorded post-pass writes the result of a positive GVN edit.
