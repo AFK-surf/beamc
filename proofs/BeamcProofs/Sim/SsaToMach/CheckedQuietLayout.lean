@@ -76,9 +76,10 @@ theorem x86_linear_pc {n : Nat} {s t : X86St} {inst : X86.Inst}
       ∀ cc, inst.op ≠ [0x0F, 0x80#8 ||| cc])
     (exec : ExecX86 n s inst t) : t.pc = s.pc + n := by
   cases exec <;> simp_all [X86St.adv, X86St.write, X86St.writeXmm, X86St.writeLow8, X86St.alu,
-    X86St.shift]
-  · split <;> rfl
-  · exact (decode _ rfl).elim
+    X86St.shift, X86St.ror]
+  all_goals first
+    | (split <;> rfl)
+    | exact (decode _ rfl).elim
 
 theorem x86_mov_ordinary_pc {n : Nat} {s t : X86St} {inst : X86.Inst} {d : BitVec 4} {v : BitVec 64}
     (move : X86.movImm inst = some (d, v)) (exec : ExecX86 n s inst t) : t.pc = s.pc + n := by

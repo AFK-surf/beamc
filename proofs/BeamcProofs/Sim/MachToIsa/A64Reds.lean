@@ -12,7 +12,8 @@ open beamc_core BeamcProofs.A64 BeamcProofs.Spec.Mach
 def a64WrittenReg : Inst → Option Reg
   | .movWide _ d _ _ | .addSubImm _ _ _ d _ _ | .addSubReg _ _ _ d _ _ _
   | .addExt d _ _ | .logicReg _ _ d _ _ _ | .logicImm _ d _ _
-  | .mulAdd _ d _ _ _ | .bitfield _ d _ _ _ | .smulh d _ _ | .csinc d _ _ _ => some d
+  | .mulAdd _ d _ _ _ | .bitfield _ d _ _ _ | .smulh d _ _ | .csinc d _ _ _
+  | .rev _ d _ | .extr d _ _ _ => some d
   | .ldStImm true false d _ _ | .ldStUnscaled true false d _ _ | .ldStReg true false d _ _ => some d
   | .fmovXD d _ | .fcvtzs d _ => some d
   | _ => none

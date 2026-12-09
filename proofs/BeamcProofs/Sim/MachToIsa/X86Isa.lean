@@ -115,6 +115,16 @@ def X86St.shift (s : X86St) (op : mach.ShiftOp) (d : BitVec 4) (amt : BitVec 8) 
       else none
     { s.write d r with flags := ⟨some r.msb, some (decide (r = 0)), cf, ov, none⟩ }
 
+/-- `ROR r/m64, imm8`: the count is masked to six bits; a zero count changes nothing.
+Otherwise CF is the result's MSB, OF is defined only for a count of one (MSB xor bit 62),
+and SF/ZF/PF are left unchanged (Intel SDM vol. 2B, RCL/RCR/ROL/ROR). -/
+def X86St.ror (s : X86St) (d : BitVec 4) (amt : BitVec 8) : X86St :=
+  let n := amt.toNat % 64
+  let r := (s.r d.toNat).rotateRight n
+  if n = 0 then s else
+    { s.write d r with flags := { s.flags with
+        cf := r.msb, overflow := if n = 1 then some (r.msb != r.getLsbD 62) else none } }
+
 def X86St.alu (s : X86St) (op : mach.AluOp) (d : BitVec 4) (b : BitVec 64) : X86St :=
   let a := s.r d.toNat
   { s.write d (aluVal op a b) with flags := x86AluFlags op a b }
@@ -208,6 +218,11 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | shift {n s op d amt} :
       ExecX86 n s ⟨0, true, [0xC1], (shiftDigit op).bv.setWidth 4, some (.reg d), [amt]⟩
         ((s.shift op d amt).adv n)
+  | ror {n s d amt} :
+      ExecX86 n s ⟨0, true, [0xC1], 1, some (.reg d), [amt]⟩ ((s.ror d amt).adv n)
+  /-- `BSWAP r64` / `BSWAP r32` (the 32-bit form zero-extends); flags are unchanged. -/
+  | bswap {n s w d} :
+      ExecX86 n s ⟨0, w, [0x0F, 0xC8], d, none, []⟩ ((s.write d (bswapVal w (s.r d.toNat))).adv n)
   | call {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0xE8], 0, none, [a, b, c, d]⟩ (s.call n t)
   | ret {s} : ExecX86 1 s ⟨0, false, [0xC3], 0, none, []⟩ s.ret

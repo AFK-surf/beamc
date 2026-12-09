@@ -150,6 +150,11 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
   | bitfieldRight {s signed rd rn n} :
       ExecA64 s (.bitfield signed rd rn n 63)
         (s.wz rd (if signed then (s.rz rn).sshiftRight n.toNat else s.rz rn >>> n.toNat)).adv
+  /-- `REV Xd, Xn` / `REV Wd, Wn` (the 32-bit form zero-extends); NZCV is unchanged. -/
+  | rev {s wide rd rn} : ExecA64 s (.rev wide rd rn) (s.wz rd (bswapVal wide (s.rz rn))).adv
+  /-- `EXTR Xd, Xn, Xn, #lsb`, the `ROR Xd, Xn, #lsb` alias; NZCV is unchanged. -/
+  | extrRor {s rd rn lsb} :
+      ExecA64 s (.extr rd rn rn lsb) (s.wz rd ((s.rz rn).rotateRight lsb.toNat)).adv
   | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
       ExecA64 s (.branch false imm26) { s with pc := t }
   | branchLink {s imm26 t} : brTarget s.pc imm26.toInt = some t →

@@ -5,6 +5,8 @@ import BeamcProofs.Sim.MachToIsa.X86BlockMul
 import BeamcProofs.Sim.MachToIsa.X86BlockSetCC
 import BeamcProofs.EncodeX86.Memory
 import BeamcProofs.Sim.MachToIsa.X86BlockFloat
+import BeamcProofs.Sim.MachToIsa.X86BlockBitops
+import BeamcProofs.EncodeX86.Bitops
 
 open Aeneas Aeneas.Std Result
 
@@ -16,7 +18,7 @@ def FragX86 : mach.MachOp → Prop
   | .Label _ | .Jmp _ => True
   | .MovRR d s => X86Tracked d.val ∧ X86Tracked s.val
   | .AluRR _ d s | .CmpRR d s | .MulOvf d s => d.val < 16 ∧ s.val < 16
-  | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ => d.val < 16
+  | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ | .Bswap d _ | .RorRI d _ => d.val < 16
   | .Load d b _ | .Store d b _ => X86Tracked d.val ∧ b.val < 16
   | .Lea d b _ => d.val < 16 ∧ b.val < 16
   | .FloatBin op d a b => X86Fpr d.val ∧ X86Fpr a.val ∧ X86Fpr b.val ∧ X86FloatBinLegal op d a b
@@ -175,6 +177,12 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
   | FloatToInt d s =>
     obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cvttsd2si_spec e d s (by omega)
     exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_float_to_int_block hf.1 hf.2 hd⟩
+  | Bswap d wide =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := bswap_spec e d wide hf (by omega)
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_bswap_block hf hd⟩
+  | RorRI d amt =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := ror_ri_spec e d amt (by omega)
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_ror_block hf hd⟩
   | CmpRR a b =>
     obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cmp_rr_spec e a b (by omega)
     exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_cmpRR_block hf.1 hf.2 hd⟩

@@ -3,7 +3,7 @@
 of the encoders) to the encoded ISA bytes.
 
 * `MachStep` / `machLTS`: small-step semantics of local `MachOp`s, including
-  integer operations and branches, bit-preserving scalar floating moves and
+  integer operations and branches, byte swaps and rotates, bit-preserving scalar floating moves and
   spills, portable integer/binary64 conversions, and scalar binary64 arithmetic.
 * Flags are the operands of the last compare / subtraction (`cmpCond`), which is how both
   backends' condition codes are read (`Flags.condHolds_sub`).
@@ -74,6 +74,22 @@ def shiftVal : mach.ShiftOp → BitVec 64 → Nat → BitVec 64
   | .Shr, a, n => a >>> n
   | .Sar, a, n => a.sshiftRight n
 
+/-- The four bytes of a 32-bit word in reverse order. -/
+def bswap32 (a : BitVec 32) : BitVec 32 :=
+  a.extractLsb' 0 8 ++ a.extractLsb' 8 8 ++ a.extractLsb' 16 8 ++ a.extractLsb' 24 8
+
+/-- The eight bytes of a 64-bit word in reverse order. -/
+def bswap64 (a : BitVec 64) : BitVec 64 :=
+  a.extractLsb' 0 8 ++ a.extractLsb' 8 8 ++ a.extractLsb' 16 8 ++ a.extractLsb' 24 8 ++
+    a.extractLsb' 32 8 ++ a.extractLsb' 40 8 ++ a.extractLsb' 48 8 ++ a.extractLsb' 56 8
+
+/-- `MachOp::Bswap`: all eight bytes, or the low four with the upper half cleared. -/
+def bswapVal (wide : Bool) (a : BitVec 64) : BitVec 64 :=
+  if wide then bswap64 a else (bswap32 (a.setWidth 32)).setWidth 64
+
+/-- `MachOp::RorRI`: both encoders mask the rotate count to six bits. -/
+def rorVal (a : BitVec 64) (amt : Std.U8) : BitVec 64 := a.rotateRight (amt.val % 64)
+
 def MState.shift (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) : MState :=
   (m.set d (shiftVal op (m.regs n) (amt.val % 64))).setFlags none
 
@@ -139,6 +155,11 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
       MachStep ops m (m.mulOvf d.val r.val).adv
   | shift {m op d amt} : ops[m.pc]? = some (.Shift op d amt) → IsGpr d →
       MachStep ops m (m.shift op d.val d.val amt).adv
+  | bswap {m d wide} : ops[m.pc]? = some (.Bswap d wide) → IsGpr d →
+      MachStep ops m (m.set d.val (bswapVal wide (m.regs d.val))).adv
+  /-- The rotate forgets the flags: x86-64 `ror` rewrites CF (and OF for a count of one). -/
+  | rorRI {m d amt} : ops[m.pc]? = some (.RorRI d amt) → IsGpr d →
+      MachStep ops m ((m.set d.val (rorVal (m.regs d.val) amt)).setFlags none).adv
   | floatBin {m op d a b} : ops[m.pc]? = some (.FloatBin op d a b) →
       IsFpr d → IsFpr a → IsFpr b → F64.binEnabled op (m.regs a.val) (m.regs b.val) →
       MachStep ops m (m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))).adv
