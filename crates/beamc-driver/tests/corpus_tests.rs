@@ -103,6 +103,19 @@ fn assert_all_pass(reports: &[UnitReport]) {
         })
         .collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_no_fallback(reports);
+}
+
+/// The optimizer ran to completion on every unit: no checkpoint, stage boundary or final
+/// validation fell back to the unoptimized input (which would hide a pass bug as a
+/// performance cliff).
+fn assert_no_fallback(reports: &[UnitReport]) {
+    let fell: Vec<&str> = reports
+        .iter()
+        .filter(|r| r.opt_fell_back)
+        .map(|r| r.name.as_str())
+        .collect();
+    assert!(fell.is_empty(), "optimizer fell back on: {}", fell.join(", "));
 }
 
 fn fixture(rel: &str) -> PathBuf {
@@ -457,6 +470,7 @@ fn otp29_core_modules_full_pipeline() {
         }
     }
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
+    assert_no_fallback(&reports);
     let passed = reports.iter().filter(|r| r.passed()).count();
     assert!(
         passed + KNOWN_CORE_GAPS.len() >= reports.len(),
@@ -1077,4 +1091,35 @@ fn pack_append_roundtrip_and_corruption_safety() {
     );
     assert_eq!(write_object(&healed.program).unwrap(), cold);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every in-repo `.beam` fixture (first file per module name, in path order) as one closed-world
+/// program: the optimizer, sequential and multi-core, runs to completion without falling back
+/// (a failed stage boundary would otherwise only show as a performance cliff).
+#[test]
+fn in_repo_corpus_optimizes_without_fallback() {
+    use beamc_driver::pipeline::{optimize_program_par, Timings};
+    let root = repo_root();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in ["tests/fixtures", "crates"] {
+        files.extend(find_beams(&root.join(dir)));
+    }
+    files.sort();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut modules = Vec::new();
+    for f in &files {
+        let Ok(bytes) = std::fs::read(f) else { continue };
+        let Ok(m) = decode_module(&bytes) else { continue };
+        if seen.insert(m.name.clone()) {
+            modules.push(m);
+        }
+    }
+    assert!(modules.len() >= 100, "only {} modules", modules.len());
+    let beam = BeamProgram { modules };
+    let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+    let w = beamc_oracle::plan_program(&beam, &ssa);
+    let (_, st) = beamc_core::opt::optimize_program_with_stats(&ssa, &w).unwrap();
+    assert!(!st.fell_back, "{}", beamc_driver::pipeline::fallback_message(&st));
+    let (_, st) = optimize_program_par(&ssa, &w, None, &mut Timings::default()).unwrap();
+    assert!(!st.fell_back, "{}", beamc_driver::pipeline::fallback_message(&st));
 }
