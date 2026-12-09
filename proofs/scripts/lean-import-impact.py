@@ -161,10 +161,13 @@ def import_impact(repo, base):
         name for name, header in current.items()
         if name not in changed and any(edge.name in changed for edge in header.imports)
     )
+    # A deleted module cannot be imported any more. Clients that still need
+    # one of its declarations fail to build, so only surviving modules count.
+    removed = changed - current.keys()
     lost = {}
     if current != baseline:
         lost = {
-            name: sorted(visible_imports(baseline, name) - visible_imports(current, name))
+            name: sorted(visible_imports(baseline, name) - visible_imports(current, name) - removed)
             for name in clients
         }
     missing = {}
@@ -178,7 +181,7 @@ def import_impact(repo, base):
     targets = changed & current.keys()
     return {
         "changed": sorted(targets),
-        "removed": sorted(changed - current.keys()),
+        "removed": sorted(removed),
         "clients": clients,
         "lost_imports": {name: lost.get(name, []) for name in clients},
         "missing_imports": missing,

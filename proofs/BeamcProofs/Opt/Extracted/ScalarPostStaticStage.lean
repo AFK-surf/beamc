@@ -4,7 +4,6 @@ import BeamcProofs.Opt.Extracted.GvnStage
 import BeamcProofs.Opt.Extracted.PeepholeStage
 import BeamcProofs.Opt.Extracted.LicmStage
 import BeamcProofs.Opt.Extracted.SinkLiteralInputs
-import BeamcProofs.Opt.Extracted.FinishRematConsts
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
