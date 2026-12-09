@@ -55,7 +55,7 @@ private theorem execution_checks {source target : Program}
     foldLowered := atFoldChecked.symm ▸ before
     inlineLowered := atInlineChecked.symm ▸ before
     prepareLowered := atPrepare.symm ▸ after
-    noKeys := atFoldChecked.symm ▸ (show folded.keys.val = [] from rfl)
+    inlineKeys := InlineTco.CheckedKeys.of_empty (atFoldChecked.symm ▸ (show folded.keys.val = [] from rfl))
     fold := atBegin.symm ▸ fold_checks before
     inlineTco := atFoldChecked.symm ▸ tco_checks before
     specialize := ⟨atSpecialize.symm ▸ (show replaced.specs.val = [] from rfl),

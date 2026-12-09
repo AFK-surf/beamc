@@ -135,19 +135,19 @@ namespace BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
 
-/-- Certify the actual combined driver when there are no planned inline sites.
+/-- Certify the combined driver when the inline sweep accepts no edits.
 The production loop may rewrite any number of functions via TCO, BSM hoisting
 and conditional cleanup. Its epilogue changes only optimizer metadata. -/
 theorem ProductionOptStage.ofOptInlineTcoStatic {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (run : opt.opt_inline_tco initial = ok out)
-    (noKeys : initial.keys.val = [])
+    (keys : InlineTco.CheckedKeys initial)
     (before : CoreToFullSsa.program initial.p external = some source)
     (after : CoreToFullSsa.program out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : InlineTco.StaticInput initial external) :
     ProductionOptStage contract source target := by
-  obtain ⟨last, _, history, same⟩ := InlineTco.history_of_run noKeys run
+  obtain ⟨last, _, history, same⟩ := InlineTco.history_of_run keys run
   obtain ⟨code, lowered, stage⟩ := InlineTco.history_stage (contract := contract) history before outside checked
   rw [same, after] at lowered
   cases Option.some.inj lowered
