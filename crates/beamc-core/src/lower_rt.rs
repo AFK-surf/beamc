@@ -2692,7 +2692,8 @@ fn new_term_val(val_types: &mut Vec<ValType>) -> ValId {
 fn find_atom_id(atom_table: &[String], name: &str) -> Option<u32> {
     let mut i = 0;
     while i < atom_table.len() {
-        if atom_table[i].as_str() == name {
+        let atom = &atom_table[i];
+        if atom == name {
             return Some(i as u32);
         }
         i += 1;
@@ -2976,7 +2977,7 @@ fn split_bs_create_bin(
         let mut s = seg0;
         while s < seg1 {
             chunk_segments.push(segments[s].clone());
-            if segments[s].kind != BsKind::String {
+            if bs_segment_args(&segments[s]) != 0 {
                 chunk_args.push(args[arg_cursor]);
                 chunk_args.push(args[arg_cursor + 1]);
                 arg_cursor += 2;
@@ -3014,7 +3015,7 @@ fn bs_create_bin_well_formed(segments: &[BsSegment], args_len: usize) -> bool {
     let mut need = 0;
     let mut i = 0;
     while i < segments.len() {
-        if segments[i].kind != BsKind::String {
+        if bs_segment_args(&segments[i]) != 0 {
             need += 2;
         }
         i += 1;
@@ -3031,16 +3032,95 @@ pub fn has_wide_ops(f: &SsaFunction) -> bool {
     while b < f.blocks.len() {
         let mut k = 0;
         while k < f.blocks[b].instrs.len() {
-            if let SsaInstr::Prim { dsts, args, .. } = &f.blocks[b].instrs[k] {
-                if args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT {
-                    found = true;
-                }
+            if instr_is_wide(&f.blocks[b].instrs[k]) {
+                found = true;
             }
             k += 1;
         }
         b += 1;
     }
     found
+}
+
+fn instr_is_wide(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::Prim { dsts, args, .. } => {
+            args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+        }
+        _ => false,
+    }
+}
+
+/// Split one instruction into `ni` when it is a wide `Prim` of a supported shape; returns
+/// whether it was rewritten.
+fn split_wide_instr(
+    val_types: &mut Vec<ValType>,
+    ni: &mut Vec<SsaInstr>,
+    all_atom_id: u32,
+    ins: &SsaInstr,
+) -> bool {
+    let mut handled = false;
+    if let SsaInstr::Prim {
+        dsts,
+        op,
+        args,
+        fail,
+    } = ins
+    {
+        if args.len() > CTX_X_REG_COUNT && dsts.len() == 1 {
+            match op {
+                PrimOp::MapPutAssoc | PrimOp::MapPutExact => {
+                    // Reject malformed args (map + even number of k/v) silently; the
+                    // untouched Prim will fail the regular `mach` arity check below
+                    // with a clean `CompileError` rather than panicking here.
+                    if !args.is_empty() && (args.len() - 1) % 2 == 0 {
+                        split_map_put(val_types, ni, dsts[0], op, args, *fail);
+                        handled = true;
+                    }
+                }
+                PrimOp::UpdateRecord { size, idxs, .. } => {
+                    if !args.is_empty() && idxs.len() == args.len() - 1 {
+                        split_update_record(val_types, ni, dsts[0], *size, idxs, args, *fail);
+                        handled = true;
+                    }
+                }
+                PrimOp::PutRecord {
+                    record,
+                    create,
+                    keys,
+                } => {
+                    if !*create && !args.is_empty() && keys.len() == args.len() - 1 {
+                        split_put_record(val_types, ni, dsts[0], *record, keys, args, *fail);
+                        handled = true;
+                    }
+                }
+                PrimOp::BsCreateBin { unit, segments } => {
+                    if bs_create_bin_well_formed(segments, args.len()) {
+                        split_bs_create_bin(
+                            val_types,
+                            ni,
+                            all_atom_id,
+                            dsts[0],
+                            *unit,
+                            segments,
+                            args,
+                            *fail,
+                        );
+                        handled = true;
+                    }
+                }
+                _ => {}
+            }
+        } else if args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT {
+            if let PrimOp::MapGetElements = op {
+                if args.len() == 1 + dsts.len() {
+                    split_map_get_elements(ni, dsts, args, *fail);
+                    handled = true;
+                }
+            }
+        }
+    }
+    handled
 }
 
 pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
@@ -3051,93 +3131,8 @@ pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
         let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len());
         let mut k = 0;
         while k < old.len() {
-            let ins = &old[k];
-            let mut handled = false;
-            if let SsaInstr::Prim {
-                dsts,
-                op,
-                args,
-                fail,
-            } = ins
-            {
-                if args.len() > CTX_X_REG_COUNT && dsts.len() == 1 {
-                    match op {
-                        PrimOp::MapPutAssoc | PrimOp::MapPutExact => {
-                            // Reject malformed args (map + even number of k/v) silently; the
-                            // untouched Prim will fail the regular `mach` arity check below
-                            // with a clean `CompileError` rather than panicking here.
-                            if !args.is_empty() && (args.len() - 1) % 2 == 0 {
-                                split_map_put(
-                                    &mut out.val_types,
-                                    &mut ni,
-                                    dsts[0],
-                                    op,
-                                    args,
-                                    *fail,
-                                );
-                                handled = true;
-                            }
-                        }
-                        PrimOp::UpdateRecord { size, idxs, .. } => {
-                            if !args.is_empty() && idxs.len() == args.len() - 1 {
-                                split_update_record(
-                                    &mut out.val_types,
-                                    &mut ni,
-                                    dsts[0],
-                                    *size,
-                                    idxs,
-                                    args,
-                                    *fail,
-                                );
-                                handled = true;
-                            }
-                        }
-                        PrimOp::PutRecord {
-                            record,
-                            create,
-                            keys,
-                        } => {
-                            if !*create && !args.is_empty() && keys.len() == args.len() - 1 {
-                                split_put_record(
-                                    &mut out.val_types,
-                                    &mut ni,
-                                    dsts[0],
-                                    *record,
-                                    keys,
-                                    args,
-                                    *fail,
-                                );
-                                handled = true;
-                            }
-                        }
-                        PrimOp::BsCreateBin { unit, segments } => {
-                            if bs_create_bin_well_formed(segments, args.len()) {
-                                split_bs_create_bin(
-                                    &mut out.val_types,
-                                    &mut ni,
-                                    all_atom_id,
-                                    dsts[0],
-                                    *unit,
-                                    segments,
-                                    args,
-                                    *fail,
-                                );
-                                handled = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                } else if args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT {
-                    if let PrimOp::MapGetElements = op {
-                        if args.len() == 1 + dsts.len() {
-                            split_map_get_elements(&mut ni, dsts, args, *fail);
-                            handled = true;
-                        }
-                    }
-                }
-            }
-            if !handled {
-                ni.push(ins.clone());
+            if !split_wide_instr(&mut out.val_types, &mut ni, all_atom_id, &old[k]) {
+                ni.push(old[k].clone());
             }
             k += 1;
         }
