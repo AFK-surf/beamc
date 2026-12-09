@@ -18,8 +18,9 @@ theorem read_map_keys_loop.body (s : Slice String) (a : Array U32 7#usize) (bm :
     (keys dsts : alloc.vec.Vec ssa.ValId) (k : Usize) {floor : Nat} {origin : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val) :
     Post (FnLift.read_map_keys_loop.body s a bm mc s1 entries idx self keys dsts k)
-      (flow (fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧ NamesIn floor (count out.1) out.2.2.1.val)
-        (fun out => Keeps floor origin out.2.1 ∧ count self ≤ count out.2.1 ∧
+      (flow (fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧ rows self ≤ rows out.1 ∧
+          NamesIn floor (count out.1) out.2.2.1.val)
+        (fun out => Keeps floor origin out.2.1 ∧ count self ≤ count out.2.1 ∧ rows self ≤ rows out.2.1 ∧
           NamesIn floor (count out.2.1) out.2.2.2.val)) := by
   growth
 
@@ -28,8 +29,9 @@ theorem read_record_keys_loop.body (s : Slice String) (a : Array U32 7#usize) (b
     (keys : alloc.vec.Vec U32) (dsts : alloc.vec.Vec ssa.ValId) (k : Usize) {floor : Nat} {origin : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val) :
     Post (FnLift.read_record_keys_loop.body s a bm mc s1 entries idx self keys dsts k)
-      (flow (fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧ NamesIn floor (count out.1) out.2.2.1.val)
-        (fun out => Keeps floor origin out.2.1 ∧ count self ≤ count out.2.1 ∧
+      (flow (fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧ rows self ≤ rows out.1 ∧
+          NamesIn floor (count out.1) out.2.2.1.val)
+        (fun out => Keeps floor origin out.2.1 ∧ count self ≤ count out.2.1 ∧ rows self ≤ rows out.2.1 ∧
           NamesIn floor (count out.2.1) out.2.2.2.val)) := by
   growth
 
@@ -40,30 +42,31 @@ private theorem collect_dsts {κ ρ : Type} {floor : Nat} {origin self : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val)
     (step : ∀ state keys dsts k, Keeps floor origin state → NamesIn floor (count state) dsts.val →
       Post (body (state, keys, dsts, k))
-        (flow (fun out => Keeps floor origin out.1 ∧ count state ≤ count out.1 ∧
+        (flow (fun out => Keeps floor origin out.1 ∧ count state ≤ count out.1 ∧ rows state ≤ rows out.1 ∧
             NamesIn floor (count out.1) out.2.2.1.val)
-          (fun out => Keeps floor origin out.2.1 ∧ count state ≤ count out.2.1 ∧
+          (fun out => Keeps floor origin out.2.1 ∧ count state ≤ count out.2.1 ∧ rows state ≤ rows out.2.1 ∧
             NamesIn floor (count out.2.1) out.2.2.2.val))) :
     Post (loop body (self, keys, dsts, k)) (fun out => Keeps floor origin out.2.1 ∧ count self ≤ count out.2.1 ∧
-      NamesIn floor (count out.2.1) out.2.2.2.val) := by
+      rows self ≤ rows out.2.1 ∧ NamesIn floor (count out.2.1) out.2.2.2.val) := by
   refine post_loop (invariant := fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧
-    NamesIn floor (count out.1) out.2.2.1.val) ⟨held, le_refl _, named⟩ ?_
-  rintro ⟨state, keys, dsts, k⟩ ⟨held, grows, named⟩
+    rows self ≤ rows out.1 ∧ NamesIn floor (count out.1) out.2.2.1.val) ⟨held, le_refl _, le_refl _, named⟩ ?_
+  rintro ⟨state, keys, dsts, k⟩ ⟨held, grows, wider, named⟩
   refine post_mono (step state keys dsts k held named) ?_
-  rintro (next | out) ⟨after, more, allocated⟩ <;> exact ⟨after, grows.trans more, allocated⟩
+  rintro (next | out) ⟨after, more, extra, allocated⟩ <;>
+    exact ⟨after, grows.trans more, wider.trans extra, allocated⟩
 
 theorem read_map_keys (self : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (keys dsts : alloc.vec.Vec ssa.ValId) (idx : Usize) {floor : Nat} {origin : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val) :
     Post (FnLift.read_map_keys self input entries keys dsts idx) (fun out => Keeps floor origin out.2.1 ∧
-      count self ≤ count out.2.1 ∧ NamesIn floor (count out.2.1) out.2.2.2.val) :=
+      count self ≤ count out.2.1 ∧ rows self ≤ rows out.2.1 ∧ NamesIn floor (count out.2.1) out.2.2.2.val) :=
   collect_dsts held named fun _ _ _ _ held named => read_map_keys_loop.body _ _ _ _ _ _ _ _ _ _ _ held named
 
 theorem read_record_keys (self : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (keys : alloc.vec.Vec U32) (dsts : alloc.vec.Vec ssa.ValId) (idx : Usize) {floor : Nat} {origin : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val) :
     Post (FnLift.read_record_keys self input entries keys dsts idx) (fun out => Keeps floor origin out.2.1 ∧
-      count self ≤ count out.2.1 ∧ NamesIn floor (count out.2.1) out.2.2.2.val) :=
+      count self ≤ count out.2.1 ∧ rows self ≤ rows out.2.1 ∧ NamesIn floor (count out.2.1) out.2.2.2.val) :=
   collect_dsts held named fun _ _ _ _ held named => read_record_keys_loop.body _ _ _ _ _ _ _ _ _ _ _ held named
 
 theorem write_element_dsts_loop.body (s : Slice String) (a : Array U32 7#usize) (bm : beam.BeamModule)
@@ -71,20 +74,21 @@ theorem write_element_dsts_loop.body (s : Slice String) (a : Array U32 7#usize) 
     (idx : Usize) (self : FnLift) (k : Usize) {floor : Nat} {origin : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val) :
     Post (FnLift.write_element_dsts_loop.body s a bm mc s1 entries dsts idx self k)
-      (flow (fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1)
-        (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2)) := by
+      (flow (fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧ rows self ≤ rows out.1)
+        (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2 ∧ rows self ≤ rows out.2)) := by
   growth
 
 theorem write_element_dsts (self : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (dsts : Slice ssa.ValId) (idx : Usize) {floor : Nat} {origin : FnLift}
     (held : Keeps floor origin self) (named : NamesIn floor (count self) dsts.val) :
     Post (FnLift.write_element_dsts self input entries dsts idx)
-      (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2) := by
+      (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2 ∧ rows self ≤ rows out.2) := by
   unfold FnLift.write_element_dsts FnLift.write_element_dsts_loop
-  refine post_loop (invariant := fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1) ⟨held, le_refl _⟩ ?_
-  rintro ⟨state, k⟩ ⟨held, grows⟩
+  refine post_loop (invariant := fun out => Keeps floor origin out.1 ∧ count self ≤ count out.1 ∧
+    rows self ≤ rows out.1) ⟨held, le_refl _, le_refl _⟩ ?_
+  rintro ⟨state, k⟩ ⟨held, grows, wider⟩
   refine post_mono (write_element_dsts_loop.body _ _ _ _ _ _ _ _ state k held (named.mono grows)) ?_
-  rintro (next | out) ⟨after, more⟩ <;> exact ⟨after, grows.trans more⟩
+  rintro (next | out) ⟨after, more, extra⟩ <;> exact ⟨after, grows.trans more, wider.trans extra⟩
 
 end Worker
 

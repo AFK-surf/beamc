@@ -55,7 +55,8 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
   let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function :=
     ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
       scheduled l, rfl, 4#usize, .emit defaultSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ hit rfl,
-      scheduledNamed l, slotsDistinct _ rfl fourRowsDistinct, rfl⟩
+      scheduledNamed l, slotsDistinct _ rfl fourRowsDistinct, rfl,
+      by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide⟩
   have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   refine ⟨linked, ?_, rfl, ?_⟩
   · rw [literals]

@@ -45,7 +45,8 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
     ⟨l, analyzed f plan mc, emitted f plan mc, member, ⟨echoInfo, analysis f plan mc⟩,
       fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
-      slotsDistinct _ rfl twoRowsDistinct, rfl⟩
+      slotsDistinct _ rfl twoRowsDistinct, rfl,
+      by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

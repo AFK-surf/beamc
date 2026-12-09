@@ -224,23 +224,28 @@ Consumers check the linear operand conditions at the recovered selector
 input; the before, compared and output states come from the successful run. -/
 theorem LinearExactSelection.of_aligned_block
     {start emitted : mach.Sel} {live : lower_rt.Liveness} {offsets : Slice U32} {points index : Usize}
+    {f : ssa.SsaFunction} {row : Nat} {block : ssa.SsaBlock}
     {selector : ssa.ValId} {cases : alloc.vec.Vec ssa.SwitchCase} {fallback : U32}
     {args : alloc.vec.Vec ssa.ValId}
+    {checked : mach.Sel → U8 → Prop}
     (run : mach.select_function_blocks start live offsets points = ok (.Ok emitted))
-    (aligned : AlignedBlock start.f emitted.ops.val index)
+    (function : start.f = f) (aligned : AlignedBlock f emitted.ops.val index)
+    (atIndex : index.val = row) (sameBlock : aligned.selected.block = block)
     (control : aligned.selected.block.term = .Switch selector .Exact cases fallback args)
     (emptyDefault : args.deref.len = 0#usize)
     (operands : ∀ input : BlockTerminatorInput aligned.selected.entry index aligned.selected.block,
-      Nonempty (LinearExactOperands input.before start.f index selector cases fallback args))
+      ∃ path : LinearExactOperands input.before f index selector cases fallback args,
+        checked input.before path.key)
     (labels : ∀ label, label = fallback ∨ label ∈ cases.val.map ssa.SwitchCase.target →
       ∃ pc, LabelAt emitted.ops.val label pc) :
     ∃ (input : BlockTerminatorInput aligned.selected.entry index aligned.selected.block)
-      (path : LinearExactOperands input.before start.f index selector cases fallback args)
-      (selection : LinearExactSelection start.f index.val aligned.selected.block selector cases fallback args),
+      (path : LinearExactOperands input.before f index selector cases fallback args)
+      (selection : LinearExactSelection f row block selector cases fallback args),
       selection.emitted = emitted ∧ selection.functionInput = start ∧
-        selection.before = input.before ∧ selection.key = path.key := by
+        selection.before = input.before ∧ selection.key = path.key ∧
+        checked selection.before selection.key := by
   obtain ⟨input, output, selected, outputAt⟩ := selected_block_terminator aligned.selected
-  obtain ⟨path⟩ := operands input
+  obtain ⟨path, checkedPath⟩ := operands input
   rw [control] at selected
   obtain ⟨compared, moved, emittedCases, moves⟩ :=
     linear_switch_comparisons path.tagged path.loaded path.linearPath selected
@@ -253,18 +258,18 @@ theorem LinearExactSelection.of_aligned_block
     safepointOffsets := offsets
     safepoints := points
     emittedBlocks := run
-    function := rfl
+    function := function
     index := index
     aligned := aligned
-    blockIndex := rfl
-    sourceBlock := rfl
+    blockIndex := atIndex
+    sourceBlock := sameBlock
     before := input.before
     compared := compared
     output := output
     key := path.key
     arms := path.arms
     selectorFunction := path.function
-    position := ⟨path.blockAt, rfl⟩
+    position := ⟨path.blockAt, by rw [← sameBlock]; rfl⟩
     hot := path.hot
     tagged := path.tagged
     loaded := path.loaded
@@ -275,7 +280,7 @@ theorem LinearExactSelection.of_aligned_block
     blockOutput := outputAt
     ordered := path.ordered
     keyRegister := path.gpr
-    targets := ?_ }, rfl, rfl, rfl, rfl⟩
+    targets := ?_ }, rfl, rfl, rfl, rfl, checkedPath⟩
   rw [directIntegerArm_labels path.ordered] at labels
   exact labels
 

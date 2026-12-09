@@ -17,25 +17,46 @@ structure Grows (before after : FnLift) : Prop where
   names : ∀ floor, Names floor (count before) before.regs.val → Names floor (count after) after.regs.val
   params : after.param_regs = before.param_regs
   numbers : after.ssa_of = before.ssa_of
+  /-- Rows other than the open one are never written again. -/
+  frozen : Frozen before after.blocks.val after.cur
 
-theorem Grows.refl (state : FnLift) : Grows state state := ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl⟩
+theorem frozen_refl (state : FnLift) : Frozen state state.blocks.val state.cur :=
+  .inr fun _ _ away => ⟨away, rfl⟩
+
+theorem Frozen.trans {first second : FnLift} {blocks : List ssa.SsaBlock} {cur : Option U32}
+    (grown : RowsGrow first.blocks.val second.blocks.val) (later : RowsGrow second.blocks.val blocks)
+    (left : Frozen first second.blocks.val second.cur) (right : Frozen second blocks cur) :
+    Frozen first blocks cur := by
+  have wider := grown.length_le
+  have widest := later.length_le
+  rcases left with full | left
+  · exact .inl (by omega)
+  rcases right with full | right
+  · exact .inl full
+  refine .inr fun c inside away => ?_
+  obtain ⟨moved, same⟩ := left c inside away
+  obtain ⟨moved', same'⟩ := right c (by omega) moved
+  exact ⟨moved', same'.trans same⟩
+
+theorem Grows.refl (state : FnLift) : Grows state state :=
+  ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl, frozen_refl state⟩
 
 theorem Grows.trans {first second third : FnLift} (left : Grows first second) (right : Grows second third) :
     Grows first third :=
   ⟨right.lay.trans left.lay, left.values.trans right.values, left.rows.trans right.rows,
     fun floor held => right.names floor (left.names floor held), right.params.trans left.params,
-    right.numbers.trans left.numbers⟩
+    right.numbers.trans left.numbers, Frozen.trans left.rows right.rows left.frozen right.frozen⟩
 
 private theorem grows_of_keeps {before after : FnLift}
     (kept : ∀ floor, Keeps floor before before → Keeps floor before after) : Grows before after := by
   have start (floor : Nat) (names : Names floor (count before) before.regs.val) : Keeps floor before before :=
-    ⟨rfl, le_refl _, .refl _, names, rfl, rfl⟩
+    ⟨rfl, le_refl _, .refl _, names, rfl, rfl, frozen_refl before⟩
   have wide : Names (2 ^ 32) (count before) before.regs.val := by
     intro _ id _
     have : id.val < 2 ^ 32 := by scalar_tac
     omega
-  obtain ⟨lay, values, rows, _, params, numbers⟩ := kept _ (start _ wide)
-  exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names, params, numbers⟩
+  obtain ⟨lay, values, rows, _, params, numbers, frozen⟩ := kept _ (start _ wide)
+  exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names, params, numbers, frozen⟩
 
 /-- The complete production dispatcher only extends the emitter state. This
 covers all opcodes, including their error results. -/

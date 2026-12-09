@@ -20,6 +20,16 @@ effects, block bounds, label table and block entry stacks. -/
 def analysisTables (state : FnLift) :=
   (state.fi.start, state.effs, state.bstart, state.bend, state.label_block, state.entry_state)
 
+/-- Block numbers name distinct existing rows while the rows fit a block
+number. -/
+abbrev NumbersFitIn (blocks : List ssa.SsaBlock) (numbers : List U32) : Prop :=
+  blocks.length < 2 ^ 32 →
+    (∀ id ∈ numbers, id ≠ BeamcCore.Lift.ssa.program.NONE → id.val < blocks.length) ∧
+    ∀ i, i < numbers.length → ∀ j, j < numbers.length → numbers[i]? = numbers[j]? →
+      numbers[i]? ≠ some BeamcCore.Lift.ssa.program.NONE → i = j
+
+abbrev NumbersFit (state : FnLift) : Prop := NumbersFitIn state.blocks.val state.ssa_of.val
+
 /-- The compiled rows, including blocks with no emitted instructions, come
 from the original `lift_function` execution and the production compactor. -/
 structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
@@ -40,6 +50,8 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   startSlots : ∀ row ∈ start.param_regs.val, row.val.Nodup
   /-- The schedule start has the analysed state's tables. -/
   startTables : analysisTables start = analysisTables ready
+  /-- The block numbers at the schedule start name distinct rows that exist. -/
+  startNumbers : NumbersFit start := by with_unfolding_all decide
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/
