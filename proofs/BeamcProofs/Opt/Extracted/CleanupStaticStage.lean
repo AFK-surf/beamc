@@ -200,20 +200,18 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa Extracted Gvn
 open Pipeline (replaceFunction)
 
-/-- Compose the established whole-program certificates for the actual
-cleanup run. The last scheduler is inert on the checked instruction domain. -/
-theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
+/-- Compose the whole-program certificates for the phases of a single
+extracted cleanup execution. The last scheduler is inert on the checked instruction domain. -/
+theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
-    (run : opt.rewrite.cleanup f = ok output)
+    (phases : Cleanup.Execution f output)
     (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
-    (checked : ∀ phases : Cleanup.Execution f output, Cleanup.StaticInput p fi phases external source) :
+    (data : Cleanup.StaticInput p fi phases external source) :
     ProductionOptStage contract source target := by
-  obtain ⟨phases⟩ := Cleanup.execution run
-  let data := checked phases
   have entries {core : ssa.SsaProgram} : ReferenceExternalEntries core external :=
     fun m n a pc found => (outside m n a pc found).elim
   have first : ProductionOptStage contract source data.prunedCode :=
@@ -238,5 +236,19 @@ theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
   cases Option.some.inj after
   exact ⟨fun runtime valid => (first.sound runtime valid).trans ((second.sound runtime valid).trans
     ((third.sound runtime valid).trans ((fourth.sound runtime valid).trans (fifth.sound runtime valid))))⟩
+
+/-- Extract the cleanup phases from the supplied successful production run. -/
+theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (run : opt.rewrite.cleanup f = ok output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : ∀ phases : Cleanup.Execution f output, Cleanup.StaticInput p fi phases external source) :
+    ProductionOptStage contract source target := by
+  obtain ⟨phases⟩ := Cleanup.execution run
+  exact .ofCleanupExecution phases selected before after outside (checked phases)
 
 end BeamcProofs.Opt.FullPassSound
