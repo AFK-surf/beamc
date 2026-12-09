@@ -1,241 +1,11 @@
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
 import BeamcProofs.Opt.Extracted.FinishExecution
 import BeamcProofs.Opt.Extracted.FinishForwarding
-import BeamcProofs.Opt.Extracted.FinishRematConsts
+import BeamcProofs.Opt.Extracted.ScalarPreStaticStage
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
-
-namespace BeamcProofs.Opt.Extracted.FinishBranchForwarding
-
-open BeamcProofs.Spec FullMachine FullSsa FullPassSound
-
-/-- A return arm may lose a single incoming copy and read its original operand. -/
-structure Arm where
-  pc : Nat
-  value : Operand
-  destination : Option Nat
-
-def Arm.beforeEdge (arm : Arm) : Edge :=
-  ⟨arm.pc, arm.destination.toList.map (·, arm.value)⟩
-
-def Arm.afterEdge (arm : Arm) : Edge :=
-  ⟨arm.pc, []⟩
-
-def Arm.beforeReturn (arm : Arm) : Block :=
-  .control (.retMany [arm.destination.elim arm.value (fun dst => .param (dst + 1))])
-
-def Arm.afterReturn (arm : Arm) : Block :=
-  .control (.retMany [arm.value])
-
-def OperandAvailable (arity : Nat) : Operand → Prop
-  | .constant _ => True
-  | .param 0 => False
-  | .param (slot + 1) => slot < arity
-
-private theorem operand_read {regs : RegFile} {args : List FullVal} {operand : Operand}
-    (preserved : ∀ slot, slot < args.length → regs slot = args[slot]?)
-    (available : OperandAvailable args.length operand) :
-    ∃ value, operand.read regs = some value := by
-  cases operand with
-  | constant value => exact ⟨value, rfl⟩
-  | param id =>
-    cases id with
-    | zero => exact False.elim available
-    | succ slot =>
-      exact ⟨args[slot]'(available), (preserved slot available).trans (List.getElem?_eq_getElem available)⟩
-
-/-- The leaf rows and their forward edge are checked against both actual
-lowerings. The copied operand must be available before either edge executes. -/
-structure ArmRows (source target : Program) (entry : Point) (arity : Nat) (arm : Arm) : Prop where
-  forward : entry.pc < arm.pc
-  available : OperandAvailable arity arm.value
-  before : (source.blocks entry.modAtom)[arm.pc]? = some arm.beforeReturn
-  after : (target.blocks entry.modAtom)[arm.pc]? = some arm.afterReturn
-
-structure BranchRows (source target : Program) (entry : Point) (arity : Nat)
-    (condition : Operand) (yes no : Arm) : Prop where
-  before : (source.blocks entry.modAtom)[entry.pc]? =
-    some (.control (.condBr condition yes.beforeEdge no.beforeEdge))
-  after : (target.blocks entry.modAtom)[entry.pc]? =
-    some (.control (.condBr condition yes.afterEdge no.afterEdge))
-  yesRows : ArmRows source target entry arity yes
-  noRows : ArmRows source target entry arity no
-
-private theorem ArmRows.steps {World : Type} (runtime : Runtime World)
-    {source target : Program} {entry : Point} {args : List FullVal} {arm : Arm}
-    (rows : ArmRows source target entry args.length arm) (process : Process World)
-    (regs : RegFile) (preserved : ∀ slot, slot < args.length → regs slot = args[slot]?) :
-    let start := (State.initial entry process args).withRegs regs
-    ∃ value srcNext dstNext,
-      execEdge runtime start arm.beforeEdge = .next [] srcNext ∧
-      execEdge runtime start arm.afterEdge = .next [] dstNext ∧
-      step runtime source srcNext = .done [.evReturn value] (.returned value) ∧
-      step runtime target dstNext = .done [.evReturn value] (.returned value) := by
-  let start := (State.initial entry process args).withRegs regs
-  obtain ⟨value, readArg⟩ := operand_read preserved rows.available
-  have forward := Nat.not_le_of_lt rows.forward
-  let dstNext := start.atPc arm.pc
-  have targetNext : execEdge runtime start arm.afterEdge = .next [] dstNext := by
-    simp [execEdge, Arm.afterEdge, jump, start, dstNext, State.withRegs, State.initial, forward]
-  have targetReturn : step runtime target dstNext = .done [.evReturn value] (.returned value) := by
-    change (match (target.blocks entry.modAtom)[arm.pc]? with
-      | none => (TracedStep.stuck : TracedStep (State World))
-      | some block => exec runtime target dstNext block) = _
-    rw [rows.after]
-    simp [Arm.afterReturn, exec, execTerm, dstNext, start, State.atPc, State.withRegs, returnValues, State.initial,
-      readArg]
-  refine ⟨value, (start.withRegs (arm.destination.elim start.frame.regs
-    (fun dst => start.frame.regs.write dst value))).atPc arm.pc, dstNext, ?_, targetNext, ?_, targetReturn⟩
-  · cases destination : arm.destination
-    · simp [destination, execEdge, Arm.beforeEdge, jump, State.withRegs, start, State.initial, forward]
-    · simp [destination, execEdge, Arm.beforeEdge, readArg, jump, State.withRegs, start, State.initial, forward]
-  · rw [step]
-    change (match (source.blocks entry.modAtom)[arm.pc]? with
-      | none => (TracedStep.stuck : TracedStep (State World))
-      | some block => exec runtime source _ block) = _
-    rw [rows.before]
-    cases destination : arm.destination
-    · simp [Arm.beforeReturn, destination, exec, execTerm, start, State.initial, State.atPc, State.withRegs,
-        returnValues, readArg]
-    · simp [Arm.beforeReturn, destination, exec, execTerm, start, State.initial, State.atPc, State.withRegs,
-        Operand.read, RegFile.write, returnValues]
-
-private theorem BranchRows.steps {World : Type} (runtime : Runtime World)
-    {source target : Program} {entry : Point} {args : List FullVal} {condition : Operand} {yes no : Arm}
-    (rows : BranchRows source target entry args.length condition yes no) (process : Process World)
-    (regs : RegFile) (preserved : ∀ slot, slot < args.length → regs slot = args[slot]?)
-    {flag : Bool} (test : condition.read regs = some (.bool flag)) :
-    let start := (State.initial entry process args).withRegs regs
-    ∃ value srcNext dstNext,
-      step runtime source start = .next [] srcNext ∧ step runtime target start = .next [] dstNext ∧
-      step runtime source srcNext = .done [.evReturn value] (.returned value) ∧
-      step runtime target dstNext = .done [.evReturn value] (.returned value) := by
-  let start := (State.initial entry process args).withRegs regs
-  have fromStep : step runtime source start = execTerm runtime source start
-      (.condBr condition yes.beforeEdge no.beforeEdge) := by
-    simp only [step, show start.currentModule = entry.modAtom from rfl,
-      show start.frame.point.pc = entry.pc from rfl, rows.before, exec]
-  have toStep : step runtime target start = execTerm runtime target start
-      (.condBr condition yes.afterEdge no.afterEdge) := by
-    simp only [step, show start.currentModule = entry.modAtom from rfl,
-      show start.frame.point.pc = entry.pc from rfl, rows.after, exec]
-  have testRead : condition.read start.frame.regs = some (.bool flag) := test
-  change ∃ value srcNext dstNext,
-    step runtime source start = .next [] srcNext ∧ step runtime target start = .next [] dstNext ∧
-    step runtime source srcNext = .done [.evReturn value] (.returned value) ∧
-    step runtime target dstNext = .done [.evReturn value] (.returned value)
-  simp only [fromStep, toStep, execTerm, testRead]
-  cases flag
-  · exact rows.noRows.steps runtime process regs preserved
-  · exact rows.yesRows.steps runtime process regs preserved
-
-/-- A shared, nonthrowing Float type test computes the branch selector from
-a boxed argument. The selector's fresh slot leaves all entry arguments readable. -/
-structure EntryRows (source target : Program) (entry : Point) (arity : Nat)
-    (tested : Operand) (selector : Nat) (yes no : Arm) : Prop where
-  available : OperandAvailable arity tested
-  fresh : arity ≤ selector
-  before : (source.blocks entry.modAtom)[entry.pc]? = some (.prim ⟨.isFloat, [tested], [selector], none⟩)
-  after : (target.blocks entry.modAtom)[entry.pc]? = some (.prim ⟨.isFloat, [tested], [selector], none⟩)
-  branch : BranchRows source target { entry with pc := entry.pc + 1 } arity (.param (selector + 1)) yes no
-
-/-- Check lowered rows for each callable export of a function-row replacement. -/
-structure Checked (source target : Program) : Prop where
-  exports : target.exports = source.exports
-  signatures : funSignatures target.funs = funSignatures source.funs
-  atoms : target.atomTable = source.atomTable
-  rows : ∀ call : ExportedCall, ∀ entry, call.entry source = some entry →
-    ∃ tested selector yes no, EntryRows source target entry call.args.length tested selector yes no
-
-private theorem EntryRows.prefix {World : Type} (runtime : Runtime World)
-    {source target : Program} {entry : Point} {args : List FullVal}
-    {tested : Operand} {selector : Nat} {yes no : Arm}
-    (rows : EntryRows source target entry args.length tested selector yes no) (process : Process World) :
-    let start := State.initial entry process args
-    ∃ (regs : RegFile) (flag : Bool),
-      (∀ slot, slot < args.length → regs slot = args[slot]?) ∧ regs selector = some (.bool flag) ∧
-      step runtime source start = .next [] ((State.initial { entry with pc := entry.pc + 1 } process args).withRegs regs) ∧
-      step runtime target start = .next [] ((State.initial { entry with pc := entry.pc + 1 } process args).withRegs regs) := by
-  obtain ⟨value, read⟩ := operand_read (regs := fun slot => args[slot]?) (fun _ _ => rfl) rows.available
-  let flag := match value with | .floatBits _ => true | _ => false
-  let regs := RegFile.write (fun slot => args[slot]?) selector (.bool flag)
-  have evaluated : Prim.eval runtime entry.modAtom process .isFloat [value] =
-      .values [.bool flag] process := by
-    cases value <;> rfl
-  have next : execPrim runtime (State.initial entry process args) ⟨.isFloat, [tested], [selector], none⟩ =
-      .next [] ((State.initial { entry with pc := entry.pc + 1 } process args).withRegs regs) := by
-    simp [execPrim, State.currentModule, State.initial, read, evaluated, bindResults,
-      State.advance, State.atPc, State.withRegs, regs]
-  refine ⟨regs, flag, fun slot h => ?_, by simp [regs, RegFile.write], ?_, ?_⟩
-  · have different : selector ≠ slot := Nat.ne_of_gt (Nat.lt_of_lt_of_le h rows.fresh)
-    simp [regs, RegFile.write, different]
-  · simpa only [step, State.initial, State.currentModule, rows.before, exec] using next
-  · simpa only [step, State.initial, State.currentModule, rows.after, exec] using next
-
-private theorem EntryRows.finite {World : Type} (runtime : Runtime World)
-    {source target : Program} {entry : Point} {args : List FullVal}
-    {tested : Operand} {selector : Nat} {yes no : Arm}
-    (rows : EntryRows source target entry args.length tested selector yes no) (process : Process World) :
-    ObservableTraceRefines (executionTraces runtime target (State.initial entry process args))
-      (executionTraces runtime source (State.initial entry process args)) := by
-  intro observed ⟨trace, ⟨fuel, equal⟩, projection⟩
-  refine ⟨trace, ⟨fuel, ?_⟩, projection⟩
-  obtain ⟨regs, flag, preserved, tested, before, after⟩ := rows.prefix runtime process
-  obtain ⟨_, _, _, src, dst, srcReturn, dstReturn⟩ := rows.branch.steps runtime process regs preserved tested
-  cases fuel with
-  | zero => exact equal
-  | succ fuel =>
-    cases fuel with
-    | zero => simpa only [TracedStep.run, before, after, List.nil_append] using equal
-    | succ fuel =>
-      cases fuel <;>
-        simpa only [TracedStep.run, before, after, List.nil_append, src, dst, srcReturn, dstReturn] using equal
-
-private theorem EntryRows.infinite {World : Type} (runtime : Runtime World)
-    {source target : Program} {entry : Point} {args : List FullVal}
-    {tested : Operand} {selector : Nat} {yes no : Arm}
-    (rows : EntryRows source target entry args.length tested selector yes no) (process : Process World) :
-    InfiniteTraceRefinesAt (step runtime target) (step runtime source)
-      (State.initial entry process args) (State.initial entry process args) := by
-  intro states events ⟨start, steps⟩
-  obtain ⟨regs, flag, preserved, tested, _, after⟩ := rows.prefix runtime process
-  obtain ⟨_, _, _, _, moved, _, ret⟩ := rows.branch.steps runtime process regs preserved tested
-  have first := steps 0
-  rw [start, after] at first
-  injection first with _ entered
-  have second := steps 1
-  rw [← entered, moved] at second
-  injection second with _ landed
-  have third := steps 2
-  rw [← landed, ret] at third
-  cases third
-
-theorem Checked.sound {World : Type} (runtime : Runtime World)
-    {source target : Program} {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
-    (checks : Checked source target) (lowered : CoreToFullSsa.program core external = some target) :
-    ProgramPipelineSound runtime source target where
-  exports := fun call => by simp only [ExportedCall.entry, checks.exports]
-  signatures := checks.signatures
-  atoms := checks.atoms
-  finite := by
-    intro _ call process t s _ targetEntry sourceEntry
-    have entry : call.entry target = call.entry source := by simp only [ExportedCall.entry, checks.exports]
-    rw [entry, sourceEntry] at targetEntry
-    cases Option.some.inj targetEntry
-    obtain ⟨tested, selector, yes, no, rows⟩ := checks.rows call t sourceEntry
-    exact rows.finite runtime process
-  infinite := by
-    intro _ call process t s _ targetEntry sourceEntry
-    have entry : call.entry target = call.entry source := by simp only [ExportedCall.entry, checks.exports]
-    rw [entry, sourceEntry] at targetEntry
-    cases Option.some.inj targetEntry
-    obtain ⟨tested, selector, yes, no, rows⟩ := checks.rows call t sourceEntry
-    exact rows.infinite runtime process
-  preemption := fun _ _ => ⟨preemption_of_core_lowering lowered runtime⟩
-
-end BeamcProofs.Opt.Extracted.FinishBranchForwarding
 
 namespace BeamcProofs.Opt.Extracted.OptimizerPrefix
 
@@ -346,15 +116,15 @@ structure BranchRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten 
   cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
   forwardedLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some forwardedCode
   resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
-  branch : FinishBranchForwarding.Checked cleanedCode forwardedCode
+  branch : StaticCfg.Cfg cleanedCode forwardedCode
   first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
     Nonempty (Cleanup.StaticInput p i phases external source)
   last : rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
     Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external forwardedCode)
 
 /-- Exact lowered programs around the recorded rematerialization and
-the cleanup that follows it. The latter can remove the old literal using
-the same symbolic return expression. -/
+the cleanup that follows it. The inserted literals and each operand
+substitution have a checked local transfer; cleanup uses its production proof. -/
 structure RematRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten g : ssa.SsaFunction)
     (external : Exports) (source : Program) where
   cleanedCode : Program
@@ -363,12 +133,11 @@ structure RematRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten g
   cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
   rematLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some rematCode
   resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
-  remat : FinishRematConsts.Checked cleanedCode rematCode
+  remat : StaticCfg.Cfg cleanedCode rematCode
   first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
     Nonempty (Cleanup.StaticInput p i phases external source)
-  last : FinishRematConsts.Checked rematCode resultCode ∨
-    (rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
-      Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external rematCode))
+  last : rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
+    Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external rematCode)
 
 /-- Check each recorded row against the no-edit, forwarding, or
 rematerialization proof at its actual pass boundaries. -/
@@ -442,23 +211,25 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
       exact row.resultLowered
     have lastStage : ProductionOptStage contract row.forwardedCode row.resultCode :=
       cleanup_stage (Cleanup.replace_selected selected _) last row.forwardedLowered after outside row.last
+    have forwardedStage : ProductionOptStage contract row.cleanedCode row.forwardedCode :=
+      row.branch.stage row.cleanedLowered row.forwardedLowered
     exact ⟨row.resultCode, row.resultLowered, ⟨fun runtime valid =>
       (firstStage.sound runtime valid).trans
-        ((row.branch.sound runtime row.forwardedLowered).trans (lastStage.sound runtime valid))⟩⟩
+        ((forwardedStage.sound runtime valid).trans (lastStage.sound runtime valid))⟩⟩
 
   · have firstStage : ProductionOptStage contract source row.cleanedCode :=
       cleanup_stage selected first before row.cleanedLowered outside row.first
-    have finalStage : ProductionOptStage contract row.rematCode row.resultCode := by
-      rcases row.last with pure | cleanup
-      · exact ⟨fun runtime _ => pure.sound runtime row.resultLowered⟩
-      · have after : CoreToFullSsa.program (replaceFunction (replaceFunction p i rewritten) i g) external =
-            some row.resultCode := by
-          rw [Cleanup.replace_twice]
-          exact row.resultLowered
-        exact cleanup_stage (Cleanup.replace_selected selected _) last row.rematLowered after outside cleanup
+    have rematStage : ProductionOptStage contract row.cleanedCode row.rematCode :=
+      row.remat.stage row.cleanedLowered row.rematLowered
+    have after : CoreToFullSsa.program (replaceFunction (replaceFunction p i rewritten) i g) external =
+        some row.resultCode := by
+      rw [Cleanup.replace_twice]
+      exact row.resultLowered
+    have lastStage : ProductionOptStage contract row.rematCode row.resultCode :=
+      cleanup_stage (Cleanup.replace_selected selected _) last row.rematLowered after outside row.last
     exact ⟨row.resultCode, row.resultLowered, ⟨fun runtime valid =>
       (firstStage.sound runtime valid).trans
-        ((row.remat.sound runtime row.rematLowered).trans (finalStage.sound runtime valid))⟩⟩
+        ((rematStage.sound runtime valid).trans (lastStage.sound runtime valid))⟩⟩
 
 private theorem sweep_stage {contract : ProgramPassContract} {initial : opt.OptRun}
     {p : ssa.SsaProgram} {i : Usize} {external : Exports} {source : Program}

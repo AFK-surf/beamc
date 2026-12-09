@@ -10,7 +10,7 @@ import BeamcProofs.Opt.Extracted.UnboxStaticReplay
 set_option Elab.async false
 set_option maxHeartbeats 3000000
 
-namespace BeamcProofs.Opt.Extracted.SroaPhis
+namespace BeamcProofs.Opt.Extracted.StaticCfg
 
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound Gvn
 open ViewLock (FrameRel Related LockStep)
@@ -71,8 +71,23 @@ structure SplitEdge (layout : PcLayout) (view : RegisterView) (point : Point)
     ∃ sv, readArguments sr source.arguments = some sv ∧
       view ⟨point.modAtom, source.target⟩ (writeArguments tr tv) (writeArguments sr sv)
 
-/-- Check against the real lowered code. Only the tuple-building row,
-phi edge and removed projection use specialized transfer rules. -/
+/-- A literal inserted directly before a return. The fresh register's value
+is available only after the inserted row actually runs. -/
+structure ReturnCopy (layout : PcLayout) (view : RegisterView) (target : Program)
+    (point : Point) (operands : List Operand) where
+  dst : Nat
+  value : FullVal
+  result : List Operand
+  literal : (target.blocks point.modAtom)[layout point.modAtom point.pc]? =
+    some (.prim ⟨.move, [.constant value], [dst], none⟩)
+  returned : (target.blocks point.modAtom)[layout point.modAtom point.pc + 1]? =
+    some (.control (.retMany result))
+  write : ∀ tr sr, view point tr sr → view point (tr.write dst value) sr
+  read : ∀ tr sr, view point tr sr → tr dst = some value →
+    ∀ values, result.mapM (Operand.read tr) = some values → operands.mapM (Operand.read sr) = some values
+
+/-- Check against the real lowered code. Retained rows use the ordinary
+evaluator with relocated PCs and substituted operands. -/
 inductive Row (layout : PcLayout) (view : RegisterView) (target : Program) (point : Point) : Block → Prop
   | retained {row : Block} (read : Operand → Operand) (checks : Retained layout view point read row)
       (emitted : (target.blocks point.modAtom)[layout point.modAtom point.pc]? =
@@ -96,6 +111,15 @@ inductive Row (layout : PcLayout) (view : RegisterView) (target : Program) (poin
         input.read sr = some (.tuple values) ∧ values[index]? = some value ∧
         view ⟨point.modAtom, point.pc + 1⟩ tr (sr.write dst value)) :
       Row layout view target point (.prim ⟨.tupleGet index, [input], [dst], none⟩)
+  | literal {dst : Nat} {value : FullVal}
+      (emitted : (target.blocks point.modAtom)[layout point.modAtom point.pc]? =
+        some (.prim ⟨.move, [.constant value], [dst], none⟩))
+      (fallthrough : layout point.modAtom (point.pc + 1) = layout point.modAtom point.pc + 1)
+      (write : ∀ tr sr, view point tr sr →
+        view ⟨point.modAtom, point.pc + 1⟩ (tr.write dst value) (sr.write dst value)) :
+      Row layout view target point (.prim ⟨.move, [.constant value], [dst], none⟩)
+  | returnCopy {operands : List Operand} (copy : ReturnCopy layout view target point operands) :
+      Row layout view target point (.control (.retMany operands))
 
 /-- A static CFG match for one recorded round. Entries are in the same
 register view, and all checked transfers stay within that view. -/
@@ -203,10 +227,62 @@ private theorem SplitEdge.matches {layout : PcLayout} {view : RegisterView} {s t
     exact paired.jump runtime (by simp only [relocated, PcLayout.point, rule.destination, State.currentModule])
       regs nofun (paired.pc ▸ rule.direction)
 
+private def Cfg.PendingReturn (cfg : Cfg source target) (s t : State World) : Prop :=
+  ∃ (operands : List Operand) (copy : ReturnCopy cfg.layout cfg.view target s.frame.point operands),
+    CoreToFullSsa.codeAt source s = some (.control (.retMany operands)) ∧
+    t.frame.point.pc = cfg.layout s.currentModule s.frame.point.pc + 1 ∧
+    t.frame.regs copy.dst = some copy.value ∧
+    Pair cfg.layout cfg.view s (t.atPc (cfg.layout s.currentModule s.frame.point.pc))
+
+private def Cfg.TargetMove (cfg : Cfg source target) (runtime : Runtime World) (s t : State World) : Prop :=
+  ∃ dst value, step runtime target t = .next [] (t.advance.withRegs (t.frame.regs.write dst value)) ∧
+    cfg.PendingReturn s (t.advance.withRegs (t.frame.regs.write dst value)) ∧
+    t.frame.point.pc < (target.blocks t.currentModule).size
+
+private theorem Cfg.copy_move (runtime : Runtime World) {s t : State World}
+    (paired : Pair cfg.layout cfg.view s t) {operands : List Operand}
+    (atSource : CoreToFullSsa.codeAt source s = some (.control (.retMany operands)))
+    (copy : ReturnCopy cfg.layout cfg.view target s.frame.point operands) :
+    cfg.TargetMove runtime s t := by
+  have atTarget := cfg.targetRow paired copy.literal
+  refine ⟨copy.dst, copy.value, ?_, ⟨operands, copy, atSource, ?_, ?_, ?_⟩, ?_⟩
+  · change (match CoreToFullSsa.codeAt target t with
+      | none => TracedStep.stuck
+      | some row => exec runtime target t row) = _
+    rw [atTarget]
+    rfl
+  · simpa only [State.advance, State.withRegs, State.atPc] using congrArg (· + 1) paired.pc
+  · simp [State.advance, State.withRegs, State.atPc, RegFile.write]
+  · rw [← paired.pc]
+    exact (paired.withRegs (copy.write _ _ paired.frame.regs) :
+      Pair cfg.layout cfg.view s (t.withRegs (t.frame.regs.write copy.dst copy.value)))
+  · exact (Array.getElem?_eq_some_iff.mp (show (target.blocks t.currentModule)[t.frame.point.pc]? = _ from atTarget)).1
+
+private theorem Cfg.pending_match (runtime : Runtime World) {s t : State World}
+    (pending : cfg.PendingReturn s t) :
+    Match cfg.layout cfg.view (step runtime source s) (step runtime target t) := by
+  obtain ⟨operands, copy, atSource, pc, written, paired⟩ := pending
+  have atTarget : CoreToFullSsa.codeAt target t = some (.control (.retMany copy.result)) := by
+    have sameModule : t.currentModule = s.currentModule := paired.module
+    change (target.blocks t.currentModule)[t.frame.point.pc]? = _
+    rw [sameModule, pc]
+    exact copy.returned
+  change Match cfg.layout cfg.view
+    (match CoreToFullSsa.codeAt source s with | none => .stuck | some row => exec runtime source s row)
+    (match CoreToFullSsa.codeAt target t with | none => .stuck | some row => exec runtime target t row)
+  rw [atSource, atTarget]
+  simp only [exec, execTerm]
+  cases found : copy.result.mapM (Operand.read t.frame.regs) with
+  | none => exact ViewLock.LockStep.stuck _
+  | some results =>
+    rw [copy.read _ _ paired.frame.regs written results found]
+    exact paired.returnValues paired.plain results
+
 private theorem Cfg.local_match {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World) {s t : State World}
     (paired : Pair cfg.layout cfg.view s t) :
     Match cfg.layout cfg.view (step runtime source s) (step runtime target t) ∨
+    cfg.TargetMove runtime s t ∨
     ∃ value dst, step runtime source s = .next [] (s.advance.withRegs (s.frame.regs.write dst value)) ∧
       Pair cfg.layout cfg.view (s.advance.withRegs (s.frame.regs.write dst value)) t := by
   cases atSource : (source.blocks s.currentModule)[s.frame.point.pc]? with
@@ -269,6 +345,7 @@ private theorem Cfg.local_match {core : BeamcCore.Opt.ssa.SsaProgram} {external 
           · exact left.matches runtime paired
     | @projection input index dst samePc read =>
       right
+      right
       obtain ⟨values, value, original, element, regs⟩ := read _ _ paired.frame.regs
       refine ⟨value, dst, ?_, ⟨⟨?_, paired.frame.module, regs, paired.frame.handlers,
         paired.frame.targetHandlers⟩, paired.stack, paired.process, paired.saved, paired.savedTarget⟩⟩
@@ -279,70 +356,98 @@ private theorem Cfg.local_match {core : BeamcCore.Opt.ssa.SsaProgram} {external 
         rfl
       · simpa only [relocated, State.advance, State.withRegs, State.atPc, PcLayout.point, samePc] using paired.frame.point
 
+    | @literal dst value emitted fallthrough write =>
+      left
+      have atTarget := cfg.targetRow paired emitted
+      change Match cfg.layout cfg.view
+        (match CoreToFullSsa.codeAt source s with | none => .stuck | some row => exec runtime source s row)
+        (match CoreToFullSsa.codeAt target t with | none => .stuck | some row => exec runtime target t row)
+      rw [show CoreToFullSsa.codeAt source s = _ from atSource, atTarget]
+      change [] = [] ∧ Pair cfg.layout cfg.view
+        (s.advance.withRegs (s.frame.regs.write dst value))
+        (t.advance.withRegs (t.frame.regs.write dst value))
+      exact ⟨rfl, by
+        simpa only [State.advance, State.withRegs, State.atPc] using
+          paired.goto (pc := s.frame.point.pc + 1) (pc' := t.frame.point.pc + 1)
+            (by simp only [relocated, PcLayout.point, paired.pc, State.currentModule, fallthrough])
+            (write _ _ paired.frame.regs) nofun⟩
+    | returnCopy copy => exact .inr (.inl (cfg.copy_move runtime paired atSource copy))
+
 private theorem Cfg.replay {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World)
-    {s t : State World} (paired : Pair cfg.layout cfg.view s t) :
+    {s t : State World} (paired : Pair cfg.layout cfg.view s t ∨ cfg.PendingReturn s t) :
     ∃ n ready, Segment (step runtime source) s n [] ready ∧
-      Match cfg.layout cfg.view (step runtime source ready) (step runtime target t) := by
+      (Match cfg.layout cfg.view (step runtime source ready) (step runtime target t) ∨ cfg.TargetMove runtime ready t) := by
   have replay (fuel : Nat) : ∀ {s t : State World}, Pair cfg.layout cfg.view s t →
       (source.blocks s.currentModule).size - s.frame.point.pc ≤ fuel →
       ∃ n ready, Segment (step runtime source) s n [] ready ∧
-        Match cfg.layout cfg.view (step runtime source ready) (step runtime target t) := by
+        (Match cfg.layout cfg.view (step runtime source ready) (step runtime target t) ∨ cfg.TargetMove runtime ready t) := by
     induction fuel with
     | zero =>
       intro s t related bound
       have empty : (source.blocks s.currentModule)[s.frame.point.pc]? = none :=
         Array.getElem?_eq_none (by omega)
       have absent := cfg.targetRow related (cfg.outside s.frame.point empty)
-      exact ⟨0, s, .nil _, by
-        change Match cfg.layout cfg.view (step runtime source s)
-          (match CoreToFullSsa.codeAt target t with | none => .stuck | some row => exec runtime target t row)
-        rw [absent]
-        exact ViewLock.LockStep.stuck _⟩
+      refine ⟨0, s, .nil _, .inl ?_⟩
+      change Match cfg.layout cfg.view (step runtime source s)
+        (match CoreToFullSsa.codeAt target t with | none => .stuck | some row => exec runtime target t row)
+      rw [absent]
+      exact ViewLock.LockStep.stuck _
     | succ fuel ih =>
       intro s t related bound
-      rcases cfg.local_match lowered runtime related with lock | ⟨value, dst, quiet, next⟩
-      · exact ⟨0, s, .nil _, lock⟩
+      rcases cfg.local_match lowered runtime related with lock | copy | ⟨_, _, quiet, next⟩
+      · exact ⟨0, s, .nil _, .inl lock⟩
+      · exact ⟨0, s, .nil _, .inr copy⟩
       · obtain ⟨n, ready, segment, lock⟩ := ih next (by
           change (source.blocks s.currentModule).size - (s.frame.point.pc + 1) ≤ fuel
           omega)
         exact ⟨n + 1, ready, .cons quiet segment, lock⟩
-  exact replay _ paired (Nat.le_refl _)
+  rcases paired with entry | copied
+  · exact replay _ entry (Nat.le_refl _)
+  · exact ⟨0, s, .nil _, .inl (cfg.pending_match runtime copied)⟩
 
 private def Cfg.simulation (cfg : Cfg source target) {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     (lowered : CoreToFullSsa.program core external = some source) (runtime : Runtime World) :
     StutteringSimulation (step runtime target) (step runtime source) where
-  related := fun t s => Pair cfg.layout cfg.view s t
-  rank := fun _ _ => 0
+  related := fun t s => Pair cfg.layout cfg.view s t ∨ cfg.PendingReturn s t
+  rank := fun t _ => (target.blocks t.currentModule).size - t.frame.point.pc
   continuing := by
     intro t s paired output next ran
-    obtain ⟨n, ready, silentPath, lock⟩ := cfg.replay lowered runtime paired
-    rw [ran] at lock
-    generalize found : step runtime source ready = result at lock
-    cases result <;> simp only [Match, LockStep] at lock
-    case next trace state =>
-      have kept : Segment (step runtime source) ready 1 trace state := by
-        simpa only [List.append_nil] using Segment.cons found (.nil state)
-      simpa only [List.nil_append] using
-        (show ∃ n trace s', Segment (step runtime source) s n ([] ++ trace) s' ∧
-          Pair cfg.layout cfg.view s' next ∧ eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
-          (n = 0 → 0 < 0) from ⟨n + 1, trace, state, silentPath.append kept, lock.2, lock.1, by omega⟩)
+    obtain ⟨n, ready, silentPath, lock | ⟨dst, value, quiet, landed, inside⟩⟩ := cfg.replay lowered runtime paired
+    · rw [ran] at lock
+      generalize found : step runtime source ready = result at lock
+      cases result <;> simp only [Match, LockStep] at lock
+      case next trace state =>
+        have kept : Segment (step runtime source) ready 1 trace state := by
+          simpa only [List.append_nil] using Segment.cons found (.nil state)
+        refine ⟨n + 1, trace, state, ?_, .inl lock.2, lock.1, by omega⟩
+        simpa only [List.nil_append] using silentPath.append kept
+    · rw [quiet] at ran
+      cases ran
+      exact ⟨n, [], ready, silentPath, .inr landed, rfl, fun _ => by
+        change (target.blocks t.currentModule).size - (t.frame.point.pc + 1) <
+          (target.blocks t.currentModule).size - t.frame.point.pc
+        omega⟩
   finished := by
     intro t s paired output final ran
-    obtain ⟨n, ready, silentPath, lock⟩ := cfg.replay lowered runtime paired
-    rw [ran] at lock
-    generalize found : step runtime source ready = result at lock
-    cases result <;> simp only [Match, LockStep] at lock
-    case done trace result =>
-      exact ⟨n, [], trace, ready, silentPath, lock.2 ▸ found, lock.1⟩
+    obtain ⟨n, ready, silentPath, lock | ⟨_, _, quiet, _, _⟩⟩ := cfg.replay lowered runtime paired
+    · rw [ran] at lock
+      generalize found : step runtime source ready = result at lock
+      cases result <;> simp only [Match, LockStep] at lock
+      case done trace result =>
+        exact ⟨n, [], trace, ready, silentPath, lock.2 ▸ found, lock.1⟩
+    · rw [quiet] at ran
+      cases ran
   suspended := by
     intro t s paired output next ran
-    obtain ⟨n, ready, silentPath, lock⟩ := cfg.replay lowered runtime paired
-    rw [ran] at lock
-    generalize found : step runtime source ready = result at lock
-    cases result <;> simp only [Match, LockStep] at lock
-    case blocked trace state =>
-      exact ⟨n, [], trace, ready, state, silentPath, found, lock.2, lock.1⟩
+    obtain ⟨n, ready, silentPath, lock | ⟨_, _, quiet, _, _⟩⟩ := cfg.replay lowered runtime paired
+    · rw [ran] at lock
+      generalize found : step runtime source ready = result at lock
+      cases result <;> simp only [Match, LockStep] at lock
+      case blocked trace state =>
+        exact ⟨n, [], trace, ready, state, silentPath, found, .inl lock.2, lock.1⟩
+    · rw [quiet] at ran
+      cases ran
 
 theorem Cfg.stage (cfg : Cfg source target) {contract : ProgramPassContract} {p q : BeamcCore.Opt.ssa.SsaProgram}
     {external : Exports} (before : CoreToFullSsa.program p external = some source)
@@ -363,8 +468,16 @@ theorem Cfg.stage (cfg : Cfg source target) {contract : ProgramPassContract} {p 
       · cases sourceEntry
     · cases sourceEntry
   obtain ⟨pc, found, rfl⟩ := entry
-  exact ⟨⟨rfl, rfl, cfg.exportEntry _ _ _ _ found call.args, rfl, rfl⟩,
+  exact .inl ⟨⟨rfl, rfl, cfg.exportEntry _ _ _ _ found call.args, rfl, rfl⟩,
     ⟨false, .nil, nofun⟩, rfl, by simp [State.initial], by simp [State.initial]⟩
+
+end BeamcProofs.Opt.Extracted.StaticCfg
+
+namespace BeamcProofs.Opt.Extracted.SroaPhis
+
+open BeamcProofs.Spec FullMachine FullSsa FullPassSound
+
+variable {source target : Program}
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 
@@ -380,7 +493,7 @@ inductive CheckedHistory {fi : Usize} {p : ssa.SsaProgram} {facts : opt.facts.Fa
       (earlier : CheckedHistory external source prior mid)
       (before : CoreToFullSsa.program q external = some mid)
       (after : CoreToFullSsa.program r external = some target)
-      (check : Cfg mid target) :
+      (check : StaticCfg.Cfg mid target) :
       CheckedHistory external source (.append prior round advance) target
 
 theorem CheckedHistory.stage {contract : ProgramPassContract} {fi : Usize}
