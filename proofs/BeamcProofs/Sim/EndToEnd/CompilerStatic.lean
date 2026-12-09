@@ -1,5 +1,7 @@
 import BeamcProofs.Sim.EndToEnd.CompilerSource
 import BeamcProofs.Opt.Extracted.OptimizerRejection
+import BeamcProofs.Opt.Extracted.OptimizerAdoption
+import BeamcProofs.Opt.Extracted.ClosedCodeRegion
 import BeamcProofs.Sim.MachToIsa.A64Reds
 import BeamcProofs.Sim.MachToIsa.X86Reds
 
@@ -15,9 +17,17 @@ open Spec.Mach (LTS)
 open BeamToSsa
 open BeamcProofs.Opt.Extracted
 
+/-- The chosen optimizer output is itself linked and representable at the
+program supplied to native instruction selection. -/
+def LinkedCompilerOutput (q : ssa.SsaProgram) (target : FullSsa.Program) : Prop :=
+  ∃ (external : Exports) (optimized : LiftSsaExt.Program),
+    LiftSsaExt.program q external = some optimized ∧
+      LiftVertical.Representable optimized ∧ LiftVertical.project optimized = target
+
 /-- Check the optimizer result at the exact linked lift. For reference input,
 `VerifiedOptimizerRun.of_optimize_program_plain_static` supplies the verified run.
-Rejection covers either representable arm of the production linker. -/
+Rejection covers either representable arm of the production linker. The
+adoption case checks the linked rows used by the selected invocation. -/
 inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
     (p : ssa.SsaProgram) (plan : witness.ProgramWitness) (q : ssa.SsaProgram)
     (external : Exports) (lifted : LiftSsaExt.Program) (target : FullSsa.Program)
@@ -32,25 +42,40 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (after : LiftSsaExt.program q external = some optimized)
       (projected : LiftVertical.project optimized = target)
       (entry : start = finish)
+  | adopted {stats : opt.OptStats}
+      (run : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
+      (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats, ∀ {input},
+        ScalarRounds.ReachedFinish execution.prepared input →
+        ∃ adoption : OptimizerPrefix.FinishAdoption input plan,
+          ∃ optimized, LiftSsaExt.program adoption.candidate.p external = some optimized ∧
+            LiftVertical.Representable optimized ∧ LiftVertical.project optimized = target)
+      (representable : LiftVertical.Representable lifted)
+      (region : ClosedCodeRegion (LiftVertical.project lifted) target)
+      (initial : region.Starts start)
+      (entry : start = finish)
 
-/-- Recover the plain production invocation and its refinement without
+/-- Recover the linked output of the plain production invocation without
 importing the proofs that constructed the verified optimizer certificate. -/
-theorem CheckedCompilerOptimization.refines {World : Type} {runtime : Runtime World}
+theorem CheckedCompilerOptimization.linked_refines {World : Type} {runtime : Runtime World}
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {q : ssa.SsaProgram}
     {external : Exports} {lifted : LiftSsaExt.Program} {target : FullSsa.Program}
     {start finish : State World} (linked : LiftSsaExt.program p external = some lifted)
     (optimization : CheckedCompilerOptimization runtime p plan q external lifted target start finish) :
-    opt.optimize_program p plan = ok (.Ok q) ∧ LiftVertical.Representable lifted ∧
+    opt.optimize_program p plan = ok (.Ok q) ∧ LinkedCompilerOutput q target ∧
+      LiftVertical.Representable lifted ∧
       ForwardRewrite.Refines runtime (LiftVertical.project lifted) target start finish := by
   cases optimization with
   | verified before run =>
     obtain ⟨representable, projection⟩ := LiftVertical.linked_project_eq linked before
-    refine ⟨?_, representable, projection.symm ▸ run.refines⟩
-    cases run.run with
-    | plain ran => exact ran
-    | withStats ran =>
-      rw [opt.optimize_program, ran, bind_ok]
-      rfl
+    have plain : opt.optimize_program p plan = ok (.Ok q) := by
+      cases run.run with
+      | plain ran => exact ran
+      | withStats ran =>
+        rw [opt.optimize_program, ran, bind_ok]
+        rfl
+    obtain ⟨_, afterExternal, _, _, _, lowered, _, _⟩ := run.linked
+    exact ⟨plain, ⟨afterExternal, .reference target, LiftSsaExt.program_reference lowered,
+      LiftVertical.reference_representable target, rfl⟩, representable, projection.symm ▸ run.refines⟩
   | rejected run checked representable after projected entry =>
     have plain : opt.optimize_program p plan = ok (.Ok q) := by
       rw [opt.optimize_program, run, bind_ok]
@@ -61,7 +86,28 @@ theorem CheckedCompilerOptimization.refines {World : Type} {runtime : Runtime Wo
     cases sameLink
     subst target
     subst finish
-    exact ⟨plain, representable, Pipeline.refines_refl runtime _ _⟩
+    exact ⟨plain, ⟨external, lifted, linked, representable, rfl⟩, representable,
+      Pipeline.refines_refl runtime _ _⟩
+  | adopted run checked representable region initial entry =>
+    have plain : opt.optimize_program p plan = ok (.Ok q) := by
+      rw [opt.optimize_program, run, bind_ok]
+      rfl
+    obtain ⟨optimized, after, afterCoverage, projection⟩ := OptimizerPrefix.output_of_adoption
+      (P := fun chosen => ∃ optimized, LiftSsaExt.program chosen external = some optimized ∧
+        LiftVertical.Representable optimized ∧ LiftVertical.project optimized = target) run checked
+    subst finish
+    exact ⟨plain, ⟨external, optimized, after, afterCoverage, projection⟩, representable,
+      region.refines initial⟩
+
+theorem CheckedCompilerOptimization.refines {World : Type} {runtime : Runtime World}
+    {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {q : ssa.SsaProgram}
+    {external : Exports} {lifted : LiftSsaExt.Program} {target : FullSsa.Program}
+    {start finish : State World} (linked : LiftSsaExt.program p external = some lifted)
+    (optimization : CheckedCompilerOptimization runtime p plan q external lifted target start finish) :
+    opt.optimize_program p plan = ok (.Ok q) ∧ LiftVertical.Representable lifted ∧
+      ForwardRewrite.Refines runtime (LiftVertical.project lifted) target start finish := by
+  obtain ⟨ran, _, representable, refined⟩ := optimization.linked_refines linked
+  exact ⟨ran, representable, refined⟩
 
 /-- The plan used by the extracted lifter determines the canonical BEAM
 source. Its linked output feeds the plain optimizer, whose exact result
@@ -87,13 +133,14 @@ theorem compiler_static_refines {World : Type} {isa : LTS} {abi : EventABI isa.S
     {native : EventState isa.St World} (initial : selected.represents finish native) :
     lift_program_functions beam liftPlan.ctx liftPlan.literals = ok (.Ok p.functions, p.literals) ∧
     opt.optimize_program p plan = ok (.Ok q) ∧
+    LinkedCompilerOutput q target ∧
     SelectedCanonicalRefinement selected native (LiftSourceNames.canonicalModules names raw) sourceStart := by
   obtain ⟨actual, actualPrepared, _, rows, _⟩ := LiftProgram.lift_program_tables compiled
   have samePlan := core.result.Result.Ok.inj (ok_injective (prepared.symm.trans actualPrepared))
   subst actual
-  obtain ⟨ran, representable, refined⟩ := optimization.refines liftedCode
+  obtain ⟨ran, output, representable, refined⟩ := optimization.linked_refines liftedCode
   have selectedLift := selected_lift_refines liftedCode representable refined selected initial
-  exact ⟨rows, ran, selectedLift.canonical representable projected agreement coverage⟩
+  exact ⟨rows, ran, output, selectedLift.canonical representable projected agreement coverage⟩
 
 /-- Specialize the compiler theorem to selected x86-64 machine code. -/
 abbrev compiler_static_x86_refines {World : Type} {code : List U8}
