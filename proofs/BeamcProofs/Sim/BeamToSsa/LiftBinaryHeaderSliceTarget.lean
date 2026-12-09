@@ -144,6 +144,11 @@ theorem target_padding (bits : BitSlice) (size : FullVal) (enough : 11 ≤ bits.
     AtPayload targetStep 7 7 4 9 (initial 0 (.bitstring bits) size) bits :=
   ⟨afterPadding bits size, pad_prefix bits size enough 0, rfl, rfl, rfl, rfl⟩
 
+private theorem eval_target_tail (process : Process Unit) (bits : BitSlice) (position : Nat) :
+    (Prim.bsTestTail 0).eval ClosureCall.runtime 31 (atCursor process bits position) [.matchCtx 0] =
+      .values [.bool (Nat.sub bits.bits.length position == 0)] (atCursor process bits position) := by
+  exact Prim.eval_bsTestTail_live ClosureCall.runtime 31 (ctx := ⟨bits, position⟩) rfl
+
 private theorem target_bits (bits : BitSlice) (size : FullVal) :
     TracedStep.run targetStep 14 (initial 0 (.bitstring bits) size) =
       returned (expected (.bitstring bits) size) := by
@@ -157,7 +162,7 @@ private theorem target_bits (bits : BitSlice) (size : FullVal) :
       conv_lhs => cbv
       simp only [fullPayload, within, ite_true]
       conv_lhs => cbv
-      simp only [done, ite_true]
+      simp only [eval_target_tail, done]
       conv_lhs => cbv
       simp only [expected, prefixFits, fullPayload, and_self, ite_true, payload_exact, acceptedValue, returned]
     · cases width : payloadWidth bits size with
@@ -178,7 +183,10 @@ private theorem target_bits (bits : BitSlice) (size : FullVal) :
           conv_lhs => cbv
           simp only [width, within, ite_true]
           conv_lhs => cbv
-          simp only [tail, ite_false]
+          have mismatch : (Nat.sub bits.bits.length (payloadEnd n) == 0) = false := by
+            simp
+            exact tail
+          simp only [eval_target_tail, mismatch]
           conv_lhs => cbv
           simp only [expected, prefixFits, fullPayload, and_false, ite_false, returned, rejectedValue]
         · conv_lhs => cbv

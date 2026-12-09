@@ -70,31 +70,132 @@ private def start (input context : ssa.ValId) : ssa.SsaInstr :=
   .Prim (alloc.vec.Vec.from [context] (by scalar_tac)) .BsStartMatch
     (alloc.vec.Vec.from [input] (by scalar_tac)) (some 2#u32)
 
-private def unitTest (unit : U32) (context flag : ssa.ValId) : ssa.SsaInstr :=
-  .Prim (alloc.vec.Vec.from [flag] (by scalar_tac)) (.BsTestUnit unit)
+private inductive BitGuard where
+  | unit (unit : U32)
+  | exact (width : U64)
+
+private def BitGuard.instruction (test : BitGuard) (context flag : ssa.ValId) : ssa.SsaInstr :=
+  let op := match test with
+    | .unit size => ssa.PrimOp.BsTestUnit size
+    | .exact width => ssa.PrimOp.BsTestTail width
+  .Prim (alloc.vec.Vec.from [flag] (by scalar_tac)) op
     (alloc.vec.Vec.from [context] (by scalar_tac)) none
 
-private def testEntry (b : ssa.SsaBlock) (unit : U32) (input context flag : ssa.ValId) : ssa.SsaBlock :=
+private def BitGuard.row (test : BitGuard) (context : FullSsa.Operand) (flag : Nat) :
+    LiftSsaExt.Block :=
+  match test with
+  | .unit size => .reference (.prim ⟨.bsEnsureAtLeast 0 size.val false, [context], [flag], none⟩)
+  | .exact width => .primitive (.bsTestTail width.val) [context] [flag] none
+
+private def testEntry (b : ssa.SsaBlock) (test : BitGuard) (input context flag : ssa.ValId) :
+    ssa.SsaBlock :=
   { b with
-    instrs := alloc.vec.Vec.from [start input context, unitTest unit context flag] (by scalar_tac)
+    instrs := alloc.vec.Vec.from [start input context, test.instruction context flag] (by scalar_tac)
     term := .Branch flag 1#u32 (alloc.vec.Vec.new _) 2#u32 (alloc.vec.Vec.new _) }
 
 private def returned (id : U32) (value : ssa.ValId) : ssa.SsaBlock :=
   ⟨id, alloc.vec.Vec.new _, alloc.vec.Vec.new _, .Return (alloc.vec.Vec.from [value] (by scalar_tac))⟩
 
-private def testFunction (f : ssa.SsaFunction) (b : ssa.SsaBlock) (unit : U32)
-    (input context flag aligned unaligned : ssa.ValId) : ssa.SsaFunction :=
+private def testFunction (f : ssa.SsaFunction) (b : ssa.SsaBlock) (test : BitGuard)
+    (input context flag yesValue noValue : ssa.ValId) : ssa.SsaFunction :=
   { f with
     blocks := alloc.vec.Vec.from
-      [testEntry b unit input context flag, returned 1#u32 aligned, returned 2#u32 unaligned]
+      [testEntry b test input context flag, returned 1#u32 yesValue, returned 2#u32 noValue]
       (by scalar_tac) }
+
+private def guardedProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (test : BitGuard) (input context flag yesValue noValue : ssa.ValId) : ssa.SsaProgram :=
+  { p with
+    functions := alloc.vec.Vec.from
+      [testFunction f b test input context flag yesValue noValue] (by scalar_tac) }
 
 /-- Start a live match context, test its remaining-bit alignment, and branch.
 A failed start reaches the failure return before the unit row can run. -/
 def binaryUnitProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (unit : U32) (input context flag aligned unaligned : ssa.ValId) : ssa.SsaProgram :=
-  { p with
-    functions := alloc.vec.Vec.from [testFunction f b unit input context flag aligned unaligned] (by scalar_tac) }
+  guardedProgram p f b (.unit unit) input context flag aligned unaligned
+
+/-- Start a live match context, test its exact remaining width, and branch. -/
+def binaryTestTailProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (width : U64) (input context flag matchesTail onMiss : ssa.ValId) : ssa.SsaProgram :=
+  guardedProgram p f b (.exact width) input context flag matchesTail onMiss
+
+private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (external : Exports) (test : BitGuard) (input context flag yesValue noValue : ssa.ValId) :
+    let core := guardedProgram p f b test input context flag yesValue noValue
+    let operand := CoreToFullSsa.operand b.params.val
+    let slot := CoreToFullSsa.slot b.params.val
+    let code := [
+      LiftSsaExt.Block.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 4⟩),
+      test.row (operand context) (slot flag),
+      .reference (.control (.condBr (operand flag) ⟨3, []⟩ ⟨4, []⟩)),
+      .reference (.control (.retMany [operand yesValue])),
+      .reference (.control (.retMany [operand noValue]))].toArray
+    ∃ tables rows,
+      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LinkedFunctionRows core ∧
+      ∀ pc, (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, pc⟩ = code[pc]? := by
+  intro core operand slot code
+  let entry := testEntry b test input context flag
+  let yes := returned 1#u32 yesValue
+  let no := returned 2#u32 noValue
+  let fn := testFunction f b test input context flag yesValue noValue
+  let link := CoreToFullSsa.programLink core
+  let initRow : LiftSsaExt.Block := .reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 4⟩)
+  let testRow := test.row (operand context) (slot flag)
+  let branchRow : LiftSsaExt.Block := .reference (.control (.condBr (operand flag) ⟨3, []⟩ ⟨4, []⟩))
+  let yesRow : LiftSsaExt.Block := .reference (.control (.retMany [operand yesValue]))
+  let noRow : LiftSsaExt.Block := .reference (.control (.retMany [operand noValue]))
+  have loweredStart : LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (start input context) link =
+      some initRow := rfl
+  have loweredTest :
+      LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (test.instruction context flag) link =
+        some testRow := by
+    cases test <;> rfl
+  have rejectedTest : CoreToFullSsa.instr fn 0 entry.params.val (test.instruction context flag) link =
+      none := by
+    cases test <;> rfl
+  have blocks : fn.blocks.val = [entry, yes, no] := rfl
+  have instrs : entry.instrs.val = [start input context, test.instruction context flag] := rfl
+  have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
+    simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, instrs, rejectedTest]
+  have loweredBranch : LiftSsaExt.termBlock fn 0 entry.params.val entry.term link =
+      some branchRow := rfl
+  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+      some [initRow, testRow, branchRow] := by
+    unfold_lift block
+    simp [instrs, loweredStart, loweredTest, loweredBranch]
+  have yesCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link yes =
+      some [yesRow] := rfl
+  have noCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link no =
+      some [noRow] := rfl
+  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code := by
+    simp [LiftSsaExt.function, blocks, entryCode, yesCode, noCode, code, initRow, testRow, branchRow, yesRow, noRow]
+  have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
+      (lowerBlock row offset).isSome := by
+    rcases offset with _ | _ | _ | _ | _ | offset
+    · cases Option.some.inj fetched
+      rfl
+    · change some testRow = some row at fetched
+      obtain rfl := Option.some.inj fetched
+      cases test <;> rfl
+    · cases Option.some.inj fetched
+      rfl
+    · cases Option.some.inj fetched
+      rfl
+    · cases Option.some.inj fetched
+      rfl
+    · have outside : code.size ≤ offset + 1 + 1 + 1 + 1 + 1 := by
+        change 5 ≤ _
+        omega
+      rw [Array.getElem?_eq_none outside] at fetched
+      cases fetched
+  obtain ⟨tables, installed, linked, covered, installedCode⟩ :=
+    singleton_extended_link (p := core) (f := fn) (external := external) rfl rejected lowered coverage
+  refine ⟨tables, installed, linked, (extended_representable_iff linked).mp covered, ?_⟩
+  intro pc
+  change (installed fn.mod_atom.val)[pc]? = code[pc]?
+  rw [installedCode]
 
 /-- The production Boolean row and its conditional branch are kept at
 distinct PC slots, and the two exits have the actual linked addresses. -/
@@ -116,55 +217,32 @@ theorem binary_unit_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ssa
         some (.reference (.control (.retMany [operand aligned]))) ∧
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
         some (.reference (.control (.retMany [operand unaligned]))) := by
-  intro core operand slot
-  let entry := testEntry b unit input context flag
-  let yes := returned 1#u32 aligned
-  let no := returned 2#u32 unaligned
-  let fn := testFunction f b unit input context flag aligned unaligned
-  let link := CoreToFullSsa.programLink core
-  let initRow : FullSsa.Block := .prim ⟨.bsStartMatch, [operand input], [slot context], some 4⟩
-  let testRow : FullSsa.Block :=
-    .prim ⟨.bsEnsureAtLeast 0 unit.val false, [operand context], [slot flag], none⟩
-  let branchRow : FullSsa.Block := .control (.condBr (operand flag) ⟨3, []⟩ ⟨4, []⟩)
-  let yesRow : FullSsa.Block := .control (.retMany [operand aligned])
-  let noRow : FullSsa.Block := .control (.retMany [operand unaligned])
-  have loweredStart : LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (start input context) link =
-      some (.reference initRow) := rfl
-  have loweredTest :
-      LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (unitTest unit context flag) link =
-        some (.reference testRow) := rfl
-  have rejectedTest : CoreToFullSsa.instr fn 0 entry.params.val (unitTest unit context flag) link =
-      none := rfl
-  have blocks : fn.blocks.val = [entry, yes, no] := rfl
-  have instrs : entry.instrs.val = [start input context, unitTest unit context flag] := rfl
-  have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
-    simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, instrs, rejectedTest]
-  have loweredBranch : LiftSsaExt.termBlock fn 0 entry.params.val entry.term link =
-      some (.reference branchRow) := rfl
-  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
-      some ([initRow, testRow, branchRow].map LiftSsaExt.Block.reference) := by
-    unfold_lift block
-    simp [instrs, loweredStart, loweredTest, loweredBranch]
-  have yesCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link yes =
-      some [.reference yesRow] := rfl
-  have noCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link no =
-      some [.reference noRow] := rfl
-  let code := ([initRow, testRow, branchRow, yesRow, noRow].map LiftSsaExt.Block.reference).toArray
-  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code := by
-    simp [LiftSsaExt.function, blocks, entryCode, yesCode, noCode, code]
-  have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
-      (lowerBlock row offset).isSome := by
-    dsimp only [code] at fetched
-    rw [List.getElem?_toArray, List.getElem?_map] at fetched
-    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp fetched
-    rfl
-  obtain ⟨tables, installed, linked, covered, installedCode⟩ :=
-    singleton_extended_link (p := core) (f := fn) (external := external) rfl rejected lowered coverage
-  have atPc (pc : Nat) : (LiftSsaExt.Program.extended tables installed).fetch ⟨f.mod_atom.val, pc⟩ =
-      code[pc]? := by
-    change (installed fn.mod_atom.val)[pc]? = code[pc]?
-    rw [installedCode]
-  exact ⟨tables, installed, linked, (extended_representable_iff linked).mp covered,
-    atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
+  obtain ⟨tables, rows, linked, covered, atPc⟩ :=
+    guarded_link p f b external (.unit unit) input context flag aligned unaligned
+  exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
+
+/-- Keep the extended tail test and both successors in the actual linked rows.
+A failed start targets the mismatch return directly. -/
+theorem binary_test_tail_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (external : Exports) (width : U64) (input context flag matchesTail onMiss : ssa.ValId) :
+    let core := binaryTestTailProgram p f b width input context flag matchesTail onMiss
+    let operand := CoreToFullSsa.operand b.params.val
+    let slot := CoreToFullSsa.slot b.params.val
+    ∃ tables rows,
+      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LinkedFunctionRows core ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
+        some (.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 4⟩)) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 1⟩ =
+        some (.primitive (.bsTestTail width.val) [operand context] [slot flag] none) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
+        some (.reference (.control (.condBr (operand flag) ⟨3, []⟩ ⟨4, []⟩))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 3⟩ =
+        some (.reference (.control (.retMany [operand matchesTail]))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
+        some (.reference (.control (.retMany [operand onMiss]))) := by
+  obtain ⟨tables, rows, linked, covered, atPc⟩ :=
+    guarded_link p f b external (.exact width) input context flag matchesTail onMiss
+  exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical

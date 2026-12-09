@@ -219,11 +219,8 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .bsSkipInteger unit, [context, .int size] =>
     (Prim.bsSkip unit).eval runtime caller process [context, .int size]
   | .bsSkipInteger _, [_, _] => .failed ⟨.error, .atom atomBadarg, .nil⟩ process
-  | .bsTestTail width, [context] =>
-    match (Spec.Prim.bsEnsure width none).eval runtime caller process [context] with
-    | .values _ next events => .values [.bool true] next events
-    | .failed _ next events => .values [.bool false] next events
-    | .malformed => .malformed
+  | .bsTestTail width, args =>
+    (Spec.Prim.bsTestTail width).eval runtime caller process args
   | .checkTimeout, [value] =>
     if (timeoutValue runtime value).isSome then .values [] process
     else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
@@ -1324,6 +1321,16 @@ theorem exec_reference_primitive (runtime : Runtime World) (p : Program)
     | values defs process events =>
       dsimp only
       cases FullSsa.bindResults s.frame.regs writes defs <;> rfl
+
+/-- The tail test uses the same reference Boolean operator in both machines. -/
+theorem exec_test_tail_primitive (runtime : Runtime World) (p : Program)
+    (code : FullSsa.Program) (s : State World) (width : Nat)
+    (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
+    exec runtime p s (.primitive (.bsTestTail width) args writes failure) =
+      FullSsa.exec runtime code s (.prim ⟨.bsTestTail width, args, writes, failure⟩) := by
+  calc
+    _ = exec runtime p s (.primitive (.reference (.bsTestTail width)) args writes failure) := rfl
+    _ = _ := exec_reference_primitive runtime p code s _ args writes failure
 
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match p with
