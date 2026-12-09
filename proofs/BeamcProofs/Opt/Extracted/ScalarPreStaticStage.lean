@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.CanonCmpsRefinement
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
+import BeamcProofs.Opt.Extracted.FinishRematConsts
 import BeamcProofs.Opt.Extracted.FoldLiteralStage
 import BeamcProofs.Opt.Extracted.SroaPhisProduction
 import BeamcProofs.Opt.Extracted.UnboxStaticReplay
@@ -192,5 +193,44 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
       outside checks.cleanupSecond
   exact ⟨fun runtime valid => (fold.sound runtime valid).trans
     ((first.sound runtime valid).trans ((unbox.sound runtime valid).trans (second.sound runtime valid)))⟩
+
+/-- A positive tuple-phi split on a forward return region. The checked
+return expression is preserved across the split and the trailing cleanup. -/
+structure PhiReturnChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) (external : Exports) where
+  beforePhis : replaceFunction phases.folded fi phases.firstClean = p
+  positive : phases.phiCount ≠ 0#u32
+  changed : phases.phiProgram ≠ p
+  unboxUnchanged : phases.unboxed = phases.phiProgram
+  sourceCode : Program
+  splitCode : Program
+  resultCode : Program
+  sourceLowered : CoreToFullSsa.program p external = some sourceCode
+  splitLowered : CoreToFullSsa.program phases.phiProgram external = some splitCode
+  resultLowered : CoreToFullSsa.program q external = some resultCode
+  splitReturns : FinishRematConsts.Checked sourceCode splitCode
+  cleanupReturns : FinishRematConsts.Checked splitCode resultCode
+
+inductive RecordedChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) (external : Exports) : Prop where
+  | full (checks : StaticInput phases external)
+  | phis (checks : PhiReturnChecks phases external)
+
+theorem RecordedChecks.stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    {phases : Execution p q fi facts next} {external : Exports}
+    (checked : RecordedChecks phases external) {source target : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc) :
+    ProductionOptStage contract source target := by
+  cases checked with
+  | full checks => exact ScalarPre.stage phases checks before after outside
+  | phis checks =>
+    have sourceEq := Option.some.inj (checks.sourceLowered.symm.trans before)
+    have targetEq := Option.some.inj (checks.resultLowered.symm.trans after)
+    exact sourceEq ▸ targetEq ▸ ⟨fun runtime _ =>
+      (checks.splitReturns.sound runtime checks.splitLowered).trans
+        (checks.cleanupReturns.sound runtime checks.resultLowered)⟩
 
 end BeamcProofs.Opt.Extracted.ScalarPre

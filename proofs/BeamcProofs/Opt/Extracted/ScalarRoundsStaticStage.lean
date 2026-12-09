@@ -117,7 +117,7 @@ structure RowChecks {round : U32} {before after : opt.OptRun} {fi : Usize}
   preLowered : CoreToFullSsa.program row.preProgram external = some preCode
   resultLowered : CoreToFullSsa.program after.p external = some resultCode
   pre : before.p ≠ row.preProgram → ∀ phases : ScalarPre.Execution before.p row.preProgram fi before.fx row.preFacts,
-    Nonempty (ScalarPre.StaticInput phases external)
+    ScalarPre.RecordedChecks phases external
   speculate : round = 1#u32 → NoLoopEdits row.preRun fi
   post : row.specialized.p ≠ after.p →
     ∀ phases : ScalarPost.Execution row.specialized.p after.p fi row.specialized.fx after.fx,
@@ -140,8 +140,7 @@ private theorem row_stage {contract : ProgramPassContract}
   have pre : ProductionOptStage contract source checked.preCode := by
     by_cases same : before.p = row.preProgram
     · exact .ofIdentity contract (Option.some.inj ((same ▸ lowered).symm.trans checked.preLowered))
-    · obtain ⟨checks⟩ := checked.pre same stages.pre
-      exact ScalarPre.stage stages.pre checks lowered checked.preLowered outside
+    · exact (checked.pre same stages.pre).stage lowered checked.preLowered outside
   obtain ⟨specProgram, specTable⟩ := row.speculation_preserves checked.speculate
   have specLowered : CoreToFullSsa.program row.specialized.p external = some checked.preCode :=
     specProgram.symm ▸ checked.preLowered

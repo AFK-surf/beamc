@@ -17,11 +17,13 @@ inductive Value (arity : Nat) where
   | argument (slot : Fin arity)
   | literal (value : FullVal)
   | floatTest (input : Value arity)
+  | tuple (elements : List (Value arity))
 
 private def Value.eval (args : Fin arity → FullVal) : Value arity → FullVal
   | .argument slot => args slot
   | .literal value => value
   | .floatTest input => .bool (isFloat (input.eval args))
+  | .tuple elements => .tuple (elements.map (Value.eval args))
 
 /-- Result expression shared by the original and rematerialized lowering.
 The tree records the branching decisions without recording instruction PCs. -/
@@ -47,8 +49,14 @@ def readOperand (regs : Registers arity) : Operand → Option (Value arity)
   | .param (slot + 1) => regs slot
   | .constant value => some (.literal value)
 
-/-- Static derivation for literal moves, float conversions and tests,
-forward branches without edge copies, and single-value returns.
+def readEdge (regs : Registers arity) (edge : Edge) : Option (List (Nat × Value arity)) :=
+  edge.arguments.mapM fun (slot, operand) => (readOperand regs operand).map (slot, ·)
+
+def bindEdge (regs : Registers arity) (bindings : List (Nat × Value arity)) : Registers arity :=
+  bindings.foldl (fun current (slot, value) => bindReg current slot value) regs
+
+/-- Static derivation for literal moves, float conversions and tests, tuples
+and projections, forward conditional edges, and single-value returns.
 Each premise checks one lowered row or a symbolic register read. -/
 inductive Code (program : Program) (moduleId arity : Nat) :
     Nat → Registers arity → Outcome arity → Prop where
@@ -71,18 +79,42 @@ inductive Code (program : Program) (moduleId arity : Nat) :
       (read : readOperand regs operand = some value)
       (rest : Code program moduleId arity (pc + 1) (bindReg regs slot (.floatTest value)) outcome) :
       Code program moduleId arity pc regs outcome
-  | branch {pc regs condition value yes no yesPc noPc}
+  | makeTuple {pc regs outcome slot operands elements}
+      (row : (program.blocks moduleId)[pc]? = some (.prim ⟨.makeTuple, operands, [slot], none⟩))
+      (read : operands.mapM (readOperand regs) = some elements)
+      (rest : Code program moduleId arity (pc + 1) (bindReg regs slot (.tuple elements)) outcome) :
+      Code program moduleId arity pc regs outcome
+  | tupleGet {pc regs outcome slot operand index elements value}
+      (row : (program.blocks moduleId)[pc]? = some (.prim ⟨.tupleGet index, [operand], [slot], none⟩))
+      (read : readOperand regs operand = some (.tuple elements))
+      (selected : elements[index]? = some value)
+      (rest : Code program moduleId arity (pc + 1) (bindReg regs slot value) outcome) :
+      Code program moduleId arity pc regs outcome
+  | branchEdges {pc regs condition value yes no yesEdge noEdge yesBindings noBindings}
       (row : (program.blocks moduleId)[pc]? =
-        some (.control (.condBr condition ⟨yesPc, []⟩ ⟨noPc, []⟩)))
+        some (.control (.condBr condition yesEdge noEdge)))
       (read : readOperand regs condition = some (.floatTest value))
-      (forwardYes : pc < yesPc) (forwardNo : pc < noPc)
-      (yesCode : Code program moduleId arity yesPc regs yes)
-      (noCode : Code program moduleId arity noPc regs no) :
+      (forwardYes : pc < yesEdge.target) (forwardNo : pc < noEdge.target)
+      (readYes : readEdge regs yesEdge = some yesBindings)
+      (readNo : readEdge regs noEdge = some noBindings)
+      (yesCode : Code program moduleId arity yesEdge.target (bindEdge regs yesBindings) yes)
+      (noCode : Code program moduleId arity noEdge.target (bindEdge regs noBindings) no) :
       Code program moduleId arity pc regs (.branch value yes no)
   | returned {pc regs operand value}
       (row : (program.blocks moduleId)[pc]? = some (.control (.retMany [operand])))
       (read : readOperand regs operand = some value) :
       Code program moduleId arity pc regs (.returned value)
+
+theorem Code.branch {program : Program} {moduleId arity pc yesPc noPc : Nat}
+    {regs : Registers arity} {condition : Operand} {value : Value arity} {yes no : Outcome arity}
+    (row : (program.blocks moduleId)[pc]? =
+      some (.control (.condBr condition ⟨yesPc, []⟩ ⟨noPc, []⟩)))
+    (read : readOperand regs condition = some (.floatTest value))
+    (forwardYes : pc < yesPc) (forwardNo : pc < noPc)
+    (yesCode : Code program moduleId arity yesPc regs yes)
+    (noCode : Code program moduleId arity noPc regs no) :
+    Code program moduleId arity pc regs (.branch value yes no) :=
+  .branchEdges row read forwardYes forwardNo rfl rfl yesCode noCode
 
 private def install (args : Fin arity → FullVal) (regs : Registers arity) : RegFile :=
   fun slot => (regs slot).map (Value.eval args)
@@ -94,7 +126,7 @@ private theorem install_initial (args : List FullVal) :
   unfold install initialRegs
   split
   · rename_i inside
-    exact (List.getElem?_eq_getElem inside).symm
+    simpa only [Option.map_some, Value.eval] using (List.getElem?_eq_getElem inside).symm
   · rename_i outside
     simp [Option.map, List.getElem?_eq_none (Nat.le_of_not_gt outside)]
 
@@ -110,11 +142,67 @@ private theorem install_read (args : Fin arity → FullVal) {regs : Registers ar
   cases operand with
   | constant constant =>
     cases Option.some.inj read
-    rfl
+    simp only [Operand.read, Value.eval]
   | param slot =>
     cases slot with
     | zero => cases read
     | succ slot => simp only [Operand.read, install, show regs slot = some value from read, Option.map_some]
+
+private theorem install_read_all (args : Fin arity → FullVal) {regs : Registers arity}
+    {operands : List Operand} {values : List (Value arity)}
+    (read : operands.mapM (readOperand regs) = some values) :
+    operands.mapM (Operand.read (install args regs)) = some (values.map (Value.eval args)) := by
+  induction operands generalizing values with
+  | nil => cases Option.some.inj read; rfl
+  | cons operand rest ih =>
+    cases head : readOperand regs operand with
+    | none => simp [List.mapM_cons, head] at read
+    | some value =>
+      cases tail : rest.mapM (readOperand regs) with
+      | none => simp [List.mapM_cons, head, tail] at read
+      | some remaining =>
+        simp only [List.mapM_cons, head, tail, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def, Option.some.injEq] at read
+        subst values
+        simp [List.mapM_cons, install_read args head, ih tail]
+
+private def evalBinding (args : Fin arity → FullVal) (binding : Nat × Value arity) : Nat × FullVal :=
+  (binding.1, binding.2.eval args)
+
+private theorem install_edge (args : Fin arity → FullVal) {regs : Registers arity} {edge : Edge}
+    {bindings : List (Nat × Value arity)} (read : readEdge regs edge = some bindings) :
+    edge.arguments.mapM (fun (slot, operand) => (operand.read (install args regs)).map (slot, ·)) =
+      some (bindings.map (evalBinding args)) := by
+  unfold readEdge at read
+  generalize edge.arguments = arguments at read ⊢
+  induction arguments generalizing bindings with
+  | nil => cases Option.some.inj read; rfl
+  | cons binding rest ih =>
+    obtain ⟨slot, operand⟩ := binding
+    cases head : readOperand regs operand with
+    | none => simp [List.mapM_cons, head] at read
+    | some value =>
+      cases tail : rest.mapM (fun (slot, operand) => (readOperand regs operand).map (slot, ·)) with
+      | none => simp [List.mapM_cons, head, tail] at read
+      | some remaining =>
+        simp only [List.mapM_cons, head, tail, Option.map_some, Option.bind_eq_bind,
+          Option.bind_some, Option.pure_def, Option.some.injEq] at read
+        subst bindings
+        simp [List.mapM_cons, install_read args head, ih tail, evalBinding]
+
+private theorem install_bind_edge (args : Fin arity → FullVal) (regs : Registers arity)
+    (bindings : List (Nat × Value arity)) :
+    install args (bindEdge regs bindings) =
+      (bindings.map (evalBinding args)).foldl (fun current (slot, value) => current.write slot value)
+        (install args regs) := by
+  induction bindings generalizing regs with
+  | nil => rfl
+  | cons binding rest ih =>
+    obtain ⟨slot, value⟩ := binding
+    change install args (bindEdge (bindReg regs slot value) rest) =
+      (rest.map (evalBinding args)).foldl (fun current (slot, value) => current.write slot value)
+        ((install args regs).write slot (Value.eval args value))
+    rw [← install_bind, ih]
 
 /-- A finite instruction path with silent internal steps and a precise return. -/
 private inductive Returns (run : State World → TracedStep (State World)) (value : FullVal) :
@@ -185,17 +273,27 @@ private theorem Code.returns {program : Program} {moduleId arity pc : Nat}
       cases value.eval args <;> rfl
     simp [step, atRow, State.currentModule, row, exec, execPrim, install_read args read, computed, bindResults,
       State.advance, State.atPc, State.withRegs, install_bind, Value.eval]
-  | @branch pc regs condition value yes no yesPc noPc row read forwardYes forwardNo yesCode noCode yesRun noRun =>
+  | @makeTuple pc regs outcome slot operands elements row read rest ih =>
+    refine .next (t := atRow moduleId (pc + 1) process
+      (install args (bindReg regs slot (.tuple elements)))) ?_ ih
+    simp [step, atRow, State.currentModule, row, exec, execPrim, install_read_all args read, Prim.eval,
+      bindResults, State.advance, State.atPc, State.withRegs, install_bind, Value.eval]
+  | @tupleGet pc regs outcome slot operand index elements value row read selected rest ih =>
+    refine .next (t := atRow moduleId (pc + 1) process (install args (bindReg regs slot value))) ?_ ih
+    simp [step, atRow, State.currentModule, row, exec, execPrim, install_read args read, Prim.eval,
+      List.getElem?_map, selected, bindResults, State.advance, State.atPc, State.withRegs, install_bind, Value.eval]
+  | @branchEdges pc regs condition value yes no yesEdge noEdge yesBindings noBindings
+      row read forwardYes forwardNo readYes readNo yesCode noCode yesRun noRun =>
     have test := install_read args read
     simp only [Value.eval] at test
     cases h : isFloat (value.eval args)
-    · refine .next (t := atRow moduleId noPc process (install args regs)) ?_ ?_
+    · refine .next (t := atRow moduleId noEdge.target process (install args (bindEdge regs noBindings))) ?_ ?_
       · simp [step, atRow, State.currentModule, row, exec, execTerm, test, h, execEdge, jump,
-          Nat.not_le_of_lt forwardNo, State.withRegs, State.atPc]
+          install_edge args readNo, Nat.not_le_of_lt forwardNo, State.withRegs, State.atPc, install_bind_edge]
       · simpa only [Outcome.eval, h, Bool.false_eq_true, ite_false] using noRun
-    · refine .next (t := atRow moduleId yesPc process (install args regs)) ?_ ?_
+    · refine .next (t := atRow moduleId yesEdge.target process (install args (bindEdge regs yesBindings))) ?_ ?_
       · simp [step, atRow, State.currentModule, row, exec, execTerm, test, h, execEdge, jump,
-          Nat.not_le_of_lt forwardYes, State.withRegs, State.atPc]
+          install_edge args readYes, Nat.not_le_of_lt forwardYes, State.withRegs, State.atPc, install_bind_edge]
       · simpa only [Outcome.eval, h, ite_true] using yesRun
   | returned row read =>
     refine .done ?_
