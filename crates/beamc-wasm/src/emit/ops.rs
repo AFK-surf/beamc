@@ -692,7 +692,7 @@ impl Emitter<'_, '_> {
         }
     }
 
-    fn header_test(&mut self, value: ValId, mask: u64, headers: &[u64]) {
+    pub(super) fn header_test(&mut self, value: ValId, mask: u64, headers: &[u64]) {
         self.tag_is(value, TAG_PRIMARY_MASK, TAG_PRIMARY_BOXED);
         self.b.byte(0x04); // if (result i32)
         self.b.byte(I32 as u8);

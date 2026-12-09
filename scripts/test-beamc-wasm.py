@@ -536,17 +536,18 @@ def static_nif_fixtures(root, erlc, cases):
     ]
 
 
-def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier"):
+def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier",
+                     tiers=("direct", "cps")):
     case = scratch / f"{module}.beam"
     beamc = target_dir / args.profile / "beamc"
     for target in WASM_TARGETS:
         outputs = {"normal": [], "reds": []}
         runtime = target_dir / target / args.profile / "libbeamrt.a"
-        for tier in ("direct", "cps"):
+        for tier in tiers:
             artifact = scratch / f"reductions-{module}-{target}-{tier}.wasm"
             env = os.environ.copy()
             env.pop("BEAMC_WASM_TIER", None)
-            if tier == "cps":
+            if tier != "direct":
                 env["BEAMC_WASM_TIER"] = tier
             compiled = run([beamc, "--target", target, "--emit", "exe", "--entry",
                             f"{module}:reductions/0", "--runtime", runtime,
@@ -558,7 +559,8 @@ def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier"):
                 check_status(child, 0, b"")
                 values.append(child.stdout)
         for mode, values in outputs.items():
-            compare(*values)
+            for value in values[1:]:
+                compare(value, values[0])
             if int(values[0]) <= 0:
                 raise ValueError("non-positive reductions")
             print(f"PASS {module} {target} {mode} reductions parity: {int(values[0])}", flush=True)
@@ -608,12 +610,15 @@ def main():
             print("  COMPARE wasm/wasm_direct_tier")
         if selected("wasm_chunk_entry"):
             print("  COMPARE wasm/wasm_chunk_entry")
+        if selected("wasm_base_clause"):
+            print("  COMPARE wasm/wasm_base_clause")
         return 0
     cases = [case for case in cases if selected(case.label, case.test, *case.equivalent_tests)]
     deep = selected("wasm_deep_recursion")
     fast_ops = selected("wasm_fast_ops")
     direct_tier = selected("wasm_direct_tier")
     chunk_entry = selected("wasm_chunk_entry")
+    base_clause = selected("wasm_base_clause")
     static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
     emitter_cases = [case for case in EMITTER_CASES if selected(case.label)]
     static_nif_leaf = selected(STATIC_NIF_LEAF_CASE.label)
@@ -621,7 +626,7 @@ def main():
             case.label for case in cases):
         parser.error("--size-baseline requires selecting all seven CLBG workloads")
     if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier, chunk_entry,
-                emitter_cases)):
+                base_clause, emitter_cases)):
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -650,6 +655,20 @@ def main():
                 print(f"FAIL wasm_direct_tier reductions parity: {error}", flush=True)
         if chunk_entry:
             cases.extend(chunk_entry_fixtures(scratch, args.erlc))
+        if base_clause:
+            source = TESTS / "wasm_fixtures/wasm_base_clause.erl"
+            checked([args.erlc, "+deterministic", "-o", scratch, source])
+            cases.append(Case("wasm", "wasm_base_clause", "wasm_base_clause:main/0",
+                              (scratch / "wasm_base_clause.beam",),
+                              modes=(*MODES, "liftoff")))
+            # Inlined base clauses charge what their calls charged. The
+            # min-budget tier makes every call instead.
+            try:
+                check_reductions(args, scratch, abi, target_dir, "wasm_base_clause",
+                                 ("direct", "cps", "min-budget"))
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                totals["wasm", "reductions", "FAIL"] += 1
+                print(f"FAIL wasm_base_clause reductions parity: {error}", flush=True)
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         if static_nif_leaf:

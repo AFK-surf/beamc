@@ -61,3 +61,24 @@ have no spill slot, region input or root descriptor. Immediates and static
 literals are not in the collected heap, so the collector does not need them.
 A `ConstFloatBits` of type `Term` allocates a float box under its `HeapCheck`,
 so it stays an ordinary value.
+
+## Reductions compared with native
+
+The Wasm backend charges at least the reductions that native code charges for
+the same code, so a Wasm process yields no later than a native one and the
+preemption bound holds. It can charge more. Native code tests a pure entry
+guard before its entry reduction check (`emit_entry_fast_return` in
+`beamc-core/src/mach.rs`): when a function's first clause matches through one
+fused test and returns a constant or an argument, the native function returns
+without a frame and without a charge. A Wasm function charges its entry check
+before the test, so each such return costs one more reduction.
+
+To compare exact counts, build native with `CONTEXT_REDS = 1` and run Wasm
+with a step budget of 1. Both report the reductions of a process only when it
+switches out, so with the default quantum the counts move in large steps.
+
+The corpus checks that reductions match across the Wasm direct, Scheme S and
+min-budget tiers, with and without reduction stress (`check_reductions` in
+`scripts/test-beamc-wasm.py`). It does not compare them with native code. The
+min-budget tier makes every call, so it also checks that inlined base clauses
+charge what their calls charged.
