@@ -1834,25 +1834,6 @@ pub fn os_unsetenv(_: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 
-/// `crypto:strong_rand_bytes/1` on Wasm, from the host's secure random source
-/// (`random_bytes` on the reactor, `random_get` on WASI). A host failure raises
-/// `error:low_entropy`, as OTP does when its source fails.
-#[cfg(target_arch = "wasm32")]
-pub fn crypto_strong_rand_bytes(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if !x[0].is_small() || x[0].small_value() < 0 {
-        return Err(Exc::badarg());
-    }
-    let len = usize::try_from(x[0].small_value()).map_err(|_| Exc::system_limit())?;
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(len)
-        .map_err(|_| Exc::system_limit())?;
-    bytes.resize(len, 0);
-    crate::sys::random::fill(&mut bytes).map_err(|_| Exc::error(a("low_entropy")))?;
-    charge(p, len);
-    Ok(heap::make_binary(p, &bytes))
-}
-
 pub fn os_getpid(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_charlist(p, &crate::sys::process_id().to_string()))
 }

@@ -321,6 +321,25 @@ fn main() {
             res.unwrap_or_else(|e| fail(format!("failed to read {}: {e}", p.display()))),
         );
     }
+    // Applications are found beside every input, the left-out ones included.
+    let app_inputs = inputs.clone();
+    if target.is_wasm() {
+        // Without the modules, `crypto` calls resolve at run time to the runtime's BIFs
+        // (no `on_load` asking for the NIF); `crypto.app` still comes with the program.
+        let raw: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+        let crypto = beamc_driver::wasm::otp_crypto_inputs(&raw);
+        if !crypto.is_empty() {
+            for &(i, _) in crypto.iter().rev() {
+                inputs.remove(i);
+                owned.remove(i);
+            }
+            let names: Vec<&str> = crypto.iter().map(|(_, name)| name.as_str()).collect();
+            eprintln!(
+                "beamc: {target}: left out OTP crypto modules {}; crypto calls use the runtime's crypto subset",
+                names.join(", ")
+            );
+        }
+    }
     let mut slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     timings.mark("read_inputs");
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
@@ -394,11 +413,11 @@ fn main() {
         if !target.is_wasm() {
             bundle.static_nifs = link_extra_static_nifs(&extra);
         }
-        let mut app_files = sibling_app_files(&inputs);
+        let mut app_files = sibling_app_files(&app_inputs);
         if !keep_apps.is_empty() {
             // --keep-app names applications of the program, with or without tree-shaking
             // (which reports the ones that do not resolve): those found are carried too.
-            let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
+            let search_dirs = collect_app_search_dirs_with_extra(&app_inputs, &app_dirs);
             if let Ok((_, app_names)) = resolve_keep_apps_with_names(&keep_apps, &search_dirs) {
                 for app in app_names {
                     let file = search_dirs
@@ -467,7 +486,7 @@ fn main() {
         }
         let mut resolved_keep_apps = Vec::new();
         if !keep_apps.is_empty() {
-            let search_dirs = collect_app_search_dirs_with_extra(&inputs, &app_dirs);
+            let search_dirs = collect_app_search_dirs_with_extra(&app_inputs, &app_dirs);
             let (app_roots, app_names) = resolve_keep_apps_with_names(&keep_apps, &search_dirs)
                 .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
             roots.extend(app_roots);

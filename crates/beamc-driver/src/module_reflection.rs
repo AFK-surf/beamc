@@ -2,10 +2,10 @@ use beamc_core::beam::{self, BeamModule, BeamProgram};
 use beamc_core::module_reflection::ModuleReflection;
 use beamc_core::CompileError;
 
-/// Lightweight BEAM module-name reader for `debug_assert_eq!` alignment checks: scans IFF chunk
+/// Lightweight BEAM module-name reader (alignment checks, the Wasm `crypto` rule): scans IFF chunk
 /// headers for `AtU8`/`Atom` and decodes only atom 1 (the module name) instead of re-decoding the
 /// entire module.
-fn read_beam_module_name(bytes: &[u8]) -> Option<String> {
+pub(crate) fn read_beam_module_name(bytes: &[u8]) -> Option<String> {
     if bytes.len() < 12 || &bytes[..4] != b"FOR1" || &bytes[8..12] != b"BEAM" {
         return None;
     }

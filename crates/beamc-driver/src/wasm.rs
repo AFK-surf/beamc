@@ -13,6 +13,25 @@ use crate::{
     select_bif_families, write_fbip_stats, Bundle, Timings,
 };
 
+/// The modules of OTP 29's `crypto` application, as its `crypto.app` lists them. They
+/// wrap the OpenSSL NIF, which Wasm programs do not have: their `crypto` calls go to the
+/// runtime's `crypto` BIFs instead.
+pub const OTP_CRYPTO_MODULES: [&str; 2] = ["crypto", "crypto_ec_curves"];
+
+/// The inputs that are modules of OTP's `crypto` application: positions and names.
+pub fn otp_crypto_inputs(raw: &[&[u8]]) -> Vec<(usize, String)> {
+    raw.iter()
+        .enumerate()
+        .filter_map(|(i, raw)| {
+            let bytes = crate::beam_bytes(raw).ok()?;
+            let name = crate::module_reflection::read_beam_module_name(&bytes)?;
+            OTP_CRYPTO_MODULES
+                .contains(&name.as_str())
+                .then_some((i, name))
+        })
+        .collect()
+}
+
 pub struct Options<'a> {
     pub target: BuildTarget,
     pub use_oracle: bool,

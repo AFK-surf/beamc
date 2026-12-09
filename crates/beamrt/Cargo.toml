@@ -24,7 +24,8 @@ regex-syntax = { version = "0.8", default-features = false }
 fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf", "unicode"] }
 # Substring search for `binary:split/match/matches/replace` (already in the tree via `regex-automata`).
 memchr = "2"
-sha2 = { version = "0.10.9", default-features = false }
+# `compress`: the raw block functions behind the Wasm `crypto` subset's binary hash states.
+sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }
 unicode-normalization = "0.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
