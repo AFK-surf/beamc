@@ -9,15 +9,19 @@ globals, and each platform entry adds what that platform needs:
 | `@beamc/wasm` | `createReactor`, the `Reactor`, `HostDriver` and `PortHandle` interfaces, `RuntimeAdapter`, `defaultAdapter`, `standardAdapter`, `HOST_REASONS` |
 | `@beamc/wasm/protocol` | Frame protocol v1: `FrameWriter`, `FrameReader`, `creditFrame`, `errorFrame`, `finishPort`, `failPort`, `pumpToGuest`, `streamFromGuest` |
 | `@beamc/wasm/rpc` | `rpcDriver`: one host call per port, with streamed replies |
+| `@beamc/wasm/net` | `httpDriver` (outbound HTTP, `beamc:http/1`), `ingressDriver` (inbound requests, `beamc:ingress/1`), `NetPolicy` |
 | `@beamc/wasm/web` | `webAdapter` (browsers, main thread or Worker) |
-| `@beamc/wasm/node` | `nodeAdapter`, `loadWasm` |
+| `@beamc/wasm/node` | `nodeAdapter`, `loadWasm`, `toNodeListener` (serve ingress from `node:http`) |
 | `@beamc/wasm/bun` | `bunAdapter`, `loadWasm` |
-| `@beamc/wasm/workers` | `workersAdapter` (stateless Workers and Durable Objects) |
+| `@beamc/wasm/workers` | `workersAdapter`, `handleRequest` (one VM per request in a stateless Worker), `BeamDurableObject` (one VM per Durable Object) |
 | `@beamc/wasm/platform` | `platformAdapter` for the running platform, through the `workerd`, `bun`, `node` and `browser` export conditions |
 
-`node:*` modules appear only in the `node` entry, and nothing imports `cloudflare:*`, `bun:*`
-or a platform entry from the core. `scripts/test-beamc-wasm-js.py` checks this. The Erlang
-side of the protocol is in `erlang/src`: `beamc_wasm_frame` and `beamc_wasm_rpc`.
+`node:*` modules appear only in the `node` entry and `cloudflare:workers` only in the `workers`
+entry (for `BeamDurableObject`); nothing imports `bun:*` or a platform entry from the core.
+`scripts/test-beamc-wasm-js.py` checks this. The Erlang side is in `erlang/src`:
+`beamc_wasm_frame`, `beamc_wasm_port`, `beamc_wasm_rpc`, `beamc_wasm_http` and
+`beamc_wasm_ingress`. A release ships all of it under `share/beamc/wasm/` (`js/`,
+`erlang/src`, `erlang/ebin`, this README) and as the asset `beamc-wasm-js-<version>.tgz`.
 
 The raw host ABI that this package drives is described in
 [docs/wasm-host-contract.md](../../docs/wasm-host-contract.md).
@@ -189,7 +193,8 @@ the reactor in both directions.
   calls `failPort`.
 - `streamFromGuest(port, grant, highWaterMark?, opts?)` returns
   `{ readable, push, end, error }`. Each pull of `readable` grants the guest what its queue
-  wants, as the frame `grant(bytes)` builds. Feed guest data to `push`. A guest that sends
+  wants, as the frame `grant(bytes)` builds. Feed guest data to `push`, which queues the chunk
+  itself without copying it: do not reuse or change a buffer after pushing it. A guest that sends
   beyond its credit fails the port. `opts.onCancel(reason)` runs when the consumer cancels; the
   caller decides what that means for the port.
 
@@ -223,6 +228,140 @@ the port cannot open. Host input never creates atoms. The caller monitors the po
 outcome leaves it waiting. A host failure (`eio`) ends a caller that does not trap exits, as
 for any port; one that traps exits gets `{error, {port_exit, eio}}`. A finished call leaves
 no message, monitor or exit signal behind, also in a process that traps exits.
+
+## Outbound HTTP
+
+`httpDriver(options)` serves `beamc:http/1`: one port per exchange, through `fetch` (or
+`options.fetch`). The driver is the capability: a reactor without it has no outbound HTTP.
+`options.policy(req)` sees the request URL and every redirect target, and may refuse any of
+them with a reason, so it is the place to stop SSRF. With a policy, outside browsers the
+driver follows redirects itself (up to 20): each Location passes the policy before it is
+requested, 303 (and 301 or 302 after a POST) turn into a GET without the body, a streamed
+upload that cannot be sent again hands the 307 or 308 to the guest, and `authorization`,
+`cookie` and `proxy-authorization` are dropped when the origin changes. Browsers hide redirect
+targets from scripts, so there fetch follows them and the policy checks the final URL before
+the guest sees anything: the redirected request has been sent by then, and its side effects
+cannot be prevented.
+
+| Direction | Frames |
+| --- | --- |
+| guest to host | `01` REQUEST `<<1, Flags:8, RecvWin:32, Method:str, Url:str, Headers:kv, Body/binary>>` (bit 0 STREAM_BODY, bit 1 REDIRECT_MANUAL), `02` BODY, `03` END, `0F` CREDIT |
+| host to guest | `81` RESPONSE `<<16#81, Status:16, Url:str, Headers:kv>>`, `82` BODY, `83` END (terminal), `8F` CREDIT for the upload, `FF` ERROR (terminal) |
+
+The response body is read from the network only within the guest's credit. A streamed upload
+is sent within the host's credit; where `fetch` cannot stream a request body (Firefox, WebKit)
+it is buffered up to `maxBufferedBody` (16 MiB) and a larger one fails with `enotsup`.
+Repeated `set-cookie` fields stay apart (browsers never show them to scripts). Timeouts are the
+guest's: closing the port aborts the fetch.
+
+```erlang
+{ok, 200, Headers, Body} = beamc_wasm_http:request("GET", Url, [{<<"accept">>, <<"*/*">>}], <<>>),
+{ok, 201, _, _} = beamc_wasm_http:request("POST", Url, [], LargeIoData, #{timeout => 30000}),
+{ok, Port} = beamc_wasm_http:open("GET", Url, [], #{window => 65536}),
+{response, Status, FinalUrl, Headers} = beamc_wasm_http:recv(Port, 5000),
+{data, Chunk} = beamc_wasm_http:recv(Port, 5000),   % grants credit back as it reads
+eof = beamc_wasm_http:recv(Port, 5000).
+```
+
+`request/4,5` returns `{ok, Status, Headers, Body}` or `{error, timeout | {Reason, Message} |
+{port_exit, Reason} | {badframe, Frame} | Reason}`; bodies above 32 KiB stream by themselves.
+For a streamed upload, open with `#{stream_body => true}` (without `body`: both is `badarg`)
+and call `send_body/3` (it waits for credit) and `finish_body/1`. `request/4,5` stops uploading
+when the response comes first. Options: `port_name`, `window`, `redirect => manual`, `timeout`.
+
+The guest modules send data frames of up to 64 KiB, so they need `limits.maxFrameBytes` of at
+least 64 KiB, the default; with a smaller limit their uploads and streamed responses fail.
+
+## Inbound requests
+
+`ingressDriver({ maxPending, acceptTimeoutMs })` serves `beamc:ingress/1` and has
+`handle(request, listener = 'default')`, which returns the guest's `Response`. A guest acceptor
+opens a port and sends ACCEPT: that port is a slot, and its term is the request's id.
+`handle()` gives the request to a free slot of its listener, or waits for one; more than
+`maxPending` (1024) waiting requests, or a wait over `acceptTimeoutMs` (30 s), answer 503. A
+guest handler that ends without a response answers 502, and a request head that does not fit
+one frame 431. `close(reason)` answers every waiting and later request with 503 at once: call
+it when the VM ends (`reactor.exited.then(close, close)`); `handleRequest` and
+`BeamDurableObject` do.
+
+| Direction | Frames |
+| --- | --- |
+| guest to host | `01` ACCEPT `<<1, RecvWin:32, Listener:str>>`, `02` RESPONSE `<<2, Flags:8, Status:16, Headers:kv, Body/binary>>` (bit 0 STREAM), `03` BODY, `05` END, `0F` CREDIT for the request body |
+| host to guest | `81` REQUEST `<<16#81, Flags:8, Method:str, Url:str, Headers:kv, Body/binary>>` (bit 0 STREAM, then `82` BODY frames and `83` END), `8F` CREDIT as the client reads a streamed response |
+
+The request body is read from the client only within the handler's credit, and a streamed
+response is sent only as the client reads it, so a 100 MB upload or download holds about a
+window of memory. When the client goes away, the host ends the port with `econnreset`, which
+ends a handler that does not trap exits: an SSE loop stops within a slice.
+
+```erlang
+main() ->
+    {ok, _Sup} = beamc_wasm_ingress:serve("default", #{acceptors => 8}, fun handle/1),
+    %% main must not return: the VM would exit and the host answer every request with 503.
+    receive after infinity -> ok end.
+
+handle(#{method := <<"GET">>} = Req) ->
+    beamc_wasm_ingress:reply(Req, 200, [{<<"content-type">>, <<"text/plain">>},
+                                        {<<"set-cookie">>, <<"a=1">>}, {<<"set-cookie">>, <<"b=2">>}],
+                             <<"hello">>);
+handle(#{method := <<"POST">>} = Req) ->
+    {ok, Body} = beamc_wasm_ingress:read_body(Req),        % or read_chunk/2 as it streams
+    ok = beamc_wasm_ingress:stream_reply(Req, 200, [{<<"content-type">>, <<"text/event-stream">>}]),
+    ok = beamc_wasm_ingress:send(Req, [<<"data: ">>, Body, <<"\n\n">>]),  % waits for credit
+    beamc_wasm_ingress:finish(Req).
+```
+
+Each request runs in a process of its own: the acceptor passes the port with
+`port_connect/2` and opens the next slot at once, so concurrency is not limited by the number
+of acceptors. A request is `#{port, method, url, headers, body}`, where `body` is a binary or
+`stream` (read it with `read_body/1,2` or `read_chunk/2`). Reply with `reply/4`, or
+`stream_reply/3`, `send/2,3` and `finish/1`.
+
+## Serving
+
+| Platform | How |
+| --- | --- |
+| Cloudflare Durable Object | `class App extends BeamDurableObject { wasm = module; }`: one reactor per object, created on the first request; `fetch()` goes to the ingress listener (`beamOptions().listener`). A failed reactor (a trap) aborts the object, and the next request gets a fresh object and VM; a VM whose guest exited is replaced by a new one on the next request. Requests waiting for an ended VM answer 503 at once. `alarm()` only wakes the reactor and the class sets no alarm: guest timers run on `setTimeout`, which a Durable Object keeps running; set alarms yourself only to come back after an eviction. Override `beamOptions()` for drivers, limits, `stdio`, `ingress` or `http` options (`http: false` leaves outbound HTTP out). |
+| Stateless Worker | `fetch: (req, env, ctx) => handleRequest(module, req, env, ctx, options)`: a reactor for this request, kept until its response body ends. Timers and outbound requests end with the request: keep long-lived work in a Durable Object. |
+| Node | `http.createServer(toNodeListener(req => ingress.handle(req)))`: request bodies stream as the guest grants credit, responses as the socket drains. A handler that answers before reading the whole body still reaches the client: the rest is read and discarded. `CONNECT` and `TRACE` answer 405. The guest's URL is the Host header's origin with the target's path and query (`requestUrl`): a Host that is not host[:port], a target that is not origin-form or `http(s)://` absolute-form (`OPTIONS *` is not supported), a character outside visible ASCII, a `\` or `#`, or a `.` or `..` segment answer 400. |
+| Bun | `Bun.serve({ fetch: req => ingress.handle(req), maxRequestBodySize })`: Bun refuses request bodies over 128 MB unless `maxRequestBodySize` is raised. |
+
+The recommended Workers deployment is a thin stateless Worker in front of a Durable Object:
+
+```js
+import module from './app.wasm';
+import { BeamDurableObject } from '@beamc/wasm/workers';
+
+export class App extends BeamDurableObject {
+  wasm = module;
+}
+
+export default {
+  fetch(request, env) {
+    // Shard by name as needed; locationHint places the object near its users.
+    return env.APP.get(env.APP.idFromName('app')).fetch(request);
+  },
+};
+```
+
+The VM lives only in memory. When Cloudflare evicts the object, or `ctx.abort()` resets it
+after a failure, the VM and all its processes, ETS tables and timers are gone, and the next
+request starts a fresh one: keep state that must survive in Durable Object storage and
+restore it at start. String vars and secrets in `env` reach the guest as `os:getenv/1`
+variables. With Wrangler,
+declare the class in `durable_objects.bindings` and a migration, as `examples/wasm-workers`
+does.
+
+TypeScript: `dist/platform/workers.d.ts` imports `cloudflare:workers`, so a project that
+type-checks against it needs `@cloudflare/workers-types` (Wrangler projects have it).
+
+### Platform matrix
+
+| | Web | Node 22+ | Bun | Stateless Worker | Durable Object |
+| --- | --- | --- | --- | --- | --- |
+| Outbound HTTP | yes (CORS; uploads buffered outside Chromium) | yes | yes | yes, within the request | yes |
+| Inbound requests | no | `toNodeListener` | `Bun.serve` | `handleRequest`, one VM per request | `BeamDurableObject`, one VM |
+| Background timers | yes | yes | yes | no (they end with the request) | yes |
 
 ## Slice defaults
 

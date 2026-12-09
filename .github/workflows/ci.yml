@@ -71,7 +71,7 @@ jobs:
 
   wasm:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -170,34 +170,23 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           bash scripts/test-beamrt-wasm.sh --release --no-build
-      - name: Restore Playwright browsers
-        id: playwright-cache
-        if: steps.wasm-paths.outputs.skip != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-1.65.1-chromium-webkit-firefox
-      - name: JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox
+      - name: JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox, and over HTTP
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           tools="$RUNNER_TEMP/js-tools"
           npm install --no-save --no-audit --no-fund --prefix "$tools" \
             workerd@1.20261129.1 playwright-core@1.65.1
-          # Cached browsers skip the download; the system packages still come from apt.
-          npx --yes playwright@1.65.1 install --with-deps chromium webkit firefox
+          # The browsers and their system packages come in Playwright's image, not from apt.
+          image=mcr.microsoft.com/playwright:v1.65.1-noble
+          docker pull --quiet "$image"
+          runner="docker run --rm --init --ipc=host -v $HOME:$HOME -v /tmp:/tmp -w $PWD $image"
           python3 scripts/test-beamc-wasm-js.py --no-build --node node --node "$NODE22" \
+            --browser-runner "$runner" \
             --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
             --browser chromium="$tools/node_modules/playwright-core" \
             --browser webkit="$tools/node_modules/playwright-core" \
             --browser firefox="$tools/node_modules/playwright-core" \
-            --require node22,node24,bun,workerd,chromium,webkit,firefox
-      - name: Save Playwright browsers (main)
-        if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
+            --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
       - name: Host ABI v2 and adaptive initial memory
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-host-abi.py --no-build

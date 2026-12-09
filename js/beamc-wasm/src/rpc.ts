@@ -11,7 +11,7 @@
 // terminal frame the host ends the port with port_exit(normal). When the guest closes the
 // port (a timeout, or the owner's exit), the method's signal aborts.
 
-import { FrameReader, FrameWriter, OP_CREDIT_TO_HOST, failPort, finishPort, pumpToGuest } from './protocol.js';
+import { dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_HOST, failPort, finishPort, pumpToGuest } from './protocol.js';
 import { limitsOf } from './internal.js';
 import type { HostDriver, PortHandle } from './reactor.js';
 
@@ -91,7 +91,7 @@ export function rpcDriver<Env>(spec: RpcSpec<Env>): HostDriver<Env> {
     const pump = pumpToGuest(
       port,
       result,
-      chunk => new FrameWriter().u8(RPC_CHUNK).rest(chunk).finish(),
+      chunk => dataFrame(RPC_CHUNK, chunk),
       () => Uint8Array.of(RPC_END),
     );
     state.grant = pump.grant;

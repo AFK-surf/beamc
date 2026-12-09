@@ -107,6 +107,11 @@ interface PortRecord<Env> {
   driver: HostDriver<Env>;
   controller: AbortController;
   open: boolean;
+  /**
+   * The guest closed the port in the last step and its closed event is still on its way to
+   * the driver: deliveries are dropped, as nobody in the guest can receive them.
+   */
+  guestClosed: boolean;
   /** Commands that arrived while an asynchronous open was pending. */
   backlog: Uint8Array[] | undefined;
 }
@@ -243,7 +248,10 @@ class ReactorCore<Env> implements Reactor<Env> {
       }),
       port_closed: guard(undefined, (port: bigint) => {
         const record = this.#ports.get(port);
-        if (record) this.#outbox.push({ kind: 'closed', port: record });
+        if (record) {
+          record.guestClosed = true;
+          this.#outbox.push({ kind: 'closed', port: record });
+        }
       }),
       random_bytes: (ptr: number, len: number) => {
         try {
@@ -284,7 +292,9 @@ class ReactorCore<Env> implements Reactor<Env> {
   #newPort(id: Term, name: string, driver: HostDriver<Env>): PortRecord<Env> {
     const controller = new AbortController();
     const core = this;
-    const record: PortRecord<Env> = { driver, controller, open: true, backlog: undefined, handle: undefined! };
+    const record: PortRecord<Env> = {
+      driver, controller, open: true, guestClosed: false, backlog: undefined, handle: undefined!,
+    };
     record.handle = Object.freeze({
       id,
       name,
@@ -569,7 +579,7 @@ class ReactorCore<Env> implements Reactor<Env> {
    * sees an exit signal or a DOWN and never waits for a frame that will not come.
    */
   #portDeliver(record: PortRecord<Env>, bytes: Uint8Array): boolean {
-    if (!record.open) return false;
+    if (!record.open || record.guestClosed) return false;
     if (bytes.length > this.#limits.maxFrameBytes) {
       record.handle.fail(new RangeError(`a ${bytes.length}-byte packet exceeds maxFrameBytes`));
       return false;
@@ -627,7 +637,7 @@ class ReactorCore<Env> implements Reactor<Env> {
 
   #undelivered(dest: bigint, length: number, port: PortRecord<Env> | undefined): void {
     // A port that is already closed lost nothing anyone waits for: no report.
-    if (port && !port.open) return;
+    if (port && (!port.open || port.guestClosed)) return;
     const error = new Error(`the runtime refused a ${length}-byte packet for ${dest}`);
     if (port) port.handle.fail(error);
     else this.#report(error);
