@@ -1238,21 +1238,31 @@ theorem Program.finishTailCall_reference (p : FullSsa.Program) (s : State World)
     · simp [Program.returnCaller_reference]
     · rfl
 
-/-- The instruction carries the timeout destination. The following jump
-carries the resume destination. Reuse the machine's wait semantics and redirect
-only its timeout fall-through, leaving suspension at the wait instruction. -/
+def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
+  match timeoutValue runtime value with
+  | some (some ticks) =>
+    if s.process.mailbox.peek.isSome then false
+    else if ticks = 0 then true
+    else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
+      | .timedOut => true
+      | _ => false
+  | _ => false
+
+/-- A successful wait takes the jump linked at the following PC. The
+ordinary edge semantics applies its live-in bindings and reduction charge. -/
 def execWait (runtime : Runtime World) (p : Program) (s : State World)
-    (duration : FullSsa.Operand) (timedOut : Nat) : TracedStep (State World) :=
-  match p.fetch s.advance.frame.point, duration.read s.frame.regs with
-  | some (.reference (.control (.condBr (.constant (.bool true)) ⟨resume, []⟩ _))), some value =>
-    if resume = s.advance.frame.point.pc then .stuck else
-      match waitTimeout runtime s resume value with
-      | .next trace next =>
-        if next.frame.point.pc = s.advance.frame.point.pc then
-          .next trace (next.atPc timedOut)
-        else .next trace next
-      | other => other
-  | _, _ => .stuck
+    (value : FullVal) (timedOut : Option Nat) : TracedStep (State World) :=
+  match waitTimeout runtime s s.advance.frame.point.pc value with
+  | .next trace next =>
+    if (timeoutValue runtime value).isNone then .next trace next
+    else if waitExpires runtime s value then
+      .next trace (next.atPc (timedOut.getD next.frame.point.pc))
+    else
+      match p.fetch next.frame.point with
+      | some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge _))) =>
+        (FullSsa.execEdge runtime next resumeEdge).prepend trace
+      | _ => .stuck
+  | other => other
 
 def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Block → TracedStep (State World)
@@ -1288,11 +1298,12 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
       process := { s.process with mailbox := { s.process.mailbox with peeked } } }
-  | .recvWait duration timedOut => execWait runtime p s duration timedOut
+  | .recvWait duration timedOut =>
+    match duration.read s.frame.regs with
+    | some value => execWait runtime p s value (some timedOut)
+    | none => .stuck
   | .recvWaitForever =>
-    -- WAIT has no timeout edge. After arrival, execute the linked jump
-    -- so its resume arguments and backward-edge charge are both retained.
-    waitTimeout runtime s s.advance.frame.point.pc (.atom runtime.infinityAtom)
+    execWait runtime p s (.atom runtime.infinityAtom) none
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
