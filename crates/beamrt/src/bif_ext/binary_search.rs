@@ -180,14 +180,46 @@ impl Split {
         }
     }
 
+    fn emit_empty(&mut self, p: &mut Process) {
+        if self.empty.is_nil() {
+            self.empty = heap::make_binary(p, &[]);
+        }
+        self.list.push(p, self.empty);
+        self.held -= 1;
+    }
+
+    fn push_borrowed(
+        &mut self,
+        p: &mut Process,
+        hay: Eterm,
+        bytes: &[u8],
+        from: usize,
+        to: usize,
+        opts: &SearchOpts,
+    ) -> usize {
+        if from == to {
+            self.held += usize::from(!opts.trim_all);
+            return 0;
+        }
+        let emitted = self.held + 1;
+        while self.held != 0 {
+            self.emit_empty(p);
+        }
+        let slice = &bytes[from..to];
+        let part = if slice.len() <= HEAP_BIN_LIMIT {
+            heap::make_binary(p, slice)
+        } else {
+            let (root, offset) = binary::unwrap_root(hay);
+            heap::make_sub_binary(p, root, offset + from as u64 * 8, slice.len() as u64 * 8)
+        };
+        self.list.push(p, part);
+        emitted
+    }
+
     /// Emits at most one part per transition, including a run of empty parts.
     fn emit(&mut self, p: &mut Process, hay: Bytes, finish: bool) -> bool {
         if self.held != 0 && (self.piece.is_some() || finish) {
-            if self.empty.is_nil() {
-                self.empty = heap::make_binary(p, &[]);
-            }
-            self.list.push(p, self.empty);
-            self.held -= 1;
+            self.emit_empty(p);
             return true;
         }
         if let Some((from, to)) = self.piece.take() {
@@ -377,10 +409,172 @@ fn make_match(p: &mut Process, pos: usize, len: usize) -> Eterm {
     heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
 }
 
+fn short_options(term: Option<Eterm>, len: usize) -> Option<SearchOpts> {
+    let mut rest = term.unwrap_or(Eterm::NIL);
+    // Bound option decoding too, and leave options that may allocate to the slow path.
+    for _ in 0..4 {
+        if !rest.is_cons() {
+            break;
+        }
+        let option = rest.head();
+        let flag = option == crate::atom!("global")
+            || option == crate::atom!("trim")
+            || option == crate::atom!("trim_all");
+        let scope = option.is_tuple()
+            && option.tuple_elems().len() == 2
+            && option.tuple_elems()[0] == crate::atom!("scope");
+        if !flag && !scope {
+            return None;
+        }
+        rest = rest.tail();
+    }
+    if !rest.is_nil() {
+        return None;
+    }
+    search_opts(term, len).ok()
+}
+
+struct ShortMatches<'a> {
+    hay: &'a [u8],
+    needle: &'a [u8],
+    pos: usize,
+    end: usize,
+    scans: usize,
+}
+
+impl Iterator for ShortMatches<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        if self.pos == self.end {
+            return None;
+        }
+        self.scans += 1;
+        let span = &self.hay[self.pos..self.end];
+        let found = if self.needle.len() == 1 {
+            memchr::memchr(self.needle[0], span)
+        } else {
+            memchr::memmem::find(span, self.needle)
+        };
+        if let Some(offset) = found {
+            let start = self.pos + offset;
+            self.pos = start + self.needle.len();
+            Some(start)
+        } else {
+            self.pos = self.end;
+            None
+        }
+    }
+}
+
+fn short_split(
+    p: &mut Process,
+    term: Eterm,
+    hits: &mut ShortMatches<'_>,
+    opts: &SearchOpts,
+) -> (Eterm, usize) {
+    let mut split = Split {
+        list: ListBuilder::new(),
+        empty: Eterm::NIL,
+        held: 0,
+        piece: None,
+    };
+    let bytes = hits.hay;
+    let width = hits.needle.len();
+    let mut last = 0;
+    let mut emitted = 0;
+    for end in hits {
+        emitted += split.push_borrowed(p, term, bytes, last, end, opts);
+        last = end + width;
+        if !opts.global {
+            break;
+        }
+    }
+    emitted += split.push_borrowed(p, term, bytes, last, bytes.len(), opts);
+    if !opts.trim {
+        while split.held != 0 {
+            split.emit_empty(p);
+            emitted += 1;
+        }
+    }
+    (split.list.finish(Eterm::NIL), emitted)
+}
+
+fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult> {
+    if kind == Kind::Replace || p.ctx.reds_left < 3 {
+        return None;
+    }
+    let bytes = binary::as_bytes(args[0])?;
+    if bytes.len() > ALIGNED_WINDOW {
+        return None;
+    }
+    let mut pattern = compiled_pattern_source(args[1]).unwrap_or(args[1]);
+    if pattern.is_cons() && pattern.tail().is_nil() {
+        pattern = pattern.head();
+    }
+    let needle = binary::as_bytes(pattern)?;
+    if needle.is_empty() || needle.len() > WINDOW {
+        return None;
+    }
+    let opts = short_options(args.get(2).copied(), bytes.len())?;
+    let (pos, end) = opts.scope;
+    let max_matches = (end - pos) / needle.len();
+    let split_matches = if opts.global {
+        max_matches
+    } else {
+        max_matches.min(1)
+    };
+    // One needle setup, at most one extra scan step, and one completion.
+    // Split also prepares the tail and can emit a part per hit plus the tail.
+    let max_reductions = match kind {
+        Kind::Match => 3,
+        Kind::Matches => max_matches + 3,
+        Kind::Split => 2 * split_matches + 5,
+        Kind::Replace => unreachable!(),
+    };
+    if p.ctx.reds_left < max_reductions as i64 {
+        return None;
+    }
+
+    let mut hits = ShortMatches {
+        hay: bytes,
+        needle,
+        pos,
+        end,
+        scans: 0,
+    };
+    let (result, fixed_steps) = match kind {
+        Kind::Match => match hits.next() {
+            Some(start) => (make_match(p, start, needle.len()), 1),
+            None => (crate::atom!("nomatch"), 2),
+        },
+        Kind::Matches => {
+            let mut list = ListBuilder::new();
+            for start in &mut hits {
+                let term = make_match(p, start, needle.len());
+                list.push(p, term);
+            }
+            (list.finish(Eterm::NIL), 2)
+        }
+        Kind::Split => {
+            let (result, emitted) = short_split(p, args[0], &mut hits, &opts);
+            (result, 3 + emitted)
+        }
+        Kind::Replace => unreachable!(),
+    };
+    // Charge the same steps as the resumable path in one update. The bound
+    // established above guarantees there would be no suspension between them.
+    charge(p, (hits.scans + fixed_steps) as i64);
+    Some(Ok(result))
+}
+
 fn search(p: &mut Process, args: &[Eterm], kind: Kind) -> BifResult {
     let mut state = if let Some(state) = take_trap::<Search>(p, BIF_BINARY_SEARCH) {
         *state
     } else {
+        if let Some(result) = short_search(p, args, kind) {
+            return result;
+        }
         Search::new(args, kind)?
     };
     loop {
@@ -409,4 +603,115 @@ pub fn binary_split(p: &mut Process, args: &[Eterm]) -> BifResult {
 
 pub fn binary_replace(p: &mut Process, args: &[Eterm]) -> BifResult {
     search(p, args, Kind::Replace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process() -> Process {
+        Process::new(
+            990_341,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        )
+    }
+
+    fn slow_result(p: &mut Process, args: &[Eterm], kind: Kind) -> Eterm {
+        let mut state = Search::new(args, kind).unwrap();
+        loop {
+            let result = state.step(p).unwrap();
+            charge(p, 1);
+            if let Some(result) = result {
+                return result;
+            }
+        }
+    }
+
+    #[test]
+    fn short_single_pattern_matches_reference_and_reductions() {
+        let mut p = process();
+        let one = heap::make_binary(&mut p, b"a");
+        let two = heap::make_binary(&mut p, b"aa");
+        let list = heap::make_list(&mut p, &[two]);
+        let compiled = super::super::binary_compile_pattern(&mut p, &[list]).unwrap();
+        let range = heap::make_tuple(&mut p, &[Eterm::small(4), Eterm::small(-3)]);
+        let scope = heap::make_tuple(&mut p, &[crate::atom!("scope"), range]);
+        let global = crate::atom!("global");
+        let trim = crate::atom!("trim");
+        let trim_all = crate::atom!("trim_all");
+        let options = [
+            Eterm::NIL,
+            heap::make_list(&mut p, &[global]),
+            heap::make_list(&mut p, &[global, trim]),
+            heap::make_list(&mut p, &[global, trim_all]),
+            heap::make_list(&mut p, &[scope]),
+            heap::make_list(&mut p, &[global, trim, scope]),
+        ];
+        for input in [b"".as_slice(), b"aa", b"aaabaa", b"babaab", b"bbbbbb"] {
+            let hay = heap::make_binary(&mut p, input);
+            for pattern in [one, two, list, compiled] {
+                for &opts in if input.len() < 4 {
+                    &options[..4]
+                } else {
+                    &options[..]
+                } {
+                    for kind in [Kind::Match, Kind::Matches, Kind::Split] {
+                        let args = [hay, pattern, opts];
+                        p.ctx.reds_left = 100;
+                        let reference = slow_result(&mut p, &args, kind);
+                        let remaining = p.ctx.reds_left;
+                        p.ctx.reds_left = 100;
+                        let fast = short_search(&mut p, &args, kind).unwrap().unwrap();
+                        assert!(crate::term::eq_exact(fast, reference));
+                        assert_eq!(p.ctx.reds_left, remaining);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_single_pattern_bounds_and_resumes_existing_trap() {
+        let mut p = process();
+        let pattern = heap::make_binary(&mut p, b"a");
+        let hay = heap::make_binary(&mut p, &[b'b'; ALIGNED_WINDOW]);
+        let long = heap::make_binary(&mut p, &[b'b'; ALIGNED_WINDOW + 1]);
+        let other = heap::make_binary(&mut p, b"x");
+        let multi = heap::make_list(&mut p, &[pattern, other]);
+        let unaligned = heap::make_sub_binary(&mut p, hay, 1, 8);
+        let out_of_bounds = heap::make_tuple(&mut p, &[Eterm::small(4096), Eterm::small(1)]);
+        let scope = heap::make_tuple(&mut p, &[crate::atom!("scope"), out_of_bounds]);
+        let opts = heap::make_list(&mut p, &[scope]);
+
+        p.ctx.reds_left = 3;
+        assert_eq!(
+            short_search(&mut p, &[hay, pattern], Kind::Match),
+            Some(Ok(crate::atom!("nomatch")))
+        );
+        assert_eq!(p.ctx.reds_left, 0);
+        p.ctx.reds_left = 10;
+        assert!(short_search(&mut p, &[long, pattern], Kind::Match).is_none());
+        assert!(short_search(&mut p, &[hay, multi], Kind::Match).is_none());
+        assert!(short_search(&mut p, &[unaligned, pattern], Kind::Match).is_none());
+        assert!(short_search(&mut p, &[hay, unaligned], Kind::Match).is_none());
+        assert!(short_search(&mut p, &[hay, pattern, opts], Kind::Match).is_none());
+        assert_eq!(p.ctx.reds_left, 10);
+        assert_eq!(
+            binary_match(&mut p, &[hay, pattern, opts]),
+            Err(Exc::badarg())
+        );
+
+        p.ctx.reds_left = 1;
+        assert_eq!(binary_match(&mut p, &[hay, pattern]), Err(Exc::trap()));
+        assert!(p.trap.is_some());
+        p.ctx.reds_left = 10;
+        assert_eq!(
+            binary_match(&mut p, &[hay, pattern]),
+            Ok(crate::atom!("nomatch"))
+        );
+        assert_eq!(p.ctx.reds_left, 8);
+        assert!(p.trap.is_none());
+    }
 }
