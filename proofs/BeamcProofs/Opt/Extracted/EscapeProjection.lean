@@ -1,6 +1,9 @@
 import BeamcProofs.Opt.Extracted.EscapeFlags
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 namespace BeamcProofs.Opt.Extracted.EscapeFlags
 
 open Aeneas.Std BeamcCore.Opt Lean
@@ -65,7 +68,7 @@ private theorem same_value_type {f g : ssa.SsaFunction} (rows : FunctionRows Sam
   change f.val_types.val[v.val]? = g.val_types.val[v.val]?
   rw [types]
 
-private theorem same_continuation {f g : ssa.SsaFunction} (rows : FunctionRows SameOperands f g) (base : Nat) :
+theorem same_continuation {f g : ssa.SsaFunction} (rows : FunctionRows SameOperands f g) (base : Nat) :
     (bridge continuation) f base = (bridge continuation) g base := by
   funext destination
   cases destination with
@@ -80,7 +83,7 @@ private theorem same_continuation {f g : ssa.SsaFunction} (rows : FunctionRows S
       unfold_bridge continuation
       simp [source, target, params, rows.pc]
 
-private theorem same_edges {f g : ssa.SsaFunction} (rows : FunctionRows SameOperands f g)
+theorem same_edges {f g : ssa.SsaFunction} (rows : FunctionRows SameOperands f g)
     (base : Nat) (entry : List ssa.ValId) (dest : ssa.BlockId) (args : List ssa.ValId) :
     CoreToFullSsa.edge f base entry dest args = CoreToFullSsa.edge g base entry dest args := by
   have rel := rows.block_pair dest.val
@@ -207,19 +210,23 @@ private theorem block_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Li
   rw [map_option_eq code.2 (fun _ _ => instruction_projection rows linked base entry),
     term, terminator_projection rows linked]
 
+theorem FunctionRows.entry_params {r : ssa.SsaInstr → ssa.SsaInstr → Prop}
+    {f g : ssa.SsaFunction} (rows : FunctionRows r f g) :
+    f.blocks.val.head?.map ssa.SsaBlock.params = g.blocks.val.head?.map ssa.SsaBlock.params := by
+  have related := rows.2
+  generalize f.blocks.val = left at related ⊢
+  generalize g.blocks.val = right at related ⊢
+  cases related with
+  | nil => rfl
+  | cons first _ =>
+    have params := congrArg ssa.SsaBlock.params first.1
+    exact congrArg some params.symm
+
 theorem function_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     (rows : FunctionRows SameOperands f g) (linked : SameLink a b)
     (base : Nat) (localEntry : ssa.FuncId → Option Nat) :
     CoreToFullSsa.function f base localEntry a = CoreToFullSsa.function g base localEntry b := by
-  have head : f.blocks.val.head?.map ssa.SsaBlock.params = g.blocks.val.head?.map ssa.SsaBlock.params := by
-    have related := rows.2
-    generalize f.blocks.val = left at related ⊢
-    generalize g.blocks.val = right at related ⊢
-    cases related with
-    | nil => rfl
-    | cons first _ =>
-      have params := congrArg ssa.SsaBlock.params first.1
-      exact congrArg some params.symm
+  have head := rows.entry_params
   unfold CoreToFullSsa.function
   cases source : f.blocks.val.head? <;> cases target : g.blocks.val.head? <;> rw [source, target] at head
   case none.some => cases head
