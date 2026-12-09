@@ -94,8 +94,14 @@ def build_guest(scratch, host, target_dir, erlc, env):
                   .stdout.decode().strip().splitlines()[-1]) / "ebin"
     out = run([erl, "-noshell", "-pa", guest, "-s", "beamc_wasm_vectors", "main", PACKAGE / "test/vectors.json"])
     print(out.stdout.decode().strip())
+    # The trap scenario's static NIF (no libc: keep Clang's own target headers).
+    trap_nif = guest / "js_host_trap.o"
+    run([os.environ.get("WASM_CLANG", "clang"), "--target=wasm32-unknown-unknown", "-nostdlibinc", "-O2",
+         "-Wall", "-Wextra", "-Werror", "-DSTATIC_ERLANG_NIF", "-I", ROOT / "crates/beamrt/include", "-c",
+         PACKAGE / "test/erlang/js_host_trap.c", "-o", trap_nif])
     wasm = scratch / "suite.wasm"
-    run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "js_host_suite:main/0",
+    run([host / "beamc", "--target", "wasm32-unknown-unknown", "--link-extra", trap_nif, "--emit", "exe",
+         "--entry", "js_host_suite:main/0",
          "--runtime", target_dir / "wasm32-unknown-unknown/release/libbeamrt.a", "--cache-dir", scratch / "cas",
          "-o", wasm, *sorted(guest.glob("*.beam")), stdlib / "lists.beam", stdlib / "maps.beam"],
         env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})

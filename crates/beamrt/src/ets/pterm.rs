@@ -305,6 +305,11 @@ impl Sweep {
         Some(Self { generation, slabs })
     }
 
+    /// Words in the retired slabs: a bound on what a collection copies out of them.
+    pub(crate) fn words(&self) -> usize {
+        self.slabs.iter().map(|slab| (slab.range.1 - slab.range.0) / 8).sum()
+    }
+
     pub(crate) fn contains(&self, addr: usize) -> bool {
         let end = self.slabs.partition_point(|slab| slab.range.0 <= addr);
         end != 0 && addr < self.slabs[end - 1].range.1

@@ -134,12 +134,31 @@ links at 96 MiB. Linear memory can grow and cannot shrink. Releasing guest alloc
 makes that storage reusable inside the instance.
 
 Wasm defaults to a per-process collection limit of 8,388,608 words (64 MiB), with
-`kill` enabled. This limit uses the existing OTP `max_heap_size` accounting and is
-configurable with `erlang:system_flag/2`, `erlang:process_flag/2` or `spawn_opt/2,4`. It accounts for live BEAM stack words and
-coexisting collector spaces. Runtime structures, reserved stack memory and JavaScript
-have separate accounting. Heap block pools
-and the released stack chunk retained by each process have separate limits. If the guest
-allocator aborts on out-of-memory, treat the resulting Wasm trap as a failed instance.
+`kill` enabled. The value is chosen for the default 128 MiB maximum, leaving room for the
+collector's copy space; it does not follow `BEAMC_WASM_MAX_MEMORY`, so at a lower maximum
+(96 MiB, say) linear memory can run out before the limit is reached. This limit uses the
+existing OTP `max_heap_size` accounting and is configurable with `erlang:system_flag/2`,
+`erlang:process_flag/2` or `spawn_opt/2,4`. It accounts for live BEAM stack words and
+coexisting collector spaces: a collection counts the space it copies from plus a to-space of
+about 2 to 2.7 times the live data, so a process is killed once it holds roughly 16 to 20 MiB
+of live heap. Runtime structures, reserved stack memory and JavaScript have separate
+accounting. Heap block pools and the released stack chunk retained by each process have
+separate limits.
+
+When linear memory cannot grow far enough:
+
+- A BIF whose output cannot be allocated (`binary:copy/1,2`, `term_to_binary/1,2`,
+  `unicode:characters_to_binary/1,2,3`, `binary:replace/3,4`, `iolist_to_binary/1`,
+  `list_to_bitstring/1` and binary construction such as `<<A/binary, B/binary>>`) raises
+  `error:system_limit` in the calling process.
+- When the collector cannot allocate its spaces, it retries at the exact size the
+  collection needs, and if that fails too it ends the process with reason `killed`, as a
+  `max_heap_size` kill does, with a report to the system logger.
+- Any other failed allocation still aborts: treat the resulting Wasm trap as a failed
+  instance. This includes two `term_to_binary/1,2` cases: a fun whose environment is
+  large (its bytes grow in one buffer until the fun's size is written) and the
+  `compressed` option's output.
+
 A failed `beamrt_wasm_alloc` is reported via its zero result.
 
 A Durable Object alarm can run after Cloudflare evicts the object from memory. Transparent

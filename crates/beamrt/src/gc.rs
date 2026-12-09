@@ -59,6 +59,10 @@ pub static GC_MINOR: StripedCounter = StripedCounter::new();
 pub static GC_MAJOR: StripedCounter = StripedCounter::new();
 pub static GC_WORDS_COPIED: StripedCounter = StripedCounter::new();
 pub static GC_WORDS_RECLAIMED: StripedCounter = StripedCounter::new();
+/// Collections whose growth-sized space could not be allocated and that went on with the
+/// exact size, and processes killed because even that failed (`erts_debug` internal state).
+pub static GC_EXACT_RETRIES: StripedCounter = StripedCounter::new();
+pub static GC_OOM_KILLS: StripedCounter = StripedCounter::new();
 
 // ------------------------------------------------------------------------------------------
 // Code map (stack maps + pc→line tables per compiled module)
@@ -1681,7 +1685,7 @@ fn collect_inner(
     if major {
         target = target.max(young_live + p.heap.old_used_words());
     }
-    let size = next_heap_size(
+    let mut size = next_heap_size(
         p.heap
             .min_heap
             .max(p.heap.young_target)
@@ -1703,7 +1707,18 @@ fn collect_inner(
         return;
     }
     if new_old_words != 0 {
-        let block = Block::new(new_old_words);
+        // Without the growth headroom, the promoted words still fit.
+        let exact = next_heap_size(promote_bound.max(p.heap.min_heap));
+        let Some(block) = Block::try_new(new_old_words).or_else(|| {
+            let block = (exact < new_old_words).then(|| try_exact_block(exact)).flatten();
+            if block.is_some() {
+                GC_EXACT_RETRIES.add(1);
+            }
+            block
+        }) else {
+            gc_out_of_memory(p, new_old_words);
+            return;
+        };
         p.heap.old_top = block.start() as usize;
         p.heap.old = Some(block);
     }
@@ -1782,7 +1797,29 @@ fn collect_inner(
     let young_bytes = htop - young_start;
     let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
-    let block = Block::new(size);
+    // `before_words` plus the words of retired literal slabs bounds what this pass copies,
+    // so a to-space of that plus `need` never spills: the fallback when the growth-sized
+    // space cannot be allocated (Wasm linear memory near its maximum). Counting whole
+    // retired slabs, live or not, is a deliberately conservative bound.
+    let block = match Block::try_new(size) {
+        Some(block) => block,
+        None => {
+            let copied = before_words + retired.as_ref().map_or(0, |r| r.sweep.words());
+            let exact = next_heap_size(p.heap.min_heap.max(copied.saturating_add(need)));
+            match (exact < size).then(|| try_exact_block(exact)).flatten() {
+                Some(block) => {
+                    GC_EXACT_RETRIES.add(1);
+                    size = exact;
+                    block
+                }
+                None => {
+                    p.heap.gc_from = from;
+                    gc_out_of_memory(p, size);
+                    return;
+                }
+            }
+        }
+    };
     let top = block.start();
     let end = block.end();
     let (old_top, old_end, old_start) = match (&p.heap.old, major) {
@@ -2025,6 +2062,37 @@ fn collect_inner(
         // guaranteed at least `need` free words.
         let retry_major = major || needs_old_rescan || retries >= 1;
         collect_inner(p, need, retry_major, retries + 1, !retry_major);
+    }
+}
+
+/// An exact-size collector space, after returning cached free blocks to the allocator if
+/// the first attempt fails (on Wasm, whose linear memory never shrinks, the pools may hold
+/// exactly the memory this needs).
+#[cold]
+#[inline(never)]
+fn try_exact_block(words: usize) -> Option<Block> {
+    Block::try_new(words).or_else(|| {
+        crate::heap::release_idle_large_blocks();
+        Block::try_new(words)
+    })
+}
+
+/// The collector could not allocate its spaces, even at their exact size: end this process
+/// like a `max_heap_size` kill (reason `killed`, reported to the system logger) instead of
+/// aborting the whole runtime. The heap is consistent, but a minor pass of this or an
+/// earlier round may have left old-to-young edges that only a fullsweep repairs: every
+/// collection until the process exits is made major (as `defer_gc` does). The kill is
+/// counted and reported once, when it sets the exit reason.
+#[cold]
+#[inline(never)]
+fn gc_out_of_memory(p: &mut Process, words: usize) {
+    p.heap.minor_since_major = p.heap.fullsweep_after;
+    if p.pending_exit.is_none() {
+        GC_OOM_KILLS.add(1);
+        crate::system_logger::heap_alloc_failed(p, words);
+        p.pending_exit = crate::process::PendingExit::Some(crate::heap::OwnedTerm::immediate(
+            crate::atom!("killed"),
+        ));
     }
 }
 
@@ -2467,6 +2535,127 @@ mod mailbox_collection_tests {
             t = t.tail();
         }
         assert!(t.is_nil());
+    }
+
+    /// When even the exact-size space cannot be allocated the process is killed with its
+    /// heap intact, and any later collection is a fullsweep (a minor one would not scan old
+    /// parents of young objects that an earlier minor round left behind).
+    #[test]
+    fn a_failed_collector_space_kills_the_process_and_forces_fullsweeps() {
+        let mut p = test_process();
+        let mut list = Eterm::NIL;
+        for i in 0..50_000 {
+            list = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], list);
+        }
+        p.roots.push(list);
+        collect(&mut p, 0, false);
+        collect(&mut p, 0, false);
+        assert!(p.heap.old.is_some(), "list promoted to the old generation");
+        let tail = heap::make_list(&mut p, &[Eterm::small(-1)]);
+        p.roots.push(tail);
+
+        crate::heap::FAIL_TRY_NEW_AFTER.set(0);
+        collect(&mut p, 1 << 20, false);
+        crate::heap::FAIL_TRY_NEW_AFTER.set(usize::MAX);
+        assert!(p.pending_exit.is_some(), "killed");
+        assert!(p.heap.minor_since_major >= p.heap.fullsweep_after);
+
+        // The next collection, though asked for as minor, evacuates the old generation.
+        collect(&mut p, 0, false);
+        assert!(p.heap.old.is_none(), "a fullsweep ran");
+        let mut t = p.roots[0];
+        for i in (0..50_000).rev() {
+            assert_eq!(t.head(), Eterm::small(i));
+            t = t.tail();
+        }
+        assert!(t.is_nil());
+        assert_eq!(p.roots[1].head(), Eterm::small(-1));
+    }
+
+    /// A heap whose next minor collection leaves an old-to-young edge in an old generation
+    /// with room to spare. `roots[1]`, a tuple that already survived once, is promoted and
+    /// points to `roots[2]`, a new 100-cell list that the same pass evacuates to young
+    /// to-space as a root; the collector then retries as a fullsweep. A 20,000-cell list
+    /// promoted earlier (`roots[0]`) sized the old generation, so a later minor collection
+    /// would not need a fullsweep to promote the small list.
+    fn old_to_young_edge_process() -> Process {
+        let mut p = test_process();
+        let big = heap::make_list(&mut p, &vec![Eterm::TRUE; 20_000]);
+        p.roots.push(big);
+        collect(&mut p, 0, false);
+        collect(&mut p, 0, false);
+        assert!(p.heap.old.is_some(), "the big list was promoted");
+        let parent = heap::make_tuple(&mut p, &[Eterm::NIL]);
+        p.roots.push(parent);
+        collect(&mut p, 0, false);
+        let cells: Vec<Eterm> = (0..100).map(Eterm::small).collect();
+        let list = heap::make_list(&mut p, &cells);
+        unsafe { *p.roots[1].boxed_ptr().add(1) = list.0 };
+        p.roots.push(list);
+        p
+    }
+
+    /// Whether `roots[1]` is in the old generation and its list in young space.
+    fn has_old_to_young_edge(p: &Process) -> bool {
+        let old = p.heap.old.as_ref().expect("old generation");
+        let young = &p.heap.young;
+        let parent = p.roots[1].boxed_ptr();
+        let child = p.roots[1].word_term(0).cons_ptr();
+        (old.start()..old.end()).contains(&parent) && (young.start()..young.end()).contains(&child)
+    }
+
+    /// Drops the list's own root (only the old parent keeps it), collects as asked for
+    /// minor, and checks that the list survived through its old parent.
+    fn collect_and_check_through_old_parent(p: &mut Process) {
+        p.roots.truncate(2);
+        let free_old = p.heap.old.as_ref().map(|b| (b.end() as usize - p.heap.old_top) / 8);
+        assert!(free_old.unwrap_or(0) >= 1_000, "a minor collection could promote the list");
+        collect(p, 0, false);
+        assert!(p.heap.old.is_none(), "a fullsweep ran");
+        let mut t = p.roots[1].word_term(0);
+        for i in 0..100 {
+            assert_eq!(t.head(), Eterm::small(i));
+            t = t.tail();
+        }
+        assert!(t.is_nil());
+    }
+
+    #[test]
+    fn a_collector_oom_after_a_minor_pass_left_old_to_young_edges_forces_a_fullsweep() {
+        let mut p = old_to_young_edge_process();
+        let gcs = p.heap.gc_count;
+        // The minor pass allocates its to-space; the fullsweep retry's to-space and both
+        // exact-size fallbacks fail.
+        crate::heap::FAIL_TRY_NEW_AFTER.set(1);
+        collect(&mut p, 0, false);
+        crate::heap::FAIL_TRY_NEW_AFTER.set(usize::MAX);
+        assert_eq!(p.heap.gc_count, gcs + 1, "only the minor pass ran");
+        assert!(p.pending_exit.is_some(), "killed");
+        assert!(has_old_to_young_edge(&p), "the minor pass left an old-to-young edge");
+        collect_and_check_through_old_parent(&mut p);
+    }
+
+    #[test]
+    fn a_max_heap_kill_after_a_minor_pass_left_old_to_young_edges_forces_a_fullsweep() {
+        use crate::max_heap::{MaxHeap, KILL};
+        // The smallest cap that admits the minor pass refuses its fullsweep retry.
+        let mut cap = 1_000usize;
+        let mut p = loop {
+            assert!(cap < 1 << 24, "no cap admits the minor pass and refuses the retry");
+            let mut p = old_to_young_edge_process();
+            let gcs = p.heap.gc_count;
+            p.max_heap = MaxHeap::from_raw(cap as u64 | KILL);
+            collect(&mut p, 0, false);
+            if p.heap.gc_count == gcs + 1 {
+                break p;
+            }
+            cap += cap / 16;
+        };
+        assert!(p.pending_exit.is_some(), "killed by max_heap_size");
+        assert!(has_old_to_young_edge(&p), "the minor pass left an old-to-young edge");
+        // Lift the cap so that a minor collection could run.
+        p.max_heap = MaxHeap::from_raw(0);
+        collect_and_check_through_old_parent(&mut p);
     }
 
     #[test]

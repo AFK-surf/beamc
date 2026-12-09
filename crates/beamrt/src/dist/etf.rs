@@ -64,6 +64,8 @@ pub enum EtfError {
     TooDeep,
     Unencodable(String),
     Trailing,
+    /// An output chunk could not be allocated (`term_to_binary` raises `system_limit`).
+    SystemLimit,
 }
 
 impl core::fmt::Display for EtfError {
@@ -205,7 +207,9 @@ impl EncodeJob {
                     // large chunk reallocate. A fun's size is patched in after its
                     // environment: its bytes stay in the chunk being written until then.
                     let units = if self.cursor.patches == 0 {
-                        self.out.tail(UNIT_BYTES);
+                        self.out
+                            .tail(UNIT_BYTES)
+                            .map_err(|_| EtfError::SystemLimit)?;
                         budget.min((self.out.room() / UNIT_BYTES).max(1))
                     } else {
                         budget
@@ -217,7 +221,9 @@ impl EncodeJob {
                     }
                 }
                 EncodeStage::Join => {
-                    if let Some(body) = self.out.join(&mut budget) {
+                    if let Some(body) =
+                        self.out.join(&mut budget).map_err(|_| EtfError::SystemLimit)?
+                    {
                         self.body = body;
                         self.stage = if self.local {
                             EncodeStage::Local(LocalHash::new(self.body.len() - 6))

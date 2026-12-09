@@ -14,8 +14,17 @@ pub(crate) fn page_size() -> Option<usize> {
 /// Allocates a heap block with the given layout. Mapped blocks may release
 /// whole trailing pages without relocating the retained prefix.
 pub(crate) fn alloc_block(layout: Layout, mapped: bool) -> *mut u64 {
+    let ptr = try_alloc_block(layout, mapped);
+    if ptr.is_null() {
+        handle_alloc_error(layout);
+    }
+    ptr
+}
+
+/// [`alloc_block`] that returns null when the memory is not there.
+pub(crate) fn try_alloc_block(layout: Layout, mapped: bool) -> *mut u64 {
     // SAFETY: the caller supplies a nonzero layout for an anonymous mapping or Rust allocation.
-    let ptr: *mut u64 = unsafe {
+    unsafe {
         if mapped {
             let ptr = mmap(
                 core::ptr::null_mut(),
@@ -26,7 +35,7 @@ pub(crate) fn alloc_block(layout: Layout, mapped: bool) -> *mut u64 {
                 0,
             );
             if ptr == MAP_FAILED {
-                handle_alloc_error(layout);
+                return core::ptr::null_mut();
             }
             #[cfg(target_os = "linux")]
             libc::madvise(ptr, layout.size(), MADV_NOHUGEPAGE);
@@ -34,11 +43,7 @@ pub(crate) fn alloc_block(layout: Layout, mapped: bool) -> *mut u64 {
         } else {
             alloc(layout).cast()
         }
-    };
-    if ptr.is_null() {
-        handle_alloc_error(layout);
     }
-    ptr
 }
 
 pub(crate) unsafe fn free_block(ptr: *mut u64, layout: Layout, mapped: bool) {

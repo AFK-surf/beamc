@@ -3077,7 +3077,8 @@ fn copy_args(p: &mut Process, args: &[Eterm]) {
         if p.heap_free() < need {
             crate::gc::collect(p, need, false);
             if p.pending_exit.is_some() {
-                break;
+                // Only `x[0..i]` hold this process's terms.
+                return;
             }
         }
         let t = heap::copy_term(*a, p);

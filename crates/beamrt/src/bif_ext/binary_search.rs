@@ -250,15 +250,16 @@ impl Replace {
         self.insert_pending = false;
     }
 
-    fn emit(&mut self, hay: Bytes, positions: &[usize]) -> bool {
+    /// `system_limit` as soon as an output chunk cannot be allocated.
+    fn emit(&mut self, hay: Bytes, positions: &[usize]) -> Result<bool, Exc> {
         if let Some((source, from, to)) = self.pending.take() {
             let end = to.min(from + WINDOW);
-            let out = self.bytes.tail(end - from);
+            let out = self.bytes.tail(end - from)?;
             source.with_range::<WINDOW, _>(from, end, |bytes| out.extend_from_slice(bytes));
             if end < to {
                 self.pending = Some((source, end, to));
             }
-            return true;
+            return Ok(true);
         }
         if let Some((pos, len)) = self.matched {
             if self.insert_pending {
@@ -273,9 +274,9 @@ impl Replace {
                 self.pending = Some((self.replacement, self.replaced, self.replacement.len));
                 self.matched = None;
             }
-            return true;
+            return Ok(true);
         }
-        false
+        Ok(false)
     }
 }
 
@@ -354,7 +355,7 @@ impl Search {
         let hay = self.cursor.hay;
         let emitted = match &mut self.output {
             Output::Split(split) => split.emit(p, hay, self.tail_prepared && !self.opts.trim),
-            Output::Replace(replace) => replace.emit(hay, &self.opts.insert_at),
+            Output::Replace(replace) => replace.emit(hay, &self.opts.insert_at)?,
             _ => false,
         };
         if emitted {
@@ -387,7 +388,7 @@ impl Search {
                     Ok(Some(core::mem::take(&mut split.list).finish(Eterm::NIL)))
                 }
                 Output::Replace(replace) if self.tail_prepared => {
-                    if !replace.bytes.flatten(p) {
+                    if !replace.bytes.flatten(p)? {
                         return Ok(None);
                     }
                     let bytes = core::mem::take(&mut replace.bytes).into_vec();

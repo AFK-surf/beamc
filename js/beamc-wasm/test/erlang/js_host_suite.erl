@@ -47,9 +47,9 @@ scenario("trap") ->
     _Probe = erlang:open_port({host, "test:probe"}, [binary]),
     send(Ctl, <<"trap:armed">>),
     <<"go">> = wait(Ctl),
-    %% Larger than the 96 MiB maximum linear memory: the allocator aborts, a Wasm trap.
-    Huge = binary:copy(<<1>>, 128 bsl 20),
-    exit({survived, byte_size(Huge)});
+    %% A static NIF that executes a Wasm trap.
+    js_host_trap:trap(),
+    exit(survived);
 
 scenario("grow") ->
     Ctl = ctl(),

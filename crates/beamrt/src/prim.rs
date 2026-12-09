@@ -757,7 +757,10 @@ fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
         next_arg: 0,
         remaining,
     };
-    let output = binary::bs_prepare(inputs).map_err(|_| Exc::badarg())?;
+    let output = binary::bs_prepare(inputs).map_err(|e| match e {
+        binary::BsError::SystemLimit => Exc::system_limit(),
+        binary::BsError::BadArg => Exc::badarg(),
+    })?;
     Ok(output.finish(p))
 }
 

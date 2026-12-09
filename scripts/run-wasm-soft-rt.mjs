@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-// node run-wasm-soft-rt.mjs ABI.mjs REACTOR.wasm measure|frozen|bulk NATIVE.out [GROUP...]
+// node run-wasm-soft-rt.mjs ABI.mjs REACTOR.wasm measure|frozen|bulk|oom NATIVE.out [GROUP...]
 // `bulk` runs the bulk byte BIF groups of soft_rt.erl (the named ones, or all), prints every
 // group's step count, slowest step, ticker gap and linear memory, then holds each group's
-// steps under 50 ms with the ticker running.
+// steps under 50 ms with the ticker running. `oom` runs the out-of-memory groups the same
+// way without the step-time limit: they hold the runtime alive past failed allocations.
 const [abiPath, reactorPath, mode, baselinePath, ...only] = process.argv.slice(2);
 const abi = await import(pathToFileURL(abiPath));
 const bytes = readFileSync(reactorPath);
@@ -112,7 +113,8 @@ while (exitCode === undefined) {
   // background threads, so the smaller of the two is the step's own work. Time the step
   // spends blocked (page faults served from disk, for one) is not counted.
   const { user, system } = process.cpuUsage(cpuBefore);
-  const elapsed = mode === "bulk" ? Math.min(wall, (user + system) / 1000) : wall;
+  const bulk = mode === "bulk" || mode === "oom";
+  const elapsed = bulk ? Math.min(wall, (user + system) / 1000) : wall;
   inStep = false;
   for (const group of groups) stats.get(group).samples.push(elapsed);
   peak = Math.max(peak, wasm.memory.buffer.byteLength);
@@ -150,7 +152,7 @@ const baseline = readFileSync(baselinePath, "utf8").trim().split("\n")
   .filter(text => text !== "tick" && !/^\{(?:start|finish),/.test(text));
 assert.equal(results.join("\n"), baseline.join("\n"), "native and Wasm result bytes differ");
 
-if (mode === "bulk") {
+if (mode === "bulk" || mode === "oom") {
   const failures = [];
   for (const [group, { start, end, samples, ticks, memory, peak: groupPeak }] of stats) {
     const max = Math.max(...samples);
@@ -158,7 +160,7 @@ if (mode === "bulk") {
     const gap = Math.max(...positions.slice(1).map((step, i) => step - positions[i]));
     console.log(JSON.stringify({ group, samples: samples.length, max: Number(max.toFixed(3)), gap,
       memoryMiB: [memory, groupPeak].map(bytes => Number((bytes / 2 ** 20).toFixed(1))) }));
-    if (max >= maxStepMs) failures.push(`${group} step took ${max.toFixed(3)} ms`);
+    if (mode === "bulk" && max >= maxStepMs) failures.push(`${group} step took ${max.toFixed(3)} ms`);
     if (gap > maxTickerGap) failures.push(`${group} ticker gap ${gap} exceeds ${maxTickerGap}`);
   }
   assert.deepEqual(failures, []);

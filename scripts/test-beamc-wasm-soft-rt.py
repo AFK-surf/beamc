@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check one-quantum Wasm latency (bulk byte BIFs over up to 64 MiB included), priority
-fairness and frozen time against native results."""
+fairness and frozen time against native results, and that outputs and heaps the reactor
+cannot hold fail one process instead of the instance."""
 
 import argparse
 import importlib.util
@@ -29,33 +30,38 @@ def main():
         abi = corpus.generate_abi(scratch, host)
         source = root / "crates/beamrt/tests/wasm/soft_rt.erl"
         subprocess.run([erlc, "-o", scratch, source], check=True)
+        reactor = ["--target", "wasm32-unknown-unknown"]
+        reactor_runtime = target_dir / "wasm32-unknown-unknown/release/libbeamrt.a"
+        # The out-of-memory groups run on a 96 MiB reactor, as on Cloudflare Workers.
         targets = {
-            "native": ([], host / "libbeamrt.a"),
-            "reactor.wasm": (
-                ["--target", "wasm32-unknown-unknown"],
-                target_dir / "wasm32-unknown-unknown/release/libbeamrt.a",
-            ),
+            "native": ([], host / "libbeamrt.a", {}),
+            "reactor.wasm": (reactor, reactor_runtime, {}),
+            "reactor96.wasm": (reactor, reactor_runtime, {"BEAMC_WASM_MAX_MEMORY": str(96 << 20)}),
         }
-        for name, (flags, runtime) in targets.items():
+        for name, (flags, runtime, link_env) in targets.items():
             subprocess.run(
                 [host / "beamc", *flags, "--emit", "exe", "--entry", "soft_rt:main/1",
                  "--runtime", runtime, "--cache-dir", scratch / "cas", "-o", scratch / name,
                  scratch / "soft_rt.beam"],
-                cwd=root, check=True, timeout=120,
+                cwd=root, check=True, timeout=120, env={**os.environ, **link_env},
             )
         env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
         groups = subprocess.run([scratch / "native", "bulk_groups"], stdout=subprocess.PIPE, check=True,
                                 env=env, timeout=120).stdout.decode().split()
         assert len(groups) >= 20, groups
+        oom = subprocess.run([scratch / "native", "oom_groups"], stdout=subprocess.PIPE, check=True,
+                             env=env, timeout=120).stdout.decode().split()
+        assert len(oom) >= 6, oom
         runs = [("measure",), ("frozen",)] + [("bulk", group) for group in groups]
+        runs += [("oom", group) for group in oom]
         for mode, *only in runs:
             baseline = scratch / f"{'_'.join([mode, *only])}.out"
             with baseline.open("wb") as output:
                 subprocess.run([scratch / "native", mode, *only], stdout=output, check=True, env=env,
                                timeout=120)
+            wasm = scratch / ("reactor96.wasm" if mode == "oom" else "reactor.wasm")
             subprocess.run(
-                ["node", root / "scripts/run-wasm-soft-rt.mjs", abi, scratch / "reactor.wasm", mode, baseline,
-                 *only],
+                ["node", root / "scripts/run-wasm-soft-rt.mjs", abi, wasm, mode, baseline, *only],
                 check=True, timeout=120,
             )
 
