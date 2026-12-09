@@ -934,7 +934,8 @@ impl Emitter<'_, '_> {
     }
 
     /// Open a result-valued fast path only for cases that cannot fail or
-    /// allocate. The caller emits the general BIF on the other branch.
+    /// allocate. The pure read path uses charge_bif() without touching heap bounds.
+    /// The caller emits the general BIF on the other branch.
     fn inline_bif_fast(&mut self, bif: BifFast, args: &[ValId], module: Option<u32>) -> bool {
         use BifFast::*;
         use InlineBif::*;

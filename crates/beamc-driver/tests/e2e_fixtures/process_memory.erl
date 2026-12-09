@@ -2,8 +2,8 @@
 -export([main/0]).
 
 main() ->
-    {memory, Before} = process_info(self(), memory),
-    {total_heap_size, HeapWords} = process_info(self(), total_heap_size),
+    [{memory, Before}, {total_heap_size, HeapWords}] =
+        process_info(self(), [memory, total_heap_size]),
     true = Before >= HeapWords * erlang:system_info(wordsize),
     Parent = self(),
     {Pid, Ref} = spawn_monitor(fun() ->

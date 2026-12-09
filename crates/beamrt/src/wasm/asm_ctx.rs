@@ -16,11 +16,11 @@ pub fn free_stack(stack: Stack) {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! os_thunk {
-    ($(#[$meta:meta])* $name:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
+    ($(#[$meta:meta])* $name:ident => $imp:path; ($ctx:ident : $cty:ty $(, $arg:ident : $ty:ty)*)) => {
         $(#[$meta])*
         #[no_mangle]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
-            $imp($($arg),*)
+        pub unsafe extern "C" fn $name($ctx: $cty, $($arg: $ty),*) -> u64 {
+            $crate::wasm::check_block($ctx, || $imp($ctx, $($arg),*))
         }
     };
 }
@@ -49,7 +49,7 @@ macro_rules! blocking_thunk {
                 $(let $arg = args.next().unwrap() as $ty;)*
                 $imp(ctx, $($arg),*)
             }
-            let result = $imp($ctx, $($arg),*);
+            let result = $crate::wasm::check_block($ctx, || $imp($ctx, $($arg),*));
             if result == $crate::asm_ctx::BLOCK {
                 let mut args = [0; 3];
                 for (slot, arg) in args.iter_mut().zip([$($arg as u64),*]) {

@@ -7,7 +7,7 @@ use beamc_core::{
 pub(crate) type NodeId = usize;
 const NONE: usize = usize::MAX;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Node {
     pub block: usize,
     pub start: usize,
@@ -28,6 +28,14 @@ pub(crate) struct Graph {
     pub cold: Vec<bool>,
     // Only dominator-tree children with multiple incoming forward edges need
     // labels. Single-predecessor subtrees are emitted at their incoming edge.
+    pub merges: Vec<Vec<NodeId>>,
+    pub direct: Option<Structure>,
+}
+
+pub(crate) struct Structure {
+    pub entries: Vec<NodeId>,
+    pub owner: Vec<NodeId>,
+    pub loops: Vec<bool>,
     pub merges: Vec<Vec<NodeId>>,
 }
 
@@ -176,12 +184,133 @@ impl Graph {
             node.successors = successors;
         }
 
+        let Structure {
+            entries,
+            owner,
+            loops,
+            merges,
+        } = Structure::new(&nodes, headers);
+        let mut direct_nodes = nodes.clone();
+        for node in &mut direct_nodes {
+            let Some(next) = node.next.filter(|&next| nodes[next].resumes) else {
+                continue;
+            };
+            // In the direct body the call's exception edge precedes the normal
+            // continuation. In CPS the typed continuation owns both edges.
+            let resume = &nodes[next];
+            if let Some(side) = instr_side_exit(&fun.blocks[resume.block].instrs[resume.start - 1])
+            {
+                let side = starts[side.0 as usize];
+                node.successors.push(side);
+            }
+        }
+        for node in direct_nodes.iter_mut().filter(|node| node.resumes) {
+            if let Some(side) = instr_side_exit(&fun.blocks[node.block].instrs[node.start - 1]) {
+                let side = starts[side.0 as usize];
+                let index = node
+                    .successors
+                    .iter()
+                    .position(|&succ| succ == side)
+                    .unwrap();
+                node.successors.remove(index);
+            }
+        }
+        let direct = Structure::new(&direct_nodes, [0]);
+        let direct = (direct.entries == [0]).then_some(direct);
+
+        // Emit one cold copy of each reachable node until an existing
+        // region entry can take over. Each node is visited at most once,
+        // even when multiple suspensions reach the same suffix.
+        let mut cold = vec![false; nodes.len()];
+        let mut pending = Vec::new();
+        for (id, node) in nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.cold_resume)
+        {
+            pending.push(id);
+            if let Some(side) = instr_side_exit(&fun.blocks[node.block].instrs[node.start - 1]) {
+                pending.push(starts[side.0 as usize]);
+            }
+        }
+        while let Some(id) = pending.pop() {
+            if owner[id] != id && !core::mem::replace(&mut cold[id], true) {
+                pending.extend(nodes[id].successors.iter().copied());
+            }
+        }
+
+        Self {
+            nodes,
+            starts,
+            entries,
+            owner,
+            loops,
+            cold,
+            merges,
+            direct,
+        }
+    }
+
+    /// Follow the Scheme S graph from each transition to a cold continuation.
+    /// The direct entry owns block zero and cold edges to it re-enter its adapter.
+    pub fn recovery_nodes(&self, fun: &SsaFunction) -> Vec<bool> {
+        let mut reachable = vec![false; self.nodes.len()];
+        let mut pending = Vec::new();
+        for (id, node) in self.nodes.iter().enumerate().skip(1) {
+            if node.resumes
+                || node.cold_resume
+                || (node.start < node.end
+                    && matches!(
+                        fun.blocks[node.block].instrs[node.start],
+                        SsaInstr::RedsCheck { .. }
+                    ))
+            {
+                pending.push(id);
+                if node.cold_resume {
+                    if let Some(side) =
+                        instr_side_exit(&fun.blocks[node.block].instrs[node.start - 1])
+                    {
+                        pending.push(self.starts[side.0 as usize]);
+                    }
+                }
+            }
+        }
+        while let Some(id) = pending.pop() {
+            if id != 0 && !core::mem::replace(&mut reachable[id], true) {
+                pending.extend(self.nodes[id].successors.iter().copied());
+            }
+        }
+        reachable
+    }
+
+    fn split(
+        nodes: &mut Vec<Node>,
+        block: usize,
+        start: usize,
+        end: usize,
+        resumes: bool,
+        cold_resume: bool,
+    ) {
+        nodes.push(Node {
+            block,
+            start,
+            end,
+            next: Some(nodes.len() + 1),
+            resumes,
+            cold_resume,
+            successors: Vec::new(),
+        });
+    }
+}
+
+impl Structure {
+    fn new(nodes: &[Node], headers: impl IntoIterator<Item = NodeId>) -> Self {
         let mut forced = vec![false; nodes.len()];
         for header in headers {
             forced[header] = true;
         }
         loop {
-            let (owner, promoted) = partition(&nodes, &mut forced);
+            let (owner, promoted) = partition(nodes, &mut forced);
             if promoted {
                 continue;
             }
@@ -203,7 +332,7 @@ impl Graph {
             let mut idom = vec![NONE; nodes.len()];
             let mut promoted = false;
             for &entry in &entries {
-                let rpo = reverse_postorder(&nodes, &owner, &mut order, entry);
+                let rpo = reverse_postorder(nodes, &owner, &mut order, entry);
                 find_dominators(&predecessors, &order, &rpo, &mut idom);
                 for &node in &rpo {
                     let mut forward = 0;
@@ -226,58 +355,14 @@ impl Graph {
                 }
             }
             if !promoted {
-                // Emit one cold copy of each reachable node until an existing
-                // region entry can take over. Each node is visited at most once,
-                // even when multiple suspensions reach the same suffix.
-                let mut cold = vec![false; nodes.len()];
-                let mut pending = Vec::new();
-                for (id, node) in nodes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, node)| node.cold_resume)
-                {
-                    pending.push(id);
-                    if let Some(side) =
-                        instr_side_exit(&fun.blocks[node.block].instrs[node.start - 1])
-                    {
-                        pending.push(starts[side.0 as usize]);
-                    }
-                }
-                while let Some(id) = pending.pop() {
-                    if !forced[id] && !core::mem::replace(&mut cold[id], true) {
-                        pending.extend(nodes[id].successors.iter().copied());
-                    }
-                }
                 return Self {
-                    nodes,
-                    starts,
                     entries,
                     owner,
                     loops,
-                    cold,
                     merges,
                 };
             }
         }
-    }
-
-    fn split(
-        nodes: &mut Vec<Node>,
-        block: usize,
-        start: usize,
-        end: usize,
-        resumes: bool,
-        cold_resume: bool,
-    ) {
-        nodes.push(Node {
-            block,
-            start,
-            end,
-            next: Some(nodes.len() + 1),
-            resumes,
-            cold_resume,
-            successors: Vec::new(),
-        });
     }
 }
 

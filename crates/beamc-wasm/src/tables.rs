@@ -37,6 +37,17 @@ const PURE_LITERALS: &str = "beamc_pure_literals";
 const BUNDLE_SYMBOL: &str = "beamc_bundle";
 const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
 
+/// Controls the tiers emitted into a compilation unit.
+#[derive(Clone, Copy, Default)]
+pub enum Tier {
+    #[default]
+    Direct,
+    /// Exercise the recovery tier independently.
+    CpsOnly,
+    /// Force every nested call, including terminal leaves, to rewind.
+    MinBudget,
+}
+
 /// Options common to command and reactor objects. An object without an entry
 /// may be inspected, but it cannot boot a standalone program.
 #[derive(Default)]
@@ -45,6 +56,7 @@ pub struct CompileOptions<'a> {
     pub command: bool,
     /// Emit safepoint instrumentation for the runtime's GC stress flag.
     pub stress_gc: bool,
+    pub tier: Tier,
     pub bif_families: &'a [&'a str],
     pub bundle: Bundle<'a>,
     /// Present for OTP boot, keyed by the on-load modules' names.

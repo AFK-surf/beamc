@@ -7,7 +7,9 @@ import { WASI } from 'node:wasi';
 
 const [abiPath, target, mode, file, ...args] = process.argv.slice(2);
 const abi = await import(pathToFileURL(abiPath));
-const stress = mode === 'normal' ? 0 : abi[`STRESS_${mode.toUpperCase()}`];
+const stress = mode === 'triple'
+  ? abi.STRESS_GC | abi.STRESS_REDS | abi.STRESS_STACK
+  : mode === 'normal' ? 0 : abi[`STRESS_${mode.toUpperCase()}`];
 assert(Number.isInteger(stress), `unknown stress mode ${mode}`);
 const bytes = readFileSync(file);
 assert(WebAssembly.validate(bytes), `${file}: WebAssembly.validate failed`);

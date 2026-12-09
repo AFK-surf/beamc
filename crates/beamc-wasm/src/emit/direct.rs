@@ -1,0 +1,646 @@
+//! The direct calling convention shares instruction and frame emission with
+//! Scheme S. Only a CPS entry adapter can start a chain of host calls.
+
+use super::*;
+
+const BUDGET: u32 = 2;
+pub(super) const ST: u32 = 3;
+const ARGS: u32 = 4;
+
+pub(super) const SUSPENDED: u64 = EXEC_SUSPENDED as u64;
+const REWIND: u64 = 2;
+pub(super) const EXCEPTION: u64 = 3;
+const FIRST_STATE: u64 = 4;
+
+// Weight uses conservative host stack units, including Liftoff frame overhead,
+// locals, and outgoing operands. A terminal callee can add at most W_CAP.
+const FULL: u32 = 2048;
+const W_CAP: u32 = 512;
+const _: () = assert!(W_CAP <= FULL);
+
+pub(super) fn frame_weight(
+    global: &ProgramState<'_>,
+    f: &SsaFunction,
+    graph: &Graph,
+    recovery: &[bool],
+) -> Option<u32> {
+    // Large CPS suffixes duplicate most of their instructions in a direct
+    // body. Keep those in Scheme S to limit the linked code size.
+    const MAX_RECOVERY_OPS: usize = 32;
+    let recovery_ops: usize = graph
+        .nodes
+        .iter()
+        .zip(recovery)
+        .filter(|(_, reachable)| **reachable)
+        .map(|(node, _)| node.end - node.start + 1)
+        .sum();
+    if recovery_ops > MAX_RECOVERY_OPS {
+        return None;
+    }
+    let mut uses = Vec::new();
+    let mut operands = f.ret_types.len() + 1;
+    for bb in &f.blocks {
+        for instr in &bb.instrs {
+            uses.clear();
+            lower_rt::instr_uses(instr, &mut uses);
+            let returns = if let SsaInstr::CallDirect { callee, .. } = instr {
+                global.function(*callee).ret_types.len() + 1
+            } else {
+                0
+            };
+            operands = operands.max(uses.len() + ARGS as usize).max(returns);
+        }
+        uses.clear();
+        lower_rt::term_uses(&bb.term, &mut uses);
+        operands = operands.max(uses.len() + ARGS as usize);
+    }
+    // Include scratch locals, common intermediate operands, and frame
+    // bookkeeping. Counting all SSA values upper bounds emitted value locals.
+    let weight = 32 + ARGS as usize + f.param_types.len() + f.val_types.len() + operands;
+    (weight <= W_CAP as usize).then_some(weight as u32)
+}
+
+impl Code {
+    pub(super) fn sync_in(&mut self, st: u32) {
+        self.ctx_load(I64, CTX_OFF_REDS_LEFT);
+        for (bound, comparison) in [(i32::MIN, 0x53), (i32::MAX, 0x55)] {
+            self.set(st);
+            self.const_i64(bound as i64 as u64);
+            self.get(st);
+            self.get(st);
+            self.const_i64(bound as i64 as u64);
+            self.raw(&[comparison, 0x1b]); // i64.lt_s/gt_s; select
+        }
+        self.const_i64(32);
+        self.byte(0x86); // i64.shl
+        self.ctx_load(I32, CTX_OFF_HEAP_TOP);
+        self.raw(&[0xad, 0x84]); // i64.extend_i32_u; i64.or
+        self.set(st);
+    }
+
+    pub(super) fn sync_out(&mut self, st: u32) {
+        self.get(CTX);
+        self.get(st);
+        self.byte(0xa7); // i32.wrap_i64
+        self.store(I32, CTX_OFF_HEAP_TOP as u32);
+        self.get(CTX);
+        self.get(st);
+        self.const_i64(32);
+        self.byte(0x87); // i64.shr_s
+        self.store(I64, CTX_OFF_REDS_LEFT as u32);
+    }
+
+    pub(super) fn charge_packed(&mut self, cost: u32) {
+        self.get(ST);
+        self.const_i64(u64::from(cost) << 32);
+        self.byte(0x7d); // i64.sub
+        self.set(ST);
+    }
+}
+
+/// Share the state boundary with helpers and adapters. Keeping the signed
+/// clamp out of each call site also bounds the cold code size.
+pub(super) struct StateBoundary {
+    pack: Func,
+    unpack: Func,
+}
+
+impl StateBoundary {
+    pub(super) fn new(object: &mut Object) -> Self {
+        let pack = object.function("beamw_pack_state", &[I32], &[I64]);
+        let mut code = Code::default();
+        code.sync_in(1);
+        code.get(1);
+        object.define(pack, &[I64], code);
+
+        let unpack = object.function("beamw_unpack_state", &[I32, I64], &[]);
+        let mut code = Code::default();
+        code.sync_out(1);
+        object.define(unpack, &[], code);
+
+        Self { pack, unpack }
+    }
+
+    pub(super) fn sync_in(&self, code: &mut Code, state: u32) {
+        code.get(CTX);
+        code.call(self.pack);
+        code.set(state);
+    }
+
+    pub(super) fn sync_out(&self, code: &mut Code, state: u32) {
+        code.get(CTX);
+        code.get(state);
+        code.call(self.unpack);
+    }
+}
+
+pub(super) fn emit<'a>(
+    global: &mut ProgramState<'a>,
+    plans: &[PlannedFunction],
+    low: &'a LowFunction,
+    plan: &PlannedFunction,
+    constant: &[Option<u64>],
+    func: Func,
+) -> Result<(), CompileError> {
+    let f = &low.ssa;
+    if plan.weight.is_some() {
+        for block in &f.blocks {
+            if let SsaTerm::TailCallDirect { callee, .. } = &block.term {
+                if global.function(*callee).ret_types != f.ret_types {
+                    return Err(error("mismatched direct tail-call result types"));
+                }
+            }
+        }
+        emit_adapter(global, f, plan, func);
+    }
+    if let Some((entry, _)) = plan.enter {
+        let mut b = Code::default();
+        b.get(CTX);
+        if plan.weight.is_none() {
+            b.get(SP);
+        }
+        for &value in &plan.inputs[0] {
+            reload_value(&mut b, f, plan, (0, u32::MAX as usize), value);
+        }
+        let locals = if plan.weight.is_some() {
+            resume_adapter(&mut b, &mut global.object, f, plan)
+        } else {
+            b.const_i32(1); // Scheme S reuses the stub's frame
+            b.return_call(plan.entry);
+            Vec::new()
+        };
+        global.object.define(entry, &locals, b);
+    }
+
+    let param_count = ARGS as usize + f.param_types.len();
+    let mut e = Emitter::new(
+        global,
+        plans,
+        plan,
+        f,
+        constant,
+        0,
+        BodyKind::Direct,
+        param_count,
+        StateUse::default(),
+    );
+    if plan.frame != 0 {
+        e.b.get(SP);
+        e.b.set(e.incoming_sp);
+        e.allocate_frame(None);
+    }
+    for (i, &arg) in plan.inputs[0].iter().enumerate() {
+        e.local_indices.insert(arg, ARGS + i as u32);
+    }
+
+    let entry_cost = match f.blocks[0].instrs.first() {
+        Some(SsaInstr::RedsCheck { cost }) if !plan.elide_reds => Some(*cost),
+        _ => None,
+    };
+    if let Some(weight) = plan.weight {
+        assert!(weight <= W_CAP && W_CAP <= FULL);
+        if plan.nested || matches!(e.global.tier, Tier::MinBudget) {
+            e.b.get(BUDGET);
+            e.b.const_i32(weight);
+            e.b.byte(0x49); // i32.lt_u
+            e.b.open(0x04);
+            e.rewind_at_entry(entry_cost);
+            e.b.byte(0x0b);
+        }
+        e.work.push(Work::Tree(0));
+        e.emit_regions()?;
+        assert!(e.param_count + e.local_types.len() <= weight as usize);
+        e.b.byte(0x00); // structured branches exhaust the direct body
+    } else {
+        e.rewind_at_entry(entry_cost);
+    }
+    e.global.object.define(func, &e.local_types, e.b);
+    Ok(())
+}
+
+fn emit_adapter(
+    global: &mut ProgramState<'_>,
+    f: &SsaFunction,
+    plan: &PlannedFunction,
+    direct: Func,
+) {
+    let params = 2 + f.param_types.len() as u32 + u32::from(plan.leaf.is_none());
+    let status = params;
+    let deep_sp = params + 1;
+    let xentry = params + 2;
+    let first_result = params + 3;
+    let mut locals = vec![I64, I32, I32];
+    locals.extend(f.ret_types.iter().copied().map(ty));
+
+    let mut b = Code::default();
+    global.boundary.sync_in(&mut b, status);
+    b.get(CTX);
+    b.get(SP);
+    b.const_i32(FULL);
+    b.get(status);
+    for i in 0..f.param_types.len() as u32 {
+        b.get(2 + i);
+    }
+    b.call(direct);
+    b.set(status);
+    for i in (0..f.ret_types.len() as u32).rev() {
+        b.set(first_result + i);
+    }
+
+    b.get(status);
+    b.const_i64(FIRST_STATE);
+    b.byte(0x5a); // i64.ge_u
+    b.open(0x04);
+    global.boundary.sync_out(&mut b, status);
+    b.get(CTX);
+    b.get(SP);
+    for i in 0..f.ret_types.len() as u32 {
+        b.get(first_result + i);
+    }
+    b.get(SP);
+    b.load(I32, CONT);
+    b.return_call_indirect(plan.returns.sig);
+    b.byte(0x0b);
+
+    b.get(status);
+    b.const_i64(SUSPENDED);
+    b.byte(0x51);
+    b.open(0x04);
+    b.const_i32(EXEC_SUSPENDED as u32);
+    b.byte(0x0f);
+    b.byte(0x0b);
+
+    b.get(status);
+    b.const_i64(REWIND);
+    b.byte(0x51);
+    b.open(0x04);
+    b.ctx_load(I32, CTX_OFF_SAVED_SP);
+    b.set(deep_sp);
+    b.global_get(global.pending_xentry);
+    b.tee(xentry);
+    b.open(0x04);
+    b.const_i32(0);
+    b.global_set(global.pending_xentry);
+    b.get(CTX);
+    b.get(deep_sp);
+    b.get(xentry);
+    b.return_call_indirect(global.xentry);
+    b.byte(0x0b);
+    b.get(CTX);
+    b.get(deep_sp);
+    b.const_i64(0);
+    b.get(deep_sp);
+    b.load(I32, CONT);
+    let retry = global.object.signature(&[I32, I32, I64], &[I32]);
+    b.return_call_indirect(retry);
+    b.byte(0x0b);
+
+    b.get(CTX);
+    b.get(SP);
+    b.failure_values(&f.ret_types);
+    b.get(SP);
+    b.load(I32, CONT);
+    b.return_call_indirect(plan.returns.sig);
+    global.object.define(plan.entry, &locals, b);
+}
+
+/// The continuation has placed ctx and the saved arguments on the operand
+/// stack. Keep them while popping the frame and placing the restored SP.
+pub(super) fn resume_adapter(
+    b: &mut Code,
+    object: &mut Object,
+    f: &SsaFunction,
+    plan: &PlannedFunction,
+) -> Vec<V> {
+    let locals: Vec<_> = f.param_types.iter().copied().map(ty).collect();
+    for i in (0..locals.len()).rev() {
+        b.set(3 + i as u32);
+    }
+    pop_resume_frame(b, object, plan.frame);
+    b.get(SP);
+    for i in 0..locals.len() {
+        b.get(3 + i as u32);
+    }
+    plan.new_frame(b);
+    b.return_call(plan.entry);
+    locals
+}
+
+pub(super) fn pop_resume_frame(b: &mut Code, object: &mut Object, frame: u32) {
+    if frame == 0 {
+        return;
+    }
+    b.get(SP);
+    b.const_i32(frame);
+    b.byte(0x6a); // i32.add
+    b.tee(SP);
+    b.load(I32, SITE);
+    b.const_i32(SITE_CHUNK_LINK);
+    b.byte(0x46);
+    b.open(0x04);
+    shrink(b, object);
+    b.byte(0x0b);
+}
+
+fn shrink(b: &mut Code, object: &mut Object) {
+    let helper = object.import(SYM_STACK_SHRINK, &[I32, I32], &[I32]);
+    b.get(CTX);
+    b.get(SP);
+    b.call(helper);
+    b.set(SP);
+}
+
+impl Emitter<'_, '_> {
+    pub(super) fn sync_in(&mut self) {
+        if self.is_direct() {
+            self.global.boundary.sync_in(&mut self.b, ST);
+        } else {
+            self.state.reload(&mut self.b);
+        }
+    }
+
+    pub(super) fn sync_out(&mut self) {
+        if self.is_direct() {
+            self.global.boundary.sync_out(&mut self.b, ST);
+        } else {
+            self.state.sync(&mut self.b);
+        }
+    }
+
+    pub(super) fn return_status(&mut self, status: u64) {
+        self.b.failure_values(&self.f.ret_types);
+        self.b.const_i64(status);
+        self.b.byte(0x0f);
+    }
+
+    fn rewind_at_entry(&mut self, cost: Option<u32>) {
+        if let Some(cost) = cost {
+            // The retry credits back the charge it normally retries after a yield.
+            self.b.charge_packed(cost);
+            for &value in &self.plan.live[0] {
+                self.spill(value);
+            }
+            self.write_continuation(self.plan.resumes[0].expect("entry retry"));
+            self.save_site();
+        } else {
+            let (entry, site) = self.plan.enter.expect("unmetered entry retry");
+            for &value in &self.plan.inputs[0] {
+                self.b.get(SP);
+                self.get(value);
+                let off = spill_offset(&self.plan.site_slots[&(0, u32::MAX as usize)], value);
+                self.b.store(ty(self.val(value)), off);
+            }
+            self.write_continuation(entry);
+            self.b.publish(site);
+            self.sync_out();
+        }
+        self.return_status(REWIND);
+    }
+
+    pub(super) fn pop_direct_frame(&mut self) {
+        if self.plan.frame == 0 {
+            return;
+        }
+        self.b.get(SP);
+        self.b.const_i32(self.plan.frame);
+        self.b.byte(0x6a);
+        self.b.tee(SP);
+        self.b.get(self.incoming_sp);
+        self.b.byte(0x47); // i32.ne
+        self.b.open(0x04);
+        shrink(&mut self.b, &mut self.global.object);
+        self.b.byte(0x0b);
+    }
+
+    pub(super) fn resume_entry(&mut self, args: &[ValId]) {
+        self.sync_out();
+        pop_resume_frame(&mut self.b, &mut self.global.object, self.plan.frame);
+        self.b.get(CTX);
+        self.b.get(SP);
+        for (i, &val) in self.plan.inputs[0].iter().enumerate() {
+            self.get(args.get(i).copied().unwrap_or(val));
+        }
+        self.plan.new_frame(&mut self.b);
+        self.b.return_call(self.plan.entry);
+    }
+
+    pub(super) fn tail_direct(&mut self, callee: FuncId, args: &[ValId]) {
+        let target = &self.plans[self.global.indexes[&callee.0]];
+        self.pop_frame();
+        self.b.get(CTX);
+        self.b.get(SP);
+        if let Some(leaf) = target.leaf {
+            for &arg in args {
+                self.get(arg);
+            }
+            self.b.call(leaf);
+            self.b.get(ST);
+            self.b.byte(0x0f);
+        } else {
+            self.b.get(BUDGET);
+            self.b.get(ST);
+            for &arg in args {
+                self.get(arg);
+            }
+            self.b
+                .return_call(target.direct.expect("tail target has direct ABI"));
+        }
+    }
+
+    pub(super) fn call_direct(
+        &mut self,
+        callee: FuncId,
+        args: &[ValId],
+        dsts: &[ValId],
+        exc: Option<BlockId>,
+        resume: NodeId,
+    ) -> Check {
+        let target = &self.plans[self.global.indexes[&callee.0]];
+        for i in 0..self.site_roots().len() {
+            self.spill(self.site_roots()[i].0);
+        }
+        self.b.get(SP);
+        self.b.const_i32(self.plan.sites[&(self.block, self.index)]);
+        self.b.store(I32, SITE);
+        if self.global.function(callee).ret_types.first() != Some(&ssa::ValType::Term) {
+            self.b.get(CTX);
+            self.b.const_i64(EXC_NONE);
+            self.b.store(I64, CTX_OFF_EXC_CLASS as u32);
+        }
+        self.b.get(CTX);
+        self.b.get(SP);
+        if matches!(self.global.tier, Tier::MinBudget) {
+            self.b.const_i32(0);
+        } else {
+            self.b.get(BUDGET);
+            self.b
+                .const_i32(self.plan.weight.expect("direct frame weight"));
+            self.b.byte(0x6b); // i32.sub
+        }
+        self.b.get(ST);
+        for &arg in args {
+            self.get(arg);
+        }
+        self.b
+            .call(target.direct.expect("non-leaf target has direct ABI"));
+        self.b.set(self.result_local);
+        for &dst in dsts.iter().rev() {
+            self.put(dst);
+        }
+
+        self.b.get(self.result_local);
+        self.b.const_i64(FIRST_STATE);
+        self.b.byte(0x54); // i64.lt_u
+        self.b.open(0x04);
+        self.b.get(self.result_local);
+        self.b.const_i64(EXCEPTION);
+        self.b.byte(0x54);
+        self.b.open(0x04);
+        let continuation = self.plan.regions[resume].expect("direct call recovery continuation");
+        self.materialize(resume, continuation);
+        self.b.failure_values(&self.f.ret_types);
+        self.b.get(self.result_local);
+        self.b.byte(0x0f);
+        self.b.byte(0x0b);
+        if exc.is_some() {
+            self.sync_in();
+            self.b.const_i32(1);
+            self.b.set(self.i32_aux);
+        } else {
+            // The throwing callee already synchronized the context.
+            self.pop_frame();
+            self.return_status(EXCEPTION);
+        }
+        self.b.byte(0x05);
+        self.b.get(self.result_local);
+        self.b.set(ST);
+        if exc.is_some() {
+            self.b.const_i32(0);
+            self.b.set(self.i32_aux);
+        }
+        self.b.byte(0x0b);
+        self.reload_roots();
+        if exc.is_some() {
+            self.b.get(self.i32_aux);
+            Check::Fail(exc)
+        } else {
+            Check::None
+        }
+    }
+
+    pub(super) fn return_tail_bif(&mut self) {
+        self.b.get(self.result_local);
+        self.b.const_i64(TERM_THE_NON_VALUE);
+        self.b.byte(0x51);
+        self.b.open(0x04);
+        self.propagate();
+        self.b.byte(0x0b);
+        self.pop_frame();
+        self.b.get(self.result_local);
+        self.b.get(ST);
+        self.b.byte(0x0f);
+    }
+
+    pub(super) fn direct_call_or_helper(&mut self, instr: &SsaInstr, resume: NodeId) -> Check {
+        match instr {
+            SsaInstr::CallDirect {
+                callee,
+                args,
+                dsts,
+                exc,
+            } => self.call_direct(*callee, args, dsts, *exc, resume),
+            SsaInstr::CallBif {
+                mod_atom,
+                fun_atom,
+                args,
+                ..
+            } => self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, Some(resume)),
+            SsaInstr::CallFun { fun_val, args, .. } => {
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, Some(resume))
+            }
+            SsaInstr::CallApply {
+                mod_val,
+                fun_val,
+                args,
+                ..
+            } => self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, Some(resume)),
+            SsaInstr::RecvWait {
+                timeout,
+                timeout_bb,
+            } => {
+                self.save_site();
+                let helper = self.helper(
+                    beamc_wasm_abi::Helper::RecvWait,
+                    SYM_RECV_WAIT,
+                    &[I32, I64, I64],
+                );
+                self.b.get(CTX);
+                if let Some(timeout) = timeout {
+                    self.get(*timeout);
+                } else {
+                    self.b.const_i64(TERM_THE_NON_VALUE);
+                }
+                self.b
+                    .const_i64(u64::from(recv_wait_ignores_messages(self.f, self.block)));
+                self.b.call(helper);
+                self.suspend_at = Some(resume);
+                self.after_helper();
+                self.suspend_at = None;
+                if let Some(timeout) = timeout_bb {
+                    self.b.get(self.result_local);
+                    self.b.raw(&[0x50, 0x45]);
+                    Check::Fail(Some(*timeout))
+                } else {
+                    Check::None
+                }
+            }
+            _ => unreachable!("only calls and suspend ops need a continuation"),
+        }
+    }
+
+    pub(super) fn dynamic_result(&mut self, resume: Option<NodeId>) -> Check {
+        if let Some(resume) = resume {
+            self.suspend_at = Some(resume);
+        }
+        self.return_if_block();
+        self.suspend_at = None;
+
+        self.b.get(self.result_local);
+        self.b.byte(0x50); // zero is an exception
+        self.b.open(0x04);
+        if resume.is_none() {
+            self.pop_frame();
+            self.return_status(EXCEPTION);
+        }
+        self.b.byte(0x05);
+        if let Some(resume) = resume {
+            self.materialize(resume, self.plan.regions[resume].unwrap());
+        } else {
+            self.pop_frame();
+            self.b.publish_parent();
+        }
+        self.b.get(self.result_local);
+        self.b.byte(0xa7);
+        self.b.global_set(self.global.pending_xentry);
+        self.return_status(REWIND);
+        self.b.byte(0x0b);
+        if resume.is_none() {
+            self.b.byte(0x00);
+            return Check::None;
+        }
+        self.sync_in();
+        self.reload_roots();
+
+        let instr = &self.f.blocks[self.block].instrs[self.index];
+        let (dst, exc) = match instr {
+            SsaInstr::CallBif { dst, exc, .. }
+            | SsaInstr::CallFun { dst, exc, .. }
+            | SsaInstr::CallApply { dst, exc, .. } => (*dst, *exc),
+            _ => unreachable!("only a non-tail resolver can handle its failure"),
+        };
+        self.b.const_i64(TERM_THE_NON_VALUE);
+        self.put(dst);
+        self.b.const_i32(1);
+        Check::Fail(exc)
+    }
+}

@@ -2174,6 +2174,7 @@ pub struct PreTreeShakeKeyInputs<'a, T = Target> {
     pub raw_beams: &'a [&'a [u8]],
     pub target: T,
     pub wasm_stress_gc: bool,
+    pub wasm_tier: beamc_wasm::Tier,
     pub prune_functions: bool,
     pub entry: Option<(&'a str, &'a str, u16)>,
     pub default_entry: Option<(&'a str, u16)>,
@@ -2206,7 +2207,8 @@ pub fn pre_treeshake_cache_key<T: Into<target::BuildTarget> + Copy>(
     feed(cas::CACHE_SCHEMA.as_bytes());
     feed(b"pre-treeshake-v2");
     feed(crate::backend_cache::build_id());
-    feed(inputs.target.into().object_tag().as_bytes());
+    let target = inputs.target.into();
+    feed(target.object_tag().as_bytes());
     feed(&[
         u8::from(inputs.prune_functions),
         u8::from(inputs.use_oracle),
@@ -2216,6 +2218,9 @@ pub fn pre_treeshake_cache_key<T: Into<target::BuildTarget> + Copy>(
         u8::from(inputs.strip_exec_symbols),
         u8::from(inputs.wasm_stress_gc),
     ]);
+    if target.is_wasm() {
+        feed(&[inputs.wasm_tier as u8]);
+    }
     match inputs.entry {
         Some((m, f, a)) => {
             feed(b"entry");
@@ -3198,6 +3203,7 @@ mod pre_treeshake_cas_tests {
             raw_beams: &beams_base,
             target: target::BuildTarget::LinuxX86_64,
             wasm_stress_gc: false,
+            wasm_tier: beamc_wasm::Tier::Direct,
             prune_functions: true,
             entry: Some(("init", "boot", 1)),
             default_entry: None,
@@ -3236,6 +3242,9 @@ mod pre_treeshake_cas_tests {
         x.target = target::BuildTarget::Wasm32Unknown;
         let production = pre_treeshake_cache_key(&x);
         x.wasm_stress_gc = true;
+        assert_ne!(production, pre_treeshake_cache_key(&x));
+        x.wasm_stress_gc = false;
+        x.wasm_tier = beamc_wasm::Tier::MinBudget;
         assert_ne!(production, pre_treeshake_cache_key(&x));
 
         let mut x = base_inputs();

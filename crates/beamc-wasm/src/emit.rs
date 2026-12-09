@@ -10,16 +10,18 @@ use beamc_core::{
 };
 use beamc_wasm_abi::{
     FrameHeader, RootDesc, SiteDesc, SiteFlags, BLOCK, EXEC_SUSPENDED, ROOT_BINARY_MATCH_BASE,
-    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_FLAG_TAIL, SYM_STACK_GROW, SYM_STACK_SHRINK,
+    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_CHUNK_LINK, SITE_FLAG_TAIL, SYM_STACK_GROW,
+    SYM_STACK_GROW_DIRECT, SYM_STACK_SHRINK,
 };
 
 use crate::{
     cfg::{direct_bif_key, splits_call, trapping_arith, Graph, NodeId},
-    obj::{Code, Func, Object, Sig, ValType},
-    tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs},
+    obj::{Code, Func, Global, Object, Sig, ValType},
+    tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs, Tier},
 };
 
 mod bits;
+mod direct;
 mod ops;
 
 type V = ValType;
@@ -183,6 +185,10 @@ struct PlannedFunction {
     sites: BTreeMap<(usize, usize), u32>,
     frame: u32,
     leaf: Option<Func>,
+    direct: Option<Func>,
+    weight: Option<u32>,
+    nested: bool,
+    enter: Option<(Func, u32)>,
     returns: ReturnAbi,
     elide_reds: bool,
     webs: lower_rt::BsWebs,
@@ -260,6 +266,37 @@ impl PlannedFunction {
             &[I32],
         );
 
+        let nested = f.blocks.iter().any(|block| block.instrs.iter().any(|instr| {
+            matches!(instr, SsaInstr::CallDirect { callee, .. } if !global.leaves.contains_key(&callee.0))
+        }));
+        let entry_cost = match f.blocks[0].instrs.first() {
+            Some(SsaInstr::RedsCheck { cost }) if !elide_reds => Some(*cost),
+            _ => None,
+        };
+        let direct = (leaf.is_none() && !matches!(global.tier, Tier::CpsOnly)).then(|| {
+            let params: Vec<_> = [I32, I32, I32, I64]
+                .into_iter()
+                .chain(f.param_types.iter().copied().map(ty))
+                .collect();
+            let results: Vec<_> = f.ret_types.iter().copied().map(ty).chain([I64]).collect();
+            global
+                .object
+                .function(&format!("{name}_d"), &params, &results)
+        });
+        let recovery = graph.recovery_nodes(f);
+        let weight = direct
+            .filter(|_| graph.direct.is_some() && (!nested || entry_cost.is_some()))
+            .and_then(|_| direct::frame_weight(global, f, &graph, &recovery));
+        let recovery = weight.map(|_| recovery);
+        let enter = (direct.is_some()
+            && entry_cost.is_none()
+            && (weight.is_none() || matches!(global.tier, Tier::MinBudget)))
+        .then(|| {
+            global
+                .object
+                .function(&format!("{name}_enter_0"), &[I32, I32, I64], &[I32])
+        });
+
         let mut required = vec![false; f.val_types.len()];
         let mut regions = vec![None; graph.nodes.len()];
         let mut cold_regions = vec![None; graph.nodes.len()];
@@ -270,7 +307,9 @@ impl PlannedFunction {
         let mut live = vec![Vec::new(); graph.nodes.len()];
         let mut site_slots = BTreeMap::<_, Vec<ValId>>::new();
         for (id, n) in graph.nodes.iter().enumerate() {
-            let hot_entry = graph.owner[id] == id;
+            let hot_entry =
+                graph.owner[id] == id && recovery.as_ref().is_none_or(|reachable| reachable[id]);
+            let reduction_entry = id == 0 && entry_cost.is_some();
             if n.cold_resume {
                 cold_resumes[id] = Some(global.object.function(
                     &format!("{name}_cold_resume_{id}"),
@@ -278,7 +317,7 @@ impl PlannedFunction {
                     &[I32],
                 ));
             }
-            if !hot_entry && !graph.cold[id] && !n.cold_resume {
+            if !hot_entry && !graph.cold[id] && !n.cold_resume && !reduction_entry && id != 0 {
                 continue;
             }
             let bb = &f.blocks[n.block];
@@ -358,6 +397,26 @@ impl PlannedFunction {
             }
         }
 
+        let synthetic = enter.as_ref().map(|_| lower_rt::Safepoint {
+            block: 0,
+            instr: u32::MAX,
+            line: 0,
+            roots: f.blocks[0]
+                .params
+                .iter()
+                .filter_map(|&val| {
+                    let kind = match lower_rt::val_type(f, val) {
+                        ssa::ValType::Term => GcRootKind::TaggedTerm,
+                        ssa::ValType::RawHeapPtr => GcRootKind::RawHeapPtr,
+                        _ => return None,
+                    };
+                    Some((val, kind))
+                })
+                .collect(),
+        });
+        if let Some(sp) = &synthetic {
+            site_slots.insert((0, sp.instr as usize), f.blocks[0].params.clone());
+        }
         let leaves = &global.leaves;
         let use_site = |sp: &lower_rt::Safepoint| {
             !(elide_reds && sp.block == 0 && sp.instr == 0
@@ -366,7 +425,12 @@ impl PlannedFunction {
                     Some(SsaInstr::CallDirect { callee, .. }) if leaves.contains_key(&callee.0)
                 ))
         };
-        for sp in low.safepoints.iter().filter(|sp| use_site(sp)) {
+        for sp in low
+            .safepoints
+            .iter()
+            .filter(|sp| use_site(sp))
+            .chain(synthetic.iter())
+        {
             site_slots
                 .entry((sp.block as usize, sp.instr as usize))
                 .or_default()
@@ -412,12 +476,20 @@ impl PlannedFunction {
                 }
             }
         }
-        if frame == size_of::<FrameHeader>() as u32 && !low.safepoints.iter().any(use_site) {
+        if frame == size_of::<FrameHeader>() as u32
+            && !low.safepoints.iter().any(use_site)
+            && synthetic.is_none()
+        {
             frame = 0;
         }
         assert!(leaf.is_none() || (frame == 0 && graph.entries == [0]));
         let mut sites = BTreeMap::new();
-        for sp in low.safepoints.iter().filter(|sp| use_site(sp)) {
+        for sp in low
+            .safepoints
+            .iter()
+            .filter(|sp| use_site(sp))
+            .chain(synthetic.iter())
+        {
             let key = (sp.block as usize, sp.instr as usize);
             if sites.contains_key(&key) {
                 continue;
@@ -470,6 +542,7 @@ impl PlannedFunction {
                 line: sp.line,
             });
         }
+        let enter = enter.map(|func| (func, sites[&(0, u32::MAX as usize)]));
         Ok(Self {
             entry,
             graph,
@@ -487,6 +560,10 @@ impl PlannedFunction {
             sites,
             frame,
             leaf,
+            direct,
+            weight,
+            nested,
+            enter,
             returns,
             elide_reds,
             webs,
@@ -516,6 +593,9 @@ struct ProgramState<'a> {
     leaves: BTreeMap<u32, Func>,
     nothrow: Vec<bool>,
     stress_gc: bool,
+    tier: Tier,
+    pending_xentry: Global,
+    boundary: direct::StateBoundary,
 }
 
 impl ProgramState<'_> {
@@ -609,7 +689,7 @@ pub(super) fn compile(
     }
     let mut leaves = BTreeMap::new();
     for low in &low.functions {
-        if ops::direct_leaf(low) {
+        if !matches!(options.tier, Tier::MinBudget) && ops::direct_leaf(low) {
             let f = &low.ssa;
             let params = cps_params(f.param_types.iter().copied().map(ty));
             let results: Vec<_> = f.ret_types.iter().copied().map(ty).collect();
@@ -617,6 +697,8 @@ pub(super) fn compile(
             leaves.insert(f.id.0, func);
         }
     }
+    let pending_xentry = object.private_i32_global("beamw_pending_xentry");
+    let boundary = direct::StateBoundary::new(&mut object);
     let mut global = ProgramState {
         object,
         low,
@@ -631,6 +713,9 @@ pub(super) fn compile(
         sites: Vec::new(),
         nothrow: Vec::new(),
         stress_gc: options.stress_gc,
+        tier: options.tier,
+        pending_xentry,
+        boundary,
     };
     let k_term = global.return_abi(&[ssa::ValType::Term]);
     let xret = global.object.global_function(SYM_XRET, &[I32, I32], &[I32]);
@@ -827,7 +912,14 @@ fn emit_function<'a>(
     }
 
     let constant = lower_rt::const_table(f);
-    let hot = plan.graph.entries.iter().map(|&id| (id, BodyKind::Hot));
+    if let Some(direct) = plan.direct {
+        direct::emit(global, plans, low, plan, &constant, direct)?;
+    }
+    let hot = plan
+        .graph
+        .entries
+        .iter()
+        .filter_map(|&id| plan.regions[id].map(|_| (id, BodyKind::Hot)));
     let cold = plan
         .cold_regions
         .iter()
@@ -879,38 +971,21 @@ fn emit_function<'a>(
             BodyKind::Hot => state_per_region[region],
             BodyKind::Cold => state_per_node[region],
             BodyKind::Resume => StateUse::default(),
+            BodyKind::Direct => unreachable!(),
         };
-        let mut local_types = SCRATCH_LOCALS.to_vec();
-        let state = StateCache::new(usage, param_count, &mut local_types);
-        let mut emitter = Emitter {
+        let mut emitter = Emitter::new(
             global,
-            f,
             plans,
             plan,
+            f,
+            &constant,
             region,
             kind,
-            b: Code::default(),
             param_count,
-            local_indices: BTreeMap::new(),
-            local_types,
-            state,
-            labels: Vec::new(),
-            switch_defaults: Vec::new(),
-            work: Vec::new(),
-            block: node.block,
-            index: node.start,
-            node: region,
-            i32_temp: temp,
-            i32_aux: temp + 1,
-            i64_temp: temp + 2,
-            i64_aux: temp + 3,
-            f64_temp: temp + 4,
-            result_local: temp + 5,
-            suspend_at: None,
-            constant: &constant,
-        };
+            usage,
+        );
         if at_entry && plan.frame != 0 {
-            emitter.allocate_frame(temp - 1);
+            emitter.allocate_frame(Some(temp - 1));
         }
         emitter.state.reload(&mut emitter.b);
         if !node.resumes && kind != BodyKind::Resume {
@@ -928,6 +1003,7 @@ fn emit_function<'a>(
             }
         }
         match kind {
+            BodyKind::Direct => unreachable!(),
             BodyKind::Hot => emitter.work.push(Work::Tree(region)),
             BodyKind::Cold => emitter.work.push(Work::Body(region)),
             BodyKind::Resume => {
@@ -950,6 +1026,7 @@ fn emit_function<'a>(
         emitter.b.byte(0x00); // structured branches exhaust the region
         emitter.global.object.define(
             match kind {
+                BodyKind::Direct => unreachable!(),
                 BodyKind::Hot => plan.regions[region],
                 BodyKind::Cold => plan.cold_regions[region],
                 BodyKind::Resume => plan.cold_resumes[region],
@@ -958,40 +1035,55 @@ fn emit_function<'a>(
             &emitter.local_types,
             emitter.b,
         );
+    }
 
-        if let Some(resume) = plan.resumes[region].filter(|_| kind == BodyKind::Hot) {
-            let SsaInstr::RedsCheck { cost } = f.blocks[node.block].instrs[node.start] else {
-                unreachable!("only reduction sites use a retry continuation");
-            };
-            let mut b = Code::default();
-            b.get(CTX);
-            b.ctx_load(I64, CTX_OFF_REDS_LEFT);
-            b.const_i64(u64::from(cost));
-            b.byte(0x7c); // i64.add
-            b.store(I64, CTX_OFF_REDS_LEFT as u32);
-            if plan.slotted_inputs[region] {
-                for &value in &plan.inputs[region] {
-                    if let Some(offset) = plan.input_slots[value.0 as usize] {
-                        b.get(SP);
-                        reload_value(&mut b, f, plan, (node.block, node.start), value);
-                        b.store(ty(lower_rt::val_type(f, value)), offset);
-                    }
+    for (region, resume) in plan
+        .resumes
+        .iter()
+        .enumerate()
+        .filter_map(|(id, &resume)| resume.map(|resume| (id, resume)))
+    {
+        let node = &plan.graph.nodes[region];
+        let SsaInstr::RedsCheck { cost } = f.blocks[node.block].instrs[node.start] else {
+            unreachable!("only reduction sites use a retry continuation");
+        };
+        let mut b = Code::default();
+        b.get(CTX);
+        b.ctx_load(I64, CTX_OFF_REDS_LEFT);
+        b.const_i64(u64::from(cost));
+        b.byte(0x7c); // i64.add
+        b.store(I64, CTX_OFF_REDS_LEFT as u32);
+        let reenter = region == 0 && plan.weight.is_some();
+        if plan.slotted_inputs[region] {
+            for &value in &plan.inputs[region] {
+                if let Some(offset) = plan.input_slots[value.0 as usize] {
+                    b.get(SP);
+                    reload_value(&mut b, f, plan, (node.block, node.start), value);
+                    b.store(ty(lower_rt::val_type(f, value)), offset);
                 }
             }
-            b.get(CTX);
+        }
+        b.get(CTX);
+        if !reenter {
             b.get(SP);
-            if !plan.slotted_inputs[region] {
-                for &val in &plan.inputs[region] {
-                    reload_value(&mut b, f, plan, (node.block, node.start), val);
-                }
+        }
+        if !plan.slotted_inputs[region] {
+            for &val in &plan.inputs[region] {
+                reload_value(&mut b, f, plan, (node.block, node.start), val);
             }
+        }
+        let locals = if reenter {
+            direct::resume_adapter(&mut b, &mut global.object, f, plan)
+        } else {
             if region == 0 {
                 b.const_i32(1); // retry using the existing entry frame
             }
-            b.return_call(plan.regions[region].unwrap());
-            global.object.define(resume, &[], b);
-        }
+            b.return_call(plan.regions[region].expect("reduction retry region"));
+            Vec::new()
+        };
+        global.object.define(resume, &locals, b);
     }
+
     Ok(())
 }
 
@@ -1115,6 +1207,7 @@ impl StateCache {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BodyKind {
+    Direct,
     Hot,
     Cold,
     Resume,
@@ -1144,11 +1237,66 @@ struct Emitter<'a, 'state> {
     i64_aux: u32,
     f64_temp: u32,
     result_local: u32,
+    incoming_sp: u32,
     suspend_at: Option<NodeId>,
     constant: &'state [Option<u64>],
 }
 
-impl<'a> Emitter<'a, '_> {
+impl<'a, 'state> Emitter<'a, 'state> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        global: &'state mut ProgramState<'a>,
+        plans: &'state [PlannedFunction],
+        plan: &'state PlannedFunction,
+        f: &'a SsaFunction,
+        constant: &'state [Option<u64>],
+        region: NodeId,
+        kind: BodyKind,
+        param_count: usize,
+        usage: StateUse,
+    ) -> Self {
+        let temp = param_count as u32;
+        let mut local_types = SCRATCH_LOCALS.to_vec();
+        let state = StateCache::new(usage, param_count, &mut local_types);
+        let incoming_sp = (param_count + local_types.len()) as u32;
+        if kind == BodyKind::Direct {
+            local_types.push(I32);
+        }
+        let node = &plan.graph.nodes[region];
+        Self {
+            global,
+            f,
+            plans,
+            plan,
+            region,
+            kind,
+            b: Code::default(),
+            param_count,
+            local_indices: BTreeMap::new(),
+            local_types,
+            state,
+            labels: Vec::new(),
+            switch_defaults: Vec::new(),
+            work: Vec::new(),
+            block: node.block,
+            index: node.start,
+            node: region,
+            i32_temp: temp,
+            i32_aux: temp + 1,
+            i64_temp: temp + 2,
+            i64_aux: temp + 3,
+            f64_temp: temp + 4,
+            result_local: temp + 5,
+            incoming_sp,
+            suspend_at: None,
+            constant,
+        }
+    }
+
+    fn is_direct(&self) -> bool {
+        self.kind == BodyKind::Direct
+    }
+
     fn val(&self, val: ValId) -> ssa::ValType {
         lower_rt::val_type(self.f, val)
     }
@@ -1205,17 +1353,23 @@ impl<'a> Emitter<'a, '_> {
         while let Some(action) = self.work.pop() {
             match action {
                 Work::Tree(id) => {
-                    if self.plan.graph.loops[id] {
+                    let (loops, merges) = if self.is_direct() {
+                        let structure = self.plan.graph.direct.as_ref().unwrap();
+                        (&structure.loops, &structure.merges)
+                    } else {
+                        (&self.plan.graph.loops, &self.plan.graph.merges)
+                    };
+                    let merges = merges[id].clone();
+                    if loops[id] {
                         self.open(0x03, Some(id));
                         self.work.push(Work::End);
                     }
-                    let merges = &self.plan.graph.merges[id];
                     for &merge in merges.iter().rev() {
                         self.work.push(Work::Tree(merge));
                         self.work.push(Work::End);
                     }
                     self.work.push(Work::Node(id));
-                    for &merge in merges {
+                    for merge in merges {
                         self.work.push(Work::OpenBlock(merge));
                     }
                 }
@@ -1223,7 +1377,7 @@ impl<'a> Emitter<'a, '_> {
                 Work::Node(id) => {
                     self.work.push(Work::Body(id));
                     let node = &self.plan.graph.nodes[id];
-                    if node.resumes {
+                    if node.resumes && !self.is_direct() {
                         self.block = node.block;
                         self.index = node.start - 1;
                         self.node = id;
@@ -1334,7 +1488,14 @@ impl<'a> Emitter<'a, '_> {
                 _ => None,
             };
             if splits_call(instr) && direct_bif.is_none() {
-                self.call(instr, n.next.expect("call continuation"));
+                let next = n.next.expect("call continuation");
+                if self.is_direct() {
+                    let check = self.direct_call_or_helper(instr, next);
+                    self.work.push(Work::Edge(next, &[]));
+                    self.check(check);
+                } else {
+                    self.call(instr, next);
+                }
                 return Ok(());
             }
             self.suspend_at = n
@@ -1403,7 +1564,7 @@ impl<'a> Emitter<'a, '_> {
     fn edge(&mut self, id: NodeId, args: &[ValId]) {
         let n = &self.plan.graph.nodes[id];
         assert!(
-            !n.resumes,
+            self.is_direct() || !n.resumes,
             "resumption always uses the typed continuation ABI"
         );
         let params = if n.start == 0 {
@@ -1412,7 +1573,11 @@ impl<'a> Emitter<'a, '_> {
             &[]
         };
         assert_eq!(params.len(), args.len(), "Wasm block parameter arity");
-        if self.kind != BodyKind::Hot || self.plan.graph.owner[id] != self.region {
+        if !self.is_direct() && id == 0 && self.plan.weight.is_some() {
+            self.resume_entry(args);
+        } else if !self.is_direct()
+            && (self.kind != BodyKind::Hot || self.plan.graph.owner[id] != self.region)
+        {
             if self.plan.slotted_inputs[id] {
                 for (i, &dst) in self.plan.inputs[id].iter().enumerate() {
                     let src = args.get(i).copied().unwrap_or(dst);
@@ -1493,7 +1658,9 @@ impl<'a> Emitter<'a, '_> {
     }
 
     fn pop_frame(&mut self) {
-        if self.plan.frame != 0 {
+        if self.is_direct() {
+            self.pop_direct_frame();
+        } else if self.plan.frame != 0 {
             self.b.get(SP);
             self.b.const_i32(self.plan.frame);
             self.b.byte(0x6a);
@@ -1502,6 +1669,15 @@ impl<'a> Emitter<'a, '_> {
     }
 
     fn return_to_caller(&mut self, vals: &[ValId]) {
+        if self.is_direct() {
+            self.pop_frame();
+            for &v in vals {
+                self.get(v);
+            }
+            self.b.get(direct::ST);
+            self.b.byte(0x0f);
+            return;
+        }
         if self.plan.leaf.is_some() {
             for &v in vals {
                 self.get(v);
@@ -1522,8 +1698,12 @@ impl<'a> Emitter<'a, '_> {
     }
 
     fn propagate(&mut self) {
-        self.state.sync(&mut self.b);
+        self.sync_out();
         self.pop_frame();
+        if self.is_direct() {
+            self.return_status(direct::EXCEPTION);
+            return;
+        }
         self.b.get(CTX);
         self.b.get(SP);
         self.b.failure_values(&self.f.ret_types);
@@ -1587,14 +1767,22 @@ impl<'a> Emitter<'a, '_> {
             }
             SsaTerm::TailCallDirect { callee, args } if *callee == self.f.id => self.edge(0, args),
             SsaTerm::TailCallDirect { callee, args } => {
+                if self.is_direct() {
+                    self.tail_direct(*callee, args);
+                    return;
+                }
                 self.state.sync(&mut self.b);
-                self.pop_frame();
+                let callee = &self.plans[self.global.indexes[&callee.0]];
+                if callee.weight.is_some() {
+                    direct::pop_resume_frame(&mut self.b, &mut self.global.object, self.plan.frame);
+                } else {
+                    self.pop_frame();
+                }
                 self.b.get(CTX);
                 self.b.get(SP);
                 for &arg in args {
                     self.get(arg);
                 }
-                let callee = &self.plans[self.global.indexes[&callee.0]];
                 callee.new_frame(&mut self.b);
                 self.b.return_call(callee.entry);
             }
@@ -1606,7 +1794,7 @@ impl<'a> Emitter<'a, '_> {
                 self.b.const_i64(*class);
                 self.get(*reason);
                 self.b.call(helper);
-                self.b.byte(0x1a);
+                self.after_helper();
                 self.propagate();
             }
             SsaTerm::TailCallApply {
@@ -1617,7 +1805,7 @@ impl<'a> Emitter<'a, '_> {
                 self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, None);
             }
             SsaTerm::TailCallFun { fun_val, args } => {
-                self.dynamic_call(Dynamic::Fun(*fun_val), args, None)
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, None);
             }
             SsaTerm::TailCallBif {
                 mod_atom,
@@ -1632,6 +1820,10 @@ impl<'a> Emitter<'a, '_> {
                 ) {
                     self.direct_bif(key, *mod_atom, *fun_atom, args);
                     self.b.set(self.result_local);
+                    if self.is_direct() {
+                        self.return_tail_bif();
+                        return;
+                    }
                     self.state.sync(&mut self.b);
                     self.pop_frame();
                     self.b.get(CTX);
@@ -1829,15 +2021,23 @@ impl Emitter<'_, '_> {
         self.global.object.import(name, inputs, &[I64])
     }
 
-    fn allocate_frame(&mut self, existing_frame: u32) {
-        let grow = self
-            .global
-            .object
-            .import(SYM_STACK_GROW, &[I32, I32, I32, I32], &[I32]);
+    fn allocate_frame(&mut self, existing_frame: Option<u32>) {
+        let direct = self.is_direct();
+        let grow = self.global.object.import(
+            if direct {
+                SYM_STACK_GROW_DIRECT
+            } else {
+                SYM_STACK_GROW
+            },
+            &[I32, I32, I32, I32],
+            &[I32],
+        );
         let b = &mut self.b;
-        b.get(existing_frame);
-        b.byte(0x45); // i32.eqz
-        b.open(0x04);
+        if let Some(existing_frame) = existing_frame {
+            b.get(existing_frame);
+            b.byte(0x45); // i32.eqz
+            b.open(0x04);
+        }
         b.get(SP);
         b.const_i32(self.plan.frame);
         b.byte(0x6b); // i32.sub
@@ -1849,6 +2049,9 @@ impl Emitter<'_, '_> {
         b.byte(0x49);
         b.byte(0x72); // i32.or, detect subtraction wraparound
         b.open(0x04);
+        if direct {
+            self.global.boundary.sync_out(b, direct::ST);
+        }
         b.publish_parent();
         b.get(CTX);
         b.get(SP);
@@ -1858,16 +2061,28 @@ impl Emitter<'_, '_> {
         b.tee(self.i32_temp);
         b.byte(0x45);
         b.open(0x04);
-        b.get(CTX);
-        b.get(SP);
-        b.failure_values(&self.f.ret_types);
-        b.get(SP);
-        b.load(I32, CONT);
-        b.return_call_indirect(self.plan.returns.sig);
-        b.raw(&[0x0b, 0x0b]);
+        if direct {
+            b.failure_values(&self.f.ret_types);
+            b.const_i64(direct::EXCEPTION);
+            b.byte(0x0f);
+        } else {
+            b.get(CTX);
+            b.get(SP);
+            b.failure_values(&self.f.ret_types);
+            b.get(SP);
+            b.load(I32, CONT);
+            b.return_call_indirect(self.plan.returns.sig);
+        }
+        b.byte(0x0b);
+        if direct {
+            self.global.boundary.sync_in(b, direct::ST);
+        }
+        b.byte(0x0b);
         b.get(self.i32_temp);
         b.set(SP);
-        b.byte(0x0b);
+        if existing_frame.is_some() {
+            b.byte(0x0b);
+        }
     }
 
     fn spill(&mut self, val: ValId) {
@@ -1902,7 +2117,7 @@ impl Emitter<'_, '_> {
     }
 
     fn save_site(&mut self) {
-        self.state.sync(&mut self.b);
+        self.sync_out();
         let site = self.plan.sites[&(self.block, self.index)];
         let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
         let at = low
@@ -1920,27 +2135,42 @@ impl Emitter<'_, '_> {
         self.b.byte(0x51);
         self.b.open(0x04);
         if let Some(resume) = self.suspend_at {
-            // save_site published the GC roots before the helper. It may
-            // already have moved them, so only spill the remaining values.
-            for &val in &self.plan.live[resume] {
-                if self
-                    .site_roots()
-                    .binary_search_by_key(&val, |root| root.0)
-                    .is_err()
-                {
-                    self.spill(val);
-                }
-            }
-            self.write_continuation(self.plan.cold_resumes[resume].unwrap());
+            let entry = self.plan.cold_resumes[resume]
+                .or(self.plan.regions[resume])
+                .expect("helper recovery continuation");
+            self.materialize(resume, entry);
         }
-        self.b.const_i32(EXEC_SUSPENDED as u32);
+        if self.is_direct() {
+            self.b.failure_values(&self.f.ret_types);
+            self.b.const_i64(direct::SUSPENDED);
+        } else {
+            self.b.const_i32(EXEC_SUSPENDED as u32);
+        }
         self.b.byte(0x0f);
         self.b.byte(0x0b);
     }
 
+    fn materialize(&mut self, resume: NodeId, continuation: Func) {
+        // The callee or helper may have forwarded these roots in place.
+        for &val in &self.plan.live[resume] {
+            if self
+                .site_roots()
+                .binary_search_by_key(&val, |root| root.0)
+                .is_err()
+            {
+                self.spill(val);
+            }
+        }
+        self.write_continuation(continuation);
+    }
+
     fn after_helper(&mut self) {
         self.return_if_block();
-        self.state.reload(&mut self.b);
+        self.sync_in();
+        self.reload_roots();
+    }
+
+    fn reload_roots(&mut self) {
         let n = self.site_roots().len();
         for i in 0..n {
             let (root, _) = self.site_roots()[i];
@@ -1964,6 +2194,15 @@ impl Emitter<'_, '_> {
             words <= lower_rt::alloc_words(self.f, ins),
             "bump exceeds LowSSA reservation"
         );
+        if self.is_direct() {
+            self.b.get(direct::ST);
+            self.b.byte(0xa7); // i32.wrap_i64
+            self.b.get(direct::ST);
+            self.b.const_i64(u64::from(words) * 8);
+            self.b.byte(0x7c);
+            self.b.set(direct::ST);
+            return;
+        }
         let hp = self
             .state
             .heap_top
@@ -2142,10 +2381,12 @@ impl Emitter<'_, '_> {
         }
     }
 
-    fn dynamic_call(&mut self, dynamic: Dynamic, args: &[ValId], resume: Option<NodeId>) {
+    fn dynamic_call(&mut self, dynamic: Dynamic, args: &[ValId], resume: Option<NodeId>) -> Check {
         use beamc_wasm_abi::Helper;
-        if let Some(resume) = resume {
-            self.install_continuation(resume);
+        if !self.is_direct() {
+            if let Some(resume) = resume {
+                self.install_continuation(resume);
+            }
         }
         self.save_site();
         self.xargs(args);
@@ -2167,9 +2408,18 @@ impl Emitter<'_, '_> {
         }
         self.b.const_i64(args.len() as u64);
         self.b.call(func);
+        if self.is_direct() {
+            return self.dynamic_result(resume);
+        }
         self.return_if_block();
         if resume.is_none() {
-            self.pop_frame();
+            // An x-entry may enter the direct tier. Retire the empty chunk
+            // now, while no direct caller still owns a pointer into it.
+            if matches!(self.global.tier, Tier::CpsOnly) {
+                self.pop_frame();
+            } else {
+                direct::pop_resume_frame(&mut self.b, &mut self.global.object, self.plan.frame);
+            }
         }
         self.b.get(self.result_local);
         self.b.byte(0x50);
@@ -2190,6 +2440,7 @@ impl Emitter<'_, '_> {
         self.b.get(self.result_local);
         self.b.byte(0xa7);
         self.b.return_call_indirect(self.global.xentry);
+        Check::None
     }
 }
 
@@ -2295,6 +2546,10 @@ impl Emitter<'_, '_> {
     fn charge_bif(&mut self) {
         // The resolver charges one reduction when it enters a BIF. Keep that
         // charge for the new inline paths, including an existing deficit.
+        if self.is_direct() {
+            self.b.charge_packed(1);
+            return;
+        }
         let reds = self.state.reds.unwrap_or(self.result_local);
         if self.state.reds.is_none() {
             self.b.get(CTX);
@@ -2318,16 +2573,23 @@ impl Emitter<'_, '_> {
         }
         assert_eq!(self.plan.graph.nodes[self.node].start, self.index);
         let resume = self.plan.resumes[self.node].expect("reduction resume");
-        let reds = self
-            .state
-            .reds
-            .expect("reduction check needs a cached counter");
-        self.b.get(reds);
-        self.b.const_i64(u64::from(cost));
-        self.b.byte(0x7d);
-        self.b.tee(reds);
-        self.b.const_i64(0);
-        self.b.byte(0x57); // i64.le_s
+        if self.is_direct() {
+            self.b.charge_packed(cost);
+            self.b.get(direct::ST);
+            self.b.const_i64(1 << 32);
+            self.b.byte(0x53); // i64.lt_s
+        } else {
+            let reds = self
+                .state
+                .reds
+                .expect("reduction check needs a cached counter");
+            self.b.get(reds);
+            self.b.const_i64(u64::from(cost));
+            self.b.byte(0x7d);
+            self.b.tee(reds);
+            self.b.const_i64(0);
+            self.b.byte(0x57); // i64.le_s
+        }
         self.b.open(0x04);
         for &val in &self.plan.live[self.node] {
             self.spill(val);
@@ -2340,23 +2602,34 @@ impl Emitter<'_, '_> {
         self.b.get(CTX);
         self.b.call(yield_fn);
         self.b.byte(0x1a);
-        self.b.const_i32(EXEC_SUSPENDED as u32);
-        self.b.byte(0x0f);
+        if self.is_direct() {
+            self.return_status(direct::SUSPENDED);
+        } else {
+            self.b.const_i32(EXEC_SUSPENDED as u32);
+            self.b.byte(0x0f);
+        }
         self.b.byte(0x0b);
     }
 
     fn heap_check(&mut self, words: u32) {
-        self.b.get(
-            self.state
-                .heap_limit
-                .expect("heap check needs a cached limit"),
-        );
-        self.b.byte(0xad);
-        self.b.get(
-            self.state
-                .heap_top
-                .expect("heap check needs a cached heap pointer"),
-        );
+        if self.is_direct() {
+            self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
+            self.b.byte(0xad);
+            self.b.get(direct::ST);
+            self.b.byte(0xa7); // i32.wrap_i64
+        } else {
+            self.b.get(
+                self.state
+                    .heap_limit
+                    .expect("heap check needs a cached limit"),
+            );
+            self.b.byte(0xad);
+            self.b.get(
+                self.state
+                    .heap_top
+                    .expect("heap check needs a cached heap pointer"),
+            );
+        }
         self.b.byte(0xad);
         self.b.const_i64(u64::from(words) * 8);
         self.b.byte(0x7c);

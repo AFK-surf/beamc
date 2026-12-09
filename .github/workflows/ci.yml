@@ -122,7 +122,7 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
-            --case 'wasm_static_nif_*' --case wasm_fast_ops --case '*inline_bif*' --case '*bs_web*' \
+            --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier --case '*inline_bif*' --case '*bs_web*' \
             --case 'clbg_binarytrees' --case 'clbg_mandelbrot'
       - name: Single-scheduler latency and frozen-clock gate
         if: steps.wasm-paths.outputs.skip != 'true'

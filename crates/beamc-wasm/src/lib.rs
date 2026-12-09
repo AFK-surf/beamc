@@ -14,7 +14,7 @@ mod tables;
 use alloc::vec::Vec;
 use beamc_core::{lower_rt::LowProgram, CompileError};
 
-pub use tables::{Bundle, CompileOptions, ModuleReflection};
+pub use tables::{Bundle, CompileOptions, ModuleReflection, Tier};
 
 pub fn compile_program(
     program: &LowProgram,

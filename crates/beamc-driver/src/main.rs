@@ -442,6 +442,17 @@ fn main() {
     let wasm_stress_gc = target.is_wasm()
         && std::env::var_os("BEAMC_WASM_STRESS_GC").is_some_and(|value| value == "1");
 
+    let wasm_tier = if target.is_wasm() {
+        match std::env::var("BEAMC_WASM_TIER").as_deref() {
+            Ok("cps") => beamc_wasm::Tier::CpsOnly,
+            Ok("min-budget") => beamc_wasm::Tier::MinBudget,
+            Ok(value) => fail(format!("unknown BEAMC_WASM_TIER: {value}")),
+            Err(_) => beamc_wasm::Tier::Direct,
+        }
+    } else {
+        beamc_wasm::Tier::Direct
+    };
+
     let mut func_masks: Option<Vec<Option<Vec<bool>>>> = None;
     let mut predecoded: Option<Vec<beamc_core::beam::BeamModule>> = None;
     let mut pre_ts_key: Option<beamc_driver::cas::CacheKey> = None;
@@ -481,6 +492,7 @@ fn main() {
                 raw_beams: &slices,
                 target,
                 wasm_stress_gc,
+                wasm_tier,
                 prune_functions,
                 entry: entry.as_ref().map(|(m, f, a)| (m.as_str(), f.as_str(), *a)),
                 default_entry: default_entry.as_ref().map(|(m, a)| (m.as_str(), *a)),
@@ -592,6 +604,7 @@ fn main() {
                 let options = beamc_driver::wasm::Options {
                     target,
                     stress_gc: wasm_stress_gc,
+                    tier: wasm_tier,
                     use_oracle,
                     defer_on_load,
                     entry: startup_entry,
