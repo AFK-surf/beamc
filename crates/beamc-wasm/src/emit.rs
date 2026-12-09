@@ -116,6 +116,8 @@ mod tests {
         let mod_atom = atom_table.len() as u32;
         atom_table.extend(["local_limit".into(), "main".into()]);
         let count = MAX_WASM_LOCALS + 1;
+        // Constants need no locals, so each value reads the tuple parameter.
+        let tuple = ValId(count as u32);
         let values = (0..count).map(|i| ValId(i as u32));
         let mut program = LowProgram {
             atom_table,
@@ -124,17 +126,19 @@ mod tests {
                     id: FuncId(0),
                     mod_atom,
                     fun_atom: mod_atom + 1,
-                    arity: 0,
+                    arity: 1,
                     conv: ssa::CallConv::Boxed,
-                    param_types: vec![],
+                    param_types: vec![ssa::ValType::Term],
                     ret_types: vec![ssa::ValType::Term],
                     blocks: vec![ssa::SsaBlock {
                         id: BlockId(0),
-                        params: vec![],
-                        instrs: values.map(|dst| SsaInstr::ConstNil { dst }).collect(),
+                        params: vec![tuple],
+                        instrs: values
+                            .map(|dst| SsaInstr::TupleGet { dst, tuple, idx: 0 })
+                            .collect(),
                         term: SsaTerm::Return(vec![ValId((count - 1) as u32)]),
                     }],
-                    val_types: vec![ssa::ValType::Term; count],
+                    val_types: vec![ssa::ValType::Term; count + 1],
                 },
                 safepoints: vec![],
             }],
@@ -289,6 +293,126 @@ mod tests {
     }
 
     #[test]
+    fn constants_live_across_a_call_are_rematerialized_without_roots() {
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        atoms.extend(["remat".into(), "caller".into(), "callee".into()]);
+        let (param, atom, result, equal) = (ValId(0), ValId(1), ValId(2), ValId(3));
+        let callee = |id| LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(id),
+                mod_atom: module,
+                fun_atom: module + 2,
+                arity: 1,
+                conv: ssa::CallConv::Boxed,
+                param_types: vec![ssa::ValType::Term],
+                ret_types: vec![ssa::ValType::Term],
+                blocks: vec![ssa::SsaBlock {
+                    id: BlockId(0),
+                    params: vec![param],
+                    instrs: vec![SsaInstr::RedsCheck { cost: 2 }],
+                    term: SsaTerm::Return(vec![param]),
+                }],
+                val_types: vec![ssa::ValType::Term],
+            },
+            safepoints: vec![lower_rt::Safepoint {
+                block: 0,
+                instr: 0,
+                line: 0,
+                roots: vec![(param, GcRootKind::TaggedTerm)],
+            }],
+        };
+        let caller = LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(0),
+                mod_atom: module,
+                fun_atom: module + 1,
+                arity: 1,
+                conv: ssa::CallConv::Boxed,
+                param_types: vec![ssa::ValType::Term],
+                ret_types: vec![ssa::ValType::Term],
+                blocks: vec![ssa::SsaBlock {
+                    id: BlockId(0),
+                    params: vec![param],
+                    instrs: vec![
+                        SsaInstr::ConstAtom {
+                            dst: atom,
+                            atom_id: module,
+                        },
+                        SsaInstr::CallDirect {
+                            dsts: vec![result],
+                            callee: FuncId(1),
+                            args: vec![param],
+                            exc: None,
+                        },
+                        SsaInstr::CmpEq {
+                            dst: equal,
+                            lhs: result,
+                            rhs: atom,
+                        },
+                    ],
+                    term: SsaTerm::Return(vec![param]),
+                }],
+                val_types: vec![
+                    ssa::ValType::Term,
+                    ssa::ValType::Term,
+                    ssa::ValType::Term,
+                    ssa::ValType::Bool,
+                ],
+            },
+            // LowSSA roots every live term, the constant included.
+            safepoints: vec![lower_rt::Safepoint {
+                block: 0,
+                instr: 1,
+                line: 7,
+                roots: vec![
+                    (param, GcRootKind::TaggedTerm),
+                    (atom, GcRootKind::TaggedTerm),
+                ],
+            }],
+        };
+        assert!(remat_table(&caller.ssa)[atom.0 as usize].is_some());
+        let program = LowProgram {
+            atom_table: atoms,
+            functions: vec![caller, callee(1)],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        for tier in [Tier::CpsOnly, Tier::Direct, Tier::MinBudget] {
+            let object = compile(
+                &program,
+                vec![],
+                &CompileOptions {
+                    tier,
+                    ..CompileOptions::default()
+                },
+            )
+            .unwrap();
+            // The call site keeps one slot and one root, for the parameter.
+            let site: Vec<_> = [16, 0, 0, 1, module, module + 1, 1, 7]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            assert!(object.windows(site.len()).any(|bytes| bytes == site));
+        }
+
+        // A boxed float constant allocates, so it stays an ordinary value.
+        let mut boxed = program.functions[0].ssa.clone();
+        boxed.blocks[0].instrs[0] = SsaInstr::ConstFloatBits {
+            dst: atom,
+            bits: 1.5f64.to_bits(),
+        };
+        assert!(remat_table(&boxed)[atom.0 as usize].is_none());
+        boxed.val_types[atom.0 as usize] = ssa::ValType::F64;
+        assert!(remat_table(&boxed)[atom.0 as usize].is_some());
+    }
+
+    #[test]
     fn signed_space_checks_match_widened_address_checks() {
         // A heap arena and a stack chunk each fit within a signed Wasm
         // offset. Exercise the same gaps at both ends of linear memory.
@@ -352,6 +476,63 @@ struct PlannedFunction {
     returns: ReturnAbi,
     elide_reds: bool,
     webs: lower_rt::BsWebs,
+    /// Constants that each use emits again instead of keeping them live.
+    remat: Vec<Option<Remat>>,
+    /// LowSSA safepoints without rematerialized roots.
+    safepoints: Vec<lower_rt::Safepoint>,
+}
+
+/// A value that each use rematerializes. Immediates and static literals are
+/// never in the collected heap, so they need no slot, root or region input.
+#[derive(Clone, Copy)]
+enum Remat {
+    I32(u32),
+    I64(u64),
+    F64(u64),
+    Literal(u32),
+}
+
+fn remat_table(f: &SsaFunction) -> Vec<Option<Remat>> {
+    let mut table = vec![None; f.val_types.len()];
+    let term = |v| lower_rt::val_type(f, v) == ssa::ValType::Term;
+    for instr in f.blocks.iter().flat_map(|bb| &bb.instrs) {
+        let (dst, remat) = match *instr {
+            SsaInstr::ConstSmall { dst, val } => (
+                dst,
+                match lower_rt::val_type(f, dst) {
+                    ssa::ValType::Term => encode_small(val).map(Remat::I64),
+                    ssa::ValType::I64 => Some(Remat::I64(val as u64)),
+                    ssa::ValType::Bool => Some(Remat::I32(val as u32)),
+                    _ => None,
+                },
+            ),
+            SsaInstr::ConstAtom { dst, atom_id } => {
+                (dst, term(dst).then(|| Remat::I64(encode_atom(atom_id))))
+            }
+            SsaInstr::ConstNil { dst } => (dst, term(dst).then_some(Remat::I64(TERM_NIL))),
+            SsaInstr::ConstLiteral { dst, lit } => (dst, term(dst).then_some(Remat::Literal(lit))),
+            // A boxed float constant allocates under its HeapCheck.
+            SsaInstr::ConstFloatBits { dst, bits } => (
+                dst,
+                (lower_rt::val_type(f, dst) == ssa::ValType::F64).then_some(Remat::F64(bits)),
+            ),
+            _ => continue,
+        };
+        table[dst.0 as usize] = remat;
+    }
+    table
+}
+
+/// The value a constant instruction defines.
+fn const_dst(instr: &SsaInstr) -> Option<ValId> {
+    match *instr {
+        SsaInstr::ConstSmall { dst, .. }
+        | SsaInstr::ConstAtom { dst, .. }
+        | SsaInstr::ConstNil { dst }
+        | SsaInstr::ConstFloatBits { dst, .. }
+        | SsaInstr::ConstLiteral { dst, .. } => Some(dst),
+        _ => None,
+    }
 }
 
 fn roots_for(
@@ -396,6 +577,16 @@ impl PlannedFunction {
             return Err(error("lowered function has no entry block"));
         }
         let constant = lower_rt::const_table(f);
+        let remat = remat_table(f);
+        let kept = |v: &ValId| remat[v.0 as usize].is_none();
+        let safepoints: Vec<_> = low
+            .safepoints
+            .iter()
+            .map(|sp| lower_rt::Safepoint {
+                roots: sp.roots.iter().copied().filter(|(v, _)| kept(v)).collect(),
+                ..sp.clone()
+            })
+            .collect();
         let elide_reds = ops::elide_entry_reds(f, &constant);
         let leaf = global.leaves.get(&f.id.0).copied();
         let graph = Graph::new(
@@ -485,6 +676,7 @@ impl PlannedFunction {
             let args = if n.resumes {
                 let at = n.start - 1;
                 live[id] = lower_rt::across_set(f, detail, n.block, at);
+                live[id].retain(kept);
                 let returns: Vec<_> = match &bb.instrs[at] {
                     SsaInstr::CallDirect { callee, .. } => global
                         .function(*callee)
@@ -506,6 +698,7 @@ impl PlannedFunction {
                 } else {
                     detail.before(n.start).to_vec()
                 };
+                inputs[id].retain(kept);
                 if n.start < n.end
                     && matches!(bb.instrs.get(n.start), Some(SsaInstr::RedsCheck { .. }))
                     && !(id == 0 && elide_reds)
@@ -532,6 +725,7 @@ impl PlannedFunction {
             };
             if n.cold_resume {
                 live[id] = lower_rt::across_set(f, detail, n.block, n.start - 1);
+                live[id].retain(kept);
             }
             if !live[id].is_empty() {
                 site_slots.insert(
@@ -585,8 +779,7 @@ impl PlannedFunction {
                     Some(SsaInstr::CallDirect { callee, .. }) if leaves.contains_key(&callee.0)
                 ))
         };
-        for sp in low
-            .safepoints
+        for sp in safepoints
             .iter()
             .filter(|sp| use_site(sp))
             .chain(synthetic.iter())
@@ -637,15 +830,14 @@ impl PlannedFunction {
             }
         }
         if frame == size_of::<FrameHeader>() as u32
-            && !low.safepoints.iter().any(use_site)
+            && !safepoints.iter().any(use_site)
             && synthetic.is_none()
         {
             frame = 0;
         }
         assert!(leaf.is_none() || (frame == 0 && graph.entries == [0]));
         let mut sites = BTreeMap::new();
-        for sp in low
-            .safepoints
+        for sp in safepoints
             .iter()
             .filter(|sp| use_site(sp))
             .chain(synthetic.iter())
@@ -738,6 +930,8 @@ impl PlannedFunction {
             returns,
             elide_reds,
             webs,
+            remat,
+            safepoints,
         })
     }
 }
@@ -1520,7 +1714,6 @@ struct Emitter<'a, 'state> {
     i64_aux: u32,
     f64_temp: u32,
     result_local: u32,
-    incoming_sp: u32,
     /// The i32 local that holds a grown stack pointer in allocate_frame.
     grow_temp: u32,
     /// The direct body has allocated its frame at the current emission point.
@@ -1547,10 +1740,6 @@ impl<'a, 'state> Emitter<'a, 'state> {
         let temp = param_count as u32;
         let mut local_types = SCRATCH_LOCALS.to_vec();
         let state = StateCache::new(usage, param_count, &mut local_types);
-        let incoming_sp = (param_count + local_types.len()) as u32;
-        if kind == BodyKind::Direct {
-            local_types.push(I32);
-        }
         let lazy_frame = kind == BodyKind::Direct && plan.frame != 0 && plan.frame_at != Some(0);
         let grow_temp = if lazy_frame {
             // Cold sites allocate inside instructions that hold i32_temp.
@@ -1602,7 +1791,6 @@ impl<'a, 'state> Emitter<'a, 'state> {
             i64_aux: temp + 3,
             f64_temp: temp + 4,
             result_local: temp + 5,
-            incoming_sp,
             grow_temp,
             frame_live: true,
             cold_frame: false,
@@ -1657,6 +1845,18 @@ impl<'a, 'state> Emitter<'a, 'state> {
     }
 
     fn get(&mut self, val: ValId) {
+        if let Some(remat) = self.plan.remat[val.0 as usize] {
+            match remat {
+                Remat::I32(bits) => self.b.const_i32(bits),
+                Remat::I64(bits) => self.b.const_i64(bits),
+                Remat::F64(bits) => {
+                    self.b.const_i64(bits);
+                    self.b.byte(0xbf); // f64.reinterpret_i64
+                }
+                Remat::Literal(lit) => self.global.literals.emit(&mut self.b, lit),
+            }
+            return;
+        }
         let web = self.plan.webs.of(val);
         if web == BS_WEB_NONE {
             let local = self.value_local(val);
@@ -1821,7 +2021,9 @@ impl<'a, 'state> Emitter<'a, 'state> {
         for (offset, instr) in bb.instrs[n.start..n.end].iter().enumerate() {
             let index = n.start + offset;
             self.index = index;
-            if self.sunk.binary_search(&(self.block, index)).is_ok() {
+            if self.sunk.binary_search(&(self.block, index)).is_ok()
+                || const_dst(instr).is_some_and(|dst| self.plan.remat[dst.0 as usize].is_some())
+            {
                 continue;
             }
             if self.global.stress_gc
@@ -2514,6 +2716,13 @@ impl Emitter<'_, '_> {
             b.byte(0x0b);
         }
         b.set(SP);
+        if self.global.stress_gc {
+            // A direct callee reads this header when it pops its frame. Every
+            // call publishes a site here first; stress builds check that.
+            b.get(SP);
+            b.const_i32(direct::SITE_POISON);
+            b.store(I32, SITE);
+        }
         if existing_frame.is_some() {
             b.byte(0x0b);
         }
@@ -2544,7 +2753,7 @@ impl Emitter<'_, '_> {
     }
 
     fn site_roots(&self) -> &[(ValId, GcRootKind)] {
-        let roots = &self.global.low.functions[self.global.indexes[&self.f.id.0]].safepoints;
+        let roots = &self.plan.safepoints;
         let at = roots
             .partition_point(|r| (r.block as usize, r.instr as usize) < (self.block, self.index));
         &roots[at].roots
@@ -2556,11 +2765,10 @@ impl Emitter<'_, '_> {
         }
         self.sync_out();
         let site = self.plan.sites[&(self.block, self.index)];
-        let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
-        let at = low
-            .safepoints
+        let safepoints = &self.plan.safepoints;
+        let at = safepoints
             .partition_point(|r| (r.block as usize, r.instr as usize) < (self.block, self.index));
-        for &(root, _) in &low.safepoints[at].roots {
+        for &(root, _) in &safepoints[at].roots {
             self.spill(root);
         }
         self.b.publish(site);
@@ -3160,16 +3368,16 @@ impl Emitter<'_, '_> {
 
 impl Emitter<'_, '_> {
     fn stress_site(&mut self, mut operands: Vec<ValId>) {
-        let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
-        let at = low
-            .safepoints
+        let safepoints = &self.plan.safepoints;
+        let at = safepoints
             .partition_point(|r| (r.block as usize, r.instr as usize) < (self.block, self.index));
-        let across = &low.safepoints[at].roots;
+        let across = &safepoints[at].roots;
         operands.sort_unstable();
         operands.dedup();
         operands.retain(|&val| {
             let t = self.val(val);
             matches!(t, ssa::ValType::Term | ssa::ValType::RawHeapPtr)
+                && self.plan.remat[val.0 as usize].is_none()
                 && self.plan.webs.of(val) == BS_WEB_NONE
                 && across.binary_search_by_key(&val, |r| r.0).is_err()
         });

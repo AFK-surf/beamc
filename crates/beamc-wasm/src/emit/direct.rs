@@ -8,6 +8,13 @@ pub(super) const ST: u32 = 3;
 const ARGS: u32 = 4;
 
 pub(super) const SUSPENDED: u64 = EXEC_SUSPENDED as u64;
+/// What stress builds write into a new frame header before its first site.
+pub(super) const SITE_POISON: u32 = beamc_wasm_abi::MAX_SITE_ID + 1;
+const _: () = assert!(
+    SITE_POISON < beamc_wasm_abi::SITE_OLD_ROOTS
+        && SITE_POISON != SITE_CHUNK_LINK
+        && SITE_POISON != beamc_wasm_abi::SITE_NONE
+);
 const REWIND: u64 = 2;
 pub(super) const EXCEPTION: u64 = 3;
 const FIRST_STATE: u64 = 4;
@@ -285,9 +292,25 @@ pub(super) fn emit<'a>(
         param_count,
         StateUse::default(),
     );
-    if plan.frame != 0 {
+    if e.global.stress_gc {
+        // Checks the entry invariants that pop_frame_now relies on: the
+        // caller's frame header is not a chunk link, and a framed body's
+        // caller has published a site there.
         e.b.get(SP);
-        e.b.set(e.incoming_sp);
+        e.b.load(I32, SITE);
+        e.b.const_i32(SITE_CHUNK_LINK);
+        e.b.byte(0x46); // i32.eq
+        if plan.frame != 0 {
+            e.b.get(SP);
+            e.b.load(I32, SITE);
+            e.b.const_i32(SITE_POISON);
+            e.b.raw(&[0x46, 0x72]); // i32.eq; i32.or
+        }
+        e.b.open(0x04);
+        e.b.byte(0x00); // unreachable
+        e.b.byte(0x0b);
+    }
+    if plan.frame != 0 {
         if plan.frame_at == Some(0) {
             e.allocate_frame(None);
         } else {
@@ -483,7 +506,6 @@ impl Emitter<'_, '_> {
                 uses[val.0 as usize] += 1;
             }
         }
-        let low = &self.global.low.functions[self.global.indexes[&f.id.0]];
         for (block, bb) in f.blocks.iter().enumerate() {
             for (index, instr) in bb.instrs.iter().enumerate() {
                 let SsaInstr::CallDirect { callee, args, .. } = instr else {
@@ -540,10 +562,10 @@ impl Emitter<'_, '_> {
                     let SsaInstr::HeapCheck { words: 2 } = bb.instrs[hc] else {
                         return None;
                     };
-                    let at = low
-                        .safepoints
+                    let safepoints = &self.plan.safepoints;
+                    let at = safepoints
                         .partition_point(|r| (r.block as usize, r.instr as usize) < (block, index));
-                    let live_across = low.safepoints.get(at).is_some_and(|sp| {
+                    let live_across = safepoints.get(at).is_some_and(|sp| {
                         (sp.block as usize, sp.instr as usize) == (block, index)
                             && sp.roots.iter().any(|&(root, _)| root == dst)
                     });
@@ -600,7 +622,13 @@ impl Emitter<'_, '_> {
                 continue;
             }
             if let Some(source) = source {
-                let local = self.value_local(source);
+                let local = if self.plan.remat[source.0 as usize].is_some() {
+                    self.get(source);
+                    self.b.set(self.i64_temp);
+                    self.i64_temp
+                } else {
+                    self.value_local(source)
+                };
                 self.fits_small(local);
             } else {
                 self.get(term);
@@ -736,7 +764,10 @@ impl Emitter<'_, '_> {
         }
     }
 
-    /// Pops the direct frame regardless of the tracked emission state.
+    /// Pops the direct frame regardless of the tracked emission state. A
+    /// direct body never starts at a chunk link, and its caller has published
+    /// a site in the header above its frame (see `docs/WASM_BACKEND.md`). A
+    /// link above the frame therefore means that the frame started its chunk.
     pub(super) fn pop_frame_now(&mut self) {
         if self.plan.frame == 0 {
             return;
@@ -745,8 +776,9 @@ impl Emitter<'_, '_> {
         self.b.const_i32(self.plan.frame);
         self.b.byte(0x6a);
         self.b.tee(SP);
-        self.b.get(self.incoming_sp);
-        self.b.byte(0x47); // i32.ne
+        self.b.load(I32, SITE);
+        self.b.const_i32(SITE_CHUNK_LINK);
+        self.b.byte(0x46); // i32.eq
         self.b.open(0x04);
         shrink(&mut self.b, &mut self.global.object);
         self.b.byte(0x0b);

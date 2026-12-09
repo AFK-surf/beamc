@@ -1594,6 +1594,8 @@ pub(super) fn direct_leaf(low: &LowFunction) -> bool {
     }
     let consts = lower_rt::const_table(f);
     let elide_reds = elide_entry_reds(f, &consts);
+    // Only safepoint positions matter. Rematerialized constants change the
+    // roots of a safepoint, not where it is.
     low.safepoints
         .iter()
         .all(|sp| elide_reds && sp.block == 0 && sp.instr == 0)
