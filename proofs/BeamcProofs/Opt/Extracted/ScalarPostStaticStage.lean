@@ -179,6 +179,27 @@ theorem GvnOnly.stage {contract : ProgramPassContract}
   .ofGvnVerified phases.gvn checked.verified (checked.before.symm ▸ before)
     (checked.after.symm ▸ after) outside
 
+/-- The endpoints of a recorded post-pass can agree with the input and
+output of a positive LICM edit. Its candidates retain their verified checks. -/
+structure LicmOnly {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) : Prop where
+  moved : 0#u32 < phases.moved
+  before : replaceFunction phases.numbered fi phases.firstClean = p
+  after : phases.hoisted = q
+  verified : StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean)
+    phases.peeledFacts (production_licm_rounds phases.licm)
+
+theorem LicmOnly.stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    {phases : Execution p q fi facts next} (checked : LicmOnly phases)
+    {external : Exports} {source target : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external) : ProductionOptStage contract source target := by
+  obtain ⟨code, lowered, stage⟩ := licm_rounds_stage (contract := contract)
+    outside (checked.before.symm ▸ before) checked.verified
+  exact Option.some.inj (lowered.symm.trans (checked.after.symm ▸ after)) ▸ stage
+
 /-- Compose the six post-pass phases recorded for the selected slot. -/
 theorem stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {facts next : opt.facts.Facts}
@@ -212,6 +233,27 @@ theorem stage {contract : ProgramPassContract}
   exact ⟨fun runtime valid => (peeled.sound runtime valid).trans ((numbered.sound runtime valid).trans
     ((cleanedFirst.sound runtime valid).trans ((hoisted.sound runtime valid).trans
       ((cleanedSecond.sound runtime valid).trans (sunk.sound runtime valid)))))⟩
+
+/-- Use a recorded edit at the endpoints or certify each phase of the
+recorded post-pass. -/
+inductive RecordedChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) (external : Exports) : Prop where
+  | gvn (checked : GvnOnly phases)
+  | licm (checked : LicmOnly phases)
+  | full {f : ssa.SsaFunction} (selected : p.functions.val[fi.val]? = some f)
+      (checked : StaticInput phases f external)
+
+theorem RecordedChecks.stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    {phases : Execution p q fi facts next} {external : Exports}
+    (checked : RecordedChecks phases external) {source target : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external) : ProductionOptStage contract source target := by
+  cases checked with
+  | gvn domain => exact domain.stage before after outside
+  | licm domain => exact domain.stage before after outside
+  | full selected domain => exact ScalarPost.stage phases selected before after outside domain
 
 end BeamcProofs.Opt.Extracted.ScalarPost
 
