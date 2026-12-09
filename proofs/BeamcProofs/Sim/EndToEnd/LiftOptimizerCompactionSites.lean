@@ -136,25 +136,47 @@ theorem CompactionSegment.caught_fault (runtime : Runtime World) {before after :
   · simpa only [exceptionEdge, TracedStep.prepend, List.append_nil, State.atPc, State.charge] using
       caught_call_fault right clear newFault
 
+/-- The ordinary single-return row and the production singleton return vector. -/
+inductive CompactionReturn : FullSsa.Term → FullSsa.Operand → Prop where
+  | single (operand) : CompactionReturn (.ret operand) operand
+  | singleton (operand) : CompactionReturn (.retMany [operand]) operand
+
+private theorem linked_return_value (runtime : Runtime World) {p : Program}
+    {state : State World} {operation : FullSsa.Term} {operand : FullSsa.Operand} {value : FullVal}
+    (form : CompactionReturn operation operand)
+    (fetched : p.fetch state.frame.point = some (.reference (.control operation)))
+    (read : operand.read state.frame.regs = some value) (top : state.stack = []) :
+    step runtime p state = .done [.evReturn value] (.returned value) := by
+  rw [step_of_fetch runtime p state fetched]
+  cases form <;> simp [exec, Program.returnInput, FullSsa.execTerm, read, returnValue, returnValues, top]
+
 /-- A related, linked top-level return supplies the common final result
 without requiring a separate target execution proof. -/
+theorem compacted_return_term (runtime : Runtime World) {before after : Program}
+    {source target : ssa.SsaFunction} {layout : RemoveUnreachable.Layout source target} {base : Nat}
+    {s t : State World} {operation : FullSsa.Term} {operand : FullSsa.Operand} {value : FullVal}
+    (form : CompactionReturn operation operand)
+    (related : CompactionState layout base s t)
+    (left : before.fetch s.frame.point = some (.reference (.control operation)))
+    (right : after.fetch t.frame.point = some (.reference (.control operation)))
+    (read : operand.read s.frame.regs = some value)
+    (top : s.stack = []) :
+    step runtime before s = .done [.evReturn value] (.returned value) ∧
+      step runtime after t = .done [.evReturn value] (.returned value) := by
+  have top' : t.stack = [] := related.stack.trans top
+  have read' : operand.read t.frame.regs = some value := by rwa [related.regs]
+  exact ⟨linked_return_value runtime form left read top, linked_return_value runtime form right read' top'⟩
+
 theorem compacted_return (runtime : Runtime World) {before after : Program}
     {source target : ssa.SsaFunction} {layout : RemoveUnreachable.Layout source target} {base : Nat}
     {s t : State World} {operand : FullSsa.Operand} {value : FullVal}
     (related : CompactionState layout base s t)
     (left : before.fetch s.frame.point = some (.reference (.control (.ret operand))))
     (right : after.fetch t.frame.point = some (.reference (.control (.ret operand))))
-    (read : operand.read s.frame.regs = some value)
-    (top : s.stack = []) :
+    (read : operand.read s.frame.regs = some value) (top : s.stack = []) :
     step runtime before s = .done [.evReturn value] (.returned value) ∧
-    step runtime after t = .done [.evReturn value] (.returned value) := by
-  have top' : t.stack = [] := related.stack.trans top
-  have read' : operand.read t.frame.regs = some value := by rwa [related.regs]
-  constructor
-  · rw [step_of_fetch runtime before s left]
-    simp [exec, Program.returnInput, FullSsa.execTerm, read, returnValue, returnValues, top]
-  · rw [step_of_fetch runtime after t right]
-    simp [exec, Program.returnInput, FullSsa.execTerm, read', returnValue, returnValues, top']
+      step runtime after t = .done [.evReturn value] (.returned value) :=
+  compacted_return_term runtime (.single operand) related left right read top
 
 /-- Read the common reduction prefix from the actual extended link. -/
 theorem linked_reduction_fetch {core : ssa.SsaProgram} {external : Exports}
@@ -274,6 +296,44 @@ theorem CompactionSegment.handler_landing (runtime : Runtime World)
 /-- Replay an exact finite trace and return the same top-level value
 through both production layouts. The no-op branch uses the original run.
 The changed branch uses segment certificates for the linked sites visited. -/
+theorem remove_unreachable_linked_return_term {source target : ssa.SsaFunction}
+    {beforeCore afterCore : ssa.SsaProgram} {external : Exports} {before after : Program}
+    {base : Nat} {index : Usize} (runtime : Runtime World) {s t endS endT : State World} {events : Trace}
+    {operation : FullSsa.Term} {operand : FullSsa.Operand} {value : FullVal}
+    (form : CompactionReturn operation operand)
+    (compacted : opt.rewrite.remove_unreachable source = ok target)
+    (left : program beforeCore external = some before) (right : program afterCore external = some after)
+    (selected : beforeCore.functions.val[index.val]? = some source)
+    (writeback : afterCore = { beforeCore with functions := beforeCore.functions.set index target })
+    (identity : target = source → s = t ∧ endS = endT)
+    (original : Steps (step runtime before) s events endS)
+    (covered : ∀ layout : RemoveUnreachable.Layout source target,
+      CompactionTrace layout base runtime before after s t events endS endT)
+    (leftReturn : before.fetch endS.frame.point = some (.reference (.control operation)))
+    (rightReturn : target ≠ source → after.fetch endT.frame.point = some (.reference (.control operation)))
+    (reads : operand.read endS.frame.regs = some value) (top : endS.stack = []) :
+    ∃ fuelBefore fuelAfter,
+      TracedStep.run (step runtime before) fuelBefore s =
+        (events ++ [.evReturn value], some (.inl (.returned value))) ∧
+      TracedStep.run (step runtime after) fuelAfter t =
+        (events ++ [.evReturn value], some (.inl (.returned value))) := by
+  have prefixRun := remove_unreachable_linked_trace runtime compacted left right selected writeback
+    identity original covered
+  by_cases unchanged : target = source
+  · obtain ⟨rfl, rfl⟩ := identity unchanged
+    have coreEq := compaction_identity_writeback selected writeback unchanged
+    rw [coreEq] at right
+    cases Option.some.inj (left.symm.trans right)
+    have finished := linked_return_value runtime form leftReturn reads top
+    exact prefixRun.terminal finished finished
+  · obtain ⟨layout⟩ := (RemoveUnreachable.production_layout compacted).resolve_left unchanged
+    obtain ⟨sourceDone, targetDone⟩ := compacted_return_term runtime form (covered layout).steps.2
+      leftReturn (rightReturn unchanged) reads top
+    exact prefixRun.terminal sourceDone targetDone
+
+/-- Replay an exact finite trace and return the same top-level value
+through both production layouts. The no-op branch uses the original run.
+The changed branch uses segment certificates for the linked sites visited. -/
 theorem remove_unreachable_linked_return {source target : ssa.SsaFunction}
     {beforeCore afterCore : ssa.SsaProgram} {external : Exports} {before after : Program}
     {base : Nat} {index : Usize} (runtime : Runtime World) {s t endS endT : State World} {events : Trace}
@@ -293,22 +353,9 @@ theorem remove_unreachable_linked_return {source target : ssa.SsaFunction}
       TracedStep.run (step runtime before) fuelBefore s =
         (events ++ [.evReturn value], some (.inl (.returned value))) ∧
       TracedStep.run (step runtime after) fuelAfter t =
-        (events ++ [.evReturn value], some (.inl (.returned value))) := by
-  have prefixRun := remove_unreachable_linked_trace runtime compacted left right selected writeback
-    identity original covered
-  by_cases unchanged : target = source
-  · obtain ⟨rfl, rfl⟩ := identity unchanged
-    have coreEq := compaction_identity_writeback selected writeback unchanged
-    rw [coreEq] at right
-    cases Option.some.inj (left.symm.trans right)
-    have finished : step runtime before endS = .done [.evReturn value] (.returned value) := by
-      rw [step_of_fetch runtime before endS leftReturn]
-      simp [exec, Program.returnInput, FullSsa.execTerm, reads, returnValue, returnValues, top]
-    exact prefixRun.terminal finished finished
-  · obtain ⟨layout⟩ := (RemoveUnreachable.production_layout compacted).resolve_left unchanged
-    obtain ⟨sourceDone, targetDone⟩ := compacted_return runtime (covered layout).steps.2
-      leftReturn (rightReturn unchanged) reads top
-    exact prefixRun.terminal sourceDone targetDone
+        (events ++ [.evReturn value], some (.inl (.returned value))) :=
+  remove_unreachable_linked_return_term runtime (.single operand) compacted left right selected
+    writeback identity original covered leftReturn rightReturn reads top
 
 /-- A protected direct entry followed by an explicit callee raise restores
 the caller's stack and forwards the same exception to the relocated entry.
