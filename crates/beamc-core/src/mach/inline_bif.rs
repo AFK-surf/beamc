@@ -512,16 +512,24 @@ fn sel_integer_to_binary(
     emit(s, MachOp::CmpRI { a: t, imm: 9 });
     emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: t, imm: i32::from(b'0') });
-    let heap = s.ri.heap;
-    emit(s, MachOp::MovRI { dst: s0, imm: make_header(HDR_HEAP_BIN, 2) });
-    emit(s, MachOp::Store { src: s0, base: heap, off: 0 });
+    emit_short_heap_bin_header(s, s0);
     emit(s, MachOp::MovRI { dst: s0, imm: 8 });
-    emit(s, MachOp::Store { src: s0, base: heap, off: 8 });
+    emit(s, MachOp::Store { src: s0, base: s.ri.heap, off: 8 });
+    emit_short_heap_bin_payload(s, s0, t);
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    finish_result(s, dest, s0)
+}
+
+pub(super) fn emit_short_heap_bin_header(s: &mut Sel, s0: u8) {
+    emit(s, MachOp::MovRI { dst: s0, imm: make_header(HDR_HEAP_BIN, 2) });
+    emit(s, MachOp::Store { src: s0, base: s.ri.heap, off: 0 });
+}
+
+pub(super) fn emit_short_heap_bin_payload(s: &mut Sel, s0: u8, t: u8) {
+    let heap = s.ri.heap;
     emit(s, MachOp::Store { src: t, base: heap, off: 16 });
     emit(s, MachOp::Lea { dst: s0, base: heap, off: TAG_PRIMARY_BOXED as i32 });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: 24 });
-    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
-    finish_result(s, dest, s0)
 }
 
 /// Fast path for `erlang:binary_to_integer/1` on 1-byte ASCII digit (`'0'..='9'`)
