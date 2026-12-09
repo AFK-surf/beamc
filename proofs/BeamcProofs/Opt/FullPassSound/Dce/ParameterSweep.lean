@@ -7,14 +7,8 @@ open BeamcCore.Opt
 open BeamcCore.Opt.InterfProofs (bmem)
 open BeamcProofs.Ssa (add1_ok bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (vidx_mut_ok)
-open Extracted.InstDce (parameter_keep_mask selectArguments)
-
-local elab "instDceProof%" helper:ident : term => do
-  let mod := `BeamcProofs.Opt.Extracted.InstDce
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore mod (mod.append helper.getId))
-
-private abbrev edge_rewrite_projection := instDceProof% edge_rewrite_projection
-private abbrev any_dead_parameter := instDceProof% any_dead_parameter
+open Extracted.InstDce (parameter_keep_mask selectArguments edge_rewrite_projection
+  any_dead_parameter)
 
 private def parametersAt (blocks : Blocks) (index : Nat) : Option (List ssa.ValId) :=
   blocks.val[index]?.map (·.params.val)

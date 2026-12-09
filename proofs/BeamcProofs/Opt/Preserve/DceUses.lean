@@ -83,7 +83,6 @@ theorem dce_seg_of {f g : ssa.SsaFunction} (sel : Selection f g)
 instruction at the image index, with the same node and a position at the image index. -/
 theorem dce_def_image {f g : ssa.SsaFunction} (sel : Selection f g)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     {G G' : ssa.verify.SegGraph} (runF : ssa.verify.build_segments f = ok G)
     (runG : ssa.verify.build_segments g = ok G')
     (rowsF : RowsFit f.blocks.val) (rowsG : RowsFit g.blocks.val) (baseEq : G'.base = G.base)
@@ -93,7 +92,7 @@ theorem dce_def_image {f g : ssa.SsaFunction} (sel : Selection f g)
       ((p' = p ∧ p.val = -1) ∨ ∃ j j', ∃ hb : l.block < f.blocks.val.length, l = .instr l.block j ∧
         l' = .instr l.block j' ∧ p.val = j ∧ p'.val = j' ∧
         j = keptIndex (keepP f.val_types.deref sel.live) f.blocks.val[l.block].instrs.val j') := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   cases l with
   | param b2 =>
     obtain ⟨hb2, x, hx, ex⟩ := hdef
@@ -198,7 +197,6 @@ theorem rows_instr_lt {f : ssa.SsaFunction} (rows : RowsFit f.blocks.val) {b : N
 theorem dce_instr_uses {f g : ssa.SsaFunction} (sel : Selection f g)
     (locations : ProductionDefinitions f sel.defs)
     (fit : f.blocks.val.length ≤ 2 ^ 32)
-    (supported : ∀ block ∈ f.blocks.val, noSwitch block.term)
     {G G' : ssa.verify.SegGraph} (runF : ssa.verify.build_segments f = ok G)
     (runG : ssa.verify.build_segments g = ok G')
     (rowsF : RowsFit f.blocks.val) (rowsG : RowsFit g.blocks.val) (baseEq : G'.base = G.base)
@@ -212,7 +210,7 @@ theorem dce_instr_uses {f g : ssa.SsaFunction} (sel : Selection f g)
     (bU iU' : Std.Usize) (hbg : bU.val < g.blocks.val.length)
     (hi' : iU'.val < g.blocks.val[bU.val].instrs.val.length) :
     InstrPrecedes g G' defs' bU iU' g.blocks.val[bU.val].instrs.val[iU'.val] := by
-  obtain ⟨hlen, _⟩ := dce_skeleton sel fit supported
+  obtain ⟨hlen, _⟩ := dce_skeleton sel fit
   have hbf : bU.val < f.blocks.val.length := hlen ▸ hbg
   set P := keepP f.val_types.deref sel.live
   set l := f.blocks.val[bU.val].instrs.val
@@ -255,7 +253,7 @@ theorem dce_instr_uses {f g : ssa.SsaFunction} (sel : Selection f g)
   have spec := build_segments_sound (so_instr_sum_lt rowsF) runF
   refine precedes_transfer sound' nodup' complete' walks (hcheck v hv) (fun lc n p hdef hsite => ?_)
   obtain ⟨l', p', hd', hs', hblk, hrel⟩ :=
-    dce_def_image sel fit supported runF runG rowsF rowsG baseEq live hdef hsite
+    dce_def_image sel fit runF runG rowsF rowsG baseEq live hdef hsite
   refine ⟨l', p', hd', hs', fun hn hlt => ?_⟩
   have hi'32 : iU'.val < 2 ^ 32 := by
     have := rows_instr_lt rowsG hbg; omega
