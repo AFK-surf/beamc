@@ -121,8 +121,7 @@ structure RowChecks {round : U32} {before after : opt.OptRun} {fi : Usize}
   speculate : round = 1#u32 → NoLoopEdits row.preRun fi
   post : row.specialized.p ≠ after.p →
     ∀ phases : ScalarPost.Execution row.specialized.p after.p fi row.specialized.fx after.fx,
-      ScalarPost.GvnOnly phases ∨ ∃ f, row.specialized.p.functions.val[fi.val]? = some f ∧
-        Nonempty (ScalarPost.StaticInput phases f external)
+      ScalarPost.RecordedChecks phases external
 
 /-- Check every row visited by the actual optimizer, with its current
 program and facts. The checks do not mention runtime states or simulation. -/
@@ -149,9 +148,7 @@ private theorem row_stage {contract : ProgramPassContract}
   have post : ProductionOptStage contract checked.preCode checked.resultCode := by
     by_cases same : row.specialized.p = after.p
     · exact .ofIdentity contract (Option.some.inj ((same ▸ specLowered).symm.trans checked.resultLowered))
-    · rcases checked.post same stages.post with gvn | ⟨f, selected, ⟨postChecks⟩⟩
-      · exact gvn.stage specLowered checked.resultLowered outside
-      · exact ScalarPost.stage stages.post selected specLowered checked.resultLowered outside postChecks
+    · exact (checked.post same stages.post).stage specLowered checked.resultLowered outside
   refine ⟨⟨fun runtime valid => (pre.sound runtime valid).trans (post.sound runtime valid)⟩, ?_⟩
   rw [row.install]
   exact specTable
