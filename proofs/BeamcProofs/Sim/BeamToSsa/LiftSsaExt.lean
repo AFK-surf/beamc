@@ -22,6 +22,7 @@ inductive Primitive where
   | bsSkipInteger (unit : Nat)
   | bsTestTail (width : Nat)
   | tupleArity (count : Nat)
+  | checkTimeout
   | raise (kind : ExcClass)
 
 /-- The production ABI uses tags 1, 2 and 3 for throw, error and exit. -/
@@ -69,6 +70,7 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .BsTestTail width => some (.bsTestTail width.val)
     | .BsCreateBin _ segments =>
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
+    | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
 
@@ -102,6 +104,9 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
     | .values _ next events => .values [.bool true] next events
     | .failed _ next events => .values [.bool false] next events
     | .malformed => .malformed
+  | .checkTimeout, [value] =>
+    if (timeoutValue runtime value).isSome then .values [] process
+    else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   | _, _ => .malformed
 
@@ -138,6 +143,7 @@ inductive Block where
   | select (kind : ssa.SwitchKind) (value : FullSsa.Operand)
     (cases : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge)
   | recvPeek (message flag : Nat)
+  | recvWait (duration : FullSsa.Operand) (timedOut : Nat)
 
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -245,6 +251,9 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
         | some .Term, some .Bool =>
           some (.recvPeek (CoreToFullSsa.slot entry msg) (CoreToFullSsa.slot entry flag))
         | _, _ => none
+      | .RecvWait (some duration) (some timedOut) => do
+        let edge ← CoreToFullSsa.edge f base entry timedOut []
+        return .recvWait (CoreToFullSsa.operand entry duration) edge.target
       | .Prim dsts op args fail => do
         let writes := dsts.val.map (CoreToFullSsa.slot entry)
         match op, args.val, fail with
@@ -1086,6 +1095,22 @@ theorem Program.finishTailCall_reference (p : FullSsa.Program) (s : State World)
     · simp [Program.returnCaller_reference]
     · rfl
 
+/-- The instruction carries the timeout destination. The following jump
+carries the resume destination. Reuse the machine's wait semantics and redirect
+only its timeout fall-through, leaving suspension at the wait instruction. -/
+def execWait (runtime : Runtime World) (p : Program) (s : State World)
+    (duration : FullSsa.Operand) (timedOut : Nat) : TracedStep (State World) :=
+  match p.fetch s.advance.frame.point, duration.read s.frame.regs with
+  | some (.reference (.control (.condBr (.constant (.bool true)) ⟨resume, []⟩ _))), some value =>
+    if resume = s.advance.frame.point.pc then .stuck else
+      match waitTimeout runtime s resume value with
+      | .next trace next =>
+        if next.frame.point.pc = s.advance.frame.point.pc then
+          .next trace (next.atPc timedOut)
+        else .next trace next
+      | other => other
+  | _, _ => .stuck
+
 def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Block → TracedStep (State World)
   | .reference (.control (.ret operand)) =>
@@ -1120,6 +1145,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
       process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+  | .recvWait duration timedOut => execWait runtime p s duration timedOut
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
