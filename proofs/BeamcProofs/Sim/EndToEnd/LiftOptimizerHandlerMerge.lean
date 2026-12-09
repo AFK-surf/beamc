@@ -127,10 +127,10 @@ private theorem kept_row_prefix {source rewritten target : ssa.SsaFunction} {pre
 The TRY form has an empty jumping block. Its landing may have a reduction header. -/
 inductive MergeHandlerLayout (f : ssa.SsaFunction) (failure : ssa.BlockId) (writes : alloc.vec.Vec ssa.ValId) :
     HandlerKind → Type where
-  | catchHandler {block : ssa.SsaBlock} (cost : Option U32) (tail : List ssa.SsaInstr)
-      (atBlock : f.blocks.val[failure.val]? = some block)
-      (shape : block.instrs.val = reductionHeader cost ++ exceptionReader .catchHandler writes :: tail) :
-      MergeHandlerLayout f failure writes .catchHandler
+  | directHandler {kind : HandlerKind} {block : ssa.SsaBlock} (cost : Option U32)
+      (tail : List ssa.SsaInstr) (atBlock : f.blocks.val[failure.val]? = some block)
+      (shape : block.instrs.val = reductionHeader cost ++ exceptionReader kind writes :: tail) :
+      MergeHandlerLayout f failure writes kind
   | tryHandler {trampoline landing : ssa.SsaBlock} {next : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId}
       (cost : Option U32) (tail : List ssa.SsaInstr)
       (atTrampoline : f.blocks.val[failure.val]? = some trampoline)
@@ -177,7 +177,7 @@ private def MergeHandlerLayout.reader {f : ssa.SsaFunction} {failure : ssa.Block
     {writes : alloc.vec.Vec ssa.ValId} (handler : MergeHandlerLayout f failure writes kind) :
     HandlerReaderSite f failure kind writes :=
   match handler with
-  | .catchHandler cost tail atBlock shape => ⟨failure, _, cost, tail, atBlock, shape, .inl rfl, direct_decoder atBlock shape⟩
+  | .directHandler cost tail atBlock shape => ⟨failure, _, cost, tail, atBlock, shape, .inl rfl, direct_decoder atBlock shape⟩
   | .tryHandler cost tail atTrampoline empty jump atLanding shape =>
     ⟨_, _, cost, tail, atLanding, shape, .inr ⟨_, _, atTrampoline, empty, jump⟩,
       trampoline_decoder atTrampoline empty jump atLanding shape⟩
@@ -219,7 +219,7 @@ private theorem merged_handler_reader {source rewritten target : ssa.SsaFunction
     (handler : MergeHandlerLayout source failure writes kind) :
     Nonempty (HandlerReaderSite target failure kind writes) := by
   cases handler with
-  | catchHandler cost tail atBlock shape =>
+  | directHandler cost tail atBlock shape =>
     have stays := original.exit_kept counted atSite side (List.getElem?_eq_some_iff.mp atBlock).1
     obtain ⟨out, rest, atOut, _, _, code⟩ := kept_row_prefix produced substRows atBlock stays
     rw [shape, subst_header_reader, List.append_assoc, List.cons_append] at code

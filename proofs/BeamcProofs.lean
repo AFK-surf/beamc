@@ -195,6 +195,8 @@ import BeamcProofs.Sim.EndToEnd.LiftProtectedCallFaultsCanonical
 import BeamcProofs.Sim.EndToEnd.LiftTryUnwindCanonical
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerHandlerCompaction
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerHandlerMerge
+import BeamcProofs.Sim.EndToEnd.LiftOptimizerMergeSites
+import BeamcProofs.Sim.EndToEnd.LiftOptimizerMergeTrace
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerCompactionSites
 import BeamcProofs.Sim.EndToEnd.LiftCanonicalCompaction
 import BeamcProofs.Sim.EndToEnd.LiftReceiveCanonical
