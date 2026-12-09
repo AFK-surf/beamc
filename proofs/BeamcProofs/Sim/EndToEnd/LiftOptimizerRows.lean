@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftLinkedRowCoverage
+import BeamcProofs.Sim.BeamToSsa.LiftBinaryCreateRows
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerEscape
 
 set_option Elab.async false
@@ -58,6 +58,36 @@ theorem selected_production_optimizer_refines_linked_rows
     SelectedLiftRefinement selected native p (ctx.external p) before (ctx.entry (LiftVertical.project before)) :=
   selected_lift_refines linkedBefore (LiftVertical.representable_of_linked_function_rows linkedBefore beforeRows)
     (ran.refines_linked_rows ctx stages linkedBefore linkedAfter beforeRows afterRows) selected initial
+
+/-- A supported binary construction supplies its own linked source endpoint
+and row coverage. The optimizer stages and native selection use the same
+projection as the general linked-row theorem. -/
+theorem selected_production_optimizer_refines_binary_create
+    {World : Type} {isa : LTS} {abi : EventABI isa.St World}
+    {runtime : Runtime World} {reds : RedsBackend isa.St} {costs layout}
+    (ctx : DriverProjection World) {template : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {b : ssa.SsaBlock} {unit : U32} {segments : alloc.vec.Vec ssa.BsSegment}
+    {args : alloc.vec.Vec ssa.ValId} {result onMiss : ssa.ValId} {translated : List BinSegment}
+    (recognized : LiftSsaExt.prim template.atom_table.val (.BsCreateBin unit segments) =
+      some (.reference (.bsCreateBin translated)))
+    {plan q} (ran : OptimizerResult
+      (LiftVertical.binaryCreateProgram template f b unit segments args result onMiss) plan q)
+    (stages : DriverStageRefinements runtime (linkedOptimizerProgram ctx.external ctx.fallback)
+      (fun code => ctx.entry (linkedOptimizerProgram ctx.external ctx.fallback code)))
+    {after : LiftSsaExt.Program} (linkedAfter : LiftSsaExt.program q (ctx.external q) = some after)
+    (afterRows : LiftVertical.LinkedFunctionRows q)
+    (selected : TraceSelection isa abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime (LiftVertical.project after) layout))
+    {native} (initial : selected.represents (ctx.entry (LiftVertical.project after)) native) :
+    let p := LiftVertical.binaryCreateProgram template f b unit segments args result onMiss
+    ∃ before, SelectedLiftRefinement selected native p (ctx.external p) before
+      (ctx.entry (LiftVertical.project before)) := by
+  intro p
+  obtain ⟨tables, rows, linked, covered, _⟩ := LiftVertical.binary_create_link
+    template f b (ctx.external p) unit segments args result onMiss recognized
+  exact ⟨.extended tables rows,
+    selected_production_optimizer_refines_linked_rows ctx ran stages linked linkedAfter
+      covered afterRows selected initial⟩
 
 /-- The accepted production optimizer entry discharges its escape
 refinement directly on the linked projection. -/

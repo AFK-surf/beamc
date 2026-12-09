@@ -178,6 +178,14 @@ def exceptionTarget (f : ssa.SsaFunction) (base : Nat) (edge : ssa.BlockId) :
 private theorem continuation_none (f : ssa.SsaFunction) (base : Nat) :
     (coreLowering% continuation) f base none = some none := rfl
 
+/-- The ordinary failure edge of a primitive installs no block parameters. -/
+theorem continuation_some {f : ssa.SsaFunction} {base : Nat} {edge : ssa.BlockId}
+    {target : ssa.SsaBlock} (found : f.blocks.val[edge.val]? = some target)
+    (empty : target.params.val = []) :
+    CoreToFullSsa.Internal.continuation f base (some edge) =
+      some (some (CoreToFullSsa.blockPc f base edge.val)) := by
+  simp [CoreToFullSsa.Internal.continuation, found, empty]
+
 theorem catch_trampoline_target {f : ssa.SsaFunction} {base : Nat} {edge : ssa.BlockId}
     {row : ssa.SsaBlock} {dsts : alloc.vec.Vec ssa.ValId} {rest : List ssa.SsaInstr}
     (found : f.blocks.val[edge.val]? = some row)
@@ -283,13 +291,8 @@ theorem raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Na
     instr names f base entry (.Prim dsts (.Raise 2#u64) args (some edge)) link =
       some (.caughtPrimitive (.raise .error) (args.val.map (CoreToFullSsa.operand entry))
         (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
-  have continuation : (coreLowering% continuation) f base (some edge) =
-      some (some (CoreToFullSsa.blockPc f base edge.val)) := by
-    change (do
-      let target ← f.blocks.val[edge.val]?
-      if target.params.val.isEmpty then some (some (CoreToFullSsa.blockPc f base edge.val)) else none) = _
-    simp [found, empty]
-  simp [instr, callEdge, CoreToFullSsa.instr, prim, CoreToFullSsa.prim, continuation, primitiveBlock, target, exceptionClass]
+  have next := continuation_some (base := base) found empty
+  simp [instr, callEdge, CoreToFullSsa.instr, prim, CoreToFullSsa.prim, next, primitiveBlock, target, exceptionClass]
 
 /-- RAISE and RAW_RAISE use the same exception-edge projection as the
 fixed-class primitive, but decode their class and traceback at runtime. -/
@@ -301,12 +304,7 @@ theorem runtime_raise_instruction {names : List String} {f : ssa.SsaFunction} {b
     instr names f base entry (.Prim dsts (if raw then .RawRaise else .ReRaise) args (some edge)) link =
       some (.caughtPrimitive (.reference (if raw then .rawRaise else .reRaise))
         (args.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
-  have next : (coreLowering% continuation) f base (some edge) =
-      some (some (CoreToFullSsa.blockPc f base edge.val)) := by
-    change (do
-      let target ← f.blocks.val[edge.val]?
-      if target.params.val.isEmpty then some (some (CoreToFullSsa.blockPc f base edge.val)) else none) = _
-    simp [found, empty]
+  have next := continuation_some (base := base) found empty
   cases raw <;> simp [instr, CoreToFullSsa.instr, CoreToFullSsa.prim,
     primitiveBlock, rawFailure, callEdge, next, target]
 

@@ -10,10 +10,6 @@ open Aeneas Aeneas.Std BeamcCore.Opt Lean
 open Spec FullMachine
 open BeamcProofs.Opt.Extracted
 
-local macro "coreLowering " field:ident : term =>
-  pure (mkIdent (mkPrivateNameCore `BeamcProofs.Opt.Extracted.CoreToFullSsa
-    (`BeamcProofs.Opt.Extracted.CoreToFullSsa ++ field.getId)))
-
 local macro "liftLowering " field:ident : term =>
   pure (mkIdent (mkPrivateNameCore `BeamcProofs.Sim.BeamToSsa.LiftSsaExt
     (`BeamcProofs.Sim.BeamToSsa.LiftSsaExt ++ field.getId)))
@@ -36,12 +32,7 @@ theorem bit_read_row {f : ssa.SsaFunction} {names : List String} {base pc : Nat}
       dsts.val.map (CoreToFullSsa.slot entry), some (CoreToFullSsa.blockPc f base failure.val)⟩
     LiftSsaExt.instr names f base entry (.Prim dsts (.BsGet kind unit flags) args (some failure))
       link = some (.reference block) ∧ lowerBlock (.reference block) pc = some block := by
-  have next : (coreLowering continuation) f base (some failure) =
-      some (some (CoreToFullSsa.blockPc f base failure.val)) := by
-    change (do
-      let b ← f.blocks.val[failure.val]?
-      if b.params.val.isEmpty then some (some (CoreToFullSsa.blockPc f base failure.val)) else none) = _
-    simp [found, empty]
+  have next := LiftSsaExt.continuation_some (base := base) found empty
   have noHandler : LiftSsaExt.exceptionTarget f base failure = none := by
     simp [LiftSsaExt.exceptionTarget, ordinary]
   have notCall : (liftLowering callEdge) (.Prim dsts (.BsGet kind unit flags) args (some failure)) = none := rfl
@@ -49,6 +40,61 @@ theorem bit_read_row {f : ssa.SsaFunction} {names : List String} {base pc : Nat}
   simp only [LiftSsaExt.instr, notCall, CoreToFullSsa.instr, CoreToFullSsa.prim, recognized, next]
   unfold_lift primitiveBlock
   simp [noHandler]
+
+/-- Link an actual single-function program with a primitive at entry and
+distinct success and failure return rows. The caller supplies the ordinary
+primitive translation and standard rejection for the same production row. -/
+theorem singleton_primitive_branch_link {p : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {entry miss : ssa.SsaBlock} {external : Exports} {i : ssa.SsaInstr}
+    {body : FullSsa.PrimBlock} {result onMiss : ssa.ValId}
+    (functions : p.functions.val = [f]) (blocks : f.blocks.val = [entry, miss])
+    (entryInstr : entry.instrs.val = [i]) (missInstr : miss.instrs.val = [])
+    (entryTerm : entry.term = .Return (alloc.vec.Vec.from [result] (by scalar_tac)))
+    (missTerm : miss.term = .Return (alloc.vec.Vec.from [onMiss] (by scalar_tac)))
+    (standard : CoreToFullSsa.instr f 0 entry.params.val i (CoreToFullSsa.programLink p) = none)
+    (extended : LiftSsaExt.instr p.atom_table.val f 0 entry.params.val i
+      (CoreToFullSsa.programLink p) = some (.reference (.prim body))) :
+    ∃ tables rows,
+      LiftSsaExt.program p external = some (.extended tables rows) ∧
+      LinkedFunctionRows p ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
+        some (.reference (.prim body)) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 1⟩ =
+        some (.reference (.control (.retMany [CoreToFullSsa.operand entry.params.val result]))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
+        some (.reference (.control (.retMany [CoreToFullSsa.operand entry.params.val onMiss]))) := by
+  have rejected : CoreToFullSsa.function f 0 (fun _ => none) (CoreToFullSsa.programLink p) = none := by
+    simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, entryInstr, standard]
+  let returned : FullSsa.Block := .control (.retMany [CoreToFullSsa.operand entry.params.val result])
+  let missed : FullSsa.Block := .control (.retMany [CoreToFullSsa.operand entry.params.val onMiss])
+  have entryCode : (liftLowering block) p.atom_table.val f 0 entry.params.val
+      (CoreToFullSsa.programLink p) entry =
+      some [.reference (.prim body), .reference returned] := by
+    unfold_lift block
+    simp [entryInstr, extended, entryTerm]
+    rfl
+  have missCode : (liftLowering block) p.atom_table.val f 0 entry.params.val
+      (CoreToFullSsa.programLink p) miss = some [.reference missed] := by
+    unfold_lift block
+    simp [missInstr, missTerm]
+    rfl
+  let code := ([.prim body, returned, missed].map LiftSsaExt.Block.reference).toArray
+  have lowered : LiftSsaExt.function p.atom_table.val f 0 (CoreToFullSsa.programLink p) =
+      some code := by
+    simp [LiftSsaExt.function, blocks, entryCode, missCode, code]
+  have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
+      (lowerBlock row offset).isSome := by
+    rw [show code = List.toArray (List.map LiftSsaExt.Block.reference [.prim body, returned, missed]) from rfl,
+      List.getElem?_toArray, List.getElem?_map] at fetched
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp fetched
+    rfl
+  obtain ⟨tables, installed, linked, covered, installedCode⟩ :=
+    singleton_extended_link functions rejected lowered coverage
+  have atPc (pc : Nat) : (LiftSsaExt.Program.extended tables installed).fetch ⟨f.mod_atom.val, pc⟩ =
+      code[pc]? := by
+    change (installed f.mod_atom.val)[pc]? = code[pc]?
+    rw [installedCode]
+  exact ⟨tables, installed, linked, (extended_representable_iff linked).mp covered, atPc 0, atPc 1, atPc 2⟩
 
 /-- Construct a successful extended link with a dynamic binary extraction.
 The success and failure edges return different SSA operands. Program
@@ -91,46 +137,10 @@ theorem binary_read_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.Ssa
     simpa only [address, head] using translated
   have rejectedRead : CoreToFullSsa.instr code 0 entry.params.val read
       (CoreToFullSsa.programLink core) = none := rfl
-  have blocks : code.blocks.val = [entry, miss] := rfl
-  have entryRead : entry.instrs.val = [read] := rfl
-  have missRead : miss.instrs.val = [] := rfl
-  have rejected : CoreToFullSsa.function code 0 (fun _ => none) (CoreToFullSsa.programLink core) = none := by
-    simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, entryRead, rejectedRead]
-  let returned : FullSsa.Block := .control (.retMany [CoreToFullSsa.operand b.params.val result])
-  let missed : FullSsa.Block := .control (.retMany [CoreToFullSsa.operand b.params.val onMiss])
-  have entryCode : (liftLowering block) core.atom_table.val code 0 entry.params.val
-      (CoreToFullSsa.programLink core) entry = some [.reference head, .reference returned] := by
-    unfold_lift block
-    simp [entryRead, loweredRead]
-    rfl
-  have missCode : (liftLowering block) core.atom_table.val code 0 entry.params.val
-      (CoreToFullSsa.programLink core) miss = some [.reference missed] := by
-    unfold_lift block
-    simp [missRead]
-    rfl
-  let rows : Array LiftSsaExt.Block := #[.reference head, .reference returned, .reference missed]
-  have lowered : LiftSsaExt.function core.atom_table.val code 0
-      (CoreToFullSsa.programLink core) = some rows := by
-    simp [LiftSsaExt.function, blocks, entryCode, missCode]
-    rfl
-  have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : rows[offset]? = some row) :
-      (lowerBlock row offset).isSome := by
-    rcases offset with _ | _ | _ | offset
-    · cases Option.some.inj fetched
-      rfl
-    · cases Option.some.inj fetched
-      rfl
-    · cases Option.some.inj fetched
-      rfl
-    · have width : rows.size = 3 := rfl
-      rw [Array.getElem?_eq_none (by omega : rows.size ≤ offset + 1 + 1 + 1)] at fetched
-      cases fetched
-  obtain ⟨tables, installed, linked, covered, installedCode⟩ :=
-    singleton_extended_link (p := core) (f := code) (external := external) rfl rejected lowered coverage
-  refine ⟨tables, installed, linked, (extended_representable_iff linked).mp covered, ?_⟩
-  change (installed f.mod_atom.val)[0]? = some (.reference head)
-  change installed f.mod_atom.val = rows at installedCode
-  rw [installedCode]
-  rfl
+  obtain ⟨tables, rows, linked, covered, initial, _⟩ :=
+    singleton_primitive_branch_link (p := core) (f := code) (entry := entry) (miss := miss)
+      (external := external) (result := result) (onMiss := onMiss)
+      rfl rfl rfl rfl rfl rfl rejectedRead loweredRead
+  exact ⟨tables, rows, linked, covered, initial⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical
