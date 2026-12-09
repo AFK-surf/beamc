@@ -359,6 +359,7 @@ import BeamcProofs.Opt.FullPassSound.All12.CleanupStaticStageExample
 import BeamcProofs.Opt.FullPassSound.All12.ScalarPostStageExample
 import BeamcProofs.Opt.FullPassSound.All12.InlineTcoStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptFoldStageExample
+import BeamcProofs.Opt.FullPassSound.All12.SroaPlanStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerPrefixStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerMiddleStageExample
 import BeamcProofs.Opt.FullPassSound.All12.OptimizeProgramStaticExample
