@@ -62,6 +62,22 @@ pub(crate) struct Code {
 }
 
 impl Code {
+    pub(crate) fn position(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Add a label around the emitted body so cold branches can exit to its end.
+    pub(crate) fn wrap_in_block(&mut self, start: usize) {
+        let block = [0x02, 0x40]; // block (no result)
+        self.bytes.splice(start..start, block);
+        for reloc in &mut self.relocs {
+            if reloc.offset as usize >= start {
+                reloc.offset += block.len() as u32;
+            }
+        }
+        self.byte(0x0b);
+    }
+
     pub(crate) fn byte(&mut self, byte: u8) {
         self.bytes.push(byte);
     }

@@ -38,11 +38,15 @@ pub(super) fn frame_weight(
         return None;
     }
     let mut uses = Vec::new();
+    let mut values = Vec::new();
     let mut operands = f.ret_types.len() + 1;
     for bb in &f.blocks {
+        values.extend_from_slice(&bb.params);
         for instr in &bb.instrs {
             uses.clear();
             lower_rt::instr_uses(instr, &mut uses);
+            values.extend_from_slice(&uses);
+            lower_rt::instr_defs(instr, &mut values);
             let returns = if let SsaInstr::CallDirect { callee, .. } = instr {
                 global.function(*callee).ret_types.len() + 1
             } else {
@@ -52,11 +56,14 @@ pub(super) fn frame_weight(
         }
         uses.clear();
         lower_rt::term_uses(&bb.term, &mut uses);
+        values.extend_from_slice(&uses);
         operands = operands.max(uses.len() + ARGS as usize);
     }
+    values.sort_unstable();
+    values.dedup();
     // Include scratch locals, common intermediate operands, and frame
-    // bookkeeping. Counting all SSA values upper bounds emitted value locals.
-    let weight = 32 + ARGS as usize + f.param_types.len() + f.val_types.len() + operands;
+    // bookkeeping. Only values present in the function can get Wasm locals.
+    let weight = 32 + ARGS as usize + f.param_types.len() + values.len() + operands;
     (weight <= W_CAP as usize).then_some(weight as u32)
 }
 
@@ -189,6 +196,7 @@ pub(super) fn emit<'a>(
         e.b.set(e.incoming_sp);
         e.allocate_frame(None);
     }
+    e.reload_direct_heap_limit();
     for (i, &arg) in plan.inputs[0].iter().enumerate() {
         e.local_indices.insert(arg, ARGS + i as u32);
     }
@@ -330,6 +338,7 @@ pub(super) fn pop_resume_frame(b: &mut Code, object: &mut Object, frame: u32) {
     if frame == 0 {
         return;
     }
+    // ops::elide_entry_reds keeps a frame on every tail caller, so one shrink suffices.
     b.get(SP);
     b.const_i32(frame);
     b.byte(0x6a); // i32.add
@@ -354,8 +363,16 @@ impl Emitter<'_, '_> {
     pub(super) fn sync_in(&mut self) {
         if self.is_direct() {
             self.global.boundary.sync_in(&mut self.b, ST);
+            self.reload_direct_heap_limit();
         } else {
             self.state.reload(&mut self.b);
+        }
+    }
+
+    fn reload_direct_heap_limit(&mut self) {
+        if let Some(limit) = self.direct_heap_limit {
+            self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
+            self.b.set(limit);
         }
     }
 

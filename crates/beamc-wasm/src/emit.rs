@@ -10,8 +10,8 @@ use beamc_core::{
 };
 use beamc_wasm_abi::{
     FrameHeader, RootDesc, SiteDesc, SiteFlags, BLOCK, EXEC_SUSPENDED, ROOT_BINARY_MATCH_BASE,
-    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_CHUNK_LINK, SITE_FLAG_TAIL, SYM_STACK_GROW,
-    SYM_STACK_GROW_DIRECT, SYM_STACK_SHRINK,
+    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_CHUNK_LINK, SITE_FLAG_DEAD_FRAME, SITE_FLAG_TAIL,
+    SYM_STACK_GROW, SYM_STACK_GROW_DIRECT, SYM_STACK_SHRINK,
 };
 
 use crate::{
@@ -159,6 +159,163 @@ mod tests {
         });
         let object = compile(&program, Vec::new(), &options).unwrap();
         assert!(object.starts_with(b"\0asm\x01\0\0\0"));
+    }
+
+    #[test]
+    fn badarith_sink_publishes_a_distinct_dead_frame_site() {
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        let function = module + 1;
+        atoms.extend(["sink".into(), "unbox".into()]);
+        let param = ValId(0);
+        let program = LowProgram {
+            atom_table: atoms,
+            functions: vec![LowFunction {
+                ssa: SsaFunction {
+                    id: FuncId(0),
+                    mod_atom: module,
+                    fun_atom: function,
+                    arity: 1,
+                    conv: ssa::CallConv::Boxed,
+                    param_types: vec![ssa::ValType::Term],
+                    ret_types: vec![ssa::ValType::Term],
+                    blocks: vec![ssa::SsaBlock {
+                        id: BlockId(0),
+                        params: vec![param],
+                        instrs: vec![SsaInstr::Prim {
+                            dsts: vec![ValId(1)],
+                            op: ssa::PrimOp::FloatUnbox,
+                            args: vec![param],
+                            fail: None,
+                        }],
+                        term: SsaTerm::Return(vec![param]),
+                    }],
+                    val_types: vec![ssa::ValType::Term, ssa::ValType::F64],
+                },
+                safepoints: vec![lower_rt::Safepoint {
+                    block: 0,
+                    instr: 0,
+                    line: 123,
+                    roots: vec![(param, GcRootKind::TaggedTerm)],
+                }],
+            }],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        let object = compile(
+            &program,
+            vec![],
+            &CompileOptions {
+                tier: Tier::CpsOnly,
+                stress_gc: true,
+                ..CompileOptions::default()
+            },
+        )
+        .unwrap();
+        // One rooted site followed by one dead site with the same frame and
+        // source position. The dead site has no entries in the root table.
+        let site_table: Vec<_> = [
+            2,
+            1,
+            16,
+            0,
+            0,
+            1,
+            module,
+            function,
+            1,
+            123,
+            16,
+            SITE_FLAG_DEAD_FRAME.0,
+            0,
+            0,
+            module,
+            function,
+            1,
+            123,
+            module,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        assert!(object
+            .windows(site_table.len())
+            .any(|bytes| bytes == site_table));
+        // In the Wasm body, site 1 is published as an immediate for stress
+        // GC. Site 2 is assigned to a local and branches to the outer block.
+        // The tail block publishes the selected local to both site fields.
+        let branch = [0x41, 2, 0x21]; // i32.const 2; local.set
+        let exc_site = object
+            .windows(7)
+            .find_map(|bytes| {
+                (bytes.starts_with(&branch) && bytes[4..] == [0x0c, 1, 0x0b]).then_some(bytes[3])
+            })
+            .expect("branch to the badarith sink");
+        let publish = [
+            0x20,
+            SP as u8,
+            0x20,
+            exc_site,
+            0x36,
+            2,
+            SITE as u8,
+            0x20,
+            CTX as u8,
+            0x20,
+            SP as u8,
+            0x36,
+            2,
+            CTX_OFF_SAVED_SP as u8,
+            0x20,
+            CTX as u8,
+            0x20,
+            exc_site,
+            0x36,
+            2,
+            CTX_OFF_SAVED_PC as u8,
+        ];
+        assert_eq!(
+            object
+                .windows(publish.len())
+                .filter(|bytes| *bytes == publish)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn signed_space_checks_match_widened_address_checks() {
+        // A heap arena and a stack chunk each fit within a signed Wasm
+        // offset. Exercise the same gaps at both ends of linear memory.
+        let mut rng = 0xcb08_u32;
+        for base in [0u32, 0x7fff_fff8, 0xffff_fff8] {
+            for gap in [0, 8, 16, 0x7fff_fff8] {
+                let low = base.saturating_sub(gap);
+                let high = low + gap;
+                for (end, start) in [(high, low), (low, high)] {
+                    for bytes in [0, 8, u64::from(gap), u64::from(gap) + 8, 1 << 31, 1 << 35] {
+                        let signed =
+                            bytes >= (1 << 31) || (end.wrapping_sub(start) as i32) < bytes as i32;
+                        assert_eq!(signed, u64::from(end) < u64::from(start) + bytes);
+                    }
+                }
+            }
+        }
+        for _ in 0..4096 {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let gap = rng & 0x7fff_fff8;
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let start = rng.min(u32::MAX - gap);
+            let end = start + gap;
+            let bytes = (rng ^ gap) & 0xffff_fff8;
+            let signed = bytes >= (1 << 31) || (end.wrapping_sub(start) as i32) < bytes as i32;
+            assert_eq!(signed, u64::from(end) < u64::from(start) + u64::from(bytes));
+        }
     }
 }
 
@@ -588,6 +745,7 @@ struct ProgramState<'a> {
     literals: Literals,
     prims: Prims,
     sites: Vec<SiteDesc>,
+    dead_sites: BTreeMap<u32, u32>,
     roots: Vec<RootDesc>,
     indexes: BTreeMap<u32, usize>,
     leaves: BTreeMap<u32, Func>,
@@ -599,6 +757,24 @@ struct ProgramState<'a> {
 }
 
 impl ProgramState<'_> {
+    fn dead_frame_site(&mut self, rooted_site: u32) -> Result<u32, CompileError> {
+        if let Some(&site) = self.dead_sites.get(&rooted_site) {
+            return Ok(site);
+        }
+        let site = u32::try_from(self.sites.len() + 1)
+            .ok()
+            .filter(|&s| s <= beamc_wasm_abi::MAX_SITE_ID)
+            .ok_or_else(|| error("too many Wasm safepoints"))?;
+        self.sites.push(SiteDesc {
+            flags: SITE_FLAG_DEAD_FRAME,
+            first_root: 0,
+            root_count: 0,
+            ..self.sites[rooted_site as usize - 1]
+        });
+        self.dead_sites.insert(rooted_site, site);
+        Ok(site)
+    }
+
     fn function(&self, id: FuncId) -> &SsaFunction {
         &self.low.functions[self.indexes[&id.0]].ssa
     }
@@ -711,6 +887,7 @@ pub(super) fn compile(
         prims: Prims::default(),
         roots: Vec::new(),
         sites: Vec::new(),
+        dead_sites: BTreeMap::new(),
         nothrow: Vec::new(),
         stress_gc: options.stress_gc,
         tier: options.tier,
@@ -850,14 +1027,18 @@ impl Code {
     }
 
     fn publish(&mut self, site: u32) {
+        self.publish_site(|b| b.const_i32(site));
+    }
+
+    fn publish_site(&mut self, site: impl Fn(&mut Code)) {
         self.get(SP);
-        self.const_i32(site);
+        site(self);
         self.store(I32, SITE);
         self.get(CTX);
         self.get(SP);
         self.store(I32, CTX_OFF_SAVED_SP as u32);
         self.get(CTX);
-        self.const_i32(site);
+        site(self);
         self.store(I32, CTX_OFF_SAVED_PC as u32);
     }
 
@@ -1227,6 +1408,8 @@ struct Emitter<'a, 'state> {
     local_indices: BTreeMap<ValId, u32>,
     local_types: Vec<V>,
     state: StateCache,
+    direct_heap_limit: Option<u32>,
+    exc_site: Option<u32>,
     b: Code,
     labels: Vec<Option<NodeId>>,
     switch_defaults: Vec<usize>,
@@ -1262,6 +1445,19 @@ impl<'a, 'state> Emitter<'a, 'state> {
         if kind == BodyKind::Direct {
             local_types.push(I32);
         }
+        let direct_heap_limit = (kind == BodyKind::Direct
+            && plan.weight.is_some()
+            && !plan.nested
+            && f.blocks.iter().any(|bb| {
+                bb.instrs.iter().any(|instr| {
+                    matches!(instr, SsaInstr::HeapCheck { words } if u64::from(*words) * 8 < (1 << 31))
+                })
+            }))
+        .then(|| {
+            let local = (param_count + local_types.len()) as u32;
+            local_types.push(I32);
+            local
+        });
         let node = &plan.graph.nodes[region];
         Self {
             global,
@@ -1275,6 +1471,8 @@ impl<'a, 'state> Emitter<'a, 'state> {
             local_indices: BTreeMap::new(),
             local_types,
             state,
+            direct_heap_limit,
+            exc_site: None,
             labels: Vec::new(),
             switch_defaults: Vec::new(),
             work: Vec::new(),
@@ -1350,6 +1548,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
     }
 
     fn emit_regions(&mut self) -> Result<(), CompileError> {
+        let body_start = self.b.position();
         while let Some(action) = self.work.pop() {
             match action {
                 Work::Tree(id) => {
@@ -1426,6 +1625,21 @@ impl<'a, 'state> Emitter<'a, 'state> {
             }
         }
         assert!(self.labels.is_empty());
+        if let Some(site) = self.exc_site {
+            self.b.byte(0x00); // the normal body always transfers control
+            self.b.wrap_in_block(body_start);
+            self.sync_out();
+            self.b.publish_site(|b| b.get(site));
+            // Each incoming branch has already registered its own safepoint.
+            let helper = self
+                .global
+                .object
+                .import(SYM_RAISE, &[I32, I64, I64], &[I64]);
+            self.call_raise(helper, EXC_ERROR, encode_atom(ATOM_BADARITH));
+            self.return_if_block();
+            // The published frame and cached state are dead after the raise.
+            self.return_exception();
+        }
         Ok(())
     }
 
@@ -1539,7 +1753,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 lower_rt::term_uses(&bb.term, &mut operands);
                 self.stress_site(operands);
             }
-            self.terminator(&bb.term);
+            self.terminator(&bb.term)?;
         }
         Ok(())
     }
@@ -1699,6 +1913,10 @@ impl<'a, 'state> Emitter<'a, 'state> {
 
     fn propagate(&mut self) {
         self.sync_out();
+        self.return_exception();
+    }
+
+    fn return_exception(&mut self) {
         self.pop_frame();
         if self.is_direct() {
             self.return_status(direct::EXCEPTION);
@@ -1712,7 +1930,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
         self.b.return_call_indirect(self.plan.returns.sig);
     }
 
-    fn terminator(&mut self, term: &'a SsaTerm) {
+    fn terminator(&mut self, term: &'a SsaTerm) -> Result<(), CompileError> {
         match term {
             SsaTerm::Return(vals) => self.return_to_caller(vals),
             SsaTerm::Jump { target, args } => {
@@ -1769,7 +1987,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
             SsaTerm::TailCallDirect { callee, args } => {
                 if self.is_direct() {
                     self.tail_direct(*callee, args);
-                    return;
+                    return Ok(());
                 }
                 self.state.sync(&mut self.b);
                 let callee = &self.plans[self.global.indexes[&callee.0]];
@@ -1785,6 +2003,12 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 }
                 callee.new_frame(&mut self.b);
                 self.b.return_call(callee.entry);
+            }
+            SsaTerm::Raise { class, reason }
+                if *class == EXC_ERROR
+                    && self.constant[reason.0 as usize] == Some(encode_atom(ATOM_BADARITH)) =>
+            {
+                self.branch_badarith()?;
             }
             SsaTerm::Raise { class, reason } => {
                 self.save_site();
@@ -1822,7 +2046,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     self.b.set(self.result_local);
                     if self.is_direct() {
                         self.return_tail_bif();
-                        return;
+                        return Ok(());
                     }
                     self.state.sync(&mut self.b);
                     self.pop_frame();
@@ -1838,6 +2062,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
             }
             SsaTerm::Unreachable => self.b.byte(0x00),
         }
+        Ok(())
     }
 }
 
@@ -2038,17 +2263,16 @@ impl Emitter<'_, '_> {
             b.byte(0x45); // i32.eqz
             b.open(0x04);
         }
-        b.get(SP);
-        b.const_i32(self.plan.frame);
-        b.byte(0x6b); // i32.sub
-        b.tee(self.i32_temp);
-        b.ctx_load(I32, CTX_OFF_STACK_LIMIT);
-        b.byte(0x49); // i32.lt_u
-        b.get(SP);
-        b.const_i32(self.plan.frame);
-        b.byte(0x49);
-        b.byte(0x72); // i32.or, detect subtraction wraparound
-        b.open(0x04);
+        let check = self.plan.frame < (1 << 31);
+        if check {
+            // Both addresses are in the same stack chunk.
+            b.get(SP);
+            b.ctx_load(I32, CTX_OFF_STACK_LIMIT);
+            b.byte(0x6b); // i32.sub
+            b.const_i32(self.plan.frame);
+            b.byte(0x48); // i32.lt_s
+            b.raw(&[0x04, I32 as u8]); // if (result i32)
+        }
         if direct {
             self.global.boundary.sync_out(b, direct::ST);
         }
@@ -2077,8 +2301,14 @@ impl Emitter<'_, '_> {
         if direct {
             self.global.boundary.sync_in(b, direct::ST);
         }
-        b.byte(0x0b);
         b.get(self.i32_temp);
+        if check {
+            b.byte(0x05);
+            b.get(SP);
+            b.const_i32(self.plan.frame);
+            b.byte(0x6b); // i32.sub
+            b.byte(0x0b);
+        }
         b.set(SP);
         if existing_frame.is_some() {
             b.byte(0x0b);
@@ -2181,11 +2411,39 @@ impl Emitter<'_, '_> {
     fn raise(&mut self, class: u64, reason: u64) {
         self.save_site();
         let helper = self.helper(beamc_wasm_abi::Helper::Raise, SYM_RAISE, &[I32, I64, I64]);
+        self.call_raise(helper, class, reason);
+        self.after_helper();
+    }
+
+    fn call_raise(&mut self, helper: Func, class: u64, reason: u64) {
         self.b.get(CTX);
         self.b.const_i64(class);
         self.b.const_i64(reason);
         self.b.call(helper);
-        self.after_helper();
+    }
+
+    fn branch_badarith(&mut self) -> Result<(), CompileError> {
+        let rooted_site = self.plan.sites[&(self.block, self.index)];
+        let site = self.global.dead_frame_site(rooted_site)?;
+        let exc_site = *self.exc_site.get_or_insert_with(|| {
+            let local = (self.param_count + self.local_types.len()) as u32;
+            self.local_types.push(I32);
+            local
+        });
+        self.b.const_i32(site);
+        self.b.set(exc_site);
+        // emit_regions places the sink immediately outside the structured body.
+        self.b.byte(0x0c); // br
+        self.b.u32(self.labels.len() as u32);
+        Ok(())
+    }
+
+    fn check_badarith(&mut self) -> Result<(), CompileError> {
+        self.open(0x04, None);
+        self.branch_badarith()?;
+        self.labels.pop();
+        self.b.byte(0x0b);
+        Ok(())
     }
 
     fn bump(&mut self, words: u32) {
@@ -2592,7 +2850,14 @@ impl Emitter<'_, '_> {
         }
         self.b.open(0x04);
         for &val in &self.plan.live[self.node] {
-            self.spill(val);
+            // save_site spills and publishes the roots.
+            if self
+                .site_roots()
+                .binary_search_by_key(&val, |root| root.0)
+                .is_err()
+            {
+                self.spill(val);
+            }
         }
         self.b.get(SP);
         self.b.table_index(resume);
@@ -2612,40 +2877,47 @@ impl Emitter<'_, '_> {
     }
 
     fn heap_check(&mut self, words: u32) {
-        if self.is_direct() {
-            self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
-            self.b.byte(0xad);
-            self.b.get(direct::ST);
-            self.b.byte(0xa7); // i32.wrap_i64
-        } else {
-            self.b.get(
-                self.state
-                    .heap_limit
-                    .expect("heap check needs a cached limit"),
-            );
-            self.b.byte(0xad);
-            self.b.get(
-                self.state
-                    .heap_top
-                    .expect("heap check needs a cached heap pointer"),
-            );
+        let bytes = u64::from(words) * 8;
+        let check = bytes < (1 << 31);
+        if check {
+            if self.is_direct() {
+                if let Some(limit) = self.direct_heap_limit {
+                    self.b.get(limit);
+                } else {
+                    self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
+                }
+                self.b.get(direct::ST);
+                self.b.byte(0xa7); // i32.wrap_i64
+            } else {
+                self.b.get(
+                    self.state
+                        .heap_limit
+                        .expect("heap check needs a cached limit"),
+                );
+                self.b.get(
+                    self.state
+                        .heap_top
+                        .expect("heap check needs a cached heap pointer"),
+                );
+            }
+            self.b.byte(0x6b); // i32.sub
+            self.b.const_i32(bytes as u32);
+            self.b.byte(0x48); // i32.lt_s
+            if self.global.stress_gc {
+                self.stress_gc_enabled();
+                self.b.byte(0x72);
+            }
+            self.b.open(0x04);
         }
-        self.b.byte(0xad);
-        self.b.const_i64(u64::from(words) * 8);
-        self.b.byte(0x7c);
-        self.b.byte(0x54); // i64.lt_u
-        if self.global.stress_gc {
-            self.stress_gc_enabled();
-            self.b.byte(0x72);
-        }
-        self.b.open(0x04);
         self.save_site();
         let gc_alloc = self.helper(beamc_wasm_abi::Helper::GcAlloc, SYM_GC_ALLOC, &[I32, I64]);
         self.b.get(CTX);
         self.b.const_i64(u64::from(words));
         self.b.call(gc_alloc);
         self.after_helper();
-        self.b.byte(0x0b);
+        if check {
+            self.b.byte(0x0b);
+        }
     }
 
     fn stress_gc_enabled(&mut self) {
