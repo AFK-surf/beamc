@@ -620,6 +620,12 @@ impl Drop for Block {
 pub trait TermAlloc {
     /// Allocates `words` uninitialised words. Never triggers a GC.
     fn alloc_words(&mut self, words: usize) -> *mut u64;
+    /// Borrows space at the young heap top without changing the published heap.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn reserve_bignum(&mut self, _max_limbs: usize) -> Option<BignumSlot<'_>> {
+        None
+    }
+
     /// Registers a freshly built refc-binary / resource object (header address) so its
     /// off-heap reference is released when the object dies.
     fn track_offheap(&mut self, obj: *mut u64);
@@ -1502,6 +1508,12 @@ impl<A: TermAlloc + ?Sized> TermAlloc for &mut A {
         (**self).alloc_words(words)
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    fn reserve_bignum(&mut self, max_limbs: usize) -> Option<BignumSlot<'_>> {
+        (**self).reserve_bignum(max_limbs)
+    }
+
     #[inline]
     fn track_offheap(&mut self, obj: *mut u64) {
         (**self).track_offheap(obj);
@@ -2090,6 +2102,64 @@ impl BignumBuilder {
     pub(crate) fn finish(self) -> Eterm {
         assert_eq!(self.count, self.filled);
         self.term
+    }
+}
+
+/// An unpublished span at the young heap top. Dropping it leaves the heap
+/// unchanged. Finishing commits only the initialized words of a boxed result.
+#[cfg(any(target_arch = "wasm32", test))]
+pub struct BignumSlot<'a> {
+    ctx: &'a mut crate::process::ProcessCtx,
+    max_limbs: usize,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<'a> BignumSlot<'a> {
+    /// SAFETY: top through limit must be writable space in the process's
+    /// current young heap and unavailable to other allocators during the borrow.
+    #[inline]
+    pub(crate) unsafe fn reserve(
+        ctx: &'a mut crate::process::ProcessCtx,
+        max_limbs: usize,
+    ) -> Option<Self> {
+        let available = (ctx.heap_limit() as usize).checked_sub(ctx.heap_top() as usize)? / 8;
+        (max_limbs < available).then_some(Self { ctx, max_limbs })
+    }
+
+    #[inline]
+    pub(crate) fn limbs(&mut self) -> &mut [core::mem::MaybeUninit<u64>] {
+        // SAFETY: reserve checked space for a header and max_limbs; the
+        // exclusive borrow keeps the allocation unpublished and stable.
+        unsafe {
+            core::slice::from_raw_parts_mut(self.ctx.heap_top().add(1).cast(), self.max_limbs)
+        }
+    }
+
+    /// SAFETY: every limb in 0..initialized must have been written.
+    #[inline]
+    pub(crate) unsafe fn finish(self, neg: bool, initialized: usize) -> Eterm {
+        assert!(initialized <= self.max_limbs);
+        let top = self.ctx.heap_top();
+        let mut limbs = unsafe { core::slice::from_raw_parts(top.add(1), initialized) };
+        while let Some((&0, rest)) = limbs.split_last() {
+            limbs = rest;
+        }
+        let small = match limbs {
+            [] => Some(Eterm::small(0)),
+            [m] => i64::try_from(*m).ok().and_then(|magnitude| {
+                Eterm::from_small(if neg { -magnitude } else { magnitude })
+            }),
+            _ => None,
+        };
+        if let Some(small) = small {
+            return small;
+        }
+        let len = limbs.len();
+        unsafe {
+            top.write(bignum_header(neg, len));
+            self.ctx.set_heap_top(top.add(1 + len));
+        }
+        Eterm::make_boxed(top)
     }
 }
 

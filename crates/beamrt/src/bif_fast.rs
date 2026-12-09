@@ -268,6 +268,79 @@ fn suspend_direct(ctx: *mut ProcessCtx, args: [u64; 3]) -> u64 {
 }
 
 #[cfg(target_arch = "wasm32")]
+const LEAF_BIFS: [Option<beamc_wasm_abi::BifLeaf>; beamc_core::abi_names::direct_bif::MFAS.len()] = {
+    use beamc_core::abi_names::direct_bif::MFAS;
+    let mut leaves = [None; MFAS.len()];
+    let mut i = 0;
+    while i < MFAS.len() {
+        let (module, function, arity) = MFAS[i];
+        leaves[i] = beamc_wasm_abi::BifLeaf::from_mfa(module, function, arity);
+        i += 1;
+    }
+    leaves
+};
+
+/// The caller has checked the NIF module bitmap. A miss must precede any
+/// mutation. In particular, neither a budget-dependent length nor a query
+/// about another process can use this unsynchronized entry.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_bif_leaf(
+    ctx: *mut ProcessCtx,
+    key: u32,
+    arg0: u64,
+    arg1: u64,
+    _arg2: u64,
+) -> u64 {
+    use crate::term::{self, Eterm};
+    use beamc_wasm_abi::BifLeaf;
+
+    let p = unsafe { from_ctx(ctx) };
+    if p.gc_wanted() || crate::trace::calls::active() || p.call_history.is_some() {
+        return 0;
+    }
+    let (_, id) = beamc_core::abi_names::direct_bif::split_key(key);
+    let Some(Some(leaf)) = LEAF_BIFS.get(id) else {
+        return 0;
+    };
+    let a = Eterm(arg0);
+    let b = Eterm(arg1);
+    match leaf {
+        BifLeaf::Get => p.dict.get(a).unwrap_or(Eterm::UNDEFINED).0,
+        BifLeaf::Put => p.dict.put(a, b).unwrap_or(Eterm::UNDEFINED).0,
+        BifLeaf::Erase => p.dict.erase(a).unwrap_or(Eterm::UNDEFINED).0,
+        BifLeaf::EqExact => Eterm::from_bool(term::eq_exact(a, b)).0,
+        BifLeaf::NeExact => Eterm::from_bool(!term::eq_exact(a, b)).0,
+        BifLeaf::Length => {
+            let mut tail = a;
+            // A list of ELEMS_PER_RED cells owes another reduction.
+            for len in 0..crate::bif::ELEMS_PER_RED {
+                if tail.is_nil() {
+                    return Eterm::small(len as i64).0;
+                }
+                if !tail.is_cons() {
+                    return 0;
+                }
+                tail = tail.tail();
+            }
+            0
+        }
+        BifLeaf::IsProcessAlive if a == p.pid() => Eterm::TRUE.0,
+        BifLeaf::IsProcessAlive => 0,
+        BifLeaf::IsAtom => Eterm::from_bool(a.is_atom()).0,
+        BifLeaf::IsBinary => Eterm::from_bool(a.is_binary()).0,
+        BifLeaf::IsBoolean => Eterm::from_bool(a.is_boolean()).0,
+        BifLeaf::IsInteger => Eterm::from_bool(a.is_integer()).0,
+        BifLeaf::IsList => Eterm::from_bool(a.is_list()).0,
+        BifLeaf::IsMap => Eterm::from_bool(a.is_map()).0,
+        BifLeaf::IsNumber => Eterm::from_bool(a.is_number()).0,
+        BifLeaf::IsPid => Eterm::from_bool(a.is_pid()).0,
+        BifLeaf::IsReference => Eterm::from_bool(a.is_ref()).0,
+        BifLeaf::IsTuple => Eterm::from_bool(a.is_tuple()).0,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn beamrt_call_bif_direct(
     ctx: *mut ProcessCtx,
@@ -276,5 +349,10 @@ pub extern "C" fn beamrt_call_bif_direct(
     arg1: u64,
     arg2: u64,
 ) -> u64 {
+    if cfg!(debug_assertions) || crate::wasm::stress_active() {
+        return unsafe {
+            crate::wasm::check_block(ctx, || call_direct(ctx, key, arg0, arg1, arg2))
+        };
+    }
     call_direct(ctx, key, arg0, arg1, arg2)
 }

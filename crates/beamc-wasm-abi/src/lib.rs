@@ -165,6 +165,7 @@ macro_rules! helpers {
 helpers! {
     Compare => Leaf,
     EqExact => Leaf,
+    BifLeaf => Leaf,
     TypeTest => Leaf,
     GcAlloc => Safepoint,
     StackGrow => Safepoint,
@@ -200,6 +201,53 @@ helpers! {
     ApplyMfa => Suspend,
     ApplyFun => Suspend,
     CallBif => Suspend,
+}
+
+/// Statically admitted BIFs for the leaf-first direct call protocol.
+#[derive(Clone, Copy)]
+pub enum BifLeaf {
+    Get,
+    Put,
+    Erase,
+    EqExact,
+    NeExact,
+    Length,
+    IsProcessAlive,
+    IsAtom,
+    IsBinary,
+    IsBoolean,
+    IsInteger,
+    IsList,
+    IsMap,
+    IsNumber,
+    IsPid,
+    IsReference,
+    IsTuple,
+}
+
+impl BifLeaf {
+    pub const fn from_mfa(module: &str, function: &str, arity: u8) -> Option<Self> {
+        match (module.as_bytes(), function.as_bytes(), arity) {
+            (b"erlang", b"get", 1) => Some(Self::Get),
+            (b"erlang", b"put", 2) => Some(Self::Put),
+            (b"erlang", b"erase", 1) => Some(Self::Erase),
+            (b"erlang", b"=:=", 2) => Some(Self::EqExact),
+            (b"erlang", b"=/=", 2) => Some(Self::NeExact),
+            (b"erlang", b"length", 1) => Some(Self::Length),
+            (b"erlang", b"is_process_alive", 1) => Some(Self::IsProcessAlive),
+            (b"erlang", b"is_atom", 1) => Some(Self::IsAtom),
+            (b"erlang", b"is_binary", 1) => Some(Self::IsBinary),
+            (b"erlang", b"is_boolean", 1) => Some(Self::IsBoolean),
+            (b"erlang", b"is_integer", 1) => Some(Self::IsInteger),
+            (b"erlang", b"is_list", 1) => Some(Self::IsList),
+            (b"erlang", b"is_map", 1) => Some(Self::IsMap),
+            (b"erlang", b"is_number", 1) => Some(Self::IsNumber),
+            (b"erlang", b"is_pid", 1) => Some(Self::IsPid),
+            (b"erlang", b"is_reference", 1) => Some(Self::IsReference),
+            (b"erlang", b"is_tuple", 1) => Some(Self::IsTuple),
+            _ => None,
+        }
+    }
 }
 
 /// Status returned by a compiled Wasm x-entry or continuation.
@@ -317,6 +365,9 @@ pub const MATCH_STATE_END: u32 = 24;
 
 pub const SYM_STRESS_FLAGS: &str = "beamrt_wasm_stress_flags";
 pub const SYM_CALL_BIF_DIRECT: &str = "beamrt_call_bif_direct";
+/// Same arguments as SYM_CALL_BIF_DIRECT. Zero asks the caller to retry at a
+/// safepoint. A zero return must leave the process state unchanged.
+pub const SYM_BIF_LEAF: &str = "beamrt_wasm_bif_leaf";
 pub const SYM_INLINE_BIF: &str = "beamrt_wasm_inline_bif";
 /// Leaf helper. Reserves scratch roots outside the BEAM heap.
 pub const SYM_GC_ROOTS: &str = "beamrt_wasm_gc_roots";

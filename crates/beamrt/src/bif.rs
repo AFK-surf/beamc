@@ -129,7 +129,7 @@ pub type BifResult = Result<Eterm, Exc>;
 pub type BifFn = fn(&mut Process, &[Eterm]) -> BifResult;
 
 /// Reductions charged per BIF call and per chunk of list elements in long BIFs.
-const ELEMS_PER_RED: usize = 16;
+pub(crate) const ELEMS_PER_RED: usize = 16;
 
 #[inline]
 pub(crate) fn charge(p: &mut Process, reds: i64) {

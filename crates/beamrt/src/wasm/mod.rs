@@ -237,6 +237,10 @@ impl Drop for Entered {
 #[no_mangle]
 static beamrt_wasm_stress_flags: AtomicU32 = AtomicU32::new(0);
 
+pub(crate) fn stress_active() -> bool {
+    beamrt_wasm_stress_flags.load(Ordering::Relaxed) != 0
+}
+
 pub(crate) fn stress_gc() -> bool {
     beamrt_wasm_stress_flags.load(Ordering::Relaxed) & STRESS_GC != 0
 }
