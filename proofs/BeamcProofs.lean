@@ -169,6 +169,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftExtendedRaise
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryReadRows
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryCreateRows
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryLiteralRows
+import BeamcProofs.Sim.BeamToSsa.LiftBinaryFloatRows
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalBranch
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalEndToEnd
 import BeamcProofs.Sim.MachToIsa.A64Program
