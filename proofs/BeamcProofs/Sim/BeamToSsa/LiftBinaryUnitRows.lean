@@ -72,12 +72,13 @@ private def start (input context : ssa.ValId) : ssa.SsaInstr :=
 
 private inductive BitGuard where
   | unit (unit : U32)
-  | exact (width : U64)
+  | exact (width : U64) (compound : Bool)
 
 private def BitGuard.instruction (test : BitGuard) (context flag : ssa.ValId) : ssa.SsaInstr :=
   let op := match test with
     | .unit size => ssa.PrimOp.BsTestUnit size
-    | .exact width => ssa.PrimOp.BsTestTail width
+    | .exact width compound =>
+      if compound then ssa.PrimOp.BsEnsureExactly width else ssa.PrimOp.BsTestTail width
   .Prim (alloc.vec.Vec.from [flag] (by scalar_tac)) op
     (alloc.vec.Vec.from [context] (by scalar_tac)) none
 
@@ -85,7 +86,7 @@ private def BitGuard.row (test : BitGuard) (context : FullSsa.Operand) (flag : N
     LiftSsaExt.Block :=
   match test with
   | .unit size => .reference (.prim ⟨.bsEnsureAtLeast 0 size.val false, [context], [flag], none⟩)
-  | .exact width => .primitive (.bsTestTail width.val) [context] [flag] none
+  | .exact width _ => .primitive (.bsTestTail width.val) [context] [flag] none
 
 private def testEntry (b : ssa.SsaBlock) (test : BitGuard) (input context flag : ssa.ValId) :
     ssa.SsaBlock :=
@@ -118,7 +119,13 @@ def binaryUnitProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlo
 /-- Start a live match context, test its exact remaining width, and branch. -/
 def binaryTestTailProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (width : U64) (input context flag matchesTail onMiss : ssa.ValId) : ssa.SsaProgram :=
-  guardedProgram p f b (.exact width) input context flag matchesTail onMiss
+  guardedProgram p f b (.exact width false) input context flag matchesTail onMiss
+
+/-- The compound BS_MATCH command ensures the exact remaining width before
+entering its success continuation. -/
+def binaryEnsureExactlyProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (width : U64) (input context flag matchesTail onMiss : ssa.ValId) : ssa.SsaProgram :=
+  guardedProgram p f b (.exact width true) input context flag matchesTail onMiss
 
 private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (external : Exports) (test : BitGuard) (input context flag yesValue noValue : ssa.ValId) :
@@ -151,10 +158,14 @@ private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa
   have loweredTest :
       LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (test.instruction context flag) link =
         some testRow := by
-    cases test <;> rfl
+    cases test with
+    | unit => rfl
+    | exact _ compound => cases compound <;> rfl
   have rejectedTest : CoreToFullSsa.instr fn 0 entry.params.val (test.instruction context flag) link =
       none := by
-    cases test <;> rfl
+    cases test with
+    | unit => rfl
+    | exact _ compound => cases compound <;> rfl
   have blocks : fn.blocks.val = [entry, yes, no] := rfl
   have instrs : entry.instrs.val = [start input context, test.instruction context flag] := rfl
   have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
@@ -242,7 +253,51 @@ theorem binary_test_tail_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ss
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
         some (.reference (.control (.retMany [operand onMiss]))) := by
   obtain ⟨tables, rows, linked, covered, atPc⟩ :=
-    guarded_link p f b external (.exact width) input context flag matchesTail onMiss
+    guarded_link p f b external (.exact width false) input context flag matchesTail onMiss
   exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
+
+/-- The actual BS_MATCH exact-width test feeds the Boolean branch and
+preserves both successor addresses. -/
+theorem binary_ensure_exactly_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
+    (external : Exports) (width : U64) (input context flag matchesTail onMiss : ssa.ValId) :
+    let core := binaryEnsureExactlyProgram p f b width input context flag matchesTail onMiss
+    let operand := CoreToFullSsa.operand b.params.val
+    let slot := CoreToFullSsa.slot b.params.val
+    ∃ tables rows,
+      LiftSsaExt.program core external = some (.extended tables rows) ∧
+      LinkedFunctionRows core ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 0⟩ =
+        some (.reference (.prim ⟨.bsStartMatch, [operand input], [slot context], some 4⟩)) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 1⟩ =
+        some (.primitive (.bsTestTail width.val) [operand context] [slot flag] none) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
+        some (.reference (.control (.condBr (operand flag) ⟨3, []⟩ ⟨4, []⟩))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 3⟩ =
+        some (.reference (.control (.retMany [operand matchesTail]))) ∧
+      (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 4⟩ =
+        some (.reference (.control (.retMany [operand onMiss]))) := by
+  obtain ⟨tables, rows, linked, covered, atPc⟩ :=
+    guarded_link p f b external (.exact width true) input context flag matchesTail onMiss
+  exact ⟨tables, rows, linked, covered, atPc 0, atPc 1, atPc 2, atPc 3, atPc 4⟩
+
+/-- The source BS_MATCH guard selects the same outcome as its Boolean
+SSA row on a live context. Neither outcome advances the cursor. -/
+theorem source_exact_guard_live {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address width : Nat} {ctx : MatchCtx}
+    (live : proc.heap[address]? = some ctx) :
+    Prim.eval runtime caller proc (.bsEnsure width none) [.matchCtx address] =
+      (if ctx.remaining == width then .values [] proc
+        else .failed ⟨.error, .atom atomBadarg, .nil⟩ proc) ∧
+    (LiftSsaExt.Primitive.bsTestTail width).eval runtime caller proc [.matchCtx address] =
+      .values [.bool (ctx.remaining == width)] proc := by
+  refine ⟨?_, Prim.eval_bsTestTail_live runtime caller live⟩
+  unfold Prim.eval
+  dsimp only
+  unfold_prim evalIndependent
+  dsimp only
+  unfold_prim getCtx
+  dsimp only
+  rw [live]
+  rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical
