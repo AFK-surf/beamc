@@ -261,6 +261,7 @@ inductive Block where
     (cases : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge)
   | recvPeek (message flag : Nat)
   | recvWait (duration : FullSsa.Operand) (timedOut : Nat)
+  | recvWaitForever
 
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -379,6 +380,7 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
       | .RecvWait (some duration) (some timedOut) => do
         let edge ← CoreToFullSsa.edge f base entry timedOut []
         return .recvWait (CoreToFullSsa.operand entry duration) edge.target
+      | .RecvWait none none => some .recvWaitForever
       | .Prim dsts op args fail => do
         let writes := dsts.val.map (CoreToFullSsa.slot entry)
         match op, args.val, fail with
@@ -1287,6 +1289,10 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
       process := { s.process with mailbox := { s.process.mailbox with peeked } } }
   | .recvWait duration timedOut => execWait runtime p s duration timedOut
+  | .recvWaitForever =>
+    -- WAIT has no timeout edge. After arrival, execute the linked jump
+    -- so its resume arguments and backward-edge charge are both retained.
+    waitTimeout runtime s s.advance.frame.point.pc (.atom runtime.infinityAtom)
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>

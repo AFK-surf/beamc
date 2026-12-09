@@ -120,6 +120,9 @@ private theorem exec_terminal_extended (runtime : Runtime World) (p : Program) (
         | blocked | done | stuck =>
           simp only [result, MarksFinal] at marked ⊢ <;> exact marked
     · trivial
+  | recvWaitForever =>
+    simp only [exec]
+    exact wait_terminal _ _ _ _
   | landing kind writes =>
     simp only [exec]
     repeat first | rfl | trivial | split
