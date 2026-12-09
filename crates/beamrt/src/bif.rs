@@ -1597,7 +1597,10 @@ impl IoState {
                 .ok()
                 .and_then(|total| total.checked_sub(self.binary_offset))
                 .ok_or_else(Exc::system_limit)?;
-            self.out.spill.reserve_exact(rest);
+            self.out
+                .spill
+                .try_reserve_exact(rest)
+                .map_err(|_| Exc::system_limit())?;
             self.presize = Presize::Done;
         }
         Ok(true)

@@ -83,6 +83,18 @@ impl BlockAllocation {
         crate::alloc_info::carrier_new(words * 8, mapped);
         Self { ptr, words }
     }
+
+    /// [`BlockAllocation::new`], or `None` when the memory is not there.
+    fn try_new(words: usize) -> Option<Self> {
+        let layout = Layout::array::<u64>(words).ok()?;
+        let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
+        let ptr = memory::try_alloc_block(layout, mapped);
+        if ptr.is_null() {
+            return None;
+        }
+        crate::alloc_info::carrier_new(words * 8, mapped);
+        Some(Self { ptr, words })
+    }
 }
 
 impl Drop for BlockAllocation {
@@ -374,6 +386,14 @@ impl SharedBlockPool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many more [`Block::try_new`] calls on this thread succeed before every later one
+    /// fails (collector out-of-memory tests); `usize::MAX` never fails.
+    pub(crate) static FAIL_TRY_NEW_AFTER: core::cell::Cell<usize> =
+        const { core::cell::Cell::new(usize::MAX) };
+}
+
 static SHARED_BLOCKS: Mutex<SharedBlockPool> = Mutex::new(SharedBlockPool {
     blocks: VecDeque::new(),
     words: 0,
@@ -466,7 +486,25 @@ impl Block {
         block
     }
 
+    /// [`Block::new`], or `None` instead of aborting when the memory is not there: for the
+    /// collector's large spaces, whose failure can end one process instead of the runtime.
+    pub fn try_new(words: usize) -> Option<Self> {
+        #[cfg(test)]
+        match FAIL_TRY_NEW_AFTER.get() {
+            0 => return None,
+            usize::MAX => {}
+            left => FAIL_TRY_NEW_AFTER.set(left - 1),
+        }
+        let block = Self::new_uncounted_with(words, true)?;
+        crate::alloc_info::block_new(block.words() * 8);
+        Some(block)
+    }
+
     fn new_uncounted(words: usize) -> Self {
+        Self::new_uncounted_with(words, false).expect("infallible block allocation")
+    }
+
+    fn new_uncounted_with(words: usize, fallible: bool) -> Option<Self> {
         let words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
         if large {
@@ -477,9 +515,9 @@ impl Block {
                     .flatten();
                 if let Some(allocation) = reused {
                     crate::alloc_info::mseg_request(true);
-                    return Block {
+                    return Some(Block {
                         allocation: ManuallyDrop::new(allocation),
-                    };
+                    });
                 }
             }
         } else if let Some(cls) = small_class(words) {
@@ -492,9 +530,9 @@ impl Block {
                 .ok()
                 .flatten();
             if let Some(allocation) = reused {
-                return Block {
+                return Some(Block {
                     allocation: ManuallyDrop::new(allocation),
-                };
+                });
             }
         }
         let shared = if large && words <= SHARED_MAX_WORDS {
@@ -505,12 +543,18 @@ impl Block {
         } else {
             None
         };
+        let reused = shared.is_some();
+        let allocation = match shared {
+            Some(allocation) => allocation,
+            None if fallible => BlockAllocation::try_new(words)?,
+            None => BlockAllocation::new(words),
+        };
         if large {
-            crate::alloc_info::mseg_request(shared.is_some());
+            crate::alloc_info::mseg_request(reused);
         }
-        Block {
-            allocation: ManuallyDrop::new(shared.unwrap_or_else(|| BlockAllocation::new(words))),
-        }
+        Some(Block {
+            allocation: ManuallyDrop::new(allocation),
+        })
     }
     fn new_fragment(words: usize) -> Self {
         if words <= FRAG_POOL_MAX_WORDS {

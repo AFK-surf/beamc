@@ -12,6 +12,14 @@ main(["frozen"]) ->
     receive {computed, Hash} -> erlang:display({frozen_result, Hash}) end,
     erlang:display(frozen_wait),
     receive after 10 -> erlang:display(frozen_done) end;
+main(["oom_groups"]) ->
+    [erlang:display_string(stdout, atom_to_list(Name) ++ "\n") || {Name, _, _} <- oom_groups()],
+    ok;
+main(["oom" | Groups]) ->
+    Ticker = spawn_opt(fun ticker/0, [{priority, high}]),
+    {Worker, Watch} = spawn_opt(fun() -> run_groups(oom_groups(), Groups) end, [monitor, {priority, low}]),
+    receive {'DOWN', Watch, process, Worker, Reason} -> normal = Reason end,
+    Ticker ! stop;
 main(["bulk_groups"]) ->
     [erlang:display_string(stdout, atom_to_list(Name) ++ "\n") || {Name, _, _} <- bulk_groups()],
     ok;
@@ -267,8 +275,71 @@ acks(Owner,N) ->
 %% at once). A BIF that builds a list gets 288 KiB (two steps of it): the collection of its
 %% 4.5 MiB result lands in the last measured step.
 bulk_worker(Only) ->
-    [bulk(Name, Input, Fun) || {Name, Input, Fun} <- bulk_groups(),
+    run_groups(bulk_groups(), Only).
+
+run_groups(Groups, Only) ->
+    [bulk(Name, Input, Fun) || {Name, Input, Fun} <- Groups,
                                Only =:= [] orelse [atom_to_list(Name)] -- Only =:= []],
+    ok.
+
+%% Outputs and heaps a 96 MiB reactor cannot hold. Each runs in its own process, and on
+%% Wasm must end the expected way while the runtime carries on: `done` (it fits, e.g. a
+%% 48 MiB concatenation with less room for later appends), `retried` (done after the
+%% collector fell back to an exact-size space), `system_limit` (the output cannot be
+%% allocated) or `killed` (not even the exact-size space). Native runs just finish.
+oom_groups() ->
+    Text = <<"0123456789abcdef">>,
+    [
+        {concat_2x24, fun() -> binary:copy(Text, 3 * ?MIB div 2) end,
+         expect(done, fun(B) -> <<B/binary, B/binary>> end)},
+        {concat_2x32, fun() -> binary:copy(Text, 2 * ?MIB) end,
+         expect(system_limit, fun(B) -> <<B/binary, B/binary>> end)},
+        {copy_huge, fun() -> 200 * ?MIB end,
+         expect(system_limit, fun(N) -> binary:copy(<<1>>, N) end)},
+        {term_to_binary_48, fun() -> 3 * ?MIB end,
+         expect(system_limit, fun(N) -> term_to_binary(binary:copy(Text, N)) end)},
+        {unicode_48, fun() -> 3 * ?MIB end,
+         expect(system_limit, fun(N) -> unicode:characters_to_binary(binary:copy(Text, N)) end)},
+        {replace_48, fun() -> 3 * ?MIB end,
+         expect(system_limit, fun(N) -> binary:replace(binary:copy(Text, N), <<"f0">>, <<"F0">>, [global]) end)},
+        {gc_heap_1m, fun() -> 1000000 end, expect(retried, fun heap_hog/1)},
+        {gc_heap_2m, fun() -> 2000000 end, expect(killed, fun heap_hog/1)}
+    ].
+
+%% Runs Fun(In) in its own process; on Wasm checks how it ended against Expect.
+expect(Expect, Fun) ->
+    fun(In) ->
+        erts_debug:set_internal_state(available_internal_state, true),
+        Retries = erts_debug:get_internal_state(gc_exact_retries),
+        Kills = erts_debug:get_internal_state(gc_oom_kills),
+        {Pid, Ref} = spawn_monitor(fun() -> Fun(In), ok end),
+        Outcome = receive
+            {'DOWN', Ref, process, Pid, normal} -> done;
+            {'DOWN', Ref, process, Pid, killed} -> killed;
+            {'DOWN', Ref, process, Pid, {system_limit, _}} -> system_limit;
+            {'DOWN', Ref, process, Pid, Reason} -> erlang:error({unexpected, Reason})
+        end,
+        Retried = erts_debug:get_internal_state(gc_exact_retries) > Retries,
+        %% A collector kill is counted (and reported) once per process.
+        Killed = erts_debug:get_internal_state(gc_oom_kills) - Kills,
+        Seen = case {Outcome, Retried, Killed} of
+            {done, true, 0} -> retried;
+            {killed, _, 1} -> killed;
+            {Other, false, 0} -> Other;
+            Unclassified -> Unclassified
+        end,
+        case erlang:system_info(system_architecture) of
+            "wasm32" ++ _ when Seen =/= Expect -> erlang:error({expected, Expect, got, Seen});
+            _ -> survived
+        end
+    end.
+
+%% A list of N cells kept live while a binary comprehension makes binary-pressure collections.
+heap_hog(N) ->
+    erlang:process_flag(max_heap_size, 0),
+    Big = dup(N, {N, 1}, []),
+    P = << <<((I * 31 + 7) rem 256)>> || I <- sequence(60000, []) >>,
+    {N, 60000} = {length(Big), byte_size(P)},
     ok.
 
 bulk_groups() ->

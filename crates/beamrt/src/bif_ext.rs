@@ -1294,7 +1294,10 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
         etf::EncodeJob::new(x[0].0, etf_options(x)?)
     };
     let budget = p.ctx.reds_left.max(1) as usize;
-    let (used, done) = job.step(budget).map_err(|_| Exc::badarg())?;
+    let (used, done) = job.step(budget).map_err(|e| match e {
+        etf::EtfError::SystemLimit => Exc::system_limit(),
+        _ => Exc::badarg(),
+    })?;
     crate::bif::charge(p, used as i64);
     if !done {
         return Err(set_trap(p, BIF_ETF_ENCODE, job));
@@ -2185,7 +2188,7 @@ enum UnicodeOutput {
 }
 
 impl UnicodeOutput {
-    fn push(&mut self, p: &mut Process, cp: u32) {
+    fn push(&mut self, p: &mut Process, cp: u32) -> Result<(), Exc> {
         let term = Eterm::small(i64::from(cp));
         match self {
             Self::List(list) => list.push(p, term),
@@ -2196,21 +2199,22 @@ impl UnicodeOutput {
             } => {
                 if let Some(rest) = invalid {
                     rest.push(p, term);
-                    return;
+                    return Ok(());
                 }
-                if !encode_cp(bytes.tail(4), cp, *encoding) {
+                if !encode_cp(bytes.tail(4)?, cp, *encoding) {
                     let mut rest = heap::ListBuilder::new();
                     rest.push(p, term);
                     *invalid = Some(rest);
                 }
             }
         }
+        Ok(())
     }
 
     /// Joins a large binary output: false when the BIF should trap first.
-    fn flatten(&mut self, p: &mut Process) -> bool {
+    fn flatten(&mut self, p: &mut Process) -> Result<bool, Exc> {
         match self {
-            Self::List(_) => true,
+            Self::List(_) => Ok(true),
             Self::Binary { bytes, .. } => bytes.flatten(p),
         }
     }
@@ -2264,7 +2268,7 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifRe
     let mut steps = 0;
     while state.rest.is_none() && !state.done {
         match state.cursor.step()? {
-            CharStep::Codepoint(cp) => state.output.push(p, cp),
+            CharStep::Codepoint(cp) => state.output.push(p, cp)?,
             CharStep::Pending => {}
             CharStep::Done => {
                 state.done = true;
@@ -2298,7 +2302,7 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifRe
             return Err(set_trap(p, BIF_UNICODE, state));
         }
     }
-    if !state.output.flatten(p) {
+    if !state.output.flatten(p)? {
         return Err(set_trap(p, BIF_UNICODE, state));
     }
     Ok(state.output.finish(p, state.rest))

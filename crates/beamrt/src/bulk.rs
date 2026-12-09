@@ -82,14 +82,15 @@ impl OutBuf {
 
     /// The buffer to append at most `additional` bytes to. Past [`LARGE_OUTPUT`], a chunk
     /// without room for them is sealed first, so a large chunk never reallocates.
+    /// `system_limit` when a new chunk cannot be allocated.
     #[inline(always)]
-    pub(crate) fn tail(&mut self, additional: usize) -> &mut Vec<u8> {
+    pub(crate) fn tail(&mut self, additional: usize) -> Result<&mut Vec<u8>, Exc> {
         if self.head.capacity() - self.head.len() < additional
             && (self.chunks.is_some() || self.head.len() + additional > LARGE_OUTPUT)
         {
-            self.seal(additional);
+            self.seal(additional)?;
         }
-        &mut self.head
+        Ok(&mut self.head)
     }
 
     /// Bytes that can be appended to [`OutBuf::tail`] without reallocating a large chunk.
@@ -109,29 +110,34 @@ impl OutBuf {
 
     #[cold]
     #[inline(never)]
-    fn seal(&mut self, additional: usize) {
-        let next = Vec::with_capacity(OUT_CHUNK.max(additional));
+    fn seal(&mut self, additional: usize) -> Result<(), Exc> {
+        let next = exact_vec(OUT_CHUNK.max(additional))?;
         let full = core::mem::replace(&mut self.head, next);
         let chunks = self.chunks.get_or_insert_with(Box::default);
         if !full.is_empty() {
             chunks.sealed_len += full.len();
             chunks.sealed.push(full);
         }
+        Ok(())
     }
 
     /// The whole output as one buffer: at once while it is a single `Vec`, else copied into
     /// an exact buffer, at most `*budget` units ([`COPY_BYTES_PER_RED`] bytes each) per call,
     /// freeing each chunk once copied. `None` when the budget ran out first: call again.
-    pub(crate) fn join(&mut self, budget: &mut usize) -> Option<Vec<u8>> {
+    /// `system_limit` when the joined buffer cannot be allocated.
+    pub(crate) fn join(&mut self, budget: &mut usize) -> Result<Option<Vec<u8>>, Exc> {
         let total = self.len();
         let Some(chunks) = self.chunks.as_deref_mut() else {
-            return Some(core::mem::take(&mut self.head));
+            return Ok(Some(core::mem::take(&mut self.head)));
         };
-        let join = chunks.join.get_or_insert_with(|| Join {
-            out: Vec::with_capacity(total),
-            chunk: 0,
-            offset: 0,
-        });
+        if chunks.join.is_none() {
+            chunks.join = Some(Join {
+                out: exact_vec(total)?,
+                chunk: 0,
+                offset: 0,
+            });
+        }
+        let join = chunks.join.as_mut().expect("join started");
         while join.chunk <= chunks.sealed.len() {
             let src = chunks.sealed.get(join.chunk).unwrap_or(&self.head);
             let n = (src.len() - join.offset).min(CHUNK);
@@ -148,34 +154,35 @@ impl OutBuf {
             let units = n.div_ceil(COPY_BYTES_PER_RED);
             if *budget <= units && join.chunk <= chunks.sealed.len() {
                 *budget = 0;
-                return None;
+                return Ok(None);
             }
             *budget = budget.saturating_sub(units);
         }
         let out = chunks.join.take().map(|join| join.out).unwrap_or_default();
         self.chunks = None;
         self.head = Vec::new();
-        Some(out)
+        Ok(Some(out))
     }
 
     /// Joins in place ([`OutBuf::join`] charged to `p`'s reductions): true once the output
-    /// is one buffer, ready for [`OutBuf::into_vec`]; false when `p` should trap first.
+    /// is one buffer, ready for [`OutBuf::into_vec`]; false when `p` should trap first;
+    /// `system_limit` when the joined buffer cannot be allocated.
     #[inline]
-    pub(crate) fn flatten(&mut self, p: &mut Process) -> bool {
+    pub(crate) fn flatten(&mut self, p: &mut Process) -> Result<bool, Exc> {
         if self.chunks.is_none() {
-            return true;
+            return Ok(true);
         }
         let mut budget = p.ctx.reds_left.max(1) as usize;
         let before = budget;
         let joined = self.join(&mut budget);
         charge(p, (before - budget) as i64);
-        match joined {
+        Ok(match joined? {
             Some(out) => {
                 self.head = out;
                 true
             }
             None => false,
-        }
+        })
     }
 
     /// The output of a flattened buffer.
@@ -185,13 +192,12 @@ impl OutBuf {
     }
 }
 
-/// A buffer for exactly `len` bytes, allocated once: `system_limit` past `isize::MAX`;
-/// like any `Vec`, a failed allocation aborts (as before this module).
+/// A buffer for exactly `len` bytes, allocated once: `system_limit` when it cannot be, so
+/// one oversized output fails its BIF instead of aborting the runtime.
 pub(crate) fn exact_vec(len: usize) -> Result<Vec<u8>, Exc> {
-    if len > isize::MAX as usize {
-        return Err(Exc::system_limit());
-    }
-    Ok(Vec::with_capacity(len))
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).map_err(|_| Exc::system_limit())?;
+    Ok(v)
 }
 
 /// Charges `bytes` of copying or comparing; true when the slice is used up.
@@ -862,7 +868,7 @@ mod tests {
             let k = n * 7919 % 1500 + 1;
             let bytes: Vec<u8> = (0..k).map(|i| (n + i) as u8).collect();
             let chunked = out.chunks.is_some();
-            let tail = out.tail(k);
+            let tail = out.tail(k).expect("chunk");
             let cap = tail.capacity();
             tail.extend_from_slice(&bytes);
             if chunked {
@@ -880,7 +886,7 @@ mod tests {
         assert_eq!(out.len(), want.len());
         let joined = loop {
             let mut budget = 3;
-            if let Some(joined) = out.join(&mut budget) {
+            if let Some(joined) = out.join(&mut budget).expect("joined") {
                 break joined;
             }
         };

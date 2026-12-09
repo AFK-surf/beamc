@@ -342,6 +342,21 @@ fn chunked_outputs_join_to_the_same_bytes_with_any_budget() {
     });
 }
 
+/// An output whose memory cannot be allocated raises `system_limit` in its process instead
+/// of aborting the runtime.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn unallocatable_outputs_raise_system_limit() {
+    run(|p| {
+        let one = p.binary(&[1]);
+        // Past any 57-bit address space, so no overcommit setting can grant it.
+        let times = Eterm::small(1 << 58);
+        let idx = bif::lookup(atom::atom("binary"), atom::atom("copy"), 2).unwrap();
+        p.process().ctx.reds_left = 4000;
+        assert_eq!(bif::call(p.process(), idx, &[one, times]), Err(bif::Exc::system_limit()));
+    });
+}
+
 /// A list of very many binaries is collected across slices too.
 #[test]
 fn longest_common_affixes_of_many_binaries_across_slices() {

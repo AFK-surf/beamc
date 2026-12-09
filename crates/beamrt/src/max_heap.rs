@@ -5,7 +5,7 @@ use crate::{Eterm, map};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const SIZE_MASK: u64 = (1u64 << 59) - 1;
-const KILL: u64 = 1 << 60;
+pub(crate) const KILL: u64 = 1 << 60;
 const ERROR_LOGGER: u64 = 1 << 61;
 const SHARED_BINARIES: u64 = 1 << 62;
 // This is a per-process collection limit in words. It leaves room for the
@@ -122,6 +122,9 @@ impl MaxHeap {
         if self.0 & KILL == 0 {
             return true;
         }
+        // No collection runs now, yet a minor pass of an earlier retry round may have left
+        // old-to-young edges: any collection before the process exits must be a fullsweep.
+        p.heap.minor_since_major = p.heap.fullsweep_after;
         if p.pending_exit.is_none() {
             p.pending_exit =
                 crate::process::PendingExit::Some(OwnedTerm::immediate(crate::atom!("killed")));

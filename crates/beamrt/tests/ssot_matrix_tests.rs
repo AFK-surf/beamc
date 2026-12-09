@@ -14,7 +14,7 @@
 use beamc_core::abi;
 use beamrt::asm_ctx;
 use beamrt::binary::{
-    self, bs_create, BadArg, BsSegment, BS_BINARY, BS_FLOAT, BS_INTEGER,
+    self, bs_create, BsError, BsSegment, BS_BINARY, BS_FLOAT, BS_INTEGER,
 };
 use beamrt::dist::etf::{self, EncodeOpts};
 use beamrt::ets::{self, TableOpts, TableType};
@@ -613,7 +613,7 @@ fn binary_bs_create_checked_arithmetic_no_panic() {
         },
     ];
     for seg in bad_cases {
-        assert_eq!(bs_create(&mut frag, &[seg]), Err(BadArg), "seg={seg:?}");
+        assert_eq!(bs_create(&mut frag, &[seg]), Err(BsError::BadArg), "seg={seg:?}");
     }
     // Sanity: zero-size segment still succeeds.
     let zero_seg = BsSegment {

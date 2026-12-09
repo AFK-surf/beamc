@@ -1946,7 +1946,8 @@ extern "C" fn bs_create_impl(ctx: *mut ProcessCtx, segs: *const BsSegment, n: u6
     let s = unsafe { core::slice::from_raw_parts(segs, n as usize) };
     match crate::binary::bs_create(p, s) {
         Ok(t) => t.0,
-        Err(_) => fail(p, Exc::badarg()),
+        Err(crate::binary::BsError::SystemLimit) => fail(p, Exc::system_limit()),
+        Err(crate::binary::BsError::BadArg) => fail(p, Exc::badarg()),
     }
 }
 crate::os_thunk!(

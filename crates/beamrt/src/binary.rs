@@ -1396,8 +1396,27 @@ impl BsOutput {
     }
 }
 
-/// Builds a bitstring from segments. `Err(BadArg)` means `badarg`.
-pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BadArg> {
+/// Why a bitstring construction failed: invalid segments (`badarg`) or a result whose
+/// memory cannot be allocated (`system_limit`, rather than aborting the runtime).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BsError {
+    BadArg,
+    SystemLimit,
+}
+
+impl From<BadArg> for BsError {
+    fn from(_: BadArg) -> Self {
+        Self::BadArg
+    }
+}
+
+/// Spare capacity `copy_append` reserves after a binary it copies so later appends grow it
+/// in place: as much again (amortized doubling), but on Wasm, whose linear memory never
+/// shrinks, at most this much.
+const WASM_BS_APPEND_SLACK: usize = 4 << 20;
+
+/// Builds a bitstring from segments.
+pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BsError> {
     let input = segs.iter().copied().map(EncodedSegment::parse);
     Ok(bs_prepare(input)?.finish(a))
 }
@@ -1406,7 +1425,7 @@ pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result
 #[inline(always)]
 pub(crate) fn bs_prepare(
     mut inputs: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
-) -> Result<BsOutput, BadArg> {
+) -> Result<BsOutput, BsError> {
     let first = match inputs.next() {
         Some(first) => first?,
         None => {
@@ -1475,6 +1494,7 @@ pub(crate) fn bs_prepare(
                 debug_assert_eq!(off, total_bytes);
                 return Ok(BsOutput::Refc(owned));
             }
+            return Err(BsError::SystemLimit);
         }
     }
     let mut w = BitWriter::default();
@@ -1491,7 +1511,7 @@ fn bs_append(
     bin: Eterm,
     size: usize,
     tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
-) -> Result<Option<BsOutput>, BadArg> {
+) -> Result<Option<BsOutput>, BsError> {
     let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
     // The source term keeps rc live. The reservation grants sole access to its
     // unpublished suffix. It publishes the resulting length only after success
@@ -1519,7 +1539,7 @@ fn copy_append(
     bin: Eterm,
     size: usize,
     tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
-) -> Result<Option<BsOutput>, BadArg> {
+) -> Result<Option<BsOutput>, BsError> {
     let mut tail_bits = 0u64;
     let mut all_aligned = true;
     for input in tail.clone() {
@@ -1548,9 +1568,14 @@ fn copy_append(
     };
     let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(total.saturating_mul(2).clamp(256, isize::MAX as usize))
-        .map_err(|_| BadArg)?;
+    let slack = if cfg!(target_arch = "wasm32") { total.min(WASM_BS_APPEND_SLACK) } else { total };
+    let roomy = total.saturating_add(slack).clamp(256, isize::MAX as usize);
+    if bytes.try_reserve_exact(roomy).is_err() {
+        // Without the room for later appends, if that fits.
+        bytes
+            .try_reserve_exact(total)
+            .map_err(|_| BsError::SystemLimit)?;
+    }
     if size != 0 {
         // Only an initialized prefix is read, even if another process is appending.
         bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((*rc).data(), size) });
@@ -1559,7 +1584,7 @@ fn copy_append(
     if let Some(packed) = packed {
         copy_bytes(&packed, dst);
     } else if write_aligned_tail(tail, dst)? != Some(extra) {
-        return Err(BadArg);
+        return Err(BsError::BadArg);
     }
     // The prefix and every appended byte have now been initialized.
     unsafe { bytes.set_len(total) };
@@ -2277,14 +2302,14 @@ mod tests {
                     size: bad.0,
                     ..whole(bin)
                 };
-                assert_eq!(bs_create(&mut f, &[seg, byte(1)]), Err(BadArg));
-                assert_eq!(bs_create(&mut f, &[seg]), Err(BadArg));
+                assert_eq!(bs_create(&mut f, &[seg, byte(1)]), Err(BsError::BadArg));
+                assert_eq!(bs_create(&mut f, &[seg]), Err(BsError::BadArg));
             }
             let int = BsSegment {
                 size: bad.0,
                 ..byte(1)
             };
-            assert_eq!(bs_create(&mut f, &[int]), Err(BadArg));
+            assert_eq!(bs_create(&mut f, &[int]), Err(BsError::BadArg));
         }
     }
 
@@ -2330,7 +2355,7 @@ mod tests {
         let invalid = seg(BS_UTF8, Eterm::small(0xd800), 0, 0);
         assert_eq!(
             bs_create(&mut f, &[whole(acc), whole(large), invalid]),
-            Err(BadArg)
+            Err(BsError::BadArg)
         );
 
         let mut segments = vec![
@@ -2575,6 +2600,6 @@ mod tests {
             unit: 8,
             _pad: 0,
         };
-        assert_eq!(bs_create(&mut f, &[whole(msg_pfx), bad]), Err(BadArg));
+        assert_eq!(bs_create(&mut f, &[whole(msg_pfx), bad]), Err(BsError::BadArg));
     }
 }
