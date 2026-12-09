@@ -165,6 +165,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 import BeamcProofs.Sim.BeamToSsa.LiftTailSource
 import BeamcProofs.Sim.BeamToSsa.LiftTrace
 import BeamcProofs.Sim.BeamToSsa.LiftVertical
+import BeamcProofs.Sim.BeamToSsa.LiftExtendedRaise
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalBranch
 import BeamcProofs.Sim.BeamToSsa.LiftVerticalEndToEnd
 import BeamcProofs.Sim.MachToIsa.A64Program
@@ -174,6 +175,7 @@ import BeamcProofs.Sim.EndToEnd
 import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.EndToEnd.Optimizer
 import BeamcProofs.Sim.EndToEnd.LiftOptimizer
+import BeamcProofs.Sim.EndToEnd.LiftOptimizerExtended
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVertical
 import BeamcProofs.Sim.EndToEnd.OptLowerRtVerticalWitness
 import BeamcProofs.Sim.EndToEnd.OptimizerWitness
