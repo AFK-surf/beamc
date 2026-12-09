@@ -76,6 +76,30 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (initial : region.Starts start)
       (entry : region.layout.state start = finish)
 
+/-- Build the optimizer premise of `compiler_static_refines` at the initial
+state selected by the same export in the adopted linked program. -/
+theorem CheckedCompilerOptimization.adopted_relocated_export {World : Type} {runtime : Runtime World}
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
+    {external : Exports} {lifted : LiftSsaExt.Program} {source target : FullSsa.Program}
+    (run : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
+    (checked : AdoptsLinkedOutput p plan q stats external target)
+    (representable : LiftVertical.Representable lifted)
+    (projection : LiftVertical.project lifted = source)
+    (region : RelocatedCodeRegion source target)
+    (reference : region.reference = source)
+    (call : Opt.FullPassSound.ExportedCall) (process : Process World) {entry : Point}
+    (opened : call.entry source = some entry)
+    (initial : region.Starts (State.initial entry process call.args)) :
+    call.entry target = some (region.layout.point entry) ∧
+      CheckedCompilerOptimization runtime p plan q external lifted target
+        (State.initial entry process call.args)
+        (State.initial (region.layout.point entry) process call.args) := by
+  subst source
+  have lookup := region.layout.exportedCall_entry call region.exports
+  rw [reference, opened] at lookup
+  exact ⟨lookup, .adoptedRelocated run checked representable region initial
+    (region.layout.initial entry process call.args)⟩
+
 private theorem linked_output_of_adoption {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} {external : Exports} {target : FullSsa.Program}
     (run : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))

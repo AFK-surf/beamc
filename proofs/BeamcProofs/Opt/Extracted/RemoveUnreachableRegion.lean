@@ -9,26 +9,67 @@ namespace BeamcProofs.Opt.Extracted.RemoveUnreachable
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa FullPassSound
-open TcoConcrete.TcoEnv (blockPc_strict_mono)
+open TcoConcrete.TcoEnv (blockPc_strict_mono blockPc_succ)
 open BeamcProofs.Ssa (termTargets)
 open private rewriteControl rewriteEdge from BeamcProofs.Opt.FullPassSound.Layout
 
-private def entryAt (f : ssa.SsaFunction) (base pc index : Nat) : Prop :=
-  index < f.blocks.val.length ∧ CoreToFullSsa.blockPc f base index = pc
+private def containsPc (f : ssa.SsaFunction) (base pc index : Nat) : Prop :=
+  ∃ block, f.blocks.val[index]? = some block ∧
+    CoreToFullSsa.blockPc f base index ≤ pc ∧
+    pc ≤ CoreToFullSsa.blockPc f base index + block.instrs.val.length
 
-/-- Live block entries use the dense index produced by the extracted pass.
-The fallback supplies the coordinates for other functions and modules. -/
+private theorem ends_before {f : ssa.SsaFunction} {base first second : Nat} {block : ssa.SsaBlock}
+    (atFirst : f.blocks.val[first]? = some block) (before : first < second)
+    (bound : second ≤ f.blocks.val.length) :
+    CoreToFullSsa.blockPc f base first + block.instrs.val.length < CoreToFullSsa.blockPc f base second := by
+  have next := blockPc_succ f base first atFirst
+  rcases Nat.lt_or_eq_of_le (Nat.succ_le_of_lt before) with strict | same
+  · change first + 1 < second at strict
+    have later := blockPc_strict_mono f base strict bound
+    omega
+  · rw [← same, next]
+    omega
+
+/-- Each retained instruction and terminator keeps its offset within the
+block selected by the extracted dense map. Other PCs use the fallback. -/
 noncomputable def Layout.regionPc {f g : ssa.SsaFunction} (layout : Layout f g)
     (base : Nat) (fallback : PcLayout) : PcLayout := by
   classical
   exact fun m pc =>
     if m = f.mod_atom.val then
-      if h : ∃ index, entryAt f base pc index ∧ Reaches layout.graph index then
+      if h : ∃ index, containsPc f base pc index ∧ Reaches layout.graph index then
         match layout.ids.val[h.choose]? with
-        | some dense => CoreToFullSsa.blockPc g base dense.val
+        | some dense =>
+          CoreToFullSsa.blockPc g base dense.val + (pc - CoreToFullSsa.blockPc f base h.choose)
         | none => fallback m pc
       else fallback m pc
     else fallback m pc
+
+theorem Layout.regionPc_offset {f g : ssa.SsaFunction} (layout : Layout f g)
+    (base : Nat) (fallback : PcLayout) {index offset : Nat} {dense : U32} {block : ssa.SsaBlock}
+    (atBlock : f.blocks.val[index]? = some block) (reach : Reaches layout.graph index)
+    (mapped : layout.ids.val[index]? = some dense) (offsetFits : offset ≤ block.instrs.val.length) :
+    layout.regionPc base fallback f.mod_atom.val (CoreToFullSsa.blockPc f base index + offset) =
+      CoreToFullSsa.blockPc g base dense.val + offset := by
+  classical
+  let pc := CoreToFullSsa.blockPc f base index + offset
+  have found : ∃ other, containsPc f base pc other ∧ Reaches layout.graph other :=
+    ⟨index, ⟨block, atBlock, by dsimp [pc]; omega, by dsimp [pc]; omega⟩, reach⟩
+  obtain ⟨⟨other, atOther, lower, upper⟩, _⟩ := found.choose_spec
+  have chosen : found.choose = index := by
+    rcases lt_trichotomy found.choose index with lt | eq | gt
+    · have earlier := ends_before (base := base) atOther lt
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atBlock).1)
+      dsimp [pc] at upper
+      omega
+    · exact eq
+    · have later := ends_before (base := base) atBlock gt
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atOther).1)
+      dsimp [pc] at lower
+      omega
+  change layout.regionPc base fallback f.mod_atom.val pc = _
+  simp only [Layout.regionPc, ite_true, dite_eq_left found, chosen, mapped]
+  simp [pc]
 
 theorem Layout.regionPc_entry {f g : ssa.SsaFunction} (layout : Layout f g)
     (base : Nat) (fallback : PcLayout) {index : Nat} {dense : U32} {block : ssa.SsaBlock}
@@ -36,32 +77,41 @@ theorem Layout.regionPc_entry {f g : ssa.SsaFunction} (layout : Layout f g)
     (mapped : layout.ids.val[index]? = some dense) :
     layout.regionPc base fallback f.mod_atom.val (CoreToFullSsa.blockPc f base index) =
       CoreToFullSsa.blockPc g base dense.val := by
-  classical
-  have bound := (List.getElem?_eq_some_iff.mp atBlock).1
-  have found : ∃ other, entryAt f base (CoreToFullSsa.blockPc f base index) other ∧
-      Reaches layout.graph other := ⟨index, ⟨bound, rfl⟩, reach⟩
-  obtain ⟨⟨otherBound, same⟩, _⟩ := found.choose_spec
-  have chosen : found.choose = index := by
-    rcases lt_trichotomy found.choose index with lt | eq | gt
-    · have ordered := blockPc_strict_mono f base lt (Nat.le_of_lt bound)
-      omega
-    · exact eq
-    · have ordered := blockPc_strict_mono f base gt (Nat.le_of_lt otherBound)
-      omega
-  simp only [Layout.regionPc, ite_true, dite_eq_left found, chosen, mapped]
+  simpa only [Nat.add_zero] using layout.regionPc_offset base fallback atBlock reach mapped (Nat.zero_le _)
 
-/-- This first region constructor covers segments whose retained rows are
-block-entry terminators. Dead blocks may contain arbitrary instructions. -/
+/-- The direction of a jump to another block compares block indices even
+when the current PC points into the instruction body. -/
+theorem block_before_offset {f : ssa.SsaFunction} {base index dest offset : Nat}
+    {block : ssa.SsaBlock} (atBlock : f.blocks.val[index]? = some block)
+    (destination : dest < f.blocks.val.length) (offsetFits : offset ≤ block.instrs.val.length) :
+    CoreToFullSsa.blockPc f base dest ≤ CoreToFullSsa.blockPc f base index + offset ↔ dest ≤ index := by
+  constructor
+  · intro ordered
+    by_contra later
+    have separated := ends_before (base := base) atBlock (by omega : index < dest) (by omega)
+    omega
+  · intro before
+    rcases Nat.lt_or_eq_of_le before with earlier | rfl
+    · have order := blockPc_strict_mono f base earlier
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atBlock).1)
+      omega
+    · omega
+
+/-- This region constructor supports primitive instruction rows and
+jump, branch, and return terminators. -/
 def RegionTerm : ssa.SsaTerm → Prop
   | .Jump .. | .Branch .. | .Return .. => True
   | _ => False
 
 def RegionSites {f g : ssa.SsaFunction} (layout : Layout f g)
-    (base : Nat) (inside : Point → Prop) : Prop :=
-  ∀ point, inside point → ∃ index block,
-    point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index⟩ ∧
+    (base : Nat) (source : Program) (inside : Point → Prop) : Prop :=
+  ∀ point, inside point → ∃ index block offset,
+    point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + offset⟩ ∧
     f.blocks.val[index]? = some block ∧ Reaches layout.graph index ∧
-    block.instrs.val = [] ∧ RegionTerm block.term
+    offset ≤ block.instrs.val.length ∧
+    (offset = block.instrs.val.length → RegionTerm block.term) ∧
+    (offset < block.instrs.val.length → ∃ body,
+      (source.blocks point.modAtom)[point.pc]? = some (.prim body))
 
 private theorem edge_source {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {label : U32} {args : List ssa.ValId} {edge : Edge}
@@ -84,14 +134,14 @@ theorem relocated_term {f g : ssa.SsaFunction} (layout : Layout f g)
     (bounded : f.blocks.val.length ≤ U32.max)
     (atBlock : f.blocks.val[index]? = some original) (reachable : Reaches layout.graph index)
     (atMap : layout.ids.val[index]? = some dense) (placed : g.blocks.val[dense.val]? = some output)
-    (emptyS : original.instrs.val = []) (emptyT : output.instrs.val = [])
+    (width : output.instrs.val.length = original.instrs.val.length)
     (remapped : ssa.verify.remap_term original.term layout.ids.deref = ok output.term)
     (supported : RegionTerm original.term) {before after : Term}
     (lowerS : CoreToFullSsa.term f base entry (fun _ => none) original.term links = some before)
     (lowerT : CoreToFullSsa.term g base entry (fun _ => none) output.term linkt = some after) :
     .control after = rewriteBlock (layout.regionPc base fallback f.mod_atom.val) id (.control before) ∧
       RelocatedCodeRegion.RowLayout (layout.regionPc base fallback)
-        ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index⟩ (.control before) := by
+        ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + original.instrs.val.length⟩ (.control before) := by
   obtain ⟨outIndex, outBlock, used, outAt, _, checkEdge⟩ := layout.control_site base entry atBlock reachable
   have sameIndex := Option.some.inj (used.symm.trans atMap)
   subst outIndex
@@ -104,8 +154,9 @@ theorem relocated_term {f g : ssa.SsaFunction} (layout : Layout f g)
         CoreToFullSsa.edge g base entry newDest args =
           some (rewriteEdge (layout.regionPc base fallback f.mod_atom.val) id left) ∧
         (layout.regionPc base fallback f.mod_atom.val left.target ≤
-          layout.regionPc base fallback f.mod_atom.val (CoreToFullSsa.blockPc f base index) ↔
-          left.target ≤ CoreToFullSsa.blockPc f base index) := by
+          layout.regionPc base fallback f.mod_atom.val
+            (CoreToFullSsa.blockPc f base index + original.instrs.val.length) ↔
+          left.target ≤ CoreToFullSsa.blockPc f base index + original.instrs.val.length) := by
     obtain ⟨block, atDest, arity, leftPc⟩ := edge_source lowered
     have destBound := (List.getElem?_eq_some_iff.mp atDest).1
     have range : dest < UScalar.cast .U32 f.blocks.len := by scalar_tac
@@ -124,8 +175,8 @@ theorem relocated_term {f g : ssa.SsaFunction} (layout : Layout f g)
       simp [argsEq, pcEq, oldMapped]
     rw [edges] at newCode
     refine ⟨newDest, newAt, newCode, ?_⟩
-    rw [oldMapped, layout.regionPc_entry base fallback atBlock reachable atMap]
-    simpa only [pcEq, emptyS, emptyT, List.length_nil, Nat.add_zero] using directions
+    rw [oldMapped, layout.regionPc_offset base fallback atBlock reachable atMap le_rfl]
+    simpa only [pcEq, width] using directions
   cases shape : original.term <;> rw [shape] at supported lowerS remapped <;> try contradiction
   case Jump dest args =>
     obtain ⟨newDest, mapped, changed⟩ := LiftEdges.remap_jump remapped

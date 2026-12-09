@@ -1,5 +1,4 @@
-import BeamcProofs.Opt.Extracted.RemoveUnreachableRegion
-import BeamcProofs.Opt.Extracted.RemoveUnreachableBridge
+import BeamcProofs.Opt.Extracted.RemoveUnreachableRegionPrimitive
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -9,7 +8,7 @@ namespace BeamcProofs.Opt.Extracted.RemoveUnreachable
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa FullPassSound
 open RemoveUnreachableConcrete
-open TcoConcrete.TcoEnv (function_block_term_at)
+open TcoConcrete.TcoEnv (function_block_instr_at function_block_term_at)
 
 section Linked
 
@@ -25,47 +24,60 @@ variable {p q : ssa.SsaProgram} {fi : Usize}
 checks select the supported retained sites and check linked table coordinates. -/
 structure RegionInput (env : RuEnv layout wf atFn replace before after)
     (closed : ClosedCodeRegion source source) : Prop where
-  sites : RegionSites layout env.base closed.inside
+  sites : RegionSites layout env.base source closed.inside
   exports : target.exports = (layout.regionPc env.base env.shiftPc).exports source.exports
   funs : target.funs = (layout.regionPc env.base env.shiftPc).closures source.funs
+
+private theorem placed_offset {base pc : Nat} (offset : Nat) (lower : base ≤ pc) :
+    base + (pc - base + offset) = pc + offset := by omega
 
 private theorem linked_site (env : RuEnv layout wf atFn replace before after)
     {closed : ClosedCodeRegion source source} (input : RegionInput env closed)
     {point : Point} (inside : closed.inside point) :
-    ∃ before after : Term,
-      (source.blocks point.modAtom)[point.pc]? = some (.control before) ∧
+    ∃ before after : Block,
+      (source.blocks point.modAtom)[point.pc]? = some before ∧
       (target.blocks point.modAtom)[layout.regionPc env.base env.shiftPc point.modAtom point.pc]? =
-        some (.control after) ∧
-      .control after = rewriteBlock (layout.regionPc env.base env.shiftPc point.modAtom) id (.control before) ∧
-      RelocatedCodeRegion.RowLayout (layout.regionPc env.base env.shiftPc) point (.control before) := by
-  obtain ⟨index, original, rfl, origin, reach, emptyS, supported⟩ := input.sites point inside
+        some after ∧
+      after = rewriteBlock (layout.regionPc env.base env.shiftPc point.modAtom) id before ∧
+      RelocatedCodeRegion.RowLayout (layout.regionPc env.base env.shiftPc) point before := by
+  obtain ⟨index, original, offset, rfl, origin, reach, within, termSupported, isPrim⟩ :=
+    input.sites point inside
   obtain ⟨dense, output, _, mapped, placed, _, _, body, term⟩ := layout.retained origin reach
-  have emptyT : output.instrs.val = [] := by
-    have length := (remapped_instruction_rows body).1
-    rw [emptyS] at length
-    exact List.length_eq_zero_iff.mp (by simpa using length.symm)
-  obtain ⟨beforeTerm, offsetS, lowerS, instrS, baseS⟩ :=
-    function_block_term_at env.info.funcS env.origEntry_head origin
-  obtain ⟨afterTerm, offsetT, lowerT, instrT, baseT⟩ :=
-    function_block_term_at env.info.funcT env.outEntry_head placed
+  obtain ⟨width, instructions⟩ := remapped_instruction_rows body
   have entry : env.outEntry.params.val = env.entry := congrArg alloc.vec.Vec.val env.entryParamsEq
-  rw [entry] at lowerT
-  obtain ⟨termEq, checked⟩ := relocated_term layout env.base env.shiftPc env.entry
-    (wf.blocksBound f atFn) origin reach mapped placed emptyS emptyT term supported lowerS lowerT
-  have pcS : env.base + (CoreToFullSsa.blockPc f env.base index - env.base +
-      original.instrs.val.length) = CoreToFullSsa.blockPc f env.base index := by
-    simp only [emptyS, List.length_nil, Nat.add_zero]
-    exact Nat.add_sub_of_le baseS
-  have pcT : env.base + (CoreToFullSsa.blockPc g env.base dense.val - env.base +
-      output.instrs.val.length) = CoreToFullSsa.blockPc g env.base dense.val := by
-    simp only [emptyT, List.length_nil, Nat.add_zero]
-    exact Nat.add_sub_of_le baseT
-  have sourceAt := env.info.placedS _ offsetS
-  have targetAt := env.info.placedT _ offsetT
-  rw [pcS, instrS] at sourceAt
-  rw [pcT, instrT] at targetAt
-  have moved := layout.regionPc_entry env.base env.shiftPc origin reach mapped
-  exact ⟨beforeTerm, afterTerm, sourceAt, moved.symm ▸ targetAt, termEq, checked⟩
+  have moved := layout.regionPc_offset env.base env.shiftPc origin reach mapped within
+  by_cases inBody : offset < original.instrs.val.length
+  · let ins := original.instrs.val[offset]
+    have atIns : original.instrs.val[offset]? = some ins := List.getElem?_eq_getElem inBody
+    obtain ⟨changed, atChanged, remapped⟩ := instructions offset ins atIns
+    obtain ⟨beforeRow, offsetS, lowerS, instrS, baseS⟩ :=
+      function_block_instr_at env.info.funcS env.origEntry_head origin atIns
+    obtain ⟨afterRow, offsetT, lowerT, instrT, baseT⟩ :=
+      function_block_instr_at env.info.funcT env.outEntry_head placed atChanged
+    have sourceAt := env.info.placedS _ offsetS
+    have targetAt := env.info.placedT _ offsetT
+    rw [placed_offset offset baseS, instrS] at sourceAt
+    rw [placed_offset offset baseT, instrT] at targetAt
+    obtain ⟨left, fetched⟩ := isPrim inBody
+    have beforeEq := Option.some.inj (sourceAt.symm.trans fetched)
+    rw [beforeEq] at lowerS sourceAt
+    rw [entry] at lowerT
+    obtain ⟨rowEq, checked⟩ := relocated_primitive env origin reach mapped placed width atIns remapped lowerS lowerT
+    exact ⟨.prim left, afterRow, sourceAt, moved.symm ▸ targetAt, rowEq, checked⟩
+  · have atTerm : offset = original.instrs.val.length := by omega
+    subst offset
+    obtain ⟨beforeTerm, offsetS, lowerS, instrS, baseS⟩ :=
+      function_block_term_at env.info.funcS env.origEntry_head origin
+    obtain ⟨afterTerm, offsetT, lowerT, instrT, baseT⟩ :=
+      function_block_term_at env.info.funcT env.outEntry_head placed
+    rw [entry] at lowerT
+    obtain ⟨termEq, checked⟩ := relocated_term layout env.base env.shiftPc env.entry
+      (wf.blocksBound f atFn) origin reach mapped placed width term (termSupported rfl) lowerS lowerT
+    have sourceAt := env.info.placedS _ offsetS
+    have targetAt := env.info.placedT _ offsetT
+    rw [placed_offset original.instrs.val.length baseS, instrS] at sourceAt
+    rw [placed_offset output.instrs.val.length baseT, instrT, width] at targetAt
+    exact ⟨.control beforeTerm, .control afterTerm, sourceAt, moved.symm ▸ targetAt, termEq, checked⟩
 
 /-- Construct a relocated region using the dense rows of the actual pass and
 the linked source and output arrays. -/
@@ -102,13 +114,14 @@ theorem relocated_of_run {p q : ssa.SsaProgram} {fi : Usize}
     (closed : ClosedCodeRegion source source)
     (checked : ∀ (layout : Layout f g) (env : RuEnv layout wf atFn replace before after),
       RegionInput env closed) :
-    ∃ region : RelocatedCodeRegion source target, region.closed.inside = closed.inside := by
+    ∃ region : RelocatedCodeRegion source target,
+      region.closed.inside = closed.inside ∧ region.reference = source := by
   rcases production_layout run with rfl | ⟨⟨layout⟩⟩
   · rw [set_same_function atFn replace] at after
     cases Option.some.inj (before.symm.trans after)
-    exact ⟨RelocatedCodeRegion.of_closed closed, rfl⟩
+    exact ⟨RelocatedCodeRegion.of_closed closed, rfl, rfl⟩
   · obtain ⟨info⟩ := layout_replaceInfo wf atFn replace before after layout
     let env : RuEnv layout wf atFn replace before after := .mkOfInfo info
-    exact ⟨Layout.toRelocatedRegion env closed (checked layout env), rfl⟩
+    exact ⟨Layout.toRelocatedRegion env closed (checked layout env), rfl, rfl⟩
 
 end BeamcProofs.Opt.Extracted.RemoveUnreachable
