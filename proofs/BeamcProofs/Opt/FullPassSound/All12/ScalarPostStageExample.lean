@@ -88,4 +88,31 @@ theorem duplicate_constant_stage (contract : ProgramPassContract) :
   exact ⟨stats, _, source, target, defaultRun, scalar_post_removes_duplicate stats next, changed,
     verifiedInput.checked _ rfl, after_verified, before, after, stage⟩
 
+/-- The same recorded post-pass can certify the single GVN deletion
+from its endpoints and verified input. -/
+theorem duplicate_constant_recorded_gvn (contract : ProgramPassContract) :
+    ∃ stats finalStats source target,
+      opt.OptStats.Insts.CoreDefaultDefault.default = ok stats ∧
+      opt.scalar_post input facts 0#usize stats = ok (output, facts, finalStats) ∧
+      (∃ phases : Execution input output 0#usize facts facts, GvnOnly phases) ∧
+      CoreToFullSsa.program input external = some source ∧
+      CoreToFullSsa.program output external = some target ∧
+      ProductionOptStage contract source target := by
+  obtain ⟨stats, defaultRun, next⟩ := default_stats_start_at_zero
+  have ran := scalar_post_removes_duplicate stats next
+  obtain ⟨phases⟩ := execution ran
+  have peeled : phases.peeled = input :=
+    congrArg Prod.fst (ok_injective (phases.peephole.symm.trans peephole_keeps_constants))
+  have gvn : opt.gvn.gvn input 0#usize = ok (phases.removed, phases.numbered) :=
+    (congrArg (fun p => opt.gvn.gvn p 0#usize) peeled.symm).trans phases.gvn
+  have result := ok_injective (gvn.symm.trans removed_one)
+  have count : phases.removed = 1#u32 := congrArg Prod.fst result
+  have numbered : phases.numbered = output := congrArg Prod.snd result
+  have positive : 0#u32 < phases.removed := by rw [count]; scalar_tac
+  have checks : GvnOnly phases := ⟨positive, peeled, numbered, peeled.symm ▸ verifiedInput⟩
+  obtain ⟨source, before⟩ := lower_before
+  obtain ⟨target, after⟩ := lower_after
+  exact ⟨stats, _, source, target, defaultRun, ran, ⟨phases, checks⟩, before, after,
+    checks.stage before after (by intro _ _ _ _ impossible; cases impossible)⟩
+
 end BeamcProofs.Opt.FullPassSound.ScalarPostExample

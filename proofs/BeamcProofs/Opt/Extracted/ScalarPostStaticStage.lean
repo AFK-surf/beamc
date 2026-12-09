@@ -158,28 +158,38 @@ private theorem sink_stage {contract : ProgramPassContract}
     exact .ofSinkLiteralInputs run selected saved before after (external_entries outside)
       checks.verified checks.fits checks.edgesFit checks.literals
 
-end BeamcProofs.Opt.Extracted.ScalarPost
+/-- The recorded post-pass writes the result of a positive GVN edit.
+The endpoints establish the net code of the phases surrounding GVN. -/
+structure GvnOnly {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) : Prop where
+  removed : 0#u32 < phases.removed
+  before : phases.peeled = p
+  after : phases.numbered = q
+  verified : FullPassSound.Gvn.VerifiedInput phases.peeled fi
 
-namespace BeamcProofs.Opt.FullPassSound
+/-- Check the real GVN equation using the row's two boundary lowerings. -/
+theorem GvnOnly.stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    {phases : Execution p q fi facts next} (checked : GvnOnly phases)
+    {external : Exports} {source target : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external) :
+    ProductionOptStage contract source target :=
+  .ofGvnVerified phases.gvn checked.verified (checked.before.symm ▸ before)
+    (checked.after.symm ▸ after) outside
 
-open Aeneas Aeneas.Std Result BeamcCore.Opt
-open Spec FullMachine FullSsa Extracted ScalarPost
-open Pipeline (replaceFunction)
-
-/-- Compose the whole-program certificates for the six actual phases of
-the production driver's scalar post-pass on the selected function. -/
-theorem ProductionOptStage.ofScalarPostStatic {contract : ProgramPassContract}
+/-- Compose the six post-pass phases recorded for the selected slot. -/
+theorem stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {facts next : opt.facts.Facts}
-    {stats finalStats : opt.OptStats} {external : Exports} {source target : Program}
-    (run : opt.scalar_post p facts fi stats = ok (q, next, finalStats))
+    {external : Exports} {source target : Program}
+    (phases : Execution p q fi facts next)
     (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (outside : ExternalWithoutCode external)
-    (checked : ∀ phases : Execution p q fi facts next, StaticInput phases f external) :
+    (checks : StaticInput phases f external) :
     ProductionOptStage contract source target := by
-  obtain ⟨phases⟩ := execution run
-  let checks := checked phases
   have peeled : ProductionOptStage contract source checks.peeledCode :=
     peephole_stage selected phases.peephole before checks.peeledLowered outside checks.peephole
   have numbered : ProductionOptStage contract checks.peeledCode checks.numberedCode := by
@@ -202,5 +212,26 @@ theorem ProductionOptStage.ofScalarPostStatic {contract : ProgramPassContract}
   exact ⟨fun runtime valid => (peeled.sound runtime valid).trans ((numbered.sound runtime valid).trans
     ((cleanedFirst.sound runtime valid).trans ((hoisted.sound runtime valid).trans
       ((cleanedSecond.sound runtime valid).trans (sunk.sound runtime valid)))))⟩
+
+end BeamcProofs.Opt.Extracted.ScalarPost
+
+namespace BeamcProofs.Opt.FullPassSound
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted ScalarPost
+
+/-- Recover and certify the phases of a standalone production post-pass. -/
+theorem ProductionOptStage.ofScalarPostStatic {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {stats finalStats : opt.OptStats} {external : Exports} {source target : Program}
+    (run : opt.scalar_post p facts fi stats = ok (q, next, finalStats))
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external)
+    (checked : ∀ phases : Execution p q fi facts next, StaticInput phases f external) :
+    ProductionOptStage contract source target := by
+  obtain ⟨phases⟩ := execution run
+  exact ScalarPost.stage phases selected before after outside (checked phases)
 
 end BeamcProofs.Opt.FullPassSound

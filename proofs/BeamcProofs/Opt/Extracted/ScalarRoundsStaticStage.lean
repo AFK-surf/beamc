@@ -119,9 +119,10 @@ structure RowChecks {round : U32} {before after : opt.OptRun} {fi : Usize}
   pre : before.p ≠ row.preProgram → ∀ phases : ScalarPre.Execution before.p row.preProgram fi before.fx row.preFacts,
     Nonempty (ScalarPre.StaticInput phases external)
   speculate : round = 1#u32 → NoLoopEdits row.preRun fi
-  post : row.specialized.p ≠ after.p → ∃ f, row.specialized.p.functions.val[fi.val]? = some f ∧
+  post : row.specialized.p ≠ after.p →
     ∀ phases : ScalarPost.Execution row.specialized.p after.p fi row.specialized.fx after.fx,
-      Nonempty (ScalarPost.StaticInput phases f external)
+      ScalarPost.GvnOnly phases ∨ ∃ f, row.specialized.p.functions.val[fi.val]? = some f ∧
+        Nonempty (ScalarPost.StaticInput phases f external)
 
 /-- Check every row visited by the actual optimizer, with its current
 program and facts. The checks do not mention runtime states or simulation. -/
@@ -130,24 +131,6 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
     History initial start round → Sweep start round before fi →
     fi.val < before.p.functions.val.length →
     ∀ row : Row round before after fi, Nonempty (RowChecks row external)
-
-private theorem post_execution_eq {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    (first second : ScalarPost.Execution p q fi facts next) : first = second := by
-  rcases first with ⟨peeled, numbered, hoisted, peeledFacts, beforeFirst, firstClean,
-    beforeSecond, secondClean, sunk, removed, moved, boxes, peel, gvn, readFirst, cleanFirst, licm,
-    readSecond, cleanSecond, sinkSelected, sink, saved⟩
-  rcases second with ⟨peeled', numbered', hoisted', peeledFacts', beforeFirst', firstClean',
-    beforeSecond', secondClean', sunk', removed', moved', boxes', peel', gvn', readFirst', cleanFirst', licm',
-    readSecond', cleanSecond', sinkSelected', sink', saved'⟩
-  cases ok_injective (peel.symm.trans peel')
-  cases ok_injective (gvn.symm.trans gvn')
-  cases Option.some.inj (readFirst.symm.trans readFirst')
-  cases ok_injective (cleanFirst.symm.trans cleanFirst')
-  cases ok_injective (licm.symm.trans licm')
-  cases Option.some.inj (readSecond.symm.trans readSecond')
-  cases ok_injective (cleanSecond.symm.trans cleanSecond')
-  cases ok_injective (sink.symm.trans sink')
-  rfl
 
 private theorem row_stage {contract : ProgramPassContract}
     {round : U32} {before after : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
@@ -166,10 +149,9 @@ private theorem row_stage {contract : ProgramPassContract}
   have post : ProductionOptStage contract checked.preCode checked.resultCode := by
     by_cases same : row.specialized.p = after.p
     · exact .ofIdentity contract (Option.some.inj ((same ▸ specLowered).symm.trans checked.resultLowered))
-    · obtain ⟨f, selected, checks⟩ := checked.post same
-      obtain ⟨postChecks⟩ := checks stages.post
-      exact .ofScalarPostStatic row.post selected specLowered checked.resultLowered outside
-        (fun phases => post_execution_eq stages.post phases ▸ postChecks)
+    · rcases checked.post same stages.post with gvn | ⟨f, selected, ⟨postChecks⟩⟩
+      · exact gvn.stage specLowered checked.resultLowered outside
+      · exact ScalarPost.stage stages.post selected specLowered checked.resultLowered outside postChecks
   refine ⟨⟨fun runtime valid => (pre.sound runtime valid).trans (post.sound runtime valid)⟩, ?_⟩
   rw [row.install]
   exact specTable
