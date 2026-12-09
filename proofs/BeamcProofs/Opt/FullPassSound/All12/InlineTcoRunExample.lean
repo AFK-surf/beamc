@@ -67,4 +67,27 @@ theorem changed : folded.p ≠ converted.p := by
   change some 1 = some 2 at blocks
   cases blocks
 
+theorem lower_stable : ∃ target, CoreToFullSsa.program stable.p external = some target :=
+  ⟨_, by conv_lhs => cbv⟩
+
+theorem converted_no_primitive {source : Program}
+    (lowered : CoreToFullSsa.program converted.p external = some source)
+    {m pc : Nat} {body : PrimBlock} (read : (source.blocks m)[pc]? = some (.prim body)) : False := by
+  conv_lhs at lowered => cbv
+  cases Option.some.inj lowered
+  by_cases here : m = 25
+  · subst m
+    rcases pc with _ | (_ | (_ | pc)) <;> simp [List.lookup] at read
+  · have outside : (m == 25) = false := by simp [here]
+    simp [List.lookup, outside] at read
+
+theorem loop_segments_fit {graph} (built : ssa.verify.build_segments withLoopHeader = ok graph) :
+    graph.slist.val.length < 2 ^ 32 := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs at built => cbv
+    cases ok_injective built
+    change 2 < 2 ^ 32
+    decide
+
 end BeamcProofs.Opt.FullPassSound.InlineTcoExample

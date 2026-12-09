@@ -5,12 +5,15 @@ import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.TailCall.PreStable
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.TailCall.Post
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.TailCall.Spec
 
+set_option Elab.async false
+set_option maxHeartbeats 3000000
+
 namespace BeamcProofs.Opt.FullPassSound.InlineAndTco.TailCall
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Opt.FullPassSound.OptimizerFixture (threeRounds singleStableRound)
 
-private theorem firstRound : opt.scalar_round prepared 0#u32 = ok stable := by
+theorem firstRound : opt.scalar_round prepared 0#u32 = ok stable := by
   have readyOne : prepared.p.functions.length = 1 := rfl
   have inside : (0#usize : Usize) < prepared.p.functions.len := by scalar_tac
   have settledOne : stable.p.functions.length = 1 := rfl

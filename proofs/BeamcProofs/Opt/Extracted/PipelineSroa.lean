@@ -4,6 +4,9 @@ import BeamcProofs.Opt.Extracted.WellFormed
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 
+set_option Elab.async false
+set_option maxHeartbeats 3000000
+
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
@@ -70,6 +73,36 @@ theorem dualabi_function_checks {p q : ssa.SsaProgram} {i worker : Usize} {ps rs
     ⟨WellFormed.program_function_checks after edit.wrapperAt, verify_all_function verifiedAfter edit.wrapperAt⟩,
     ⟨WellFormed.program_function_checks after installed, verify_all_function verifiedAfter installed⟩⟩
 
+/-- A successful driver either skips the stage or runs SROA and Dual ABI
+with the actual plan lists. Both origin sweeps preserve program code. -/
+theorem sroa_dualabi_execution {run out : opt.OptRun} {plan : witness.ProgramWitness}
+    (ran : opt.opt_sroa_dualabi run plan = ok out) :
+    out = run ∨
+      ∃ visited count program facts marked wrappers specs,
+        opt.sroa.sroa run.p run.fx plan.sroa_returns.deref visited
+          (alloc.vec.Vec.new U32) = ok (count, program, facts, marked, wrappers) ∧
+        (∃ updated finalMarks, opt.dualabi.dual_abi program facts plan.type_hints.deref marked =
+          ok (specs, out.p, updated, finalMarks)) ∧ out.specs = specs := by
+  unfold opt.opt_sroa_dualabi at ran
+  obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  split at ran
+  · exact .inl (ok_injective ran).symm
+  · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨⟨_, _, _, _, _⟩, replace, ran⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨⟨_, _, _, _, _, _, _⟩, sroaOrigin, ran⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨⟨_, _, _, _⟩, specialize, ran⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨⟨_, _, _, _, _, _, _⟩, dualOrigin, saved⟩ := (bind_eq_ok _ _ _).mp ran
+    cases ok_injective saved
+    have beforeDual := sroa_origins_preserve_program sroaOrigin
+    have afterDual := dualabi_origins_preserve_program dualOrigin
+    simp only [originProgram] at beforeDual afterDual
+    rw [beforeDual] at specialize
+    dsimp only
+    rw [afterDual]
+    exact .inr ⟨_, _, _, _, _, _, _, replace, ⟨_, _, specialize⟩, rfl⟩
+
+
 /-- Refinement follows the actual SROA witnesses and ABI specializations.
 The two intervening origin loops carry the program through unchanged. -/
 theorem sroa_dualabi_refines {World : Type} (runtime : Runtime World)
@@ -85,25 +118,9 @@ theorem sroa_dualabi_refines {World : Type} (runtime : Runtime World)
       Nonempty (DualAbi.Linked runtime (program before) (program after)
         (initial before) (initial after))) :
     Between runtime program initial run.p out.p := by
-  unfold opt.opt_sroa_dualabi at ran
-  obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  split at ran
-  · cases ok_injective ran
-    exact refines_refl runtime _ _
-  · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _⟩, replace, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _⟩, sroaOrigin, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _⟩, specialize, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _⟩, dualOrigin, saved⟩ := (bind_eq_ok _ _ _).mp ran
-    cases ok_injective saved
-    have beforeDual := sroa_origins_preserve_program sroaOrigin
-    have afterDual := dualabi_origins_preserve_program dualOrigin
-    simp only [originProgram] at beforeDual afterDual
-    rw [beforeDual] at specialize
-    dsimp only
-    rw [afterDual]
-    exact (Sroa.semantic_refinement runtime replace program initial sroa).trans
+  rcases sroa_dualabi_execution ran with rfl | ⟨_, _, _, _, _, _, _, replace, ⟨_, _, specialize⟩, _⟩
+  · exact refines_refl runtime _ _
+  · exact (Sroa.semantic_refinement runtime replace program initial sroa).trans
       (DualAbi.semantic_refinement runtime specialize program initial dual)
 
 end BeamcProofs.Opt.Extracted.Pipeline
