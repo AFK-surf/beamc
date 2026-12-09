@@ -1,0 +1,9 @@
+[package]
+name = "beamc-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+beamc-core = { path = "../beamc-core" }
+beamc-wasm-abi = { path = "../beamc-wasm-abi" }

@@ -19,6 +19,7 @@ mod otp_boot;
 pub mod pipeline;
 pub mod treeshake;
 pub mod v3_cache;
+pub mod wasm;
 
 pub use cabi_scan::{
     link_extra_needs_cabi_wrappers, link_extra_static_nifs, should_emit_cabi_wrappers,
@@ -2168,9 +2169,9 @@ pub fn encode_func_masks_salt(func_masks: Option<&[Option<Vec<bool>>]>, out: &mu
 
 /// Inputs that uniquely determine the result of a `--tree-shake` build before running
 /// `tree_shake_beams`, allowing 0-change warm rebuilds to short-circuit tree-shaking.
-pub struct PreTreeShakeKeyInputs<'a> {
+pub struct PreTreeShakeKeyInputs<'a, T = Target> {
     pub raw_beams: &'a [&'a [u8]],
-    pub target: Target,
+    pub target: T,
     pub prune_functions: bool,
     pub entry: Option<(&'a str, &'a str, u16)>,
     pub default_entry: Option<(&'a str, u16)>,
@@ -2190,7 +2191,9 @@ pub struct PreTreeShakeKeyInputs<'a> {
 /// Content-addressed key for a `--tree-shake` whole-program object computed directly from
 /// raw `.beam` inputs, resolved app roots, `.boot` payloads, and compiler/tree-shake flags.
 /// Preserves input `.beam` order (which governs `-on_load` ordering).
-pub fn pre_treeshake_cache_key(inputs: &PreTreeShakeKeyInputs<'_>) -> cas::CacheKey {
+pub fn pre_treeshake_cache_key<T: Into<target::BuildTarget> + Copy>(
+    inputs: &PreTreeShakeKeyInputs<'_, T>,
+) -> cas::CacheKey {
     let beam_digests: Vec<[u8; 32]> =
         crate::pipeline::par_map(inputs.raw_beams, |_, b| cas::Sha256::digest(b));
     let mut h = cas::Sha256::new();
@@ -2201,12 +2204,7 @@ pub fn pre_treeshake_cache_key(inputs: &PreTreeShakeKeyInputs<'_>) -> cas::Cache
     feed(cas::CACHE_SCHEMA.as_bytes());
     feed(b"pre-treeshake-v2");
     feed(crate::backend_cache::build_id());
-    let target_tag = match inputs.target {
-        Target::LinuxX86_64 => b"linux-x86_64".as_slice(),
-        Target::LinuxAArch64 => b"linux-aarch64".as_slice(),
-        Target::MacOSAArch64 => b"macos-aarch64".as_slice(),
-    };
-    feed(target_tag);
+    feed(inputs.target.into().object_tag().as_bytes());
     feed(&[
         u8::from(inputs.prune_functions),
         u8::from(inputs.use_oracle),
@@ -2365,7 +2363,7 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
 }
 
 pub fn parse_target(s: &str) -> Option<Target> {
-    target::BuildTarget::parse(s).map(target::BuildTarget::core_target)
+    target::BuildTarget::parse(s).and_then(target::BuildTarget::core_target)
 }
 
 pub fn object_extension(_t: Target) -> &'static str {

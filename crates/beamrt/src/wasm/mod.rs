@@ -10,6 +10,7 @@ use beamc_wasm_abi::{
 };
 use core::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 type XEntry = unsafe extern "C" fn(*mut ProcessCtx, u32) -> i32;
 type Continuation = unsafe extern "C" fn(*mut ProcessCtx, u32, u64) -> i32;
@@ -181,7 +182,6 @@ thread_local! {
     static INITIALIZED: Cell<bool> = const { Cell::new(false) };
     static INIT_PID: Cell<u64> = const { Cell::new(0) };
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
-    static STRESS: Cell<u32> = const { Cell::new(0) };
     static BUFFERS: RefCell<BTreeMap<usize, HostBuffer>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -203,16 +203,20 @@ impl Drop for Entered {
     }
 }
 
+/// A Wasm instance has one scheduler and one host-controlled stress word.
+#[no_mangle]
+static beamrt_wasm_stress_flags: AtomicU32 = AtomicU32::new(0);
+
 pub(crate) fn stress_gc() -> bool {
-    STRESS.get() & STRESS_GC != 0
+    beamrt_wasm_stress_flags.load(Ordering::Relaxed) & STRESS_GC != 0
 }
 
 pub(crate) fn stress_reds() -> bool {
-    STRESS.get() & STRESS_REDS != 0
+    beamrt_wasm_stress_flags.load(Ordering::Relaxed) & STRESS_REDS != 0
 }
 
 pub(crate) fn stress_stack() -> bool {
-    STRESS.get() & STRESS_STACK != 0
+    beamrt_wasm_stress_flags.load(Ordering::Relaxed) & STRESS_STACK != 0
 }
 
 pub(crate) fn exit_status() -> Option<i32> {
@@ -254,10 +258,28 @@ unsafe fn init(
 
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_wasm_init(desc: *const crate::program::ProgramDesc) -> i32 {
+    unsafe { beamrt_wasm_init_argv(desc, 0, core::ptr::null()) }
+}
+
+/// Initializes a reactor with the same arguments as the WASI command entry.
+/// The runtime copies the strings before returning. `argv[0]` is the program name.
+///
+/// # Safety
+/// `desc` must identify the linked program descriptor. For a positive `argc`,
+/// `argv` must point to `argc` pointers to readable NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_init_argv(
+    desc: *const crate::program::ProgramDesc,
+    argc: i32,
+    argv: *const *const core::ffi::c_char,
+) -> i32 {
     let Some(_guard) = Entered::acquire() else {
         return HOST_REENTRANT;
     };
-    unsafe { init(0, core::ptr::null(), desc) }
+    if argc < 0 || (argc > 0 && argv.is_null()) {
+        return HOST_ERROR;
+    }
+    unsafe { init(argc, argv, desc) }
 }
 
 #[no_mangle]
@@ -291,7 +313,7 @@ pub extern "C" fn beamrt_wasm_set_stress(flags: u32) -> i32 {
     if flags & !(STRESS_GC | STRESS_REDS | STRESS_STACK) != 0 {
         return HOST_ERROR;
     }
-    STRESS.set(flags);
+    beamrt_wasm_stress_flags.store(flags, Ordering::Relaxed);
     HOST_OK
 }
 
@@ -414,4 +436,29 @@ pub unsafe extern "C" fn beamrt_entry_main(
             return 0;
         }
     }
+}
+
+/// Reserves temporary roots for the operands of the next compiled helper.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_gc_roots(ctx: *mut ProcessCtx, count: u32) -> *mut Eterm {
+    let p = unsafe { from_ctx(ctx) };
+    let base = p.roots.len();
+    p.roots.resize(base + count as usize, Eterm::NIL);
+    unsafe { p.roots.as_mut_ptr().add(base) }
+}
+
+/// Collects at the published site and leaves the updated operands in the same
+/// scratch allocation. The caller reloads them before another runtime call.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_gc_with_roots(ctx: *mut ProcessCtx, count: u32) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    let base = p.roots.len() - count as usize;
+    crate::gc::collect_at_call(p, 0);
+    p.roots.truncate(base);
+    // Any previous copies of these operands in x registers are now stale.
+    p.live_x = 0;
+    if p.pending_exit.is_some() {
+        return scheduler::exit_helper(p);
+    }
+    0
 }

@@ -13,6 +13,8 @@ pub enum BuildTarget {
     MacOSAArch64,
     OpenBsdX86_64,
     OpenBsdAArch64,
+    Wasm32Wasi,
+    Wasm32Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,15 +22,19 @@ pub enum OperatingSystem {
     Linux,
     MacOs,
     OpenBsd,
+    Wasi,
+    BareWasm,
 }
 
 impl BuildTarget {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::LinuxX86_64,
         Self::LinuxAArch64,
         Self::MacOSAArch64,
         Self::OpenBsdX86_64,
         Self::OpenBsdAArch64,
+        Self::Wasm32Wasi,
+        Self::Wasm32Unknown,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -38,6 +44,8 @@ impl BuildTarget {
             Self::MacOSAArch64 => "macos-aarch64",
             Self::OpenBsdX86_64 => "openbsd-x86_64",
             Self::OpenBsdAArch64 => "openbsd-aarch64",
+            Self::Wasm32Wasi => "wasm32-wasip1",
+            Self::Wasm32Unknown => "wasm32-unknown-unknown",
         }
     }
 
@@ -48,6 +56,7 @@ impl BuildTarget {
             Self::MacOSAArch64 => "aarch64-apple-darwin",
             Self::OpenBsdX86_64 => "x86_64-unknown-openbsd",
             Self::OpenBsdAArch64 => "aarch64-unknown-openbsd",
+            Self::Wasm32Wasi | Self::Wasm32Unknown => self.name(),
         }
     }
 
@@ -66,15 +75,27 @@ impl BuildTarget {
             Self::MacOSAArch64 => &["macos-arm64", "arm64-macos", "aarch64-macos"],
             Self::OpenBsdX86_64 => &["openbsd-amd64", "x86_64-openbsd", "amd64-openbsd"],
             Self::OpenBsdAArch64 => &["openbsd-arm64", "aarch64-openbsd", "arm64-openbsd"],
+            Self::Wasm32Wasi => &["wasi", "wasm32-wasi"],
+            Self::Wasm32Unknown => &["wasm32", "wasm-browser"],
         }
     }
 
-    pub const fn core_target(self) -> Target {
+    pub const fn core_target(self) -> Option<Target> {
         match self {
-            Self::LinuxX86_64 | Self::OpenBsdX86_64 => Target::LinuxX86_64,
-            Self::LinuxAArch64 | Self::OpenBsdAArch64 => Target::LinuxAArch64,
-            Self::MacOSAArch64 => Target::MacOSAArch64,
+            Self::LinuxX86_64 | Self::OpenBsdX86_64 => Some(Target::LinuxX86_64),
+            Self::LinuxAArch64 | Self::OpenBsdAArch64 => Some(Target::LinuxAArch64),
+            Self::MacOSAArch64 => Some(Target::MacOSAArch64),
+            Self::Wasm32Wasi | Self::Wasm32Unknown => None,
         }
+    }
+
+    pub const fn is_wasm(self) -> bool {
+        self.core_target().is_none()
+    }
+
+    /// Native object ABIs can be shared across platforms. Each Wasm target has its own key.
+    pub(crate) fn object_tag(self) -> &'static str {
+        self.core_target().map_or(self, Self::from).name()
     }
 
     pub const fn is_linux(self) -> bool {
@@ -86,14 +107,16 @@ impl BuildTarget {
             Self::LinuxX86_64 | Self::LinuxAArch64 => OperatingSystem::Linux,
             Self::MacOSAArch64 => OperatingSystem::MacOs,
             Self::OpenBsdX86_64 | Self::OpenBsdAArch64 => OperatingSystem::OpenBsd,
+            Self::Wasm32Wasi => OperatingSystem::Wasi,
+            Self::Wasm32Unknown => OperatingSystem::BareWasm,
         }
     }
 
     pub(crate) const fn elf_emulation(self) -> Option<&'static str> {
         match self.core_target() {
-            Target::LinuxX86_64 => Some("elf_x86_64"),
-            Target::LinuxAArch64 => Some("aarch64linux"),
-            Target::MacOSAArch64 => None,
+            Some(Target::LinuxX86_64) => Some("elf_x86_64"),
+            Some(Target::LinuxAArch64) => Some("aarch64linux"),
+            Some(Target::MacOSAArch64) | None => None,
         }
     }
 
@@ -190,6 +213,8 @@ mod tests {
             }
         }
         assert_eq!(BuildTarget::parse("macos-x86_64"), None);
+        assert_eq!(BuildTarget::Wasm32Wasi.core_target(), None);
+        assert_eq!(BuildTarget::Wasm32Unknown.core_target(), None);
         assert_eq!(
             BuildTarget::OpenBsdX86_64.core_target(),
             BuildTarget::LinuxX86_64.core_target()

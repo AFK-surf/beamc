@@ -37,6 +37,8 @@ version = "0.1.0"
 dependencies = [
  "beamc-core",
  "beamc-oracle",
+ "beamc-wasm",
+ "beamc-wasm-abi",
  "beamrt",
  "flate2",
  "mimalloc",
@@ -47,6 +49,14 @@ name = "beamc-oracle"
 version = "0.1.0"
 dependencies = [
  "beamc-core",
+]
+
+[[package]]
+name = "beamc-wasm"
+version = "0.1.0"
+dependencies = [
+ "beamc-core",
+ "beamc-wasm-abi",
 ]
 
 [[package]]

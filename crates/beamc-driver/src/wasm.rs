@@ -1,0 +1,194 @@
+//! Wasm compilation starts after the target-independent BEAM and SSA stages.
+
+use beamc_core::beam::BeamModule;
+use beamc_core::witness::ProgramWitness;
+use beamc_core::CompileError;
+
+use crate::cas::{self, Cas, Sha256};
+use crate::module_reflection::decode_with_reflection;
+use crate::target::BuildTarget;
+use crate::{
+    drop_in_background, encode_func_masks_salt, extract_original_entries, fbip_stats_path,
+    otp_boot, pipeline, prune_unreachable_functions, prune_unreachable_literals,
+    select_bif_families, write_fbip_stats, Bundle, Timings,
+};
+
+pub struct Options<'a> {
+    pub target: BuildTarget,
+    pub use_oracle: bool,
+    pub defer_on_load: bool,
+    pub entry: Option<(&'a str, &'a str, u16)>,
+    pub bundle: &'a Bundle,
+}
+
+fn object_key(
+    raw: &[&[u8]],
+    options: &Options<'_>,
+    func_masks: Option<&[Option<Vec<bool>>]>,
+) -> cas::CacheKey {
+    // Module order controls on-load order. Keep it in the key even when all digests match.
+    let digests = pipeline::par_map(raw, |_, bytes| Sha256::digest(bytes));
+    let mut masks = Vec::new();
+    encode_func_masks_salt(func_masks, &mut masks);
+    let (module, function, arity) = options.entry.unwrap_or_default();
+    cas::build_key(
+        b"wasm-object",
+        &[
+            options.target.name().as_bytes(),
+            digests.as_flattened(),
+            &[
+                u8::from(options.use_oracle),
+                u8::from(options.defer_on_load),
+                u8::from(options.entry.is_some()),
+            ],
+            module.as_bytes(),
+            function.as_bytes(),
+            &arity.to_le_bytes(),
+            &options.bundle.cache_salt(),
+            &masks,
+        ],
+    )
+}
+
+/// Compile BEAM inputs to a standard relocatable Wasm object and report a whole-object CAS hit.
+pub fn compile_beams(
+    raw: &[&[u8]],
+    options: &Options<'_>,
+    cache: Option<&Cas>,
+    func_masks: Option<&[Option<Vec<bool>>]>,
+    predecoded: Option<Vec<BeamModule>>,
+    timings: &mut Timings,
+) -> Result<(Vec<u8>, bool), CompileError> {
+    if !options.target.is_wasm() || !options.bundle.static_nifs.is_empty() {
+        return Err(CompileError::new(
+            "Wasm",
+            "Wasm compilation requires a Wasm target and a bundle without static NIFs".into(),
+        ));
+    }
+    let fbip_path = fbip_stats_path(cache.is_some())?;
+    let key = cache.map(|cache| (cache, object_key(raw, options, func_masks)));
+    if let Some((cache, key)) = &key {
+        let hit = cache.get_checked(key);
+        timings.mark("cas.wasm_object_lookup");
+        if let Some(bytes) = hit {
+            if let Some(modules) = predecoded {
+                drop_in_background(modules);
+            }
+            return Ok((bytes, true));
+        }
+    }
+
+    let (beam, reflection, _) = decode_with_reflection(
+        raw,
+        func_masks,
+        predecoded,
+        beamc_wasm::ModuleReflection::from_module,
+    )?;
+    let on_load_sources = options
+        .defer_on_load
+        .then(|| otp_boot::source_digests(&beam, raw))
+        .transpose()?;
+    timings.mark("decode");
+    let ssa = pipeline::lift_program_par_timed_with_mode(&beam, options.defer_on_load, timings)?;
+    let original_entries = extract_original_entries(&beam);
+    let witness = if options.use_oracle {
+        beamc_oracle::plan_program_timed(&beam, &ssa, &mut |s| timings.mark(s))
+    } else {
+        ProgramWitness::default()
+    };
+    drop_in_background(beam);
+    let (mut optimized, stats) = pipeline::optimize_program_par(&ssa, &witness, None, timings)?;
+    write_fbip_stats(
+        fbip_path.as_deref(),
+        &ssa,
+        stats.escape.inplace_reuse_verified,
+        timings,
+    )?;
+    drop_in_background((ssa, witness));
+    prune_unreachable_functions(&mut optimized, &original_entries);
+    timings.mark("prune_functions");
+    prune_unreachable_literals(&mut optimized);
+    timings.mark("prune_literals");
+    let low = pipeline::lower_program_par(&optimized)?;
+    drop_in_background(optimized);
+    timings.mark("V4.lower_rt");
+
+    let atoms: crate::FastSet<&str> = low
+        .atom_table
+        .iter()
+        .chain(reflection.iter().flat_map(|module| module.atoms()))
+        .map(String::as_str)
+        .collect();
+    let (bif_families, _) = select_bif_families(|atom| atoms.contains(atom), false);
+    let files: Vec<(&str, &[u8])> = options
+        .bundle
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.data.as_slice()))
+        .collect();
+    let on_load_digests = on_load_sources.as_ref().map(|digests| {
+        digests
+            .iter()
+            .map(|(name, digest)| (name.as_str(), *digest))
+            .collect::<Vec<_>>()
+    });
+    let codegen = beamc_wasm::CompileOptions {
+        entry: options.entry,
+        command: options.target == BuildTarget::Wasm32Wasi && options.entry.is_some(),
+        bif_families: &bif_families,
+        bundle: beamc_wasm::Bundle {
+            apps: &options.bundle.apps,
+            files: &files,
+            boot_args: &options.bundle.boot_args,
+        },
+        on_load_digests: on_load_digests.as_deref(),
+    };
+    let object = beamc_wasm::compile_program(&low, reflection, &codegen)?;
+    drop_in_background(low);
+    timings.mark("Wasm.codegen");
+    if let Some((cache, key)) = key {
+        let _ = cache.put_checked(&key, &object);
+        timings.mark("cas.store");
+    }
+    Ok((object, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_wasm_object_keys_distinguish_target_entry_and_order() {
+        let raw: &[&[u8]] = &[b"one", b"two"];
+        let mut options = Options {
+            target: BuildTarget::Wasm32Wasi,
+            use_oracle: true,
+            defer_on_load: false,
+            entry: Some(("entry", "main", 0)),
+            bundle: &Bundle::default(),
+        };
+        let command = object_key(raw, &options, None);
+        assert_ne!(command, object_key(&[b"two", b"one"], &options, None));
+        options.target = BuildTarget::Wasm32Unknown;
+        let reactor = object_key(raw, &options, None);
+        assert_ne!(command, reactor);
+        options.entry = None;
+        assert_ne!(reactor, object_key(raw, &options, None));
+    }
+
+    #[test]
+    fn wasi_compiles_relocatable_object_without_entry() {
+        let beam = include_bytes!("../tests/warm_fixtures/base/warm_mod.beam");
+        let options = Options {
+            target: BuildTarget::Wasm32Wasi,
+            use_oracle: true,
+            defer_on_load: false,
+            entry: None,
+            bundle: &Bundle::default(),
+        };
+        let (object, _) =
+            compile_beams(&[beam], &options, None, None, None, &mut Timings::default()).unwrap();
+        assert!(object.starts_with(b"\0asm\x01\0\0\0"));
+        assert!(object.windows(7).any(|bytes| bytes == b"linking"));
+    }
+}

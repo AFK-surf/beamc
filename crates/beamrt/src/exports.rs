@@ -1286,6 +1286,31 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
     }
 }
 
+/// Synchronous slow path for the fixed set of non-blocking inline BIFs.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_inline_bif(
+    ctx: *mut ProcessCtx,
+    module: u64,
+    name: u64,
+    arity: u64,
+) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    let module = Eterm(module);
+    let name = Eterm(name);
+    let Some(index) = bif::lookup(module, name, arity as usize) else {
+        undef(p, module, name, arity);
+        return NON_VALUE;
+    };
+    let status = run_bif_xregs(p, index, arity as usize);
+    match status {
+        0 => NON_VALUE,
+        BLOCK if p.yield_reason == crate::process::Y_EXIT => BLOCK,
+        entry if entry == xret_addr() as u64 => p.x(0).0,
+        _ => unreachable!("inline BIF must complete synchronously"),
+    }
+}
+
 /// Resolves `{M, F, Arity}` (arguments in `x_regs`) to an x-entry, or runs a NIF/BIF and
 /// returns `beamc_xret`; 0 with a pending exception on failure.
 pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {

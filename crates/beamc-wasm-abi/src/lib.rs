@@ -12,6 +12,19 @@ pub const SITE_ROOT: u32 = u32::MAX;
 /// A synthetic frame linking two stack chunks.
 pub const SITE_CHUNK_LINK: u32 = u32::MAX - 1;
 
+/// Minor-GC cache bit in the frame header. Publishing a new call site clears
+/// it. A marked frame and its ancestors have no young roots.
+pub const SITE_OLD_ROOTS: u32 = 1 << 31;
+pub const MAX_SITE_ID: u32 = SITE_OLD_ROOTS - 3;
+
+pub const fn site_id(word: u32) -> u32 {
+    if word >= SITE_CHUNK_LINK {
+        word
+    } else {
+        word & !SITE_OLD_ROOTS
+    }
+}
+
 /// The first eight bytes of a frame at a call site.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +164,7 @@ macro_rules! helpers {
 helpers! {
     Compare => Leaf,
     EqExact => Leaf,
+    TypeTest => Leaf,
     GcAlloc => Safepoint,
     StackGrow => Safepoint,
     Raise => Safepoint,
@@ -272,6 +286,7 @@ impl StepResult {
 }
 
 pub const SYM_INIT: &str = "beamrt_wasm_init";
+pub const SYM_INIT_ARGV: &str = "beamrt_wasm_init_argv";
 pub const SYM_STEP: &str = "beamrt_wasm_step";
 pub const SYM_ALLOC: &str = "beamrt_wasm_alloc";
 pub const SYM_FREE: &str = "beamrt_wasm_free";
@@ -279,6 +294,7 @@ pub const SYM_DELIVER: &str = "beamrt_wasm_deliver";
 pub const SYM_EXIT_CODE: &str = "beamrt_wasm_exit_code";
 pub const SYM_STACK_GROW: &str = "beamrt_wasm_stack_grow";
 pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
+pub const SYM_TYPE_TEST: &str = "beamrt_wasm_type_test";
 pub const SYM_SET_STRESS: &str = "beamrt_wasm_set_stress";
 
 pub const HOST_MODULE: &str = "beamrt_host";
@@ -289,6 +305,17 @@ pub const HOST_WRITE: &str = "write";
 /// tagged term. Returning HOST_OK accepts the payload; the host may deliver
 /// a reply to that term after the current step returns.
 pub const HOST_PORT_COMMAND: &str = "port_command";
+
+/// Layout of the runtime's inline stack binary-match state, including its GC root.
+pub const MATCH_STATE_BYTES: u32 = 32;
+pub const MATCH_STATE_BASE: u32 = 8;
+pub const MATCH_STATE_POSITION: u32 = 16;
+pub const MATCH_STATE_END: u32 = 24;
+
+pub const SYM_STRESS_FLAGS: &str = "beamrt_wasm_stress_flags";
+pub const SYM_INLINE_BIF: &str = "beamrt_wasm_inline_bif";
+pub const SYM_GC_ROOTS: &str = "beamrt_wasm_gc_roots";
+pub const SYM_GC_WITH_ROOTS: &str = "beamrt_wasm_gc_with_roots";
 
 #[cfg(test)]
 mod tests {

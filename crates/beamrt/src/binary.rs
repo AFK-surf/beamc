@@ -1866,6 +1866,14 @@ const _: () = {
     assert!(size_of::<AbiSlot<*const u8>>() == 8);
     assert!(offset_of!(BsMatchState, offset) == 16);
     assert!(offset_of!(BsMatchState, end) == 24);
+    #[cfg(target_arch = "wasm32")]
+    {
+        use beamc_wasm_abi::{MATCH_STATE_BASE, MATCH_STATE_BYTES, MATCH_STATE_END, MATCH_STATE_POSITION};
+        assert!(size_of::<BsMatchState>() == MATCH_STATE_BYTES as usize);
+        assert!(offset_of!(BsMatchState, base) == MATCH_STATE_BASE as usize);
+        assert!(offset_of!(BsMatchState, offset) == MATCH_STATE_POSITION as usize);
+        assert!(offset_of!(BsMatchState, end) == MATCH_STATE_END as usize);
+    }
 };
 
 impl BsMatchState {

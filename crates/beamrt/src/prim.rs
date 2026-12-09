@@ -1001,6 +1001,13 @@ fn type_test(code: u32, v: Eterm) -> bool {
     }
 }
 
+/// Leaf type test for Wasm code, with no process context or GC.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_type_test(code: u32, term: u64) -> u64 {
+    u64::from(type_test(code, Eterm(term)))
+}
+
 fn fun_arity(f: Eterm) -> Option<u32> {
     if !f.is_fun() {
         return None;
@@ -1059,7 +1066,9 @@ fn float_unbox(p: &mut Process) -> u64 {
 /// `FloatBox`: bits in `x0` → a fresh boxed float.
 #[inline]
 fn float_box(p: &mut Process) -> u64 {
-    let f = f64::from_bits(p.ctx.x_regs[0]);
+    // The operand is raw bits and the allocation will produce the tagged result.
+    let f = f64::from_bits(core::mem::replace(&mut p.ctx.x_regs[0], Eterm::NIL.0));
+    p.live_x = 0;
     let t = heap::make_float(p, f);
     ok1(p, t)
 }
@@ -1639,6 +1648,37 @@ crate::os_thunk!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn float_box_keeps_only_tagged_terms_visible_to_gc() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        for _ in 0..p.heap_free() / 2 {
+            heap::make_cons(&mut p, Eterm::OK, Eterm::NIL);
+        }
+        assert!(p.heap_free() < 2);
+
+        let bits = 1.25e100_f64.to_bits();
+        p.ctx.x_regs[0] = bits;
+        p.live_x = 1;
+        assert_eq!(float_box(&mut p), 1);
+        assert_eq!(p.live_x, 0);
+        assert_eq!(p.heap.overflow.used_words(), 2);
+        assert_eq!(p.x(0).float_value().to_bits(), bits);
+
+        // Runtime allocation uses an overflow fragment. The next collection
+        // sees the boxed result, matching the primitive dispatch's x0 contract.
+        p.live_x = 1;
+        gc::collect(&mut p, 2, false);
+        assert_eq!(p.heap.overflow.used_words(), 0);
+        assert_eq!(p.x(0).float_value().to_bits(), bits);
+        crate::asm_ctx::free_stack(p.stack.take().unwrap());
+    }
 
     fn update_record(p: &mut Process, size: u32, updates: &[(u32, Eterm)]) -> u64 {
         let mut desc = Vec::new();

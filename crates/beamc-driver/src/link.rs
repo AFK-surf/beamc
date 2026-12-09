@@ -30,8 +30,8 @@ pub struct LinkConfig {
 /// The native object ABI. Use [`target::host_target`] for the executable platform.
 pub fn host_target() -> Target {
     target::host_target()
+        .and_then(BuildTarget::core_target)
         .expect("unsupported beamc host platform")
-        .core_target()
 }
 
 fn target_env(
@@ -118,8 +118,13 @@ fn find_runtime_in(
         .into_iter()
         .find(|path| path.is_file())
         .ok_or_else(|| {
+            let build = if target.is_wasm() {
+                format!("cargo build --release -p beamrt --target {target}")
+            } else {
+                format!("scripts/build-cross-runtime.sh {target}")
+            };
             format!(
-                "missing runtime archive for {target}: run scripts/build-cross-runtime.sh {target}, \
+                "missing runtime archive for {target}: run {build}, \
                  pass --runtime PATH or set {}",
                 target.env_key("BEAMRT_LIB")
             )
@@ -212,6 +217,7 @@ fn select_linker(
                 OperatingSystem::MacOs => Err(format!(
                     "{target} requires a Mach-O linker such as ld64.lld"
                 )),
+                OperatingSystem::Wasi | OperatingSystem::BareWasm => unreachable!(),
             }
         } else if tool_named(&path, "ld64.lld") {
             if target.os() == OperatingSystem::MacOs {
@@ -245,6 +251,7 @@ fn select_linker(
                 .map(|path| Linker::Clang(path, lld))
                 .or_else(|| find("zig").map(Linker::Zig))
         }
+        OperatingSystem::Wasi | OperatingSystem::BareWasm => unreachable!(),
     }
     .ok_or_else(|| {
         format!(
@@ -448,6 +455,7 @@ fn make_command<T>(
                 cmd.args(["-framework", "CoreFoundation"]);
             }
         }
+        OperatingSystem::Wasi | OperatingSystem::BareWasm => unreachable!(),
     }
     for arg in &opts.extra_args {
         if let (true, Some(linker_args)) = (direct, arg.strip_prefix("-Wl,")) {
@@ -462,14 +470,17 @@ fn make_command<T>(
 pub fn linker_command<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
 ) -> Result<Command, String> {
-    configured_command(opts, &LinkConfig::default())
+    configured_command(opts, &LinkConfig::default()).map(|(cmd, _)| cmd)
 }
 
 fn configured_command<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
     config: &LinkConfig,
-) -> Result<Command, String> {
+) -> Result<(Command, Vec<PathBuf>), String> {
     let target = opts.target.into();
+    if target.is_wasm() {
+        return wasm_command(opts, config, target);
+    }
     let host = target::host_target();
     let native = Some(target) == host;
     let getenv = |key: &str| std::env::var_os(key);
@@ -490,7 +501,116 @@ fn configured_command<T: Into<BuildTarget> + Copy>(
     if relr && target.is_linux() {
         cmd.arg("-Wl,-z,pack-relative-relocs");
     }
-    Ok(cmd)
+    Ok((cmd, Vec::new()))
+}
+
+fn rust_target_libdir(target: Option<&str>) -> Result<PathBuf, String> {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let mut cmd = Command::new(&rustc);
+    cmd.args(["--print", "target-libdir"]);
+    if let Some(target) = target {
+        cmd.args(["--target", target]);
+    }
+    let output = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("{cmd:?}: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let path = std::str::from_utf8(&output.stdout).map_err(|e| format!("{cmd:?}: {e}"))?;
+    Ok(PathBuf::from(path.trim()))
+}
+
+fn wasm_linker(target: BuildTarget, config: &LinkConfig) -> Result<PathBuf, String> {
+    if let Some(path) = config.linker.clone().or_else(|| {
+        target_env(target, "BEAMC_LINKER", "WASM_LD", |key| std::env::var_os(key))
+    }) {
+        return Ok(path);
+    }
+    if let Some(path) = target::find_program("wasm-ld") {
+        return Ok(path);
+    }
+    let lib = rust_target_libdir(None)?;
+    let fallback = lib.with_file_name("bin").join("gcc-ld/wasm-ld");
+    if fallback.is_file() {
+        Ok(fallback)
+    } else {
+        Err(format!(
+            "missing wasm-ld for {target}: pass --linker PATH or set WASM_LD (also searched {})",
+            fallback.display()
+        ))
+    }
+}
+
+fn wasi_link_libraries(config: &LinkConfig) -> Result<[PathBuf; 3], String> {
+    let target = BuildTarget::Wasm32Wasi;
+    let root = config.sysroot.clone().or_else(|| {
+        target_env(target, "BEAMC_SYSROOT", "BEAMC_SYSROOT", |key| std::env::var_os(key))
+    });
+    let dir = match root {
+        Some(path) if path.join("crt1-command.o").is_file() => path,
+        Some(path) => path.join("lib/rustlib/wasm32-wasip1/lib/self-contained"),
+        None => rust_target_libdir(Some(target.rust_triple()))?.join("self-contained"),
+    };
+    let libraries = ["crt1-command.o", "libc.a", "libunwind.a"].map(|name| dir.join(name));
+    if let Some(missing) = libraries.iter().find(|path| !path.is_file()) {
+        return Err(format!(
+            "missing WASI link input {}: install rustup target wasm32-wasip1 or pass --sysroot DIR",
+            missing.display()
+        ));
+    }
+    Ok(libraries)
+}
+
+fn wasm_command<T>(
+    opts: &LinkOptions<T>,
+    config: &LinkConfig,
+    target: BuildTarget,
+) -> Result<(Command, Vec<PathBuf>), String> {
+    use beamc_wasm_abi::{
+        SYM_ALLOC, SYM_DELIVER, SYM_EXIT_CODE, SYM_FREE, SYM_INIT, SYM_INIT_ARGV, SYM_SET_STRESS,
+        SYM_STEP,
+    };
+
+    let mut cmd = Command::new(wasm_linker(target, config)?);
+    // Match rustc's Wasm target stack layout for the runtime. Compiled BEAM frames use
+    // their own process stacks and do not consume this space.
+    cmd.args([
+        "--fatal-warnings",
+        "--gc-sections",
+        "--export-memory",
+        "-z",
+        "stack-size=1048576",
+        "--stack-first",
+    ])
+    .arg(format!("--export={SYM_SET_STRESS}"));
+    let wasi = (target == BuildTarget::Wasm32Wasi)
+        .then(|| wasi_link_libraries(config))
+        .transpose()?;
+    if let Some([crt, ..]) = &wasi {
+        cmd.arg("--entry=_start").arg(crt);
+    } else {
+        cmd.arg("--no-entry");
+        for export in [
+            SYM_INIT,
+            SYM_INIT_ARGV,
+            SYM_STEP,
+            SYM_ALLOC,
+            SYM_FREE,
+            SYM_DELIVER,
+            SYM_EXIT_CODE,
+            beamc_core::abi_names::PROGRAM_DESC_SYMBOL,
+        ] {
+            cmd.arg(format!("--export={export}"));
+        }
+    }
+    cmd.arg("-o")
+        .arg(&opts.output)
+        .args(&opts.inputs)
+        .args(&opts.runtime_libs);
+    if let Some([_, libc, unwind]) = &wasi {
+        cmd.arg(libc).arg(unwind);
+    }
+    cmd.args(&opts.extra_args);
+    Ok((cmd, wasi.into_iter().flatten().collect()))
 }
 
 /// DT_RELR by default only with the auto-selected native `ld.lld` (known to support it),
@@ -550,7 +670,7 @@ pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
     config: &LinkConfig,
     first_input: &[u8],
 ) -> Result<crate::cas::CacheKey, String> {
-    let cmd = configured_command(opts, config)?;
+    let (cmd, implicit_inputs) = configured_command(opts, config)?;
     let program = Path::new(cmd.get_program());
     let program = if program.components().count() > 1 {
         program.to_path_buf()
@@ -584,7 +704,7 @@ pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
             arg.as_encoded_bytes().to_vec()
         });
     }
-    for path in opts.inputs.iter().skip(1).chain(&opts.runtime_libs) {
+    for path in opts.inputs.iter().skip(1).chain(&opts.runtime_libs).chain(&implicit_inputs) {
         parts.push(file_identity(path)?);
     }
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
@@ -599,7 +719,7 @@ pub fn link_with_config<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
     config: &LinkConfig,
 ) -> Result<(), String> {
-    let mut cmd = configured_command(opts, config)?;
+    let (mut cmd, _) = configured_command(opts, config)?;
     let out = cmd
         .output()
         .map_err(|e| format!("failed to spawn linker {cmd:?}: {e}"))?;
@@ -630,6 +750,7 @@ pub fn nif_export_args(target: impl Into<BuildTarget>) -> Vec<String> {
         OperatingSystem::Linux | OperatingSystem::OpenBsd => {
             vec!["-Wl,--export-dynamic-symbol=enif_*".into()]
         }
+        OperatingSystem::Wasi | OperatingSystem::BareWasm => Vec::new(),
     }
 }
 
@@ -743,6 +864,54 @@ mod tests {
     }
 
     #[test]
+    fn wasm_link_uses_command_or_reactor_startup_and_tracks_wasi_libraries() {
+        let dir = Scratch::new();
+        let crt = dir.file("wasi/crt1-command.o");
+        let libc = dir.file("wasi/libc.a");
+        let unwind = dir.file("wasi/libunwind.a");
+        let config = LinkConfig {
+            linker: Some(dir.file("tools/wasm-ld")),
+            sysroot: Some(dir.0.join("wasi")),
+            ..LinkConfig::default()
+        };
+        let mut opts = LinkOptions {
+            target: BuildTarget::Wasm32Wasi,
+            inputs: vec![dir.0.join("program.o")],
+            runtime_libs: vec![dir.file("libbeamrt.a")],
+            output: dir.0.join("program.wasm"),
+            extra_args: vec![],
+        };
+        let (cmd, libs) = configured_command(&opts, &config).unwrap();
+        assert_eq!(libs, [crt.clone(), libc.clone(), unwind.clone()]);
+        let args: Vec<_> = cmd.get_args().collect();
+        assert!(args.contains(&OsStr::new("--fatal-warnings")));
+        assert!(args.contains(&OsStr::new("--stack-first")));
+        assert!(args.windows(2).any(|pair| pair == ["-z", "stack-size=1048576"]));
+        assert!(args.contains(&OsStr::new("--entry=_start")));
+        assert!(args.ends_with(&[
+            opts.inputs[0].as_os_str(),
+            opts.runtime_libs[0].as_os_str(),
+            libc.as_os_str(),
+            unwind.as_os_str(),
+        ]));
+
+        let before = link_cache_key(&opts, &config, b"object").unwrap();
+        std::fs::write(&libc, b"new archive").unwrap();
+        let after = link_cache_key(&opts, &config, b"object").unwrap();
+        assert_ne!(before, after);
+
+        opts.target = BuildTarget::Wasm32Unknown;
+        let (cmd, libs) = configured_command(&opts, &config).unwrap();
+        assert!(libs.is_empty());
+        let args: Vec<_> = cmd.get_args().collect();
+        for required in ["--no-entry", "--export=beamc_program_desc", "--export=beamrt_wasm_step"] {
+            assert!(args.contains(&OsStr::new(required)));
+        }
+        assert!(!args.contains(&crt.as_os_str()));
+        assert_ne!(after, link_cache_key(&opts, &config, b"object").unwrap());
+    }
+
+    #[test]
     fn standalone_export_roots_follow_nif_reachability_and_runtime_trimming() {
         for target in BuildTarget::ALL {
             for trim_runtime in [false, true] {
@@ -774,8 +943,9 @@ mod tests {
             root.file(&format!("usr/lib/{name}"));
         }
         let lookup = |name: &str| Some(Path::new("/tools").join(name));
-        for host in BuildTarget::ALL {
-            for target in BuildTarget::ALL {
+        let native_targets = || BuildTarget::ALL.into_iter().filter(|target| !target.is_wasm());
+        for host in native_targets() {
+            for target in native_targets() {
                 let native = host == target;
                 let linker = select_linker(target, native, None, lookup).unwrap();
                 let opts = LinkOptions {
@@ -819,6 +989,7 @@ mod tests {
                         (false, OperatingSystem::Linux) => "/tools/clang",
                         (false, OperatingSystem::OpenBsd) => "/tools/ld.lld",
                         (false, OperatingSystem::MacOs) => "/tools/ld64.lld",
+                        (false, OperatingSystem::Wasi | OperatingSystem::BareWasm) => unreachable!(),
                     }
                 );
                 match target.os() {
@@ -854,6 +1025,7 @@ mod tests {
                     OperatingSystem::MacOs => {
                         assert!(args.contains(&"-Wl,-exported_symbol,_enif_*"));
                     }
+                    OperatingSystem::Wasi | OperatingSystem::BareWasm => unreachable!(),
                 }
             }
         }

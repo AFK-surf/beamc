@@ -3,7 +3,7 @@
 use super::{ProgramDesc, RegisterError};
 use beamc_wasm_abi::{
     FrameHeader, RootDesc, RootTableHeader, SiteDesc, SiteTableHeader, ROOT_BINARY_MATCH_BASE,
-    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM,
+    ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, MAX_SITE_ID, site_id,
 };
 use core::mem::{align_of, size_of};
 use std::collections::HashMap;
@@ -42,6 +42,9 @@ pub(super) unsafe fn register(d: &ProgramDesc) -> Result<&'static [u32], Registe
     }
 
     let site_header = d.stackmap_table() as *const SiteTableHeader;
+    if (*site_header).site_count > MAX_SITE_ID {
+        return Err(invalid());
+    }
     let sites: &[SiteDesc] = core::slice::from_raw_parts(
         site_header.add(1).cast(),
         (*site_header).site_count as usize,
@@ -117,7 +120,8 @@ pub(crate) fn xentry_ordinal(index: usize) -> Option<u32> {
 }
 
 pub(crate) fn site_desc(site: usize) -> Option<&'static SiteDesc> {
-    CODE.get()?.sites.get(site.checked_sub(1)?)
+    let id = site_id(u32::try_from(site).ok()?) as usize;
+    CODE.get()?.sites.get(id.checked_sub(1)?)
 }
 
 pub(crate) fn site_roots(site: &SiteDesc) -> &'static [RootDesc] {

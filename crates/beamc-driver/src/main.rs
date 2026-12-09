@@ -1,5 +1,5 @@
-//! `beamc` CLI driver: compiles closed-world OTP 29 `.beam` files into ELF64 / Mach-O objects and
-//! standalone native executables linked against `libbeamrt.a`.
+//! `beamc` CLI driver: compiles closed-world OTP 29 `.beam` files into native or Wasm objects
+//! and links programs against `libbeamrt.a`.
 
 use std::path::PathBuf;
 
@@ -24,13 +24,16 @@ use beamc_driver::{
 
 const VERSION: &str = env!("BEAMC_VERSION");
 
-const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
+const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64|wasm32-wasip1|wasm32-unknown-unknown] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
+  --target wasm32-wasip1       link a WASI command with wasm-ld (--emit exe; default a.wasm)
+  --target wasm32-unknown-unknown
+                               link a reactor for a WebAssembly host (--emit exe)
   --tree-shake                 prune input .beam modules and unreachable functions inside partial
                                modules from roots (--entry / default main / --keep-module /
                                --keep-app / --keep-boot + hooks). Function pruning retains
@@ -93,7 +96,7 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                regalloc step consults the cache per function (keyed on the
                                canonical post-V3 function bytes); if a cached whole-program
                                object exists it is returned without re-running V3 at all.
-                               Produces a single closed-world ELF/Mach-O object (never an ar
+                               Produces a single closed-world ELF/Mach-O/Wasm object (never an ar
                                archive) — one atom table, one export table, zero duplicate
                                globals (CORPUS_AUDIT.md §5, R2 P0 #1).
   -V, --version                print compiler version and exit";
@@ -303,6 +306,9 @@ fn main() {
     }
     let target = target.unwrap_or_else(|| fail("unsupported host platform; pass --target"));
     let core_target = target.core_target();
+    if target.is_wasm() && !extra.is_empty() {
+        fail("--link-extra is unsupported on Wasm targets");
+    }
     if pack_relative_relocs == Some(true) && (!emit_exe || !target.is_linux()) {
         fail("--pack-relative-relocs requires a Linux --emit exe target");
     }
@@ -343,6 +349,9 @@ fn main() {
     let do_tree_shake = tree_shake
         .unwrap_or(!keep_modules.is_empty() || !keep_apps.is_empty() || !keep_boots.is_empty());
     let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
+    if target.is_wasm() && emit_exe && !standalone {
+        fail("Wasm --emit exe requires --entry or an exported main/0 or main/1");
+    }
     if standalone {
         let rt = find_runtime(
             target,
@@ -458,7 +467,7 @@ fn main() {
         if let Some(cas) = &cas {
             let key = pre_treeshake_cache_key(&PreTreeShakeKeyInputs {
                 raw_beams: &slices,
-                target: core_target,
+                target,
                 prune_functions,
                 entry: entry.as_ref().map(|(m, f, a)| (m.as_str(), f.as_str(), *a)),
                 default_entry: default_entry.as_ref().map(|(m, a)| (m.as_str(), *a)),
@@ -476,7 +485,7 @@ fn main() {
             let cached = cas.get_checked(&key);
             timings.mark("cas.pre_treeshake_lookup");
             if let Some(bytes) = cached {
-                if has_entry {
+                if has_entry && !target.is_wasm() {
                     if let Some((&flag, obj)) = bytes.split_first() {
                         exports_nifs = flag != 0;
                         pre_ts_hit = Some((obj.to_vec(), "cas pre-treeshake-hit".to_string()));
@@ -565,8 +574,34 @@ fn main() {
     let (object, cache_note) = if let Some(hit) = pre_ts_hit {
         hit
     } else {
-        let (object, cache_note) = match &cas {
-            Some(cas) => {
+        let (object, cache_note) = match (&cas, core_target) {
+            (cache, None) => {
+                let options = beamc_driver::wasm::Options {
+                    target,
+                    use_oracle,
+                    defer_on_load,
+                    entry: startup_entry,
+                    bundle: &bundle,
+                };
+                let (bytes, hit) = beamc_driver::wasm::compile_beams(
+                    &slices,
+                    &options,
+                    cache.as_ref(),
+                    func_masks.as_deref(),
+                    predecoded.take(),
+                    &mut timings,
+                )
+                .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                let note = if hit {
+                    "cas wasm-object-hit"
+                } else if cache.is_some() {
+                    "cas wasm-object-miss"
+                } else {
+                    ""
+                };
+                (bytes, note.into())
+            }
+            (Some(cas), Some(core_target)) => {
                 if has_entry {
                     // Startup glue and symbol pruning make this object differ from a headless
                     // build's, so it has a whole-program entry of its own. The flag byte in
@@ -661,7 +696,7 @@ fn main() {
                     (bytes, note)
                 }
             }
-            None => {
+            (None, Some(core_target)) => {
                 let built = compile_beams_timed_with_func_masks_and_decoded(
                     &slices,
                     core_target,
@@ -694,7 +729,7 @@ fn main() {
             }
         };
         if let (Some(cas), Some(key)) = (&cas, &pre_ts_key) {
-            if has_entry {
+            if has_entry && !target.is_wasm() {
                 let mut entry_bytes = Vec::with_capacity(1 + object.len());
                 entry_bytes.push(u8::from(exports_nifs));
                 entry_bytes.extend_from_slice(&object);
@@ -706,10 +741,20 @@ fn main() {
         }
         (object, cache_note)
     };
-    let out = output.unwrap_or_else(|| PathBuf::from(if emit_exe { "a.out" } else { "a.o" }));
+    let out = output.unwrap_or_else(|| {
+        PathBuf::from(match (emit_exe, target.is_wasm()) {
+            (true, true) => "a.wasm",
+            (true, false) => "a.out",
+            (false, _) => "a.o",
+        })
+    });
     let mut cache_note = cache_note;
     if emit_exe {
-        let obj = out.with_extension("beamc.o");
+        let obj = if target.is_wasm() {
+            out.with_extension(format!("{}.beamc.o", std::process::id()))
+        } else {
+            out.with_extension("beamc.o")
+        };
         // The standalone object keeps its compiled code in one section. The
         // linker can discard unused runtime sections while rooting NIF exports.
         let trim_runtime = standalone && !keep_symbols && extra.is_empty();
@@ -720,7 +765,11 @@ fn main() {
         } else {
             Vec::new()
         };
-        if standalone {
+        if target.is_wasm() {
+            if !keep_symbols {
+                extra_args.push("--strip-debug".into());
+            }
+        } else if standalone {
             if target.os() == OperatingSystem::MacOs {
                 if !keep_symbols {
                     extra_args.push("-Wl,-S,-x".into());

@@ -1,0 +1,89 @@
+import { strict as assert } from 'node:assert';
+import { readFileSync, writeSync } from 'node:fs';
+import { basename } from 'node:path';
+import { setImmediate, setTimeout } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { WASI } from 'node:wasi';
+
+const [abiPath, target, mode, file, ...args] = process.argv.slice(2);
+const abi = await import(pathToFileURL(abiPath));
+const stress = mode === 'normal' ? 0 : abi[`STRESS_${mode.toUpperCase()}`];
+assert(Number.isInteger(stress), `unknown stress mode ${mode}`);
+const bytes = readFileSync(file);
+assert(WebAssembly.validate(bytes), `${file}: WebAssembly.validate failed`);
+const module = new WebAssembly.Module(bytes);
+const argv = [basename(file), ...args];
+
+if (target === 'wasm32-wasip1') {
+  assert(WebAssembly.Module.imports(module).every(({ module }) => module === 'wasi_snapshot_preview1'));
+  const wasi = new WASI({ version: 'preview1', args: argv, returnOnExit: true });
+  const instance = new WebAssembly.Instance(module, wasi.getImportObject());
+  assert.equal(instance.exports.beamrt_wasm_set_stress(stress), abi.HOST_OK);
+  process.exitCode = wasi.start(instance);
+} else {
+  assert.equal(target, 'wasm32-unknown-unknown');
+  assert(WebAssembly.Module.imports(module).every(({ module }) => module === 'beamrt_host'));
+  let wasm;
+  const start = process.hrtime.bigint();
+  const monotonicMs = () => (process.hrtime.bigint() - start) / 1_000_000n;
+  ({ exports: wasm } = new WebAssembly.Instance(module, {
+    beamrt_host: {
+      monotonic_ms: monotonicMs,
+      system_time_ms: () => BigInt(Date.now()),
+      write(fd, ptr, len) {
+        assert(fd === 1 || fd === 2, `unexpected fd ${fd}`);
+        return writeSync(fd, new Uint8Array(wasm.memory.buffer, ptr, len));
+      },
+      port_command() {
+        throw new Error('the corpus does not provide an external host port');
+      },
+    },
+  }));
+  assert.equal(wasm.beamrt_wasm_set_stress(stress), abi.HOST_OK);
+  const desc = wasm.beamc_program_desc.value;
+  const strings = argv.map((arg) => Buffer.from(`${arg}\0`));
+  const vectorSize = (strings.length + 1) * 4;
+  const argSize = strings.reduce((n, arg) => n + arg.length, vectorSize);
+  const argPtr = wasm.beamrt_wasm_alloc(argSize);
+  assert.notEqual(argPtr, 0);
+  const memory = new Uint8Array(wasm.memory.buffer);
+  const view = new DataView(memory.buffer);
+  let address = argPtr + vectorSize;
+  for (const [index, arg] of strings.entries()) {
+    view.setUint32(argPtr + 4 * index, address, true);
+    memory.set(arg, address);
+    address += arg.length;
+  }
+  assert.equal(wasm.beamrt_wasm_init_argv(desc, argv.length, argPtr), abi.HOST_OK);
+  assert.equal(wasm.beamrt_wasm_free(argPtr, argSize), abi.HOST_OK);
+
+  for (;;) {
+    // STRESS_REDS limits every process slice to one reduction inside step.
+    // A host call can run several slices before it yields back to Node.
+    const result = wasm.beamrt_wasm_step(monotonicMs(), 4000n);
+    assert.notEqual(result, abi.STEP_ERROR);
+    const tag = Number(result & 255n);
+    switch (tag) {
+      case abi.MORE_WORK:
+        await setImmediate();
+        continue;
+      case abi.WAIT_TIMER: {
+        const delay = Number(BigInt.asUintN(64, result) >> 8n);
+        await setTimeout(Math.min(delay, 2 ** 31 - 1));
+        continue;
+      }
+      case abi.IDLE:
+        // These fixtures have no external input source. Match the command host's
+        // exit on quiescence, including rt_probe's deliberately stuck child.
+        process.exitCode = 0;
+        break;
+      case abi.EXITED:
+        process.exitCode = Number(result >> 8n);
+        assert.equal(wasm.beamrt_wasm_exit_code(), process.exitCode);
+        break;
+      default:
+        throw new Error(`invalid step result ${result}`);
+    }
+    break;
+  }
+}

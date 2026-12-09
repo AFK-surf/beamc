@@ -113,14 +113,14 @@ impl<T: Clear> TableLock<T> {
             self.writing.store(true, Ordering::SeqCst);
             for slot in slots.iter() {
                 #[cfg(target_arch = "wasm32")]
-                assert_eq!(slot.0.load(Ordering::SeqCst), 0, "ETS reader crossed a Wasm scheduler boundary");
+                assert_eq!(
+                    slot.0.load(Ordering::SeqCst),
+                    0,
+                    "ETS reader crossed a Wasm scheduler boundary"
+                );
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    #[cfg(target_arch = "wasm32")]
-                assert_eq!(slot.0.load(Ordering::SeqCst), 0, "active ETS reader during write");
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                let mut spins = 0u32;
+                    let mut spins = 0u32;
                     while slot.0.load(Ordering::SeqCst) != 0 {
                         if spins < 64 {
                             core::hint::spin_loop();
@@ -129,7 +129,6 @@ impl<T: Clear> TableLock<T> {
                             crate::sys::thread::yield_now();
                         }
                     }
-                }
                 }
             }
         }

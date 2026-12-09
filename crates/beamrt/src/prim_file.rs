@@ -1099,10 +1099,9 @@ fn read_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 
 /// For the operations that make or move a name: neither path may be in the executable's tree.
 fn two_paths(args: &[Term], f: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
-    f(
-        os_path(writable(path(&args[0])?)?)?,
-        os_path(writable(path(&args[1])?)?)?,
-    )
+    let src = writable(path(&args[0])?)?;
+    let dst = writable(path(&args[1])?)?;
+    f(os_path(src)?, os_path(dst)?)
 }
 
 fn hard_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
