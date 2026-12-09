@@ -23,7 +23,7 @@ structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness
   noKeys : execution.foldChecked.keys.val = []
   fold : OptFold.StaticInput execution.begun external
   inlineTco : InlineTco.StaticInput execution.foldChecked external
-  specialize : Sroa.DriverChecks execution.inlineChecked plan external
+  specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
   rounds : ScalarRounds.StaticInput execution.prepared external
   finish : ∀ {last}, ScalarRounds.ReachedFinish execution.prepared last → Finish.StaticInput last external
 

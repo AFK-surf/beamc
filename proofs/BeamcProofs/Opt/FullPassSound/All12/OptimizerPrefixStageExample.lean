@@ -14,14 +14,15 @@ open InlineAndTco InlineAndTco.TailCall
 open RealOptimizeProgram (emptyProgramWitness)
 open OptimizerFixture (checkpointOfCheck)
 
-theorem fixture_states
-    (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness
-      tcoAfterProg tcoExpectedStats) :
+theorem fixture_states_of_runs {plan : witness.ProgramWitness}
+    (execution : OptimizerPrefix.Execution tcoBeforeProg plan tcoAfterProg tcoExpectedStats)
+    (beginRun : opt.opt_begin_checked tcoBeforeProg plan = ok begun)
+    (specializeRun : opt.opt_sroa_dualabi converted plan = ok converted) :
     execution.begun = begun ∧ execution.foldChecked = folded ∧
       execution.inlineChecked = converted ∧ execution.prepared = prepared := by
-  have started : opt.opt_begin tcoBeforeProg emptyProgramWitness = ok (.Ok begun) := by
+  have started : opt.opt_begin tcoBeforeProg plan = ok (.Ok begun) := by
     simp only [opt.opt_begin, checkInput, bind_ok,
-      core.result.Result.Insts.CoreOpsTry.branch, beginEval]
+      core.result.Result.Insts.CoreOpsTry.branch, beginRun]
   have atBegin := core.result.Result.Ok.inj (ok_injective (execution.beginRun.symm.trans started))
   have atFold : execution.folded = folded := by
     have ran := execution.foldRun
@@ -41,7 +42,7 @@ theorem fixture_states
     exact ok_injective ran.symm
   have atSpecialize : execution.specialized = converted := by
     have ran := execution.specializeRun
-    rw [atSecondCheck, replaceEval] at ran
+    rw [atSecondCheck, specializeRun] at ran
     exact ok_injective ran.symm
   have atThirdCheck : execution.specializationChecked = converted := by
     have ran := execution.specializeCheck
@@ -52,6 +53,13 @@ theorem fixture_states
     rw [atThirdCheck, prepareEval] at ran
     exact ok_injective ran.symm
   exact ⟨atBegin, atFirstCheck, atSecondCheck, atPrepare⟩
+
+theorem fixture_states
+    (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness
+      tcoAfterProg tcoExpectedStats) :
+    execution.begun = begun ∧ execution.foldChecked = folded ∧
+      execution.inlineChecked = converted ∧ execution.prepared = prepared :=
+  fixture_states_of_runs execution beginEval replaceEval
 
 /-- The dual-width top-level run reaches a changed prefix. Its checked
 lowerings are related by the same prefix theorem used for symbolic inputs. -/

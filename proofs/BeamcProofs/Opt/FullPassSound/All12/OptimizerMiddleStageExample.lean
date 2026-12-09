@@ -139,9 +139,10 @@ theorem scalar_rounds_change_loop (contract : ProgramPassContract) :
     atBegin.symm ▸ OptimizerPrefixExample.fold_checks sourceCode
   have inlineChecks : InlineTco.StaticInput execution.foldChecked external :=
     atFold.symm ▸ InlineTcoExample.checked_fixture midCode
-  have sroaChecks : Sroa.DriverChecks execution.inlineChecked emptyProgramWitness external :=
-    atInline.symm ▸ (show Sroa.DriverChecks converted emptyProgramWitness external from
-      ⟨rfl, rfl, fun different => (different rfl).elim⟩)
+  have sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized emptyProgramWitness external :=
+    ⟨Sroa.no_specializations_of_empty_hints rfl
+        (atInline.symm ▸ (show converted.specs.val = [] from rfl)) execution.specializeRun,
+      fun different => (different rfl).elim⟩
   have checked : ScalarRounds.StaticInput execution.prepared external :=
     atPrepare.symm ▸ round_checks midCode targetCode
   obtain ⟨last, code, reached, finished, lowered, stage⟩ :=
