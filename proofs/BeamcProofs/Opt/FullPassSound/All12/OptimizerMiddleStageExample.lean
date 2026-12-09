@@ -93,7 +93,8 @@ private theorem row_checks {source target : Program}
     post := fun different => (different rfl).elim }⟩
   · intro changed phases
     rcases known with ⟨rfl, _⟩ | rfl
-    · exact first_pre_checks beforeCode resultCode phases
+    · obtain ⟨checks⟩ := first_pre_checks beforeCode resultCode phases
+      exact .full checks
     · exact (changed rfl).elim
   · intro active
     rcases known with ⟨rfl, rfl⟩ | rfl
