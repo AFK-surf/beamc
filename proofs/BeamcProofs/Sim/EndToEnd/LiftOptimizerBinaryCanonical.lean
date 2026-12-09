@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.EndToEnd.CompilerSource
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerRows
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryMatchRows
+import BeamcProofs.Sim.BeamToSsa.LiftBinaryUnitRows
 
 set_option Elab.async false
 set_option maxHeartbeats 2000000
@@ -151,6 +152,42 @@ theorem selected_production_optimizer_binary_match_tail_canonical
   intro p source ran sourceCoverage
   obtain ⟨tables, rows, linked, covered, _⟩ := LiftVertical.binary_match_tail_link
     template f b (ctx.external p) unit endian signed input context size result tail onMiss
+  obtain ⟨agreement, coverage⟩ := sourceCoverage (.extended tables rows) linked
+  exact selected_production_optimizer_linked_rows_canonical ctx ran stages linked linkedAfter
+    covered afterRows selected initial projected agreement coverage
+
+/-- The linked start, unit check, and branch supply the input link and rows
+for canonical observations and exact termination. -/
+theorem selected_production_optimizer_binary_unit_canonical
+    {World : Type} {isa : LTS} {abi : EventABI isa.St World}
+    {runtime : Runtime World} {reds : RedsBackend isa.St} {costs layout}
+    (ctx : DriverProjection World) {template : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {b : ssa.SsaBlock} {unit : U32}
+    {input context flag aligned unaligned : ssa.ValId}
+    {q : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    (stages : DriverStageRefinements runtime (linkedOptimizerProgram ctx.external ctx.fallback)
+      (fun code => ctx.entry (linkedOptimizerProgram ctx.external ctx.fallback code)))
+    {after : LiftSsaExt.Program} (linkedAfter : LiftSsaExt.program q (ctx.external q) = some after)
+    (afterRows : LiftVertical.LinkedFunctionRows q)
+    (selected : TraceSelection isa abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime (LiftVertical.project after) layout))
+    {native} (initial : selected.represents (ctx.entry (LiftVertical.project after)) native)
+    {liftPlan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
+    {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool} {sourceStart : State World}
+    (projected : LiftSourceNames.projectModules link liftPlan literals = some (raw, names)) :
+    let p := LiftVertical.binaryUnitProgram template f b unit input context flag aligned unaligned
+    let source := LiftSourceNames.canonicalModules names raw
+    (ran : OptimizerResult p plan q) →
+    (∀ lifted, LiftSsaExt.program p (ctx.external p) = some lifted →
+      let start := ctx.entry (LiftVertical.project lifted)
+      LiftMixed.StatesAgree p lifted sourceStart start ∧
+        LiftReverse.Coverage p runtime (LiftIndirect.foldClosureTails foldSites source)
+          lifted sourceStart (some start)) →
+    SelectedCanonicalRefinement selected native source sourceStart := by
+  intro p source ran sourceCoverage
+  obtain ⟨tables, rows, linked, covered, _⟩ := LiftVertical.binary_unit_link
+    template f b (ctx.external p) unit input context flag aligned unaligned
   obtain ⟨agreement, coverage⟩ := sourceCoverage (.extended tables rows) linked
   exact selected_production_optimizer_linked_rows_canonical ctx ran stages linked linkedAfter
     covered afterRows selected initial projected agreement coverage
