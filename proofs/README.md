@@ -22,8 +22,9 @@ commit. A source archive without Git history runs the static audit and build.
 bash proofs/scripts/gate-targeted.sh BeamcProofs.Abi
 ```
 
-The JSON report lists changed and removed modules, unchanged direct clients, imports
-those clients lose, and imports of missing local modules. The check includes staged,
+The JSON report lists changed and removed modules, unchanged direct clients, surviving
+imports those clients lose, and imports of missing local modules. Losing a removed
+module is not reported, because a client that still uses it fails to build. The check includes staged,
 unstaged, and untracked Lean source files. It exits 1 for an import gap and 2 for an
 input or execution error.
 
