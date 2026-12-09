@@ -432,6 +432,8 @@ EMITTER_CASES = (
     Case("wasm", "wasm_emitter_arithmetic", "wasm_tagged_arith:matrix/0", ()),
     Case("wasm", "wasm_emitter_arithmetic_random", "wasm_tagged_arith:random/0", (),
          modes=("normal", "cps")),
+    Case("wasm", "wasm_emitter_call_protocol", "wasm_call_protocol:main/0", (),
+         modes=(*MODES, "liftoff")),
 )
 
 
@@ -518,20 +520,20 @@ def static_nif_fixtures(root, erlc, cases):
     ]
 
 
-def check_reductions(args, scratch, abi, target_dir):
-    case = scratch / "wasm_direct_tier.beam"
+def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier"):
+    case = scratch / f"{module}.beam"
     beamc = target_dir / args.profile / "beamc"
     for target in WASM_TARGETS:
         outputs = {"normal": [], "reds": []}
         runtime = target_dir / target / args.profile / "libbeamrt.a"
         for tier in ("direct", "cps"):
-            artifact = scratch / f"reductions-{target}-{tier}.wasm"
+            artifact = scratch / f"reductions-{module}-{target}-{tier}.wasm"
             env = os.environ.copy()
             env.pop("BEAMC_WASM_TIER", None)
             if tier == "cps":
                 env["BEAMC_WASM_TIER"] = tier
             compiled = run([beamc, "--target", target, "--emit", "exe", "--entry",
-                            "wasm_direct_tier:reductions/0", "--runtime", runtime,
+                            f"{module}:reductions/0", "--runtime", runtime,
                             "-o", artifact, case], args.timeout, env=env)
             check_status(compiled, 0, b"")
             for mode, values in outputs.items():
@@ -543,7 +545,7 @@ def check_reductions(args, scratch, abi, target_dir):
             compare(*values)
             if int(values[0]) <= 0:
                 raise ValueError("non-positive reductions")
-            print(f"PASS wasm_direct_tier {target} {mode} reductions parity: {int(values[0])}", flush=True)
+            print(f"PASS {module} {target} {mode} reductions parity: {int(values[0])}", flush=True)
 
 
 
@@ -631,6 +633,13 @@ def main():
         if static_nif_leaf:
             cases.append(static_nif_leaf_fixture(scratch, args.erlc))
         cases.extend(emitter_fixtures(scratch, args.erlc, emitter_cases))
+        if any(case.label == "wasm_emitter_call_protocol" for case in emitter_cases):
+            # Forwarder calls that enter their workers charge the same reductions.
+            try:
+                check_reductions(args, scratch, abi, target_dir, "wasm_call_protocol")
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                totals["wasm", "reductions", "FAIL"] += 1
+                print(f"FAIL wasm_call_protocol reductions parity: {error}", flush=True)
         for case in cases:
             for beam in case.beams:
                 if not beam.is_file():
