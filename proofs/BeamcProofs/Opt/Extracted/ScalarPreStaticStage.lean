@@ -120,9 +120,32 @@ structure UnboxChecks (p : ssa.SsaProgram) (fi : Usize) (facts : opt.facts.Facts
   static : StaticReplayProgram p
   noBitOrFix : NoBitOrFix original facts fi
 
-/-- The static domain for the actual phases. In the reference lowering
-domain comparison canonicalization is disabled. The checked phi counter
-certifies that no tuple-phi edge was rewritten. -/
+structure ReturnChecks (result : ssa.SsaProgram) (external : Exports) (source : Program) where
+  code : Program
+  lowered : CoreToFullSsa.program result external = some code
+  rows : FinishRematConsts.Checked source code
+
+private theorem ReturnChecks.stage {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {external : Exports} {source target : Program}
+    (checked : ReturnChecks p external source)
+    (after : CoreToFullSsa.program p external = some target) :
+    ProductionOptStage contract source target := by
+  cases Option.some.inj (checked.lowered.symm.trans after)
+  exact ⟨fun runtime _ => checked.rows.sound runtime checked.lowered⟩
+
+inductive PhiChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) (external : Exports) (source : Program) : Prop where
+  | unchanged (zero : phases.phiCount = 0#u32)
+  | split (positive : phases.phiCount ≠ 0#u32)
+      (checked : ReturnChecks phases.phiProgram external source)
+
+inductive CleanupChecks (p : ssa.SsaProgram) (fi : Usize)
+    (f g : ssa.SsaFunction) (external : Exports) (source : Program) : Prop where
+  | phases (checked : ∀ run : Cleanup.Execution f g, Cleanup.StaticInput p fi run external source)
+  | returns (checked : ReturnChecks (replaceFunction p fi g) external source)
+
+/-- Static checks for each phase in the recorded pre-pass. The phi check
+starts at the lowering produced by the first cleanup. -/
 structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (phases : Execution p q fi facts next) (external : Exports) where
   foldedCode : Program
@@ -134,13 +157,11 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   unboxedLowered : CoreToFullSsa.program phases.unboxed external = some unboxedCode
   fold : phases.compared ≠ phases.folded → FoldChecks phases.compared phases.folded fi phases.foldInput
   cleanupFirst : phases.firstOriginal ≠ phases.firstClean →
-    ∀ run : Cleanup.Execution phases.firstOriginal phases.firstClean,
-      Cleanup.StaticInput phases.folded fi run external foldedCode
-  noPhis : phases.phiCount = 0#u32
+    CleanupChecks phases.folded fi phases.firstOriginal phases.firstClean external foldedCode
+  phis : PhiChecks phases external firstCleanCode
   unbox : phases.phiProgram ≠ phases.unboxed → UnboxChecks phases.phiProgram fi phases.phiFacts external
   cleanupSecond : phases.secondOriginal ≠ phases.secondClean →
-    ∀ run : Cleanup.Execution phases.secondOriginal phases.secondClean,
-      Cleanup.StaticInput phases.unboxed fi run external unboxedCode
+    CleanupChecks phases.unboxed fi phases.secondOriginal phases.secondClean external unboxedCode
 
 private theorem clean_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
@@ -149,13 +170,15 @@ private theorem clean_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : (∀ m n a pc, external m n a ≠ .function pc))
-    (checks : f ≠ g → ∀ phases : Cleanup.Execution f g, Cleanup.StaticInput p fi phases external source) :
+    (checks : f ≠ g → CleanupChecks p fi f g external source) :
     ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     rw [Cleanup.replace_self selected, before] at after
     exact .ofIdentity contract (Option.some.inj after)
-  · exact .ofCleanupStatic run selected before after outside (checks same)
+  · cases checks same with
+    | phases checked => exact .ofCleanupStatic run selected before after outside checked
+    | returns checked => exact checked.stage after
 
 theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program} {facts next : opt.facts.Facts}
@@ -177,10 +200,15 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
   have first : ProductionOptStage contract checks.foldedCode checks.firstCleanCode :=
     clean_stage phases.firstSelected phases.cleanupFirst checks.foldedLowered checks.firstCleanLowered
       outside checks.cleanupFirst
-  have phiSame := no_phi_edit (checks.noPhis ▸ phases.phis)
-  have phiLowered : CoreToFullSsa.program phases.phiProgram external = some checks.firstCleanCode :=
-    phiSame.symm ▸ checks.firstCleanLowered
-  have unbox : ProductionOptStage contract checks.firstCleanCode checks.unboxedCode := by
+  obtain ⟨phiCode, phiLowered, phis⟩ :
+      ∃ code, CoreToFullSsa.program phases.phiProgram external = some code ∧
+        ProductionOptStage contract checks.firstCleanCode code := by
+    cases checks.phis with
+    | unchanged zero =>
+      have phiSame := no_phi_edit (zero ▸ phases.phis)
+      exact ⟨checks.firstCleanCode, phiSame.symm ▸ checks.firstCleanLowered, .ofIdentity contract rfl⟩
+    | split _ checked => exact ⟨checked.code, checked.lowered, checked.stage checked.lowered⟩
+  have unbox : ProductionOptStage contract phiCode checks.unboxedCode := by
     by_cases same : phases.phiProgram = phases.unboxed
     · exact .ofIdentity contract (Option.some.inj ((same ▸ phiLowered).symm.trans checks.unboxedLowered))
     · let domain := checks.unbox same
@@ -192,7 +220,8 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
     clean_stage phases.secondSelected phases.cleanupSecond checks.unboxedLowered (phases.install ▸ after)
       outside checks.cleanupSecond
   exact ⟨fun runtime valid => (fold.sound runtime valid).trans
-    ((first.sound runtime valid).trans ((unbox.sound runtime valid).trans (second.sound runtime valid)))⟩
+    ((first.sound runtime valid).trans
+      ((phis.sound runtime valid).trans ((unbox.sound runtime valid).trans (second.sound runtime valid))))⟩
 
 /-- A positive tuple-phi split on a forward return region. The checked
 return expression is preserved across the split and the trailing cleanup. -/

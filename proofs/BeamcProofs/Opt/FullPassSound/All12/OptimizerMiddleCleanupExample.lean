@@ -147,8 +147,8 @@ theorem first_pre_checks {source target : Program}
     firstCleanLowered := after
     unboxedLowered := after
     fold := fun different => (different rfl).elim
-    cleanupFirst := fun _ phases => Classical.choice (cleanup_checks before after phases)
-    noPhis := rfl
+    cleanupFirst := fun _ => .phases fun phases => Classical.choice (cleanup_checks before after phases)
+    phis := .unchanged rfl
     unbox := fun different => (different rfl).elim
     cleanupSecond := fun different => (different rfl).elim }⟩
 
