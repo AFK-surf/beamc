@@ -1,5 +1,8 @@
 import BeamcProofs.Spec.FullValue
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 namespace BeamcProofs.Spec
 
 inductive Endian where
@@ -140,6 +143,7 @@ inductive SegmentSize where
   | fixedBits (width : Nat)
   | defaultSize (unit : Nat)
   | fromOperand (unit : Nat)
+  | wholeFromOperand (unit : Nat)
   deriving Repr
 
 private def SegmentSize.resolve (allAtom : Nat) (size : SegmentSize) (rest : List FullVal) :
@@ -151,11 +155,12 @@ private def SegmentSize.resolve (allAtom : Nat) (size : SegmentSize) (rest : Lis
     match value with
     | .atom atom => if atom = allAtom || atom = atomUndefined then some (none, tail) else none
     | _ => (segmentWidth value unit).map fun width => (some width, tail)
-  | .fromOperand _, [] => none
+  | .wholeFromOperand _, _ :: tail => some (none, tail)
+  | .fromOperand _, [] | .wholeFromOperand _, [] => none
 
 private def SegmentSize.unit : SegmentSize → Nat
   | .fixedBits _ => 1
-  | .defaultSize unit | .fromOperand unit => max 1 unit
+  | .defaultSize unit | .fromOperand unit | .wholeFromOperand unit => max 1 unit
 
 inductive BinSegment where
   | integer (size : SegmentSize) (endian : Endian)
@@ -173,8 +178,8 @@ private def codepoint : FullVal → Option Nat
   | _ => none
 
 /-- One descriptor reads its value and, when specified, a separate width operand.
-String descriptors carry their bytes inline. Append and private append use whole
-bitstring descriptors because allocation/reuse does not change the result bits. -/
+String descriptors carry their bytes inline. Append and private append consume
+a size operand but use the whole bitstring regardless of that operand's value. -/
 def BinSegment.emit (allAtom : Nat) :
     BinSegment → List FullVal → Option (BitSlice × List FullVal)
   | .string bytes, args => some (BitSlice.ofBytes bytes, args)

@@ -4,6 +4,9 @@ import BeamcProofs.Spec.FullCompare
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Sim.MachToIsa.FloatArithmetic
 
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+
 namespace BeamcProofs.Spec
 
 inductive I64Op where

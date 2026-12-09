@@ -41,6 +41,7 @@ private def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
   | .Integer, 0 | .Integer, 4 => some (.integer (.fromOperand segment.unit.val) .big)
   | .Integer, 2 | .Integer, 6 => some (.integer (.fromOperand segment.unit.val) .little)
   | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
+  | .Append, _ | .PrivateAppend, _ => some (.bits (.wholeFromOperand segment.unit.val))
   | .Float, 0 => some (.float (.fromOperand segment.unit.val) .big)
   | .Float, 2 => some (.float (.fromOperand segment.unit.val) .little)
   | .String, _ =>
@@ -105,6 +106,18 @@ theorem prim_create_float_prefix {names : List String} {unit floatUnit : U32}
     prim names (.BsCreateBin unit full) = some (.reference (.bsCreateBin
       (.float (.fromOperand floatUnit.val) (if little then .little else .big) :: suffix))) :=
   prim_create_cons segments (by cases little <;> rfl) translated
+
+/-- Both append descriptors read the input bitstring and one ignored size
+operand. Their unit applies to the entire input, before any suffix is built. -/
+theorem prim_create_append_prefix {names : List String} {unit appendUnit flags : U32}
+    {bytes : alloc.vec.Vec U8} {full tail : alloc.vec.Vec ssa.BsSegment} {suffix : List BinSegment}
+    (privateAppend : Bool)
+    (segments : full.val =
+      ⟨if privateAppend then .PrivateAppend else .Append, appendUnit, flags, bytes⟩ :: tail.val)
+    (translated : prim names (.BsCreateBin unit tail) = some (.reference (.bsCreateBin suffix))) :
+    prim names (.BsCreateBin unit full) =
+      some (.reference (.bsCreateBin (.bits (.wholeFromOperand appendUnit.val) :: suffix))) :=
+  prim_create_cons segments (by cases privateAppend <;> rfl) translated
 
 /-- An inline string can precede any supported construction suffix. The
 literal's flags do not affect the bytes or consume an argument. -/
