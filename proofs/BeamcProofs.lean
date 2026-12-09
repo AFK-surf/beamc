@@ -188,6 +188,7 @@ import BeamcProofs.Sim.EndToEnd.LiftOptimizerEscape
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerRows
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerBinaryCanonical
 import BeamcProofs.Sim.EndToEnd.LiftSelectCanonical
+import BeamcProofs.Sim.EndToEnd.LiftOptimizerSelectCompaction
 import BeamcProofs.Sim.EndToEnd.LiftCaughtIndirectCanonical
 import BeamcProofs.Sim.EndToEnd.LiftProtectedCallFaultsCanonical
 import BeamcProofs.Sim.EndToEnd.LiftTryUnwindCanonical
