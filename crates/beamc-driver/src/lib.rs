@@ -3245,7 +3245,12 @@ mod pre_treeshake_cas_tests {
         assert_ne!(production, pre_treeshake_cache_key(&x));
         x.wasm_stress_gc = false;
         x.wasm_tier = beamc_wasm::Tier::MinBudget;
-        assert_ne!(production, pre_treeshake_cache_key(&x));
+        let min_budget = pre_treeshake_cache_key(&x);
+        assert_ne!(production, min_budget);
+        x.wasm_tier = beamc_wasm::Tier::CpsOnly;
+        let cps_only = pre_treeshake_cache_key(&x);
+        assert_ne!(cps_only, production);
+        assert_ne!(cps_only, min_budget);
 
         let mut x = base_inputs();
         x.entry = Some(("init", "boot", 0));

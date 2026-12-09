@@ -434,30 +434,54 @@ STATIC_NIF_CASES = (
 )
 
 
-def static_nif_fixtures(root, erlc, cases):
-    fixtures = TESTS / "wasm_fixtures"
-    source = fixtures / "static_nif.c"
+STATIC_NIF_LEAF_CASE = Case(
+    "wasm", "wasm_static_nif_leaf", "leaf_override:main/0", (), modes=(*MODES, "liftoff")
+)
+
+
+def compile_static_nif(root, source, make_archive=False):
     include = ROOT / "crates/beamrt/include"
     clang = os.environ.get("WASM_CLANG", "clang")
-    llvm_ar = os.environ.get("LLVM_AR")
-    if llvm_ar is None:
-        llvm_ar = checked([clang, "-print-prog-name=llvm-ar"], stdout=subprocess.PIPE,
-                          text=True).stdout.strip()
-
-    checked([erlc, "+deterministic", "-o", root, fixtures / "static_nif.erl"])
     objects, archives = [], []
+    if make_archive:
+        llvm_ar = os.environ.get("LLVM_AR")
+        if llvm_ar is None:
+            llvm_ar = checked([clang, "-print-prog-name=llvm-ar"], stdout=subprocess.PIPE,
+                              text=True).stdout.strip()
+
     for target in ("native", *WASM_TARGETS):
-        obj = root / f"static_nif-{target}.o"
-        archive = root / f"static_nif-{target}.a"
-        # The fixture has no libc dependency. Keep Clang's target headers even
+        obj = root / f"{source.stem}-{target}.o"
+        archive = obj.with_suffix(".a")
+        # These fixtures have no libc dependency. Keep Clang's target headers even
         # when a runner also has host libc headers under /usr/include.
         compile_to = [] if target == "native" else [f"--target={target}", "-nostdlibinc"]
         checked([clang, *compile_to, "-O2", "-Wall", "-Wextra", "-Werror", "-DSTATIC_ERLANG_NIF",
                  "-I", include, "-c", source, "-o", obj])
         objects.append((target, obj))
-        if STATIC_NIF_CASES[1] in cases:
+        if make_archive:
             checked(["ar" if target == "native" else llvm_ar, "rcs", archive, obj])
             archives.append((target, archive))
+    return objects, archives
+
+
+def static_nif_leaf_fixture(root, erlc):
+    source = TESTS / "wasm_fixtures/nif_leaf"
+    # OTP warns about the two bootstrap BIFs missing from this synthetic erlang module.
+    checked([erlc, "-W0", "+deterministic", "-o", root, source / "erlang.erl"])
+    checked([erlc, "+deterministic", "-o", root, source / "leaf_override.erl"])
+    objects, _ = compile_static_nif(root, source / "override.c")
+    expected = root / "leaf_override.out"
+    expected.write_bytes(b"ok\n")
+    return replace(STATIC_NIF_LEAF_CASE,
+                   beams=(root / "erlang.beam", root / "leaf_override.beam"),
+                   invocations=(Invocation(expected=expected),), link_extra=objects)
+
+
+def static_nif_fixtures(root, erlc, cases):
+    fixtures = TESTS / "wasm_fixtures"
+    checked([erlc, "+deterministic", "-o", root, fixtures / "static_nif.erl"])
+    objects, archives = compile_static_nif(
+        root, fixtures / "static_nif.c", STATIC_NIF_CASES[1] in cases)
     expected = root / "static_nif.out"
     expected.write_bytes(b"{4294967338,255}\nbadarg\n")
     return [
@@ -527,7 +551,7 @@ def main():
         return not args.case or any(fnmatchcase(name, glob) for glob in args.case for name in names)
 
     if args.list:
-        for case in cases + list(STATIC_NIF_CASES):
+        for case in cases + [*STATIC_NIF_CASES, STATIC_NIF_LEAF_CASE]:
             if selected(case.label, case.test, *case.equivalent_tests):
                 tests = ", ".join(case.equivalent_tests)
                 alias = f" (also {tests})" if tests else ""
@@ -544,10 +568,11 @@ def main():
     fast_ops = selected("wasm_fast_ops")
     direct_tier = selected("wasm_direct_tier")
     static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
+    static_nif_leaf = selected(STATIC_NIF_LEAF_CASE.label)
     if args.size_baseline and not {f"clbg_{task}" for task in CLBG_SIZE_TASKS}.issubset(
             case.label for case in cases):
         parser.error("--size-baseline requires selecting all seven CLBG workloads")
-    if not cases and not deep and not static_nifs and not fast_ops and not direct_tier:
+    if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier)):
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -576,6 +601,8 @@ def main():
                 print(f"FAIL wasm_direct_tier reductions parity: {error}", flush=True)
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
+        if static_nif_leaf:
+            cases.append(static_nif_leaf_fixture(scratch, args.erlc))
         for case in cases:
             for beam in case.beams:
                 if not beam.is_file():

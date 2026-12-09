@@ -1023,12 +1023,8 @@ impl Emitter<'_, '_> {
             Inline(MathSqrt) => return false,
         }
         if let Some(module) = module {
-            // CallBif observes statically linked NIF overrides, as on native.
-            let (word, bit) = module_bit(module);
-            self.b.ctx_load(I32, NIF_MODULES_PTR);
-            self.b.load(I64, word * 8);
-            self.b.const_i64(1 << bit);
-            self.b.raw(&[0x83, 0x50, 0x71]); // i64.and; i64.eqz; i32.and
+            self.bif_nif_uncovered(module);
+            self.b.byte(0x71); // i32.and
         }
         self.b.raw(&[0x04, I64 as u8]); // if (result i64)
         match bif {
@@ -1175,14 +1171,37 @@ impl Emitter<'_, '_> {
         self.tag_small();
     }
 
+    fn bif_nif_uncovered(&mut self, module: u32) {
+        let (word, bit) = module_bit(module);
+        self.b.ctx_load(I32, NIF_MODULES_PTR);
+        self.b.load(I64, word * 8);
+        self.b.const_i64(1 << bit);
+        self.b.raw(&[0x83, 0x50]); // i64.and; i64.eqz
+    }
+
+    fn call_bif_helper(&mut self, helper: Helper, symbol: &str, key: u32, args: &[ValId]) {
+        let call = self.helper(helper, symbol, &[I32, I32, I64, I64, I64]);
+        self.b.get(CTX);
+        self.b.const_i32(key);
+        for i in 0..beamc_core::abi_names::direct_bif::MAX_ARITY {
+            if let Some(&arg) = args.get(i) {
+                self.get(arg);
+            } else {
+                self.b.const_i64(0);
+            }
+        }
+        self.b.call(call);
+    }
+
     pub(super) fn direct_bif(&mut self, key: u32, module: u32, function: u32, args: &[ValId]) {
         use BifFast::*;
         let atoms = &self.global.low.atom_table;
-        let fast = match (
+        let (m, f, arity) = (
             atoms[module as usize].as_str(),
             atoms[function as usize].as_str(),
-            args.len(),
-        ) {
+            args.len() as u8,
+        );
+        let fast = match (m, f, arity) {
             ("erlang", "self", 0) => Some(SelfPid),
             ("erlang", "max", 2) => Some(Max),
             ("erlang", "min", 2) => Some(Min),
@@ -1197,28 +1216,33 @@ impl Emitter<'_, '_> {
             ("erlang", "bit_size", 1) => Some(Inline(InlineBif::BitSize)),
             _ => None,
         };
-        if fast.is_some_and(|bif| self.inline_bif_fast(bif, args, Some(module))) {
+        let inline = fast.is_some_and(|bif| self.inline_bif_fast(bif, args, Some(module)));
+        let leaf = !inline && beamc_wasm_abi::BifLeaf::from_mfa(m, f, arity).is_some();
+        if leaf {
+            self.bif_nif_uncovered(module);
+            self.b.raw(&[0x04, I64 as u8]); // if (result i64)
+            self.call_bif_helper(Helper::BifLeaf, beamc_wasm_abi::SYM_BIF_LEAF, key, args);
+            self.b.byte(0x05);
+            self.b.const_i64(0);
+            self.b.byte(0x0b);
+            self.b.tee(self.i64_temp);
+            self.b.raw(&[0x50, 0x45, 0x04, I64 as u8]); // i64.eqz; i32.eqz; if (result i64)
+            self.charge_bif();
+            self.b.get(self.i64_temp);
+        }
+        if inline || leaf {
             self.b.byte(0x05);
         }
         self.save_site();
-        let direct = self.helper(
+        self.call_bif_helper(
             Helper::CallBif,
             beamc_wasm_abi::SYM_CALL_BIF_DIRECT,
-            &[I32, I32, I64, I64, I64],
+            key,
+            args,
         );
-        self.b.get(CTX);
-        self.b.const_i32(key);
-        for i in 0..beamc_core::abi_names::direct_bif::MAX_ARITY {
-            if let Some(&arg) = args.get(i) {
-                self.get(arg);
-            } else {
-                self.b.const_i64(0);
-            }
-        }
-        self.b.call(direct);
         self.after_helper();
         self.b.get(self.result_local);
-        if fast.is_some() {
+        if inline || leaf {
             self.b.byte(0x0b);
         }
     }

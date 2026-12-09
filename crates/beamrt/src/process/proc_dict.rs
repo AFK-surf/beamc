@@ -50,9 +50,13 @@ impl ProcDict {
     }
 
     fn small_index(&self, key: Eterm) -> Option<usize> {
-        self.slots[..self.len]
+        let slots = &self.slots[..self.len];
+        if key.is_word_only_immed() {
+            return slots.iter().position(|slot| slot.key.0 == key.0);
+        }
+        slots
             .iter()
-            .position(|slot| crate::map::key_eq(slot.key, key))
+            .position(|slot| slot.key.0 == key.0 || crate::map::key_eq(slot.key, key))
     }
 
     // Returns an occupied slot for this key or the first free slot in its probe

@@ -1001,6 +1001,14 @@ impl TermAlloc for Process {
         self.ctx.set_heap_limit(self.ctx.heap_top());
         self.heap.overflow.alloc_words(words)
     }
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    fn reserve_bignum(&mut self, max_limbs: usize) -> Option<crate::heap::BignumSlot<'_>> {
+        // SAFETY: the visible allocation range lies inside the young heap,
+        // and borrowing ctx prevents further allocation until the slot closes.
+        unsafe { crate::heap::BignumSlot::reserve(&mut self.ctx, max_limbs) }
+    }
+
     fn track_offheap(&mut self, obj: *mut u64) {
         self.heap.mso.push(obj);
         self.heap.charge_binary(obj);
