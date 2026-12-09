@@ -10,11 +10,6 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
-set_option Elab.async false
-set_option maxHeartbeats 2000000
-set_option maxRecDepth 8192
-set_option cbv.maxSteps 600000
-
 attribute [local cbv_opaque] targetStep target LiftSsaExt.Program.fetch
 attribute [local cbv_eval] bind_no_results target_step_at_module target_fetch
 
