@@ -41,27 +41,34 @@ structure ProductionCompaction where
 
 /-- The source projection and compiled function table use the same actual
 prepared plan. -/
-theorem ProductionCompaction.function_rows (build : ProductionCompaction) :
-    lift_program_functions build.beam build.plan.ctx build.plan.literals =
-      ok (.Ok build.original.functions, build.original.literals) := by
-  obtain ⟨actual, prepared, _, rows, _⟩ := LiftProgram.lift_program_tables build.compiled
-  have same := core.result.Result.Ok.inj (ok_injective (build.prepared.symm.trans prepared))
+theorem production_lift_function_rows {beam : BeamcCore.Lift.beam.BeamProgram}
+    {plan : LiftPlan} {original : ssa.SsaProgram}
+    (prepared : lift_prepare beam = ok (.Ok plan))
+    (compiled : lift_program beam = ok (.Ok original)) :
+    lift_program_functions beam plan.ctx plan.literals = ok (.Ok original.functions, original.literals) := by
+  obtain ⟨actual, prepared', _, rows, _⟩ := LiftProgram.lift_program_tables compiled
+  have same := core.result.Result.Ok.inj (ok_injective (prepared.symm.trans prepared'))
   subst actual
   exact rows
 
+theorem ProductionCompaction.function_rows (build : ProductionCompaction) :
+    lift_program_functions build.beam build.plan.ctx build.plan.literals =
+      ok (.Ok build.original.functions, build.original.literals) :=
+  production_lift_function_rows build.prepared build.compiled
+
 /-- The canonical-source part of `canonicalExtended`, starting from the
 actual linked SSA execution rather than a selected ISA trace. -/
-private theorem canonical_of_lifted_final (runtime : Runtime World)
-    (build : ProductionCompaction)
+theorem canonical_of_lifted_final (runtime : Runtime World)
+    {plan : LiftPlan} {original : ssa.SsaProgram} {lifted : LiftSsaExt.Program}
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {sourceStart entry : State World} {fuel : Nat} {events : Trace} {final : Final}
-    (projected : LiftSourceNames.projectModules link build.plan literals = some (raw, names))
-    (agreement : LiftMixed.StatesAgree build.original build.lifted sourceStart entry)
-    (coverage : LiftReverse.Coverage build.original runtime
+    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    (agreement : LiftMixed.StatesAgree original lifted sourceStart entry)
+    (coverage : LiftReverse.Coverage original runtime
       (LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw))
-      build.lifted sourceStart (some entry))
-    (ran : TracedStep.run (LiftSsaExt.step runtime build.lifted) fuel entry =
+      lifted sourceStart (some entry))
+    (ran : TracedStep.run (LiftSsaExt.step runtime lifted) fuel entry =
       (events, some (.inl final))) :
     ∃ n observed, TracedStep.run
       (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw)) n sourceStart =
@@ -208,7 +215,7 @@ theorem ProductionCompaction.canonical_return (runtime : Runtime World)
     (.singleton operand) build.removed build.linked build.linkedOptimized build.selected build.writeback identity prefixRun
     covered ret relocatedRet read top
   obtain ⟨sourceFuel, sourceEvents, source, same⟩ :=
-    canonical_of_lifted_final runtime build projected agreement coverage lifted
+    canonical_of_lifted_final runtime projected agreement coverage lifted
   exact ⟨build.function_rows, sourceFuel, liftFuel, optimizedFuel, sourceEvents, source, lifted, optimized, same⟩
 
 private theorem raise_term_block (f : ssa.SsaFunction) (base : Nat) (params : List ssa.ValId)
@@ -295,7 +302,7 @@ theorem ProductionCompaction.canonical_uncaught (runtime : Runtime World)
     build.selected build.writeback identity prefixRun covered
   obtain ⟨liftFuel, optimizedFuel, lifted, optimized⟩ := prefixBoth.terminal sourceDone targetDone
   obtain ⟨sourceFuel, sourceEvents, source, same⟩ :=
-    canonical_of_lifted_final runtime build projected agreement coverage lifted
+    canonical_of_lifted_final runtime projected agreement coverage lifted
   exact ⟨build.function_rows, sourceFuel, liftFuel, optimizedFuel, sourceEvents, source, lifted, optimized, same⟩
 
 private theorem atPc_self (state : State World) : state.atPc state.frame.point.pc = state := by
