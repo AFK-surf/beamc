@@ -140,7 +140,8 @@ const _: () = {
 /// The calling convention for a compiled call into the runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelperClass {
-    /// No GC, exception or suspension. The caller need not publish its stack.
+    /// No GC, exception or suspension. Does not touch heap_top or reds_left.
+    /// The caller need not publish its stack or synchronize those fields.
     Leaf,
     /// May GC, raise or exit. The caller must publish its stack.
     Safepoint,
@@ -293,6 +294,8 @@ pub const SYM_FREE: &str = "beamrt_wasm_free";
 pub const SYM_DELIVER: &str = "beamrt_wasm_deliver";
 pub const SYM_EXIT_CODE: &str = "beamrt_wasm_exit_code";
 pub const SYM_STACK_GROW: &str = "beamrt_wasm_stack_grow";
+pub const SYM_STACK_GROW_DIRECT: &str = "beamrt_wasm_stack_grow_direct";
+/// Leaf helper. Restores the stack bound without touching heap_top or reds_left.
 pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
 pub const SYM_TYPE_TEST: &str = "beamrt_wasm_type_test";
 pub const SYM_SET_STRESS: &str = "beamrt_wasm_set_stress";
@@ -315,6 +318,7 @@ pub const MATCH_STATE_END: u32 = 24;
 pub const SYM_STRESS_FLAGS: &str = "beamrt_wasm_stress_flags";
 pub const SYM_CALL_BIF_DIRECT: &str = "beamrt_call_bif_direct";
 pub const SYM_INLINE_BIF: &str = "beamrt_wasm_inline_bif";
+/// Leaf helper. Reserves scratch roots outside the BEAM heap.
 pub const SYM_GC_ROOTS: &str = "beamrt_wasm_gc_roots";
 pub const SYM_GC_WITH_ROOTS: &str = "beamrt_wasm_gc_with_roots";
 

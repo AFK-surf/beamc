@@ -821,15 +821,17 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    if p.pending_exit.is_some() {
-        return scheduler::exit_helper(p);
-    }
-    p.set_resume_fn(0);
-    p.wasm.resume_resolver = false;
-    p.wasm.resume_helper = 0;
-    p.yield_reason = Y_YIELD;
-    BLOCK
+    crate::wasm::check_block(ctx, || {
+        let p = unsafe { from_ctx(ctx) };
+        if p.pending_exit.is_some() {
+            return scheduler::exit_helper(p);
+        }
+        p.set_resume_fn(0);
+        p.wasm.resume_resolver = false;
+        p.wasm.resume_helper = 0;
+        p.yield_reason = Y_YIELD;
+        BLOCK
+    })
 }
 
 extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {

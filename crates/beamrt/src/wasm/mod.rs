@@ -55,6 +55,27 @@ pub(crate) unsafe fn resolve_entry(ctx: *mut ProcessCtx, sp: u32, result: u64) -
     }
 }
 
+/// A helper can suspend while direct frames still need to materialize in
+/// their chunks. Only normal returns and the driver may retire those chunks.
+pub(crate) unsafe fn check_block(ctx: *mut ProcessCtx, helper: impl FnOnce() -> u64) -> u64 {
+    let retired = |ctx| {
+        unsafe { from_ctx(ctx) }
+            .stack
+            .as_ref()
+            .map(|s| s.retired_chunks())
+    };
+    let before = retired(ctx);
+    let result = helper();
+    if result == BLOCK {
+        assert_eq!(
+            retired(ctx),
+            before,
+            "a blocking Wasm helper retired a stack chunk"
+        );
+    }
+    result
+}
+
 pub(crate) unsafe fn save_resume(
     ctx: *mut ProcessCtx,
     resume: Resume,
@@ -98,7 +119,7 @@ unsafe fn resume_compiled(ctx: *mut ProcessCtx) -> i32 {
         0
     } else {
         let resume = unsafe { core::mem::transmute::<usize, Resume>(resume) };
-        resume(ctx, a, b, c)
+        unsafe { check_block(ctx, || resume(ctx, a, b, c)) }
     };
     if result == BLOCK {
         return EXEC_SUSPENDED;
@@ -137,6 +158,15 @@ pub(crate) unsafe fn run_slice(ctx: *mut ProcessCtx) {
                 assert_ne!(
                     p.yield_reason, Y_NONE,
                     "Wasm suspended without a yield reason"
+                );
+                // Direct callers preserve the deepest frame and linked
+                // chunks needed by the next Scheme S slice.
+                let sp = p.ctx.saved_sp();
+                assert!(
+                    p.stack
+                        .as_ref()
+                        .is_some_and(|stack| stack.contains_frame(sp)),
+                    "Wasm suspended without a live stack frame"
                 );
                 return;
             }
@@ -290,7 +320,8 @@ pub extern "C" fn beamrt_wasm_step(now_ms: u64, budget_reds: u64) -> u64 {
     if !INITIALIZED.get() {
         return STEP_ERROR;
     }
-    let result = scheduler::step(now_ms, budget_reds);
+    // Direct frames carry a signed 32-bit reductions lane.
+    let result = scheduler::step(now_ms, budget_reds.min(i32::MAX as u64));
     if let Some(code) = result.exit_code() {
         request_halt(code);
     }
@@ -451,18 +482,22 @@ pub unsafe extern "C" fn beamrt_wasm_gc_roots(ctx: *mut ProcessCtx, count: u32) 
 /// scratch allocation. The caller reloads them before another runtime call.
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_wasm_gc_with_roots(ctx: *mut ProcessCtx, count: u32) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let base = p
-        .roots
-        .len()
-        .checked_sub(count as usize)
-        .expect("Wasm GC operand count exceeds the active root stack");
-    crate::gc::collect_at_call(p, 0);
-    p.roots.truncate(base);
-    // Any previous copies of these operands in x registers are now stale.
-    p.live_x = 0;
-    if p.pending_exit.is_some() {
-        return scheduler::exit_helper(p);
+    unsafe {
+        check_block(ctx, || {
+            let p = from_ctx(ctx);
+            let base = p
+                .roots
+                .len()
+                .checked_sub(count as usize)
+                .expect("Wasm GC operand count exceeds the active root stack");
+            crate::gc::collect_at_call(p, 0);
+            p.roots.truncate(base);
+            // Any previous copies of these operands in x registers are now stale.
+            p.live_x = 0;
+            if p.pending_exit.is_some() {
+                return scheduler::exit_helper(p);
+            }
+            0
+        })
     }
-    0
 }

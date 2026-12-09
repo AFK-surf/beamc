@@ -4,8 +4,8 @@
 Requires Node 24, an OTP 29 erlc for the deep fixture and both Rust Wasm
 targets. Static NIF coverage also needs Clang and llvm-ar. For the quick loop, reuse built archives and run e.g.
   python3 scripts/test-beamc-wasm.py --no-build --case 'e2e*arith*'
-The corpus runs in normal, GC, Reds and Stack modes. The separate deep-stack
-fixture runs in normal, Reds and Stack modes. Native-only assertions remain in
+The corpus exercises each stress flag, all three flags together, and forced
+direct-tier budget rewinds. The million-frame fixture skips forced GC. Native-only assertions remain in
 the Rust tests.
 """
 
@@ -14,6 +14,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
+import json
 import os
 from pathlib import Path
 import re
@@ -30,7 +31,9 @@ CLBG = TESTS / "clbg_fixtures"
 FLOAT = TESTS / "float_fixtures"
 BEAMS = ROOT / "tests/fixtures"
 WASM_TARGETS = ("wasm32-wasip1", "wasm32-unknown-unknown")
-MODES = ("normal", "gc", "reds", "stack")
+MODES = ("normal", "gc", "reds", "stack", "triple", "min-budget")
+CLBG_SIZE_TASKS = ("binarytrees", "fannkuchredux", "fasta", "mandelbrot", "nbody",
+                   "pidigits", "spectralnorm")
 HOST = ROOT / "scripts/run-wasm-corpus.mjs"
 
 
@@ -243,6 +246,7 @@ SKIPS = {
 }
 SKIPS["float_opt"]["t9a_inline_bif_e2e_aarch64_qemu"] = "QEMU repeats the same fixtures under native AArch64"
 PARTIAL_SKIPS = {
+    "e2e_hibernate_with_otp_preloaded_erlang": "idle CPU is individually bounded, not byte-compared",
     "e2e_standalone_with_static_nif_omits_cabi_wrappers": "native C wrappers and exports; static NIF loading covered",
     "e2e_static_nif_archive_loads_from_the_bundle_without_glue": "native filesystem and priv-dir variants; archive extraction covered",
     "e2e_cas_assisted_multi_module_compile_links_and_runs": "native per-function IRC assertions",
@@ -314,6 +318,18 @@ def compare(actual, expected):
                          f"  got: {actual[at:at + 100]!r}\n  expected: {expected[at:at + 100]!r}")
 
 
+def comparable_stdout(case, stdout):
+    if case.test != "e2e_hibernate_with_otp_preloaded_erlang":
+        return stdout
+    # Match the native fixture's idle CPU bound. Wall-clock scheduling changes
+    # the reported CPU counter, while the hibernate result is deterministic.
+    diagnostic, _, payload = stdout.partition(b"\n")
+    match = re.fullmatch(rb"\{idle_cpu_ms,([0-9]+)\}", diagnostic)
+    if match is None or int(match[1]) >= 50:
+        raise ValueError(f"invalid hibernate idle CPU measurement: {diagnostic!r}")
+    return payload
+
+
 def run_case(case, args, root, abi, target_dir):
     out = root / case.label
     out.mkdir()
@@ -329,43 +345,63 @@ def run_case(case, args, root, abi, target_dir):
         exe = out / ("native" if target == "native" else f"{target}.wasm")
         runtime = (host_build if target == "native" else target_dir / target / args.profile) / "libbeamrt.a"
         target_flags = [] if target == "native" else ["--target", target]
-        builds = [(False, exe)]
-        if target != "native" and "gc" in case.modes:
-            builds.append((True, exe.with_suffix(".gc.wasm")))
+        builds = [("normal", exe, False, None)]
+        if target != "native" and {"gc", "triple"}.intersection(case.modes):
+            builds.append(("gc", exe.with_suffix(".gc.wasm"), True, None))
+        if target != "native" and "min-budget" in case.modes:
+            builds.append(("min-budget", exe.with_suffix(".min-budget.wasm"), False, "min-budget"))
         linked = {}
-        for stress_gc, artifact in builds:
-            link_mode = "link-gc" if stress_gc else "link"
+        for variant, artifact, stress_gc, tier in builds:
+            link_mode = "link" if variant == "normal" else f"link-{variant}"
             try:
                 extra = dict(case.link_extra).get(target)
                 extra_flags = ["--link-extra", extra] if extra else []
+                compile_env = {**os.environ, "BEAMC_WASM_STRESS_GC": str(int(stress_gc))}
+                compile_env.pop("BEAMC_WASM_TIER", None)
+                if tier is not None:
+                    compile_env["BEAMC_WASM_TIER"] = tier
                 result = run([beamc, *target_flags, *extra_flags, "--emit", "exe", "--entry", case.entry,
                               "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
                               "-o", artifact, *case.beams], args.timeout,
-                             env={**os.environ, "BEAMC_WASM_STRESS_GC": str(int(stress_gc))})
+                             env=compile_env)
                 check_status(result, 0, b"")
             except (OSError, subprocess.TimeoutExpired, ValueError) as error:
                 results.append((target, link_mode, "FAIL", str(error)))
                 continue
             size = artifact.stat().st_size
             results.append((target, link_mode, "PASS", f"{size / 1000:.1f} KB ({size} bytes)"))
-            linked[stress_gc] = artifact
+            linked[variant] = artifact
+            task = case.label.removeprefix("clbg_")
+            if (target == "wasm32-unknown-unknown" and variant == "normal"
+                    and task in args.size_baseline):
+                baseline = args.size_baseline[task]
+                delta = 100 * (size - baseline) / baseline
+                status = "PASS" if size * 5 <= baseline * 6 else "FAIL"
+                results.append((target, "size", status, f"{baseline} -> {size} bytes ({delta:+.2f}%)"))
         for index, invocation in enumerate(case.invocations):
             modes = ("normal",) if target == "native" else case.modes
             for mode in modes:
                 name = ",".join(invocation.args)
                 label = f"{mode}/{name}" if name else mode
-                if (exe := linked.get(mode == "gc")) is None:
+                variant = "gc" if mode in ("gc", "triple") else mode if mode == "min-budget" else "normal"
+                if (exe := linked.get(variant)) is None:
                     continue
                 try:
-                    command = [exe] if target == "native" else ["node", "--no-warnings", HOST, abi, target, mode, exe]
+                    if target == "native":
+                        command = [exe]
+                    else:
+                        node_flags = ["--liftoff-only", "--stack-size=96"] if mode == "liftoff" else []
+                        stress = "normal" if mode in ("liftoff", "min-budget") else mode
+                        command = ["node", "--no-warnings", *node_flags, HOST, abi, target, stress, exe]
                     child = run(command + list(invocation.args), args.timeout, env=env)
                     check_status(child, case.status, case.error_text)
+                    stdout = comparable_stdout(case, child.stdout)
                     if target == "native":
                         if invocation.expected:
-                            compare(child.stdout, invocation.expected.read_bytes())
-                        reference[index] = child.stdout
+                            compare(stdout, invocation.expected.read_bytes())
+                        reference[index] = stdout
                     elif index in reference:
-                        compare(child.stdout, reference[index])
+                        compare(stdout, reference[index])
                     else:
                         raise ValueError("no passing native baseline")
                     detail = f"{len(child.stdout)} stdout bytes"
@@ -387,7 +423,7 @@ def deep_fixture(root, compiler):
     # The corpus covers forced collections separately. Scanning a million live
     # frames at every allocation would measure quadratic GC work instead of stack depth.
     return Case("deep", module, f"{module}:main/0", (root / f"{module}.beam", E2E / "otp29_lists.beam"),
-                modes=("normal", "reds", "stack"))
+                modes=("normal", "reds", "stack", "min-budget"))
 
 
 STATIC_NIF_CASES = (
@@ -432,18 +468,57 @@ def static_nif_fixtures(root, erlc, cases):
     ]
 
 
+def check_reductions(args, scratch, abi, target_dir):
+    case = scratch / "wasm_direct_tier.beam"
+    beamc = target_dir / args.profile / "beamc"
+    for target in WASM_TARGETS:
+        outputs = {"normal": [], "reds": []}
+        runtime = target_dir / target / args.profile / "libbeamrt.a"
+        for tier in ("direct", "cps"):
+            artifact = scratch / f"reductions-{target}-{tier}.wasm"
+            env = os.environ.copy()
+            env.pop("BEAMC_WASM_TIER", None)
+            if tier == "cps":
+                env["BEAMC_WASM_TIER"] = tier
+            compiled = run([beamc, "--target", target, "--emit", "exe", "--entry",
+                            "wasm_direct_tier:reductions/0", "--runtime", runtime,
+                            "-o", artifact, case], args.timeout, env=env)
+            check_status(compiled, 0, b"")
+            for mode, values in outputs.items():
+                child = run(["node", "--no-warnings", HOST, abi, target, mode, artifact],
+                            args.timeout)
+                check_status(child, 0, b"")
+                values.append(child.stdout)
+        for mode, values in outputs.items():
+            compare(*values)
+            if int(values[0]) <= 0:
+                raise ValueError("non-positive reductions")
+            print(f"PASS wasm_direct_tier {target} {mode} reductions parity: {int(values[0])}", flush=True)
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("release", "debug"), default="release")
     parser.add_argument("--no-build", action="store_true", help="reuse compiler and three runtime archives")
     parser.add_argument("--report-memory", action="store_true", help="also report peak Wasm linear memory")
     parser.add_argument("--list", action="store_true", help="check inventory without compiling")
+    parser.add_argument("--size-baseline", type=Path, help="check the seven CLBG reactor sizes against a workerd results JSON")
     parser.add_argument("--case", action="append", default=[], help="select tests by shell glob (repeatable)")
     parser.add_argument("--jobs", type=int, default=1, help="number of simultaneous fixture processes")
     parser.add_argument("--timeout", type=int, default=300, help="timeout per build or execution in seconds")
     otp = os.environ.get("BEAMC_OTP29")
     parser.add_argument("--erlc", default=Path(otp) / "bin/erlc" if otp else "erlc")
     args = parser.parse_args()
+
+    if args.size_baseline:
+        baseline = json.loads(args.size_baseline.read_text())
+        args.size_baseline = {row["task"]: row["wasm_bin_bytes"] for row in baseline["tasks"]
+                              if row["task"] in CLBG_SIZE_TASKS}
+        if args.size_baseline.keys() != set(CLBG_SIZE_TASKS) or min(args.size_baseline.values()) <= 0:
+            parser.error("--size-baseline must include all seven CLBG workloads")
+    else:
+        args.size_baseline = {}
 
     cases = E2E_CASES + FLOAT_CASES + CLBG_CASES
     inventory(cases + list(STATIC_NIF_CASES))
@@ -461,12 +536,18 @@ def main():
             print("  COMPARE wasm/wasm_fast_ops")
         if selected("wasm_deep_recursion"):
             print("  COMPARE deep/wasm_deep_recursion")
+        if selected("wasm_direct_tier"):
+            print("  COMPARE wasm/wasm_direct_tier")
         return 0
     cases = [case for case in cases if selected(case.label, case.test, *case.equivalent_tests)]
     deep = selected("wasm_deep_recursion")
     fast_ops = selected("wasm_fast_ops")
+    direct_tier = selected("wasm_direct_tier")
     static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
-    if not cases and not deep and not static_nifs and not fast_ops:
+    if args.size_baseline and not {f"clbg_{task}" for task in CLBG_SIZE_TASKS}.issubset(
+            case.label for case in cases):
+        parser.error("--size-baseline requires selecting all seven CLBG workloads")
+    if not cases and not deep and not static_nifs and not fast_ops and not direct_tier:
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -483,6 +564,16 @@ def main():
             cases.append(Case("wasm", "wasm_fast_ops", "wasm_fast_ops:main/0",
                               (scratch / "wasm_fast_ops.beam", E2E / "otp29_lists.beam"),
                               flags=("--tree-shake",)))
+        if direct_tier:
+            source = TESTS / "wasm_fixtures/wasm_direct_tier.erl"
+            checked([args.erlc, "+deterministic", "-o", scratch, source])
+            cases.append(Case("wasm", "wasm_direct_tier", "wasm_direct_tier:main/0",
+                              (scratch / "wasm_direct_tier.beam",), modes=(*MODES, "liftoff")))
+            try:
+                check_reductions(args, scratch, abi, target_dir)
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                totals["wasm", "reductions", "FAIL"] += 1
+                print(f"FAIL wasm_direct_tier reductions parity: {error}", flush=True)
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         for case in cases:

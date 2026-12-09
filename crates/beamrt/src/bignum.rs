@@ -432,6 +432,11 @@ fn add_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
 /// `out = a + b`.
 #[cfg(target_arch = "wasm32")]
 fn add_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    add_mag_into_slice(out, a, b);
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn add_mag_into_slice(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
     out.resize(a.len(), 0);
     let mut carry = false;
@@ -474,6 +479,11 @@ fn sub_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
 /// `out = a - b` with `a >= b`.
 #[cfg(target_arch = "wasm32")]
 fn sub_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    sub_mag_into_slice(out, a, b);
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn sub_mag_into_slice(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     debug_assert!(cmp_mag(a, b) != Ordering::Less);
     out.resize(a.len(), 0);
     let mut borrow = false;
@@ -536,6 +546,11 @@ fn mul_small_into(out: &mut Vec<u64>, a: &[u64], m: u64) {
 /// `out = a * m` for one limb `m`.
 #[cfg(target_arch = "wasm32")]
 fn mul_small_into(out: &mut Vec<u64>, a: &[u64], m: u64) {
+    mul_small_into_slice(out, a, m);
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn mul_small_into_slice(out: &mut Vec<u64>, a: &[u64], m: u64) {
     if a.is_empty() || m == 0 {
         out.clear();
         return;
@@ -1167,23 +1182,33 @@ mod tests {
 
     #[test]
     fn magnitude_kernels_preserve_carry_and_borrow_through_reused_buffers() {
-        let mut out = vec![42; 12];
-        add_mag_into(&mut out, &[u64::MAX; 3], &[1]);
-        assert_eq!(out, [0, 0, 0, 1]);
-        sub_mag_into(&mut out, &[0, 0, 0, 1], &[1]);
-        assert_eq!(out, [u64::MAX; 3]);
-        for multiplier in [u64::from(u32::MAX), 1 << 32, u64::MAX] {
-            mul_small_into(&mut out, &[u64::MAX; 3], multiplier);
-            assert_eq!(
-                out,
-                [
-                    multiplier.wrapping_neg(),
-                    u64::MAX,
-                    u64::MAX,
-                    multiplier - 1
-                ]
-            );
+        for (add, sub, mul) in [
+            (
+                add_mag_into as fn(&mut Vec<u64>, &[u64], &[u64]),
+                sub_mag_into as fn(&mut Vec<u64>, &[u64], &[u64]),
+                mul_small_into as fn(&mut Vec<u64>, &[u64], u64),
+            ),
+            (add_mag_into_slice, sub_mag_into_slice, mul_small_into_slice),
+        ] {
+            let mut out = vec![42; 12];
+            add(&mut out, &[u64::MAX; 3], &[1]);
+            assert_eq!(out, [0, 0, 0, 1]);
+            sub(&mut out, &[0, 0, 0, 1], &[1]);
+            assert_eq!(out, [u64::MAX; 3]);
+            for multiplier in [u64::from(u32::MAX), 1 << 32, u64::MAX] {
+                mul(&mut out, &[u64::MAX; 3], multiplier);
+                assert_eq!(
+                    out,
+                    [
+                        multiplier.wrapping_neg(),
+                        u64::MAX,
+                        u64::MAX,
+                        multiplier - 1
+                    ]
+                );
+            }
         }
+        let mut out = vec![42; 12];
         mul_mag_into(&mut out, &[u64::MAX; 2], &[u64::MAX; 2]);
         assert_eq!(out, [1, 0, u64::MAX - 1, u64::MAX]);
     }

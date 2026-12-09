@@ -10,6 +10,7 @@ const TABLE_INDEX_I32: u8 = 2;
 const MEMORY_ADDR_SLEB: u8 = 4;
 const MEMORY_ADDR_I32: u8 = 5;
 const TYPE_INDEX_LEB: u8 = 6;
+const GLOBAL_INDEX_LEB: u8 = 7;
 const TABLE_NUMBER_LEB: u8 = 20;
 
 const BINDING_LOCAL: u32 = 2;
@@ -26,6 +27,9 @@ pub(crate) struct Data(usize);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Sig(u32);
 
+#[derive(Clone, Copy)]
+pub(crate) struct Global(u32);
+
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ValType {
@@ -39,6 +43,7 @@ enum Target {
     Func(Func),
     Data(Data),
     Type(Sig),
+    Global(Global),
     Table,
 }
 
@@ -101,6 +106,16 @@ impl Code {
         self.byte(0x13);
         self.immediate(TYPE_INDEX_LEB, Target::Type(sig), 0, sig.0);
         self.immediate(TABLE_NUMBER_LEB, Target::Table, 0, 0);
+    }
+
+    pub(crate) fn global_get(&mut self, global: Global) {
+        self.byte(0x23);
+        self.immediate(GLOBAL_INDEX_LEB, Target::Global(global), 0, global.0);
+    }
+
+    pub(crate) fn global_set(&mut self, global: Global) {
+        self.byte(0x24);
+        self.immediate(GLOBAL_INDEX_LEB, Target::Global(global), 0, global.0);
     }
 
     pub(crate) fn table_index(&mut self, func: Func) {
@@ -201,6 +216,7 @@ pub(crate) struct Object {
     imports: BTreeMap<String, Func>,
     data: Vec<DataSymbol>,
     data_imports: BTreeMap<String, Data>,
+    i32_globals: Vec<String>,
 }
 
 impl Object {
@@ -211,6 +227,12 @@ impl Object {
             self.types.push(signature);
             id
         })
+    }
+
+    pub(crate) fn private_i32_global(&mut self, name: &str) -> Global {
+        let id = Global(len(&self.i32_globals));
+        self.i32_globals.push(name.into());
+        id
     }
 
     pub(crate) fn function(&mut self, name: &str, params: &[ValType], results: &[ValType]) -> Func {
@@ -362,19 +384,41 @@ impl Object {
         section(&mut wasm, 1, &type_section);
         section(&mut wasm, 2, &import_section);
         section(&mut wasm, 3, &function_section);
+        let has_globals = !self.i32_globals.is_empty();
+        if has_globals {
+            let mut payload = Vec::new();
+            uleb(&mut payload, len(&self.i32_globals));
+            for _ in &self.i32_globals {
+                payload.extend_from_slice(&[0x7f, 1, 0x41, 0, 0x0b]); // mutable i32 = 0
+            }
+            section(&mut wasm, 6, &payload);
+        }
         section(&mut wasm, 10, &code_payload);
         section(&mut wasm, 11, &data_payload);
 
         self.linking(&mut wasm, &function_indices);
-        self.reloc_section(&mut wasm, "reloc.CODE", 3, code_relocs);
-        self.reloc_section(&mut wasm, "reloc.DATA", 4, data_relocs);
+        self.reloc_section(
+            &mut wasm,
+            "reloc.CODE",
+            3 + u32::from(has_globals),
+            code_relocs,
+        );
+        self.reloc_section(
+            &mut wasm,
+            "reloc.DATA",
+            4 + u32::from(has_globals),
+            data_relocs,
+        );
         target_features(&mut wasm);
         wasm
     }
 
     fn linking(&self, wasm: &mut Vec<u8>, function_indices: &[u32]) {
         let mut symbols = Vec::new();
-        uleb(&mut symbols, len(&self.functions) + len(&self.data) + 1);
+        uleb(
+            &mut symbols,
+            len(&self.functions) + len(&self.data) + len(&self.i32_globals) + 1,
+        );
         for (function, &index) in self.functions.iter().zip(function_indices) {
             symbols.push(0); // function symbol
             let flags = if function.imported {
@@ -419,6 +463,12 @@ impl Object {
                 }
             }
         }
+        for (id, name) in self.i32_globals.iter().enumerate() {
+            symbols.push(2); // global symbol
+            uleb(&mut symbols, BINDING_LOCAL);
+            uleb(&mut symbols, id as u32);
+            string(&mut symbols, name);
+        }
         symbols.push(5); // table symbol
         uleb(&mut symbols, UNDEFINED | NO_STRIP);
         uleb(&mut symbols, 0); // table index
@@ -439,7 +489,8 @@ impl Object {
         uleb(&mut payload, target);
         uleb(&mut payload, len(&relocs));
         let data_base = len(&self.functions);
-        let table = data_base + len(&self.data);
+        let global_base = data_base + len(&self.data);
+        let table = global_base + len(&self.i32_globals);
         for reloc in relocs {
             payload.push(reloc.kind);
             uleb(&mut payload, reloc.offset);
@@ -447,6 +498,7 @@ impl Object {
                 Target::Func(id) => id.0 as u32,
                 Target::Data(id) => data_base + id.0 as u32,
                 Target::Type(sig) => sig.0,
+                Target::Global(id) => global_base + id.0,
                 Target::Table => table,
             };
             uleb(&mut payload, index);

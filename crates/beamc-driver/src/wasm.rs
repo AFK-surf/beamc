@@ -18,6 +18,7 @@ pub struct Options<'a> {
     pub use_oracle: bool,
     pub defer_on_load: bool,
     pub stress_gc: bool,
+    pub tier: beamc_wasm::Tier,
     pub entry: Option<(&'a str, &'a str, u16)>,
     pub bundle: &'a Bundle,
 }
@@ -41,6 +42,7 @@ fn object_key(
                 u8::from(options.use_oracle),
                 u8::from(options.defer_on_load),
                 u8::from(options.stress_gc),
+                options.tier as u8,
                 u8::from(options.entry.is_some()),
             ],
             module.as_bytes(),
@@ -137,6 +139,7 @@ pub fn compile_beams(
     let codegen = beamc_wasm::CompileOptions {
         entry: options.entry,
         stress_gc: options.stress_gc,
+        tier: options.tier,
         command: options.target == BuildTarget::Wasm32Wasi && options.entry.is_some(),
         bif_families: &bif_families,
         bundle: beamc_wasm::Bundle {
@@ -169,6 +172,7 @@ mod tests {
             use_oracle: true,
             defer_on_load: false,
             stress_gc: false,
+            tier: beamc_wasm::Tier::Direct,
             entry: Some(("entry", "main", 0)),
             bundle: &Bundle::default(),
         };
@@ -176,6 +180,14 @@ mod tests {
         options.stress_gc = true;
         assert_ne!(command, object_key(raw, &options, None));
         options.stress_gc = false;
+        options.tier = beamc_wasm::Tier::CpsOnly;
+        let cps = object_key(raw, &options, None);
+        options.tier = beamc_wasm::Tier::MinBudget;
+        let min = object_key(raw, &options, None);
+        assert_ne!(command, cps);
+        assert_ne!(command, min);
+        assert_ne!(cps, min);
+        options.tier = beamc_wasm::Tier::Direct;
         assert_ne!(command, object_key(&[b"two", b"one"], &options, None));
         options.target = BuildTarget::Wasm32Unknown;
         let reactor = object_key(raw, &options, None);
@@ -191,6 +203,7 @@ mod tests {
             use_oracle: true,
             defer_on_load: false,
             stress_gc: false,
+            tier: beamc_wasm::Tier::Direct,
             entry: Some(("entry", "main", 0)),
             bundle,
         };
@@ -211,6 +224,7 @@ mod tests {
             use_oracle: true,
             defer_on_load: false,
             stress_gc: false,
+            tier: beamc_wasm::Tier::Direct,
             entry: None,
             bundle: &Bundle::default(),
         };

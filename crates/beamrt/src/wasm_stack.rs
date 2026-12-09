@@ -62,6 +62,7 @@ pub struct Stack {
     active_bytes: usize,
     max_bytes: usize,
     minimal_chunks: bool,
+    retired_chunks: u64,
 }
 
 impl Stack {
@@ -84,6 +85,7 @@ impl Stack {
             active_bytes: initial,
             max_bytes: reserve.clamp(STACK_INITIAL, MAX_STACK_BYTES) & !(ALIGN - 1),
             minimal_chunks,
+            retired_chunks: 0,
         }
     }
 
@@ -111,16 +113,35 @@ impl Stack {
         self.chunks.iter().map(Chunk::bounds)
     }
 
+    /// Helpers returning BLOCK must keep every active chunk in place until
+    /// the compiled call unwinds to run_slice. A retired chunk may contain
+    /// the frame into which a suspended direct caller still has to spill.
+    pub(crate) fn retired_chunks(&self) -> u64 {
+        self.retired_chunks
+    }
+
+    pub(crate) fn contains_frame(&self, sp: usize) -> bool {
+        self.current().bounds().contains(&sp) && sp.is_multiple_of(ALIGN)
+    }
+
     /// Only called by the exit state machine after the process stopped.
     pub(crate) fn release_chunk(&mut self) -> bool {
-        self.chunks.pop().is_some()
+        let released = self.chunks.pop().is_some();
+        self.retired_chunks += u64::from(released);
+        released
     }
 
     fn current(&self) -> &Chunk {
         self.chunks.last().expect("Wasm stack has a root chunk")
     }
 
-    fn grow(&mut self, sp: usize, need: usize, link_cont: u32) -> Option<usize> {
+    fn grow(
+        &mut self,
+        sp: usize,
+        need: usize,
+        link_cont: u32,
+        replace_empty: bool,
+    ) -> Option<usize> {
         let current = self.current();
         let bounds = current.bounds();
         if !bounds.contains(&sp)
@@ -131,7 +152,7 @@ impl Stack {
             return None;
         }
         let min_size = need.checked_add(LINK_BYTES)?;
-        let replacing = self.chunks.len() > 1 && sp == current.link_sp();
+        let replacing = replace_empty && self.chunks.len() > 1 && sp == current.link_sp();
         let active_without_top = if replacing {
             self.active_bytes - current.bytes()
         } else {
@@ -180,6 +201,7 @@ impl Stack {
         // never accumulate when unequal-size frames tail-call one another.
         if replacing {
             self.chunks.pop();
+            self.retired_chunks += 1;
         }
         let link_sp = chunk.link_sp();
         unsafe { (link_sp as *mut ChunkLink).write(link) };
@@ -194,6 +216,7 @@ impl Stack {
         }
         let link = unsafe { (sp as *const ChunkLink).read() };
         let chunk = self.chunks.pop().expect("Wasm stack link has a chunk");
+        self.retired_chunks += 1;
         self.active_bytes -= chunk.bytes();
         if chunk.bytes() <= MAX_SPARE_BYTES {
             self.spare = Some(chunk);
@@ -237,11 +260,26 @@ pub unsafe extern "C" fn beamrt_wasm_stack_grow(
     need: u32,
     link_cont: u32,
 ) -> u32 {
-    let p = from_ctx(ctx);
+    grow(from_ctx(ctx), sp, need, link_cont, true)
+}
+
+/// A direct callee still has a live caller SP on the Wasm stack. Even when
+/// that address names an empty chunk's link, preserve it until the callee exits.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_stack_grow_direct(
+    ctx: *mut ProcessCtx,
+    sp: u32,
+    need: u32,
+    link_cont: u32,
+) -> u32 {
+    grow(from_ctx(ctx), sp, need, link_cont, false)
+}
+
+fn grow(p: &mut Process, sp: u32, need: u32, link_cont: u32, replace_empty: bool) -> u32 {
     let result = p
         .stack
         .as_mut()
-        .and_then(|s| s.grow(sp as usize, need as usize, link_cont));
+        .and_then(|s| s.grow(sp as usize, need as usize, link_cont, replace_empty));
     match result {
         Some(new_sp) => {
             publish_bounds(p);
@@ -290,14 +328,14 @@ mod tests {
         let mut stack = Stack::new(64 << 10);
         let root = stack.current().link_sp();
         let first_frame = STACK_INITIAL * 2;
-        let first_sp = stack.grow(root, first_frame, 17).unwrap();
+        let first_sp = stack.grow(root, first_frame, 17, true).unwrap();
         let first_link = first_sp + first_frame;
         assert_eq!(stack.chunks.len(), 2);
         assert_eq!(stack.live_bytes(first_sp), first_frame);
 
         // The large tail callee cannot fit in the empty current chunk.
         let next_frame = first_frame * 2;
-        let next_sp = stack.grow(first_link, next_frame, 17).unwrap();
+        let next_sp = stack.grow(first_link, next_frame, 17, true).unwrap();
         assert_eq!(stack.chunks.len(), 2);
         let next_link = next_sp + next_frame;
         let link = unsafe { (next_link as *const ChunkLink).read() };
@@ -306,7 +344,21 @@ mod tests {
         assert_eq!(stack.live_bytes(next_sp), next_frame);
 
         assert_eq!(stack.shrink(next_link), Some(root as u32));
-        assert_eq!(stack.grow(root, next_frame, 17), Some(next_sp));
+        assert_eq!(stack.grow(root, next_frame, 17, true), Some(next_sp));
+    }
+
+    #[test]
+    fn direct_growth_preserves_the_incoming_link() {
+        let mut stack = Stack::new(64 << 10);
+        let root = stack.current().link_sp();
+        let first = STACK_INITIAL * 2;
+        let second = first * 2;
+        let caller = stack.grow(root, first, 17, false).unwrap() + first;
+        let callee = stack.grow(caller, second, 17, false).unwrap() + second;
+        assert_eq!(stack.chunks.len(), 3);
+        assert_eq!(stack.retired_chunks(), 0);
+        assert_eq!(stack.shrink(callee), Some(caller as u32));
+        assert_eq!(stack.shrink(caller), Some(root as u32));
     }
 
     #[test]
@@ -314,9 +366,9 @@ mod tests {
         let mut stack = Stack::new(16 << 10);
         let root = stack.current().link_sp();
         let frame = STACK_INITIAL * 2;
-        let sp = stack.grow(root, frame, 19).unwrap();
+        let sp = stack.grow(root, frame, 19, true).unwrap();
         let committed = stack.allocated_bytes();
-        assert_eq!(stack.grow(sp, 16 << 10, 19), None);
+        assert_eq!(stack.grow(sp, 16 << 10, 19, true), None);
         assert_eq!(stack.allocated_bytes(), committed);
         assert_eq!(stack.live_bytes(sp), frame);
         assert_eq!(stack.shrink(sp + frame), Some(root as u32));
