@@ -184,7 +184,7 @@ structure mach.MatchPlan where
   raw_pos : alloc.vec.Vec Bool
 
 /-- [beamc_core::mach::SwitchValKind]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11637:0-11644:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11641:0-11648:1
     Visibility: public -/
 @[discriminant isize]
 inductive mach.SwitchValKind where
@@ -193,7 +193,7 @@ inductive mach.SwitchValKind where
 | U64 : mach.SwitchValKind
 
 /-- [beamc_core::mach::SwitchTableKind]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11647:0-11659:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11651:0-11663:1
     Visibility: public -/
 @[discriminant isize]
 inductive mach.SwitchTableKind where
@@ -202,7 +202,7 @@ inductive mach.SwitchTableKind where
 | Value : Bool → mach.SwitchValKind → mach.SwitchTableKind
 
 /-- [beamc_core::mach::JumpTable]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11662:0-11674:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11666:0-11678:1
     Visibility: public -/
 structure mach.JumpTable where
   dispatch : Std.U32
@@ -649,6 +649,53 @@ structure mach.match_read.facts.MatchCtxSummary where
   make_funs : alloc.vec.Vec Std.U32
   direct_callees : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::mach::short_binary::Value]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 17:0-26:1 -/
+@[discriminant isize]
+inductive mach.short_binary.Value where
+| Unknown : mach.short_binary.Value
+| Small : Std.I64 → mach.short_binary.Value
+| Int : Std.I64 → mach.short_binary.Value
+| True : mach.short_binary.Value
+| False : mach.short_binary.Value
+| Context : mach.short_binary.Value
+| Accumulator : mach.short_binary.Value
+| Appended : Std.U8 → mach.short_binary.Value
+
+/-- [beamc_core::mach::short_binary::Loop]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 29:0-37:1 -/
+structure mach.short_binary.Loop where
+  header : ssa.BlockId
+  first : ssa.BlockId
+  exit : ssa.BlockId
+  context : ssa.ValId
+  accumulator : ssa.ValId
+  entry_cost : Std.U32
+  loop_cost : Std.U32
+
+/-- [beamc_core::mach::short_binary::Run]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 40:0-43:1 -/
+structure mach.short_binary.Run where
+  last : Std.U8
+  delta : Std.U8
+
+/-- [beamc_core::mach::short_binary::Evaluation]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 122:0-128:1 -/
+structure mach.short_binary.Evaluation where
+  values : alloc.vec.Vec mach.short_binary.Value
+  input : Std.U8
+  context : ssa.ValId
+  read : Bool
+  wrote : Bool
+
+/-- [beamc_core::mach::short_binary::Registers]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 371:0-376:1 -/
+structure mach.short_binary.Registers where
+  source : Std.U8
+  bits : Std.U8
+  packed : Std.U8
+  byte : Std.U8
+
 /-- [beamc_core::mach::PhysMachFunction]
     Source: 'crates/beamc-core/src/mach.rs', lines 429:0-450:1
     Visibility: public -/
@@ -735,7 +782,7 @@ def mach.update_bs_bound.closure := Std.U32
 def mach.layout_next.closure := ssa.SsaFunction × Slice Bool
 
 /-- [beamc_core::mach::CompactColdSummary]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11259:0-11264:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11260:0-11265:1
     Visibility: public -/
 structure mach.CompactColdSummary where
   small : Bool

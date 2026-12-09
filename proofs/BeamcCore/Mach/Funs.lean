@@ -10306,7 +10306,7 @@ def witness.FuncRegAllocWitness.Insts.CoreCloneClone.clone
   ok { func := fi, frame_size := i, assignments := v }
 
 /-- [beamc_core::mach::compact_witness_spills]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11779:4-11782:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11783:4-11786:5 -/
 @[rust_loop_body]
 def mach.compact_witness_spills_loop0.body
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -10338,7 +10338,7 @@ def mach.compact_witness_spills_loop0.body
   else ok (done kinds)
 
 /-- [beamc_core::mach::compact_witness_spills]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11779:4-11782:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11783:4-11786:5 -/
 @[rust_loop]
 def mach.compact_witness_spills_loop0
   (locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc))
@@ -10350,7 +10350,7 @@ def mach.compact_witness_spills_loop0
     (kinds, i)
 
 /-- [beamc_core::mach::compact_witness_spills]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11789:4-11797:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11793:4-11801:5 -/
 @[rust_loop_body]
 def mach.compact_witness_spills_loop1.body
   (v : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
@@ -10384,7 +10384,7 @@ def mach.compact_witness_spills_loop1.body
   else ok (done assignments)
 
 /-- [beamc_core::mach::compact_witness_spills]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11789:4-11797:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11793:4-11801:5 -/
 @[rust_loop]
 def mach.compact_witness_spills_loop1
   (v : alloc.vec.Vec (ssa.ValId × BeamcCore.Opt.witness.PhysLoc))
@@ -10399,7 +10399,7 @@ def mach.compact_witness_spills_loop1
     (assignments, i)
 
 /-- [beamc_core::mach::compact_witness_spills]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11764:0-11808:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11768:0-11812:1 -/
 def mach.compact_witness_spills
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
   (target : Target) (witness : BeamcCore.Opt.witness.FuncRegAllocWitness)
@@ -13719,7 +13719,7 @@ def mach.finish_bs_get
       ok (r1, s1)
 
 /-- [beamc_core::mach::register_primitive]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11562:0-11566:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11566:0-11570:1 -/
 def mach.register_primitive
   (s : mach.Sel) (op : ssa.PrimOp) : Result (Std.U32 × mach.Sel) := do
   let i := alloc.vec.Vec.len s.prims
@@ -14751,7 +14751,7 @@ def mach.sel_bs_inline
 def abi_names.term_layout.MATCH_CTX_FLAG_BIT : Std.U8 := 62#u8
 
 /-- [beamc_core::mach::value_index]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10668:4-10670:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10671:4-10673:5 -/
 @[rust_loop_body]
 def mach.value_index_loop.body
   (values : Slice ssa.ValId) (value : ssa.ValId) (i : Std.Usize) :
@@ -14771,7 +14771,7 @@ def mach.value_index_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::value_index]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10668:4-10670:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10671:4-10673:5 -/
 @[rust_loop]
 def mach.value_index_loop
   (values : Slice ssa.ValId) (value : ssa.ValId) (i : Std.Usize) :
@@ -14782,7 +14782,7 @@ def mach.value_index_loop
     i
 
 /-- [beamc_core::mach::value_index]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10666:0-10672:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10669:0-10675:1 -/
 def mach.value_index
   (values : Slice ssa.ValId) (value : ssa.ValId) :
   Result (Option Std.Usize)
@@ -24420,7 +24420,7 @@ def mach.hot_path.emit_prim_slow
     ok (r1, s3)
 
 /-- [beamc_core::mach::uses_register]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10676:4-10678:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10679:4-10681:5 -/
 @[rust_loop_body]
 def mach.uses_register_loop.body
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -24445,7 +24445,7 @@ def mach.uses_register_loop.body
   else ok (done i)
 
 /-- [beamc_core::mach::uses_register]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10676:4-10678:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10679:4-10681:5 -/
 @[rust_loop]
 def mach.uses_register_loop
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
@@ -24457,7 +24457,7 @@ def mach.uses_register_loop
     i
 
 /-- [beamc_core::mach::uses_register]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10674:0-10680:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10677:0-10683:1 -/
 def mach.uses_register
   (locs : Slice (Option BeamcCore.Opt.witness.PhysLoc)) (vals : Slice ssa.ValId)
   (reg : Std.U8) :
@@ -28235,7 +28235,7 @@ def ssa.PrimOp.Insts.CoreCmpPartialEqPrimOp.eq
   else ok false
 
 /-- [beamc_core::mach::skip_safepoint]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11688:0-11691:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11692:0-11695:1 -/
 def mach.skip_safepoint (s : mach.Sel) : Result mach.Sel := do
   let (index, s1) ← mach.next_safepoint s
   let v ← alloc.vec.Vec.push s1.skipped_safepoints index
@@ -36879,7 +36879,7 @@ def mach.inline_bif.load_inline_arg
     ok (r1, s, used, used_len)
 
 /-- [beamc_core::mach::inline_bif::sel_binary_to_integer]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 529:0-585:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 537:0-593:1 -/
 def mach.inline_bif.sel_binary_to_integer
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (arg : ssa.ValId)
   (module : Std.U32) (slow : Std.U32) :
@@ -36985,7 +36985,7 @@ def mach.inline_bif.sel_binary_to_integer
     ok (r1, s)
 
 /-- [beamc_core::mach::inline_bif::element_index_scratch]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 587:0-593:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 595:0-601:1 -/
 def mach.inline_bif.element_index_scratch
   (s : mach.Sel) (args : Slice ssa.ValId) (tuple : Std.U8) (scratch : Std.U8) :
   Result (core.result.Result Std.U8 BeamcCore.Opt.CompileError)
@@ -36997,7 +36997,7 @@ def mach.inline_bif.element_index_scratch
     mach.hot_path.call_scratch s args s1
 
 /-- [beamc_core::mach::inline_bif::sel_element]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 595:0-697:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 603:0-705:1 -/
 def mach.inline_bif.sel_element
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (args : Slice ssa.ValId)
   (module : Std.U32) (slow : Std.U32) :
@@ -37734,7 +37734,7 @@ def mach.inline_bif.sel_element
         ok (r1, s5)
 
 /-- [beamc_core::mach::inline_bif::sel_small_cmp]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 870:0-910:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 878:0-918:1 -/
 def mach.inline_bif.sel_small_cmp
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (args : Slice ssa.ValId)
   (module : Std.U32) (slow : Std.U32) (cond : mach.Cond) :
@@ -37830,7 +37830,7 @@ def mach.exc_check
     mach.emit s1 (mach.MachOp.Jcc mach.Cond.Eq target)
 
 /-- [beamc_core::mach::inline_bif::finish_direct_slow]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 912:0-939:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 920:0-947:1 -/
 def mach.inline_bif.finish_direct_slow
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (exc : Option ssa.BlockId)
   (done1 : Std.U32) :
@@ -37862,7 +37862,7 @@ def mach.inline_bif.finish_direct_slow
     ok (core.result.Result.Ok (), s4)
 
 /-- [beamc_core::mach::inline_bif::flatmap_return_label]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 941:0-943:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 949:0-951:1 -/
 def mach.inline_bif.flatmap_return_label
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) :
   Result (Std.U32 × mach.Sel)
@@ -37873,7 +37873,7 @@ def mach.inline_bif.flatmap_return_label
   else mach.new_label s
 
 /-- [beamc_core::mach::inline_bif::emit_flatmap_return_label]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 945:0-949:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 953:0-957:1 -/
 def mach.inline_bif.emit_flatmap_return_label
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (label : Std.U32) :
   Result mach.Sel
@@ -37884,7 +37884,7 @@ def mach.inline_bif.emit_flatmap_return_label
   else mach.emit s (mach.MachOp.Label label)
 
 /-- [beamc_core::mach::inline_bif::stage_flatmap_slow_context]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 951:0-955:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 959:0-963:1 -/
 def mach.inline_bif.stage_flatmap_slow_context
   (s : mach.Sel) : Result mach.Sel := do
   let b ←
@@ -37897,7 +37897,7 @@ def mach.inline_bif.stage_flatmap_slow_context
   else ok s
 
 /-- [beamc_core::mach::inline_bif::sel_flatmap_bif]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 957:0-1157:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 965:0-1165:1 -/
 def mach.inline_bif.sel_flatmap_bif
   (s : mach.Sel) («bif» : mach.inline_bif.InlineCall)
   (dest : mach.inline_bif.ResultDest) (args : Slice ssa.ValId)
@@ -42324,7 +42324,7 @@ def mach.sel_dyn_call
     ok (r1, s)
 
 /-- [beamc_core::mach::inline_bif::sel_is_integer3]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 821:0-868:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 829:0-876:1 -/
 def mach.inline_bif.sel_is_integer3
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (args : Slice ssa.ValId)
   (module : Std.U32) (slow : Std.U32) :
@@ -42424,7 +42424,7 @@ def mach.inline_bif.sel_is_integer3
     ok (r1, s6)
 
 /-- [beamc_core::mach::inline_bif::emit_inline_register_copy]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 735:0-739:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 743:0-747:1 -/
 def mach.inline_bif.emit_inline_register_copy
   (s : mach.Sel) (dst : Std.U8) (src : Std.U8) : Result mach.Sel := do
   if dst != src
@@ -42432,7 +42432,7 @@ def mach.inline_bif.emit_inline_register_copy
   else ok s
 
 /-- [beamc_core::mach::inline_bif::sel_abs]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 785:0-819:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 793:0-827:1 -/
 def mach.inline_bif.sel_abs
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (arg : ssa.ValId)
   (module : Std.U32) (slow : Std.U32) :
@@ -42482,14 +42482,14 @@ def mach.inline_bif.sel_abs
     ok (r1, s5)
 
 /-- [beamc_core::mach::inline_bif::min_max_cond]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 731:0-733:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 739:0-741:1 -/
 def mach.inline_bif.min_max_cond (is_max : Bool) : Result mach.Cond := do
   if is_max
   then ok mach.Cond.Ge
   else ok mach.Cond.Le
 
 /-- [beamc_core::mach::inline_bif::sel_min_max]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 741:0-783:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 749:0-791:1 -/
 def mach.inline_bif.sel_min_max
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (args : Slice ssa.ValId)
   (module : Std.U32) (slow : Std.U32) (is_max : Bool) :
@@ -42566,7 +42566,7 @@ def mach.inline_bif.sel_min_max
     ok (r1, s6)
 
 /-- [beamc_core::mach::inline_bif::sel_tuple_size]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 699:0-729:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 707:0-737:1 -/
 def mach.inline_bif.sel_tuple_size
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (arg : ssa.ValId)
   (module : Std.U32) (slow : Std.U32) :
@@ -42606,8 +42606,26 @@ def mach.inline_bif.sel_tuple_size
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     ok (r1, s5)
 
+/-- [beamc_core::mach::inline_bif::emit_short_heap_bin_payload]:
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 528:0-533:1 -/
+def mach.inline_bif.emit_short_heap_bin_payload
+  (s : mach.Sel) (s0 : Std.U8) (t : Std.U8) : Result mach.Sel := do
+  let s1 ← mach.emit s (mach.MachOp.Store t s.ri.heap 16#i32)
+  let i ← lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
+  let s2 ← mach.emit s1 (mach.MachOp.Lea s0 s.ri.heap i)
+  mach.emit s2 (mach.MachOp.AluRI mach.AluOp.Add s.ri.heap 24#i32)
+
+/-- [beamc_core::mach::inline_bif::emit_short_heap_bin_header]:
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 523:0-526:1 -/
+def mach.inline_bif.emit_short_heap_bin_header
+  (s : mach.Sel) (s0 : Std.U8) : Result mach.Sel := do
+  let i ← beamc_core.abi.HDR_HEAP_BIN
+  let i1 ← beamc_core.abi.make_header i 2#u64
+  let s1 ← mach.emit s (mach.MachOp.MovRI s0 i1)
+  mach.emit s1 (mach.MachOp.Store s0 s1.ri.heap 0#i32)
+
 /-- [beamc_core::mach::inline_bif::sel_integer_to_binary]:
-    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 496:0-525:1 -/
+    Source: 'crates/beamc-core/src/mach/inline_bif.rs', lines 496:0-521:1 -/
 def mach.inline_bif.sel_integer_to_binary
   (s : mach.Sel) (dest : mach.inline_bif.ResultDest) (arg : ssa.ValId)
   (module : Std.U32) (slow : Std.U32) :
@@ -42634,20 +42652,13 @@ def mach.inline_bif.sel_integer_to_binary
       let s9 ← mach.emit s8 (mach.MachOp.Jcc mach.Cond.Ugt slow)
       let i3 ← I32.Insts.CoreConvertFromU8.from 48#u8
       let s10 ← mach.emit s9 (mach.MachOp.AluRI mach.AluOp.Add val i3)
-      let i4 ← beamc_core.abi.HDR_HEAP_BIN
-      let i5 ← beamc_core.abi.make_header i4 2#u64
-      let s11 ← mach.emit s10 (mach.MachOp.MovRI s.ri.s0 i5)
-      let s12 ← mach.emit s11 (mach.MachOp.Store s.ri.s0 s10.ri.heap 0#i32)
-      let s13 ← mach.emit s12 (mach.MachOp.MovRI s.ri.s0 8#u64)
-      let s14 ← mach.emit s13 (mach.MachOp.Store s.ri.s0 s10.ri.heap 8#i32)
-      let s15 ← mach.emit s14 (mach.MachOp.Store val s10.ri.heap 16#i32)
-      let i6 ← lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
-      let s16 ← mach.emit s15 (mach.MachOp.Lea s.ri.s0 s10.ri.heap i6)
-      let s17 ←
-        mach.emit s16 (mach.MachOp.AluRI mach.AluOp.Add s10.ri.heap 24#i32)
-      let s18 ←
-        mach.emit s17 (mach.MachOp.AluRI mach.AluOp.Sub s17.ri.reds 1#i32)
-      mach.inline_bif.finish_result s18 dest s.ri.s0
+      let s11 ← mach.inline_bif.emit_short_heap_bin_header s10 s.ri.s0
+      let s12 ← mach.emit s11 (mach.MachOp.MovRI s.ri.s0 8#u64)
+      let s13 ← mach.emit s12 (mach.MachOp.Store s.ri.s0 s12.ri.heap 8#i32)
+      let s14 ← mach.inline_bif.emit_short_heap_bin_payload s13 s.ri.s0 val
+      let s15 ←
+        mach.emit s14 (mach.MachOp.AluRI mach.AluOp.Sub s14.ri.reds 1#i32)
+      mach.inline_bif.finish_result s15 dest s.ri.s0
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r2 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -48091,7 +48102,7 @@ def mach.sel_float_cmp
     ok (r1, s)
 
 /-- [beamc_core::mach::sel_recv_next]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11751:0-11759:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11753:0-11761:1 -/
 def mach.sel_recv_next
   (s : mach.Sel) (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -67402,7 +67413,7 @@ def mach.switch_opt.extract_keys_32
     true 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::JumpTable}::dense]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11677:4-11685:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11679:4-11687:5
     Visibility: public -/
 def mach.JumpTable.dense
   (dispatch : Std.U32) (targets : alloc.vec.Vec Std.U32) :
@@ -82813,6 +82824,2341 @@ def mach.peephole.elide_fallthrough_jmps
   let out := alloc.vec.Vec.with_capacity mach.MachOp i
   mach.peephole.elide_fallthrough_jmps_loop ops out 0#usize
 
+/-- [beamc_core::mach::short_binary::MAX_BYTES]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 13:0-13:24 -/
+@[global_simps, irreducible] def mach.short_binary.MAX_BYTES : Std.U8 := 8#u8
+
+/-- [beamc_core::mach::short_binary::MAX_RUNS]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 14:0-14:26 -/
+@[global_simps, irreducible]
+def mach.short_binary.MAX_RUNS : Std.Usize := 5#usize
+
+/-- [beamc_core::mach::short_binary::{impl core::clone::Clone for beamc_core::mach::short_binary::Value}::clone]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 16:9-16:14
+    Visibility: public -/
+def mach.short_binary.Value.Insts.CoreCloneClone.clone
+  (self : mach.short_binary.Value) : Result mach.short_binary.Value := do
+  ok self
+
+/-- Trait implementation: [beamc_core::mach::short_binary::{impl core::clone::Clone for beamc_core::mach::short_binary::Value}]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 16:9-16:14 -/
+@[reducible]
+def mach.short_binary.Value.Insts.CoreCloneClone : core.clone.Clone
+  mach.short_binary.Value := {
+  clone := mach.short_binary.Value.Insts.CoreCloneClone.clone
+}
+
+/-- [beamc_core::mach::short_binary::{impl core::cmp::PartialEq<beamc_core::mach::short_binary::Value> for beamc_core::mach::short_binary::Value}::eq]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 16:22-16:31
+    Visibility: public -/
+def mach.short_binary.Value.Insts.CoreCmpPartialEqValue.eq
+  (self : mach.short_binary.Value) (other : mach.short_binary.Value) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | mach.short_binary.Value.Unknown => ok true
+    | mach.short_binary.Value.Small __self_0 =>
+      match other with
+      | mach.short_binary.Value.Unknown => ok true
+      | mach.short_binary.Value.Small __arg1_0 =>
+        lift (core.cmp.impls.PartialEqI64.eq __self_0 __arg1_0)
+      | mach.short_binary.Value.Int _ => ok true
+      | mach.short_binary.Value.True => ok true
+      | mach.short_binary.Value.False => ok true
+      | mach.short_binary.Value.Context => ok true
+      | mach.short_binary.Value.Accumulator => ok true
+      | mach.short_binary.Value.Appended _ => ok true
+    | mach.short_binary.Value.Int __self_0 =>
+      match other with
+      | mach.short_binary.Value.Unknown => ok true
+      | mach.short_binary.Value.Small _ => ok true
+      | mach.short_binary.Value.Int __arg1_0 =>
+        lift (core.cmp.impls.PartialEqI64.eq __self_0 __arg1_0)
+      | mach.short_binary.Value.True => ok true
+      | mach.short_binary.Value.False => ok true
+      | mach.short_binary.Value.Context => ok true
+      | mach.short_binary.Value.Accumulator => ok true
+      | mach.short_binary.Value.Appended _ => ok true
+    | mach.short_binary.Value.True => ok true
+    | mach.short_binary.Value.False => ok true
+    | mach.short_binary.Value.Context => ok true
+    | mach.short_binary.Value.Accumulator => ok true
+    | mach.short_binary.Value.Appended __self_0 =>
+      match other with
+      | mach.short_binary.Value.Unknown => ok true
+      | mach.short_binary.Value.Small _ => ok true
+      | mach.short_binary.Value.Int _ => ok true
+      | mach.short_binary.Value.True => ok true
+      | mach.short_binary.Value.False => ok true
+      | mach.short_binary.Value.Context => ok true
+      | mach.short_binary.Value.Accumulator => ok true
+      | mach.short_binary.Value.Appended __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU8.eq __self_0 __arg1_0)
+  else ok false
+
+/-- Trait implementation: [beamc_core::mach::short_binary::{impl core::cmp::PartialEq<beamc_core::mach::short_binary::Value> for beamc_core::mach::short_binary::Value}]
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 16:22-16:31 -/
+@[reducible]
+impl_def mach.short_binary.Value.Insts.CoreCmpPartialEqValue :
+  core.cmp.PartialEq mach.short_binary.Value mach.short_binary.Value := {
+  eq := mach.short_binary.Value.Insts.CoreCmpPartialEqValue.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    mach.short_binary.Value.Insts.CoreCmpPartialEqValue
+}
+
+/-- [beamc_core::mach::short_binary::entry_cost]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 111:4-120:1 -/
+@[rust_loop_body]
+def mach.short_binary.entry_cost_loop.body
+  (entry : ssa.SsaBlock) (cost : Option Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((Option Std.U32) × Std.Usize) (Option Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len entry.instrs
+  if i < i1
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        entry.instrs i
+    match si with
+    | ssa.SsaInstr.ConstSmall _ _ =>
+      let i2 ← i + 1#usize
+      ok (cont (cost, i2))
+    | ssa.SsaInstr.ConstAtom _ _ => let i2 ← i + 1#usize
+                                    ok (cont (cost, i2))
+    | ssa.SsaInstr.ConstNil _ => ok (done none)
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok (done none)
+    | ssa.SsaInstr.BoxI64 _ _ => ok (done none)
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok (done none)
+    | ssa.SsaInstr.Add _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.Sub _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.Mul _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.CmpEq _ _ _ => ok (done none)
+    | ssa.SsaInstr.CmpLt _ _ _ => ok (done none)
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok (done none)
+    | ssa.SsaInstr.TupleGet _ _ _ => ok (done none)
+    | ssa.SsaInstr.MakeCons _ _ _ => ok (done none)
+    | ssa.SsaInstr.ConsHead _ _ => ok (done none)
+    | ssa.SsaInstr.ConsTail _ _ => ok (done none)
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.Send _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.RecvPeek _ _ => ok (done none)
+    | ssa.SsaInstr.RecvWait _ _ => ok (done none)
+    | ssa.SsaInstr.RecvRemove => ok (done none)
+    | ssa.SsaInstr.RedsCheck reds =>
+      let b := core.option.Option.is_none cost
+      if b
+      then let i2 ← i + 1#usize
+           ok (cont (some reds, i2))
+      else ok (done none)
+    | ssa.SsaInstr.HeapCheck _ => ok (done none)
+    | ssa.SsaInstr.Line _ => let i2 ← i + 1#usize
+                             ok (cont (cost, i2))
+    | ssa.SsaInstr.ConstLiteral _ _ => ok (done none)
+    | ssa.SsaInstr.MakeFun _ _ _ => ok (done none)
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok (done none)
+    | ssa.SsaInstr.Prim _ _ _ _ => ok (done none)
+  else ok (done cost)
+
+/-- [beamc_core::mach::short_binary::entry_cost]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 111:4-120:1 -/
+@[rust_loop]
+def mach.short_binary.entry_cost_loop
+  (entry : ssa.SsaBlock) (cost : Option Std.U32) (i : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  loop
+    (fun (cost1, i1) => mach.short_binary.entry_cost_loop.body entry cost1 i1)
+    (cost, i)
+
+/-- [beamc_core::mach::short_binary::entry_cost]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 108:0-120:1 -/
+@[reducible]
+def mach.short_binary.entry_cost
+  (entry : ssa.SsaBlock) : Result (Option Std.U32) := do
+  mach.short_binary.entry_cost_loop entry none 0#usize
+
+/-- [beamc_core::mach::short_binary::single_value]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 104:0-106:1 -/
+def mach.short_binary.single_value
+  (values : Slice ssa.ValId) (value : ssa.ValId) : Result Bool := do
+  let i := Slice.len values
+  if i = 1#usize
+  then
+    let vi ← Slice.index_usize values 0#usize
+    ssa.ValId.Insts.CoreCmpPartialEqValId.eq vi value
+  else ok false
+
+/-- [beamc_core::mach::short_binary::loop_exit]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 99:0-102:1 -/
+def mach.short_binary.loop_exit
+  (exit : ssa.SsaBlock) (accumulator : ssa.ValId) : Result Bool := do
+  match exit.term with
+  | ssa.SsaTerm.Return result =>
+    let b ← alloc.vec.Vec.is_empty exit.params
+    if b
+    then
+      let b1 ← alloc.vec.Vec.is_empty exit.instrs
+      if b1
+      then
+        let s := alloc.vec.Vec.deref result
+        mach.short_binary.single_value s accumulator
+      else ok false
+    else ok false
+  | ssa.SsaTerm.Jump _ _ => ok false
+  | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+  | ssa.SsaTerm.TailCallDirect _ _ => ok false
+  | ssa.SsaTerm.Raise _ _ => ok false
+  | ssa.SsaTerm.Unreachable => ok false
+  | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+  | ssa.SsaTerm.TailCallFun _ _ => ok false
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+
+/-- [beamc_core::mach::short_binary::loop_header]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 64:0-97:1 -/
+def mach.short_binary.loop_header
+  (h : ssa.SsaBlock) (header : ssa.BlockId) (entry_cost : Std.U32) :
+  Result (Option mach.short_binary.Loop)
+  := do
+  let i := alloc.vec.Vec.len h.params
+  if i != 2#usize
+  then ok none
+  else
+    let i1 := alloc.vec.Vec.len h.instrs
+    if i1 != 3#usize
+    then ok none
+    else
+      let input ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          h.params 0#usize
+      let accumulator ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          h.params 1#usize
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) h.instrs 0#usize
+      match si with
+      | ssa.SsaInstr.ConstSmall _ _ => ok none
+      | ssa.SsaInstr.ConstAtom _ _ => ok none
+      | ssa.SsaInstr.ConstNil _ => ok none
+      | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+      | ssa.SsaInstr.BoxI64 _ _ => ok none
+      | ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+      | ssa.SsaInstr.Add _ _ _ _ => ok none
+      | ssa.SsaInstr.Sub _ _ _ _ => ok none
+      | ssa.SsaInstr.Mul _ _ _ _ => ok none
+      | ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+      | ssa.SsaInstr.IntRem _ _ _ _ => ok none
+      | ssa.SsaInstr.CmpEq _ _ _ => ok none
+      | ssa.SsaInstr.CmpLt _ _ _ => ok none
+      | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+      | ssa.SsaInstr.TupleGet _ _ _ => ok none
+      | ssa.SsaInstr.MakeCons _ _ _ => ok none
+      | ssa.SsaInstr.ConsHead _ _ => ok none
+      | ssa.SsaInstr.ConsTail _ _ => ok none
+      | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+      | ssa.SsaInstr.Send _ _ _ _ => ok none
+      | ssa.SsaInstr.RecvPeek _ _ => ok none
+      | ssa.SsaInstr.RecvWait _ _ => ok none
+      | ssa.SsaInstr.RecvRemove => ok none
+      | ssa.SsaInstr.RedsCheck loop_cost =>
+        let si1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) h.instrs 1#usize
+        match si1 with
+        | ssa.SsaInstr.ConstSmall _ _ => ok none
+        | ssa.SsaInstr.ConstAtom _ _ => ok none
+        | ssa.SsaInstr.ConstNil _ => ok none
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+        | ssa.SsaInstr.BoxI64 _ _ => ok none
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+        | ssa.SsaInstr.Add _ _ _ _ => ok none
+        | ssa.SsaInstr.Sub _ _ _ _ => ok none
+        | ssa.SsaInstr.Mul _ _ _ _ => ok none
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok none
+        | ssa.SsaInstr.CmpEq _ _ _ => ok none
+        | ssa.SsaInstr.CmpLt _ _ _ => ok none
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+        | ssa.SsaInstr.TupleGet _ _ _ => ok none
+        | ssa.SsaInstr.MakeCons _ _ _ => ok none
+        | ssa.SsaInstr.ConsHead _ _ => ok none
+        | ssa.SsaInstr.ConsTail _ _ => ok none
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+        | ssa.SsaInstr.Send _ _ _ _ => ok none
+        | ssa.SsaInstr.RecvPeek _ _ => ok none
+        | ssa.SsaInstr.RecvWait _ _ => ok none
+        | ssa.SsaInstr.RecvRemove => ok none
+        | ssa.SsaInstr.RedsCheck _ => ok none
+        | ssa.SsaInstr.HeapCheck _ => ok none
+        | ssa.SsaInstr.Line _ => ok none
+        | ssa.SsaInstr.ConstLiteral _ _ => ok none
+        | ssa.SsaInstr.MakeFun _ _ _ => ok none
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+        | ssa.SsaInstr.Prim context po source o =>
+          match po with
+          | ssa.PrimOp.TypeTest _ => ok none
+          | ssa.PrimOp.IsFunctionArity => ok none
+          | ssa.PrimOp.TestArity _ => ok none
+          | ssa.PrimOp.IsTaggedTuple _ _ => ok none
+          | ssa.PrimOp.IsNativeRecord _ => ok none
+          | ssa.PrimOp.IsRecordAccessible => ok none
+          | ssa.PrimOp.Cmp _ => ok none
+          | ssa.PrimOp.HasMapFields => ok none
+          | ssa.PrimOp.TupleSetElement _ => ok none
+          | ssa.PrimOp.UpdateRecord _ _ _ => ok none
+          | ssa.PrimOp.MapGetElements => ok none
+          | ssa.PrimOp.MapPutAssoc => ok none
+          | ssa.PrimOp.MapPutExact => ok none
+          | ssa.PrimOp.PutRecord _ _ _ => ok none
+          | ssa.PrimOp.GetRecordElements _ => ok none
+          | ssa.PrimOp.GetRecordField _ _ => ok none
+          | ssa.PrimOp.GetException => ok none
+          | ssa.PrimOp.CatchValue => ok none
+          | ssa.PrimOp.BuildStacktrace => ok none
+          | ssa.PrimOp.RawRaise => ok none
+          | ssa.PrimOp.ReRaise => ok none
+          | ssa.PrimOp.Raise _ => ok none
+          | ssa.PrimOp.FloatFromTerm => ok none
+          | ssa.PrimOp.FloatUnbox => ok none
+          | ssa.PrimOp.FloatBox => ok none
+          | ssa.PrimOp.FloatArith _ => ok none
+          | ssa.PrimOp.FloatArithUnchecked _ => ok none
+          | ssa.PrimOp.FloatCmp _ => ok none
+          | ssa.PrimOp.FloatTrunc _ _ => ok none
+          | ssa.PrimOp.IntBitOp _ => ok none
+          | ssa.PrimOp.Bif _ _ _ => ok none
+          | ssa.PrimOp.CheckTimeout => ok none
+          | ssa.PrimOp.RecvNext => ok none
+          | ssa.PrimOp.RecvTimeout => ok none
+          | ssa.PrimOp.RecvMarkerReserve => ok none
+          | ssa.PrimOp.RecvMarkerBind => ok none
+          | ssa.PrimOp.RecvMarkerUse => ok none
+          | ssa.PrimOp.RecvMarkerClear => ok none
+          | ssa.PrimOp.BsStartMatch =>
+            match o with
+            | none => ok none
+            | some _ =>
+              let si2 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.SsaInstr) h.instrs 2#usize
+              match si2 with
+              | ssa.SsaInstr.ConstSmall _ _ => ok none
+              | ssa.SsaInstr.ConstAtom _ _ => ok none
+              | ssa.SsaInstr.ConstNil _ => ok none
+              | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+              | ssa.SsaInstr.BoxI64 _ _ => ok none
+              | ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+              | ssa.SsaInstr.Add _ _ _ _ => ok none
+              | ssa.SsaInstr.Sub _ _ _ _ => ok none
+              | ssa.SsaInstr.Mul _ _ _ _ => ok none
+              | ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+              | ssa.SsaInstr.IntRem _ _ _ _ => ok none
+              | ssa.SsaInstr.CmpEq _ _ _ => ok none
+              | ssa.SsaInstr.CmpLt _ _ _ => ok none
+              | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+              | ssa.SsaInstr.TupleGet _ _ _ => ok none
+              | ssa.SsaInstr.MakeCons _ _ _ => ok none
+              | ssa.SsaInstr.ConsHead _ _ => ok none
+              | ssa.SsaInstr.ConsTail _ _ => ok none
+              | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+              | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+              | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+              | ssa.SsaInstr.Send _ _ _ _ => ok none
+              | ssa.SsaInstr.RecvPeek _ _ => ok none
+              | ssa.SsaInstr.RecvWait _ _ => ok none
+              | ssa.SsaInstr.RecvRemove => ok none
+              | ssa.SsaInstr.RedsCheck _ => ok none
+              | ssa.SsaInstr.HeapCheck _ => ok none
+              | ssa.SsaInstr.Line _ => ok none
+              | ssa.SsaInstr.ConstLiteral _ _ => ok none
+              | ssa.SsaInstr.MakeFun _ _ _ => ok none
+              | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+              | ssa.SsaInstr.Prim test po1 tested o1 =>
+                match po1 with
+                | ssa.PrimOp.TypeTest _ => ok none
+                | ssa.PrimOp.IsFunctionArity => ok none
+                | ssa.PrimOp.TestArity _ => ok none
+                | ssa.PrimOp.IsTaggedTuple _ _ => ok none
+                | ssa.PrimOp.IsNativeRecord _ => ok none
+                | ssa.PrimOp.IsRecordAccessible => ok none
+                | ssa.PrimOp.Cmp _ => ok none
+                | ssa.PrimOp.HasMapFields => ok none
+                | ssa.PrimOp.TupleSetElement _ => ok none
+                | ssa.PrimOp.UpdateRecord _ _ _ => ok none
+                | ssa.PrimOp.MapGetElements => ok none
+                | ssa.PrimOp.MapPutAssoc => ok none
+                | ssa.PrimOp.MapPutExact => ok none
+                | ssa.PrimOp.PutRecord _ _ _ => ok none
+                | ssa.PrimOp.GetRecordElements _ => ok none
+                | ssa.PrimOp.GetRecordField _ _ => ok none
+                | ssa.PrimOp.GetException => ok none
+                | ssa.PrimOp.CatchValue => ok none
+                | ssa.PrimOp.BuildStacktrace => ok none
+                | ssa.PrimOp.RawRaise => ok none
+                | ssa.PrimOp.ReRaise => ok none
+                | ssa.PrimOp.Raise _ => ok none
+                | ssa.PrimOp.FloatFromTerm => ok none
+                | ssa.PrimOp.FloatUnbox => ok none
+                | ssa.PrimOp.FloatBox => ok none
+                | ssa.PrimOp.FloatArith _ => ok none
+                | ssa.PrimOp.FloatArithUnchecked _ => ok none
+                | ssa.PrimOp.FloatCmp _ => ok none
+                | ssa.PrimOp.FloatTrunc _ _ => ok none
+                | ssa.PrimOp.IntBitOp _ => ok none
+                | ssa.PrimOp.Bif _ _ _ => ok none
+                | ssa.PrimOp.CheckTimeout => ok none
+                | ssa.PrimOp.RecvNext => ok none
+                | ssa.PrimOp.RecvTimeout => ok none
+                | ssa.PrimOp.RecvMarkerReserve => ok none
+                | ssa.PrimOp.RecvMarkerBind => ok none
+                | ssa.PrimOp.RecvMarkerUse => ok none
+                | ssa.PrimOp.RecvMarkerClear => ok none
+                | ssa.PrimOp.BsStartMatch => ok none
+                | ssa.PrimOp.BsGetPosition => ok none
+                | ssa.PrimOp.BsSetPosition => ok none
+                | ssa.PrimOp.BsGetTail => ok none
+                | ssa.PrimOp.BsTestTail _ => ok none
+                | ssa.PrimOp.BsTestUnit _ => ok none
+                | ssa.PrimOp.BsEnsureAtLeast i2 i3 =>
+                  match o1 with
+                  | none =>
+                    match i2 with
+                    | 8#uscalar =>
+                      match i3 with
+                      | 1#uscalar =>
+                        let i4 := alloc.vec.Vec.len context
+                        if i4 != 1#usize
+                        then ok none
+                        else
+                          let context1 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+                              context 0#usize
+                          match h.term with
+                          | ssa.SsaTerm.Return _ => ok none
+                          | ssa.SsaTerm.Jump _ _ => ok none
+                          | ssa.SsaTerm.Branch cond then_bb then_args else_bb
+                            else_args =>
+                            let s := alloc.vec.Vec.deref source
+                            let b ← mach.short_binary.single_value s input
+                            if b
+                            then
+                              let s1 := alloc.vec.Vec.deref tested
+                              let b1 ←
+                                mach.short_binary.single_value s1 context1
+                              if b1
+                              then
+                                let s2 := alloc.vec.Vec.deref test
+                                let b2 ←
+                                  mach.short_binary.single_value s2 cond
+                                if b2
+                                then
+                                  let b3 ← alloc.vec.Vec.is_empty then_args
+                                  if b3
+                                  then
+                                    let b4 ← alloc.vec.Vec.is_empty else_args
+                                    if b4
+                                    then
+                                      if loop_cost = 0#u32
+                                      then ok none
+                                      else
+                                        ok (some
+                                          {
+                                            header,
+                                            first := then_bb,
+                                            exit := else_bb,
+                                            context := context1,
+                                            accumulator,
+                                            entry_cost,
+                                            loop_cost
+                                          })
+                                    else ok none
+                                  else ok none
+                                else ok none
+                              else ok none
+                            else ok none
+                          | ssa.SsaTerm.TailCallDirect _ _ => ok none
+                          | ssa.SsaTerm.Raise _ _ => ok none
+                          | ssa.SsaTerm.Unreachable => ok none
+                          | ssa.SsaTerm.Switch _ _ _ _ _ => ok none
+                          | ssa.SsaTerm.TailCallApply _ _ _ => ok none
+                          | ssa.SsaTerm.TailCallFun _ _ => ok none
+                          | ssa.SsaTerm.TailCallBif _ _ _ => ok none
+                      | _ => ok none
+                    | _ => ok none
+                  | some _ => ok none
+                | ssa.PrimOp.BsEnsureExactly _ => ok none
+                | ssa.PrimOp.BsMatchString _ _ => ok none
+                | ssa.PrimOp.BsEqual _ _ => ok none
+                | ssa.PrimOp.BsGet _ _ _ => ok none
+                | ssa.PrimOp.BsSkip _ _ _ => ok none
+                | ssa.PrimOp.BsInitWritable => ok none
+                | ssa.PrimOp.BsCreateBin _ _ => ok none
+                | ssa.PrimOp.NifStart => ok none
+          | ssa.PrimOp.BsGetPosition => ok none
+          | ssa.PrimOp.BsSetPosition => ok none
+          | ssa.PrimOp.BsGetTail => ok none
+          | ssa.PrimOp.BsTestTail _ => ok none
+          | ssa.PrimOp.BsTestUnit _ => ok none
+          | ssa.PrimOp.BsEnsureAtLeast _ _ => ok none
+          | ssa.PrimOp.BsEnsureExactly _ => ok none
+          | ssa.PrimOp.BsMatchString _ _ => ok none
+          | ssa.PrimOp.BsEqual _ _ => ok none
+          | ssa.PrimOp.BsGet _ _ _ => ok none
+          | ssa.PrimOp.BsSkip _ _ _ => ok none
+          | ssa.PrimOp.BsInitWritable => ok none
+          | ssa.PrimOp.BsCreateBin _ _ => ok none
+          | ssa.PrimOp.NifStart => ok none
+      | ssa.SsaInstr.HeapCheck _ => ok none
+      | ssa.SsaInstr.Line _ => ok none
+      | ssa.SsaInstr.ConstLiteral _ _ => ok none
+      | ssa.SsaInstr.MakeFun _ _ _ => ok none
+      | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+      | ssa.SsaInstr.Prim _ _ _ _ => ok none
+
+/-- [beamc_core::mach::short_binary::find_loop]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 45:0-62:1 -/
+def mach.short_binary.find_loop
+  (f : ssa.SsaFunction) : Result (Option mach.short_binary.Loop) := do
+  let i := alloc.vec.Vec.len f.blocks
+  if i < 4#usize
+  then ok none
+  else
+    let i1 := alloc.vec.Vec.len f.param_types
+    if i1 != 2#usize
+    then ok none
+    else
+      let i2 := alloc.vec.Vec.len f.ret_types
+      if i2 != 1#usize
+      then ok none
+      else
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) f.param_types 0#usize
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+        if b
+        then ok none
+        else
+          let vt1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValType) f.param_types 1#usize
+          let b1 ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType vt1 ssa.ValType.Term
+          if b1
+          then ok none
+          else
+            let vt2 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValType) f.ret_types 0#usize
+            let b2 ←
+              core.cmp.PartialEq.ne.trait_default
+                ssa.ValType.Insts.CoreCmpPartialEqValType vt2 ssa.ValType.Term
+            if b2
+            then ok none
+            else
+              let entry ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.SsaBlock) f.blocks 0#usize
+              match entry.term with
+              | ssa.SsaTerm.Return _ => ok none
+              | ssa.SsaTerm.Jump target args =>
+                if target = 0#u32
+                then ok none
+                else
+                  let b3 ←
+                    alloc.vec.partial_eq.PartialEqVec.ne
+                      ssa.ValId.Insts.CoreCmpPartialEqValId args entry.params
+                  if b3
+                  then ok none
+                  else
+                    let o ←
+                      mach.short_binary.entry_cost
+                        { entry with term := (ssa.SsaTerm.Jump target args) }
+                    let cf ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+                    match cf with
+                    | core.ops.control_flow.ControlFlow.Continue val =>
+                      let s := alloc.vec.Vec.deref f.blocks
+                      let i3 ← lift (UScalar.cast .Usize target)
+                      let o1 ←
+                        core.slice.Slice.get
+                          (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+                          s i3
+                      let cf1 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+                      match cf1 with
+                      | core.ops.control_flow.ControlFlow.Continue val1 =>
+                        let o2 ←
+                          mach.short_binary.loop_header val1 target val
+                        let cf2 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o2
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let s1 := alloc.vec.Vec.deref f.blocks
+                          let i4 := val2.exit
+                          let i5 ← lift (UScalar.cast .Usize i4)
+                          let o3 ←
+                            core.slice.Slice.get
+                              (core.slice.index.SliceIndexUsizeSlice
+                              ssa.SsaBlock) s1 i5
+                          let cf3 ←
+                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                              o3
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let b4 ←
+                              mach.short_binary.loop_exit val3 val2.accumulator
+                            if b4
+                            then ok (some val2)
+                            else ok none
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                              mach.short_binary.Loop residual
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            mach.short_binary.Loop residual
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          mach.short_binary.Loop residual
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        mach.short_binary.Loop residual
+              | ssa.SsaTerm.Branch _ _ _ _ _ => ok none
+              | ssa.SsaTerm.TailCallDirect _ _ => ok none
+              | ssa.SsaTerm.Raise _ _ => ok none
+              | ssa.SsaTerm.Unreachable => ok none
+              | ssa.SsaTerm.Switch _ _ _ _ _ => ok none
+              | ssa.SsaTerm.TailCallApply _ _ _ => ok none
+              | ssa.SsaTerm.TailCallFun _ _ => ok none
+              | ssa.SsaTerm.TailCallBif _ _ _ => ok none
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::get]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 131:4-133:5 -/
+def mach.short_binary.Evaluation.get
+  (self : mach.short_binary.Evaluation) (id : ssa.ValId) :
+  Result mach.short_binary.Value
+  := do
+  let i ← lift (UScalar.cast .Usize id)
+  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+    mach.short_binary.Value) self.values i
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::set]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 135:4-137:5 -/
+def mach.short_binary.Evaluation.set
+  (self : mach.short_binary.Evaluation) (id : ssa.ValId)
+  (v : mach.short_binary.Value) :
+  Result mach.short_binary.Evaluation
+  := do
+  let i ← lift (UScalar.cast .Usize id)
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+      mach.short_binary.Value) self.values i
+  let v1 := index_mut_back v
+  ok { self with values := v1 }
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::int]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 139:4-144:5 -/
+def mach.short_binary.Evaluation.int
+  (self : mach.short_binary.Evaluation) (id : ssa.ValId) :
+  Result (Option Std.I64)
+  := do
+  let v ← mach.short_binary.Evaluation.get self id
+  match v with
+  | mach.short_binary.Value.Unknown => ok none
+  | mach.short_binary.Value.Small n => ok (some n)
+  | mach.short_binary.Value.Int n => ok (some n)
+  | mach.short_binary.Value.True => ok none
+  | mach.short_binary.Value.False => ok none
+  | mach.short_binary.Value.Context => ok none
+  | mach.short_binary.Value.Accumulator => ok none
+  | mach.short_binary.Value.Appended _ => ok none
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::compare]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 146:4-156:5 -/
+def mach.short_binary.Evaluation.compare
+  (self : mach.short_binary.Evaluation) (op : ssa.CmpOp) (lhs : ssa.ValId)
+  (rhs : ssa.ValId) :
+  Result (Option mach.short_binary.Value)
+  := do
+  let o ← mach.short_binary.Evaluation.int self lhs
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let o1 ← mach.short_binary.Evaluation.int self rhs
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      match op with
+      | ssa.CmpOp.EqExact =>
+        if val = val1
+        then ok (some mach.short_binary.Value.True)
+        else ok (some mach.short_binary.Value.False)
+      | ssa.CmpOp.NeExact =>
+        if val != val1
+        then ok (some mach.short_binary.Value.True)
+        else ok (some mach.short_binary.Value.False)
+      | ssa.CmpOp.Eq =>
+        if val = val1
+        then ok (some mach.short_binary.Value.True)
+        else ok (some mach.short_binary.Value.False)
+      | ssa.CmpOp.Ne =>
+        if val != val1
+        then ok (some mach.short_binary.Value.True)
+        else ok (some mach.short_binary.Value.False)
+      | ssa.CmpOp.Lt =>
+        if val < val1
+        then ok (some mach.short_binary.Value.True)
+        else ok (some mach.short_binary.Value.False)
+      | ssa.CmpOp.Ge =>
+        if val >= val1
+        then ok (some mach.short_binary.Value.True)
+        else ok (some mach.short_binary.Value.False)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        mach.short_binary.Value residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      mach.short_binary.Value residual
+
+/-- [beamc_core::mach::short_binary::is_byte_append]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 250:0-260:1 -/
+def mach.short_binary.is_byte_append
+  (segments : Slice ssa.BsSegment) : Result Bool := do
+  let i := Slice.len segments
+  if i != 2#usize
+  then ok false
+  else
+    let seed ← Slice.index_usize segments 0#usize
+    let byte ← Slice.index_usize segments 1#usize
+    let b ←
+      ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq seed.kind
+        ssa.BsKind.PrivateAppend
+    if b
+    then
+      let b1 ←
+        ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq byte.kind ssa.BsKind.Integer
+      if b1
+      then
+        if seed.unit = 1#u32
+        then
+          if byte.unit = 1#u32
+          then
+            if seed.flags = 0#u32
+            then
+              if byte.flags = 0#u32
+              then
+                let b2 ← alloc.vec.Vec.is_empty seed.bytes
+                if b2
+                then alloc.vec.Vec.is_empty byte.bytes
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::primitive_two]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 174:4-188:5 -/
+def mach.short_binary.Evaluation.primitive_two
+  (self : mach.short_binary.Evaluation) (op : ssa.PrimOp) (lhs : ssa.ValId)
+  (rhs : ssa.ValId) :
+  Result ((Option mach.short_binary.Value) × mach.short_binary.Evaluation)
+  := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok (none, self)
+  | ssa.PrimOp.IsFunctionArity => ok (none, self)
+  | ssa.PrimOp.TestArity _ => ok (none, self)
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok (none, self)
+  | ssa.PrimOp.IsNativeRecord _ => ok (none, self)
+  | ssa.PrimOp.IsRecordAccessible => ok (none, self)
+  | ssa.PrimOp.Cmp cmp =>
+    let o ← mach.short_binary.Evaluation.compare self cmp lhs rhs
+    ok (o, self)
+  | ssa.PrimOp.HasMapFields => ok (none, self)
+  | ssa.PrimOp.TupleSetElement _ => ok (none, self)
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok (none, self)
+  | ssa.PrimOp.MapGetElements => ok (none, self)
+  | ssa.PrimOp.MapPutAssoc => ok (none, self)
+  | ssa.PrimOp.MapPutExact => ok (none, self)
+  | ssa.PrimOp.PutRecord _ _ _ => ok (none, self)
+  | ssa.PrimOp.GetRecordElements _ => ok (none, self)
+  | ssa.PrimOp.GetRecordField _ _ => ok (none, self)
+  | ssa.PrimOp.GetException => ok (none, self)
+  | ssa.PrimOp.CatchValue => ok (none, self)
+  | ssa.PrimOp.BuildStacktrace => ok (none, self)
+  | ssa.PrimOp.RawRaise => ok (none, self)
+  | ssa.PrimOp.ReRaise => ok (none, self)
+  | ssa.PrimOp.Raise _ => ok (none, self)
+  | ssa.PrimOp.FloatFromTerm => ok (none, self)
+  | ssa.PrimOp.FloatUnbox => ok (none, self)
+  | ssa.PrimOp.FloatBox => ok (none, self)
+  | ssa.PrimOp.FloatArith _ => ok (none, self)
+  | ssa.PrimOp.FloatArithUnchecked _ => ok (none, self)
+  | ssa.PrimOp.FloatCmp _ => ok (none, self)
+  | ssa.PrimOp.FloatTrunc _ _ => ok (none, self)
+  | ssa.PrimOp.IntBitOp ibo =>
+    match ibo with
+    | ssa.IntBitOp.Band =>
+      let o ← mach.short_binary.Evaluation.int self lhs
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let o1 ← mach.short_binary.Evaluation.int self rhs
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let i ← lift (val &&& val1)
+          ok (some (mach.short_binary.Value.Int i), self)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              mach.short_binary.Value residual
+          ok (o2, self)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            mach.short_binary.Value residual
+        ok (o1, self)
+    | ssa.IntBitOp.Bor =>
+      let o ← mach.short_binary.Evaluation.int self lhs
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let o1 ← mach.short_binary.Evaluation.int self rhs
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let i ← lift (val ||| val1)
+          ok (some (mach.short_binary.Value.Int i), self)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              mach.short_binary.Value residual
+          ok (o2, self)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            mach.short_binary.Value residual
+        ok (o1, self)
+    | ssa.IntBitOp.Bxor =>
+      let o ← mach.short_binary.Evaluation.int self lhs
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let o1 ← mach.short_binary.Evaluation.int self rhs
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let i ← lift (val ^^^ val1)
+          ok (some (mach.short_binary.Value.Int i), self)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              mach.short_binary.Value residual
+          ok (o2, self)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            mach.short_binary.Value residual
+        ok (o1, self)
+    | ssa.IntBitOp.Bnot => ok (none, self)
+    | ssa.IntBitOp.Shl _ => ok (none, self)
+    | ssa.IntBitOp.Sar _ => ok (none, self)
+  | ssa.PrimOp.Bif _ _ _ => ok (none, self)
+  | ssa.PrimOp.CheckTimeout => ok (none, self)
+  | ssa.PrimOp.RecvNext => ok (none, self)
+  | ssa.PrimOp.RecvTimeout => ok (none, self)
+  | ssa.PrimOp.RecvMarkerReserve => ok (none, self)
+  | ssa.PrimOp.RecvMarkerBind => ok (none, self)
+  | ssa.PrimOp.RecvMarkerUse => ok (none, self)
+  | ssa.PrimOp.RecvMarkerClear => ok (none, self)
+  | ssa.PrimOp.BsStartMatch => ok (none, self)
+  | ssa.PrimOp.BsGetPosition => ok (none, self)
+  | ssa.PrimOp.BsSetPosition => ok (none, self)
+  | ssa.PrimOp.BsGetTail => ok (none, self)
+  | ssa.PrimOp.BsTestTail _ => ok (none, self)
+  | ssa.PrimOp.BsTestUnit _ => ok (none, self)
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (none, self)
+  | ssa.PrimOp.BsEnsureExactly _ => ok (none, self)
+  | ssa.PrimOp.BsMatchString _ _ => ok (none, self)
+  | ssa.PrimOp.BsEqual _ _ => ok (none, self)
+  | ssa.PrimOp.BsGet bk i i1 =>
+    match bk with
+    | ssa.BsKind.Integer =>
+      match i with
+      | 1#uscalar =>
+        match i1 with
+        | 0#uscalar =>
+          let b ← ssa.ValId.Insts.CoreCmpPartialEqValId.eq lhs self.context
+          if b
+          then
+            if self.read
+            then ok (none, self)
+            else
+              let v ← mach.short_binary.Evaluation.get self rhs
+              let b1 ←
+                mach.short_binary.Value.Insts.CoreCmpPartialEqValue.eq v
+                  (mach.short_binary.Value.Small 8#i64)
+              if b1
+              then
+                let i2 ← lift (UScalar.hcast .I64 self.input)
+                ok (some (mach.short_binary.Value.Small i2),
+                  { self with read := true })
+              else ok (none, self)
+          else ok (none, self)
+        | _ => ok (none, self)
+      | _ => ok (none, self)
+    | ssa.BsKind.Float => ok (none, self)
+    | ssa.BsKind.Binary => ok (none, self)
+    | ssa.BsKind.Utf8 => ok (none, self)
+    | ssa.BsKind.Utf16 => ok (none, self)
+    | ssa.BsKind.Utf32 => ok (none, self)
+    | ssa.BsKind.String => ok (none, self)
+    | ssa.BsKind.Append => ok (none, self)
+    | ssa.BsKind.PrivateAppend => ok (none, self)
+  | ssa.PrimOp.BsSkip _ _ _ => ok (none, self)
+  | ssa.PrimOp.BsInitWritable => ok (none, self)
+  | ssa.PrimOp.BsCreateBin _ _ => ok (none, self)
+  | ssa.PrimOp.NifStart => ok (none, self)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::primitive]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 158:4-172:5 -/
+def mach.short_binary.Evaluation.primitive
+  (self : mach.short_binary.Evaluation) (op : ssa.PrimOp)
+  (args : Slice ssa.ValId) :
+  Result ((Option mach.short_binary.Value) × mach.short_binary.Evaluation)
+  := do
+  let i := Slice.len args
+  if i = 2#usize
+  then
+    let vi ← Slice.index_usize args 0#usize
+    let vi1 ← Slice.index_usize args 1#usize
+    mach.short_binary.Evaluation.primitive_two self op vi vi1
+  else
+    match op with
+    | ssa.PrimOp.TypeTest _ => ok (none, self)
+    | ssa.PrimOp.IsFunctionArity => ok (none, self)
+    | ssa.PrimOp.TestArity _ => ok (none, self)
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok (none, self)
+    | ssa.PrimOp.IsNativeRecord _ => ok (none, self)
+    | ssa.PrimOp.IsRecordAccessible => ok (none, self)
+    | ssa.PrimOp.Cmp _ => ok (none, self)
+    | ssa.PrimOp.HasMapFields => ok (none, self)
+    | ssa.PrimOp.TupleSetElement _ => ok (none, self)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok (none, self)
+    | ssa.PrimOp.MapGetElements => ok (none, self)
+    | ssa.PrimOp.MapPutAssoc => ok (none, self)
+    | ssa.PrimOp.MapPutExact => ok (none, self)
+    | ssa.PrimOp.PutRecord _ _ _ => ok (none, self)
+    | ssa.PrimOp.GetRecordElements _ => ok (none, self)
+    | ssa.PrimOp.GetRecordField _ _ => ok (none, self)
+    | ssa.PrimOp.GetException => ok (none, self)
+    | ssa.PrimOp.CatchValue => ok (none, self)
+    | ssa.PrimOp.BuildStacktrace => ok (none, self)
+    | ssa.PrimOp.RawRaise => ok (none, self)
+    | ssa.PrimOp.ReRaise => ok (none, self)
+    | ssa.PrimOp.Raise _ => ok (none, self)
+    | ssa.PrimOp.FloatFromTerm => ok (none, self)
+    | ssa.PrimOp.FloatUnbox => ok (none, self)
+    | ssa.PrimOp.FloatBox => ok (none, self)
+    | ssa.PrimOp.FloatArith _ => ok (none, self)
+    | ssa.PrimOp.FloatArithUnchecked _ => ok (none, self)
+    | ssa.PrimOp.FloatCmp _ => ok (none, self)
+    | ssa.PrimOp.FloatTrunc _ _ => ok (none, self)
+    | ssa.PrimOp.IntBitOp _ => ok (none, self)
+    | ssa.PrimOp.Bif _ _ _ => ok (none, self)
+    | ssa.PrimOp.CheckTimeout => ok (none, self)
+    | ssa.PrimOp.RecvNext => ok (none, self)
+    | ssa.PrimOp.RecvTimeout => ok (none, self)
+    | ssa.PrimOp.RecvMarkerReserve => ok (none, self)
+    | ssa.PrimOp.RecvMarkerBind => ok (none, self)
+    | ssa.PrimOp.RecvMarkerUse => ok (none, self)
+    | ssa.PrimOp.RecvMarkerClear => ok (none, self)
+    | ssa.PrimOp.BsStartMatch => ok (none, self)
+    | ssa.PrimOp.BsGetPosition => ok (none, self)
+    | ssa.PrimOp.BsSetPosition => ok (none, self)
+    | ssa.PrimOp.BsGetTail => ok (none, self)
+    | ssa.PrimOp.BsTestTail _ => ok (none, self)
+    | ssa.PrimOp.BsTestUnit _ => ok (none, self)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (none, self)
+    | ssa.PrimOp.BsEnsureExactly _ => ok (none, self)
+    | ssa.PrimOp.BsMatchString _ _ => ok (none, self)
+    | ssa.PrimOp.BsEqual _ _ => ok (none, self)
+    | ssa.PrimOp.BsGet _ _ _ => ok (none, self)
+    | ssa.PrimOp.BsSkip _ _ _ => ok (none, self)
+    | ssa.PrimOp.BsInitWritable => ok (none, self)
+    | ssa.PrimOp.BsCreateBin i1 segments =>
+      match i1 with
+      | 8#uscalar =>
+        let i2 := Slice.len args
+        if i2 != 4#usize
+        then ok (none, self)
+        else
+          let s := alloc.vec.Vec.deref segments
+          let b ← mach.short_binary.is_byte_append s
+          if b
+          then
+            let vi ← Slice.index_usize args 0#usize
+            let v ← mach.short_binary.Evaluation.get self vi
+            let b1 ←
+              core.cmp.PartialEq.ne.trait_default
+                mach.short_binary.Value.Insts.CoreCmpPartialEqValue v
+                mach.short_binary.Value.Accumulator
+            if b1
+            then ok (none, self)
+            else
+              let vi1 ← Slice.index_usize args 3#usize
+              let v1 ← mach.short_binary.Evaluation.get self vi1
+              let b2 ←
+                core.cmp.PartialEq.ne.trait_default
+                  mach.short_binary.Value.Insts.CoreCmpPartialEqValue v1
+                  (mach.short_binary.Value.Small 8#i64)
+              if b2
+              then ok (none, self)
+              else
+                if self.read
+                then
+                  if self.wrote
+                  then ok (none, self)
+                  else
+                    let vi2 ← Slice.index_usize args 2#usize
+                    let v2 ← mach.short_binary.Evaluation.get self vi2
+                    match v2 with
+                    | mach.short_binary.Value.Unknown => ok (none, self)
+                    | mach.short_binary.Value.Small value =>
+                      let i3 ← lift (IScalar.hcast .U8 value)
+                      ok (some (mach.short_binary.Value.Appended i3),
+                        { self with wrote := true })
+                    | mach.short_binary.Value.Int _ => ok (none, self)
+                    | mach.short_binary.Value.True => ok (none, self)
+                    | mach.short_binary.Value.False => ok (none, self)
+                    | mach.short_binary.Value.Context => ok (none, self)
+                    | mach.short_binary.Value.Accumulator => ok (none, self)
+                    | mach.short_binary.Value.Appended _ => ok (none, self)
+                else ok (none, self)
+          else ok (none, self)
+      | _ => ok (none, self)
+    | ssa.PrimOp.NifStart => ok (none, self)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::instruction]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 190:4-229:5 -/
+def mach.short_binary.Evaluation.instruction
+  (self : mach.short_binary.Evaluation) (ins : ssa.SsaInstr) :
+  Result ((Option Unit) × mach.short_binary.Evaluation)
+  := do
+  if self.wrote
+  then
+    let b ←
+      match ins with
+      | ssa.SsaInstr.ConstSmall _ _ => ok false
+      | ssa.SsaInstr.ConstAtom _ _ => ok false
+      | ssa.SsaInstr.ConstNil _ => ok false
+      | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+      | ssa.SsaInstr.BoxI64 _ _ => ok false
+      | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+      | ssa.SsaInstr.Add _ _ _ _ => ok false
+      | ssa.SsaInstr.Sub _ _ _ _ => ok false
+      | ssa.SsaInstr.Mul _ _ _ _ => ok false
+      | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+      | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+      | ssa.SsaInstr.CmpEq _ _ _ => ok false
+      | ssa.SsaInstr.CmpLt _ _ _ => ok false
+      | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+      | ssa.SsaInstr.TupleGet _ _ _ => ok false
+      | ssa.SsaInstr.MakeCons _ _ _ => ok false
+      | ssa.SsaInstr.ConsHead _ _ => ok false
+      | ssa.SsaInstr.ConsTail _ _ => ok false
+      | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+      | ssa.SsaInstr.Send _ _ _ _ => ok false
+      | ssa.SsaInstr.RecvPeek _ _ => ok false
+      | ssa.SsaInstr.RecvWait _ _ => ok false
+      | ssa.SsaInstr.RecvRemove => ok false
+      | ssa.SsaInstr.RedsCheck _ => ok false
+      | ssa.SsaInstr.HeapCheck _ => ok false
+      | ssa.SsaInstr.Line _ => ok true
+      | ssa.SsaInstr.ConstLiteral _ _ => ok false
+      | ssa.SsaInstr.MakeFun _ _ _ => ok false
+      | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+      | ssa.SsaInstr.Prim _ _ _ _ => ok false
+    if b
+    then
+      match ins with
+      | ssa.SsaInstr.ConstSmall dst val =>
+        let o ← beamc_core.abi.encode_small val
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let self1 ←
+            mach.short_binary.Evaluation.set self dst
+              (mach.short_binary.Value.Small val)
+          ok (some (), self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o1, self)
+      | ssa.SsaInstr.ConstAtom _ _ => ok (some (), self)
+      | ssa.SsaInstr.ConstNil _ => ok (none, self)
+      | ssa.SsaInstr.ConstFloatBits _ _ => ok (none, self)
+      | ssa.SsaInstr.BoxI64 dst src =>
+        let o ← mach.short_binary.Evaluation.int self src
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let o1 ← beamc_core.abi.encode_small val
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let self1 ←
+              mach.short_binary.Evaluation.set self dst
+                (mach.short_binary.Value.Small val)
+            ok (some (), self1)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o2 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o2, self)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o1, self)
+      | ssa.SsaInstr.UnboxI64 dst src _ =>
+        let v ← mach.short_binary.Evaluation.get self src
+        match v with
+        | mach.short_binary.Value.Unknown => ok (none, self)
+        | mach.short_binary.Value.Small n =>
+          let self1 ←
+            mach.short_binary.Evaluation.set self dst
+              (mach.short_binary.Value.Int n)
+          ok (some (), self1)
+        | mach.short_binary.Value.Int _ => ok (none, self)
+        | mach.short_binary.Value.True => ok (none, self)
+        | mach.short_binary.Value.False => ok (none, self)
+        | mach.short_binary.Value.Context => ok (none, self)
+        | mach.short_binary.Value.Accumulator => ok (none, self)
+        | mach.short_binary.Value.Appended _ => ok (none, self)
+      | ssa.SsaInstr.Add dst lhs rhs o =>
+        match o with
+        | none =>
+          let o1 ← mach.short_binary.Evaluation.int self lhs
+          let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let o2 ← mach.short_binary.Evaluation.int self rhs
+            let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+            match cf1 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let o3 ← lift (I64.checked_add val val1)
+              let cf2 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val2 =>
+                let self1 ←
+                  mach.short_binary.Evaluation.set self dst
+                    (mach.short_binary.Value.Int val2)
+                ok (some (), self1)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let o4 ←
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    Unit residual
+                ok (o4, self)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o3 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o3, self)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o2 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o2, self)
+        | some _ => ok (none, self)
+      | ssa.SsaInstr.Sub dst lhs rhs o =>
+        match o with
+        | none =>
+          let o1 ← mach.short_binary.Evaluation.int self lhs
+          let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let o2 ← mach.short_binary.Evaluation.int self rhs
+            let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+            match cf1 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let o3 ← lift (I64.checked_sub val val1)
+              let cf2 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val2 =>
+                let self1 ←
+                  mach.short_binary.Evaluation.set self dst
+                    (mach.short_binary.Value.Int val2)
+                ok (some (), self1)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let o4 ←
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    Unit residual
+                ok (o4, self)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o3 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o3, self)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o2 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o2, self)
+        | some _ => ok (none, self)
+      | ssa.SsaInstr.Mul _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.IntDiv _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.IntRem _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.CmpEq dst lhs rhs =>
+        let o ←
+          mach.short_binary.Evaluation.compare self ssa.CmpOp.Eq lhs rhs
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let self1 ← mach.short_binary.Evaluation.set self dst val
+          ok (some (), self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o1, self)
+      | ssa.SsaInstr.CmpLt dst lhs rhs =>
+        let o ←
+          mach.short_binary.Evaluation.compare self ssa.CmpOp.Lt lhs rhs
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let self1 ← mach.short_binary.Evaluation.set self dst val
+          ok (some (), self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o1, self)
+      | ssa.SsaInstr.MakeTuple _ _ _ => ok (none, self)
+      | ssa.SsaInstr.TupleGet _ _ _ => ok (none, self)
+      | ssa.SsaInstr.MakeCons _ _ _ => ok (none, self)
+      | ssa.SsaInstr.ConsHead _ _ => ok (none, self)
+      | ssa.SsaInstr.ConsTail _ _ => ok (none, self)
+      | ssa.SsaInstr.CallDirect _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.Send _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.RecvPeek _ _ => ok (none, self)
+      | ssa.SsaInstr.RecvWait _ _ => ok (none, self)
+      | ssa.SsaInstr.RecvRemove => ok (none, self)
+      | ssa.SsaInstr.RedsCheck _ => ok (none, self)
+      | ssa.SsaInstr.HeapCheck _ => ok (some (), self)
+      | ssa.SsaInstr.Line _ => ok (some (), self)
+      | ssa.SsaInstr.ConstLiteral _ _ => ok (none, self)
+      | ssa.SsaInstr.MakeFun _ _ _ => ok (none, self)
+      | ssa.SsaInstr.CallFun _ _ _ _ => ok (none, self)
+      | ssa.SsaInstr.Prim dsts op args o =>
+        match o with
+        | none =>
+          let i := alloc.vec.Vec.len dsts
+          if i != 1#usize
+          then ok (none, self)
+          else
+            let dst ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValId) dsts 0#usize
+            let s := alloc.vec.Vec.deref args
+            let (o1, self1) ←
+              mach.short_binary.Evaluation.primitive self op s
+            let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue val =>
+              let self2 ← mach.short_binary.Evaluation.set self1 dst val
+              ok (some (), self2)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o2 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o2, self1)
+        | some _ => ok (none, self)
+    else ok (none, self)
+  else
+    match ins with
+    | ssa.SsaInstr.ConstSmall dst val =>
+      let o ← beamc_core.abi.encode_small val
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let self1 ←
+          mach.short_binary.Evaluation.set self dst
+            (mach.short_binary.Value.Small val)
+        ok (some (), self1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            Unit residual
+        ok (o1, self)
+    | ssa.SsaInstr.ConstAtom _ _ => ok (some (), self)
+    | ssa.SsaInstr.ConstNil _ => ok (none, self)
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok (none, self)
+    | ssa.SsaInstr.BoxI64 dst src =>
+      let o ← mach.short_binary.Evaluation.int self src
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let o1 ← beamc_core.abi.encode_small val
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let self1 ←
+            mach.short_binary.Evaluation.set self dst
+              (mach.short_binary.Value.Small val)
+          ok (some (), self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o2, self)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            Unit residual
+        ok (o1, self)
+    | ssa.SsaInstr.UnboxI64 dst src _ =>
+      let v ← mach.short_binary.Evaluation.get self src
+      match v with
+      | mach.short_binary.Value.Unknown => ok (none, self)
+      | mach.short_binary.Value.Small n =>
+        let self1 ←
+          mach.short_binary.Evaluation.set self dst
+            (mach.short_binary.Value.Int n)
+        ok (some (), self1)
+      | mach.short_binary.Value.Int _ => ok (none, self)
+      | mach.short_binary.Value.True => ok (none, self)
+      | mach.short_binary.Value.False => ok (none, self)
+      | mach.short_binary.Value.Context => ok (none, self)
+      | mach.short_binary.Value.Accumulator => ok (none, self)
+      | mach.short_binary.Value.Appended _ => ok (none, self)
+    | ssa.SsaInstr.Add dst lhs rhs o =>
+      match o with
+      | none =>
+        let o1 ← mach.short_binary.Evaluation.int self lhs
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let o2 ← mach.short_binary.Evaluation.int self rhs
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let o3 ← lift (I64.checked_add val val1)
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let self1 ←
+                mach.short_binary.Evaluation.set self dst
+                  (mach.short_binary.Value.Int val2)
+              ok (some (), self1)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o4 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o4, self)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o3 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o3, self)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o2, self)
+      | some _ => ok (none, self)
+    | ssa.SsaInstr.Sub dst lhs rhs o =>
+      match o with
+      | none =>
+        let o1 ← mach.short_binary.Evaluation.int self lhs
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let o2 ← mach.short_binary.Evaluation.int self rhs
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let o3 ← lift (I64.checked_sub val val1)
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let self1 ←
+                mach.short_binary.Evaluation.set self dst
+                  (mach.short_binary.Value.Int val2)
+              ok (some (), self1)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o4 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o4, self)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o3 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o3, self)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Unit residual
+          ok (o2, self)
+      | some _ => ok (none, self)
+    | ssa.SsaInstr.Mul _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.CmpEq dst lhs rhs =>
+      let o ← mach.short_binary.Evaluation.compare self ssa.CmpOp.Eq lhs rhs
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let self1 ← mach.short_binary.Evaluation.set self dst val
+        ok (some (), self1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            Unit residual
+        ok (o1, self)
+    | ssa.SsaInstr.CmpLt dst lhs rhs =>
+      let o ← mach.short_binary.Evaluation.compare self ssa.CmpOp.Lt lhs rhs
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let self1 ← mach.short_binary.Evaluation.set self dst val
+        ok (some (), self1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            Unit residual
+        ok (o1, self)
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok (none, self)
+    | ssa.SsaInstr.TupleGet _ _ _ => ok (none, self)
+    | ssa.SsaInstr.MakeCons _ _ _ => ok (none, self)
+    | ssa.SsaInstr.ConsHead _ _ => ok (none, self)
+    | ssa.SsaInstr.ConsTail _ _ => ok (none, self)
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.Send _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.RecvPeek _ _ => ok (none, self)
+    | ssa.SsaInstr.RecvWait _ _ => ok (none, self)
+    | ssa.SsaInstr.RecvRemove => ok (none, self)
+    | ssa.SsaInstr.RedsCheck _ => ok (none, self)
+    | ssa.SsaInstr.HeapCheck _ => ok (some (), self)
+    | ssa.SsaInstr.Line _ => ok (some (), self)
+    | ssa.SsaInstr.ConstLiteral _ _ => ok (none, self)
+    | ssa.SsaInstr.MakeFun _ _ _ => ok (none, self)
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok (none, self)
+    | ssa.SsaInstr.Prim dsts op args o =>
+      match o with
+      | none =>
+        let i := alloc.vec.Vec.len dsts
+        if i != 1#usize
+        then ok (none, self)
+        else
+          let dst ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) dsts 0#usize
+          let s := alloc.vec.Vec.deref args
+          let (o1, self1) ← mach.short_binary.Evaluation.primitive self op s
+          let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let self2 ← mach.short_binary.Evaluation.set self1 dst val
+            ok (some (), self2)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o2 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o2, self1)
+      | some _ => ok (none, self)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::bind]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 237:8-240:9 -/
+@[rust_loop_body]
+def mach.short_binary.Evaluation.bind_loop0.body
+  (self : mach.short_binary.Evaluation) (args : Slice ssa.ValId)
+  (incoming : alloc.vec.Vec mach.short_binary.Value) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.short_binary.Value) × Std.Usize)
+    (alloc.vec.Vec mach.short_binary.Value))
+  := do
+  let i1 := Slice.len args
+  if i < i1
+  then
+    let vi ← Slice.index_usize args i
+    let v ← mach.short_binary.Evaluation.get self vi
+    let incoming1 ← alloc.vec.Vec.push incoming v
+    let i2 ← i + 1#usize
+    ok (cont (incoming1, i2))
+  else ok (done incoming)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::bind]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 237:8-240:9 -/
+@[rust_loop]
+def mach.short_binary.Evaluation.bind_loop0
+  (self : mach.short_binary.Evaluation) (args : Slice ssa.ValId)
+  (incoming : alloc.vec.Vec mach.short_binary.Value) (i : Std.Usize) :
+  Result (alloc.vec.Vec mach.short_binary.Value)
+  := do
+  loop
+    (fun (incoming1, i1) => mach.short_binary.Evaluation.bind_loop0.body self
+      args incoming1 i1)
+    (incoming, i)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::bind]: loop body 1:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 242:8-245:9 -/
+@[rust_loop_body]
+def mach.short_binary.Evaluation.bind_loop1.body
+  (v : alloc.vec.Vec ssa.ValId) (args : Slice ssa.ValId)
+  (incoming : alloc.vec.Vec mach.short_binary.Value)
+  (self : mach.short_binary.Evaluation) (i : Std.Usize) :
+  Result (ControlFlow (mach.short_binary.Evaluation × Std.Usize)
+    mach.short_binary.Evaluation)
+  := do
+  let i1 := Slice.len args
+  if i < i1
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) v i
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.short_binary.Value) incoming i
+    let self1 ← mach.short_binary.Evaluation.set self vi v1
+    let i2 ← i + 1#usize
+    ok (cont (self1, i2))
+  else ok (done self)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::bind]: loop 1:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 242:8-245:9 -/
+@[rust_loop]
+def mach.short_binary.Evaluation.bind_loop1
+  (self : mach.short_binary.Evaluation) (v : alloc.vec.Vec ssa.ValId)
+  (args : Slice ssa.ValId) (incoming : alloc.vec.Vec mach.short_binary.Value)
+  (i : Std.Usize) :
+  Result mach.short_binary.Evaluation
+  := do
+  loop
+    (fun (self1, i1) => mach.short_binary.Evaluation.bind_loop1.body v args
+      incoming self1 i1)
+    (self, i)
+
+/-- [beamc_core::mach::short_binary::{beamc_core::mach::short_binary::Evaluation}::bind]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 231:4-247:5 -/
+def mach.short_binary.Evaluation.bind
+  (self : mach.short_binary.Evaluation) (block : ssa.SsaBlock)
+  (args : Slice ssa.ValId) :
+  Result ((Option Unit) × mach.short_binary.Evaluation)
+  := do
+  let i := alloc.vec.Vec.len block.params
+  let i1 := Slice.len args
+  if i != i1
+  then ok (none, self)
+  else
+    let i2 := Slice.len args
+    let incoming := alloc.vec.Vec.with_capacity mach.short_binary.Value i2
+    let incoming1 ←
+      mach.short_binary.Evaluation.bind_loop0 self args incoming 0#usize
+    let self1 ←
+      mach.short_binary.Evaluation.bind_loop1 self block.params args incoming1
+        0#usize
+    ok (some (), self1)
+
+/-- [beamc_core::mach::short_binary::run_instructions]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 264:4-269:1 -/
+@[rust_loop_body]
+def mach.short_binary.run_instructions_loop.body
+  (instrs : Slice ssa.SsaInstr) (eval : mach.short_binary.Evaluation)
+  (i : Std.Usize) :
+  Result (ControlFlow (mach.short_binary.Evaluation × Std.Usize) ((Option
+    Unit) × mach.short_binary.Evaluation))
+  := do
+  let i1 := Slice.len instrs
+  if i < i1
+  then
+    let si ← Slice.index_usize instrs i
+    let (o, eval1) ← mach.short_binary.Evaluation.instruction eval si
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let i2 ← i + 1#usize
+      ok (cont (eval1, i2))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let o1 ←
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          Unit residual
+      ok (done (o1, eval1))
+  else ok (done (some (), eval))
+
+/-- [beamc_core::mach::short_binary::run_instructions]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 264:4-269:1 -/
+@[rust_loop]
+def mach.short_binary.run_instructions_loop
+  (eval : mach.short_binary.Evaluation) (instrs : Slice ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result ((Option Unit) × mach.short_binary.Evaluation)
+  := do
+  loop
+    (fun (eval1, i1) => mach.short_binary.run_instructions_loop.body instrs
+      eval1 i1)
+    (eval, i)
+
+/-- [beamc_core::mach::short_binary::run_instructions]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 262:0-269:1 -/
+@[reducible]
+def mach.short_binary.run_instructions
+  (eval : mach.short_binary.Evaluation) (instrs : Slice ssa.SsaInstr) :
+  Result ((Option Unit) × mach.short_binary.Evaluation)
+  := do
+  mach.short_binary.run_instructions_loop eval instrs 0#usize
+
+/-- [beamc_core::mach::short_binary::next_edge]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 289:0-303:1 -/
+def mach.short_binary.next_edge
+  (eval : mach.short_binary.Evaluation) (term : ssa.SsaTerm) :
+  Result (Option (ssa.BlockId × (alloc.vec.Vec ssa.ValId)))
+  := do
+  match term with
+  | ssa.SsaTerm.Return _ => ok none
+  | ssa.SsaTerm.Jump target args =>
+    let v ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+    ok (some (target, v))
+  | ssa.SsaTerm.Branch cond then_bb then_args else_bb else_args =>
+    if eval.wrote
+    then ok none
+    else
+      let v ← mach.short_binary.Evaluation.get eval cond
+      let b ←
+        mach.short_binary.Value.Insts.CoreCmpPartialEqValue.eq v
+          mach.short_binary.Value.True
+      if b
+      then
+        let v1 ←
+          alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone then_args
+        ok (some (then_bb, v1))
+      else
+        let b1 ←
+          mach.short_binary.Value.Insts.CoreCmpPartialEqValue.eq v
+            mach.short_binary.Value.False
+        if b1
+        then
+          let v1 ←
+            alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone else_args
+          ok (some (else_bb, v1))
+        else ok none
+  | ssa.SsaTerm.TailCallDirect _ _ => ok none
+  | ssa.SsaTerm.Raise _ _ => ok none
+  | ssa.SsaTerm.Unreachable => ok none
+  | ssa.SsaTerm.Switch _ _ _ _ _ => ok none
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok none
+  | ssa.SsaTerm.TailCallFun _ _ => ok none
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok none
+
+/-- [beamc_core::mach::short_binary::step]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 271:0-287:1 -/
+def mach.short_binary.step
+  (eval : mach.short_binary.Evaluation) (f : ssa.SsaFunction)
+  (block : ssa.BlockId) :
+  Result ((Option (ssa.BlockId × (Option Std.U8))) ×
+    mach.short_binary.Evaluation)
+  := do
+  let s := alloc.vec.Vec.deref f.blocks
+  let i ← lift (UScalar.cast .Usize block)
+  let o ←
+    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) s
+      i
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let s1 := alloc.vec.Vec.deref val.instrs
+    let (o1, eval1) ← mach.short_binary.run_instructions eval s1
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let o2 ← mach.short_binary.next_edge eval1 val.term
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let (target, args) := val1
+        if eval1.wrote
+        then
+          let i1 := alloc.vec.Vec.len args
+          if i1 != 2#usize
+          then ok (none, eval1)
+          else
+            let vi ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValId) args 1#usize
+            let v ← mach.short_binary.Evaluation.get eval1 vi
+            match v with
+            | mach.short_binary.Value.Unknown => ok (none, eval1)
+            | mach.short_binary.Value.Small _ => ok (none, eval1)
+            | mach.short_binary.Value.Int _ => ok (none, eval1)
+            | mach.short_binary.Value.True => ok (none, eval1)
+            | mach.short_binary.Value.False => ok (none, eval1)
+            | mach.short_binary.Value.Context => ok (none, eval1)
+            | mach.short_binary.Value.Accumulator => ok (none, eval1)
+            | mach.short_binary.Value.Appended byte =>
+              let vi1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) args 0#usize
+              let v1 ← mach.short_binary.Evaluation.get eval1 vi1
+              let b ←
+                core.cmp.PartialEq.ne.trait_default
+                  mach.short_binary.Value.Insts.CoreCmpPartialEqValue v1
+                  mach.short_binary.Value.Context
+              if b
+              then ok (none, eval1)
+              else ok (some (target, some byte), eval1)
+        else
+          let s2 := alloc.vec.Vec.deref f.blocks
+          let i1 ← lift (UScalar.cast .Usize target)
+          let o3 ←
+            core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaBlock) s2 i1
+          let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let s3 := alloc.vec.Vec.deref args
+            let (o4, eval2) ← mach.short_binary.Evaluation.bind eval1 val2 s3
+            let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+            match cf4 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (some (target, none), eval2)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o5 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  (ssa.BlockId × (Option Std.U8)) residual
+              ok (o5, eval2)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o4 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (ssa.BlockId × (Option Std.U8)) residual
+            ok (o4, eval1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o3 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (ssa.BlockId × (Option Std.U8)) residual
+        ok (o3, eval1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let o2 ←
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (ssa.BlockId × (Option Std.U8)) residual
+      ok (o2, eval1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let o1 ←
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (ssa.BlockId × (Option Std.U8)) residual
+    ok (o1, eval)
+
+/-- [beamc_core::mach::short_binary::evaluate_body]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 338:4-347:5 -/
+@[rust_loop_body]
+def mach.short_binary.evaluate_body_loop.body
+  (f : ssa.SsaFunction) (bi : ssa.BlockId)
+  (eval : mach.short_binary.Evaluation) (block : ssa.BlockId)
+  (result : Option Std.U8) (steps : Std.Usize) :
+  Result (ControlFlow (mach.short_binary.Evaluation × ssa.BlockId × (Option
+    Std.U8) × Std.Usize) (mach.short_binary.Evaluation × ssa.BlockId ×
+    (Option Std.U8)))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if steps < i
+  then
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.BlockId.Insts.CoreCmpPartialEqBlockId block bi
+    if b
+    then
+      if block != 0#u32
+      then
+        let (o, eval1) ← mach.short_binary.step eval f block
+        match o with
+        | none =>
+          let steps1 := alloc.vec.Vec.len f.blocks
+          ok (cont (eval1, block, result, steps1))
+        | some p =>
+          let (next, written) := p
+          let b1 := core.option.Option.is_some written
+          if b1
+          then
+            let steps1 := alloc.vec.Vec.len f.blocks
+            ok (cont (eval1, next, written, steps1))
+          else
+            let steps1 ← steps + 1#usize
+            ok (cont (eval1, next, written, steps1))
+      else ok (done (eval, block, result))
+    else ok (done (eval, block, result))
+  else ok (done (eval, block, result))
+
+/-- [beamc_core::mach::short_binary::evaluate_body]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 338:4-347:5 -/
+@[rust_loop]
+def mach.short_binary.evaluate_body_loop
+  (eval : mach.short_binary.Evaluation) (f : ssa.SsaFunction)
+  (bi : ssa.BlockId) (block : ssa.BlockId) (result : Option Std.U8)
+  (steps : Std.Usize) :
+  Result (mach.short_binary.Evaluation × ssa.BlockId × (Option Std.U8))
+  := do
+  loop
+    (fun (eval1, block1, result1, steps1) =>
+      mach.short_binary.evaluate_body_loop.body f bi eval1 block1 result1
+      steps1)
+    (eval, block, result, steps)
+
+/-- [beamc_core::mach::short_binary::evaluate_body]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 334:0-349:1 -/
+def mach.short_binary.evaluate_body
+  (eval : mach.short_binary.Evaluation) (f : ssa.SsaFunction)
+  (shape : mach.short_binary.Loop) :
+  Result ((Option Std.U8) × mach.short_binary.Evaluation)
+  := do
+  let (eval1, block, result) ←
+    mach.short_binary.evaluate_body_loop eval f shape.header shape.first none
+      0#usize
+  let b ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq block shape.header
+  if b
+  then ok (result, eval1)
+  else ok (none, eval1)
+
+/-- [beamc_core::mach::short_binary::initialize_values]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 324:4-330:5 -/
+@[rust_loop_body]
+def mach.short_binary.initialize_values_loop.body
+  (instrs : Slice ssa.SsaInstr) (eval : mach.short_binary.Evaluation)
+  (i : Std.Usize) (valid : Bool) :
+  Result (ControlFlow (mach.short_binary.Evaluation × Std.Usize × Bool)
+    (mach.short_binary.Evaluation × Bool))
+  := do
+  if valid
+  then
+    let i1 := Slice.len instrs
+    if i < i1
+    then
+      let si ← Slice.index_usize instrs i
+      let (eval1, valid1) ←
+        match si with
+        | ssa.SsaInstr.ConstSmall dst val =>
+          do
+          let o ← beamc_core.abi.encode_small val
+          let valid2 := core.option.Option.is_some o
+          let eval2 ←
+            mach.short_binary.Evaluation.set eval dst
+              (mach.short_binary.Value.Small val)
+          ok (eval2, valid2)
+        | ssa.SsaInstr.ConstAtom _ _ => ok (eval, valid)
+        | ssa.SsaInstr.ConstNil _ => ok (eval, valid)
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok (eval, valid)
+        | ssa.SsaInstr.BoxI64 _ _ => ok (eval, valid)
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.Add _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.Sub _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.Mul _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.CmpEq _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.CmpLt _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.TupleGet _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.MakeCons _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.ConsHead _ _ => ok (eval, valid)
+        | ssa.SsaInstr.ConsTail _ _ => ok (eval, valid)
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.Send _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.RecvPeek _ _ => ok (eval, valid)
+        | ssa.SsaInstr.RecvWait _ _ => ok (eval, valid)
+        | ssa.SsaInstr.RecvRemove => ok (eval, valid)
+        | ssa.SsaInstr.RedsCheck _ => ok (eval, valid)
+        | ssa.SsaInstr.HeapCheck _ => ok (eval, valid)
+        | ssa.SsaInstr.Line _ => ok (eval, valid)
+        | ssa.SsaInstr.ConstLiteral _ _ => ok (eval, valid)
+        | ssa.SsaInstr.MakeFun _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok (eval, valid)
+        | ssa.SsaInstr.Prim _ _ _ _ => ok (eval, valid)
+      let i2 ← i + 1#usize
+      ok (cont (eval1, i2, valid1))
+    else ok (done (eval, valid))
+  else ok (done (eval, valid))
+
+/-- [beamc_core::mach::short_binary::initialize_values]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 324:4-330:5 -/
+@[rust_loop]
+def mach.short_binary.initialize_values_loop
+  (eval : mach.short_binary.Evaluation) (instrs : Slice ssa.SsaInstr)
+  (i : Std.Usize) (valid : Bool) :
+  Result (mach.short_binary.Evaluation × Bool)
+  := do
+  loop
+    (fun (eval1, i1, valid1) => mach.short_binary.initialize_values_loop.body
+      instrs eval1 i1 valid1)
+    (eval, i, valid)
+
+/-- [beamc_core::mach::short_binary::initialize_values]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 321:0-332:1 -/
+def mach.short_binary.initialize_values
+  (eval : mach.short_binary.Evaluation) (instrs : Slice ssa.SsaInstr) :
+  Result ((Option Unit) × mach.short_binary.Evaluation)
+  := do
+  let (eval1, valid) ←
+    mach.short_binary.initialize_values_loop eval instrs 0#usize true
+  if valid
+  then ok (some (), eval1)
+  else ok (none, eval1)
+
+/-- [beamc_core::mach::short_binary::mapped_byte]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 305:0-319:1 -/
+def mach.short_binary.mapped_byte
+  (f : ssa.SsaFunction) (shape : mach.short_binary.Loop) (input : Std.U8) :
+  Result (Option Std.U8)
+  := do
+  let i := alloc.vec.Vec.len f.val_types
+  let values ←
+    alloc.vec.Vec.resize mach.short_binary.Value.Insts.CoreCloneClone
+      (alloc.vec.Vec.new mach.short_binary.Value) i
+      mach.short_binary.Value.Unknown
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks 0#usize
+  let s := alloc.vec.Vec.deref sb.instrs
+  let (o, eval) ←
+    mach.short_binary.initialize_values
+      { values, input, context := shape.context, read := false, wrote := false
+      } s
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let eval1 ←
+      mach.short_binary.Evaluation.set eval shape.context
+        mach.short_binary.Value.Context
+    let eval2 ←
+      mach.short_binary.Evaluation.set eval1 shape.accumulator
+        mach.short_binary.Value.Accumulator
+    let (o1, _) ← mach.short_binary.evaluate_body eval2 f shape
+    ok o1
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      Std.U8 residual
+
+/-- [beamc_core::mach::short_binary::runs]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 354:4-369:1 -/
+@[rust_loop_body]
+def mach.short_binary.runs_loop.body
+  (f : ssa.SsaFunction) (shape : mach.short_binary.Loop)
+  (result : alloc.vec.Vec mach.short_binary.Run) (i : Std.U16) :
+  Result (ControlFlow ((alloc.vec.Vec mach.short_binary.Run) × Std.U16)
+    (Option (alloc.vec.Vec mach.short_binary.Run)))
+  := do
+  if i < 256#u16
+  then
+    let input ← lift (UScalar.cast .U8 i)
+    let o ← mach.short_binary.mapped_byte f shape input
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let delta ← lift (core.num.U8.wrapping_sub val input)
+      let len := alloc.vec.Vec.len result
+      let result1 ←
+        if len > 0#usize
+        then
+          do
+          let i1 ← len - 1#usize
+          let r ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              mach.short_binary.Run) result i1
+          if r.delta = delta
+          then
+            let (r1, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                mach.short_binary.Run) result i1
+            ok (index_mut_back { r1 with last := input })
+          else
+            alloc.vec.Vec.push result ({ last := input, delta } :
+              mach.short_binary.Run)
+        else
+          alloc.vec.Vec.push result ({ last := input, delta } :
+            mach.short_binary.Run)
+      let i1 := alloc.vec.Vec.len result1
+      if i1 > mach.short_binary.MAX_RUNS
+      then ok (done none)
+      else let i2 ← i + 1#u16
+           ok (cont (result1, i2))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let o1 ←
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec mach.short_binary.Run) residual
+      ok (done o1)
+  else ok (done (some result))
+
+/-- [beamc_core::mach::short_binary::runs]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 354:4-369:1 -/
+@[rust_loop]
+def mach.short_binary.runs_loop
+  (f : ssa.SsaFunction) (shape : mach.short_binary.Loop)
+  (result : alloc.vec.Vec mach.short_binary.Run) (i : Std.U16) :
+  Result (Option (alloc.vec.Vec mach.short_binary.Run))
+  := do
+  loop
+    (fun (result1, i1) => mach.short_binary.runs_loop.body f shape result1 i1)
+    (result, i)
+
+/-- [beamc_core::mach::short_binary::runs]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 351:0-369:1 -/
+@[reducible]
+def mach.short_binary.runs
+  (f : ssa.SsaFunction) (shape : mach.short_binary.Loop) :
+  Result (Option (alloc.vec.Vec mach.short_binary.Run))
+  := do
+  mach.short_binary.runs_loop f shape (alloc.vec.Vec.new mach.short_binary.Run)
+    0#u16
+
+/-- [beamc_core::mach::short_binary::scratch]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 378:0-384:1 -/
+def mach.short_binary.scratch
+  (s : mach.Sel) (input : Std.U8) (seed : Std.U8) :
+  Result (core.result.Result mach.short_binary.Registers BeamcCore.Opt.CompileError)
+  := do
+  let s1 ← lift (Array.to_slice (Std.Array.empty ssa.ValId))
+  let s2 ← lift (Array.to_slice (Array.make 2#usize [ input, seed ]))
+  let r ← mach.hot_path.call_scratch s s1 s2
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let s3 ← lift (Array.to_slice (Std.Array.empty ssa.ValId))
+    let s4 ← lift (Array.to_slice (Array.make 3#usize [ input, seed, val ]))
+    let r1 ← mach.hot_path.call_scratch s s3 s4
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let s5 ← lift (Array.to_slice (Std.Array.empty ssa.ValId))
+      let s6 ←
+        lift (Array.to_slice (Array.make 4#usize [ input, seed, val, val1 ]))
+      let r2 ← mach.hot_path.call_scratch s s5 s6
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let s7 ← lift (Array.to_slice (Std.Array.empty ssa.ValId))
+        let s8 ←
+          lift (Array.to_slice
+            (Array.make 5#usize [ input, seed, val, val1, val2 ]))
+        let r3 ← mach.hot_path.call_scratch s s7 s8
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          ok (core.result.Result.Ok
+            { source := val, bits := val1, packed := val2, byte := val3 })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            mach.short_binary.Registers (core.convert.FromSame BeamcCore.Opt.CompileError)
+            residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          mach.short_binary.Registers (core.convert.FromSame BeamcCore.Opt.CompileError)
+          residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        mach.short_binary.Registers (core.convert.FromSame BeamcCore.Opt.CompileError)
+        residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      mach.short_binary.Registers (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+
+/-- [beamc_core::mach::short_binary::heap_binary]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 386:0-392:1 -/
+def mach.short_binary.heap_binary
+  (s : mach.Sel) (value : Std.U8) (tmp : Std.U8) (fallback : Std.U32) :
+  Result mach.Sel
+  := do
+  let i ← lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_MASK)
+  let i1 ← lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
+  let s1 ← mach.tag_check s value tmp i i1 fallback
+  let i2 ← mach.hot_path.boxed_word_offset 0#usize
+  let s2 ← mach.emit s1 (mach.MachOp.Load tmp value i2)
+  let i3 ← lift (UScalar.hcast .I32 beamc_core.abi.HDR_SUBTAG_MASK)
+  let s3 ← mach.emit s2 (mach.MachOp.AluRI mach.AluOp.And tmp i3)
+  let i4 ← beamc_core.abi.HDR_HEAP_BIN
+  let i5 ← lift (UScalar.hcast .I32 i4)
+  let s4 ← mach.emit s3 (mach.MachOp.CmpRI tmp i5)
+  mach.emit s4 (mach.MachOp.Jcc mach.Cond.Ne fallback)
+
+/-- [beamc_core::mach::short_binary::emit_delta]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 410:0-415:1 -/
+def mach.short_binary.emit_delta
+  (out : mach.MachEmission) (byte : Std.U8) (delta : Std.U8) :
+  Result mach.MachEmission
+  := do
+  if delta != 0#u8
+  then
+    let i ← I32.Insts.CoreConvertFromU8.from delta
+    let out1 ←
+      mach.emit_mach_op out (mach.MachOp.AluRI mach.AluOp.Add byte i)
+    mach.emit_mach_op out1 (mach.MachOp.AluRI mach.AluOp.And byte 255#i32)
+  else ok out
+
+/-- [beamc_core::mach::short_binary::emit_map]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 397:4-405:5 -/
+@[rust_loop_body]
+def mach.short_binary.emit_map_loop.body
+  (byte : Std.U8) (mapping : Slice mach.short_binary.Run) (done1 : Std.U32)
+  (out : mach.MachEmission) (i : Std.Usize) :
+  Result (ControlFlow (mach.MachEmission × Std.Usize) (mach.MachEmission ×
+    Std.Usize))
+  := do
+  let i1 ← i + 1#usize
+  let i2 := Slice.len mapping
+  if i1 < i2
+  then
+    let (next, i3) ← mach.take_label out.next_label
+    let r ← Slice.index_usize mapping i
+    let i4 ← I32.Insts.CoreConvertFromU8.from r.last
+    let out1 ←
+      mach.emit_mach_op { out with next_label := i3 } (mach.MachOp.CmpRI byte
+        i4)
+    let out2 ← mach.emit_mach_op out1 (mach.MachOp.Jcc mach.Cond.Ugt next)
+    let out3 ← mach.short_binary.emit_delta out2 byte r.delta
+    let out4 ← mach.emit_mach_op out3 (mach.MachOp.Jmp done1)
+    let out5 ← mach.emit_mach_op out4 (mach.MachOp.Label next)
+    ok (cont (out5, i1))
+  else ok (done (out, i))
+
+/-- [beamc_core::mach::short_binary::emit_map]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 397:4-405:5 -/
+@[rust_loop]
+def mach.short_binary.emit_map_loop
+  (out : mach.MachEmission) (byte : Std.U8)
+  (mapping : Slice mach.short_binary.Run) (done1 : Std.U32) (i : Std.Usize) :
+  Result (mach.MachEmission × Std.Usize)
+  := do
+  loop
+    (fun (out1, i1) => mach.short_binary.emit_map_loop.body byte mapping done1
+      out1 i1)
+    (out, i)
+
+/-- [beamc_core::mach::short_binary::emit_map]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 394:0-408:1 -/
+def mach.short_binary.emit_map
+  (out : mach.MachEmission) (byte : Std.U8)
+  (mapping : Slice mach.short_binary.Run) :
+  Result mach.MachEmission
+  := do
+  let (done1, i) ← mach.take_label out.next_label
+  let (out1, i1) ←
+    mach.short_binary.emit_map_loop { out with next_label := i } byte mapping
+      done1 0#usize
+  let r ← Slice.index_usize mapping i1
+  let out2 ← mach.short_binary.emit_delta out1 byte r.delta
+  mach.emit_mach_op out2 (mach.MachOp.Label done1)
+
+/-- [beamc_core::mach::short_binary::charge]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 417:0-419:1 -/
+def mach.short_binary.charge
+  (s : mach.Sel) (cost : Std.U32) : Result mach.Sel := do
+  let i ← lift (UScalar.hcast .I32 cost)
+  mach.emit s (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds i)
+
+/-- [beamc_core::mach::short_binary::ret]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 421:0-424:1 -/
+def mach.short_binary.ret
+  (s : mach.Sel) (result : Std.U8) : Result mach.Sel := do
+  let i ← Slice.index_usize s.ri.rets 0#usize
+  let s1 ← mach.emit s (mach.MachOp.MovRR i result)
+  mach.emit s1 mach.MachOp.Ret
+
+/-- [beamc_core::mach::short_binary::emit_byte]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 496:0-513:1 -/
+def mach.short_binary.emit_byte
+  (out : mach.MachEmission) (regs : mach.short_binary.Registers)
+  (mapping : Slice mach.short_binary.Run) (reds : Std.U8) (cost : Std.U32)
+  (done1 : Std.U32) (i : Std.U8) :
+  Result mach.MachEmission
+  := do
+  let i1 ← lift (UScalar.hcast .I32 cost)
+  let out1 ← mach.emit_mach_op out (mach.MachOp.AluRI mach.AluOp.Sub reds i1)
+  let (out2, regs1) ←
+    if i != 0#u8
+    then
+      do
+      let i2 ← I32.Insts.CoreConvertFromU8.from i
+      let i3 ← i2 * 8#i32
+      let out3 ← mach.emit_mach_op out1 (mach.MachOp.CmpRI regs.bits i3)
+      let out4 ← mach.emit_mach_op out3 (mach.MachOp.Jcc mach.Cond.Eq done1)
+      ok (out4, regs)
+    else ok (out1, regs)
+  let out3 ←
+    mach.emit_mach_op out2 (mach.MachOp.MovRR regs1.byte regs1.source)
+  let out4 ←
+    mach.emit_mach_op out3 (mach.MachOp.AluRI mach.AluOp.And regs1.byte
+      255#i32)
+  let out5 ← mach.short_binary.emit_map out4 regs1.byte mapping
+  let out6 ←
+    if i != 0#u8
+    then
+      do
+      let i2 ← i * 8#u8
+      mach.emit_mach_op out5 (mach.MachOp.Shift mach.ShiftOp.Shl regs1.byte i2)
+    else ok out5
+  let out7 ←
+    mach.emit_mach_op out6 (mach.MachOp.AluRR mach.AluOp.Or regs1.packed
+      regs1.byte)
+  let i2 ← i + 1#u8
+  if i2 < mach.short_binary.MAX_BYTES
+  then
+    mach.emit_mach_op out7 (mach.MachOp.Shift mach.ShiftOp.Shr regs1.source
+      8#u8)
+  else ok out7
+
+/-- [beamc_core::mach::short_binary::emit_bytes]: loop body 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 490:4-493:5 -/
+@[rust_loop_body]
+def mach.short_binary.emit_bytes_loop.body
+  (regs : mach.short_binary.Registers) (mapping : Slice mach.short_binary.Run)
+  (reds : Std.U8) (cost : Std.U32) (done1 : Std.U32) (out : mach.MachEmission)
+  (i : Std.U8) :
+  Result (ControlFlow (mach.MachEmission × Std.U8) mach.MachEmission)
+  := do
+  if i < mach.short_binary.MAX_BYTES
+  then
+    let out1 ← mach.short_binary.emit_byte out regs mapping reds cost done1 i
+    let i1 ← i + 1#u8
+    ok (cont (out1, i1))
+  else ok (done out)
+
+/-- [beamc_core::mach::short_binary::emit_bytes]: loop 0:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 490:4-493:5 -/
+@[rust_loop]
+def mach.short_binary.emit_bytes_loop
+  (out : mach.MachEmission) (regs : mach.short_binary.Registers)
+  (mapping : Slice mach.short_binary.Run) (reds : Std.U8) (cost : Std.U32)
+  (done1 : Std.U32) (i : Std.U8) :
+  Result mach.MachEmission
+  := do
+  loop
+    (fun (out1, i1) => mach.short_binary.emit_bytes_loop.body regs mapping reds
+      cost done1 out1 i1)
+    (out, i)
+
+/-- [beamc_core::mach::short_binary::emit_bytes]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 488:0-494:1 -/
+@[reducible]
+def mach.short_binary.emit_bytes
+  (out : mach.MachEmission) (regs : mach.short_binary.Registers)
+  (mapping : Slice mach.short_binary.Run) (reds : Std.U8) (cost : Std.U32)
+  (done1 : Std.U32) :
+  Result mach.MachEmission
+  := do
+  mach.short_binary.emit_bytes_loop out regs mapping reds cost done1 0#u8
+
+/-- [beamc_core::mach::short_binary::select]:
+    Source: 'crates/beamc-core/src/mach/short_binary.rs', lines 426:0-486:1 -/
+def mach.short_binary.select (s : mach.Sel) : Result mach.Sel := do
+  let o ← mach.short_binary.find_loop s.f
+  match o with
+  | none => ok s
+  | some shape =>
+    let input ← Slice.index_usize s.ri.args 0#usize
+    let seed ← Slice.index_usize s.ri.args 1#usize
+    let r ← mach.short_binary.scratch s input seed
+    match r with
+    | core.result.Result.Ok regs =>
+      let o1 ← mach.short_binary.runs s.f shape
+      match o1 with
+      | none => ok s
+      | some mapping =>
+        let i ← lift (core.convert.num.FromU64U32.from shape.entry_cost)
+        let i1 ←
+          lift (core.convert.num.FromU64U8.from mach.short_binary.MAX_BYTES)
+        let i2 ← i1 + 1#u64
+        let i3 ← lift (core.convert.num.FromU64U32.from shape.loop_cost)
+        let i4 ← i2 * i3
+        let budget ← i + i4
+        if budget > 4095#u64
+        then ok s
+        else
+          let (fallback, s1) ← mach.new_label s
+          let (empty, s2) ← mach.new_label s1
+          let (done1, s3) ← mach.new_label s2
+          let s4 ← mach.emit s3 (mach.MachOp.MovRR regs.source input)
+          let s5 ←
+            mach.short_binary.heap_binary s4 regs.source s.ri.s0 fallback
+          let i5 ← abi_names.term_layout.HEAP_BIN_DATA - 1#usize
+          let i6 ← mach.hot_path.boxed_word_offset i5
+          let s6 ← mach.emit s5 (mach.MachOp.Load regs.bits regs.source i6)
+          let i7 ←
+            I32.Insts.CoreConvertFromU8.from mach.short_binary.MAX_BYTES
+          let i8 ← i7 * 8#i32
+          let s7 ← mach.emit s6 (mach.MachOp.CmpRI regs.bits i8)
+          let s8 ← mach.emit s7 (mach.MachOp.Jcc mach.Cond.Ugt fallback)
+          let s9 ← mach.emit s8 (mach.MachOp.MovRR s.ri.s0 regs.bits)
+          let s10 ←
+            mach.emit s9 (mach.MachOp.AluRI mach.AluOp.And s.ri.s0 7#i32)
+          let s11 ← mach.emit s10 (mach.MachOp.CmpRI s.ri.s0 0#i32)
+          let s12 ← mach.emit s11 (mach.MachOp.Jcc mach.Cond.Ne fallback)
+          let s13 ← mach.emit s12 (mach.MachOp.MovRR regs.packed seed)
+          let s14 ←
+            mach.short_binary.heap_binary s13 regs.packed s.ri.s0 fallback
+          let i9 ← mach.hot_path.boxed_word_offset i5
+          let s15 ← mach.emit s14 (mach.MachOp.Load s.ri.s0 regs.packed i9)
+          let s16 ← mach.emit s15 (mach.MachOp.CmpRI s.ri.s0 0#i32)
+          let s17 ← mach.emit s16 (mach.MachOp.Jcc mach.Cond.Ne fallback)
+          let i10 ← lift (UScalar.hcast .I32 budget)
+          let s18 ← mach.emit s17 (mach.MachOp.CmpRI s17.ri.reds i10)
+          let s19 ← mach.emit s18 (mach.MachOp.Jcc mach.Cond.Le fallback)
+          let s20 ← mach.emit s19 (mach.MachOp.CmpRI regs.bits 0#i32)
+          let s21 ← mach.emit s20 (mach.MachOp.Jcc mach.Cond.Eq empty)
+          let s22 ←
+            mach.hot_path.check_heap s21 s.ri.s0 regs.byte 3#i32 fallback
+          let i11 ←
+            mach.hot_path.boxed_word_offset abi_names.term_layout.HEAP_BIN_DATA
+          let s23 ←
+            mach.emit s22 (mach.MachOp.Load regs.source regs.source i11)
+          let s24 ← mach.emit s23 (mach.MachOp.MovRI regs.packed 0#u64)
+          let s25 ← mach.short_binary.charge s24 shape.entry_cost
+          let (out, s26) ← mach.take_emission s25
+          let s27 := alloc.vec.Vec.deref mapping
+          let out1 ←
+            mach.short_binary.emit_bytes out regs s27 s26.ri.reds
+              shape.loop_cost done1
+          let s28 ← mach.restore_emission s26 out1
+          let s29 ← mach.short_binary.charge s28 shape.loop_cost
+          let s30 ← mach.emit s29 (mach.MachOp.Label done1)
+          let s31 ← mach.inline_bif.emit_short_heap_bin_header s30 s.ri.s0
+          let s32 ←
+            mach.emit s31 (mach.MachOp.Store regs.bits s31.ri.heap 8#i32)
+          let s33 ←
+            mach.inline_bif.emit_short_heap_bin_payload s32 s.ri.s0 regs.packed
+          let s34 ← mach.short_binary.ret s33 s.ri.s0
+          let s35 ← mach.emit s34 (mach.MachOp.Label empty)
+          let i12 ← shape.entry_cost + shape.loop_cost
+          let s36 ← mach.short_binary.charge s35 i12
+          let s37 ← mach.short_binary.ret s36 regs.packed
+          mach.emit s37 (mach.MachOp.Label fallback)
+    | core.result.Result.Err _ => ok s
+
 /-- [beamc_core::mach::{impl core::clone::Clone for beamc_core::mach::MachSafepoint}::clone]:
     Source: 'crates/beamc-core/src/mach.rs', lines 412:16-412:21
     Visibility: public -/
@@ -91075,7 +93421,7 @@ def mach.safepoint_block_offsets
   mach.safepoint_block_offsets_loop1 num_blocks offsets1 0#usize
 
 /-- [beamc_core::mach::remapped_safepoint_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11736:0-11749:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11738:0-11751:1 -/
 def mach.remapped_safepoint_call
   (op : mach.MachOp) (remap : Slice Std.U32) :
   Result (Option mach.MachOp)
@@ -91138,7 +93484,7 @@ def mach.remapped_safepoint_call
   | mach.MachOp.FloatCmp _ _ => ok none
 
 /-- [beamc_core::mach::omit_safepoints]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11710:4-11714:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11712:4-11716:5 -/
 @[rust_loop_body]
 def mach.omit_safepoints_loop0.body
   (skipped : Slice Std.U32) (remap : alloc.vec.Vec Std.U32)
@@ -91160,7 +93506,7 @@ def mach.omit_safepoints_loop0.body
   else ok (done remap)
 
 /-- [beamc_core::mach::omit_safepoints]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11710:4-11714:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11712:4-11716:5 -/
 @[rust_loop]
 def mach.omit_safepoints_loop0
   (skipped : Slice Std.U32) (remap : alloc.vec.Vec Std.U32)
@@ -91173,7 +93519,7 @@ def mach.omit_safepoints_loop0
     (remap, skip_index)
 
 /-- [beamc_core::mach::omit_safepoints]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11717:4-11724:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11719:4-11726:5 -/
 @[rust_loop_body]
 def mach.omit_safepoints_loop1.body
   (safepoints : alloc.vec.Vec mach.MachSafepoint)
@@ -91208,7 +93554,7 @@ def mach.omit_safepoints_loop1.body
   else ok (done (safepoints, remap, retained))
 
 /-- [beamc_core::mach::omit_safepoints]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11717:4-11724:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11719:4-11726:5 -/
 @[rust_loop]
 def mach.omit_safepoints_loop1
   (safepoints : alloc.vec.Vec mach.MachSafepoint)
@@ -91222,7 +93568,7 @@ def mach.omit_safepoints_loop1
     (safepoints, remap, index, retained)
 
 /-- [beamc_core::mach::omit_safepoints]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11727:4-11733:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11729:4-11735:5 -/
 @[rust_loop_body]
 def mach.omit_safepoints_loop2.body
   (remap : alloc.vec.Vec Std.U32) (ops : Slice mach.MachOp)
@@ -91245,7 +93591,7 @@ def mach.omit_safepoints_loop2.body
   else ok (done ops)
 
 /-- [beamc_core::mach::omit_safepoints]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11727:4-11733:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11729:4-11735:5 -/
 @[rust_loop]
 def mach.omit_safepoints_loop2
   (ops : Slice mach.MachOp) (remap : alloc.vec.Vec Std.U32)
@@ -91258,7 +93604,7 @@ def mach.omit_safepoints_loop2
     (ops, op_index)
 
 /-- [beamc_core::mach::omit_safepoints]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11704:0-11734:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11706:0-11736:1 -/
 def mach.omit_safepoints
   (ops : Slice mach.MachOp) (safepoints : alloc.vec.Vec mach.MachSafepoint)
   (skipped : Slice Std.U32) :
@@ -91281,7 +93627,7 @@ def mach.omit_safepoints
     ok (ops1, safepoints2)
 
 /-- [beamc_core::mach::append_propagation]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11693:0-11700:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11695:0-11702:1 -/
 def mach.append_propagation
   (ops : alloc.vec.Vec mach.MachOp) (needed : Bool) (label : Std.U32)
   (ret : Std.U8) (frame : Std.U32) :
@@ -91463,7 +93809,7 @@ def mach.merge_function_ops
   else mach.merge_function_ops_loop3 cold ops 0#usize
 
 /-- [beamc_core::mach::select_one_instruction]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11630:0-11634:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11632:0-11636:1 -/
 def mach.select_one_instruction
   (s : mach.Sel) (ins : ssa.SsaInstr) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × mach.Sel)
@@ -91481,7 +93827,7 @@ def mach.select_one_instruction
     ok (r1, s1)
 
 /-- [beamc_core::mach::select_instruction_with_state]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11615:0-11628:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11617:0-11630:1 -/
 def mach.select_instruction_with_state
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
   (state : mach.SelectionState) (instrs : Slice ssa.SsaInstr)
@@ -91496,7 +93842,7 @@ def mach.select_instruction_with_state
   ok (ss, result)
 
 /-- [beamc_core::mach::select_block_instructions]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11602:4-11613:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11604:4-11615:1 -/
 @[rust_loop_body]
 def mach.select_block_instructions_loop.body
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -91521,7 +93867,7 @@ def mach.select_block_instructions_loop.body
   else ok (done (state, core.result.Result.Ok ()))
 
 /-- [beamc_core::mach::select_block_instructions]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11602:4-11613:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11604:4-11615:1 -/
 @[rust_loop]
 def mach.select_block_instructions_loop
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -91535,7 +93881,7 @@ def mach.select_block_instructions_loop
     (state, k)
 
 /-- [beamc_core::mach::select_block_instructions]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11593:0-11613:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11595:0-11615:1 -/
 @[reducible]
 def mach.select_block_instructions
   (prog : lower_rt.LowProgram) (f : ssa.SsaFunction) (nothrow : Slice Bool)
@@ -91546,7 +93892,7 @@ def mach.select_block_instructions
   mach.select_block_instructions_loop prog f nothrow state instrs fused 0#usize
 
 /-- [beamc_core::mach::select_block]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11570:0-11591:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11572:0-11593:1 -/
 def mach.select_block
   (s : mach.Sel) (b : Std.Usize) (blk : ssa.SsaBlock) :
   Result (mach.SelectionState × (core.result.Result Unit BeamcCore.Opt.CompileError))
@@ -91899,7 +94245,7 @@ def mach.select_function_blocks
       mach.Sel (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
 /-- [beamc_core::mach::has_self_tail_call]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10950:4-10958:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10951:4-10959:5 -/
 @[rust_loop_body]
 def mach.has_self_tail_call_loop.body
   (f : ssa.SsaFunction) (block : Std.Usize) :
@@ -91945,7 +94291,7 @@ def mach.has_self_tail_call_loop.body
   else ok (done false)
 
 /-- [beamc_core::mach::has_self_tail_call]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10950:4-10958:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10951:4-10959:5 -/
 @[rust_loop]
 def mach.has_self_tail_call_loop
   (f : ssa.SsaFunction) (block : Std.Usize) : Result Bool := do
@@ -91954,7 +94300,7 @@ def mach.has_self_tail_call_loop
     block
 
 /-- [beamc_core::mach::has_self_tail_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10947:0-10960:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10948:0-10961:1 -/
 @[reducible]
 def mach.has_self_tail_call (f : ssa.SsaFunction) : Result Bool := do
   mach.has_self_tail_call_loop f 0#usize
@@ -92361,7 +94707,7 @@ def mach.entry_leaf
       | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::mach::emit_entry_fast_return]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10903:0-10946:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10903:0-10947:1 -/
 def mach.emit_entry_fast_return (s : mach.Sel) : Result mach.Sel := do
   if s.compact_cold
   then ok s
@@ -92369,17 +94715,18 @@ def mach.emit_entry_fast_return (s : mach.Sel) : Result mach.Sel := do
     if s.elide_entry_reds
     then ok s
     else
+      let s1 ← mach.short_binary.select s
       let entry ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          ssa.SsaBlock) s.f.blocks 0#usize
+          ssa.SsaBlock) s1.f.blocks 0#usize
       let test ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
-          s.plan.fused 0#usize
+          s1.plan.fused 0#usize
       if test = core.num.Usize.MAX
-      then ok s
+      then ok s1
       else
         if test = 0#usize
-        then ok s
+        then ok s1
         else
           let si ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -92425,106 +94772,106 @@ def mach.emit_entry_fast_return (s : mach.Sel) : Result mach.Sel := do
             | ssa.SsaInstr.Prim _ _ _ _ => ok false
           if b
           then
-            let s1 ←
+            let s2 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
                 ssa.SsaInstr) entry.instrs
                 { start := 1#usize, «end» := test }
-            let s2 := alloc.vec.Vec.deref s.plan.consts
-            let b1 ← mach.entry_constants s1 s2
+            let s3 := alloc.vec.Vec.deref s1.plan.consts
+            let b1 ← mach.entry_constants s2 s3
             if b1
             then
               let si1 ←
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                   ssa.SsaInstr) entry.instrs test
-              let o ← mach.entry_guard s si1
+              let o ← mach.entry_guard s1 si1
               match o with
-              | none => ok s
+              | none => ok s1
               | some guard =>
                 match entry.term with
-                | ssa.SsaTerm.Return _ => ok s
-                | ssa.SsaTerm.Jump _ _ => ok s
+                | ssa.SsaTerm.Return _ => ok s1
+                | ssa.SsaTerm.Jump _ _ => ok s1
                 | ssa.SsaTerm.Branch _ then_bb then_args else_bb else_args =>
                   let b2 ←
                     ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq then_bb
                       else_bb
                   if b2
-                  then ok s
+                  then ok s1
                   else
-                    let s3 := alloc.vec.Vec.deref then_args
-                    let o1 ← mach.entry_leaf s then_bb s3
+                    let s4 := alloc.vec.Vec.deref then_args
+                    let o1 ← mach.entry_leaf s1 then_bb s4
                     match o1 with
                     | none =>
-                      let s4 := alloc.vec.Vec.deref else_args
-                      let o2 ← mach.entry_leaf s else_bb s4
+                      let s5 := alloc.vec.Vec.deref else_args
+                      let o2 ← mach.entry_leaf s1 else_bb s5
                       match o2 with
-                      | none => ok s
+                      | none => ok s1
                       | some vals =>
-                        let (full, s5) ← mach.new_label s
-                        let s6 ← mach.emit_entry_guard s5 guard false full
-                        let s7 := alloc.vec.Vec.deref vals
-                        let s8 ← mach.emit_entry_return s6 s7
-                        let s9 ← mach.emit s8 (mach.MachOp.Label full)
+                        let (full, s6) ← mach.new_label s1
+                        let s7 ← mach.emit_entry_guard s6 guard false full
+                        let s8 := alloc.vec.Vec.deref vals
+                        let s9 ← mach.emit_entry_return s7 s8
+                        let s10 ← mach.emit s9 (mach.MachOp.Label full)
                         let i ←
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                            s9.plan.npred 0#usize
+                            s10.plan.npred 0#usize
                         if i = 0#u32
                         then
-                          let b3 ← mach.has_self_tail_call s9.f
+                          let b3 ← mach.has_self_tail_call s10.f
                           if b3
-                          then ok s9
+                          then ok s10
                           else
                             let i1 ← lift (UScalar.cast .Usize else_bb)
                             let i2 ←
                               alloc.vec.Vec.index
                                 (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                                s9.plan.npred i1
+                                s10.plan.npred i1
                             ok
                               {
-                                s9
+                                s10
                                   with
                                   leaf_skip := else_bb,
                                   elide_leaf := (i2 = 1#u32)
                               }
-                        else ok s9
+                        else ok s10
                     | some vals =>
-                      let (full, s4) ← mach.new_label s
-                      let s5 ← mach.emit_entry_guard s4 guard true full
-                      let s6 := alloc.vec.Vec.deref vals
-                      let s7 ← mach.emit_entry_return s5 s6
-                      let s8 ← mach.emit s7 (mach.MachOp.Label full)
+                      let (full, s5) ← mach.new_label s1
+                      let s6 ← mach.emit_entry_guard s5 guard true full
+                      let s7 := alloc.vec.Vec.deref vals
+                      let s8 ← mach.emit_entry_return s6 s7
+                      let s9 ← mach.emit s8 (mach.MachOp.Label full)
                       let i ←
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                          s8.plan.npred 0#usize
+                          s9.plan.npred 0#usize
                       if i = 0#u32
                       then
-                        let b3 ← mach.has_self_tail_call s8.f
+                        let b3 ← mach.has_self_tail_call s9.f
                         if b3
-                        then ok s8
+                        then ok s9
                         else
                           let i1 ← lift (UScalar.cast .Usize then_bb)
                           let i2 ←
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                              s8.plan.npred i1
+                              s9.plan.npred i1
                           ok
                             {
-                              s8
+                              s9
                                 with
                                 leaf_skip := then_bb,
                                 elide_leaf := (i2 = 1#u32)
                             }
-                      else ok s8
-                | ssa.SsaTerm.TailCallDirect _ _ => ok s
-                | ssa.SsaTerm.Raise _ _ => ok s
-                | ssa.SsaTerm.Unreachable => ok s
-                | ssa.SsaTerm.Switch _ _ _ _ _ => ok s
-                | ssa.SsaTerm.TailCallApply _ _ _ => ok s
-                | ssa.SsaTerm.TailCallFun _ _ => ok s
-                | ssa.SsaTerm.TailCallBif _ _ _ => ok s
-            else ok s
-          else ok s
+                      else ok s9
+                | ssa.SsaTerm.TailCallDirect _ _ => ok s1
+                | ssa.SsaTerm.Raise _ _ => ok s1
+                | ssa.SsaTerm.Unreachable => ok s1
+                | ssa.SsaTerm.Switch _ _ _ _ _ => ok s1
+                | ssa.SsaTerm.TailCallApply _ _ _ => ok s1
+                | ssa.SsaTerm.TailCallFun _ _ => ok s1
+                | ssa.SsaTerm.TailCallBif _ _ _ => ok s1
+            else ok s1
+          else ok s1
 
 /-- [beamc_core::mach::emit_function_prologue]:
     Source: 'crates/beamc-core/src/mach.rs', lines 10456:0-10501:1 -/
@@ -92767,7 +95114,7 @@ def mach.select_function
     compact_cold 0#u64
 
 /-- [beamc_core::mach::{impl beamc_core::mach::FuncTable for beamc_core::lower_rt::LowProgram}::func]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11063:4-11065:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11064:4-11066:5
     Visibility: public -/
 def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable.func
   (self : lower_rt.LowProgram) (i : Std.Usize) : Result ssa.SsaFunction := do
@@ -92777,14 +95124,14 @@ def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable.func
   ok lf.ssa
 
 /-- [beamc_core::mach::{impl beamc_core::mach::FuncTable for beamc_core::lower_rt::LowProgram}::func_count]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11060:4-11062:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11061:4-11063:5
     Visibility: public -/
 def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable.func_count
   (self : lower_rt.LowProgram) : Result Std.Usize := do
   ok (alloc.vec.Vec.len self.functions)
 
 /-- Trait implementation: [beamc_core::mach::{impl beamc_core::mach::FuncTable for beamc_core::lower_rt::LowProgram}]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11059:0-11066:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11060:0-11067:1 -/
 @[reducible]
 def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable : mach.FuncTable
   lower_rt.LowProgram := {
@@ -92793,7 +95140,7 @@ def lower_rt.LowProgram.Insts.Beamc_coreMachFuncTable : mach.FuncTable
 }
 
 /-- [beamc_core::mach::compute_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11048:0-11050:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11049:0-11051:1
     Visibility: public -/
 def mach.compute_nothrow
   (prog : lower_rt.LowProgram) : Result (alloc.vec.Vec Bool) := do
@@ -92801,13 +95148,13 @@ def mach.compute_nothrow
     prog
 
 /-- [beamc_core::mach::COMPACT_COLD_MIN_INSTRS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11254:0-11254:46
+    Source: 'crates/beamc-core/src/mach.rs', lines 11255:0-11255:46
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.COMPACT_COLD_MIN_INSTRS : Std.Usize := 64#usize
 
 /-- [beamc_core::mach::record_compact_call]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11274:0-11280:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11275:0-11281:1 -/
 def mach.record_compact_call
   (ins : ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
   (make_funs : alloc.vec.Vec Std.U32) :
@@ -92852,7 +95199,7 @@ def mach.record_compact_call
   | ssa.SsaInstr.Prim _ _ _ _ => ok (callees, make_funs)
 
 /-- [beamc_core::mach::collect_compact_calls]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11268:4-11271:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11269:4-11272:5 -/
 @[rust_loop_body]
 def mach.collect_compact_calls_loop.body
   (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
@@ -92871,7 +95218,7 @@ def mach.collect_compact_calls_loop.body
   else ok (done (callees, make_funs))
 
 /-- [beamc_core::mach::collect_compact_calls]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11268:4-11271:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11269:4-11272:5 -/
 @[rust_loop]
 def mach.collect_compact_calls_loop
   (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
@@ -92884,7 +95231,7 @@ def mach.collect_compact_calls_loop
     (callees, make_funs, i)
 
 /-- [beamc_core::mach::collect_compact_calls]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11266:0-11272:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11267:0-11273:1 -/
 @[reducible]
 def mach.collect_compact_calls
   (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
@@ -92894,7 +95241,7 @@ def mach.collect_compact_calls
   mach.collect_compact_calls_loop instrs callees make_funs 0#usize
 
 /-- [beamc_core::mach::compact_cold_summary]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11288:4-11296:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11289:4-11297:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compact_cold_summary_loop0.body
@@ -92938,7 +95285,7 @@ def mach.compact_cold_summary_loop0.body
       f.ret_types, f.blocks, f.val_types, ninstr, callees, make_funs))
 
 /-- [beamc_core::mach::compact_cold_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11288:4-11296:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11289:4-11297:5
     Visibility: public -/
 @[rust_loop]
 def mach.compact_cold_summary_loop0
@@ -92955,7 +95302,7 @@ def mach.compact_cold_summary_loop0
     (ninstr, callees, make_funs, b)
 
 /-- [beamc_core::mach::compact_cold_summary]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11301:4-11306:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11302:4-11307:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compact_cold_summary_loop1.body
@@ -92976,7 +95323,7 @@ def mach.compact_cold_summary_loop1.body
   else ok (done has_loop)
 
 /-- [beamc_core::mach::compact_cold_summary]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11301:4-11306:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11302:4-11307:5
     Visibility: public -/
 @[rust_loop]
 def mach.compact_cold_summary_loop1
@@ -92989,7 +95336,7 @@ def mach.compact_cold_summary_loop1
     (has_loop, lb)
 
 /-- [beamc_core::mach::compact_cold_summary]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11283:0-11313:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11284:0-11314:1
     Visibility: public -/
 def mach.compact_cold_summary
   (f : ssa.SsaFunction) : Result mach.CompactColdSummary := do
@@ -93032,7 +95379,7 @@ def mach.compact_cold_summary
     }
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11383:24-11390:25
+    Source: 'crates/beamc-core/src/mach.rs', lines 11384:24-11391:25
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0.body
@@ -93056,7 +95403,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0.body
     else ok (cont (on_stack1, scc_stack1, members1, done1))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11383:24-11390:25
+    Source: 'crates/beamc-core/src/mach.rs', lines 11384:24-11391:25
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0
@@ -93072,7 +95419,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0
     (on_stack, scc_stack, members, done1)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11393:28-11396:29
+    Source: 'crates/beamc-core/src/mach.rs', lines 11394:28-11397:29
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1.body
@@ -93093,7 +95440,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1.body
   else ok (done hot_seed)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11393:28-11396:29
+    Source: 'crates/beamc-core/src/mach.rs', lines 11394:28-11397:29
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1
@@ -93108,7 +95455,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1
     (hot_seed, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11349:12-11400:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11350:12-11401:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0_loop0.body
@@ -93258,7 +95605,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0.body
         ok (cont (index, low1, on_stack, scc_stack, hot_seed, counter, work3))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11349:12-11400:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11350:12-11401:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0_loop0
@@ -93277,7 +95624,7 @@ def mach.compute_compact_cold_from_summaries_loop0_loop0
     (index, low, on_stack, scc_stack, hot_seed, counter, work)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11337:4-11403:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11338:4-11404:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0.body
@@ -93332,7 +95679,7 @@ def mach.compute_compact_cold_from_summaries_loop0.body
   else ok (done hot_seed)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11337:4-11403:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11338:4-11404:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0
@@ -93349,7 +95696,7 @@ def mach.compute_compact_cold_from_summaries_loop0
     (index, low, on_stack, scc_stack, hot_seed, counter, root)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11418:8-11430:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11419:8-11431:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1_loop0.body
@@ -93388,7 +95735,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop0.body
   else ok (done (hop1, hot, calls_seed))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11418:8-11430:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11419:8-11431:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1_loop0
@@ -93404,7 +95751,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop0
     (hop1, hot, calls_seed, k)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11434:12-11440:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11435:12-11441:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1_loop1.body
@@ -93429,7 +95776,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop1.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11434:12-11440:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11435:12-11441:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1_loop1
@@ -93443,7 +95790,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop1
     (hot, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11434:12-11440:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11435:12-11441:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1_loop2.body
@@ -93468,7 +95815,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop2.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11434:12-11440:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11435:12-11441:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1_loop2
@@ -93482,7 +95829,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop2
     (hot, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11410:4-11443:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11411:4-11444:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop1.body
@@ -93527,7 +95874,7 @@ def mach.compute_compact_cold_from_summaries_loop1.body
   else ok (done (hop1, hot))
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11410:4-11443:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11411:4-11444:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop1
@@ -93543,7 +95890,7 @@ def mach.compute_compact_cold_from_summaries_loop1
     (hop1, hot, u)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 9:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11449:12-11455:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11450:12-11456:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop2_loop0.body
@@ -93568,7 +95915,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop0.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 9:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11449:12-11455:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11450:12-11456:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop2_loop0
@@ -93582,7 +95929,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop0
     (hot, k)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 10:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11458:12-11464:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11459:12-11465:13
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop2_loop1.body
@@ -93607,7 +95954,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop1.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 10:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11458:12-11464:13
+    Source: 'crates/beamc-core/src/mach.rs', lines 11459:12-11465:13
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop2_loop1
@@ -93621,7 +95968,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop1
     (hot, m)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11445:4-11467:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11446:4-11468:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop2.body
@@ -93649,7 +95996,7 @@ def mach.compute_compact_cold_from_summaries_loop2.body
   else ok (done hot)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11445:4-11467:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11446:4-11468:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop2
@@ -93663,7 +96010,7 @@ def mach.compute_compact_cold_from_summaries_loop2
     (hot, h1)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 11:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11472:4-11475:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11473:4-11476:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop3.body
@@ -93687,7 +96034,7 @@ def mach.compute_compact_cold_from_summaries_loop3.body
   else ok (done cold)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 11:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11472:4-11475:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11473:4-11476:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop3
@@ -93701,7 +96048,7 @@ def mach.compute_compact_cold_from_summaries_loop3
     (cold, i)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11323:0-11477:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11324:0-11478:1
     Visibility: public -/
 def mach.compute_compact_cold_from_summaries
   (sums : Slice mach.CompactColdSummary) : Result (alloc.vec.Vec Bool) := do
@@ -93727,7 +96074,7 @@ def mach.compute_compact_cold_from_summaries
   mach.compute_compact_cold_from_summaries_loop3 sums n hot1 cold 0#usize
 
 /-- [beamc_core::mach::compute_compact_cold]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11484:4-11487:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11485:4-11488:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_loop.body
@@ -93748,7 +96095,7 @@ def mach.compute_compact_cold_loop.body
   else ok (done sums)
 
 /-- [beamc_core::mach::compute_compact_cold]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11484:4-11487:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11485:4-11488:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_loop
@@ -93761,7 +96108,7 @@ def mach.compute_compact_cold_loop
     (sums, i)
 
 /-- [beamc_core::mach::compute_compact_cold]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11480:0-11489:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11481:0-11490:1
     Visibility: public -/
 def mach.compute_compact_cold
   (prog : lower_rt.LowProgram) : Result (alloc.vec.Vec Bool) := do
@@ -93772,7 +96119,7 @@ def mach.compute_compact_cold
   mach.compute_compact_cold_from_summaries s
 
 /-- [beamc_core::mach::select_and_validate_with_external]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11511:4-11528:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11512:4-11529:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.select_and_validate_with_external_loop.body
@@ -93816,7 +96163,7 @@ def mach.select_and_validate_with_external_loop.body
   else ok (done (functions, none))
 
 /-- [beamc_core::mach::select_and_validate_with_external]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11511:4-11528:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11512:4-11529:5
     Visibility: public -/
 @[rust_loop]
 def mach.select_and_validate_with_external_loop
@@ -93837,7 +96184,7 @@ def mach.select_and_validate_with_external_loop
     (functions, i)
 
 /-- [beamc_core::mach::select_and_validate_with_external]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11499:0-11540:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11500:0-11541:1
     Visibility: public -/
 def mach.select_and_validate_with_external
   (prog : lower_rt.LowProgram) (target : Target)
@@ -93883,7 +96230,7 @@ def mach.select_and_validate_with_external
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::mach::select_and_validate]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11491:0-11497:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11492:0-11498:1
     Visibility: public -/
 def mach.select_and_validate
   (prog : lower_rt.LowProgram) (target : Target)

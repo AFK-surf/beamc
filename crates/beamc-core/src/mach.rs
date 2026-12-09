@@ -10897,13 +10897,14 @@ fn emit_entry_return_into(ops: &mut Vec<MachOp>, regs: MoveRegs, rets: &[u8], va
     ops.push(MachOp::Ret);
 }
 
-/// Before entering the frame, run a pure entry test and its leaf return.
-/// The non-leaf path retains the regular entry reduction charge. The leaf
-/// executes straight-line, allocation-free code and cannot close a cycle.
+/// Before entering the frame, try the bounded builder or a pure entry test.
+/// A failed guard preserves the incoming state and falls through to the
+/// original framed path. Each frameless fragment has no safepoint or cycle.
 fn emit_entry_fast_return(s: &mut Sel) {
     if s.compact_cold || s.elide_entry_reds {
         return;
     }
+    short_binary::select(s);
     let entry = &s.f.blocks[0];
     let test = s.plan.fused[0];
     if test == usize::MAX || test == 0
@@ -11547,6 +11548,7 @@ pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
 mod binary_part;
 mod flatmap;
 mod byte_scan;
+mod short_binary;
 mod heap_match;
 mod hot_path;
 mod inline_bif;
