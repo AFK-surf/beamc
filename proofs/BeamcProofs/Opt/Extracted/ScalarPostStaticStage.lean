@@ -1,0 +1,207 @@
+import BeamcProofs.Opt.Extracted.ScalarPostExecution
+import BeamcProofs.Opt.Extracted.CleanupStaticStage
+import BeamcProofs.Opt.Extracted.GvnStage
+import BeamcProofs.Opt.Extracted.PeepholeStage
+import BeamcProofs.Opt.Extracted.LicmStage
+import BeamcProofs.Opt.Extracted.SinkLiteralInputs
+
+set_option Elab.async false
+set_option maxHeartbeats 3000000
+
+namespace BeamcProofs.Opt.Extracted.ScalarPost
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open BeamcProofs.Spec FullMachine FullSsa FullPassSound Gvn Licm Fold
+open Pipeline (replaceFunction)
+
+abbrev ExternalWithoutCode (external : Exports) : Prop :=
+  ∀ m n a pc, external m n a ≠ .function pc
+
+private theorem fixed_exports {external : Exports}
+    (outside : ExternalWithoutCode external) (layout : PcLayout) :
+    layout.exports external = external := by
+  funext m n a
+  unfold PcLayout.exports
+  cases found : external m n a with
+  | function pc => exact (outside m n a pc found).elim
+  | _ => rfl
+
+private theorem external_entries {p : ssa.SsaProgram} {external : Exports}
+    (outside : ExternalWithoutCode external) : ReferenceExternalEntries p external :=
+  fun m n a pc found => (outside m n a pc found).elim
+
+private theorem unchanged {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {external : Exports} {source target : Program}
+    (same : p = q) (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target) :
+    ProductionOptStage contract source target := by
+  subst q
+  exact .ofIdentity contract (Option.some.inj (before.symm.trans after))
+
+structure PeepholeChecks (p q : ssa.SsaProgram) (fi : Usize)
+    (f : ssa.SsaFunction) (facts next : opt.facts.Facts) : Prop where
+  closures : Dce.checkClosureDeclarations p q = true
+  input : ∀ run : PeepholeExecution p q fi facts next, run.original = f → PeepholeStaticInput run
+
+structure SinkChecks (f : ssa.SsaFunction) : Prop where
+  verified : ssa.verify.verify_code f = ok 0#u8
+  fits : instructionCount f.blocks.val < 2 ^ 32
+  edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32
+  literals : SinkLayout.LiteralBoxInputs f
+
+/-- Structural checks and successful lowerings for the intermediate CoreSSA
+programs returned by the driver. Identical writes need no edit certificate. -/
+structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (phases : Execution p q fi facts next) (f : ssa.SsaFunction) (external : Exports)
+    (source : Program) where
+  peeledCode : Program
+  numberedCode : Program
+  firstCleanCode : Program
+  hoistedCode : Program
+  secondCleanCode : Program
+  peeledLowered : CoreToFullSsa.program phases.peeled external = some peeledCode
+  numberedLowered : CoreToFullSsa.program phases.numbered external = some numberedCode
+  firstCleanLowered : CoreToFullSsa.program
+    (replaceFunction phases.numbered fi phases.firstClean) external = some firstCleanCode
+  hoistedLowered : CoreToFullSsa.program phases.hoisted external = some hoistedCode
+  secondCleanLowered : CoreToFullSsa.program
+    (replaceFunction phases.hoisted fi phases.secondClean) external = some secondCleanCode
+  peephole : p ≠ phases.peeled → PeepholeChecks p phases.peeled fi f facts phases.peeledFacts
+  gvn : phases.peeled ≠ phases.numbered → FullPassSound.Gvn.VerifiedInput phases.peeled fi
+  cleanupFirst : phases.beforeFirst ≠ phases.firstClean →
+    ∀ run : Cleanup.Execution phases.beforeFirst phases.firstClean,
+      Cleanup.StaticInput phases.numbered fi run external numberedCode
+  licm : replaceFunction phases.numbered fi phases.firstClean ≠ phases.hoisted →
+    StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean) phases.peeledFacts
+      (production_licm_rounds phases.licm)
+  cleanupSecond : phases.beforeSecond ≠ phases.secondClean →
+    ∀ run : Cleanup.Execution phases.beforeSecond phases.secondClean,
+      Cleanup.StaticInput phases.hoisted fi run external hoistedCode
+  sink : phases.secondClean ≠ phases.sunk → SinkChecks phases.secondClean
+
+private theorem peephole_stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {external : Exports} {source target : Program}
+    (selected : p.functions.val[fi.val]? = some f)
+    (run : opt.fold.peephole p fi facts = ok (q, next))
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external)
+    (checked : p ≠ q → PeepholeChecks p q fi f facts next) :
+    ProductionOptStage contract source target := by
+  by_cases same : p = q
+  · exact unchanged same before after
+  · obtain ⟨actual⟩ := peephole_execution run
+    obtain ⟨coordinates⟩ := actual.coordinates
+    have original := Option.some.inj (actual.originalAt.symm.trans selected)
+    have checks := checked same
+    exact .ofPeepholeVerified actual coordinates before
+      ((fixed_exports outside coordinates.layout).symm ▸ after) (external_entries outside)
+      checks.closures (checks.input actual original)
+
+private theorem cleanup_stage {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
+    {source target : Program} (selected : p.functions.val[fi.val]? = some f)
+    (run : opt.rewrite.cleanup f = ok g)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
+    (outside : ExternalWithoutCode external)
+    (checked : f ≠ g → ∀ phases : Cleanup.Execution f g,
+      Cleanup.StaticInput p fi phases external source) :
+    ProductionOptStage contract source target := by
+  by_cases same : f = g
+  · subst g
+    exact unchanged (Cleanup.replace_self selected).symm before after
+  · exact .ofCleanupStatic run selected before after outside (checked same)
+
+/-- With code-free external resolution each actual LICM round lowers with
+the same resolver, even when it relocates internal export entry points. -/
+private theorem licm_rounds_stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    {rounds : HoistRounds fi p facts q next} {external : Exports} {source : Program}
+    (outside : ExternalWithoutCode external)
+    (before : CoreToFullSsa.program p external = some source)
+    (checked : StaticHoistRounds fi p facts rounds) :
+    ∃ target, CoreToFullSsa.program q external = some target ∧ ProductionOptStage contract source target := by
+  induction checked with
+  | start => exact ⟨source, before, .ofIdentity contract rfl⟩
+  | @hoist a _ _ _ _ _ round domain constants ih =>
+    obtain ⟨middle, lowered, prior⟩ := ih
+    obtain ⟨target, ⟨linked⟩⟩ :=
+      round.reference_lowering lowered domain.checked domain.instructionsFit domain.rowsFit
+    obtain ⟨rows⟩ := linked.retained domain.instructionsFit domain.rowsFit
+    obtain ⟨insertion⟩ := linked.insertion domain.checked domain.instructionsFit domain.rowsFit
+    have entries := external_entries (p := a) outside
+    have quiet : HoistRoundSilence round := constants.silence
+    have applied := linked.programPass_apply insertion rows domain entries quiet
+    have stage : ProductionOptStage contract middle target :=
+      applied ▸ ProductionOptStage.ofProgramPass contract
+        (linked.programPass insertion rows domain entries quiet) middle
+    have lowerTarget := linked.lowerTarget
+    rw [fixed_exports outside] at lowerTarget
+    exact ⟨target, lowerTarget, ⟨fun runtime valid => (prior.sound runtime valid).trans
+      (stage.sound runtime valid)⟩⟩
+
+private theorem sink_stage {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {count : U32}
+    {external : Exports} {source target : Program}
+    (selected : p.functions.val[fi.val]? = some f)
+    (run : opt.sink.sink_boxes f = ok (count, g)) (saved : q = replaceFunction p fi g)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external)
+    (checked : f ≠ g → SinkChecks f) :
+    ProductionOptStage contract source target := by
+  by_cases same : f = g
+  · subst g
+    exact unchanged ((saved.trans (Cleanup.replace_self selected)).symm) before after
+  · have checks := checked same
+    exact .ofSinkLiteralInputs run selected saved before after (external_entries outside)
+      checks.verified checks.fits checks.edgesFit checks.literals
+
+end BeamcProofs.Opt.Extracted.ScalarPost
+
+namespace BeamcProofs.Opt.FullPassSound
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted ScalarPost
+open Pipeline (replaceFunction)
+
+/-- Compose the whole-program certificates for the six actual phases of
+the production driver's scalar post-pass on the selected function. -/
+theorem ProductionOptStage.ofScalarPostStatic {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction} {facts next : opt.facts.Facts}
+    {stats finalStats : opt.OptStats} {external : Exports} {source target : Program}
+    (run : opt.scalar_post p facts fi stats = ok (q, next, finalStats))
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ExternalWithoutCode external)
+    (checked : ∀ phases : Execution p q fi facts next, StaticInput phases f external source) :
+    ProductionOptStage contract source target := by
+  obtain ⟨phases⟩ := execution run
+  let checks := checked phases
+  have peeled : ProductionOptStage contract source checks.peeledCode :=
+    peephole_stage selected phases.peephole before checks.peeledLowered outside checks.peephole
+  have numbered : ProductionOptStage contract checks.peeledCode checks.numberedCode := by
+    by_cases same : phases.peeled = phases.numbered
+    · exact unchanged same checks.peeledLowered checks.numberedLowered
+    · exact .ofGvnVerified phases.gvn (checks.gvn same) checks.peeledLowered checks.numberedLowered outside
+  have cleanedFirst : ProductionOptStage contract checks.numberedCode checks.firstCleanCode :=
+    cleanup_stage phases.firstSelected phases.cleanupFirst checks.numberedLowered
+      checks.firstCleanLowered outside checks.cleanupFirst
+  have hoisted : ProductionOptStage contract checks.firstCleanCode checks.hoistedCode := by
+    by_cases same : replaceFunction phases.numbered fi phases.firstClean = phases.hoisted
+    · exact unchanged same checks.firstCleanLowered checks.hoistedLowered
+    · obtain ⟨code, lowered, stage⟩ := licm_rounds_stage outside checks.firstCleanLowered (checks.licm same)
+      exact Option.some.inj (lowered.symm.trans checks.hoistedLowered) ▸ stage
+  have cleanedSecond : ProductionOptStage contract checks.hoistedCode checks.secondCleanCode :=
+    cleanup_stage phases.secondSelected phases.cleanupSecond checks.hoistedLowered
+      checks.secondCleanLowered outside checks.cleanupSecond
+  have sunk : ProductionOptStage contract checks.secondCleanCode target :=
+    sink_stage phases.sinkSelected phases.sink phases.result checks.secondCleanLowered after outside checks.sink
+  exact ⟨fun runtime valid => (peeled.sound runtime valid).trans ((numbered.sound runtime valid).trans
+    ((cleanedFirst.sound runtime valid).trans ((hoisted.sound runtime valid).trans
+      ((cleanedSecond.sound runtime valid).trans (sunk.sound runtime valid)))))⟩
+
+end BeamcProofs.Opt.FullPassSound

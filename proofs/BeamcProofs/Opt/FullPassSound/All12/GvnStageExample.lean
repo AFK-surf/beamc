@@ -81,13 +81,13 @@ private theorem verifier_edges {graph}
     change 0 < 2 ^ 32
     decide
 
-private def external : Exports := fun _ _ _ => .undefined
+def external : Exports := fun _ _ _ => .undefined
 
-private theorem lower_before :
+theorem lower_before :
     ∃ source, CoreToFullSsa.program (mkCoreProg beforeFn) external = some source := by
   exact ⟨_, by conv_lhs => cbv⟩
 
-private theorem lower_after :
+theorem lower_after :
     ∃ target, CoreToFullSsa.program (mkCoreProg afterFn) external = some target := by
   exact ⟨_, by conv_lhs => cbv⟩
 
@@ -95,7 +95,7 @@ private theorem selected_function {f : ssa.SsaFunction}
     (selected : (mkCoreProg beforeFn).functions.val[(0#usize).val]? = some f) : f = beforeFn :=
   (Option.some.inj (show some beforeFn = some f from selected)).symm
 
-private theorem verifiedInput : VerifiedInput (mkCoreProg beforeFn) 0#usize := by
+theorem verifiedInput : VerifiedInput (mkCoreProg beforeFn) 0#usize := by
   refine ⟨?_, ?_, ?_, ?_⟩
   all_goals
     intro f read
