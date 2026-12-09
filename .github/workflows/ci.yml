@@ -15,6 +15,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-check-${{ runner.os }}-
       - name: Aeneas subset gate (beamc-core)
         run: bash scripts/check-aeneas-subset.sh
       - name: Boxed-layout SSOT gate (beamrt)
@@ -30,15 +40,58 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check whether the PR needs Wasm tests
+        id: wasm-paths
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed=$(mktemp)
+          trap 'rm -f -- "$changed"' EXIT
+          # Keep both sides of a rename so a move out of source still runs the tests.
+          if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
+            echo "Could not determine changed paths. Running the Wasm checks."
+            exit 0
+          fi
+          [[ -s "$changed" ]] || exit 0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              crates/*|scripts/*|examples/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
+              proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
+              *) exit 0 ;;
+            esac
+          done < "$changed"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "All changed paths are outside Wasm CI. Skipping build and tests."
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.wasm-paths.outputs.skip != 'true'
+      - name: Cache Cargo registry and build artifacts
+        if: steps.wasm-paths.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-wasm-${{ runner.os }}-
       - uses: actions/setup-node@v4
+        if: steps.wasm-paths.outputs.skip != 'true'
         with:
           node-version: 24
       - uses: erlef/setup-beam@v1
+        if: steps.wasm-paths.outputs.skip != 'true'
         with:
           otp-version: '29.1.2'
           version-type: strict
       - name: Set up Wasm toolchain
+        if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           rustup target add wasm32-wasip1 wasm32-unknown-unknown
           if ! clang --print-targets | grep -q wasm32 || ! command -v llvm-ar; then
@@ -51,11 +104,13 @@ jobs:
           echo "WASM_LD=$rust_root/lib/rustlib/$rust_host/bin/gcc-ld/wasm-ld" >> "$GITHUB_ENV"
           echo "LLVM_AR=$(command -v llvm-ar)" >> "$GITHUB_ENV"
       - name: Build compiler and runtimes
+        if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           cargo check -p beamc-wasm --target wasm32-unknown-unknown
           cargo build --release -p beamc-driver -p beamrt -p beamc-core -p beamc-wasm-abi
           cargo build --release -p beamrt --target wasm32-wasip1 --target wasm32-unknown-unknown
       - name: Runtime and reactor host fixtures
+        if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           bash scripts/test-beamrt-wasm.sh --release --no-build
           erlc +deterministic -o examples/wasm-workers examples/wasm-workers/guest.erl
@@ -64,9 +119,11 @@ jobs:
             -o examples/wasm-workers/guest.wasm examples/wasm-workers/guest.beam
           node examples/wasm-workers/test.mjs
       - name: Static C NIF and core differential corpus
+        if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_static_nif_*' --case wasm_fast_ops --case '*inline_bif*' --case '*bs_web*' \
             --case 'clbg_binarytrees' --case 'clbg_mandelbrot'
       - name: Single-scheduler latency and frozen-clock gate
+        if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
