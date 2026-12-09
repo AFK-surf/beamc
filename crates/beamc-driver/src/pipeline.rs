@@ -338,7 +338,7 @@ enum Half {
 
 fn run_step(p: &mut SsaProgram, fx: &mut Facts, i: usize, half: Half, st: &mut OptStats) {
     match half {
-        Half::Fold => opt::fold_one(p, fx, i),
+        Half::Fold => opt::fold_one(p, fx, i, st),
         Half::Tco => opt::tco_one(p, fx, i, st),
         Half::Pre => opt::scalar_pre(p, fx, i, st),
         Half::Post => opt::scalar_post(p, fx, i, st),
@@ -431,6 +431,10 @@ fn par_scalar(
     half: Half,
     skip: Option<&BitSet>,
 ) {
+    // A failed stage boundary (recorded in `run.st`) stops all further optimisation.
+    if !opt::rounds_enabled(run) {
+        return;
+    }
     let n = run.p.functions.len();
     let skipped = |i: usize| skip.is_some_and(|s| s.contains(i));
     // Work left in the range (Track 11B: on a warm rebuild almost every function is a V3
@@ -969,6 +973,7 @@ fn optimize_from(
 fn v3_until_rounds(run: &mut OptRun, pool: &mut ShellPool, witness: &ProgramWitness, t: &mut Timings) {
     t.mark("V3.begin");
     if opt::rounds_enabled(run) {
+        opt::opt_check_input(run);
         let n = run.p.functions.len();
         par_scalar(run, pool, 0, n, Half::Fold, None);
         opt::opt_fold_done(run);
@@ -1048,6 +1053,10 @@ fn optimize_from_cached(
         });
         if opt::rounds_enabled(&run) {
             for round in 0..opt::SCALAR_ROUNDS {
+                // A failed stage boundary stops the rounds (`opt::rounds_enabled`).
+                if !opt::rounds_enabled(&run) {
+                    break;
+                }
                 scalar_round_par(&mut run, &mut pool, round, skip, &mut versioned);
             }
         }
@@ -1063,7 +1072,17 @@ fn optimize_from_cached(
     let mut valid = true;
     let mut new_entries: Vec<(crate::cas::CacheKey, Vec<u8>)> = Vec::new();
     if opt::rounds_enabled(&run) {
-        par_each_function(&mut run.p, skip, opt::finish_one);
+        let failed = std::sync::Mutex::new(None::<OptStats>);
+        par_each_function(&mut run.p, skip, |f| {
+            let mut st = OptStats::default();
+            opt::finish_one(f, &mut st);
+            if st.fell_back {
+                failed.lock().unwrap().get_or_insert(st);
+            }
+        });
+        if let Some(st) = failed.into_inner().unwrap() {
+            opt::add_scalar_stats(&mut run.st, &st);
+        }
         if let Some(pl) = plan.as_ref() {
             // Replay the hits (post-`finish_one` bodies, final facts) and record the misses
             // whose rounds were function-local (see `v3_cache`).
@@ -1145,6 +1164,9 @@ fn optimize_from_cached(
     );
     crate::drop_in_background(fx);
     let out = opt::opt_result(run, prog, valid);
+    if out.1.fell_back {
+        eprintln!("{}", fallback_message(&out.1));
+    }
     if valid && !out.1.fell_back {
         if let Some(c) = cache.as_mut() {
             c.stored += new_entries.len();
@@ -1155,6 +1177,40 @@ fn optimize_from_cached(
     }
     t.mark("V3.check_final");
     Ok(out)
+}
+
+/// The stderr line for an optimizer run that fell back to its input program: the failed
+/// stage boundary (stage, function id, verifier message) when there is one.
+pub fn fallback_message(st: &OptStats) -> String {
+    let stage = match st.boundary_stage {
+        0 => {
+            return "beamc: optimizer fell back to the unoptimized program (a checkpoint or the \
+                    final validation failed)"
+                .to_string()
+        }
+        opt::BOUNDARY_FOLD => "fold",
+        opt::BOUNDARY_TCO => "tco+bsm",
+        opt::BOUNDARY_SROA_DUALABI => "sroa+dual_abi",
+        opt::BOUNDARY_SCALAR_PRE => "scalar_pre",
+        opt::BOUNDARY_SCALAR_SPEC => "scalar_spec",
+        opt::BOUNDARY_SCALAR_POST => "scalar_post",
+        opt::BOUNDARY_ROUND_END => "round_end",
+        opt::BOUNDARY_FINISH_CLEANUP => "finish (first cleanup)",
+        opt::BOUNDARY_FINISH => "finish",
+        opt::BOUNDARY_INPUT => "optimizer input",
+        opt::BOUNDARY_INLINE => "inline",
+        _ => "unknown",
+    };
+    let why = if st.boundary_code == opt::BOUNDARY_HEADER {
+        "function header changed"
+    } else {
+        beamc_core::ssa::verify::verify_message(st.boundary_code)
+    };
+    format!(
+        "beamc: optimizer fell back to the unoptimized program: stage boundary `{stage}` failed \
+         for function {} ({why})",
+        st.boundary_func
+    )
 }
 
 /// `beamc_core::opt::escape::verify_noescape` with every claim checked on all cores against

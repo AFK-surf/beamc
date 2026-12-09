@@ -1661,7 +1661,7 @@ pub fn audit_keyed_context(
             opt::scalar_post(&mut sp, &mut sfx, i, &mut st);
             let _ = round;
         }
-        opt::finish_one(&mut sp.functions[i]);
+        opt::finish_one(&mut sp.functions[i], &mut st);
         (sp, sfx)
     };
     let (a, afx) = shell(false);
