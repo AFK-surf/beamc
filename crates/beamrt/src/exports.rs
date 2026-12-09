@@ -1234,16 +1234,42 @@ pub fn set_xret(addr: usize) {
 /// OTP, the stacktrace starts with the missing function itself, `{M, F, Args, []}`.
 fn undef(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
     fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
-    let pcs = std::mem::take(&mut p.raw_trace);
-    let n = arity.min(abi::CTX_X_MAX_ARGS as u64) as usize;
-    let args: Vec<Eterm> = (0..n).map(|i| p.x(i)).collect();
-    let args = if arity > n as u64 {
-        Eterm::small(arity as i64)
-    } else {
-        heap::make_list(p, &args)
-    };
+    let args = call_args(p, arity);
     let frame = heap::make_tuple(p, &[m, f, args, Eterm::NIL]);
+    push_call_frame(p, frame)
+}
+
+/// Raises `error:badarg` for a call `M:F(Args)` (arguments in `x_regs`) whose `M` or `F` is
+/// not an atom. As in OTP, the stacktrace starts with
+/// `{erlang, apply, [M, F, Args], [{error_info, #{module => erl_erts_errors}}]}`.
+fn bad_apply(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
+    fail(p, Exc::badarg());
+    let args = call_args(p, arity);
+    let apply_args = heap::make_list(p, &[m, f, args]);
+    let info_map = map::from_pairs(p, &[(crate::atom!("module"), crate::atom!("erl_erts_errors"))]);
+    let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
+    let extra = heap::make_list(p, &[info_pair]);
+    let frame =
+        heap::make_tuple(p, &[crate::atom!("erlang"), crate::atom!("apply"), apply_args, extra]);
+    push_call_frame(p, frame)
+}
+
+/// The argument list `x[0..arity]` of a failed call. Past the argument bank
+/// (`arity > CTX_X_MAX_ARGS`) the frame carries the integer `arity` instead, for `undef`
+/// and `badarg` alike.
+fn call_args(p: &mut Process, arity: u64) -> Eterm {
+    let n = arity.min(abi::CTX_X_MAX_ARGS as u64) as usize;
+    if arity > n as u64 {
+        return Eterm::small(arity as i64);
+    }
+    let args: Vec<Eterm> = (0..n).map(|i| p.x(i)).collect();
+    heap::make_list(p, &args)
+}
+
+/// Puts `frame` on top of the raw stacktrace `fail` just recorded; returns 0.
+fn push_call_frame(p: &mut Process, frame: Eterm) -> u64 {
     // `fail` left `exc_trace` empty, so nothing above is a root yet; build the rest.
+    let pcs = std::mem::take(&mut p.raw_trace);
     let rest = gc::build_stacktrace(p, &pcs);
     let st = heap::make_cons(p, frame, rest);
     p.ctx.exc_trace = st.0;
@@ -1342,15 +1368,15 @@ pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, 
     let stress = crate::wasm::stress_gc();
     #[cfg(not(target_arch = "wasm32"))]
     let stress = false;
-    // On Wasm a malformed MFA may itself contain movable terms outside the
-    // argument bank. Report undef before the stress collector can move them.
-    #[cfg(target_arch = "wasm32")]
-    if p.apply_resume.is_none() && p.nif_call.is_none() &&
-        !(Eterm(m).is_atom() && Eterm(f).is_atom())
-    {
-        return resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity);
-    }
     if (stress || p.gc_wanted()) && live_x < abi::CTX_X_MAX_ARGS as u64 {
+        // `M` and `F` arrive as C arguments, outside every GC root (beamc maps only the
+        // values live after the call), and the `badarg` of a non-atom one puts them into
+        // its stacktrace frame: raise it before anything moves them. (A pending `nif_call`
+        // re-entry also returns here; `resolve_call` resumes it first and skipping this
+        // collection is harmless, since `collect_at_call` declines during a NIF call anyway.)
+        if p.apply_resume.is_none() && !(Eterm(m).is_atom() && Eterm(f).is_atom()) {
+            return resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity);
+        }
         // Entered from compiled code at a call safepoint: collect what runtime calls left
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
         // When resuming an `apply/2,3`-unwrapped blocking BIF, scan all `live_x` unwrapped
@@ -1399,10 +1425,10 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
                 (fun.word_term(0), fun.word_term(1))
             }
         };
-        if arity >= abi::CTX_X_MAX_ARGS as u64 {
-            return undef(p, m, f, arity);
-        }
         if !m.is_atom() || !f.is_atom() {
+            return bad_apply(p, m, f, arity);
+        }
+        if arity >= abi::CTX_X_MAX_ARGS as u64 {
             return undef(p, m, f, arity);
         }
         if crate::trace::calls::active()
@@ -3033,6 +3059,73 @@ mod resolve_call_tests {
         assert_eq!(format!("{got_new}"), "{10,20,30}");
         let got_old = map::get(p.x(0), existing_k).expect("existing_k preserved from x_regs[2]");
         assert_eq!(got_old, Eterm::small(77));
+    }
+
+    /// `apply(M, F, Args)` passes `M` and `F` to the resolver as C arguments, outside every
+    /// GC root. When either is a boxed non-atom and the heap asks for a collection, the
+    /// resolver must raise `badarg` without collecting first: the
+    /// `{erlang, apply, [M, F, Args], _}` frame it builds would otherwise hold from-space
+    /// pointers.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn resolve_mfa_non_atom_operands_survive_gc_wanted() {
+        use beamc_core::abi::StackMapEntry;
+        use std::sync::Once;
+
+        const FAKE_PC_BASE: usize = 0x5555_4321_0000;
+        static REG_MAP: Once = Once::new();
+        REG_MAP.call_once(|| {
+            gc::register_code_module(gc::CodeModule {
+                name: crate::atom::atom("apply_operand_gc_test_mod"),
+                base: FAKE_PC_BASE,
+                len: 64,
+                stack_maps: vec![StackMapEntry {
+                    pc_offset: 0,
+                    frame_size: 16,
+                    roots: vec![],
+                }],
+                pcln: vec![],
+            });
+        });
+
+        for module_is_boxed in [true, false] {
+            let mut p = test_proc();
+            let fake_stack = [0u64; 8];
+            let lo = fake_stack.as_ptr() as usize;
+            let hi = lo + core::mem::size_of_val(&fake_stack);
+            p.set_stack_lo(lo);
+            p.set_stack_hi(hi);
+            p.ctx.set_saved_sp(hi - 16);
+            p.ctx.set_saved_pc(FAKE_PC_BASE);
+
+            let boxed =
+                heap::make_tuple(&mut p, &[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
+            let (m, f) = if module_is_boxed {
+                (boxed, crate::atom!("f"))
+            } else {
+                (crate::atom!("m"), boxed)
+            };
+            p.set_x(0, Eterm::small(7));
+            let _big = heap::make_binary(&mut p, &vec![0u8; 400_000]);
+            assert!(p.gc_wanted());
+
+            let ctx = p.ctx_ptr();
+            assert_eq!(resolve_mfa_impl(ctx, m.0, f.0, 1), 0);
+            assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
+            let trace = Eterm(p.ctx.exc_trace);
+            assert!(trace.is_cons());
+            let frame = trace.head().tuple_elems();
+            assert_eq!(frame[..2], [crate::atom!("erlang"), crate::atom!("apply")]);
+            let call: Vec<Eterm> = frame[2].list_iter().collect();
+            let got = call[if module_is_boxed { 0 } else { 1 }];
+            let addr = got.boxed_ptr() as usize;
+            let live = p.heap.young.contains(addr)
+                || p.heap.old.as_ref().is_some_and(|b| b.contains(addr))
+                || p.heap.overflow.contains(addr);
+            assert!(live, "badarg frame holds a pointer outside the live heap: {addr:#x}");
+            assert_eq!(format!("{got}"), "{1,2,3}");
+            assert_eq!(format!("{}", call[2]), "[7]");
+        }
     }
 
     #[test]
