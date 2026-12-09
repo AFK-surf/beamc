@@ -8,6 +8,7 @@ namespace BeamcProofs.Sim.EndToEnd
 
 open Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine
+open Spec.Mach (LTS)
 open BeamToSsa
 open BeamcProofs.Opt.Extracted
 open Pipeline (Between DriverProjection DriverStageRefinements)
@@ -38,6 +39,25 @@ theorem OptimizerResult.refines_linked_rows {World : Type} (ctx : DriverProjecti
   ran.refines_linked_lift stages linkedBefore linkedAfter
     (LiftVertical.representable_of_linked_function_rows linkedBefore beforeRows)
     (LiftVertical.representable_of_linked_function_rows linkedAfter afterRows)
+
+/-- Local rows discharge both endpoint coverage checks at the selected
+native entry. The result also carries the existing source-trace projection. -/
+theorem selected_production_optimizer_refines_linked_rows
+    {World : Type} {isa : LTS} {abi : EventABI isa.St World}
+    {runtime : Runtime World} {reds : RedsBackend isa.St} {costs layout}
+    (ctx : DriverProjection World) {p plan q} (ran : OptimizerResult p plan q)
+    (stages : DriverStageRefinements runtime (linkedOptimizerProgram ctx.external ctx.fallback)
+      (fun code => ctx.entry (linkedOptimizerProgram ctx.external ctx.fallback code)))
+    {before after : LiftSsaExt.Program}
+    (linkedBefore : LiftSsaExt.program p (ctx.external p) = some before)
+    (linkedAfter : LiftSsaExt.program q (ctx.external q) = some after)
+    (beforeRows : LiftVertical.LinkedFunctionRows p) (afterRows : LiftVertical.LinkedFunctionRows q)
+    (selected : TraceSelection isa abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime (LiftVertical.project after) layout))
+    {native} (initial : selected.represents (ctx.entry (LiftVertical.project after)) native) :
+    SelectedLiftRefinement selected native p (ctx.external p) before (ctx.entry (LiftVertical.project before)) :=
+  selected_lift_refines linkedBefore (LiftVertical.representable_of_linked_function_rows linkedBefore beforeRows)
+    (ran.refines_linked_rows ctx stages linkedBefore linkedAfter beforeRows afterRows) selected initial
 
 /-- The accepted production optimizer entry discharges its escape
 refinement directly on the linked projection. -/
