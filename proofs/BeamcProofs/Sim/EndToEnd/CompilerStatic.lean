@@ -1,7 +1,7 @@
 import BeamcProofs.Sim.EndToEnd.CompilerSource
 import BeamcProofs.Opt.Extracted.OptimizerRejection
 import BeamcProofs.Opt.Extracted.OptimizerAdoption
-import BeamcProofs.Opt.Extracted.RelocatedCodeRegion
+import BeamcProofs.Opt.Extracted.ClosedRegionRewrite
 import BeamcProofs.Sim.MachToIsa.A64Reds
 import BeamcProofs.Sim.MachToIsa.X86Reds
 
@@ -38,7 +38,7 @@ def AdoptsLinkedOutput (p : ssa.SsaProgram) (plan : witness.ProgramWitness)
 `VerifiedOptimizerRun.of_optimize_program_plain_static` supplies the verified run.
 Rejection covers either representable arm of the production linker. The
 adoption cases check the linked rows used by the selected invocation,
-with an explicit state relocation when their addresses move. -/
+with checked row rewrites and state relocation where the output requires them. -/
 inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
     (p : ssa.SsaProgram) (plan : witness.ProgramWitness) (q : ssa.SsaProgram)
     (external : Exports) (lifted : LiftSsaExt.Program) (target : FullSsa.Program)
@@ -65,6 +65,14 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (checked : AdoptsLinkedOutput p plan q stats external target)
       (representable : LiftVertical.Representable lifted)
       (region : RelocatedCodeRegion (LiftVertical.project lifted) target)
+      (initial : region.Starts start)
+      (entry : region.layout.state start = finish)
+  | adoptedRewritten {stats : opt.OptStats} {rewritten : FullSsa.Program}
+      (run : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
+      (checked : AdoptsLinkedOutput p plan q stats external target)
+      (representable : LiftVertical.Representable lifted)
+      (region : RelocatedCodeRegion rewritten target)
+      (rewrite : ClosedRegionRewrite region.closed.inside (LiftVertical.project lifted) rewritten)
       (initial : region.Starts start)
       (entry : region.layout.state start = finish)
 
@@ -121,6 +129,9 @@ theorem CheckedCompilerOptimization.linked_refines {World : Type} {runtime : Run
   | adoptedRelocated run checked representable region initial entry =>
     obtain ⟨plain, output⟩ := linked_output_of_adoption run checked
     exact ⟨plain, output, representable, entry ▸ region.refines initial⟩
+  | adoptedRewritten run checked representable region rewrite initial entry =>
+    obtain ⟨plain, output⟩ := linked_output_of_adoption run checked
+    exact ⟨plain, output, representable, entry ▸ rewrite.refines region initial⟩
 
 theorem CheckedCompilerOptimization.refines {World : Type} {runtime : Runtime World}
     {p : ssa.SsaProgram} {plan : witness.ProgramWitness} {q : ssa.SsaProgram}
