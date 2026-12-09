@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.ForwardRewrite
+import BeamcProofs.Opt.Extracted.ClosedCodeFrames
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -6,23 +7,30 @@ set_option maxHeartbeats 3000000
 namespace BeamcProofs.Opt.Extracted
 
 open Spec FullMachine FullSsa FullPassSound
+open ClosedCodeRegion
 
 private def pointAt (point : Point) (pc : Nat) : Point := { point with pc }
 
-/-- Check the successors of an instruction without inspecting machine states.
-An uncaught exception or return ends the current execution. -/
+/-- Check the instruction's explicit targets and fallthrough statically.
+Returns and exceptions use the addresses tracked in the frames. -/
 def ClosedInstruction (inside : Point → Prop) (point : Point) : Block → Prop
   | .prim body =>
     inside (pointAt point (point.pc + 1)) ∧ ∀ pc, body.failBlock = some pc → inside (pointAt point pc)
   | .control (.branch pc) => inside (pointAt point pc)
   | .control (.condBr _ yes no) => inside (pointAt point yes.target) ∧ inside (pointAt point no.target)
   | .control (.reenterLocal pc _) => inside (pointAt point pc)
+  | .control (.callDirect pc _ mode) | .control (.callWorker pc _ _ mode) =>
+    inside (pointAt point pc) ∧ ReturnAddressInside inside point mode
+  | .control (.installHandler _ target _) =>
+    inside (pointAt point (point.pc + 1)) ∧ inside (pointAt point target)
+  | .control (.removeTry _) | .control (.landingPad _) | .control (.finishCatch _)
   | .control (.checkReductions _) => inside (pointAt point (point.pc + 1))
-  | .control (.throwException ..) | .control (.ret ..) | .control (.retMany ..) => True
+  | .control (.raiseTryClause _) | .control (.throwException ..)
+  | .control (.ret ..) | .control (.retMany ..) => True
   | _ => False
 
-/-- The retained rows of an isolated, call-free entry agree at their linked
-addresses. Code outside this region may be rewritten or removed. -/
+/-- Retained rows agree at their linked addresses. Code outside the region
+may be rewritten or removed. -/
 structure ClosedCodeRegion (source target : Program) where
   inside : Point → Prop
   agree : ∀ point, inside point → (source.blocks point.modAtom)[point.pc]? =
@@ -32,41 +40,27 @@ structure ClosedCodeRegion (source target : Program) where
 
 def ClosedCodeRegion.Starts {World : Type} {source target : Program}
     (region : ClosedCodeRegion source target) (state : State World) : Prop :=
-  region.inside state.frame.point ∧ state.frame.handlers = [] ∧ state.stack = []
+  StateInside region.inside state
 
-private def Stays {World : Type} (inside : Point → Prop) : TracedStep (State World) → Prop
-  | .next _ state => inside state.frame.point ∧ state.frame.handlers = [] ∧ state.stack = []
-  | _ => True
-
-private theorem prepend_stays {World : Type} {inside : Point → Prop}
-    {step : TracedStep (State World)} (stays : Stays inside step) (trace : Trace) :
-    Stays inside (step.prepend trace) := by
-  cases step <;> exact stays
-
-private theorem jump_stays {World : Type} {runtime : Runtime World} {inside : Point → Prop}
-    {s : State World} {pc : Nat} (insideTarget : inside (pointAt s.frame.point pc))
-    (handlers : s.frame.handlers = []) (stack : s.stack = []) :
-    Stays inside (jump runtime s pc) := by
-  unfold jump
-  split <;> exact ⟨insideTarget, handlers, stack⟩
+theorem ClosedCodeRegion.starts_initial {World : Type} {source target : Program}
+    (region : ClosedCodeRegion source target) {point : Point} (inside : region.inside point)
+    (process : Process World) (args : List FullVal) :
+    region.Starts (State.initial point process args) :=
+  ⟨⟨inside, by simp [State.initial]⟩, by simp [State.initial]⟩
 
 private theorem edge_stays {World : Type} {runtime : Runtime World} {inside : Point → Prop}
     {s : State World} {edge : Edge} (insideTarget : inside (pointAt s.frame.point edge.target))
-    (handlers : s.frame.handlers = []) (stack : s.stack = []) :
+    (started : StateInside inside s) :
     Stays inside (execEdge runtime s edge) := by
   unfold execEdge
   split
   · trivial
-  · exact jump_stays insideTarget handlers stack
-
-private theorem raise_stays {World : Type} {inside : Point → Prop} {s : State World}
-    {exception : Exception} (handlers : s.frame.handlers = []) (stack : s.stack = []) :
-    Stays inside (s.raise exception) := by
-  simp [State.raise, unwind, handlers, stack, Stays]
+  · refine StateInside.jump (runtime := runtime) ?_ insideTarget
+    exact ⟨⟨started.frame.point, started.frame.handlers⟩, started.callers⟩
 
 private theorem prim_stays {World : Type} {runtime : Runtime World} {inside : Point → Prop}
     {s : State World} {body : PrimBlock} (closed : ClosedInstruction inside s.frame.point (.prim body))
-    (handlers : s.frame.handlers = []) (stack : s.stack = []) :
+    (started : StateInside inside s) :
     Stays inside (execPrim runtime s body) := by
   unfold execPrim
   split
@@ -75,13 +69,15 @@ private theorem prim_stays {World : Type} {runtime : Runtime World} {inside : Po
     · trivial
     · dsimp only
       split
-      · exact ⟨closed.1, handlers, stack⟩
+      · exact ⟨⟨closed.1, started.frame.handlers⟩, started.callers⟩
       · trivial
-    · apply prepend_stays
+    · apply Stays.prepend
       split
       · rename_i pc failed
-        exact jump_stays (closed.2 pc failed) handlers stack
-      · exact raise_stays handlers stack
+        refine StateInside.jump (runtime := runtime) ?_ (closed.2 pc failed)
+        exact ⟨started.frame, started.callers⟩
+      · refine StateInside.raise ?_ _
+        exact ⟨started.frame, started.callers⟩
 
 private theorem exec_agrees {World : Type} (runtime : Runtime World) {source target : Program}
     {s : State World} {inside : Point → Prop} {row : Block}
@@ -94,43 +90,63 @@ private theorem exec_agrees {World : Type} (runtime : Runtime World) {source tar
 private theorem exec_stays {World : Type} {runtime : Runtime World} {code : Program}
     {inside : Point → Prop} {s : State World} {row : Block}
     (closed : ClosedInstruction inside s.frame.point row)
-    (handlers : s.frame.handlers = []) (stack : s.stack = []) :
+    (started : StateInside inside s) :
     Stays inside (exec runtime code s row) := by
   cases row with
-  | prim => exact prim_stays closed handlers stack
+  | prim => exact prim_stays closed started
   | control term =>
     change Stays inside (execTerm runtime code s term)
     cases term with
-    | branch pc => exact jump_stays closed handlers stack
+    | branch pc => exact started.jump runtime closed
     | condBr condition yes no =>
       simp only [execTerm]
       split
       · rename_i value _
         cases value
-        · exact edge_stays closed.2 handlers stack
-        · exact edge_stays closed.1 handlers stack
+        · exact edge_stays closed.2 started
+        · exact edge_stays closed.1 started
       · trivial
     | reenterLocal pc args =>
       simp only [execTerm]
       split
       · trivial
-      · exact ⟨closed, rfl, stack⟩
-    | checkReductions cost => exact ⟨closed, handlers, stack⟩
+      · exact ⟨⟨closed, by simp⟩, started.callers⟩
+    | callDirect pc args mode =>
+      simp only [execTerm]
+      split
+      · exact started.callLocal runtime closed.1 _ mode closed.2
+      · trivial
+    | callWorker pc params args mode =>
+      simp only [execTerm]
+      split
+      · split
+        · exact started.callLocal runtime closed.1 _ mode closed.2
+        · trivial
+      · trivial
+    | installHandler slot target kind => exact started.pushHandler slot target kind closed.1 closed.2
+    | removeTry slot => exact started.tryEnd slot closed
+    | landingPad slot => exact started.tryCase slot closed
+    | finishCatch slot => exact started.catchEnd runtime slot closed
+    | raiseTryClause =>
+      simp only [execTerm]
+      split
+      · exact started.raise _
+      · trivial
+    | checkReductions cost => exact ⟨⟨closed, started.frame.handlers⟩, started.callers⟩
     | throwException =>
       simp only [execTerm]
       split
-      · exact raise_stays handlers stack
+      · exact started.raise _
       · trivial
     | ret =>
       simp only [execTerm]
       split
-      · simp [returnValue, returnValues, stack, Stays]
+      · exact started.returnValues _
       · trivial
     | retMany =>
       simp only [execTerm]
       split
-      · simp only [returnValues, stack]
-        split <;> trivial
+      · exact started.returnValues _
       · trivial
     | _ => exact False.elim closed
 
@@ -139,13 +155,13 @@ private theorem step_agrees_and_stays {World : Type} (runtime : Runtime World)
     {s : State World} (started : region.Starts s) :
     step runtime source s = step runtime target s ∧ Stays region.inside (step runtime source s) := by
   simp only [step, State.currentModule]
-  have same := region.agree s.frame.point started.1
+  have same := region.agree s.frame.point started.frame.point
   cases fetched : (source.blocks s.frame.point.modAtom)[s.frame.point.pc]? with
   | none => simp only [← same, fetched, Stays, and_self]
   | some row =>
-    have closed := region.closed s.frame.point started.1 row fetched
+    have closed := region.closed s.frame.point started.frame.point row fetched
     simp only [← same, fetched]
-    exact ⟨exec_agrees runtime closed, exec_stays closed started.2.1 started.2.2⟩
+    exact ⟨exec_agrees runtime closed, exec_stays closed started⟩
 
 /-- Every fuel budget has exactly the same trace and result in the two
 projections when started in the checked region. -/
