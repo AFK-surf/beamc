@@ -47,14 +47,24 @@ def readOperand (regs : Registers arity) : Operand → Option (Value arity)
   | .param (slot + 1) => regs slot
   | .constant value => some (.literal value)
 
-/-- Static derivation for literal moves, Float tests, forward branches
-without edge copies, and single-value returns. Each premise checks one
-lowered row or a symbolic register read. -/
+/-- Static derivation for literal moves, float conversions and tests,
+forward branches without edge copies, and single-value returns.
+Each premise checks one lowered row or a symbolic register read. -/
 inductive Code (program : Program) (moduleId arity : Nat) :
     Nat → Registers arity → Outcome arity → Prop where
   | literal {pc regs outcome slot value}
       (row : (program.blocks moduleId)[pc]? = some (.prim ⟨.move, [.constant value], [slot], none⟩))
       (rest : Code program moduleId arity (pc + 1) (bindReg regs slot (.literal value)) outcome) :
+      Code program moduleId arity pc regs outcome
+  | floatBox {pc regs outcome slot operand bits}
+      (row : (program.blocks moduleId)[pc]? = some (.prim ⟨.floatBox, [operand], [slot], none⟩))
+      (read : readOperand regs operand = some (.literal (.f64 bits)))
+      (rest : Code program moduleId arity (pc + 1) (bindReg regs slot (.literal (.floatBits bits))) outcome) :
+      Code program moduleId arity pc regs outcome
+  | floatUnbox {pc regs outcome slot operand bits fail}
+      (row : (program.blocks moduleId)[pc]? = some (.prim ⟨.floatUnbox, [operand], [slot], fail⟩))
+      (read : readOperand regs operand = some (.literal (.floatBits bits)))
+      (rest : Code program moduleId arity (pc + 1) (bindReg regs slot (.literal (.f64 bits))) outcome) :
       Code program moduleId arity pc regs outcome
   | floatTest {pc regs outcome slot operand value}
       (row : (program.blocks moduleId)[pc]? = some (.prim ⟨.isFloat, [operand], [slot], none⟩))
@@ -158,6 +168,16 @@ private theorem Code.returns {program : Program} {moduleId arity pc : Nat}
     refine .next (t := atRow moduleId (pc + 1) process (install args (bindReg regs slot (.literal value)))) ?_ ih
     simp [step, atRow, State.currentModule, row, exec, execPrim, Operand.read, Prim.eval, bindResults,
       State.advance, State.atPc, State.withRegs, install_bind, Value.eval]
+  | @floatBox pc regs outcome slot operand bits row read rest ih =>
+    refine .next (t := atRow moduleId (pc + 1) process
+      (install args (bindReg regs slot (.literal (.floatBits bits))))) ?_ ih
+    simp [step, atRow, State.currentModule, row, exec, execPrim, install_read args read, Prim.eval,
+      bindResults, State.advance, State.atPc, State.withRegs, install_bind, Value.eval]
+  | @floatUnbox pc regs outcome slot operand bits fail row read rest ih =>
+    refine .next (t := atRow moduleId (pc + 1) process
+      (install args (bindReg regs slot (.literal (.f64 bits))))) ?_ ih
+    simp [step, atRow, State.currentModule, row, exec, execPrim, install_read args read, Prim.eval,
+      bindResults, State.advance, State.atPc, State.withRegs, install_bind, Value.eval]
   | @floatTest pc regs outcome slot operand value row read rest ih =>
     refine .next (t := atRow moduleId (pc + 1) process (install args (bindReg regs slot (.floatTest value)))) ?_ ih
     have computed : Prim.eval runtime moduleId process .isFloat [value.eval args] =
