@@ -33,13 +33,19 @@ def exceptionClass (tag : U64) : Option ExcClass :=
   | 3 => some .exit
   | _ => none
 
-/-- Integer and bitstring construction segments take a value and an explicit
-size operand. The native flag is left outside this endian-independent bridge. -/
+/-- Integer and binary descriptors read a value and size. String descriptors
+carry their bytes in the table. The length must fit the serialized u32 and
+the bits must be a multiple of the runtime's normalized unit. -/
 private def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
   match segment.kind, segment.flags.val with
-  | .Integer, 0 => some (.integer (.fromOperand segment.unit.val) .big)
-  | .Integer, 2 => some (.integer (.fromOperand segment.unit.val) .little)
+  | .Integer, 0 | .Integer, 4 => some (.integer (.fromOperand segment.unit.val) .big)
+  | .Integer, 2 | .Integer, 6 => some (.integer (.fromOperand segment.unit.val) .little)
   | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
+  | .String, _ =>
+    if segment.bytes.val.length < 2 ^ 32 ∧
+        (segment.bytes.val.length * 8) % max 1 segment.unit.val = 0 then
+      some (.string (segment.bytes.val.map fun byte => UInt8.ofNat byte.val))
+    else none
   | _, _ => none
 
 private def getInteger (unit flags : U32) : Option Primitive :=
@@ -73,6 +79,41 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
+
+/-- An inline string can precede any supported construction suffix. The
+literal's flags do not affect the bytes or consume an argument. -/
+theorem prim_create_literal_prefix {names : List String} {unit strUnit flags : U32}
+    {bytes : alloc.vec.Vec U8} {full tail : alloc.vec.Vec ssa.BsSegment} {suffix : List BinSegment}
+    (segments : full.val = ⟨.String, strUnit, flags, bytes⟩ :: tail.val)
+    (fits : bytes.val.length < 2 ^ 32) (aligned : (bytes.val.length * 8) % max 1 strUnit.val = 0)
+    (translated : prim names (.BsCreateBin unit tail) = some (.reference (.bsCreateBin suffix))) :
+    prim names (.BsCreateBin unit full) =
+      some (.reference (.bsCreateBin (.string (bytes.val.map fun byte => UInt8.ofNat byte.val) :: suffix))) := by
+  change (tail.val.mapM createBinSegment).map (fun bin => Primitive.reference (.bsCreateBin bin)) =
+    _ at translated
+  obtain ⟨rest, found, equal⟩ := Option.map_eq_some_iff.mp translated
+  cases equal
+  let literal := BinSegment.string (bytes.val.map fun byte => UInt8.ofNat byte.val)
+  have head : createBinSegment ⟨.String, strUnit, flags, bytes⟩ = some literal := by
+    change (if bytes.val.length < 2 ^ 32 ∧ (bytes.val.length * 8) % max 1 strUnit.val = 0
+      then some literal else none) = some literal
+    exact if_pos ⟨fits, aligned⟩
+  simpa [literal] using (show prim names (.BsCreateBin unit full) =
+    some (.reference (.bsCreateBin (literal :: suffix))) by
+      simp [prim, CoreToFullSsa.prim, segments, head, found])
+
+/-- Reject an unencodable literal descriptor before emitting any SSA row. -/
+theorem prim_create_literal_rejected {names : List String} {unit strUnit flags : U32}
+    {bytes : alloc.vec.Vec U8} {full : alloc.vec.Vec ssa.BsSegment} {tail : List ssa.BsSegment}
+    (segments : full.val = ⟨.String, strUnit, flags, bytes⟩ :: tail)
+    (invalid : ¬ (bytes.val.length < 2 ^ 32 ∧
+      (bytes.val.length * 8) % max 1 strUnit.val = 0)) :
+    prim names (.BsCreateBin unit full) = none := by
+  have head : createBinSegment ⟨.String, strUnit, flags, bytes⟩ = none := by
+    change (if bytes.val.length < 2 ^ 32 ∧ (bytes.val.length * 8) % max 1 strUnit.val = 0
+      then some (BinSegment.string (bytes.val.map fun byte => UInt8.ofNat byte.val)) else none) = none
+    exact if_neg invalid
+  simp [prim, CoreToFullSsa.prim, segments, head]
 
 theorem prim_reference {names : List String} {op : ssa.PrimOp} {old : Spec.Prim}
     (existing : CoreToFullSsa.prim op = some old) :
