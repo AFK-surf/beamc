@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.Extracted.FoldLiteralStage
+import BeamcProofs.Opt.Extracted.OptFoldStaticStage
 import BeamcProofs.Opt.FullPassSound.All12.FoldLiteralFactsExample
 import BeamcProofs.Opt.FullPassSound.All12.FoldLiteralVerifyExample
 import BeamcProofs.Opt.FullPassSound.All12.CheckedFactsGround
@@ -159,5 +159,20 @@ theorem fold_literal_stage (contract : ProgramPassContract) :
   exact ⟨source, target, before, after, .ofFoldLiteralInputs folds_box rfl before after
     (by intro _ _ _ _ impossible; cases impossible) declarations_check checked_facts program_verified index_bounds
     entry_shapes static_replay initial_ranges literal_fragment⟩
+
+/-- The Step 4 driver uses the same verified fixture and checks its one
+executable row. -/
+theorem literal_checks :
+    Nonempty (OptFold.LiteralChecks input output 0#usize initialFacts) := by
+  refine ⟨⟨beforeFn, rfl, witnesses, declarations_check, checked_facts, program_verified,
+    index_bounds, entry_shapes, static_replay, initial_ranges, literal_fragment, ?_⟩⟩
+  intro row inside
+  have atFirst : row = 0#usize := by
+    apply UScalar.eq_of_val_eq
+    change row.val < 1 at inside
+    change row.val = 0
+    omega
+  subst row
+  exact ⟨_, rfl, by conv_lhs => cbv⟩
 
 end BeamcProofs.Opt.FullPassSound.FoldLiteralExample

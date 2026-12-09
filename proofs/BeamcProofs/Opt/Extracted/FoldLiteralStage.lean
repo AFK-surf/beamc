@@ -34,7 +34,7 @@ private theorem LiteralFoldInstruction.not_arithmetic {f : ssa.SsaFunction}
 
 private theorem LiteralFoldInput.localChecks
     {p q : ssa.SsaProgram} {fi : Usize} {facts final : opt.facts.Facts}
-    {source target : Program} {run : FoldExecution p q fi facts final false}
+    {source target : Program} {useExec : Bool} {run : FoldExecution p q fi facts final useExec}
     (linked : LinkedFold run source target) (literal : LiteralFoldInput linked.edit.original)
     (runtime : Runtime World) (verified : ssa.verify.verify_code linked.edit.original = ok 0#u8)
     (codeFit : instructionCount linked.edit.original.blocks.val < 2 ^ 32)
@@ -84,14 +84,17 @@ private theorem LiteralFoldInput.localChecks
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ reachable walk atRow _ _ _ branch
     exact ((literal.noBranch atRow) branch).elim
 
-theorem LiteralFoldInput.replay
+theorem LiteralFoldInput.replay_with_bitmap
     {p q : ssa.SsaProgram} {fi : Usize} {w : Slice witness.FuncFactsWitness}
-    {facts final : opt.facts.Facts} {source target : Program} {run : FoldExecution p q fi facts final false}
+    {facts final : opt.facts.Facts} {source target : Program} {useExec : Bool}
+    {run : FoldExecution p q fi facts final useExec}
     (linked : LinkedFold run source target) (literal : LiteralFoldInput linked.edit.original)
     (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))
     (bounds : FactReadScope.IndexBounds p) (shapes : FoldEntryShapes p)
     (static : UnboxScalar.StaticReplayProgram p) (ranges : FactsWellFormed facts)
     (closed : FoldExternalEntries p linked.linked.external)
+    (activeRows : useExec = false ∨ ∀ row : Usize, row.val < run.original.blocks.val.length →
+      execContains facts fi row true)
     (runtime : Runtime World) : FoldReplayFacts linked runtime := by
   have stored := linked.edit.sourceAt
   have fn := static.functions stored
@@ -110,7 +113,7 @@ theorem LiteralFoldInput.replay
     linked.code.originalResolve linked.code.originalLink
   have input : FoldReplayInput linked runtime := {
     externalEntries := closed
-    checks := ⟨localChecks, linked.live_without_pruning rfl⟩
+    checks := ⟨localChecks, activeRows.elim linked.live_without_pruning linked.live_of_full_bitmap⟩
     readsDefined := ReferenceReadsDefined.of_installed linked.edit.selected_locations.1
       linked.code.originalResolve linked.code.originalLink shapes rowsFit active
     rowsFit
@@ -128,6 +131,18 @@ theorem LiteralFoldInput.replay
       exact ((literal.instructions site.atRow atInstruction).not_arithmetic).elim }
   exact input.facts (checks.builtins stored)
 
+theorem LiteralFoldInput.replay
+    {p q : ssa.SsaProgram} {fi : Usize} {w : Slice witness.FuncFactsWitness}
+    {facts final : opt.facts.Facts} {source target : Program}
+    {run : FoldExecution p q fi facts final false}
+    (linked : LinkedFold run source target) (literal : LiteralFoldInput linked.edit.original)
+    (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))
+    (bounds : FactReadScope.IndexBounds p) (shapes : FoldEntryShapes p)
+    (static : UnboxScalar.StaticReplayProgram p) (ranges : FactsWellFormed facts)
+    (closed : FoldExternalEntries p linked.linked.external)
+    (runtime : Runtime World) : FoldReplayFacts linked runtime :=
+  literal.replay_with_bitmap linked checked structural bounds shapes static ranges closed (.inl rfl) runtime
+
 end BeamcProofs.Opt.FullPassSound.Fold
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -137,11 +152,11 @@ open BeamcProofs.Spec FullMachine FullSsa Extracted Gvn Fold
 
 /-- The real Fold scan and its two lowerings determine the linked program
 pass. A static literal-box domain supplies the materializer's only reads. -/
-theorem ProductionOptStage.ofFoldLiteralInputs {contract : ProgramPassContract}
+theorem ProductionOptStage.ofFoldLiteralInputsWithBitmap {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}
     {w : Slice witness.FuncFactsWitness} {facts final : opt.facts.Facts}
-    {external : Exports} {source target : Program}
-    (run : opt.fold.fold_function p fi facts false = ok (q, final))
+    {external : Exports} {source target : Program} {useExec : Bool}
+    (run : opt.fold.fold_function p fi facts useExec = ok (q, final))
     (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
@@ -150,7 +165,9 @@ theorem ProductionOptStage.ofFoldLiteralInputs {contract : ProgramPassContract}
     (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))
     (bounds : FactReadScope.IndexBounds p) (shapes : FoldEntryShapes p)
     (static : UnboxScalar.StaticReplayProgram p) (ranges : FactsWellFormed facts)
-    (literal : LiteralFoldInput f) : ProductionOptStage contract source target := by
+    (literal : LiteralFoldInput f)
+    (activeRows : useExec = false ∨ ∀ row : Usize, row.val < f.blocks.val.length →
+      execContains facts fi row true) : ProductionOptStage contract source target := by
   obtain ⟨actual⟩ := fold_execution run
   obtain ⟨edit, original, shape⟩ := actual.function_edit
   have exportsFixed (layout : PcLayout) : layout.exports external = external := by
@@ -177,8 +194,29 @@ theorem ProductionOptStage.ofFoldLiteralInputs {contract : ProgramPassContract}
   have atLinked : f = linked.edit.original := Option.some.inj (selected.symm.trans linked.edit.sourceAt)
   have closed : FoldExternalEntries p linked.linked.external :=
     fun m n a pc atExternal => (externalOutside m n a pc atExternal).elim
+  have allRows : useExec = false ∨ ∀ row : Usize, row.val < actual.original.blocks.val.length →
+      execContains facts fi row true := by
+    simpa only [atLinked, linked.original] using activeRows
   exact ⟨fun runtime _ =>
     linked.linked.soundUnder (linked.replay_of_rules
-      ((atLinked ▸ literal).replay linked checked structural bounds shapes static ranges closed runtime).rules)⟩
+      ((atLinked ▸ literal).replay_with_bitmap linked checked structural bounds shapes static ranges
+        closed allRows runtime).rules)⟩
+
+theorem ProductionOptStage.ofFoldLiteralInputs {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFunction}
+    {w : Slice witness.FuncFactsWitness} {facts final : opt.facts.Facts}
+    {external : Exports} {source target : Program}
+    (run : opt.fold.fold_function p fi facts false = ok (q, final))
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q external = some target)
+    (externalOutside : ∀ m n arity pc, external m n arity ≠ .function pc)
+    (declarations : Dce.checkClosureDeclarations p q = true)
+    (checked : opt.facts.check p w = ok facts) (structural : opt.wf.check_program p = ok (.Ok ()))
+    (bounds : FactReadScope.IndexBounds p) (shapes : FoldEntryShapes p)
+    (static : UnboxScalar.StaticReplayProgram p) (ranges : FactsWellFormed facts)
+    (literal : LiteralFoldInput f) : ProductionOptStage contract source target :=
+  .ofFoldLiteralInputsWithBitmap run selected before after externalOutside declarations checked structural
+    bounds shapes static ranges literal (.inl rfl)
 
 end BeamcProofs.Opt.FullPassSound
