@@ -1,0 +1,8 @@
+{
+  "name": "beamc-wasm-workers-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@beamc/wasm": "file:../../js/beamc-wasm"
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "name": "@beamc/wasm",
+  "version": "0.1.0",
+  "description": "Host a beamc wasm32-unknown-unknown reactor on the Web, Node, Bun and Cloudflare Workers",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "default": "./dist/protocol.js"
+    },
+    "./rpc": {
+      "types": "./dist/rpc.d.ts",
+      "default": "./dist/rpc.js"
+    },
+    "./web": {
+      "types": "./dist/platform/web.d.ts",
+      "default": "./dist/platform/web.js"
+    },
+    "./node": {
+      "types": "./dist/platform/node.d.ts",
+      "default": "./dist/platform/node.js"
+    },
+    "./bun": {
+      "types": "./dist/platform/bun.d.ts",
+      "default": "./dist/platform/bun.js"
+    },
+    "./workers": {
+      "types": "./dist/platform/workers.d.ts",
+      "default": "./dist/platform/workers.js"
+    },
+    "./platform": {
+      "workerd": {
+        "types": "./dist/platform/workers.d.ts",
+        "default": "./dist/platform/workers.js"
+      },
+      "bun": {
+        "types": "./dist/platform/bun.d.ts",
+        "default": "./dist/platform/bun.js"
+      },
+      "node": {
+        "types": "./dist/platform/node.d.ts",
+        "default": "./dist/platform/node.js"
+      },
+      "browser": {
+        "types": "./dist/platform/web.d.ts",
+        "default": "./dist/platform/web.js"
+      },
+      "default": {
+        "types": "./dist/platform/web.d.ts",
+        "default": "./dist/platform/web.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "erlang",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

@@ -1,18 +1,19 @@
 # beamc reactor in a Durable Object
 
-One Durable Object runs one reactor. A POST sends its body to a BEAM host port, which replies
-with a packet the object logs. A host acknowledgement starts a timer in the guest. The object
-schedules the deadline with `storage.setAlarm`. It uses a macrotask to yield after `MORE_WORK`.
-`reactor.mjs` implements host ABI 2: it admits ports by name, reports guest closes, supplies
-random bytes, sets environment variables before initialization and can end a port with
-`portExit`.
+One Durable Object runs one reactor through [`@beamc/wasm`](../../js/beamc-wasm/README.md).
+A POST sends its body to a BEAM host port. The guest replies, and the driver in `beam.mjs`
+acknowledges, which starts a 10 ms timer in the guest. The object runs guest timers on
+`setTimeout`, which keeps running after the request ends in a Durable Object. String vars and
+secrets of the object's environment become `os:getenv/1` variables before the guest starts.
 
-From the repository root, with OTP 29, Node 24 and the Rust Wasm target installed:
+From the repository root, with OTP 29, Node 22 or later and the Rust Wasm target installed:
 
 ```sh
 cargo build --release -p beamc-driver
 cargo build --release -p beamrt --target wasm32-unknown-unknown
+(cd js/beamc-wasm && npm ci && npm run build)
 cd examples/wasm-workers
+npm install --no-package-lock
 erlc guest.erl
 BEAMC_WASM_MAX_MEMORY=100663296 ../../target/release/beamc \
   --target wasm32-unknown-unknown --emit exe --entry guest:main/0 \
@@ -23,6 +24,6 @@ npx wrangler dev
 ```
 
 POST to the local Wrangler URL. Each distinct path selects its own Durable Object.
-The example returns `202 Accepted` after the guest processed the packet. Payloads are limited
-to 65,535 bytes. Recreate the guest after eviction using any application state saved in
-Durable Object storage. See [the host contract](../../docs/wasm-host-contract.md).
+The example returns `202 Accepted` after the guest accepted the payload. Payloads are limited
+to 65,535 bytes, one frame. Recreate the guest after eviction using any application state
+saved in Durable Object storage. See [the host contract](../../docs/wasm-host-contract.md).

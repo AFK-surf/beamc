@@ -32,6 +32,40 @@ pub fn otp_crypto_inputs(raw: &[&[u8]]) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// Calls in the inputs to `crypto` functions outside the runtime's Wasm subset
+/// ([`beamc_wasm_abi::WASM_CRYPTO_BIFS`]): each `(function, arity)` with the sorted modules
+/// that import it. Such calls raise `undef` at run time. Inputs that do not parse are skipped:
+/// compilation reports them.
+pub fn crypto_calls_outside_subset(raw: &[&[u8]]) -> Vec<((String, u32), Vec<String>)> {
+    let mut calls: std::collections::BTreeMap<(String, u32), Vec<String>> = Default::default();
+    for raw in raw {
+        let Some((module, imports)) = crate::beam_bytes(raw)
+            .ok()
+            .and_then(|bytes| crate::module_reflection::read_beam_imports(&bytes))
+        else {
+            continue;
+        };
+        for (target, function, arity) in imports {
+            let supported = beamc_wasm_abi::WASM_CRYPTO_BIFS
+                .iter()
+                .any(|&(name, a)| name == function && u32::from(a) == arity);
+            if target == "crypto" && !supported {
+                let importers = calls.entry((function, arity)).or_default();
+                if !importers.contains(&module) {
+                    importers.push(module.clone());
+                }
+            }
+        }
+    }
+    calls
+        .into_iter()
+        .map(|(call, mut importers)| {
+            importers.sort();
+            (call, importers)
+        })
+        .collect()
+}
+
 pub struct Options<'a> {
     pub target: BuildTarget,
     pub use_oracle: bool,
@@ -182,6 +216,54 @@ pub fn compile_beams(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A BEAM file with an `AtU8` table and an `ImpT` of `(module, function, arity)` atom indices.
+    fn beam_with_imports(atoms: &[&str], imports: &[(u32, u32, u32)]) -> Vec<u8> {
+        let mut atu8 = (atoms.len() as i32).to_be_bytes().to_vec();
+        for atom in atoms {
+            atu8.push(atom.len() as u8);
+            atu8.extend_from_slice(atom.as_bytes());
+        }
+        let mut impt = (imports.len() as u32).to_be_bytes().to_vec();
+        for &(m, f, a) in imports {
+            for word in [m, f, a] {
+                impt.extend_from_slice(&word.to_be_bytes());
+            }
+        }
+        let mut body = b"BEAM".to_vec();
+        for (tag, data) in [(b"AtU8", atu8), (b"ImpT", impt)] {
+            body.extend_from_slice(tag);
+            body.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            body.extend_from_slice(&data);
+            body.resize(body.len().next_multiple_of(4), 0);
+        }
+        let mut beam = b"FOR1".to_vec();
+        beam.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        beam.extend_from_slice(&body);
+        beam
+    }
+
+    #[test]
+    fn crypto_calls_outside_the_subset_are_listed_once_per_function() {
+        let a = beam_with_imports(
+            &["app_a", "crypto", "hash", "pbkdf2_hmac", "mac", "lists"],
+            &[(2, 3, 2), (2, 4, 5), (2, 5, 4), (2, 5, 5), (6, 3, 2)],
+        );
+        let b = beam_with_imports(&["app_b", "crypto", "pbkdf2_hmac"], &[(2, 3, 5)]);
+        let calls = crypto_calls_outside_subset(&[&b, &a, b"not a beam"]);
+        assert_eq!(
+            calls,
+            [
+                (("mac".into(), 5), vec!["app_a".into()]),
+                (
+                    ("pbkdf2_hmac".into(), 5),
+                    vec!["app_a".into(), "app_b".into()]
+                ),
+            ]
+        );
+        let only_subset = beam_with_imports(&["c", "crypto", "hash"], &[(2, 3, 2)]);
+        assert!(crypto_calls_outside_subset(&[&only_subset]).is_empty());
+    }
 
     #[test]
     fn whole_wasm_object_keys_distinguish_target_entry_and_order() {

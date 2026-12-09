@@ -1,3 +1,5 @@
 /target
 **/*.rs.bk
 .DS_Store
+node_modules/
+/js/beamc-wasm/dist/
