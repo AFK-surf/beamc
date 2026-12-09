@@ -30,4 +30,38 @@ theorem lower_before : ∃ source, CoreToFullSsa.program input external = some s
 theorem lower_after : ∃ target, CoreToFullSsa.program output external = some target :=
   ⟨_, by conv_lhs => cbv⟩
 
+/-- Preserve a dead row through the actual Fold sweep so the following
+extracted pass exercises nontrivial block compaction. -/
+private def deadRow : ssa.SsaBlock :=
+  ⟨1#u32, vector [], vector [], .Unreachable⟩
+
+def beforeWithDead : ssa.SsaFunction :=
+  { beforeFn with blocks := vector [row (vector [raw, boxed]), deadRow] }
+
+def foldedWithDead : ssa.SsaFunction :=
+  { afterFn with blocks := vector [row (vector [raw, folded]), deadRow] }
+
+def inputWithDead : ssa.SsaProgram := EmittedIsaYieldAndMultiPass.mkCoreProg beforeWithDead
+
+def foldedProgramWithDead : ssa.SsaProgram := EmittedIsaYieldAndMultiPass.mkCoreProg foldedWithDead
+
+def initialFactsWithDead : opt.facts.Facts :=
+  { initialFacts with exec := vector [⟨vector [3#u64]⟩] }
+
+def finalFactsWithDead : opt.facts.Facts :=
+  { finalFacts with exec := initialFactsWithDead.exec }
+
+theorem folds_with_dead_row : opt.fold.fold_function inputWithDead 0#usize initialFactsWithDead true =
+    ok (foldedProgramWithDead, finalFactsWithDead) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem removes_folded_dead_row : opt.rewrite.remove_unreachable foldedWithDead = ok afterFn := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
 end BeamcProofs.Opt.FullPassSound.FoldLiteralExample

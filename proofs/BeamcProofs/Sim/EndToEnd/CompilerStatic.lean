@@ -76,6 +76,18 @@ inductive CheckedCompilerOptimization {World : Type} (runtime : Runtime World)
       (initial : region.Starts start)
       (entry : region.layout.state start = finish)
 
+/-- Consume a verified optimizer run stated on the reference lowering. The
+actual input link identifies that lowering with the compiler's lift projection. -/
+theorem CheckedCompilerOptimization.of_verified_projection {World : Type} {runtime : Runtime World}
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {external : Exports}
+    {lifted : LiftSsaExt.Program} {source target : FullSsa.Program} {start finish : State World}
+    (linked : LiftSsaExt.program p external = some lifted)
+    (before : CoreToFullSsa.program p external = some source)
+    (run : VerifiedOptimizerRun runtime p plan q source target start finish) :
+    CheckedCompilerOptimization runtime p plan q external lifted target start finish := by
+  obtain ⟨_, projection⟩ := LiftVertical.linked_project_eq linked before
+  exact .verified before (projection.symm ▸ run)
+
 /-- Build the optimizer premise of `compiler_static_refines` at the initial
 state selected by the same export in the adopted linked program. -/
 theorem CheckedCompilerOptimization.adopted_relocated_export {World : Type} {runtime : Runtime World}
