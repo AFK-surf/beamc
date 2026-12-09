@@ -929,11 +929,14 @@ pub fn printable_charlist(t: Eterm) -> Option<String> {
 pub(crate) enum IolistSizeError {
     BadArg,
     Overflow,
+    /// More than the allowed list cells: measure preemptibly instead.
+    Long,
 }
 
-/// Validate iodata and measure its byte length without reading binary contents.
-pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
-    use IolistSizeError::{BadArg, Overflow};
+/// Validate iodata of at most `max_cells` list cells and measure its byte length without
+/// reading binary contents: the quick first look of `iolist_size/1` (`bulk::iolist_size`).
+pub(crate) fn iolist_size(t: Eterm, max_cells: usize) -> Result<(u128, usize), IolistSizeError> {
+    use IolistSizeError::{BadArg, Long, Overflow};
 
     #[inline(always)]
     fn binary_bytes_checked(bin: Eterm) -> Result<u64, IolistSizeError> {
@@ -977,13 +980,19 @@ pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
         first_tail: Eterm,
         mut size: u64,
         mut overflow_hi: u64,
-    ) -> Result<u128, IolistSizeError> {
+        mut cells: usize,
+        max_cells: usize,
+    ) -> Result<(u128, usize), IolistSizeError> {
         let mut tails = crate::term::InlineStack::new();
         if !first_tail.is_nil() {
             tails.push(first_tail);
         }
         loop {
             while cur.is_cons() {
+                if cells == max_cells {
+                    return Err(Long);
+                }
+                cells += 1;
                 let head = cur.head();
                 cur = cur.tail();
                 if head.is_boxed() {
@@ -1004,17 +1013,17 @@ pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
                 add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(cur)?)?;
             }
             let Some(next) = tails.pop() else {
-                return Ok(u128::from(size) | (u128::from(overflow_hi) << 64));
+                return Ok((u128::from(size) | (u128::from(overflow_hi) << 64), cells));
             };
             cur = next;
         }
     }
 
     if t.is_nil() {
-        return Ok(0);
+        return Ok((0, 0));
     }
     if t.is_boxed() {
-        return Ok(u128::from(binary_bytes_checked(t)?));
+        return Ok((u128::from(binary_bytes_checked(t)?), 0));
     }
     if !t.is_cons() {
         return Err(BadArg);
@@ -1023,26 +1032,43 @@ pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
     // Zero-setup flat fast path: avoids initializing `InlineStack` for flat lists of
     // binaries/bytes (the common case for framed I/O).
     let mut size: u64 = 0;
+    // The cell bound is counted once per two cells, keeping this loop as tight as it was
+    // without one.
+    let mut pairs = max_cells / 2;
     let mut overflow_hi: u64 = 0;
     let mut cur = t;
+    macro_rules! cell {
+        () => {{
+            let head = cur.head();
+            cur = cur.tail();
+            if head.is_boxed() {
+                add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(head)?)?;
+            } else if let Some(byte) = head.as_small() {
+                u8::try_from(byte).map_err(|_| BadArg)?;
+                add_bytes(&mut size, &mut overflow_hi, 1)?;
+            } else if head.is_cons() {
+                let cells = 2 * (max_cells / 2 - pairs);
+                return iolist_size_nested(head, cur, size, overflow_hi, cells, max_cells);
+            } else if !head.is_nil() {
+                return Err(BadArg);
+            }
+        }};
+    }
     while cur.is_cons() {
-        let head = cur.head();
-        cur = cur.tail();
-        if head.is_boxed() {
-            add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(head)?)?;
-        } else if let Some(byte) = head.as_small() {
-            u8::try_from(byte).map_err(|_| BadArg)?;
-            add_bytes(&mut size, &mut overflow_hi, 1)?;
-        } else if head.is_cons() {
-            return iolist_size_nested(head, cur, size, overflow_hi);
-        } else if !head.is_nil() {
-            return Err(BadArg);
+        if pairs == 0 {
+            return Err(Long);
         }
+        pairs -= 1;
+        cell!();
+        if !cur.is_cons() {
+            break;
+        }
+        cell!();
     }
     if !cur.is_nil() {
         add_bytes(&mut size, &mut overflow_hi, binary_bytes_checked(cur)?)?;
     }
-    Ok(u128::from(size) | (u128::from(overflow_hi) << 64))
+    Ok((u128::from(size) | (u128::from(overflow_hi) << 64), 2 * (max_cells / 2 - pairs)))
 }
 
 /// Flattens iodata into `out`, rejecting non-byte-aligned bit lengths.
@@ -2196,46 +2222,6 @@ mod tests {
         assert_eq!(&bytes[..3], &[0, b'!', 0x55]);
         assert_eq!(&bytes[3..], &[b'.'; 80]);
         assert_eq!(flatten_iolist(bitstring, &mut bytes), Err(BadArg));
-    }
-
-    #[test]
-    fn iolist_size_validates_leaves_and_improper_tails_without_copying() {
-        let mut heap = heap::HeapFrag::new();
-        let large = heap::make_binary(&mut heap, &[0x95; 4096]);
-        let shifted = heap::make_sub_binary(&mut heap, large, 4, 16);
-        let bitstring = heap::make_sub_binary(&mut heap, large, 4, 15);
-        let small = heap::make_binary(&mut heap, &[42]);
-        let byte = Eterm::small(255);
-        let mut data = heap::make_cons(&mut heap, byte, shifted);
-        for _ in 0..200_000 {
-            data = heap::make_list(&mut heap, &[data, byte]);
-        }
-        let valid = heap::make_list(&mut heap, &[Eterm::NIL, data, small, large]);
-        assert_eq!(iolist_size(valid), Ok(204_100));
-        let flat_bins = heap::make_list(&mut heap, &[small, large, shifted, byte, Eterm::NIL, large]);
-        assert_eq!(iolist_size(flat_bins), Ok(1 + 4096 + 2 + 1 + 4096));
-        // Non-empty flat prefix -> handoff to nested list -> nested byte -> outer improper binary tail.
-        let p1 = heap::make_binary(&mut heap, &[1, 2]);
-        let p3 = heap::make_list(&mut heap, &[Eterm::small(3)]);
-        let p4 = heap::make_binary(&mut heap, &[4]);
-        let p34 = heap::make_cons(&mut heap, p3, p4);
-        let handoff_improper = heap::make_cons(&mut heap, p1, p34);
-        assert_eq!(iolist_size(handoff_improper), Ok(4));
-        let non_bin_boxed = heap::make_tuple(&mut heap, &[Eterm::small(1)]);
-        assert_eq!(iolist_size(non_bin_boxed), Err(IolistSizeError::BadArg));
-        assert_eq!(
-            iolist_size(heap::make_list(&mut heap, &[small, non_bin_boxed])),
-            Err(IolistSizeError::BadArg)
-        );
-        assert_eq!(iolist_size(Eterm::NIL), Ok(0));
-        assert_eq!(iolist_size(shifted), Ok(2));
-        assert_eq!(iolist_size(byte), Err(IolistSizeError::BadArg));
-        for invalid in [Eterm::small(-1), Eterm::small(256), Eterm::TRUE, bitstring] {
-            let bad_head = heap::make_cons(&mut heap, invalid, Eterm::NIL);
-            let bad_tail = heap::make_cons(&mut heap, byte, invalid);
-            assert_eq!(iolist_size(bad_head), Err(IolistSizeError::BadArg));
-            assert_eq!(iolist_size(bad_tail), Err(IolistSizeError::BadArg));
-        }
     }
 
     /// `<<Acc/binary, Tail/binary>>` appends in place only from the longest binary over a

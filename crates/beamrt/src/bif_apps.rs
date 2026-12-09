@@ -749,26 +749,24 @@ pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
 /// `erlang:bitstring_to_list/1`: the bytes, then the trailing bits as a bitstring.
 pub fn bitstring_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
     let t = x[0];
-    if !t.is_bitstring() {
-        return Err(Exc::badarg());
-    }
-    let bytes = crate::binary::to_bytes(t);
-    let bits = crate::binary::bit_size(t);
-    let full = (bits / 8) as usize;
-    let tail = match bits % 8 {
-        0 => Eterm::NIL,
-        r => {
-            let mut w = crate::binary::BitWriter::default();
-            w.put_bits((bytes[full] >> (8 - r)) as u64, r as u32);
-            let b = w.finish(p);
-            heap::make_list(p, &[b])
+    crate::bif::bytes_to_list(p, t, |p| {
+        if !t.is_bitstring() {
+            return Err(Exc::badarg());
         }
-    };
-    let items: Vec<Eterm> = bytes[..full]
-        .iter()
-        .map(|&b| Eterm::small(b as i64))
-        .collect();
-    Ok(heap::make_list_with_tail(p, &items, tail))
+        let bits = crate::binary::bit_size(t);
+        let full = (bits / 8) as usize;
+        let tail = match (bits % 8) as u32 {
+            0 => Eterm::NIL,
+            r => {
+                let (base, off, _) = crate::binary::parts(t);
+                let mut w = crate::binary::BitWriter::default();
+                w.put_bits(crate::binary::read_bits(base, off + bits - u64::from(r), r), r);
+                let b = w.finish(p);
+                heap::make_list(p, &[b])
+            }
+        };
+        Ok((0, full, tail))
+    })
 }
 
 /// `binary:referenced_byte_size(Binary)`: size of the buffer the binary points into.

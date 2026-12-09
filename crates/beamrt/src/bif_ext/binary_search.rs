@@ -232,7 +232,7 @@ impl Split {
 }
 
 struct Replace {
-    bytes: Vec<u8>,
+    bytes: crate::bulk::OutBuf,
     replacement: Bytes,
     pending: Option<(Bytes, usize, usize)>,
     matched: Option<(usize, usize)>,
@@ -253,7 +253,8 @@ impl Replace {
     fn emit(&mut self, hay: Bytes, positions: &[usize]) -> bool {
         if let Some((source, from, to)) = self.pending.take() {
             let end = to.min(from + WINDOW);
-            source.with_range::<WINDOW, _>(from, end, |bytes| self.bytes.extend_from_slice(bytes));
+            let out = self.bytes.tail(end - from);
+            source.with_range::<WINDOW, _>(from, end, |bytes| out.extend_from_slice(bytes));
             if end < to {
                 self.pending = Some((source, end, to));
             }
@@ -319,7 +320,7 @@ impl Search {
                 }
                 opts.insert_at.sort_unstable();
                 Output::Replace(Replace {
-                    bytes: Vec::new(),
+                    bytes: crate::bulk::OutBuf::default(),
                     replacement,
                     pending: None,
                     matched: None,
@@ -385,9 +386,13 @@ impl Search {
                 Output::Split(split) if self.tail_prepared => {
                     Ok(Some(core::mem::take(&mut split.list).finish(Eterm::NIL)))
                 }
-                Output::Replace(replace) if self.tail_prepared => Ok(Some(
-                    heap::make_binary_from_vec(p, core::mem::take(&mut replace.bytes)),
-                )),
+                Output::Replace(replace) if self.tail_prepared => {
+                    if !replace.bytes.flatten(p) {
+                        return Ok(None);
+                    }
+                    let bytes = core::mem::take(&mut replace.bytes).into_vec();
+                    Ok(Some(heap::make_binary_from_vec(p, bytes)))
+                }
                 Output::Split(split) => {
                     self.no_more_matches = true;
                     self.tail_prepared = true;

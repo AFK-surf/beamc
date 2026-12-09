@@ -792,6 +792,10 @@ pub(crate) const BIF_CRYPTO_MAC: usize = 25;
 pub(crate) const BIF_CRYPTO_EQUALS: usize = 26;
 #[cfg(target_arch = "wasm32")]
 pub(crate) const BIF_CRYPTO_RAND: usize = 27;
+pub(crate) const BIF_BINARY_COPY: usize = 28;
+pub(crate) const BIF_IOLIST_SIZE: usize = 29;
+pub(crate) const BIF_BITLIST: usize = 30;
+pub(crate) const BIF_COMMON_AFFIX: usize = 31;
 
 struct SuspendTrap {
     ref_id: u64,
@@ -1365,40 +1369,60 @@ struct BinaryListState {
 }
 
 fn b_binary_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let mut state = if let Some(state) = take_trap::<BinaryListState>(p, BIF_BINARY_TO_LIST) {
-        *state
-    } else {
+    bytes_to_list(p, a[0], |_| {
         if !a[0].is_binary() {
             return Err(Exc::badarg());
         }
         let size = crate::binary::byte_size(a[0]) as usize;
-        let (first, end) = if a.len() == 3 {
+        if a.len() == 3 {
             let first = as_usize(a[1])?;
             let end = as_usize(a[2])?;
             if first == 0 || end < first || end > size {
                 return Err(Exc::badarg());
             }
-            (first - 1, end)
+            Ok((first - 1, end, Eterm::NIL))
         } else {
-            (0, size)
-        };
-        BinaryListState {
-            first,
-            end,
-            list: Eterm::NIL,
+            Ok((0, size, Eterm::NIL))
         }
-    };
+    })
+}
+
+/// Preemptible list of bytes `first..end` of bitstring `bin` ending in `tail`, built
+/// backwards in chunks; `init` validates the arguments on the first call and returns
+/// `(first, end, tail)`. The engine of `binary_to_list/1,3`, `binary:bin_to_list/1,2,3`
+/// and `bitstring_to_list/1`.
+pub(crate) fn bytes_to_list(
+    p: &mut Process,
+    bin: Eterm,
+    init: impl FnOnce(&mut Process) -> Result<(usize, usize, Eterm), Exc>,
+) -> BifResult {
     const BYTES_PER_RED: usize = ELEMS_PER_RED * 4;
+    let resumed = if p.trap.is_some() {
+        take_trap::<BinaryListState>(p, BIF_BINARY_TO_LIST)
+    } else {
+        None
+    };
+    let mut state = if let Some(state) = resumed {
+        *state
+    } else {
+        let (first, end, list) = init(p)?;
+        // A short proper list is built in one piece.
+        let len = end - first;
+        if len <= 16 * BYTES_PER_RED && list.is_nil() {
+            charge(p, (len / BYTES_PER_RED) as i64);
+            if let Some(bytes) = crate::binary::as_bytes(bin) {
+                return Ok(heap::make_bytelist(p, &bytes[first..end]));
+            }
+            let mut buf = [0; 16 * BYTES_PER_RED];
+            let bytes = crate::bulk::bytes_at(bin, first, &mut buf[..len]);
+            return Ok(heap::make_bytelist(p, bytes));
+        }
+        BinaryListState { first, end, list }
+    };
     let mut packed = [0; BYTES_PER_RED];
     while state.end > state.first {
         let first = state.end.saturating_sub(BYTES_PER_RED).max(state.first);
-        let bytes = if let Some(bytes) = crate::binary::as_bytes(a[0]) {
-            &bytes[first..state.end]
-        } else {
-            let bytes = &mut packed[..state.end - first];
-            crate::binary::read_bytes_range_into(a[0], first, bytes);
-            bytes
-        };
+        let bytes = crate::bulk::bytes_at(bin, first, &mut packed[..state.end - first]);
         let mut elems = [Eterm::NIL; BYTES_PER_RED];
         for (elem, &byte) in elems.iter_mut().zip(bytes) {
             *elem = Eterm::small(i64::from(byte));
@@ -1516,9 +1540,69 @@ struct IoState {
     stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>,
     segments: heap::ListBuilder,
     binary_offset: usize,
+    presize: Presize,
+}
+
+/// Output bytes after which, on Wasm, the rest of the input is measured and the output
+/// buffer grown once to its exact length. Doubling a large buffer needs the old and the new
+/// one at once, and on Wasm's grow-only linear memory every doubling stays as a high-water
+/// mark: a 64 MiB result took over 128 MiB. Native targets keep doubling, which costs less
+/// than walking a long byte list twice.
+const PRESIZE_BYTES: usize = 1 << 20;
+
+enum Presize {
+    Pending,
+    Measuring(Box<crate::bulk::IoSize>),
+    Done,
 }
 
 impl IoState {
+    fn new(out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>, stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>) -> Self {
+        Self {
+            out,
+            stack,
+            segments: heap::ListBuilder::new(),
+            binary_offset: 0,
+            presize: Presize::Pending,
+        }
+    }
+
+    #[inline(always)]
+    fn needs_presize(&self) -> bool {
+        crate::bulk::MEASURE_FIRST
+            && self.out.spill.len() >= PRESIZE_BYTES
+            && !matches!(self.presize, Presize::Done)
+    }
+
+    /// Measures what is left (`cur`, the pending tails, less the copied part of a binary in
+    /// progress; for an iovec only the bytes before the next kept segment) and reserves it
+    /// exactly. False when the slice ran out first: push `cur` and trap.
+    fn presize(&mut self, p: &mut Process, cur: Eterm, iovec: bool) -> Result<bool, Exc> {
+        use crate::bulk::{IoSize, IoWalk, Measure};
+
+        if matches!(self.presize, Presize::Pending) {
+            // The walk pops the inline tails before the spilled ones.
+            let mut tails = Vec::with_capacity(self.stack.len + self.stack.spill.len());
+            tails.extend_from_slice(&self.stack.spill);
+            tails.extend_from_slice(self.stack.inline_values());
+            let measure = if iovec { Measure::IovecRun } else { Measure::Bytes };
+            let walk = IoWalk::resume(cur, &tails, false);
+            self.presize = Presize::Measuring(Box::new(IoSize::new(walk, measure)));
+        }
+        if let Presize::Measuring(size) = &mut self.presize {
+            let Some(total) = size.run(p)? else {
+                return Ok(false);
+            };
+            let rest = usize::try_from(total)
+                .ok()
+                .and_then(|total| total.checked_sub(self.binary_offset))
+                .ok_or_else(Exc::system_limit)?;
+            self.out.spill.reserve_exact(rest);
+            self.presize = Presize::Done;
+        }
+        Ok(true)
+    }
+
     /// Returns whether more of this binary remains to be copied.
     fn append_binary(
         &mut self,
@@ -1528,7 +1612,7 @@ impl IoState {
         shift: u32,
         iovec: bool,
     ) -> bool {
-        const COPY_BYTES: usize = 1024;
+        const COPY_BYTES: usize = crate::bulk::COPY_BYTES_PER_RED;
         let extra = usize::from(shift != 0);
         let len = bytes.len() - extra;
         if shift == 0 && iovec && len > 512 {
@@ -1570,6 +1654,7 @@ impl IoState {
         if !self.out.is_empty() {
             let binary = self.take_binary(p);
             self.segments.push(p, binary);
+            self.presize = Presize::Pending;
         }
     }
 }
@@ -1867,12 +1952,7 @@ fn short_iolist_to_binary_medium(
     out.extend(prefix);
     let mut stack = IoBuffer::new();
     stack.extend(unsafe { core::slice::from_raw_parts(tails.as_ptr().cast(), tail_count) });
-    let state = IoState {
-        out,
-        stack,
-        segments: heap::ListBuilder::new(),
-        binary_offset: 0,
-    };
+    let state = IoState::new(out, stack);
     continue_iolist(p, state, cur, steps % ELEMS_PER_RED, false)
 }
 
@@ -1894,12 +1974,7 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
         .unwrap_or_else(|| {
             let mut stack = IoBuffer::new();
             stack.push(data);
-            IoState {
-                out: IoBuffer::new(),
-                stack,
-                segments: heap::ListBuilder::new(),
-                binary_offset: 0,
-            }
+            IoState::new(IoBuffer::new(), stack)
         });
     let cur = st.stack.pop().unwrap_or(Eterm::NIL);
     continue_iolist(p, st, cur, 0, iovec)
@@ -1912,6 +1987,10 @@ fn continue_iolist(
     mut steps: usize,
     iovec: bool,
 ) -> BifResult {
+    if matches!(st.presize, Presize::Measuring(_)) && !st.presize(p, cur, iovec)? {
+        st.stack.push(cur);
+        return Err(set_trap(p, BIF_IOLIST, st));
+    }
     loop {
         while !cur.is_nil() {
             cur = if cur.is_cons() {
@@ -1943,7 +2022,9 @@ fn continue_iolist(
                 let (bytes, shift) = crate::binary::iolist_bytes(cur).ok_or_else(Exc::badarg)?;
                 if st.append_binary(p, cur, bytes, shift, iovec) {
                     charge(p, 1);
-                    if p.ctx.reds_left <= 0 {
+                    if p.ctx.reds_left <= 0
+                        || (st.needs_presize() && !st.presize(p, cur, iovec)?)
+                    {
                         st.stack.push(cur);
                         return Err(set_trap(p, BIF_IOLIST, st));
                     }
@@ -1951,6 +2032,10 @@ fn continue_iolist(
                 }
                 Eterm::NIL
             };
+            if st.needs_presize() && !st.presize(p, cur, iovec)? {
+                st.stack.push(cur);
+                return Err(set_trap(p, BIF_IOLIST, st));
+            }
             if budget_chunk(p, &mut steps) && (!cur.is_nil() || !st.stack.is_empty()) {
                 if !cur.is_nil() {
                     st.stack.push(cur);
@@ -1968,19 +2053,6 @@ fn continue_iolist(
         Ok(st.segments.finish(Eterm::NIL))
     } else {
         Ok(st.take_binary(p))
-    }
-}
-fn b_iolist_size(p: &mut Process, a: &[Eterm]) -> BifResult {
-    use crate::binary::IolistSizeError;
-
-    let size = crate::binary::iolist_size(a[0]).map_err(|err| match err {
-        IolistSizeError::BadArg => Exc::badarg(),
-        IolistSizeError::Overflow => Exc::system_limit(),
-    })?;
-    if let Ok(size) = u64::try_from(size) {
-        Ok(heap::make_uint(p, size))
-    } else {
-        Ok(heap::make_bignum(p, false, &[size as u64, (size >> 64) as u64]))
     }
 }
 fn b_binary_part(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -3690,24 +3762,6 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Err(Exc::badarg())
 }
-/// `binary:copy/1,2`.
-fn b_binary_copy(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_binary() {
-        return Err(Exc::badarg());
-    }
-    let times = match a.get(1) {
-        Some(t) => as_usize(*t)?,
-        None => 1,
-    };
-    let bytes = crate::binary::borrow_or_pack(a[0]);
-    if bytes.is_empty() || times == 0 {
-        return Ok(heap::make_binary(p, &[]));
-    }
-    if bytes.len().checked_mul(times).is_none_or(|len| len > isize::MAX as usize) {
-        return Err(Exc::system_limit());
-    }
-    Ok(heap::make_binary_from_vec(p, bytes.repeat(times)))
-}
 /// `erlang:raise(Class, Reason, Stacktrace)`: raises (`badarg` for an invalid class).
 fn b_raise(_: &mut Process, a: &[Eterm]) -> BifResult {
     let class = if a[0] == Eterm::from_atom(abi::ATOM_ERROR) {
@@ -4180,7 +4234,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"binary_to_list"/1 => b_binary_to_list, "erlang":"binary_to_list"/3 => b_binary_to_list,
     "binary":"list_to_bin"/1 => b_binary_list_to_bin,
     "erlang":"list_to_binary"/1 => b_iolist_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
-    "erlang":"iolist_size"/1 => b_iolist_size, "erlang":"binary_part"/2 => b_binary_part, "erlang":"binary_part"/3 => b_binary_part,
+    "erlang":"iolist_size"/1 => crate::bulk::iolist_size, "erlang":"binary_part"/2 => b_binary_part, "erlang":"binary_part"/3 => b_binary_part,
     "erlang":"split_binary"/2 => b_split_binary,
     "erlang":"map_size"/1 => b_map_size, "erlang":"map_get"/2 => b_map_get, "erlang":"is_map_key"/2 => b_is_map_key,
     "erlang":"self"/0 => b_self, "erlang":"node"/0 => b_node0, "erlang":"node"/1 => b_node1, "erlang":"make_ref"/0 => b_make_ref,
@@ -4231,7 +4285,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"display"/1 => b_display, "os":"getenv"/1 => b_os_getenv,
     "erlang":"halt"/0 => b_halt, "erlang":"halt"/1 => b_halt, "erlang":"halt"/2 => b_halt,
     "erlang":"display_string"/1 => b_display_string, "erlang":"display_string"/2 => b_display_string,
-    "erlang":"system_info"/1 => b_system_info, "erlang":"memory"/0 => b_memory0, "erlang":"memory"/1 => b_memory1, "binary":"copy"/1 => b_binary_copy, "binary":"copy"/2 => b_binary_copy,
+    "erlang":"system_info"/1 => b_system_info, "erlang":"memory"/0 => b_memory0, "erlang":"memory"/1 => b_memory1, "binary":"copy"/1 => crate::bulk::binary_copy, "binary":"copy"/2 => crate::bulk::binary_copy,
     "erlang":"raise"/3 => b_raise,
     "erlang":"get_module_info"/1 => b_get_module_info, "erlang":"get_module_info"/2 => b_get_module_info,
     "erlang":"spawn"/1 => crate::exports::b_spawn, "erlang":"spawn"/2 => crate::exports::b_spawn,
@@ -4256,7 +4310,7 @@ beamc_core::closed_world_overrides! { bifs,
     "atomics":"compare_exchange"/4 => crate::bif_ext::atomics_compare_exchange, "atomics":"info"/1 => crate::bif_ext::atomics_info,
     "erlang":"term_to_binary"/1 => crate::bif_ext::term_to_binary,
     "erlang":"term_to_binary"/2 => crate::bif_ext::term_to_binary, "erlang":"binary_to_term"/1 => crate::bif_ext::binary_to_term, "erlang":"binary_to_term"/2 => crate::bif_ext::binary_to_term,
-    "erlang":"error"/2 => b_error, "erlang":"error"/3 => b_error, "erlang":"list_to_bitstring"/1 => crate::bif_ext::list_to_bitstring,
+    "erlang":"error"/2 => b_error, "erlang":"error"/3 => b_error, "erlang":"list_to_bitstring"/1 => crate::bulk::list_to_bitstring,
     "binary":"split"/2 => crate::bif_ext::binary_split, "binary":"split"/3 => crate::bif_ext::binary_split, "binary":"match"/2 => crate::bif_ext::binary_match, "binary":"compile_pattern"/1 => crate::bif_ext::binary_compile_pattern,
     "erts_internal":"map_next"/3 => crate::bif_ext::erts_internal_map_next, "erts_internal":"cmp_term"/2 => crate::bif_ext::erts_internal_cmp_term,
     "binary":"match"/3 => crate::bif_ext::binary_match, "binary":"matches"/2 => crate::bif_ext::binary_matches, "binary":"matches"/3 => crate::bif_ext::binary_matches,
@@ -4722,14 +4776,14 @@ mod tests {
         let empty = heap::make_binary(&mut process, &[]);
         let n = Eterm::small(1i64 << 40);
         if usize::BITS == 32 {
-            assert_eq!(b_binary_copy(&mut process, &[empty, n]), Err(Exc::badarg()));
+            assert_eq!(crate::bulk::binary_copy(&mut process, &[empty, n]), Err(Exc::badarg()));
         } else {
-            let result = b_binary_copy(&mut process, &[empty, n]).unwrap();
+            let result = crate::bulk::binary_copy(&mut process, &[empty, n]).unwrap();
             assert_eq!(crate::binary::as_bytes(result), Some(&[][..]));
         }
         let data = heap::make_binary(&mut process, &[0; 32]);
         let max_small = Eterm::small(i64::MAX >> abi::SMALL_SHIFT);
-        let exc = b_binary_copy(&mut process, &[data, max_small]).unwrap_err();
+        let exc = crate::bulk::binary_copy(&mut process, &[data, max_small]).unwrap_err();
         assert_eq!(
             exc,
             if usize::BITS == 32 { Exc::badarg() } else { Exc::system_limit() }
@@ -4942,12 +4996,7 @@ mod tests {
             } else {
                 continue_iolist(
                     p,
-                    IoState {
-                        out: IoBuffer::new(),
-                        stack: IoBuffer::new(),
-                        segments: heap::ListBuilder::new(),
-                        binary_offset: 0,
-                    },
+                    IoState::new(IoBuffer::new(), IoBuffer::new()),
                     data,
                     0,
                     false,
