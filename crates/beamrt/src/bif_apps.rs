@@ -827,35 +827,135 @@ fn checksum_arg(t: Eterm) -> Result<u32, Exc> {
         .ok_or_else(Exc::badarg)
 }
 
+enum Digest {
+    Crc32(u32),
+    Adler32(u32),
+    Md5(crate::dist::md5::Context),
+}
+
+impl Digest {
+    fn update(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Crc32(value) => *value = crc32_update(*value, bytes),
+            Self::Adler32(value) => *value = adler32_update(*value, bytes),
+            Self::Md5(ctx) => ctx.update(bytes),
+        }
+    }
+
+    fn finish(self, p: &mut Process) -> Eterm {
+        match self {
+            Self::Crc32(value) | Self::Adler32(value) => Eterm::small(i64::from(value)),
+            Self::Md5(ctx) => heap::make_binary(p, &ctx.finish()),
+        }
+    }
+}
+
+struct ChecksumState {
+    digest: Digest,
+    // Process-owned terms, pinned by the trap between slices.
+    current: Eterm,
+    tails: Vec<Eterm>,
+    offset: usize,
+}
+
+fn checksum(p: &mut Process, data: Eterm, digest: Digest) -> BifResult {
+    use crate::bif::{budget_chunk, charge, set_trap, take_trap, BIF_CHECKSUM};
+    use crate::binary;
+
+    let mut state = take_trap::<ChecksumState>(p, BIF_CHECKSUM)
+        .map(|state| *state)
+        .unwrap_or(ChecksumState {
+            digest,
+            current: data,
+            tails: Vec::new(),
+            offset: 0,
+        });
+    const BYTES_PER_RED: usize = 256;
+    let mut bytes = [0; BYTES_PER_RED];
+    let mut used = 0;
+    let mut steps = 0;
+    loop {
+        let current = state.current;
+        if current.is_nil() {
+            let Some(tail) = state.tails.pop() else {
+                state.digest.update(&bytes[..used]);
+                return Ok(state.digest.finish(p));
+            };
+            state.current = tail;
+            continue;
+        }
+        let exhausted = if current.is_cons() {
+            let head = current.head();
+            state.current = current.tail();
+            if let Some(byte) = head.as_small() {
+                bytes[used] = u8::try_from(byte).map_err(|_| Exc::badarg())?;
+                used += 1;
+                if used == bytes.len() {
+                    state.digest.update(&bytes);
+                    used = 0;
+                }
+            } else if !head.is_nil() {
+                if !state.current.is_nil() {
+                    state.tails.push(state.current);
+                }
+                state.current = head;
+            }
+            budget_chunk(p, &mut steps)
+        } else if current.is_binary() {
+            state.digest.update(&bytes[..used]);
+            used = 0;
+            let size = binary::byte_size(current) as usize;
+            let end = (state.offset + BYTES_PER_RED).min(size);
+            if let Some(data) = binary::as_bytes(current) {
+                state.digest.update(&data[state.offset..end]);
+            } else {
+                let chunk = &mut bytes[..end - state.offset];
+                binary::read_bytes_range_into(current, state.offset, chunk);
+                state.digest.update(chunk);
+            }
+            state.offset = end;
+            if end == size {
+                state.current = Eterm::NIL;
+                state.offset = 0;
+            }
+            charge(p, 1);
+            p.ctx.reds_left <= 0
+        } else {
+            return Err(Exc::badarg());
+        };
+        if exhausted && (!state.current.is_nil() || !state.tails.is_empty()) {
+            state.digest.update(&bytes[..used]);
+            return Err(set_trap(p, BIF_CHECKSUM, state));
+        }
+    }
+}
+
+fn seeded_checksum(
+    p: &mut Process,
+    args: &[Eterm],
+    initial: u32,
+    digest: fn(u32) -> Digest,
+) -> BifResult {
+    match args {
+        [data] => checksum(p, *data, digest(initial)),
+        [seed, data] => checksum(p, *data, digest(checksum_arg(*seed)?)),
+        _ => Err(Exc::badarg()),
+    }
+}
+
 /// `erlang:crc32/1,2`.
 pub fn crc32(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let (old, data) = match x {
-        [d] => (0, *d),
-        [c, d] => (checksum_arg(*c)?, *d),
-        _ => return Err(Exc::badarg()),
-    };
-    let bytes = iodata(data)?;
-    crate::bif::charge(p, (bytes.len() / 256) as i64);
-    Ok(Eterm::small(crc32_update(old, &bytes) as i64))
+    seeded_checksum(p, x, 0, Digest::Crc32)
 }
 
 /// `erlang:adler32/1,2`.
 pub fn adler32(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let (old, data) = match x {
-        [d] => (1, *d),
-        [c, d] => (checksum_arg(*c)?, *d),
-        _ => return Err(Exc::badarg()),
-    };
-    let bytes = iodata(data)?;
-    crate::bif::charge(p, (bytes.len() / 256) as i64);
-    Ok(Eterm::small(adler32_update(old, &bytes) as i64))
+    seeded_checksum(p, x, 1, Digest::Adler32)
 }
 
 /// `erlang:md5/1` (RFC 1321, `dist::md5`).
 pub fn md5(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let bytes = iodata(x[0])?;
-    crate::bif::charge(p, (bytes.len() / 256) as i64);
-    Ok(heap::make_binary(p, &crate::dist::md5::md5(&bytes)))
+    checksum(p, x[0], Digest::Md5(crate::dist::md5::Context::new()))
 }
 
 pub fn md5_init(p: &mut Process, _: &[Eterm]) -> BifResult {

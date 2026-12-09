@@ -16,8 +16,8 @@ use crate::bignum::Int;
 use crate::binary::{self, BitWriter};
 use crate::dist::etf;
 use crate::ets::{
-    self, Access, Atomics, Counters, EtsError, MatchSpec, MatchSpecMode, SelectChunk, SelectCont,
-    Table, TableType,
+    self, Access, Atomics, Counters, EtsError, MatchSpec, MatchSpecMode, SelectCont, Table,
+    TableType,
 };
 use crate::heap;
 use crate::map;
@@ -249,12 +249,16 @@ pub fn ets_member(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
     if x.len() == 1 {
-        ets::delete_table(&tab, caller(p)).map_err(ets_err)?;
-    } else {
-        tab.delete(caller(p), x[1].0).map_err(ets_err)?;
+        return drain_ets(p, false, |p| {
+            let table = table(x[0])?;
+            Ok((
+                0,
+                ets::begin_delete_table(&table, caller(p)).map_err(ets_err)?,
+            ))
+        });
     }
+    table(x[0])?.delete(caller(p), x[1].0).map_err(ets_err)?;
     Ok(Eterm::TRUE)
 }
 
@@ -265,10 +269,46 @@ pub fn ets_delete_object(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_delete_all_objects(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    charge(p, tab.size());
-    tab.delete_all_objects(caller(p)).map_err(ets_err)?;
-    Ok(Eterm::TRUE)
+    drain_ets(p, false, |p| {
+        let (count, store) = table(x[0])?
+            .detach_all_objects(caller(p))
+            .map_err(ets_err)?;
+        Ok((count, Some(store)))
+    })
+}
+
+pub(crate) struct EtsDrain {
+    pub(crate) store: ets::TableDrain,
+    count: usize,
+}
+
+fn drain_ets(
+    p: &mut Process,
+    return_count: bool,
+    begin: impl FnOnce(&Process) -> Result<(usize, Option<ets::TableDrain>), Exc>,
+) -> BifResult {
+    use crate::bif::{set_trap, take_trap, BIF_ETS_DRAIN};
+    let mut state = if let Some(state) = take_trap::<EtsDrain>(p, BIF_ETS_DRAIN) {
+        *state
+    } else {
+        let (count, store) = begin(p)?;
+        let Some(store) = store else {
+            return Ok(Eterm::TRUE);
+        };
+        EtsDrain { store, count }
+    };
+    let credits = p.ctx.reds_left.clamp(1, 512) as usize;
+    let mut remaining = credits;
+    let done = state.store.step(&mut remaining);
+    crate::bif::charge(p, (credits - remaining) as i64);
+    if !done {
+        return Err(set_trap(p, BIF_ETS_DRAIN, state));
+    }
+    Ok(if return_count {
+        Eterm::small(state.count as i64)
+    } else {
+        Eterm::TRUE
+    })
 }
 
 pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -315,10 +355,11 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_tab2list(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let objs = tab.tab2list(caller(p), &mut h).map_err(ets_err)?;
-    Ok(nif_list_out(p, &objs))
+    scan_ets(p, ScanResult::List, || {
+        let tab = table(x[0])?.to_arc();
+        let cursor = tab.scan_cursor(None, false);
+        Ok((tab, None, cursor, false, None))
+    })
 }
 
 fn key_or_end(p: &mut Process, k: Option<nh::Term>) -> Eterm {
@@ -381,21 +422,6 @@ fn lookup_pair_or_end(p: &mut Process, entry: Option<(nh::Term, Vec<nh::Term>)>)
         }
         None => a("$end_of_table"),
     }
-}
-
-fn chunk_out(p: &mut Process, chunk: SelectChunk) -> BifResult {
-    Ok(match chunk {
-        SelectChunk::EndOfTable => a("$end_of_table"),
-        SelectChunk::Done(items) => {
-            let list = nif_list_out(p, &items);
-            heap::make_tuple(p, &[list, a("$end_of_table")])
-        }
-        SelectChunk::More(items, cont) => {
-            let list = nif_list_out(p, &items);
-            let cont_term = select_cont_type().make(p, cont)?;
-            heap::make_tuple(p, &[list, cont_term])
-        }
-    })
 }
 
 pub fn ets_first_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -490,63 +516,182 @@ pub fn erlang_match_spec_test(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanResult {
+    List,
+    Count,
+    Delete,
+}
+
+struct EtsScan {
+    tab: Arc<Table>,
+    spec: Option<Arc<MatchSpec>>,
+    cursor: ets::ScanCursor,
+    reverse: bool,
+    limit: Option<usize>,
+    count: usize,
+    list: heap::ListBuilder,
+}
+
+type EtsScanInput = (
+    Arc<Table>,
+    Option<Arc<MatchSpec>>,
+    ets::ScanCursor,
+    bool,
+    Option<usize>,
+);
+
+fn scan_ets(
+    p: &mut Process,
+    output: ScanResult,
+    begin: impl FnOnce() -> Result<EtsScanInput, Exc>,
+) -> BifResult {
+    use crate::bif::{set_trap, take_trap, BIF_ETS_SCAN};
+    let mut state = if let Some(state) = take_trap::<EtsScan>(p, BIF_ETS_SCAN) {
+        *state
+    } else {
+        let (tab, spec, cursor, reverse, limit) = begin()?;
+        EtsScan {
+            tab,
+            spec,
+            cursor,
+            reverse,
+            limit,
+            count: 0,
+            list: heap::ListBuilder::new(),
+        }
+    };
+    let pid = caller(p);
+    let credits = p.ctx.reds_left.clamp(1, 512) as usize;
+    let mut remaining = credits;
+    let mut scratch = Scratch::take();
+    let done = if output == ScanResult::Delete {
+        let spec = state
+            .spec
+            .as_ref()
+            .expect("delete uses a match specification");
+        let (count, done) = state
+            .tab
+            .delete_scan_slice(pid, &mut state.cursor, &mut remaining, |row| {
+                let delete = spec.run_with_pid(row, &mut scratch, pid) == Some(Eterm::TRUE.0);
+                scratch.clear();
+                delete
+            })
+            .map_err(ets_err)?;
+        state.count += count;
+        done
+    } else {
+        state
+            .tab
+            .scan(
+                pid,
+                &mut state.cursor,
+                state.reverse,
+                &mut remaining,
+                |item| {
+                    let result = if let Some(spec) = &state.spec {
+                        spec.run_with_pid(item.term(), &mut scratch, pid)
+                    } else {
+                        Some(item.term())
+                    };
+                    if output == ScanResult::Count {
+                        state.count += usize::from(result == Some(Eterm::TRUE.0));
+                    } else if let Some(result) = result {
+                        let term = from_nif(result, p);
+                        state.list.push(p, term);
+                        state.count += 1;
+                    }
+                    scratch.clear();
+                    state.limit != Some(state.count)
+                },
+            )
+            .map_err(ets_err)?
+    };
+    crate::bif::charge(p, (credits - remaining) as i64);
+    if !done && state.limit != Some(state.count) {
+        return Err(set_trap(p, BIF_ETS_SCAN, state));
+    }
+    if output != ScanResult::List {
+        return Ok(Eterm::small(state.count as i64));
+    }
+    let items = state.list.finish(Eterm::NIL);
+    let Some(limit) = state.limit else {
+        return Ok(items);
+    };
+    let end = a("$end_of_table");
+    if items.is_nil() {
+        return Ok(end);
+    }
+    let next = if done {
+        end
+    } else {
+        select_cont_type().make(
+            p,
+            SelectCont {
+                tab: state.tab,
+                spec: state.spec.expect("limited scans use a match specification"),
+                limit,
+                reverse: state.reverse,
+                cursor: state.cursor,
+            },
+        )?
+    };
+    Ok(heap::make_tuple(p, &[items, next]))
+}
+
+fn scan_spec(
+    p: &mut Process,
+    x: &[Eterm],
+    reverse: bool,
+    output: ScanResult,
+    compile: fn(Eterm, &mut NHeap) -> Result<MatchSpec, Exc>,
+) -> BifResult {
+    scan_ets(p, output, || {
+        let tab = table(x[0])?.to_arc();
+        let limit = x.get(2).copied().map(small_usize).transpose()?;
+        if limit == Some(0) {
+            return Err(Exc::badarg());
+        }
+        let mut h = Scratch::take();
+        let spec = Arc::new(compile(x[1], &mut h)?);
+        let cursor = tab.scan_cursor(Some(&spec), reverse);
+        Ok((tab, Some(spec), cursor, reverse, limit))
+    })
+}
+
 pub fn ets_select(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let spec = match_spec(x[1], &mut h)?;
-    charge(p, tab.size());
-    let res = tab.select(caller(p), &spec, &mut h).map_err(ets_err)?;
-    Ok(nif_list_out(p, &res))
+    scan_spec(p, x, false, ScanResult::List, match_spec)
 }
 
 pub fn ets_select3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let limit = small_usize(x[2])?;
-    let mut h = Scratch::take();
-    let spec = Arc::new(match_spec(x[1], &mut h)?);
-    charge(p, limit);
-    let chunk = tab
-        .to_arc()
-        .select_chunk_start(caller(p), spec, limit, false, &mut h)
-        .map_err(ets_err)?;
-    chunk_out(p, chunk)
+    ets_select(p, x)
 }
 
 pub fn ets_select_cont(p: &mut Process, x: &[Eterm]) -> BifResult {
     if x[0] == a("$end_of_table") {
         return Ok(a("$end_of_table"));
     }
-    let cont = select_cont_type()
-        .get(&x[0])
-        .ok_or_else(Exc::badarg)?
-        .clone();
-    let mut h = Scratch::take();
-    let chunk = cont.step(caller(p), &mut h).map_err(ets_err)?;
-    chunk_out(p, chunk)
+    scan_ets(p, ScanResult::List, || {
+        let cont = select_cont_type()
+            .get(&x[0])
+            .ok_or_else(Exc::badarg)?
+            .clone();
+        Ok((
+            cont.tab,
+            Some(cont.spec),
+            cont.cursor,
+            cont.reverse,
+            Some(cont.limit),
+        ))
+    })
 }
 
 pub fn ets_select_reverse2(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let spec = match_spec(x[1], &mut h)?;
-    charge(p, tab.size());
-    let res = tab
-        .select_reverse(caller(p), &spec, &mut h)
-        .map_err(ets_err)?;
-    Ok(nif_list_out(p, &res))
+    scan_spec(p, x, true, ScanResult::List, match_spec)
 }
 
 pub fn ets_select_reverse3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let limit = small_usize(x[2])?;
-    let mut h = Scratch::take();
-    let spec = Arc::new(match_spec(x[1], &mut h)?);
-    charge(p, limit);
-    let chunk = tab
-        .to_arc()
-        .select_chunk_start(caller(p), spec, limit, true, &mut h)
-        .map_err(ets_err)?;
-    chunk_out(p, chunk)
+    ets_select_reverse2(p, x)
 }
 
 pub fn ets_select_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -559,77 +704,48 @@ pub fn ets_select_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_select_count(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let spec = match_spec(x[1], &mut h)?;
-    charge(p, tab.size());
-    let n = tab.select_count(caller(p), &spec).map_err(ets_err)?;
-    Ok(Eterm::small(n as i64))
+    scan_spec(p, x, false, ScanResult::Count, match_spec)
 }
 
 pub fn ets_select_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let spec = match_spec(x[1], &mut h)?;
-    charge(p, tab.size());
-    let n = tab.select_delete(caller(p), &spec).map_err(ets_err)?;
-    Ok(Eterm::small(n as i64))
+    scan_spec(p, x, false, ScanResult::Delete, match_spec)
+}
+
+fn match_pattern(pattern: Eterm, h: &mut NHeap) -> Result<MatchSpec, Exc> {
+    MatchSpec::from_match_pattern(to_nif(pattern, h)).map_err(|_| Exc::badarg())
+}
+
+fn object_pattern(pattern: Eterm, h: &mut NHeap) -> Result<MatchSpec, Exc> {
+    MatchSpec::from_object_pattern(to_nif(pattern, h)).map_err(|_| Exc::badarg())
 }
 
 pub fn ets_match(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let pat = to_nif(x[1], &mut h);
-    charge(p, tab.size());
-    let res = tab.match_pattern(caller(p), pat, &mut h).map_err(ets_err)?;
-    Ok(nif_list_out(p, &res))
+    scan_spec(p, x, false, ScanResult::List, match_pattern)
 }
 
 pub fn ets_match3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let limit = small_usize(x[2])?;
-    let mut h = Scratch::take();
-    let pat = to_nif(x[1], &mut h);
-    let spec = Arc::new(MatchSpec::from_match_pattern(pat).map_err(|_| Exc::badarg())?);
-    charge(p, limit);
-    let chunk = tab
-        .to_arc()
-        .select_chunk_start(caller(p), spec, limit, false, &mut h)
-        .map_err(ets_err)?;
-    chunk_out(p, chunk)
+    ets_match(p, x)
 }
 
 pub fn ets_match_object(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let pat = to_nif(x[1], &mut h);
-    charge(p, tab.size());
-    let res = tab.match_object(caller(p), pat, &mut h).map_err(ets_err)?;
-    Ok(nif_list_out(p, &res))
+    scan_spec(p, x, false, ScanResult::List, object_pattern)
 }
 
 pub fn ets_match_object3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let limit = small_usize(x[2])?;
-    let mut h = Scratch::take();
-    let pat = to_nif(x[1], &mut h);
-    let spec = Arc::new(MatchSpec::from_object_pattern(pat).map_err(|_| Exc::badarg())?);
-    charge(p, limit);
-    let chunk = tab
-        .to_arc()
-        .select_chunk_start(caller(p), spec, limit, false, &mut h)
-        .map_err(ets_err)?;
-    chunk_out(p, chunk)
+    ets_match_object(p, x)
 }
 
 pub fn ets_internal_delete_all(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
     if x[1] != Eterm::UNDEFINED {
+        table(x[0])?;
         return Ok(x[1]);
     }
-    charge(p, tab.size());
-    let n = tab.delete_all_objects_count(caller(p)).map_err(ets_err)?;
-    Ok(Eterm::small(n as i64))
+    drain_ets(p, true, |p| {
+        let (count, store) = table(x[0])?
+            .detach_all_objects(caller(p))
+            .map_err(ets_err)?;
+        Ok((count, Some(store)))
+    })
 }
 
 /// `ets:internal_request_all/0`: sends one `{Ref, Tabs}` message per normal scheduler
@@ -1145,7 +1261,7 @@ pub fn counters_info(p: &mut Process, x: &[Eterm]) -> BifResult {
 // External term format, errors, bitstrings
 // ------------------------------------------------------------------------------------------
 
-pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
+fn etf_options(x: &[Eterm]) -> Result<etf::EncodeOpts, Exc> {
     let mut opts = etf::EncodeOpts::default();
     if let Some(&o) = x.get(1) {
         for opt in list_vec(o)? {
@@ -1167,16 +1283,36 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
             }
         }
     }
-    charge(p, heap::size_of_term(x[0]));
-    let bytes = etf::encode_with(x[0].0, opts).map_err(|_| Exc::badarg())?;
-    Ok(heap::make_binary_from_vec(p, bytes))
+    Ok(opts)
 }
 
-pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let data = bin_bytes(x[0])?;
+pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
+    use crate::bif::{set_trap, take_trap, BIF_ETF_ENCODE};
+    let mut job = if let Some(job) = take_trap::<etf::EncodeJob>(p, BIF_ETF_ENCODE) {
+        *job
+    } else {
+        etf::EncodeJob::new(x[0].0, etf_options(x)?)
+    };
+    let budget = p.ctx.reds_left.max(1) as usize;
+    let (used, done) = job.step(budget).map_err(|_| Exc::badarg())?;
+    crate::bif::charge(p, used as i64);
+    if !done {
+        return Err(set_trap(p, BIF_ETF_ENCODE, job));
+    }
+    Ok(heap::make_binary_from_vec(p, job.finish()))
+}
+
+struct EtfDecode {
+    job: etf::DecodeJob,
+    frag: heap::HeapFrag,
+    packed: Vec<u8>,
+    used: bool,
+}
+
+fn etf_decode_options(options: Option<&Eterm>) -> Result<(bool, bool), Exc> {
     let (mut safe, mut used) = (false, false);
-    if let Some(&o) = x.get(1) {
-        for opt in list_vec(o)? {
+    if let Some(&options) = options {
+        for opt in list_vec(options)? {
             if opt == a("safe") {
                 safe = true;
             } else if opt == a("used") {
@@ -1186,20 +1322,60 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
             }
         }
     }
-    charge(p, data.len());
-    // Decode into a detached `HeapFrag` (backed by the thread-local SmallBlockPool,
-    // zero `mprotect`/futex) so any mid-decode `badarg` drops the fragment cleanly
-    // without polluting `p.heap.overflow` / `p.heap.mso` or tripping `max_heap_size`.
-    let mut frag = heap::HeapFrag::new();
-    let mut h = crate::nif::heap::TermHeap::from_alloc(&mut frag);
-    let (t, n) = etf::decode_prefix(&data, &mut h, safe).map_err(|_| Exc::badarg())?;
-    p.attach_frag(frag);
-    // Like ERTS, bytes after the first complete term are ignored (`used` reports them).
-    let v = Eterm(t);
-    if used {
-        return Ok(heap::make_tuple(p, &[v, Eterm::small(n as i64)]));
-    }
-    Ok(v)
+    Ok((safe, used))
+}
+
+pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
+    use crate::bif::{set_trap, take_trap, BIF_ETF_DECODE};
+    let mut state = if let Some(state) = take_trap::<EtfDecode>(p, BIF_ETF_DECODE) {
+        *state
+    } else {
+        if !x[0].is_binary() {
+            return Err(Exc::badarg());
+        }
+        let (safe, used) = etf_decode_options(x.get(1))?;
+        // A failed decode drops its detached arena without affecting the process heap.
+        EtfDecode {
+            job: etf::DecodeJob::new(safe),
+            frag: heap::HeapFrag::new(),
+            packed: Vec::new(),
+            used,
+        }
+    };
+    let data = if let Some(bytes) = binary::as_bytes(x[0]) {
+        bytes
+    } else {
+        let size = binary::byte_size(x[0]) as usize;
+        let mut chunk = [0; 256];
+        while state.packed.len() < size {
+            let start = state.packed.len();
+            let chunk = &mut chunk[..(size - start).min(256)];
+            binary::read_bytes_range_into(x[0], start, chunk);
+            state.packed.extend_from_slice(chunk);
+            crate::bif::charge(p, 1);
+            if p.ctx.reds_left <= 0 {
+                return Err(set_trap(p, BIF_ETF_DECODE, state));
+            }
+        }
+        &state.packed
+    };
+    let mut h = crate::nif::heap::TermHeap::from_alloc(&mut state.frag);
+    let budget = p.ctx.reds_left.max(1) as usize;
+    let (used, result) = state
+        .job
+        .step(data, &mut h, budget)
+        .map_err(|_| Exc::badarg())?;
+    crate::bif::charge(p, used as i64);
+    let Some((term, bytes)) = result else {
+        return Err(set_trap(p, BIF_ETF_DECODE, state));
+    };
+    p.attach_frag(state.frag);
+    let value = Eterm(term);
+    Ok(if state.used {
+        heap::make_tuple(p, &[value, Eterm::small(bytes as i64)])
+    } else {
+        value
+    })
 }
 
 /// `erlang:error/2,3` (`Args` / `Options` only feed the stacktrace in ERTS).
@@ -1263,43 +1439,8 @@ fn bin_bytes(t: Eterm) -> Result<Cow<'static, [u8]>, Exc> {
     binary::borrow_binary(t).ok_or_else(Exc::badarg)
 }
 
-/// Search patterns of `binary:match/split/...`.
-enum Pats {
-    One(Cow<'static, [u8]>),
-    Many(Vec<Cow<'static, [u8]>>),
-}
-
-impl Pats {
-    fn as_slice(&self) -> &[Cow<'static, [u8]>] {
-        match self {
-            Pats::One(p) => core::slice::from_ref(p),
-            Pats::Many(v) => v,
-        }
-    }
-}
-
-/// Search patterns: a non-empty binary, a non-empty list of non-empty binaries, or a
-/// `binary:compile_pattern/1` result (`{bm | ac, Pattern}`).
-fn patterns(t: Eterm) -> Result<Pats, Exc> {
-    let t = compiled_pattern_source(t).unwrap_or(t);
-    let pat = |b: Eterm| {
-        let s = bin_bytes(b)?;
-        if s.is_empty() {
-            Err(Exc::badarg())
-        } else {
-            Ok(s)
-        }
-    };
-    if t.is_binary() {
-        return Ok(Pats::One(pat(t)?));
-    }
-    if t.proper_list_len().ok_or_else(Exc::badarg)? == 0 {
-        return Err(Exc::badarg());
-    }
-    Ok(Pats::Many(
-        t.list_iter().map(pat).collect::<Result<_, _>>()?,
-    ))
-}
+mod binary_search;
+pub use binary_search::{binary_match, binary_matches, binary_replace, binary_split};
 
 /// `{scope, {Start, Len}}` as a byte range of `n`.
 fn scope_of(t: Eterm, n: usize) -> Result<(usize, usize), Exc> {
@@ -1325,59 +1466,6 @@ fn part_range(n: usize, pos: Eterm, len: Eterm) -> Result<(usize, usize), Exc> {
         return Err(Exc::badarg());
     }
     Ok((start, end))
-}
-
-/// Leftmost-longest matcher for several patterns: candidate positions are found by the
-/// patterns' first bytes (`memchr` for up to three distinct ones, a byte table otherwise).
-struct AnyFinder<'a> {
-    pats: &'a [Cow<'static, [u8]>],
-    firsts: Vec<u8>,
-    table: [bool; 256],
-}
-
-impl<'a> AnyFinder<'a> {
-    fn new(pats: &'a [Cow<'static, [u8]>]) -> Self {
-        let mut table = [false; 256];
-        let mut firsts = Vec::new();
-        for pat in pats {
-            let b = pat[0];
-            if !table[b as usize] {
-                table[b as usize] = true;
-                firsts.push(b);
-            }
-        }
-        AnyFinder {
-            pats,
-            firsts,
-            table,
-        }
-    }
-
-    /// Leftmost-longest match inside `hay[from..to]`: `(pos, len)`.
-    fn find(&self, hay: &[u8], from: usize, to: usize) -> Option<(usize, usize)> {
-        let mut i = from;
-        while i < to {
-            let window = &hay[i..to];
-            let at = match *self.firsts.as_slice() {
-                [a] => memchr::memchr(a, window),
-                [a, b] => memchr::memchr2(a, b, window),
-                [a, b, c] => memchr::memchr3(a, b, c, window),
-                _ => window.iter().position(|b| self.table[*b as usize]),
-            }?;
-            let c = i + at;
-            let longest = self
-                .pats
-                .iter()
-                .filter(|pat| c + pat.len() <= to && &hay[c..c + pat.len()] == pat.as_ref())
-                .map(|pat| pat.len())
-                .max();
-            if let Some(len) = longest {
-                return Some((c, len));
-            }
-            i = c + 1;
-        }
-        None
-    }
 }
 
 struct SearchOpts {
@@ -1430,288 +1518,6 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
     Ok(o)
 }
 
-/// All (or the first) non-overlapping matches inside the scope, found lazily: one pattern
-/// is searched with `memchr::memmem`, several leftmost-longest by [`AnyFinder`].
-fn matches_in<'a>(
-    hay: &'a [u8],
-    pats: &'a [Cow<'static, [u8]>],
-    o: &SearchOpts,
-) -> impl Iterator<Item = (usize, usize)> + 'a {
-    let (finder, any) = match pats {
-        [pat] => (Some(memchr::memmem::Finder::new(pat.as_ref())), None),
-        _ => (None, Some(AnyFinder::new(pats))),
-    };
-    let (mut i, end, global) = (o.scope.0, o.scope.1, o.global);
-    let mut done = false;
-    core::iter::from_fn(move || {
-        if done || i > end {
-            return None;
-        }
-        let found = match &finder {
-            Some(f) => f.find(&hay[i..end]).map(|at| (i + at, f.needle().len())),
-            None => any.as_ref().and_then(|f| f.find(hay, i, end)),
-        };
-        match found {
-            Some((pos, len)) => {
-                i = pos + len;
-                done = !global;
-                Some((pos, len))
-            }
-            None => {
-                done = true;
-                None
-            }
-        }
-    })
-}
-
-/// Bytes `[s, e)` of the binary `t` whose bytes are `hay`: a heap binary when small (so no
-/// small part keeps a large parent alive), otherwise a sub-binary sharing `t`'s storage,
-/// as ERTS does.
-fn byte_part(p: &mut Process, t: Eterm, hay: &[u8], s: usize, e: usize) -> Eterm {
-    if e - s <= crate::term::HEAP_BIN_LIMIT {
-        return heap::make_binary(p, &hay[s..e]);
-    }
-    // `off` is `t`'s absolute bit offset in `root` (may be non-byte-aligned);
-    // byte slice `[s, e)` starts at `off + 8 * s` bits.
-    let (root, off) = binary::unwrap_root(t);
-    heap::make_sub_binary(p, root, off + 8 * s as u64, 8 * (e - s) as u64)
-}
-
-/// Fast path for `binary:split/2,3` when the pattern is a single non-empty binary and
-/// options contain only simple flags (`global`, `trim`, `trim_all`) — zero heap `Vec`
-/// allocations, direct `memchr::memchr` (1-byte) or stack `memchr::memmem::Finder` (>=2-byte).
-fn try_binary_split_single_pattern(
-    p: &mut Process,
-    hay_term: Eterm,
-    hay: &[u8],
-    pat_term: Eterm,
-    opts_term: Option<Eterm>,
-) -> Option<BifResult> {
-    if !pat_term.is_binary() {
-        return None;
-    }
-    let pat = bin_bytes(pat_term).ok()?;
-    let pat: &[u8] = &pat;
-    if pat.is_empty() {
-        return Some(Err(Exc::badarg()));
-    }
-    let (mut global, mut trim, mut trim_all) = (false, false, false);
-    if let Some(t) = opts_term {
-        let mut cur = t;
-        while cur.is_cons() {
-            let opt = cur.head();
-            cur = cur.tail();
-            if opt == crate::atom!("global") {
-                global = true;
-            } else if opt == crate::atom!("trim") {
-                trim = true;
-            } else if opt == crate::atom!("trim_all") {
-                trim_all = true;
-            } else {
-                return None;
-            }
-        }
-        if !cur.is_nil() {
-            return Some(Err(Exc::badarg()));
-        }
-    }
-    charge(p, hay.len());
-    let single_byte = (pat.len() == 1).then(|| pat[0]);
-    let finder = (pat.len() > 1).then(|| memchr::memmem::Finder::new(pat));
-    let mut list = heap::ListBuilder::new();
-    let mut empty = Eterm::NIL;
-    let mut held_empty = 0usize;
-    let mut last = 0usize;
-    let mut i = 0usize;
-    loop {
-        let pos = if i <= hay.len() {
-            if let Some(needle) = single_byte {
-                memchr::memchr(needle, &hay[i..]).map(|at| i + at)
-            } else {
-                finder
-                    .as_ref()
-                    .and_then(|f| f.find(&hay[i..]))
-                    .map(|at| i + at)
-            }
-        } else {
-            None
-        };
-        let (start, end, next, done) = match pos {
-            Some(at) => (last, at, at + pat.len(), !global),
-            None => (last, hay.len(), hay.len(), true),
-        };
-        last = next;
-        if start == end {
-            if !trim_all {
-                held_empty += 1;
-            }
-        } else {
-            if held_empty > 0 {
-                push_empty_parts(p, &mut list, &mut empty, core::mem::take(&mut held_empty));
-            }
-            let part = byte_part(p, hay_term, hay, start, end);
-            list.push(p, part);
-        }
-        if done {
-            if pos.is_some() {
-                // Non-global split: emit the remainder after the first match.
-                let tail_start = last;
-                let tail_end = hay.len();
-                if tail_start == tail_end {
-                    if !trim_all {
-                        held_empty += 1;
-                    }
-                } else {
-                    if held_empty > 0 {
-                        push_empty_parts(p, &mut list, &mut empty, core::mem::take(&mut held_empty));
-                    }
-                    let part = byte_part(p, hay_term, hay, tail_start, tail_end);
-                    list.push(p, part);
-                }
-            }
-            break;
-        }
-        i = next;
-    }
-    if !trim {
-        push_empty_parts(p, &mut list, &mut empty, held_empty);
-    }
-    Some(Ok(list.finish(Eterm::NIL)))
-}
-
-pub fn binary_split(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
-    let hay: &[u8] = &hay;
-    if let Some(res) = try_binary_split_single_pattern(p, x[0], hay, x[1], x.get(2).copied()) {
-        return res;
-    }
-    let pats = patterns(x[1])?;
-    let o = search_opts(x.get(2).copied(), hay.len())?;
-    charge(p, hay.len());
-    // Parts go straight onto the heap as they are found. `trim` drops trailing empty
-    // parts: empty parts are held back (counted) until a non-empty one follows.
-    let mut list = heap::ListBuilder::new();
-    let mut empty = Eterm::NIL;
-    let mut held_empty = 0usize;
-    let mut last = 0;
-    let ends = matches_in(hay, pats.as_slice(), &o)
-        .map(|(pos, len)| (pos, pos + len))
-        .chain(core::iter::once((hay.len(), hay.len())));
-    for (pos, next) in ends {
-        let (start, end) = (last, pos);
-        last = next;
-        if start == end {
-            if !o.trim_all {
-                held_empty += 1;
-            }
-            continue;
-        }
-        if held_empty > 0 {
-            push_empty_parts(p, &mut list, &mut empty, core::mem::take(&mut held_empty));
-        }
-        let part = byte_part(p, x[0], hay, start, end);
-        list.push(p, part);
-    }
-    if !o.trim {
-        push_empty_parts(p, &mut list, &mut empty, held_empty);
-    }
-    Ok(list.finish(Eterm::NIL))
-}
-
-/// Pushes `n` empty binaries, sharing one immutable `<<>>` term.
-fn push_empty_parts(p: &mut Process, list: &mut heap::ListBuilder, empty: &mut Eterm, n: usize) {
-    if n > 0 && empty.is_nil() {
-        *empty = heap::make_binary(p, &[]);
-    }
-    for _ in 0..n {
-        list.push(p, *empty);
-    }
-}
-
-pub fn binary_match(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
-    let hay: &[u8] = &hay;
-    if x.len() == 2 && x[1].is_binary() {
-        let pat = bin_bytes(x[1])?;
-        let pat: &[u8] = &pat;
-        if pat.is_empty() {
-            return Err(Exc::badarg());
-        }
-        charge(p, hay.len());
-        if hay.len() < pat.len() {
-            return Ok(crate::atom!("nomatch"));
-        }
-        let found = if pat.len() == 1 {
-            memchr::memchr(pat[0], hay)
-        } else {
-            memchr::memmem::find(hay, pat)
-        };
-        return Ok(match found {
-            Some(pos) => {
-                heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(pat.len() as i64)])
-            }
-            None => crate::atom!("nomatch"),
-        });
-    }
-    let pats = patterns(x[1])?;
-    let mut o = search_opts(x.get(2).copied(), hay.len())?;
-    o.global = false;
-    charge(p, hay.len());
-    let first = matches_in(hay, pats.as_slice(), &o).next();
-    Ok(match first {
-        Some((pos, len)) => {
-            heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
-        }
-        None => crate::atom!("nomatch"),
-    })
-}
-
-pub fn binary_matches(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
-    let hay: &[u8] = &hay;
-    let pats = patterns(x[1])?;
-    let mut o = search_opts(x.get(2).copied(), hay.len())?;
-    o.global = true;
-    charge(p, hay.len());
-    let mut list = heap::ListBuilder::new();
-    for (pos, len) in matches_in(hay, pats.as_slice(), &o) {
-        let m = heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)]);
-        list.push(p, m);
-    }
-    Ok(list.finish(Eterm::NIL))
-}
-
-pub fn binary_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let hay = bin_bytes(x[0])?;
-    let hay: &[u8] = &hay;
-    let pats = patterns(x[1])?;
-    let rep = bin_bytes(x[2])?;
-    let rep: &[u8] = &rep;
-    let o = search_opts(x.get(3).copied(), hay.len())?;
-    if o.insert_at.iter().any(|&i| i > rep.len()) {
-        return Err(Exc::badarg());
-    }
-    charge(p, hay.len());
-    let mut out = Vec::with_capacity(hay.len());
-    let mut last = 0;
-    for (pos, len) in matches_in(hay, pats.as_slice(), &o) {
-        out.extend_from_slice(&hay[last..pos]);
-        let mut prev = 0;
-        let mut ins = o.insert_at.clone();
-        ins.sort_unstable();
-        for i in ins {
-            out.extend_from_slice(&rep[prev..i]);
-            out.extend_from_slice(&hay[pos..pos + len]);
-            prev = i;
-        }
-        out.extend_from_slice(&rep[prev..]);
-        last = pos + len;
-    }
-    out.extend_from_slice(&hay[last..]);
-    Ok(heap::make_binary_from_vec(p, out))
-}
-
 pub fn binary_part(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
     let (s, e) = if x.len() == 2 {
@@ -1759,8 +1565,22 @@ fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
 /// `{ac, P}` (several), accepted by `match`/`matches`/`split`/`replace`. Matching is done on
 /// demand, so the "compiled" form only carries the validated source pattern.
 pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let n = patterns(x[0])?.as_slice().len();
     let src = compiled_pattern_source(x[0]).unwrap_or(x[0]);
+    let valid_pattern = |term| binary::exact_byte_len(term).is_some_and(|len| len != 0);
+    let n = if valid_pattern(src) {
+        1
+    } else {
+        let mut cur = src;
+        let mut count = 0;
+        while cur.is_cons() && valid_pattern(cur.head()) {
+            count += 1;
+            cur = cur.tail();
+        }
+        if count == 0 || !cur.is_nil() {
+            return Err(Exc::badarg());
+        }
+        count
+    };
     let kind = if n == 1 {
         crate::atom!("bm")
     } else {
@@ -2259,212 +2079,292 @@ fn decode_one(b: &[u8], enc: Enc) -> Result<(u32, usize), bool> {
     }
 }
 
-/// Why chardata conversion stopped early, with the unconverted rest.
-enum Stop {
-    Error(Eterm),
-    Incomplete(Eterm),
+/// One transition of the iterative chardata walker shared by unicode, re and stdio.
+enum CharStep {
+    Codepoint(u32),
+    Pending,
+    Done,
+    Stop {
+        incomplete: bool,
+        rest: Eterm,
+        offset: Option<usize>,
+    },
 }
 
-/// Unified iterative chardata walker (SSOT for `unicode` and `re`/`stdio`):
-/// flattens `t` (binary or arbitrarily deep improper/proper chardata list) using an
-/// explicit heap stack with zero OS-stack recursion.
-///
-/// When `p` is `Some(proc)`, invalid code points or malformed/truncated binaries return
-/// `Ok(Some(Stop))` with the unconverted tail reconstructed onto `proc`'s heap.
-/// When `p` is `None`, any invalid/incomplete data immediately returns `Err(Exc::badarg())`.
-fn walk_chardata(
-    mut p: Option<&mut Process>,
-    t: Eterm,
-    enc: Enc,
-    mut emit: impl FnMut(u32),
-) -> Result<Option<Stop>, Exc> {
-    if !(t.is_binary() || t.is_cons() || t.is_nil()) {
-        return Err(Exc::badarg());
+pub(crate) struct Chardata {
+    current: Eterm,
+    tails: Vec<Eterm>,
+    offset: usize,
+    encoding: Enc,
+}
+
+impl Chardata {
+    fn new(input: Eterm, encoding: Enc) -> Result<Self, Exc> {
+        if !(input.is_binary() || input.is_cons() || input.is_nil()) {
+            return Err(Exc::badarg());
+        }
+        Ok(Self {
+            current: input,
+            tails: Vec::new(),
+            offset: 0,
+            encoding,
+        })
     }
-    let unwind = |proc: &mut Process, mut rest: Eterm, tails: &[Eterm]| -> Eterm {
-        for &tail in tails.iter().rev() {
-            rest = heap::make_cons(proc, rest, tail);
+
+    pub(crate) fn text(input: Eterm, unicode: bool) -> Result<Self, Exc> {
+        let encoding = if unicode { Enc::Utf8 } else { Enc::Latin1 };
+        Self::new(input, encoding)
+    }
+
+    /// Append one decoded character in the same text encoding.
+    pub(crate) fn copy_text_step(&mut self, out: &mut Vec<u8>) -> Result<bool, Exc> {
+        match self.step()? {
+            CharStep::Codepoint(cp) => {
+                encode_cp(out, cp, self.encoding);
+                Ok(false)
+            }
+            CharStep::Pending => Ok(false),
+            CharStep::Done => Ok(true),
+            CharStep::Stop { .. } => Err(Exc::badarg()),
         }
-        rest
-    };
-    let mut tails: Vec<Eterm> = Vec::new();
-    let mut cur = t;
-    loop {
-        if cur.is_binary() {
-            let bytes = match binary::as_bytes(cur) {
-                Some(b) => std::borrow::Cow::Borrowed(b),
-                None => std::borrow::Cow::Owned(binary::to_bytes(cur)),
-            };
-            let mut i = 0;
-            while i < bytes.len() {
-                match decode_one(&bytes[i..], enc) {
+    }
+
+    fn step(&mut self) -> Result<CharStep, Exc> {
+        let current = self.current;
+        let enc = self.encoding;
+        if current.is_binary() {
+            let size = binary::byte_size(current) as usize;
+            if self.offset < size {
+                let end = (self.offset + 4).min(size);
+                let mut packed = [0; 4];
+                let bytes = if let Some(bytes) = binary::as_bytes(current) {
+                    &bytes[self.offset..end]
+                } else {
+                    let packed = &mut packed[..end - self.offset];
+                    binary::read_bytes_range_into(current, self.offset, packed);
+                    packed
+                };
+                return Ok(match decode_one(bytes, enc) {
                     Ok((cp, n)) => {
-                        emit(cp);
-                        i += n;
+                        self.offset += n;
+                        CharStep::Codepoint(cp)
                     }
-                    Err(incomplete) => {
-                        let Some(proc) = p.as_deref_mut() else {
-                            return Err(Exc::badarg());
-                        };
-                        let rest = heap::make_binary(proc, &bytes[i..]);
-                        let wrapped = unwind(proc, rest, &tails);
-                        return Ok(Some(if incomplete {
-                            Stop::Incomplete(wrapped)
-                        } else {
-                            Stop::Error(wrapped)
-                        }));
+                    Err(incomplete) => CharStep::Stop {
+                        incomplete,
+                        rest: current,
+                        offset: Some(self.offset),
+                    },
+                });
+            }
+            self.offset = 0;
+        } else if current.is_cons() {
+            let head = current.head();
+            let tail = current.tail();
+            if let Some(cp) = head.as_small() {
+                let valid = (0..=0x10FFFF).contains(&cp)
+                    && !(0xD800..=0xDFFF).contains(&cp)
+                    && (enc != Enc::Latin1 || cp <= 255);
+                return Ok(if valid {
+                    self.current = tail;
+                    CharStep::Codepoint(cp as u32)
+                } else {
+                    CharStep::Stop {
+                        incomplete: false,
+                        rest: current,
+                        offset: None,
                     }
-                }
+                });
             }
-            match tails.pop() {
-                Some(next) => cur = next,
-                None => return Ok(None),
-            }
-            continue;
-        }
-        if cur.is_cons() {
-            let h = cur.head();
-            let tail = cur.tail();
-            if let Some(c) = h.as_small() {
-                let ok = (0..=0x10FFFF).contains(&c)
-                    && !(0xD800..=0xDFFF).contains(&c)
-                    && (enc != Enc::Latin1 || c <= 255);
-                if !ok {
-                    let Some(proc) = p.as_deref_mut() else {
-                        return Err(Exc::badarg());
-                    };
-                    let wrapped = unwind(proc, cur, &tails);
-                    return Ok(Some(Stop::Error(wrapped)));
-                }
-                emit(c as u32);
-                cur = tail;
-            } else if h.is_binary() || h.is_cons() {
+            if head.is_binary() || head.is_cons() {
                 if !tail.is_nil() {
-                    tails.push(tail);
+                    self.tails.push(tail);
                 }
-                cur = h;
-            } else if h.is_nil() {
-                cur = tail;
+                self.current = head;
+            } else if head.is_nil() {
+                self.current = tail;
             } else {
                 return Err(Exc::badarg());
             }
-            continue;
+            return Ok(CharStep::Pending);
+        } else if !current.is_nil() {
+            return Err(Exc::badarg());
         }
-        if cur.is_nil() {
-            match tails.pop() {
-                Some(next) => cur = next,
-                None => return Ok(None),
-            }
-            continue;
+        if let Some(tail) = self.tails.pop() {
+            self.current = tail;
+            Ok(CharStep::Pending)
+        } else {
+            Ok(CharStep::Done)
         }
-        return Err(Exc::badarg());
     }
 }
 
-/// Flattens UTF-8 chardata into UTF-8 bytes iteratively (shared by `re` and `stdio`).
-pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
-    walk_chardata(None, t, Enc::Utf8, |cp| {
-        if let Some(ch) = char::from_u32(cp) {
+fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) -> bool {
+    match enc {
+        Enc::Latin1 if cp > 255 => return false,
+        Enc::Latin1 => out.push(cp as u8),
+        Enc::Utf8 => {
+            let c = char::from_u32(cp).expect("decoder validated the code point");
             let mut buf = [0u8; 4];
-            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
         }
-    })?;
-    Ok(())
+        Enc::Utf16(little) => {
+            let c = char::from_u32(cp).expect("decoder validated the code point");
+            let mut buf = [0u16; 2];
+            for u in c.encode_utf16(&mut buf).iter() {
+                out.extend_from_slice(&if little {
+                    u.to_le_bytes()
+                } else {
+                    u.to_be_bytes()
+                });
+            }
+        }
+        Enc::Utf32(little) => out.extend_from_slice(&if little {
+            cp.to_le_bytes()
+        } else {
+            cp.to_be_bytes()
+        }),
+    }
+    true
 }
 
-/// Flattens chardata into code points; `Err(Exc)` for non-chardata (badarg).
-fn decode_chardata(
-    p: &mut Process,
-    t: Eterm,
-    enc: Enc,
-    out: &mut Vec<u32>,
-) -> Result<Option<Stop>, Exc> {
-    walk_chardata(Some(p), t, enc, |cp| out.push(cp))
+/// Flattens UTF-8 chardata for immediate callers.
+pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
+    let mut cursor = Chardata::new(t, Enc::Utf8)?;
+    loop {
+        match cursor.step()? {
+            CharStep::Codepoint(cp) => {
+                encode_cp(out, cp, Enc::Utf8);
+            }
+            CharStep::Pending => {}
+            CharStep::Done => return Ok(()),
+            CharStep::Stop { .. } => return Err(Exc::badarg()),
+        }
+    }
 }
 
-fn encode_cps(cps: &[u32], enc: Enc) -> Result<Vec<u8>, usize> {
-    let mut out = Vec::with_capacity(cps.len());
-    for (i, &cp) in cps.iter().enumerate() {
-        match enc {
-            Enc::Latin1 => {
-                if cp > 255 {
-                    return Err(i);
+enum UnicodeOutput {
+    List(heap::ListBuilder),
+    Binary {
+        encoding: Enc,
+        bytes: Vec<u8>,
+        invalid: Option<heap::ListBuilder>,
+    },
+}
+
+impl UnicodeOutput {
+    fn push(&mut self, p: &mut Process, cp: u32) {
+        let term = Eterm::small(i64::from(cp));
+        match self {
+            Self::List(list) => list.push(p, term),
+            Self::Binary {
+                encoding,
+                bytes,
+                invalid,
+            } => {
+                if let Some(rest) = invalid {
+                    rest.push(p, term);
+                } else if !encode_cp(bytes, cp, *encoding) {
+                    let mut rest = heap::ListBuilder::new();
+                    rest.push(p, term);
+                    *invalid = Some(rest);
                 }
-                out.push(cp as u8);
             }
-            Enc::Utf8 => {
-                let c = char::from_u32(cp).ok_or(i)?;
-                let mut buf = [0u8; 4];
-                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            }
-            Enc::Utf16(little) => {
-                let c = char::from_u32(cp).ok_or(i)?;
-                let mut buf = [0u16; 2];
-                for u in c.encode_utf16(&mut buf).iter() {
-                    out.extend_from_slice(&if little {
-                        u.to_le_bytes()
-                    } else {
-                        u.to_be_bytes()
-                    });
+        }
+    }
+
+    fn finish(self, p: &mut Process, stop: Option<(Eterm, bool)>) -> Eterm {
+        let output = match self {
+            Self::List(list) => list.finish(Eterm::NIL),
+            Self::Binary { bytes, invalid, .. } => {
+                let bin = heap::make_binary_from_vec(p, bytes);
+                if let Some(mut rest) = invalid {
+                    if let Some((tail, _)) = stop {
+                        rest.push(p, tail);
+                    }
+                    return heap::make_tuple(p, &[a("error"), bin, rest.finish(Eterm::NIL)]);
                 }
+                bin
             }
-            Enc::Utf32(little) => out.extend_from_slice(&if little {
-                cp.to_le_bytes()
+        };
+        if let Some((tail, incomplete)) = stop {
+            let tag = if incomplete {
+                a("incomplete")
             } else {
-                cp.to_be_bytes()
-            }),
+                a("error")
+            };
+            heap::make_tuple(p, &[tag, output, tail])
+        } else {
+            output
         }
     }
-    Ok(out)
 }
 
-fn stop_tuple(p: &mut Process, stop: Stop, converted: Eterm) -> Eterm {
-    match stop {
-        Stop::Error(r) => heap::make_tuple(p, &[a("error"), converted, r]),
-        Stop::Incomplete(r) => heap::make_tuple(p, &[a("incomplete"), converted, r]),
+struct UnicodeState {
+    cursor: Chardata,
+    output: UnicodeOutput,
+    rest: Option<(Eterm, bool)>,
+}
+
+fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifResult {
+    use crate::bif::{budget_chunk, set_trap, take_trap, BIF_UNICODE};
+    let mut state = if let Some(state) = take_trap::<UnicodeState>(p, BIF_UNICODE) {
+        *state
+    } else {
+        UnicodeState {
+            cursor: Chardata::new(x[0], encoding(x.get(1))?)?,
+            output,
+            rest: None,
+        }
+    };
+    let mut steps = 0;
+    while state.rest.is_none() {
+        match state.cursor.step()? {
+            CharStep::Codepoint(cp) => state.output.push(p, cp),
+            CharStep::Pending => {}
+            CharStep::Done => return Ok(state.output.finish(p, None)),
+            CharStep::Stop {
+                incomplete,
+                rest,
+                offset,
+            } => {
+                let rest = if let Some(offset) = offset {
+                    let length = binary::byte_size(rest) - offset as u64;
+                    let (root, bit) = binary::unwrap_root(rest);
+                    heap::make_sub_binary(p, root, bit + (offset as u64) * 8, length * 8)
+                } else {
+                    rest
+                };
+                state.rest = Some((rest, incomplete));
+            }
+        }
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_UNICODE, state));
+        }
     }
+    while let Some(tail) = state.cursor.tails.pop() {
+        let (rest, incomplete) = state.rest.expect("chardata stopped");
+        state.rest = Some((heap::make_cons(p, rest, tail), incomplete));
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_UNICODE, state));
+        }
+    }
+    Ok(state.output.finish(p, state.rest))
 }
 
 pub fn unicode_characters_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let enc = encoding(x.get(1))?;
-    let mut cps = Vec::new();
-    let stop = decode_chardata(p, x[0], enc, &mut cps)?;
-    charge(p, cps.len());
-    let items: Vec<Eterm> = cps.iter().map(|&c| Eterm::small(c as i64)).collect();
-    let list = heap::make_list(p, &items);
-    Ok(match stop {
-        None => list,
-        Some(s) => stop_tuple(p, s, list),
-    })
+    convert_unicode(p, x, UnicodeOutput::List(heap::ListBuilder::new()))
 }
 
 pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let in_enc = encoding(x.get(1))?;
-    let out_enc = encoding(x.get(2))?;
-    let mut cps = Vec::new();
-    let stop = decode_chardata(p, x[0], in_enc, &mut cps)?;
-    charge(p, cps.len());
-    match encode_cps(&cps, out_enc) {
-        Ok(bytes) => {
-            let bin = heap::make_binary_from_vec(p, bytes);
-            Ok(match stop {
-                None => bin,
-                Some(s) => stop_tuple(p, s, bin),
-            })
-        }
-        Err(i) => {
-            // Not representable in the output encoding (e.g. > 255 in latin1).
-            let done = encode_cps(&cps[..i], out_enc).unwrap_or_default();
-            let bin = heap::make_binary_from_vec(p, done);
-            let mut rest: Vec<Eterm> = cps[i..].iter().map(|&c| Eterm::small(c as i64)).collect();
-            // Input that was never decoded (invalid/incomplete tail) stays in the rest.
-            if let Some(Stop::Error(r) | Stop::Incomplete(r)) = stop {
-                rest.push(r);
-            }
-            let rest = heap::make_list(p, &rest);
-            Ok(heap::make_tuple(p, &[a("error"), bin, rest]))
-        }
-    }
+    convert_unicode(
+        p,
+        x,
+        UnicodeOutput::Binary {
+            encoding: encoding(x.get(2))?,
+            bytes: Vec::new(),
+            invalid: None,
+        },
+    )
 }
 
 // ------------------------------------------------------------------------------------------

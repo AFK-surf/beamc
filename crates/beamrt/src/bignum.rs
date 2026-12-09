@@ -2,6 +2,9 @@
 //! limbs) — arithmetic, division (Knuth D), two's-complement bitwise ops, shifts,
 //! conversions and mixed int/float comparison.
 
+mod soft_rt;
+pub(crate) use soft_rt::{arithmetic, parse_list, to_list, Operation};
+
 use crate::heap::{self, TermAlloc};
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -292,13 +295,7 @@ impl Int {
             return "0".into();
         }
         let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        // Largest power of radix fitting in u64.
-        let mut chunk = radix as u64;
-        let mut per = 1;
-        while let Some(n) = chunk.checked_mul(radix as u64) {
-            chunk = n;
-            per += 1;
-        }
+        let (chunk, per) = radix_chunk(u64::from(radix));
         let mut mag = self.mag.clone();
         let mut parts = Vec::new();
         while !mag.is_empty() {
@@ -348,6 +345,16 @@ impl Int {
         }
         Some(if neg { acc.negated() } else { acc })
     }
+}
+
+fn radix_chunk(radix: u64) -> (u64, usize) {
+    let mut chunk = radix;
+    let mut digits = 1;
+    while let Some(next) = chunk.checked_mul(radix) {
+        chunk = next;
+        digits += 1;
+    }
+    (chunk, digits)
 }
 
 fn cmp_mag(a: &[u64], b: &[u64]) -> Ordering {
@@ -548,18 +555,8 @@ fn divrem_mag_into(
     let n = v.len();
     let m = a.len() - n;
     q.resize(m + 1, 0);
-    let base: u128 = 1 << 64;
     for j in (0..=m).rev() {
-        let num = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
-        let mut qhat = num / v[n - 1] as u128;
-        let mut rhat = num % v[n - 1] as u128;
-        while qhat >= base || qhat * v[n - 2] as u128 > ((rhat << 64) | u[j + n - 2] as u128) {
-            qhat -= 1;
-            rhat += v[n - 1] as u128;
-            if rhat >= base {
-                break;
-            }
-        }
+        let mut qhat = estimate_digit(u, v, j);
         // Multiply and subtract.
         let mut borrow: i128 = 0;
         let mut carry: u128 = 0;
@@ -597,6 +594,23 @@ fn divrem_mag_into(
         }));
         trim(r);
     }
+}
+
+fn estimate_digit(u: &[u64], v: &[u64], j: usize) -> u128 {
+    let n = v.len();
+    let base: u128 = 1 << 64;
+    let num = (u128::from(u[j + n]) << 64) | u128::from(u[j + n - 1]);
+    let divisor = u128::from(v[n - 1]);
+    let mut qhat = num / divisor;
+    let mut rhat = num % divisor;
+    while qhat >= base || qhat * u128::from(v[n - 2]) > (rhat << 64 | u128::from(u[j + n - 2])) {
+        qhat -= 1;
+        rhat += divisor;
+        if rhat >= base {
+            break;
+        }
+    }
+    qhat
 }
 
 fn bit_len(x: &[u64]) -> usize {

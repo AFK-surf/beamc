@@ -45,11 +45,21 @@ const POOL_MIN_WORDS: usize = 16 * 1024;
 /// Each normal scheduler keeps the small end of the mapped heap ladder warm.
 pub(crate) const LOCAL_MAX_BLOCK_WORDS: usize = 128 * 1024; // 1 MiB
 const POOL_MAX_BLOCKS: usize = 16;
-const POOL_MAX_WORDS: usize = 1024 * 1024; // 8 MiB
+// Released Wasm blocks remain backed by linear memory until the allocator reuses
+// them. Keep at most 1 MiB locally and 2 MiB shared available for exact-size reuse.
+const POOL_MAX_WORDS: usize = if cfg!(target_arch = "wasm32") {
+    128 * 1024
+} else {
+    1024 * 1024
+};
 const LOCAL_SIZE_COPIES: usize = 4;
 /// Larger blocks are visible to every scheduler and share a single byte budget.
 const SHARED_MAX_BLOCKS: usize = 32;
-const SHARED_MAX_WORDS: usize = 6 * 1024 * 1024; // 48 MiB
+const SHARED_MAX_WORDS: usize = if cfg!(target_arch = "wasm32") {
+    256 * 1024
+} else {
+    6 * 1024 * 1024
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
 /// Smaller blocks of the heap-size ladder and power-of-two message fragments have a
@@ -220,8 +230,12 @@ const _: () = assert!(FRAG_SIZE_CLASSES[SMALL_FRAG_CLASSES - 1] == FRAG_POOL_MAX
 // `process::SMALL_LADDER_SIZES` counts the ladder sizes below this threshold.
 const _: () = assert!(POOL_MIN_WORDS == 16 * 1024);
 
-/// Budget of each class (4 MiB over all of them).
-const SMALL_DEPOT_CLASS_MAX_WORDS: usize = 512 * 1024 / SMALL_CLASSES;
+/// Budget of each class (256 KiB total in Wasm, 4 MiB otherwise).
+const SMALL_DEPOT_CLASS_MAX_WORDS: usize = if cfg!(target_arch = "wasm32") {
+    32 * 1024
+} else {
+    512 * 1024
+} / SMALL_CLASSES;
 
 static SMALL_DEPOT: SmallDepot = SmallDepot {
     classes: [const {
@@ -711,6 +725,14 @@ impl CompactFragMso {
                 .wrapping_add(COMPACT_MSO_MANY_TAG)
                 .cast::<u64>();
         }
+    }
+
+    fn pop(&mut self) -> Option<*mut u64> {
+        if self.is_many() {
+            return unsafe { (*self.many_ptr_mut()).pop() };
+        }
+        let ptr = core::mem::replace(&mut self.0, core::ptr::null_mut());
+        (!ptr.is_null()).then_some(ptr)
     }
 
     #[inline]
@@ -1422,6 +1444,58 @@ impl HeapFrag {
     }
 }
 
+/// Releases a dead fragment in two passes so MSO pointers may still refer
+/// to headers in earlier chunks while the first pass is running.
+pub(crate) struct FragmentCleanup {
+    fragment: HeapFrag,
+    scan: *mut MbufHeader,
+}
+
+// SAFETY: scan is an interior pointer into the uniquely owned, non-moving fragment.
+unsafe impl Send for FragmentCleanup {}
+
+impl FragmentCleanup {
+    pub(crate) fn new(fragment: HeapFrag) -> Self {
+        let scan = if fragment.tail.is_null() {
+            fragment.tail
+        } else {
+            unsafe { (*fragment.tail).next }
+        };
+        Self { fragment, scan }
+    }
+
+    pub(crate) fn step(&mut self) -> bool {
+        if !self.scan.is_null() {
+            unsafe {
+                if let Some(obj) = (*self.scan).mso.pop() {
+                    release_offheap_obj(obj);
+                } else if self.scan == self.fragment.tail {
+                    self.scan = core::ptr::null_mut();
+                } else {
+                    self.scan = (*self.scan).next;
+                }
+            }
+        } else if !self.fragment.tail.is_null() {
+            unsafe {
+                let tail = self.fragment.tail;
+                let head = (*tail).next;
+                if head == tail {
+                    self.fragment.tail = core::ptr::null_mut();
+                } else {
+                    (*tail).next = (*head).next;
+                }
+                let allocation = MbufHeader::into_block_allocation(head);
+                drop(Block {
+                    allocation: ManuallyDrop::new(allocation),
+                });
+            }
+        } else {
+            return true;
+        }
+        false
+    }
+}
+
 impl<A: TermAlloc + ?Sized> TermAlloc for &mut A {
     #[inline]
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
@@ -1777,6 +1851,49 @@ pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     Eterm::make_boxed(p)
 }
 
+/// An unpublished tuple whose slots are initialized in bounded batches.
+pub(crate) struct TupleBuilder {
+    tuple: Eterm,
+    arity: usize,
+    filled: usize,
+}
+
+impl TupleBuilder {
+    /// The caller keeps the process heap live and non-moving until `finish`.
+    pub(crate) fn new(p: &mut impl TermAlloc, arity: usize) -> Self {
+        let ptr = p.alloc_words(arity + 1);
+        unsafe { ptr.write(header(abi::HDR_TUPLE, arity)) };
+        Self {
+            tuple: Eterm::make_boxed(ptr),
+            arity,
+            filled: 0,
+        }
+    }
+
+    pub(crate) fn push(&mut self, value: Eterm) {
+        assert!(self.filled < self.arity);
+        unsafe { self.tuple.boxed_ptr().add(self.filled + 1).write(value.0) };
+        self.filled += 1;
+    }
+
+    pub(crate) fn replace(&mut self, index: usize, value: Eterm) -> bool {
+        if index >= self.filled {
+            return false;
+        }
+        unsafe { self.tuple.boxed_ptr().add(index + 1).write(value.0) };
+        true
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.arity - self.filled
+    }
+
+    pub(crate) fn finish(self) -> Eterm {
+        assert_eq!(self.filled, self.arity);
+        self.tuple
+    }
+}
+
 pub fn make_cons<A: TermAlloc + ?Sized>(a: &mut A, head: Eterm, tail: Eterm) -> Eterm {
     let p = a.alloc_words(2);
     unsafe {
@@ -1839,12 +1956,11 @@ pub fn copy_list_prefix<A: TermAlloc + ?Sized>(
     Eterm::make_cons(p)
 }
 
-/// Builds a list front to back while its elements are produced, one cons cell at a time,
-/// without collecting them first: each new cell is linked from the previous one's tail.
-/// Allocation never collects, so the cells stay put until [`ListBuilder::finish`].
+/// Builds a list front to back while its elements are produced. The destination
+/// must remain live and non-moving until `finish` (including across BIF traps).
 pub struct ListBuilder {
     head: Eterm,
-    last: *mut u64,
+    last: Eterm,
 }
 
 impl Default for ListBuilder {
@@ -1855,30 +1971,38 @@ impl Default for ListBuilder {
 
 impl ListBuilder {
     pub fn new() -> Self {
-        ListBuilder {
+        Self {
             head: Eterm::NIL,
-            last: core::ptr::null_mut(),
+            last: Eterm::NIL,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.head.is_nil()
+    }
+
     pub fn push<A: TermAlloc + ?Sized>(&mut self, a: &mut A, elem: Eterm) {
-        let c = a.alloc_words(2);
-        unsafe {
-            *c = elem.0;
-            *c.add(1) = Eterm::NIL.0;
-            if self.last.is_null() {
-                self.head = Eterm::make_cons(c);
-            } else {
-                *self.last.add(1) = Eterm::make_cons(c).0;
-            }
+        self.extend(a, &[elem]);
+    }
+    pub fn extend<A: TermAlloc + ?Sized>(&mut self, a: &mut A, elems: &[Eterm]) {
+        if elems.is_empty() {
+            return;
         }
-        self.last = c;
+        let first = make_list(a, elems);
+        if self.last.is_nil() {
+            self.head = first;
+        } else {
+            unsafe { *self.last.cons_ptr().add(1) = first.0 };
+        }
+        // make_list puts every cons in the same allocation.
+        self.last = Eterm::make_cons(unsafe { first.cons_ptr().add(2 * (elems.len() - 1)) });
     }
     /// The list built so far, ending in `tail`.
     pub fn finish(self, tail: Eterm) -> Eterm {
-        if self.last.is_null() {
+        if self.last.is_nil() {
             return tail;
         }
-        unsafe { *self.last.add(1) = tail.0 };
+        unsafe { *self.last.cons_ptr().add(1) = tail.0 };
         self.head
     }
 }
@@ -1919,6 +2043,56 @@ pub fn make_uint<A: TermAlloc + ?Sized>(a: &mut A, v: u64) -> Eterm {
     }
 }
 
+fn bignum_header(negative: bool, limbs: usize) -> u64 {
+    header(
+        if negative {
+            abi::HDR_BIGNUM_NEG
+        } else {
+            abi::HDR_BIGNUM_POS
+        },
+        limbs,
+    )
+}
+
+/// An unpublished bignum, initialized a small block at a time.
+pub(crate) struct BignumBuilder {
+    term: Eterm,
+    count: usize,
+    filled: usize,
+}
+
+impl BignumBuilder {
+    pub(crate) fn new(a: &mut impl TermAlloc, neg: bool, count: usize) -> Self {
+        let ptr = a.alloc_words(1 + count);
+        unsafe { ptr.write(bignum_header(neg, count)) };
+        Self {
+            term: Eterm::make_boxed(ptr),
+            count,
+            filled: 0,
+        }
+    }
+
+    pub(crate) fn extend(&mut self, limbs: &[u64]) -> bool {
+        assert_eq!(limbs.len(), self.count);
+        let end = (self.filled + 64).min(self.count);
+        // The builder is unpublished and its backing heap stays fixed.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                limbs.as_ptr().add(self.filled),
+                self.term.boxed_ptr().add(1 + self.filled),
+                end - self.filled,
+            )
+        };
+        self.filled = end;
+        end == self.count
+    }
+
+    pub(crate) fn finish(self) -> Eterm {
+        assert_eq!(self.count, self.filled);
+        self.term
+    }
+}
+
 /// Builds an integer from sign + little-endian magnitude, normalizing to a small if it fits.
 pub fn make_bignum<A: TermAlloc + ?Sized>(a: &mut A, neg: bool, limbs: &[u64]) -> Eterm {
     let mut n = limbs.len();
@@ -1939,14 +2113,7 @@ pub fn make_bignum<A: TermAlloc + ?Sized>(a: &mut A, neg: bool, limbs: &[u64]) -
     }
     let p = a.alloc_words(1 + n);
     unsafe {
-        *p = header(
-            if neg {
-                abi::HDR_BIGNUM_NEG
-            } else {
-                abi::HDR_BIGNUM_POS
-            },
-            n,
-        );
+        *p = bignum_header(neg, n);
         core::ptr::copy_nonoverlapping(limbs.as_ptr(), p.add(1), n);
     }
     Eterm::make_boxed(p)

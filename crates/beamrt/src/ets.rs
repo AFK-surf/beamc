@@ -396,6 +396,36 @@ pub struct Table {
 struct Registry {
     by_tid: crate::pad::FastIdMap<u64, Arc<Table>>,
     by_name: HashMap<u32, Arc<Table>>,
+    by_owner: HashMap<Term, BTreeSet<u64>>,
+}
+
+impl Registry {
+    fn remove_owner(&mut self, owner: Term, tid: u64) {
+        if let Some(tables) = self.by_owner.get_mut(&owner) {
+            tables.remove(&tid);
+            if tables.is_empty() {
+                self.by_owner.remove(&owner);
+            }
+        }
+    }
+
+    fn transfer(&mut self, table: &Table, owner: Term) {
+        self.remove_owner(table.owner(), table.tid);
+        self.by_owner.entry(owner).or_default().insert(table.tid);
+        table.owner.store(owner, AO::Release);
+    }
+
+    fn remove_table(&mut self, tab: &Table) -> bool {
+        if tab.deleted.swap(true, AO::AcqRel) {
+            return false;
+        }
+        self.remove_owner(tab.owner(), tab.tid);
+        self.by_tid.remove(&tab.tid);
+        if tab.opts.named_table {
+            self.by_name.remove(&heap::atom_id(tab.name()));
+        }
+        true
+    }
 }
 
 fn registry() -> &'static RwLock<Registry> {
@@ -404,6 +434,7 @@ fn registry() -> &'static RwLock<Registry> {
         RwLock::new(Registry {
             by_tid: crate::pad::FastIdMap::default(),
             by_name: HashMap::new(),
+            by_owner: HashMap::new(),
         })
     })
 }
@@ -438,9 +469,6 @@ fn is_super_user(pid: Term) -> bool {
 }
 
 static NEXT_TID: AtomicU64 = AtomicU64::new(1);
-/// Number of live tables (lets the per-process exit hook skip the registry scan).
-static LIVE_TABLES: AtomicUsize = AtomicUsize::new(0);
-
 /// `ets:new/2`. `owner` is the creating process.
 pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>, EtsError> {
     if !heap::is_atom(name) {
@@ -489,7 +517,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         r.by_name.insert(id, Arc::clone(&tab));
     }
     r.by_tid.insert(tab.tid, Arc::clone(&tab));
-    LIVE_TABLES.store(r.by_tid.len(), AO::SeqCst);
+    r.by_owner.entry(owner).or_default().insert(tab.tid);
     Ok(tab)
 }
 
@@ -589,71 +617,120 @@ pub fn tab_id_term(t: &Table) -> Term {
     }
 }
 
+/// Object storage detached atomically from its table. It can be destroyed in
+/// slices without holding the locks or keeping the deleted table visible.
+pub(crate) struct TableDrain(DetachedStore);
+
+enum DetachedStore {
+    Hashed(Vec<HashShard>),
+    Ordered(BTreeSet<OrderedEntry>),
+}
+
+impl TableDrain {
+    pub(crate) fn step(&mut self, budget: &mut usize) -> bool {
+        match &mut self.0 {
+            DetachedStore::Hashed(shards) => {
+                while let Some(shard) = shards.last_mut() {
+                    if !shard.drain_detached(budget) {
+                        return false;
+                    }
+                    shards.pop();
+                }
+                true
+            }
+            DetachedStore::Ordered(entries) => {
+                while *budget != 0 && entries.pop_first().is_some() {
+                    *budget -= 1;
+                }
+                entries.is_empty()
+            }
+        }
+    }
+}
+
 /// `ets:delete/1`.
 pub fn delete_table(tab: &Table, caller: Term) -> Result<(), EtsError> {
+    begin_delete_table(tab, caller).map(drop)
+}
+
+pub(crate) fn begin_delete_table(
+    tab: &Table,
+    caller: Term,
+) -> Result<Option<TableDrain>, EtsError> {
+    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
     if !heap::eq_exact(tab.owner(), caller)
         && tab.access() != Access::Public
         && !is_super_user(caller)
     {
         return Err(EtsError::Access);
     }
-    drop_table(tab);
-    Ok(())
-}
-
-fn drop_table(tab: &Table) {
-    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
-    if tab.deleted.swap(true, AO::AcqRel) {
-        return;
-    }
-    r.by_tid.remove(&tab.tid);
-    if tab.opts.named_table {
-        r.by_name.remove(&heap::atom_id(tab.name()));
-    }
-    LIVE_TABLES.store(r.by_tid.len(), AO::SeqCst);
+    let removed = r.remove_table(tab);
     drop(r);
-    tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
-    // Free the objects now: per-thread `whereis` caches may keep the (empty) table itself
-    // alive for a while, and a closed lock drops whatever a racing write puts back.
-    match &tab.store {
-        Store::Hashed { shards, .. } => shards.iter().for_each(TableLock::close),
-        Store::Ordered(m) => m.close(),
-    }
+    Ok(removed.then(|| detach_deleted(tab)))
 }
 
-/// Process exit hook: deletes the tables `pid` owns, or hands them to their heir.
-/// Returns the `{'ETS-TRANSFER', Tab, FromPid, HeirData}` notifications to deliver.
-pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
+fn detach_deleted(tab: &Table) -> TableDrain {
+    tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
+    TableDrain(match &tab.store {
+        Store::Hashed { shards, .. } => DetachedStore::Hashed(
+            shards
+                .iter()
+                .map(|shard| shard.close_take(HashShard::new(tab.opts.keypos)))
+                .collect(),
+        ),
+        Store::Ordered(set) => DetachedStore::Ordered(set.close_take(BTreeSet::new())),
+    })
+}
+
+pub(crate) enum ExitTable {
+    Delete(TableDrain),
+    Transfer(Term, OwnedTerm),
+}
+
+/// Releases one owned table. Registry changes and ownership transfer are
+/// serialized, and the caller completes each deletion before sending DOWN.
+pub(crate) fn exit_table(pid: Term) -> Option<ExitTable> {
+    exit_table_with_heir(pid, |heir| crate::scheduler::is_alive(Eterm(heir)))
+}
+
+fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Option<ExitTable> {
+    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    let tid = *r.by_owner.get(&pid)?.first()?;
+    let tab = Arc::clone(&r.by_tid[&tid]);
+    let heir = tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((heir, data)) = heir {
+        let to = heir.term();
+        if !heap::eq_exact(to, pid) && can_inherit(to) {
+            r.transfer(&tab, to);
+            drop(r);
+            let mut h = Heap::new();
+            let msg = h.tuple(&[
+                heap::mk_atom("ETS-TRANSFER"),
+                tab_id_term(&tab),
+                pid,
+                data.term(),
+            ]);
+            return Some(ExitTable::Transfer(to, OwnedTerm::from_heap(h, msg)));
+        }
+    }
+    r.remove_table(&tab);
+    drop(r);
+    Some(ExitTable::Delete(detach_deleted(&tab)))
+}
+
+pub(crate) fn forget_super_user(pid: Term) {
     if SUPER_USER_COUNT.load(AO::Acquire) != 0 {
         set_super_user(pid, false);
     }
-    if LIVE_TABLES.load(AO::SeqCst) == 0 {
-        return Vec::new();
-    }
-    let owned: Vec<Arc<Table>> = registry()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .by_tid
-        .values()
-        .filter(|t| heap::eq_exact(t.owner(), pid))
-        .cloned()
-        .collect();
+}
+
+// Synchronous Rust entry point for callers outside the scheduler.
+pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
+    forget_super_user(pid);
     let mut notes = Vec::new();
-    for t in owned {
-        let heir = t.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
-        match heir {
-            Some((hp, data)) if !heap::eq_exact(hp.term(), pid) => {
-                t.owner.store(hp.term(), AO::Release);
-                let mut h = Heap::new();
-                let msg = h.tuple(&[
-                    heap::mk_atom("ETS-TRANSFER"),
-                    tab_id_term(&t),
-                    pid,
-                    data.term(),
-                ]);
-                notes.push((hp.term(), OwnedTerm::from_heap(h, msg)));
-            }
-            _ => drop_table(&t),
+    while let Some(table) = exit_table_with_heir(pid, |_| true) {
+        if let ExitTable::Transfer(heir, note) = table {
+            notes.push((heir, note));
         }
     }
     notes
@@ -698,10 +775,14 @@ impl Table {
 
     /// `ets:give_away/3`.
     pub fn give_away(&self, caller: Term, new_owner: Term) -> Result<(), EtsError> {
-        if !heap::eq_exact(self.owner(), caller) || !heap::is_pid(new_owner) {
+        let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+        if self.deleted.load(AO::Acquire) {
+            return Err(EtsError::NoTable);
+        }
+        if !heap::eq_exact(self.owner(), caller) || !crate::scheduler::is_alive(Eterm(new_owner)) {
             return Err(EtsError::Access);
         }
-        self.owner.store(new_owner, AO::Release);
+        r.transfer(self, new_owner);
         Ok(())
     }
 
@@ -1086,27 +1167,37 @@ impl Table {
 
     /// `ets:internal_delete_all/2`: removes all objects and returns the deleted count.
     pub fn delete_all_objects_count(&self, caller: Term) -> Result<usize, EtsError> {
+        let (count, drain) = self.detach_all_objects(caller)?;
+        drop(drain);
+        Ok(count)
+    }
+
+    pub(crate) fn detach_all_objects(&self, caller: Term) -> Result<(usize, TableDrain), EtsError> {
         self.check(caller, true)?;
-        let mut removed = 0usize;
-        match &self.store {
+        let (count, store) = match &self.store {
             Store::Hashed { shards, .. } => {
-                for s in shards.iter() {
-                    let mut m = s.write().unwrap_or_else(|e| e.into_inner());
-                    let n: usize = m.values().map(Objs::len).sum();
-                    m.clear();
-                    self.size.add(-(n as isize));
-                    removed += n;
-                }
+                // Lock order is the same as multi-object insert. No writer can change
+                // the size stripes while we detach all shards and reset the count.
+                let mut guards: Vec<_> = shards
+                    .iter()
+                    .map(|shard| shard.write().unwrap_or_else(|e| e.into_inner()))
+                    .collect();
+                let count = self.size();
+                let detached = guards
+                    .iter_mut()
+                    .map(|guard| core::mem::replace(&mut **guard, HashShard::new(self.opts.keypos)))
+                    .collect();
+                self.size.add(-(count as isize));
+                (count, DetachedStore::Hashed(detached))
             }
-            Store::Ordered(m) => {
-                let mut m = m.write().unwrap_or_else(|e| e.into_inner());
-                let n = m.len();
-                self.size.add(-(n as isize));
-                m.clear();
-                removed = n;
+            Store::Ordered(set) => {
+                let mut set = set.write().unwrap_or_else(|e| e.into_inner());
+                let count = set.len();
+                self.size.add(-(count as isize));
+                (count, DetachedStore::Ordered(core::mem::take(&mut *set)))
             }
-        }
-        Ok(removed)
+        };
+        Ok((count, TableDrain(store)))
     }
 
     /// Atomically replaces the single object under `key` with `f(old)`.
@@ -1859,52 +1950,29 @@ impl Table {
         Ok(victims.len())
     }
 
-    /// Starts a chunked `select/3`, `select_reverse/3`, `match/3`, or `match_object/3`.
-    pub fn select_chunk_start(
-        self: &Arc<Self>,
-        caller: Term,
-        spec: Arc<MatchSpec>,
-        limit: usize,
-        reverse: bool,
-        out: &mut Heap,
-    ) -> Result<SelectChunk, EtsError> {
-        if limit == 0 {
-            return Err(EtsError::Badarg);
-        }
-        self.check(caller, false)?;
-        let cursor = if let Some(mut keys) = spec.bound_keys(self.opts.keypos) {
+    pub(crate) fn scan_cursor(&self, spec: Option<&MatchSpec>, reverse: bool) -> ScanCursor {
+        if let Some(mut keys) = spec.and_then(|spec| spec.bound_keys(self.opts.keypos)) {
             if matches!(self.store, Store::Ordered(_)) {
-                if reverse {
-                    keys.sort_by(|a, b| heap::compare(*b, *a));
-                } else {
-                    keys.sort_by(|a, b| heap::compare(*a, *b));
-                }
+                keys.sort_by(|a, b| heap::compare(*a, *b));
                 keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+                if reverse {
+                    keys.reverse();
+                }
             }
-            let owned: Vec<OwnedTerm> = keys.into_iter().map(OwnedTerm::new).collect();
-            Cursor::Bound {
-                keys: owned,
-                key_idx: 0,
-                obj_idx: 0,
-            }
-        } else {
-            match &self.store {
-                Store::Ordered(_) => Cursor::Ordered { last_key: None },
-                Store::Hashed { .. } => Cursor::Hashed {
-                    shard: 0,
-                    slot: 0,
-                    obj: 0,
-                },
-            }
-        };
-        let initial = SelectCont {
-            tab: Arc::clone(self),
-            spec,
-            limit,
-            reverse,
-            cursor,
-        };
-        initial.step(caller, out)
+            return ScanCursor::Bound {
+                keys: keys.into_iter().map(OwnedTerm::new).collect(),
+                key: 0,
+                object: 0,
+            };
+        }
+        match self.store {
+            Store::Ordered(_) => ScanCursor::Ordered { last_key: None },
+            Store::Hashed { .. } => ScanCursor::Hashed {
+                shard: 0,
+                slot: 0,
+                object: 0,
+            },
+        }
     }
 
     /// `ets:match/2`.
@@ -2010,11 +2078,11 @@ pub fn is_object(t: Term, keypos: usize) -> bool {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
-enum Cursor {
+pub(crate) enum ScanCursor {
     Bound {
-        keys: Vec<OwnedTerm>,
-        key_idx: usize,
-        obj_idx: usize,
+        keys: Arc<[OwnedTerm]>,
+        key: usize,
+        object: usize,
     },
     Ordered {
         last_key: Option<OwnedTerm>,
@@ -2022,194 +2090,274 @@ enum Cursor {
     Hashed {
         shard: usize,
         slot: usize,
-        obj: usize,
+        object: usize,
     },
 }
 
-/// Immutable continuation state for `ets:select/1,3`, `ets:select_reverse/1,3`,
-/// `ets:match/1,3`, and `ets:match_object/1,3`.
+/// The opaque continuation of a limited Erlang select or match.
 #[derive(Clone)]
-pub struct SelectCont {
-    tab: Arc<Table>,
-    spec: Arc<MatchSpec>,
-    limit: usize,
-    reverse: bool,
-    cursor: Cursor,
+pub(crate) struct SelectCont {
+    pub(crate) tab: Arc<Table>,
+    pub(crate) spec: Arc<MatchSpec>,
+    pub(crate) limit: usize,
+    pub(crate) reverse: bool,
+    pub(crate) cursor: ScanCursor,
 }
 
-/// Outcome of one chunked step.
-pub enum SelectChunk {
-    /// No more matches anywhere in the remaining table (`'$end_of_table'`).
-    EndOfTable,
-    /// Final non-empty batch (`{Matches, '$end_of_table'}`).
-    Done(Vec<Term>),
-    /// Full batch of `limit` matches with a fresh immutable continuation (`{Matches, Cont}`).
-    More(Vec<Term>, SelectCont),
-}
-
-impl SelectCont {
-    fn next_with(&self, cursor: Cursor) -> SelectCont {
-        SelectCont {
-            tab: Arc::clone(&self.tab),
-            spec: Arc::clone(&self.spec),
-            limit: self.limit,
-            reverse: self.reverse,
-            cursor,
-        }
+impl Table {
+    pub(crate) fn delete_scan_slice(
+        &self,
+        caller: Term,
+        cursor: &mut ScanCursor,
+        budget: &mut usize,
+        mut matches: impl FnMut(Term) -> bool,
+    ) -> Result<(usize, bool), EtsError> {
+        self.check(caller, true)?;
+        let mut removed = 0;
+        let done = match cursor {
+            ScanCursor::Bound { keys, key, object } => {
+                while *budget > 0 && *key < keys.len() {
+                    let term = keys[*key].term();
+                    match &self.store {
+                        Store::Hashed { shards, .. } => {
+                            let hash = key_hash(term);
+                            let mut shard = shards[shard_of(hash, shards.len())]
+                                .write()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if let Some(slot) = shard.slot_for_key(hash, term) {
+                                let (count, complete) = self.delete_slot(
+                                    &mut shard,
+                                    slot,
+                                    object,
+                                    budget,
+                                    &mut matches,
+                                );
+                                removed += count;
+                                if !complete {
+                                    return Ok((removed, false));
+                                }
+                            } else {
+                                *budget -= 1;
+                            }
+                        }
+                        Store::Ordered(set) => {
+                            let mut set = set.write().unwrap_or_else(|e| e.into_inner());
+                            *budget -= 1;
+                            let key_ref = KeyRef::<Equal>::new(&term);
+                            if set
+                                .get(key_ref)
+                                .is_some_and(|entry| matches(entry.obj().term()))
+                            {
+                                set.remove(key_ref);
+                                self.size.add(-1);
+                                removed += 1;
+                            }
+                        }
+                    }
+                    *key += 1;
+                    *object = 0;
+                }
+                *key == keys.len()
+            }
+            ScanCursor::Ordered { last_key } => {
+                let Store::Ordered(set) = &self.store else {
+                    unreachable!()
+                };
+                let mut set = set.write().unwrap_or_else(|e| e.into_inner());
+                while *budget != 0 {
+                    let low = last_key.as_ref().map(OwnedTerm::term);
+                    let lower = low.as_ref().map_or(Bound::Unbounded, |term| {
+                        Bound::Excluded(KeyRef::<Equal>::new(term))
+                    });
+                    let Some(entry) = set
+                        .range::<KeyRef<Equal>, _>((lower, Bound::Unbounded))
+                        .next()
+                    else {
+                        return Ok((removed, true));
+                    };
+                    let delete = matches(entry.obj().term());
+                    let key = OwnedTerm::new(entry.key());
+                    if delete {
+                        set.remove(KeyRef::<Equal>::new(&key.term()));
+                        self.size.add(-1);
+                        removed += 1;
+                    }
+                    *last_key = Some(key);
+                    *budget -= 1;
+                }
+                false
+            }
+            ScanCursor::Hashed {
+                shard,
+                slot,
+                object,
+            } => {
+                let Store::Hashed { shards, .. } = &self.store else {
+                    unreachable!()
+                };
+                while let Some(current) = shards.get(*shard) {
+                    let mut guard = current.write().unwrap_or_else(|e| e.into_inner());
+                    while *slot < guard.slot_count() && *budget != 0 {
+                        let (count, complete) =
+                            self.delete_slot(&mut guard, *slot, object, budget, &mut matches);
+                        removed += count;
+                        if !complete {
+                            return Ok((removed, false));
+                        }
+                        *slot += 1;
+                        *object = 0;
+                    }
+                    if *slot < guard.slot_count() {
+                        return Ok((removed, false));
+                    }
+                    *shard += 1;
+                    *slot = 0;
+                    *object = 0;
+                }
+                true
+            }
+        };
+        Ok((removed, done))
     }
 
-    pub fn step(&self, caller: Term, out: &mut Heap) -> Result<SelectChunk, EtsError> {
-        self.tab.check(caller, false)?;
-        let mut res = Vec::new();
-        match &self.cursor {
-            Cursor::Bound {
-                keys,
-                key_idx,
-                obj_idx,
-            } => {
-                for ki in *key_idx..keys.len() {
-                    let k = keys[ki].term();
-                    let start_oi = if ki == *key_idx { *obj_idx } else { 0 };
-                    match &self.tab.store {
-                        Store::Hashed { shards, .. } => {
-                            let h = key_hash(k);
-                            let guard = shards[shard_of(h, shards.len())]
-                                .read()
-                                .unwrap_or_else(|e| e.into_inner());
-                            if let Some(objs) = guard.get(h, k) {
-                                let slice = objs.as_slice();
-                                for (oi, o) in slice.iter().enumerate().skip(start_oi) {
-                                    if let Some(r) = self.spec.run_with_pid(o.term(), out, caller) {
-                                        res.push(heap::copy_term(r, out));
-                                        if res.len() == self.limit {
-                                            let next = if oi + 1 < slice.len() {
-                                                Cursor::Bound {
-                                                    keys: keys.clone(),
-                                                    key_idx: ki,
-                                                    obj_idx: oi + 1,
-                                                }
-                                            } else {
-                                                Cursor::Bound {
-                                                    keys: keys.clone(),
-                                                    key_idx: ki + 1,
-                                                    obj_idx: 0,
-                                                }
-                                            };
-                                            return Ok(SelectChunk::More(res, self.next_with(next)));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Store::Ordered(m) => {
-                            if start_oi == 0 {
-                                let m = m.read().unwrap_or_else(|e| e.into_inner());
-                                if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
-                                    if let Some(r) =
-                                        self.spec.run_with_pid(e.obj().term(), out, caller)
-                                    {
-                                        res.push(heap::copy_term(r, out));
-                                        if res.len() == self.limit {
-                                            let next = Cursor::Bound {
-                                                keys: keys.clone(),
-                                                key_idx: ki + 1,
-                                                obj_idx: 0,
-                                            };
-                                            return Ok(SelectChunk::More(res, self.next_with(next)));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Cursor::Ordered { last_key } => {
-                let Store::Ordered(m) = &self.tab.store else {
-                    return Ok(SelectChunk::EndOfTable);
-                };
-                let m = m.read().unwrap_or_else(|e| e.into_inner());
-                let last_term = last_key.as_ref().map(OwnedTerm::term);
-                if self.reverse {
-                    let upper = match &last_term {
-                        Some(t) => Bound::Excluded(KeyRef::<Equal>::new(t)),
-                        None => Bound::Unbounded,
-                    };
-                    for e in m.range::<KeyRef<Equal>, _>((Bound::Unbounded, upper)).rev() {
-                        if let Some(r) = self.spec.run_with_pid(e.obj().term(), out, caller) {
-                            res.push(heap::copy_term(r, out));
-                            if res.len() == self.limit {
-                                let next = Cursor::Ordered {
-                                    last_key: Some(OwnedTerm::new(e.key())),
-                                };
-                                return Ok(SelectChunk::More(res, self.next_with(next)));
-                            }
-                        }
-                    }
-                } else {
-                    let lower = match &last_term {
-                        Some(t) => Bound::Excluded(KeyRef::<Equal>::new(t)),
-                        None => Bound::Unbounded,
-                    };
-                    for e in m.range::<KeyRef<Equal>, _>((lower, Bound::Unbounded)) {
-                        if let Some(r) = self.spec.run_with_pid(e.obj().term(), out, caller) {
-                            res.push(heap::copy_term(r, out));
-                            if res.len() == self.limit {
-                                let next = Cursor::Ordered {
-                                    last_key: Some(OwnedTerm::new(e.key())),
-                                };
-                                return Ok(SelectChunk::More(res, self.next_with(next)));
-                            }
-                        }
-                    }
-                }
-            }
-            Cursor::Hashed { shard, slot, obj } => {
-                let Store::Hashed { shards, .. } = &self.tab.store else {
-                    return Ok(SelectChunk::EndOfTable);
-                };
-                for si in *shard..shards.len() {
-                    let guard = shards[si].read().unwrap_or_else(|e| e.into_inner());
-                    let slot_start = if si == *shard { *slot } else { 0 };
-                    for sli in slot_start..guard.slot_count() {
-                        let Some(objs) = guard.live_at(sli) else {
-                            continue;
-                        };
-                        let slice = objs.as_slice();
-                        let obj_start = if si == *shard && sli == *slot {
-                            *obj
-                        } else {
-                            0
-                        };
-                        for (oi, o) in slice.iter().enumerate().skip(obj_start) {
-                            if let Some(r) = self.spec.run_with_pid(o.term(), out, caller) {
-                                res.push(heap::copy_term(r, out));
-                                if res.len() == self.limit {
-                                    let next = if oi + 1 < slice.len() {
-                                        Cursor::Hashed {
-                                            shard: si,
-                                            slot: sli,
-                                            obj: oi + 1,
-                                        }
-                                    } else {
-                                        Cursor::Hashed {
-                                            shard: si,
-                                            slot: sli + 1,
-                                            obj: 0,
-                                        }
-                                    };
-                                    return Ok(SelectChunk::More(res, self.next_with(next)));
-                                }
-                            }
-                        }
-                    }
-                }
+    fn delete_slot(
+        &self,
+        shard: &mut HashShard,
+        slot: usize,
+        object: &mut usize,
+        budget: &mut usize,
+        matches: &mut impl FnMut(Term) -> bool,
+    ) -> (usize, bool) {
+        let mut removed = 0;
+        while *budget != 0 {
+            *budget -= 1;
+            let Some(row) = shard
+                .live_at(slot)
+                .and_then(|objects| objects.as_slice().get(*object))
+            else {
+                return (removed, true);
+            };
+            if matches(row.term()) {
+                shard.delete_one_at(slot, *object);
+                self.size.add(-1);
+                removed += 1;
+            } else {
+                *object += 1;
             }
         }
-        if res.is_empty() {
-            Ok(SelectChunk::EndOfTable)
-        } else {
-            Ok(SelectChunk::Done(res))
+        (removed, false)
+    }
+
+    /// Visit at most `budget` objects or empty slots, dropping all locks on return.
+    /// Ordered cursors resume by key. Hash cursors hold indices only, so updates
+    /// between slices are safe and have ETS's weak traversal semantics.
+    pub(crate) fn scan(
+        &self,
+        caller: Term,
+        cursor: &mut ScanCursor,
+        reverse: bool,
+        budget: &mut usize,
+        mut visit: impl FnMut(&OwnedTerm) -> bool,
+    ) -> Result<bool, EtsError> {
+        self.check(caller, false)?;
+        match cursor {
+            ScanCursor::Bound { keys, key, object } => {
+                while *budget > 0 && *key < keys.len() {
+                    let term = keys[*key].term();
+                    match &self.store {
+                        Store::Hashed { shards, .. } => {
+                            let hash = key_hash(term);
+                            let guard = shards[shard_of(hash, shards.len())]
+                                .read()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if let Some(objects) = guard.get(hash, term) {
+                                while let Some(item) = objects.as_slice().get(*object) {
+                                    *budget -= 1;
+                                    *object += 1;
+                                    if !visit(item) || *budget == 0 {
+                                        return Ok(false);
+                                    }
+                                }
+                            }
+                            // Account for missing keys even when no object matched.
+                            *budget -= 1;
+                        }
+                        Store::Ordered(set) => {
+                            let guard = set.read().unwrap_or_else(|e| e.into_inner());
+                            *budget -= 1;
+                            *key += 1;
+                            if let Some(item) = guard.get(KeyRef::<Equal>::new(&term)) {
+                                if !visit(item.obj()) {
+                                    return Ok(false);
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    *key += 1;
+                    *object = 0;
+                }
+                Ok(*key == keys.len())
+            }
+            ScanCursor::Ordered { last_key } => {
+                let Store::Ordered(set) = &self.store else {
+                    unreachable!()
+                };
+                let set = set.read().unwrap_or_else(|e| e.into_inner());
+                let last = last_key.as_ref().map(OwnedTerm::term);
+                let bound = last.as_ref().map_or(Bound::Unbounded, |key| {
+                    Bound::Excluded(KeyRef::<Equal>::new(key))
+                });
+                let mut scan = |entry: &OrderedEntry| {
+                    *budget -= 1;
+                    if !visit(entry.obj()) || *budget == 0 {
+                        *last_key = Some(OwnedTerm::new(entry.key()));
+                        return false;
+                    }
+                    true
+                };
+                Ok(if reverse {
+                    set.range::<KeyRef<Equal>, _>((Bound::Unbounded, bound))
+                        .rev()
+                        .all(&mut scan)
+                } else {
+                    set.range::<KeyRef<Equal>, _>((bound, Bound::Unbounded))
+                        .all(&mut scan)
+                })
+            }
+            ScanCursor::Hashed {
+                shard,
+                slot,
+                object,
+            } => {
+                let Store::Hashed { shards, .. } = &self.store else {
+                    unreachable!()
+                };
+                while let Some(current) = shards.get(*shard) {
+                    let guard = current.read().unwrap_or_else(|e| e.into_inner());
+                    while *slot < guard.slot_count() {
+                        if let Some(objects) = guard.live_at(*slot) {
+                            while let Some(item) = objects.as_slice().get(*object) {
+                                *budget -= 1;
+                                *object += 1;
+                                if !visit(item) || *budget == 0 {
+                                    return Ok(false);
+                                }
+                            }
+                        }
+                        *slot += 1;
+                        *object = 0;
+                        *budget -= 1;
+                        if *budget == 0 {
+                            return Ok(false);
+                        }
+                    }
+                    *shard += 1;
+                    *slot = 0;
+                    *object = 0;
+                }
+                Ok(true)
+            }
         }
     }
 }

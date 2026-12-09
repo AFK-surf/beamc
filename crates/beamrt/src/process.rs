@@ -595,6 +595,7 @@ pub struct Process {
     pub(crate) recv_timer_deadline: u64,
     pub(crate) paused_recv_ms: Option<u64>,
     pub trap: Option<Trap>,
+    pub(crate) exit_state: Option<Box<crate::scheduler::ExitState>>,
     /// Raw return addresses captured at the last exception (lazy stacktrace).
     pub raw_trace: Vec<usize>,
     pub reductions: u64,
@@ -791,6 +792,7 @@ impl Process {
             recv_timer_deadline: 0,
             paused_recv_ms: None,
             trap: None,
+            exit_state: None,
             raw_trace: Vec::new(),
             reductions: 0,
             call_history: None,

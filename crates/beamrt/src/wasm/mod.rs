@@ -452,7 +452,11 @@ pub unsafe extern "C" fn beamrt_wasm_gc_roots(ctx: *mut ProcessCtx, count: u32) 
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_wasm_gc_with_roots(ctx: *mut ProcessCtx, count: u32) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let base = p.roots.len() - count as usize;
+    let base = p
+        .roots
+        .len()
+        .checked_sub(count as usize)
+        .expect("Wasm GC operand count exceeds the active root stack");
     crate::gc::collect_at_call(p, 0);
     p.roots.truncate(base);
     // Any previous copies of these operands in x registers are now stale.

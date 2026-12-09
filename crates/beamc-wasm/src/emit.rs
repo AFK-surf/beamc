@@ -14,7 +14,7 @@ use beamc_wasm_abi::{
 };
 
 use crate::{
-    cfg::{splits_call, Graph, NodeId},
+    cfg::{splits_call, trapping_arith, Graph, NodeId},
     obj::{Code, Func, Object, Sig, ValType},
     tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs},
 };
@@ -1124,6 +1124,17 @@ impl<'a> Emitter<'a, '_> {
                 self.call(instr, n.next.expect("call continuation"));
                 return Ok(());
             }
+            if let Some(dst) = trapping_arith(f, instr) {
+                let resume = n.next.expect("arithmetic continuation");
+                self.install_continuation(resume);
+                let _ = self.instruction(instr)?;
+                self.b.byte(0x1a); // The continuation handles the failure predicate.
+                self.b.get(CTX);
+                self.b.get(SP);
+                self.get(dst);
+                self.b.return_call(self.plan.regions[resume].unwrap());
+                return Ok(());
+            }
             let check = self.instruction(instr)?;
             if let Check::Fail(Some(_)) = check {
                 // Side exits are last in their synthetic CFG node.
@@ -1680,6 +1691,14 @@ impl Emitter<'_, '_> {
     fn continuation(&mut self, instr: &SsaInstr) -> Check {
         for &val in &self.plan.live[self.node] {
             self.reload(val);
+        }
+        if let Some(dst) = trapping_arith(self.f, instr) {
+            self.b.get(2);
+            self.put(dst);
+            self.b.get(2);
+            self.b.const_i64(TERM_THE_NON_VALUE);
+            self.b.byte(0x51);
+            return Check::Fail(lower_rt::instr_side_exit(instr));
         }
         let (exc, ret_type) = match instr {
             SsaInstr::CallDirect {

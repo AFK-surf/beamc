@@ -172,6 +172,7 @@ pub enum Node {
 #[derive(Debug, Clone)]
 pub struct Parsed {
     pub ast: Node,
+    pub weight: usize,
     /// Highest PCRE group number.
     pub groups: usize,
     /// `(name, number)` in definition order (duplicates allowed with `dupnames`).
@@ -234,8 +235,16 @@ struct Parser<'a> {
     pending_forward: Vec<(usize, usize)>,
 }
 
+/// Bound the source, AST, and engine text separately. A short source can expand
+/// substantially through repetitions, rewrites, or inlined subroutine calls.
+pub const MAX_SOURCE: usize = 1 << 18;
+const MAX_AST_WEIGHT: usize = 1 << 18;
+
 /// Parses `src` (UTF-8 with `unicode`, else latin-1 bytes).
 pub fn parse(src: &[u8], mut opts: Options) -> Result<Parsed, Error> {
+    if src.len() > MAX_SOURCE {
+        return err(TOO_LARGE, MAX_SOURCE);
+    }
     let (cps, offsets): (Vec<u32>, Vec<usize>) = if opts.unicode {
         let s = std::str::from_utf8(src).map_err(|e| Error {
             msg: "UTF-8 error: illegal byte sequence".to_string(),
@@ -337,10 +346,16 @@ pub fn parse(src: &[u8], mut opts: Options) -> Result<Parsed, Error> {
     check_refs(&ast, p.max_group, &p.names)?;
     let mut opts = p.opts;
     opts.dupnames = p.scope.dupnames || opts.dupnames;
-    let mut budget = MAX_REWRITE_WEIGHT;
+    let weight = node_weight(&ast);
+    if weight > MAX_AST_WEIGHT {
+        return err(TOO_LARGE, src.len());
+    }
+    let mut budget = MAX_REWRITE_WEIGHT.min(MAX_AST_WEIGHT - weight);
+    let max_rewrite = budget;
     let ast = final_empty_iteration(&ast, &mut budget)?;
     Ok(Parsed {
         ast,
+        weight: weight + max_rewrite - budget,
         groups: p.max_group,
         names: p.names,
         opts,
@@ -2558,7 +2573,7 @@ fn nullable(n: &Node) -> bool {
 
 /// Upper bound on what [`final_empty_iteration`] adds, weighed by [`node_weight`] (each
 /// rewrite adds a copy of a loop body without captures); charged before each copy is
-/// made. Patterns that need no rewrite are not limited by it.
+/// made.
 const MAX_REWRITE_WEIGHT: usize = 1 << 18;
 
 /// What copying `n` allocates, in units of one node or one byte/item of a variable-length

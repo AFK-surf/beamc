@@ -50,13 +50,27 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             heap::release_idle_large_blocks();
             return StepResult::idle();
         };
+        if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
+            let work = (budget.min(slice_limit as u64) / EXIT_REDS_PER_WORK)
+                .clamp(1, EXIT_WORK_PER_SLICE as u64);
+            let used = finalize_slice(pr, work as usize) as u64;
+            budget = budget.saturating_sub(used.max(1) * EXIT_REDS_PER_WORK);
+            continue;
+        }
         let Some(pr) = sched.prepare_slice(pr) else {
             budget = budget.saturating_sub(1);
             continue;
         };
         let budget_here = budget.min(slice_limit as u64) as i64;
         let p = unsafe { pr.proc_mut() };
-        p.ctx.reds_left = budget_here;
+        let slice_budget = refill_reductions(p, budget_here);
+        if slice_budget <= 0 {
+            // A turn spent entirely on debt consumes scheduling credit, but
+            // the work itself was already counted on the preceding switch-out.
+            budget -= budget_here as u64;
+            requeue(pr);
+            continue;
+        }
         p.ctx
             .set_scheduler_ptr(sched as *const Scheduler as *mut u8);
         p.yield_reason = Y_NONE;
@@ -71,8 +85,8 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
         if let Some(slice) = system_monitor {
             slice.complete(p);
         }
-        budget = budget.saturating_sub(reductions_used(p, budget_here).max(1));
-        after_switch_out(pr, false, budget_here);
+        budget = budget.saturating_sub(reductions_used(p, slice_budget).max(1));
+        after_switch_out(pr, false, slice_budget);
     }
 }
 

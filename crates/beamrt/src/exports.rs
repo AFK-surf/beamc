@@ -1005,9 +1005,24 @@ arith_helper!(
     "`A + B` (slow path: bignums, floats, overflow)."
 );
 arith_helper!(beamrt_bif_sub, sub_impl, bif::sub, "`A - B`.");
-arith_helper!(beamrt_bif_mul, mul_impl, bif::mul, "`A * B`.");
-arith_helper!(beamrt_bif_int_div, div_impl, bif::int_div, "`A div B`.");
-arith_helper!(beamrt_bif_rem, rem_impl, bif::rem, "`A rem B`.");
+macro_rules! trapping_arith_helper {
+    ($sym:ident, $legacy:ident, $imp:ident, $operation:ident) => {
+        extern "C" fn $imp(ctx: *mut ProcessCtx, a: u64, b: u64) -> u64 {
+            let p = unsafe { from_ctx(ctx) };
+            let result = crate::bignum::arithmetic(p, Eterm(a), Eterm(b), crate::bignum::Operation::$operation);
+            if result.is_err_and(|error| error.is_trap()) {
+                p.yield_reason = Y_YIELD;
+                return BLOCK;
+            }
+            ret(p, result)
+        }
+        crate::blocking_thunk!($sym, $legacy => $imp; (ctx: *mut ProcessCtx, a: u64, b: u64));
+    };
+}
+
+trapping_arith_helper!(beamrt_bif_mul, beamrt_bif_mul_legacy, mul_impl, Mul);
+trapping_arith_helper!(beamrt_bif_int_div, beamrt_bif_int_div_legacy, div_impl, Div);
+trapping_arith_helper!(beamrt_bif_rem, beamrt_bif_rem_legacy, rem_impl, Rem);
 arith_helper!(beamrt_bif_fdiv, fdiv_impl, bif::fdiv, "`A / B`.");
 
 /// Cross-crate contract (`beamc-core::encode::function_meta::rt_sym_needs_stack_map`):
@@ -1286,10 +1301,9 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
     }
 }
 
-/// Synchronous slow path for the fixed set of non-blocking inline BIFs.
+/// Slow path for the Wasm inline BIFs. Integer division and shifts may trap.
 #[cfg(target_arch = "wasm32")]
-#[no_mangle]
-pub unsafe extern "C" fn beamrt_wasm_inline_bif(
+extern "C" fn wasm_inline_bif_impl(
     ctx: *mut ProcessCtx,
     module: u64,
     name: u64,
@@ -1305,11 +1319,17 @@ pub unsafe extern "C" fn beamrt_wasm_inline_bif(
     let status = run_bif_xregs(p, index, arity as usize);
     match status {
         0 => NON_VALUE,
-        BLOCK if p.yield_reason == crate::process::Y_EXIT => BLOCK,
+        BLOCK => BLOCK,
         entry if entry == xret_addr() as u64 => p.x(0).0,
-        _ => unreachable!("inline BIF must complete synchronously"),
+        _ => unreachable!("inline BIF returned a compiled entry"),
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+crate::blocking_thunk!(
+    beamrt_wasm_inline_bif, beamrt_wasm_inline_bif_legacy => wasm_inline_bif_impl;
+    (ctx: *mut ProcessCtx, module: u64, name: u64, arity: u64)
+);
 
 /// Resolves `{M, F, Arity}` (arguments in `x_regs`) to an x-entry, or runs a NIF/BIF and
 /// returns `beamc_xret`; 0 with a pending exception on failure.

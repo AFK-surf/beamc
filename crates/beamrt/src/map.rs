@@ -421,6 +421,41 @@ fn entry_at<T>(entries: &[T], index: usize, reverse: bool) -> Option<&T> {
     }
 }
 
+/// The same traversal order as `for_each`, with a cursor that can be
+/// stored across a trap while the caller's heap is fixed.
+pub(crate) enum Entries {
+    Flat(core::iter::Zip<core::slice::Iter<'static, u64>, core::slice::Iter<'static, u64>>),
+    Hamt(Box<HamtIter>),
+    Empty,
+}
+
+impl Entries {
+    pub(crate) fn new(map: Eterm) -> Self {
+        if let Some((keys, values)) = flat_parts(map) {
+            Self::Flat(keys.iter().zip(values))
+        } else if map.is_map() {
+            HamtIter::from_position(map, 0, false)
+                .map_or(Self::Empty, |entries| Self::Hamt(Box::new(entries)))
+        } else {
+            Self::Empty
+        }
+    }
+}
+
+impl Iterator for Entries {
+    type Item = (Eterm, Eterm);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Flat(pairs) => pairs
+                .next()
+                .map(|(&key, &value)| (Eterm(key), Eterm(value))),
+            Self::Hamt(entries) => entries.next(),
+            Self::Empty => None,
+        }
+    }
+}
+
 pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
     match node_entries(m) {
         NodeEntries::Flat(keys, values) => {
@@ -1174,6 +1209,126 @@ fn build_hamt<A: TermAlloc + ?Sized>(
         &children[..nchildren],
         if root { Some(entries.len()) } else { None },
     )
+}
+
+/// Incremental bulk builder. The order key places the low hash digits first
+/// (HAMT traversal order), breaking collisions by the canonical exact key.
+#[derive(Default)]
+pub(crate) struct MapBuilder {
+    sorted: std::collections::BTreeMap<(u64, term::ExactKey), (Eterm, Eterm)>,
+    size: Option<usize>,
+    branches: Vec<BuildBranch>,
+    previous: u64,
+}
+
+struct BuildBranch {
+    bitmap: u32,
+    children: Vec<Eterm>,
+}
+
+impl BuildBranch {
+    fn new() -> Self {
+        Self {
+            bitmap: 0,
+            children: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, slot: u32, child: Eterm) {
+        debug_assert!(self.bitmap < 1 << slot);
+        self.bitmap |= 1 << slot;
+        self.children.push(child);
+    }
+}
+
+fn path_shared(a: u64, b: u64) -> usize {
+    ((a ^ b).leading_zeros() - (64 - PATH_BITS)) as usize / BITS as usize
+}
+
+fn path_slot(path: u64, depth: usize) -> u32 {
+    ((path >> (PATH_BITS as usize - (depth + 1) * BITS as usize)) & 31) as u32
+}
+
+impl MapBuilder {
+    pub(crate) fn insert(&mut self, key: Eterm, value: Eterm) {
+        debug_assert!(self.size.is_none());
+        let mut hash = key_hash(key);
+        let mut path = 0;
+        for _ in 0..MAX_DEPTH {
+            path = path << BITS | hash & 31;
+            hash >>= BITS;
+        }
+        self.sorted
+            .insert((path, term::ExactKey(key)), (key, value));
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        out: &mut impl TermAlloc,
+        budget: usize,
+    ) -> (usize, Option<Eterm>) {
+        let size = *self.size.get_or_insert(self.sorted.len());
+        if size <= FLAT_MAX {
+            let entries: Vec<_> = core::mem::take(&mut self.sorted).into_values().collect();
+            return (size, Some(from_pairs(out, &entries)));
+        }
+        let mut work = 0;
+        while work < budget {
+            let Some(((path, _), (key, value))) = self.sorted.pop_first() else {
+                self.close_branches(out, 0);
+                let root = self.branches.pop().expect("large map has a root");
+                return (
+                    work,
+                    Some(emit_node(out, root.bitmap, &root.children, Some(size))),
+                );
+            };
+            let mut collision = Vec::new();
+            while self
+                .sorted
+                .first_key_value()
+                .is_some_and(|(&(next, _), _)| path == next)
+            {
+                if collision.is_empty() {
+                    collision.push((key, value));
+                }
+                collision.push(self.sorted.pop_first().expect("collision exists").1);
+            }
+            let previous_depth = if self.branches.is_empty() {
+                0
+            } else {
+                path_shared(self.previous, path)
+            };
+            self.close_branches(out, previous_depth);
+            let next_depth = self
+                .sorted
+                .first_key_value()
+                .map_or(0, |(&(next, _), _)| path_shared(path, next));
+            let mut depth = previous_depth.max(next_depth);
+            let child = if collision.is_empty() {
+                heap::make_cons(out, key, value)
+            } else {
+                // A collision node is only valid below all hash digits.
+                depth = MAX_DEPTH as usize - 1;
+                emit_collision(out, collision.iter().copied())
+            };
+            while self.branches.len() <= depth {
+                self.branches.push(BuildBranch::new());
+            }
+            self.branches[depth].push(path_slot(path, depth), child);
+            self.previous = path;
+            work += collision.len().max(1);
+        }
+        (work, None)
+    }
+
+    fn close_branches(&mut self, out: &mut impl TermAlloc, depth: usize) {
+        while self.branches.len() > depth + 1 {
+            let branch = self.branches.pop().expect("nested branch");
+            let parent_depth = self.branches.len() - 1;
+            let child = emit_node(out, branch.bitmap, &branch.children, None);
+            self.branches[parent_depth].push(path_slot(self.previous, parent_depth), child);
+        }
+    }
 }
 
 fn emit_collision<A: TermAlloc + ?Sized>(
