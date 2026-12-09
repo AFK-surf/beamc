@@ -4006,11 +4006,7 @@ fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
             p.aliases.retain(|a| a.0 != rid);
         }
     }
-    let pos = p
-        .monitors
-        .iter()
-        .position(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))?;
-    Some(p.monitors.swap_remove(pos))
+    p.monitors.remove_out(rid)
 }
 
 fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {

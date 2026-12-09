@@ -493,6 +493,116 @@ pub enum MonEntry {
     },
 }
 
+impl MonEntry {
+    #[inline]
+    fn out_ref(&self) -> Option<u64> {
+        match *self {
+            MonEntry::Out { ref_id, .. } => Some(ref_id),
+            MonEntry::In { .. } => None,
+        }
+    }
+}
+
+/// A process's monitors. Short lists are scanned; a long list keeps an index
+/// from each outgoing monitor's reference to its slot, so removing monitors
+/// one `'DOWN'` at a time stays linear in their number overall.
+#[derive(Default)]
+pub struct MonitorList {
+    entries: Vec<MonEntry>,
+    // Boxed: most processes never index, and `Process` stays one word larger.
+    #[allow(clippy::box_collection)]
+    out_index: Option<Box<std::collections::HashMap<u64, u32>>>,
+}
+
+impl MonitorList {
+    /// Lists at least this long index their outgoing monitors on lookup.
+    const INDEX_FROM: usize = 64;
+
+    pub fn push(&mut self, entry: MonEntry) {
+        if let (Some(index), Some(rid)) = (&mut self.out_index, entry.out_ref()) {
+            index.insert(rid, self.entries.len() as u32);
+        }
+        self.entries.push(entry);
+    }
+
+    pub fn pop(&mut self) -> Option<MonEntry> {
+        let entry = self.entries.pop()?;
+        if let (Some(index), Some(rid)) = (&mut self.out_index, entry.out_ref()) {
+            index.remove(&rid);
+        }
+        Some(entry)
+    }
+
+    fn out_position(&mut self, rid: u64) -> Option<usize> {
+        if self.out_index.is_none() && self.entries.len() >= Self::INDEX_FROM {
+            let index = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| Some((m.out_ref()?, i as u32)))
+                .collect();
+            self.out_index = Some(Box::new(index));
+        }
+        match &self.out_index {
+            Some(index) => index.get(&rid).map(|&i| i as usize),
+            None => self.entries.iter().position(|m| m.out_ref() == Some(rid)),
+        }
+    }
+
+    /// Removes outgoing monitor `rid`, not preserving the order of the rest.
+    pub fn remove_out(&mut self, rid: u64) -> Option<MonEntry> {
+        let pos = self.out_position(rid)?;
+        let entry = self.entries.swap_remove(pos);
+        if let Some(index) = &mut self.out_index {
+            index.remove(&rid);
+            if let Some(moved) = self.entries.get(pos).and_then(MonEntry::out_ref) {
+                index.insert(moved, pos as u32);
+            }
+            if self.entries.len() < Self::INDEX_FROM / 2 {
+                self.out_index = None;
+            }
+        }
+        Some(entry)
+    }
+
+    /// Keeps the entries `keep` accepts.
+    pub fn retain(&mut self, keep: impl FnMut(&MonEntry) -> bool) {
+        self.entries.retain(keep);
+        self.out_index = None;
+    }
+}
+
+impl<'a> IntoIterator for &'a MonitorList {
+    type Item = &'a MonEntry;
+    type IntoIter = core::slice::Iter<'a, MonEntry>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut MonitorList {
+    type Item = &'a mut MonEntry;
+    type IntoIter = core::slice::IterMut<'a, MonEntry>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter_mut()
+    }
+}
+
+impl core::ops::Deref for MonitorList {
+    type Target = [MonEntry];
+    fn deref(&self) -> &[MonEntry] {
+        &self.entries
+    }
+}
+
+impl core::ops::DerefMut for MonitorList {
+    /// Entries may be updated in place (GC moves their terms) but not added,
+    /// removed or reordered here, which keeps the index valid.
+    fn deref_mut(&mut self) -> &mut [MonEntry] {
+        &mut self.entries
+    }
+}
+
 /// When the alias of a `monitor/3` monitor (`{alias, Mode}`) is deactivated besides an
 /// explicit `unalias/1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -570,7 +680,7 @@ pub struct Process {
     pub(crate) suspensions: Vec<(Eterm, u32)>,
     pub(crate) suspended_by: Vec<Eterm>,
     pub(crate) system_tasks: Vec<crate::process_request::Request>,
-    pub monitors: Vec<MonEntry>,
+    pub monitors: MonitorList,
     pub trap_exit: bool,
     pub(crate) async_dist: bool,
     /// `process_flag(error_handler, Module)`: the module undefined calls go to.
@@ -776,7 +886,7 @@ impl Process {
             suspensions: Vec::new(),
             suspended_by: Vec::new(),
             system_tasks: Vec::new(),
-            monitors: Vec::new(),
+            monitors: MonitorList::default(),
             trap_exit: false,
             async_dist: false,
             error_handler: crate::atom!("error_handler"),
@@ -1261,6 +1371,54 @@ impl Proc {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn call_bif(&mut self, m: &str, f: &str, args: &[Eterm]) -> Result<Eterm, crate::bif::Exc> {
         crate::bif::call_by_name(self, m, f, args)
+    }
+}
+
+#[cfg(test)]
+mod monitor_list_tests {
+    use super::*;
+
+    fn out(rid: u64) -> MonEntry {
+        MonEntry::Out {
+            ref_id: rid,
+            target: Eterm::NIL,
+            registered_name: None,
+            priority: false,
+        }
+    }
+
+    fn inbound(rid: u64) -> MonEntry {
+        MonEntry::In {
+            ref_id: rid,
+            watcher: Eterm::NIL,
+            priority: false,
+        }
+    }
+
+    #[test]
+    fn indexed_removal_matches_a_scan() {
+        let n = 3 * MonitorList::INDEX_FROM as u64;
+        let mut list = MonitorList::default();
+        for rid in 0..n {
+            list.push(out(rid));
+            // An incoming monitor with the same number is never removed as outgoing.
+            list.push(inbound(rid));
+        }
+        // Remove in creation order, then a few repeats and unknown refs.
+        for rid in (0..n).step_by(2) {
+            assert_eq!(list.remove_out(rid), Some(out(rid)));
+            assert_eq!(list.remove_out(rid), None);
+        }
+        assert_eq!(list.remove_out(n + 1), None);
+        list.push(out(n));
+        assert_eq!(list.pop(), Some(out(n)));
+        assert_eq!(list.remove_out(n), None);
+        list.retain(|m| !matches!(m, MonEntry::In { ref_id, .. } if ref_id % 3 == 0));
+        for rid in (1..n).step_by(2) {
+            assert_eq!(list.remove_out(rid), Some(out(rid)));
+        }
+        assert!(list.iter().all(|m| matches!(m, MonEntry::In { .. })));
+        assert_eq!(list.len(), (0..n).filter(|rid| rid % 3 != 0).count());
     }
 }
 

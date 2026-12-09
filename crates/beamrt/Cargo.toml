@@ -15,10 +15,14 @@ all-bif-families = []
 beamc-core = { path = "../beamc-core" }
 beamc-wasm-abi = { path = "../beamc-wasm-abi" }
 # Pure-Rust regular expressions for `re` (no PCRE / C library on any target).
-regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "nfa-thompson", "unicode"] }
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+# `meta` with the engines and literal optimizations `regex`'s `perf` feature selects.
+regex-automata = { version = "0.4", default-features = false, features = [
+    "std", "syntax", "meta", "nfa-thompson", "nfa-pikevm", "nfa-backtrack", "hybrid",
+    "dfa-onepass", "perf-inline", "perf-literal", "unicode",
+] }
+regex-syntax = { version = "0.8", default-features = false }
 fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf", "unicode"] }
-# Substring search for `binary:split/match/matches/replace` (already in the tree via `regex`).
+# Substring search for `binary:split/match/matches/replace` (already in the tree via `regex-automata`).
 memchr = "2"
 sha2 = { version = "0.10.9", default-features = false }
 unicode-normalization = "0.1"

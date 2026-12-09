@@ -2813,8 +2813,10 @@ fn b_nif_error(_: &mut Process, a: &[Eterm]) -> BifResult {
 
 // ---- I/O & system ----
 /// `erlang:display/1`: prints the term (ERTS `display` formatting) and a newline to stdout.
-fn b_display(_: &mut Process, a: &[Eterm]) -> BifResult {
+fn b_display(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = display_string(a[0]);
+    // Formatting costs per byte of text; a large term takes its share of the slice.
+    charge(p, (s.len() / ELEMS_PER_RED) as i64);
     #[cfg(target_arch = "wasm32")]
     crate::sys::fd::write_stdout(format!("{s}\n").as_bytes());
     #[cfg(not(target_arch = "wasm32"))]
