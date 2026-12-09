@@ -1,0 +1,208 @@
+/-
+Every function lowered by the extracted `lower_rt::lower_split_function` (hence every function
+of `lower_program`) carries a sound safepoint table: `lower_split_function` runs
+`verify_lower_rt` on its own output with the production liveness and match-context webs.
+-/
+import BeamcProofs.Sim.SsaToMach.StackMapCheck.Sound
+
+namespace BeamcProofs.Sim.SsaToMach.StackMapCheck
+
+open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
+open BeamcProofs.Ssa (bind_eq_ok)
+
+theorem try_branch_ok {T E : Type} {r : core.result.Result T E}
+    {cf : core.ops.control_flow.ControlFlow (core.result.Result Never E) T}
+    (h : core.result.Result.Insts.CoreOpsTry.branch r = ok cf) :
+    (∃ v, r = .Ok v ∧ cf = .Continue v) ∨ (∃ e, r = .Err e ∧ cf = .Break (.Err e)) := by
+  cases r with
+  | Ok v =>
+    left
+    refine ⟨v, rfl, ?_⟩
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at h
+    exact (Result.ok_injective h).symm
+  | Err e =>
+    right
+    refine ⟨e, rfl, ?_⟩
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at h
+    exact (Result.ok_injective h).symm
+
+theorem residual_not_ok {T E : Type} {res : core.result.Result Never E} {x : T} :
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual T
+      (core.convert.FromSame E) res ≠ ok (.Ok x) := by
+  cases res with
+  | Ok n => cases n
+  | Err e =>
+    intro h
+    simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    obtain ⟨v, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+
+/-- The safepoints of a function lowered by `lower_split_function` are sound for the
+liveness and webs that `mach` recomputes on the lowered SSA. -/
+theorem lower_split_function_stackmaps {split : ssa.SsaFunction} {low : lower_rt.LowFunction}
+    (run : lower_rt.lower_split_function split = ok (.Ok low)) :
+    ∃ lv webs, lower_rt.compute_liveness low.ssa = ok lv ∧ lower_rt.bs_webs_lv low.ssa lv = ok webs ∧
+      StackMapSound low.ssa webs low.safepoints.deref := by
+  unfold lower_rt.lower_split_function at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+  rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  swap
+  · exact absurd run residual_not_ok
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+  rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  swap
+  · exact absurd run residual_not_ok
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+  rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  swap
+  · exact absurd run residual_not_ok
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨withHeap, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+  rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  swap
+  · exact absurd run residual_not_ok
+  obtain ⟨lv, lvRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨webs, websRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+  rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+  swap
+  · exact absurd run residual_not_ok
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  -- Both the empty-function branch and the entry-check branch end in the same tail.
+  have tail : ∀ {sps : alloc.vec.Vec lower_rt.Safepoint},
+      (do
+        let r5 ← lower_rt.stackmap_check.verify_lower_rt withHeap lv webs sps.deref
+        let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+        match cf5 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok ({ ssa := withHeap, safepoints := sps } : lower_rt.LowFunction))
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            lower_rt.LowFunction (core.convert.FromSame CompileError) residual) = ok (.Ok low) →
+      ∃ lv webs, lower_rt.compute_liveness low.ssa = ok lv ∧
+        lower_rt.bs_webs_lv low.ssa lv = ok webs ∧ StackMapSound low.ssa webs low.safepoints.deref := by
+    intro sps run
+    obtain ⟨r5, verified, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    rcases try_branch_ok hcf with ⟨_, rfl, rfl⟩ | ⟨_, _, rfl⟩
+    swap
+    · exact absurd run residual_not_ok
+    have e := Result.ok_injective run
+    simp only [core.result.Result.Ok.injEq] at e
+    subst e
+    exact ⟨lv, webs, lvRun, websRun, verify_lower_rt_sound verified⟩
+  split at run
+  · obtain ⟨sps, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    exact tail run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · obtain ⟨sps, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      exact tail run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+
+/-- The safepoint table of a lowered function is sound for the liveness and webs of its SSA. -/
+def LoweredSound (low : lower_rt.LowFunction) : Prop :=
+  ∃ lv webs, lower_rt.compute_liveness low.ssa = ok lv ∧ lower_rt.bs_webs_lv low.ssa lv = ok webs ∧
+    StackMapSound low.ssa webs low.safepoints.deref
+
+theorem lower_function_with_atom_stackmaps {f : ssa.SsaFunction} {all : U32}
+    {low : lower_rt.LowFunction}
+    (run : lower_rt.lower_function_with_atom f all = ok (.Ok low)) : LoweredSound low := by
+  unfold lower_rt.lower_function_with_atom at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    exact lower_split_function_stackmaps run
+  · exact lower_split_function_stackmaps run
+
+/-- Every function of a program lowered by the extracted `lower_program` carries a sound
+safepoint table. -/
+theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target}
+    {low : lower_rt.LowProgram}
+    (run : lower_rt.lower_program prog target = ok (.Ok low)) :
+    ∀ i (h : i < low.functions.val.length), LoweredSound low.functions.val[i] := by
+  unfold lower_rt.lower_program lower_rt.lower_program_loop at run
+  obtain ⟨all, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (p : alloc.vec.Vec lower_rt.LowFunction × Usize) =>
+      ∀ i (h : i < p.1.val.length), LoweredSound p.1.val[i])
+    (fun r => ∀ low', r = .Ok low' → ∀ i (h : i < low'.functions.val.length),
+      LoweredSound low'.functions.val[i])
+    ?_ ?_ _ _ ?_ run low rfl
+  · rintro ⟨fs, k⟩ ⟨fs', k'⟩ inv step
+    dsimp only at inv ⊢
+    simp only [lower_rt.lower_program_loop.body, lift, bind_ok] at step
+    split at step
+    · obtain ⟨sf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp at step
+      · obtain ⟨r, lowered, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨cf, hcf, step⟩ := (bind_eq_ok _ _ _).mp step
+        rcases try_branch_ok hcf with ⟨one, rfl, rfl⟩ | ⟨_, _, rfl⟩
+        · obtain ⟨fs1, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          have e := ControlFlow.cont.inj (Result.ok_injective step)
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          have val := BeamcProofs.Ssa.push_ok _ _ _ pushed
+          intro i h
+          rw [List.getElem_of_eq val h]
+          rw [val] at h
+          simp only [List.length_append, List.length_singleton] at h
+          by_cases old : i < fs.val.length
+          · rw [List.getElem_append_left old]; exact inv i old
+          · have : i = fs.val.length := by omega
+            subst this
+            rw [List.getElem_concat_length rfl]
+            exact lower_function_with_atom_stackmaps lowered
+        · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          simp at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+  · rintro ⟨fs, k⟩ r inv step
+    dsimp only at inv ⊢
+    simp only [lower_rt.lower_program_loop.body, lift, bind_ok] at step
+    split at step
+    · obtain ⟨sf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+        intro low' h; cases h
+      · obtain ⟨r, lowered, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨cf, hcf, step⟩ := (bind_eq_ok _ _ _).mp step
+        rcases try_branch_ok hcf with ⟨one, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+        · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          simp at step
+        · obtain ⟨r1, resid, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases Result.ok_injective step
+          intro low' h
+          subst h
+          exact absurd resid residual_not_ok
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      intro low' h
+      cases h
+      exact inv
+  · intro i h
+    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at h
+
+end BeamcProofs.Sim.SsaToMach.StackMapCheck
