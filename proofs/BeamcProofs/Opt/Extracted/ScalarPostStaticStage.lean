@@ -235,42 +235,12 @@ theorem stage {contract : ProgramPassContract}
     ((cleanedFirst.sound runtime valid).trans ((hoisted.sound runtime valid).trans
       ((cleanedSecond.sound runtime valid).trans (sunk.sound runtime valid)))))⟩
 
-/-- A changed peephole followed by cleanup on the same function slot.
-The symbolic returns are checked at the two exact extracted boundaries. -/
-structure PeepholeReturnChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    (phases : Execution p q fi facts next) (external : Exports) where
-  changed : p ≠ phases.peeled
-  numbered : phases.numbered = phases.peeled
-  cleaned : replaceFunction phases.numbered fi phases.firstClean = q
-  sourceCode : Program
-  peeledCode : Program
-  resultCode : Program
-  sourceLowered : CoreToFullSsa.program p external = some sourceCode
-  peeledLowered : CoreToFullSsa.program phases.peeled external = some peeledCode
-  cleanedLowered : CoreToFullSsa.program (replaceFunction phases.numbered fi phases.firstClean)
-    external = some resultCode
-  peephole : FinishRematConsts.Checked sourceCode peeledCode
-  cleanup : FinishRematConsts.Checked peeledCode resultCode
-
-theorem PeepholeReturnChecks.stage {contract : ProgramPassContract}
-    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    {phases : Execution p q fi facts next} {external : Exports}
-    (checked : PeepholeReturnChecks phases external) {source target : Program}
-    (before : CoreToFullSsa.program p external = some source)
-    (after : CoreToFullSsa.program q external = some target) : ProductionOptStage contract source target := by
-  have sourceEq := Option.some.inj (checked.sourceLowered.symm.trans before)
-  have resultEq := Option.some.inj (checked.cleanedLowered.symm.trans (checked.cleaned.symm ▸ after))
-  exact sourceEq ▸ resultEq ▸ ⟨fun runtime _ =>
-    (checked.peephole.sound runtime checked.peeledLowered).trans
-      (checked.cleanup.sound runtime checked.cleanedLowered)⟩
-
 /-- Use a recorded edit at the endpoints or certify each phase of the
 recorded post-pass. -/
 inductive RecordedChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (phases : Execution p q fi facts next) (external : Exports) : Prop where
   | gvn (checked : GvnOnly phases)
   | licm (checked : LicmOnly phases)
-  | peephole (checked : PeepholeReturnChecks phases external)
   | full {f : ssa.SsaFunction} (selected : p.functions.val[fi.val]? = some f)
       (checked : StaticInput phases f external)
 
@@ -284,7 +254,6 @@ theorem RecordedChecks.stage {contract : ProgramPassContract}
   cases checked with
   | gvn domain => exact domain.stage before after outside
   | licm domain => exact domain.stage before after outside
-  | peephole domain => exact domain.stage before after
   | full selected domain => exact ScalarPost.stage phases selected before after outside domain
 
 end BeamcProofs.Opt.Extracted.ScalarPost
