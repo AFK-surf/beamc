@@ -169,13 +169,20 @@ impl DataBytes {
     }
 
     pub(crate) fn table_index(&mut self, target: Func) {
+        let offset = len(&self.bytes);
+        self.bytes.extend_from_slice(&[0; 4]);
+        self.patch_table_index(offset, target);
+    }
+
+    pub(crate) fn patch_table_index(&mut self, offset: u32, target: Func) {
+        let at = offset as usize;
+        assert_eq!(&self.bytes[at..at + 4], &[0; 4]);
         self.relocs.push(Relocation {
-            offset: len(&self.bytes),
+            offset,
             kind: TABLE_INDEX_I32,
             target: Target::Func(target),
             addend: 0,
         });
-        self.bytes.extend_from_slice(&[0; 4]);
     }
 }
 

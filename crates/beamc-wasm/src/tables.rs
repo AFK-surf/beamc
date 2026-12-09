@@ -14,10 +14,11 @@ use beamc_core::abi_names::bif_family::{FAMILIES, TABLE_SYMBOL as BIF_FAMILIES_T
 use beamc_core::abi_names::tables::{
     AtomTableEntry, BootArgEntry, BundleDesc, CodeExportEntry, EmbeddedAppEntry, EmbeddedFileEntry,
     LiteralAreaHeader, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry, PrimTableEntry,
-    RecordTableEntry, RecordTableField, TableHeader, BUNDLE_VERSION, CODE_EXPORT_FLAGS,
-    CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, LITERAL_OFFSET_TABLE,
-    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PROGRAM_DESC_FLAG_BUNDLE,
-    RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    RecordTableEntry, RecordTableField, StaticNifEntry, TableHeader, BUNDLE_VERSION,
+    CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE,
+    LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
+    PROGRAM_DESC_FLAG_BUNDLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO,
+    RECORD_DEFAULT_RODATA,
 };
 use beamc_core::abi_names::{
     PROGRAM_DESC_FLAG_BIF_FAMILIES, PROGRAM_DESC_MAGIC, PROGRAM_DESC_SYMBOL,
@@ -51,6 +52,7 @@ pub struct CompileOptions<'a> {
 /// Applications, files and OTP boot arguments included in the executable.
 #[derive(Default)]
 pub struct Bundle<'a> {
+    pub static_nifs: &'a [String],
     pub apps: &'a [String],
     pub files: &'a [(&'a str, &'a [u8])],
     pub boot_args: &'a [String],
@@ -759,7 +761,11 @@ fn bif_families(object: &mut Object, families: &[&str]) -> Data {
 }
 
 fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
-    if bundle.apps.is_empty() && bundle.files.is_empty() && bundle.boot_args.is_empty() {
+    if bundle.static_nifs.is_empty()
+        && bundle.apps.is_empty()
+        && bundle.files.is_empty()
+        && bundle.boot_args.is_empty()
+    {
         return None;
     }
     let symbol = object.reserve_data(BUNDLE_SYMBOL, false);
@@ -770,7 +776,7 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
         version: BUNDLE_VERSION,
         flags: 0,
         static_nifs: 0,
-        static_nifs_len: 0,
+        static_nifs_len: bundle.static_nifs.len() as u64,
         apps: 0,
         apps_len: bundle.apps.len() as u64,
         files: 0,
@@ -779,10 +785,16 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
         boot_args_len: bundle.boot_args.len() as u64,
     }
     .write_to(&mut block.bytes);
-    let apps_at = size_of::<BundleDesc>();
+    let nifs_at = size_of::<BundleDesc>();
+    let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
     let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
     let boot_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
     for (field, start, count) in [
+        (
+            offset_of!(BundleDesc, static_nifs),
+            nifs_at,
+            bundle.static_nifs.len(),
+        ),
         (offset_of!(BundleDesc, apps), apps_at, bundle.apps.len()),
         (offset_of!(BundleDesc, files), files_at, bundle.files.len()),
         (
@@ -800,6 +812,24 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
         block.patch_pointer(offset as u32, data_symbol, data.len() as i32);
         data.extend_from_slice(bytes);
     };
+    for name in bundle.static_nifs {
+        let at = block.bytes.len();
+        StaticNifEntry {
+            name: 0,
+            name_len: name.len() as u64,
+            init: 0,
+        }
+        .write_to(&mut block.bytes);
+        push_pointer(
+            &mut block,
+            at + offset_of!(StaticNifEntry, name),
+            name.as_bytes(),
+        );
+        // C's ErlNifEntry *(void) returns a wasm32 pointer. Its address is a
+        // table index in the low 32 bits of the shared 64-bit init slot.
+        let init = object.import(&format!("{name}_nif_init"), &[], &[I32]);
+        block.patch_table_index((at + offset_of!(StaticNifEntry, init)) as u32, init);
+    }
     for app in bundle.apps {
         let at = block.bytes.len();
         EmbeddedAppEntry {

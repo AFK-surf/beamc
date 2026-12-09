@@ -2,7 +2,7 @@
 """Compare the native, WASI and reactor executions of the same BEAM files.
 
 Requires Node 24, an OTP 29 erlc for the deep fixture and both Rust Wasm
-targets. For the quick loop, reuse built archives and run e.g.
+targets. Static NIF coverage also needs Clang and llvm-ar. For the quick loop, reuse built archives and run e.g.
   python3 scripts/test-beamc-wasm.py --no-build --case 'e2e*arith*'
 The corpus runs in normal, GC, Reds and Stack modes. The separate deep-stack
 fixture runs in normal, Reds and Stack modes. Native-only assertions remain in
@@ -12,7 +12,7 @@ the Rust tests.
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 import os
 from pathlib import Path
@@ -53,6 +53,7 @@ class Case:
     status: int = 0
     error_text: bytes = b""
     modes: tuple = MODES
+    link_extra: tuple = ()
 
     @property
     def label(self):
@@ -209,8 +210,6 @@ SKIPS = {
         "e2e_nif_start_direct_local_call_and_dirty_nifs": "dynamic and dirty NIF",
         "e2e_beamc_cli_native_lld_packs_relative_relocations": "native ELF DT_RELR inspection",
         "e2e_link_extra_can_reference_cabi_wrapper": "native C ABI wrapper and linked harness",
-        "e2e_standalone_with_static_nif_omits_cabi_wrappers": "static NIF, PR-5",
-        "e2e_static_nif_archive_loads_from_the_bundle_without_glue": "static NIF, PR-5",
         "e2e_inet_gethost_of_the_release_tree_is_served_by_the_runtime": "OS resolver port and release tree",
         "embed_collects_regular_files_and_refuses_what_leaves_the_directory": "host bundle builder API, no executable",
         "bundle_tree_is_laid_out_as_an_otp_release": "native bundle builder API, no executable",
@@ -244,6 +243,8 @@ SKIPS = {
 }
 SKIPS["float_opt"]["t9a_inline_bif_e2e_aarch64_qemu"] = "QEMU repeats the same fixtures under native AArch64"
 PARTIAL_SKIPS = {
+    "e2e_standalone_with_static_nif_omits_cabi_wrappers": "native C wrappers and exports; static NIF loading covered",
+    "e2e_static_nif_archive_loads_from_the_bundle_without_glue": "native filesystem and priv-dir variants; archive extraction covered",
     "e2e_cas_assisted_multi_module_compile_links_and_runs": "native per-function IRC assertions",
     "e2e_cli_executable_cache_hits_only_on_identical_inputs": "native link flags and archive mtime assertions",
     "e2e_bif_families_link_only_when_the_program_can_reach_them": "dynamic NIF, ELF exports and regexredux stdin",
@@ -329,7 +330,9 @@ def run_case(case, args, root, abi, target_dir):
         runtime = (host_build if target == "native" else target_dir / target / args.profile) / "libbeamrt.a"
         target_flags = [] if target == "native" else ["--target", target]
         try:
-            result = run([beamc, *target_flags, "--emit", "exe", "--entry", case.entry,
+            extra = dict(case.link_extra).get(target)
+            extra_flags = ["--link-extra", extra] if extra else []
+            result = run([beamc, *target_flags, *extra_flags, "--emit", "exe", "--entry", case.entry,
                           "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
                           "-o", exe, *case.beams], args.timeout)
             check_status(result, 0, b"")
@@ -377,6 +380,48 @@ def deep_fixture(root, compiler):
                 modes=("normal", "reds", "stack"))
 
 
+STATIC_NIF_CASES = (
+    Case("e2e_beamrt", "e2e_standalone_with_static_nif_omits_cabi_wrappers",
+         "static_nif:main/0", (), name="wasm_static_nif_object"),
+    Case("e2e_beamrt", "e2e_static_nif_archive_loads_from_the_bundle_without_glue",
+         "static_nif:main/0", (), name="wasm_static_nif_archive"),
+)
+
+
+def static_nif_fixtures(root, erlc, cases):
+    fixtures = TESTS / "wasm_fixtures"
+    source = fixtures / "static_nif.c"
+    include = ROOT / "crates/beamrt/include"
+    clang = os.environ.get("WASM_CLANG", "clang")
+    llvm_ar = os.environ.get("LLVM_AR")
+    if llvm_ar is None:
+        llvm_ar = checked([clang, "-print-prog-name=llvm-ar"], stdout=subprocess.PIPE,
+                          text=True).stdout.strip()
+
+    checked([erlc, "+deterministic", "-o", root, fixtures / "static_nif.erl"])
+    objects, archives = [], []
+    for target in ("native", *WASM_TARGETS):
+        obj = root / f"static_nif-{target}.o"
+        archive = root / f"static_nif-{target}.a"
+        # The fixture has no libc dependency. Keep Clang's target headers even
+        # when a runner also has host libc headers under /usr/include.
+        compile_to = [] if target == "native" else [f"--target={target}", "-nostdlibinc"]
+        checked([clang, *compile_to, "-O2", "-Wall", "-Wextra", "-Werror", "-DSTATIC_ERLANG_NIF",
+                 "-I", include, "-c", source, "-o", obj])
+        objects.append((target, obj))
+        if STATIC_NIF_CASES[1] in cases:
+            checked(["ar" if target == "native" else llvm_ar, "rcs", archive, obj])
+            archives.append((target, archive))
+    expected = root / "static_nif.out"
+    expected.write_bytes(b"{4294967338,255}\nbadarg\n")
+    return [
+        replace(case, beams=(root / "static_nif.beam",),
+                invocations=(Invocation(expected=expected),),
+                link_extra=archives if case == STATIC_NIF_CASES[1] else objects)
+        for case in cases
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("release", "debug"), default="release")
@@ -391,23 +436,27 @@ def main():
     args = parser.parse_args()
 
     cases = E2E_CASES + FLOAT_CASES + CLBG_CASES
-    inventory(cases)
+    inventory(cases + list(STATIC_NIF_CASES))
 
     def selected(*names):
         return not args.case or any(fnmatchcase(name, glob) for glob in args.case for name in names)
 
     if args.list:
-        for case in cases:
+        for case in cases + list(STATIC_NIF_CASES):
             if selected(case.label, case.test, *case.equivalent_tests):
                 tests = ", ".join(case.equivalent_tests)
                 alias = f" (also {tests})" if tests else ""
                 print(f"  COMPARE {case.suite}/{case.label}{alias}")
+        if selected("wasm_fast_ops"):
+            print("  COMPARE wasm/wasm_fast_ops")
         if selected("wasm_deep_recursion"):
             print("  COMPARE deep/wasm_deep_recursion")
         return 0
     cases = [case for case in cases if selected(case.label, case.test, *case.equivalent_tests)]
     deep = selected("wasm_deep_recursion")
-    if not cases and not deep:
+    fast_ops = selected("wasm_fast_ops")
+    static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
+    if not cases and not deep and not static_nifs and not fast_ops:
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -418,6 +467,13 @@ def main():
         abi = generate_abi(scratch, target_dir / args.profile)
         if deep:
             cases.append(deep_fixture(scratch, args.erlc))
+        if fast_ops:
+            source = TESTS / "wasm_fixtures/wasm_fast_ops.erl"
+            checked([args.erlc, "+deterministic", "-o", scratch, source])
+            cases.append(Case("wasm", "wasm_fast_ops", "wasm_fast_ops:main/0",
+                              (scratch / "wasm_fast_ops.beam", E2E / "otp29_lists.beam")))
+        if static_nifs:
+            cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         for case in cases:
             for beam in case.beams:
                 if not beam.is_file():

@@ -59,10 +59,10 @@ pub fn compile_beams(
     predecoded: Option<Vec<BeamModule>>,
     timings: &mut Timings,
 ) -> Result<(Vec<u8>, bool), CompileError> {
-    if !options.target.is_wasm() || !options.bundle.static_nifs.is_empty() {
+    if !options.target.is_wasm() {
         return Err(CompileError::new(
             "Wasm",
-            "Wasm compilation requires a Wasm target and a bundle without static NIFs".into(),
+            "Wasm compilation requires a Wasm target".into(),
         ));
     }
     let fbip_path = fbip_stats_path(cache.is_some())?;
@@ -137,6 +137,7 @@ pub fn compile_beams(
         command: options.target == BuildTarget::Wasm32Wasi && options.entry.is_some(),
         bif_families: &bif_families,
         bundle: beamc_wasm::Bundle {
+            static_nifs: &options.bundle.static_nifs,
             apps: &options.bundle.apps,
             files: &files,
             boot_args: &options.bundle.boot_args,
@@ -174,6 +175,24 @@ mod tests {
         assert_ne!(command, reactor);
         options.entry = None;
         assert_ne!(reactor, object_key(raw, &options, None));
+    }
+
+    #[test]
+    fn wasm_object_key_includes_static_nif_names() {
+        let opts = |bundle| Options {
+            target: BuildTarget::Wasm32Wasi,
+            use_oracle: true,
+            defer_on_load: false,
+            entry: Some(("entry", "main", 0)),
+            bundle,
+        };
+        let empty = Bundle::default();
+        let bundle = Bundle {
+            static_nifs: vec!["fixture".to_owned()],
+            ..Bundle::default()
+        };
+        let empty = object_key(&[b"beam"], &opts(&empty), None);
+        assert_ne!(empty, object_key(&[b"beam"], &opts(&bundle), None));
     }
 
     #[test]

@@ -1,13 +1,17 @@
 //! Scalar LowSSA operations and synchronous runtime primitives.
 
+use beamc_core::abi_names::term_layout::{MATCH_CTX_FLAG, SUB_BIN_OFFSET, SUB_BIN_SIZE};
 use beamc_core::abi_names::PRIM_BRANCH_ONLY;
-use beamc_core::encode::serialize_prim;
-use beamc_core::ssa::{CmpOp, FloatOp, IntBitOp, PrimOp, TypeTest};
-use beamc_wasm_abi::{Helper, SYM_INLINE_BIF, SYM_TYPE_TEST};
+use beamc_core::ssa::{CmpOp, FloatOp, InlineBif, IntBitOp, PrimOp, TypeTest};
+use beamc_wasm_abi::{Helper, SYM_INLINE_BIF};
 
 use super::*;
 
-const _: () = assert!(ATOM_FALSE == 0 && ATOM_TRUE == 1);
+const _: () = {
+    assert!(ATOM_FALSE == 0 && ATOM_TRUE == 1);
+    assert!(TAG_SMALL == TAG_SMALL_MASK);
+    assert!(HDR_HEAP_BIN == HDR_REFC_BIN + 4 && HDR_SUB_BIN == HDR_HEAP_BIN + 4);
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Arith {
@@ -256,7 +260,7 @@ impl Emitter<'_, '_> {
     }
 
     /// Turn the i64 on the operand stack into a tagged small.
-    fn tag_small(&mut self) {
+    pub(super) fn tag_small(&mut self) {
         self.b.const_i64(u64::from(SMALL_SHIFT));
         self.b.byte(0x86); // i64.shl
         self.b.const_i64(TAG_SMALL);
@@ -523,6 +527,16 @@ impl Emitter<'_, '_> {
         self.b.byte(0x51);
     }
 
+    fn both_small(&mut self, lhs: ValId, rhs: ValId) {
+        self.get(lhs);
+        self.get(rhs);
+        self.b.byte(0x83); // i64.and
+        self.b.const_i64(TAG_SMALL_MASK);
+        self.b.byte(0x83);
+        self.b.const_i64(TAG_SMALL);
+        self.b.byte(0x51); // i64.eq
+    }
+
     fn compare_terms(&mut self, op: CmpOp, lhs: ValId, rhs: ValId, immediate: bool) {
         if immediate {
             self.get(lhs);
@@ -533,6 +547,22 @@ impl Emitter<'_, '_> {
                 0x51
             });
             return;
+        }
+
+        let inline = !matches!(op, CmpOp::EqExact | CmpOp::NeExact);
+        let comparison = match op {
+            CmpOp::Eq | CmpOp::EqExact => 0x51, // i64.eq
+            CmpOp::Ne | CmpOp::NeExact => 0x52, // i64.ne
+            CmpOp::Lt => 0x53,                  // i64.lt_s
+            CmpOp::Ge => 0x59,                  // i64.ge_s
+        };
+        if inline {
+            self.both_small(lhs, rhs);
+            self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+            self.get(lhs);
+            self.get(rhs);
+            self.b.byte(comparison);
+            self.b.byte(0x05); // else
         }
 
         self.b.get(CTX);
@@ -550,13 +580,10 @@ impl Emitter<'_, '_> {
             self.b.const_i64(0);
             self.b.call(call);
             self.b.const_i64(0);
-            self.b.byte(match op {
-                CmpOp::Eq => 0x51,
-                CmpOp::Ne => 0x52,
-                CmpOp::Lt => 0x53,
-                CmpOp::Ge => 0x59,
-                _ => unreachable!(),
-            });
+            self.b.byte(comparison);
+        }
+        if inline {
+            self.b.byte(0x0b);
         }
     }
 
@@ -627,17 +654,57 @@ impl Emitter<'_, '_> {
                 self.header_test(value, HDR_SUBTAG_MASK, headers);
                 self.b.byte(0x72);
             }
-            Binary | Bitstring => {
-                let mut payload = Vec::new();
-                serialize_prim(&PrimOp::TypeTest(op), &mut payload);
-                let code = u32::from_le_bytes(payload.try_into().expect("type test payload width"));
-                let call = self.helper(Helper::TypeTest, SYM_TYPE_TEST, &[I32, I64]);
-                self.b.const_i32(code);
-                self.get(value);
-                self.b.call(call);
-                self.b.byte(0xa7);
-            }
+            Binary | Bitstring => self.binary_type_test(value, op == Binary),
         }
+    }
+
+    /// The three bitstring headers are contiguous. Match contexts reuse the
+    /// sub-binary layout with a reserved bit in its offset.
+    fn binary_type_test(&mut self, value: ValId, whole_bytes: bool) {
+        self.tag_is(value, TAG_PRIMARY_MASK, TAG_PRIMARY_BOXED);
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        self.ptr(value);
+        self.b.tee(self.i32_temp);
+        self.b.load(I64, 0);
+        self.b.const_i64(HDR_SUBTAG_MASK);
+        self.b.byte(0x83); // i64.and
+        self.b.tee(self.i64_temp);
+        self.b.const_i64(HDR_REFC_BIN);
+        self.b.byte(0x7d); // i64.sub
+        self.b.const_i64(HDR_SUB_BIN - HDR_REFC_BIN);
+        self.b.byte(0x58); // i64.le_u
+        self.b.raw(&[0x04, I32 as u8]);
+        self.b.get(self.i64_temp);
+        self.b.const_i64(HDR_SUB_BIN);
+        self.b.byte(0x51);
+        self.b.raw(&[0x04, I32 as u8]);
+        self.b.get(self.i32_temp);
+        self.b.load(I64, (SUB_BIN_OFFSET * size_of::<u64>()) as u32);
+        self.b.const_i64(MATCH_CTX_FLAG);
+        self.b.byte(0x83);
+        self.b.byte(0x50); // i64.eqz
+        self.b.byte(0x05);
+        self.b.const_i32(1);
+        self.b.byte(0x0b);
+        if whole_bytes {
+            // Refcounted binaries store a byte count. Heap and sub binaries
+            // store the bit count in their first payload word.
+            self.b.get(self.i64_temp);
+            self.b.const_i64(HDR_REFC_BIN);
+            self.b.byte(0x51);
+            self.b.get(self.i32_temp);
+            self.b.load(I64, (SUB_BIN_SIZE * size_of::<u64>()) as u32);
+            self.b.const_i64(7);
+            self.b.byte(0x83);
+            self.b.byte(0x50);
+            self.b.raw(&[0x72, 0x71]); // i32.or, i32.and
+        }
+        self.b.byte(0x05);
+        self.b.const_i32(0);
+        self.b.byte(0x0b);
+        self.b.byte(0x05);
+        self.b.const_i32(0);
+        self.b.byte(0x0b);
     }
 
     fn scalar_prim(
@@ -783,11 +850,20 @@ impl Emitter<'_, '_> {
                 self.put(dsts[0]);
             }
             PrimOp::Bif {
-                mod_atom, fun_atom, ..
+                bif,
+                mod_atom,
+                fun_atom,
             } => {
+                let inline = self.inline_bif_fast(*bif, args);
+                if inline {
+                    self.b.byte(0x05); // else
+                }
                 self.xargs(args);
                 self.call_inline_bif(*mod_atom, *fun_atom, args.len() as u64);
                 self.b.get(self.result_local);
+                if inline {
+                    self.b.byte(0x0b);
+                }
                 self.put(dsts[0]);
                 self.non_value(dsts[0]);
                 return Ok(Check::Fail(fail));
@@ -834,6 +910,75 @@ impl Emitter<'_, '_> {
             | PrimOp::NifStart => return Ok(self.generic_primitive(dsts, op, args, fail)),
         }
         Ok(Check::None)
+    }
+
+    /// Open a result-valued fast path only for cases that cannot fail or
+    /// allocate. The caller emits the general BIF on the other branch.
+    fn inline_bif_fast(&mut self, bif: InlineBif, args: &[ValId]) -> bool {
+        use InlineBif::*;
+        let lhs = args[0];
+        match bif {
+            Hd | Tl => self.tag_is(lhs, TAG_PRIMARY_MASK, TAG_PRIMARY_LIST),
+            TupleSize => self.header_test(lhs, HDR_SUBTAG_MASK, &[HDR_TUPLE]),
+            Trunc | Bnot => self.tag_is(lhs, TAG_SMALL_MASK, TAG_SMALL),
+            Band | Bor | Bxor => self.both_small(lhs, args[1]),
+            Div | Rem => {
+                self.both_small(lhs, args[1]);
+                self.get(args[1]);
+                self.b.const_i64(encode_small(0).unwrap());
+                self.b.byte(0x52); // i64.ne
+                self.b.byte(0x71); // i32.and
+                if bif == Div {
+                    // The only two-small quotient outside the small range is
+                    // MIN_SMALL div -1. Use the helper for -1.
+                    self.get(args[1]);
+                    self.b.const_i64(encode_small(-1).unwrap());
+                    self.b.raw(&[0x52, 0x71]); // i64.ne, i32.and
+                }
+            }
+            _ => return false,
+        }
+        self.b.raw(&[0x04, I64 as u8]); // if (result i64)
+        match bif {
+            Hd | Tl => {
+                self.ptr(lhs);
+                self.b.load(I64, if bif == Hd { 0 } else { 8 });
+            }
+            TupleSize => {
+                self.ptr(lhs);
+                self.b.load(I64, 0);
+                self.b.const_i64(u64::from(HDR_ARITY_SHIFT));
+                self.b.byte(0x88); // i64.shr_u
+                self.tag_small();
+            }
+            Trunc => self.get(lhs),
+            Bnot => {
+                self.get(lhs);
+                self.b.const_i64(!TAG_SMALL_MASK);
+                self.b.byte(0x85); // i64.xor
+            }
+            Band | Bor | Bxor => {
+                self.get(lhs);
+                self.get(args[1]);
+                self.b.byte(match bif {
+                    Band => 0x83,
+                    Bor => 0x84,
+                    _ => 0x85,
+                });
+                if bif == Bxor {
+                    self.b.const_i64(TAG_SMALL);
+                    self.b.byte(0x84);
+                }
+            }
+            Div | Rem => {
+                self.int_value(lhs);
+                self.int_value(args[1]);
+                self.b.byte(if bif == Div { 0x7f } else { 0x81 });
+                self.tag_small();
+            }
+            _ => unreachable!(),
+        }
+        true
     }
 
     fn float_from_term(
@@ -1062,6 +1207,46 @@ fn local_nothrow(f: &SsaFunction, instr: &SsaInstr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Admit one straight-line block with no calls, stack slots, allocation or
+/// effective safepoints. A regular Wasm call can therefore add only one frame.
+pub(super) fn direct_leaf(low: &LowFunction) -> bool {
+    let f = &low.ssa;
+    let [block] = f.blocks.as_slice() else {
+        return false;
+    };
+    if !matches!(block.term, SsaTerm::Return(_)) || block.instrs.len() > 32 {
+        return false;
+    }
+    let consts = lower_rt::const_table(f);
+    let elide_reds = elide_entry_reds(f, &consts);
+    low.safepoints
+        .iter()
+        .all(|sp| elide_reds && sp.block == 0 && sp.instr == 0)
+        && block
+            .instrs
+            .iter()
+            .enumerate()
+            .all(|(index, instr)| match instr {
+                SsaInstr::RedsCheck { .. } => index == 0 && elide_reds,
+                SsaInstr::MakeTuple { .. } | SsaInstr::HeapCheck { .. } => false,
+                _ => {
+                    lower_rt::alloc_words(f, instr) == 0
+                        && lower_rt::instr_side_exit(instr).is_none()
+                        && (local_nothrow(f, instr)
+                            || matches!(
+                                instr,
+                                SsaInstr::TupleGet { .. }
+                                    | SsaInstr::ConsHead { .. }
+                                    | SsaInstr::ConsTail { .. }
+                                    | SsaInstr::Prim {
+                                        op: PrimOp::TypeTest(_),
+                                        ..
+                                    }
+                            ))
+                }
+            })
 }
 
 /// Propagate local exceptions and possible stack-growth failures to callers.

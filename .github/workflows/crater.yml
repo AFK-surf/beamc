@@ -1,7 +1,7 @@
 name: Crater
 
 # Manually triggered BEAM ecosystem crater run (Erlang / Elixir / Gleam real test suites
-# compiled by beamc and checked against OTP 29). Never runs Lean.
+# compiled by beamc and checked against OTP 29).
 #
 # Trust boundary: crater scripts and the package manifest ALWAYS come from the workflow's
 # own revision (`github.sha`, checked out into ./harness). `target_ref` / `baseline_ref`

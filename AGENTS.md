@@ -4,13 +4,15 @@
 1. **Pure Closed-World AOT — ZERO Runtime Interpreter / ZERO JIT**:
    - Never add a BEAM bytecode interpreter or runtime JIT anywhere in `beamc-core`, `beamc-driver`, or `beamrt`.
    - Dynamic BEAM code loading (`code:load_binary/3`, hot code upgrade) is explicitly out of scope and returns `{error, dynamic_code_loading_disabled}`.
-   - Dynamic native NIF loading (`erlang:load_nif/2` via `dlopen` `.so` + static `.a` NIFs) IS required and MUST be fully supported with OTP 29 `erl_nif` C ABI.
+   - Native targets MUST support dynamic `dlopen` NIFs and static NIFs with the OTP 29 `erl_nif` C ABI. The Wasm targets do not support dynamic `.so` loading and MUST support static `.o` and `.a` NIFs built with `-DSTATIC_ERLANG_NIF` and the `erl_nif` C ABI.
 2. **Targets**:
    - Linux x86-64 (ELF64, System V AMD64)
    - Linux AArch64 (ELF64, AAPCS64)
    - macOS AArch64 (Mach-O, Darwin AAPCS64)
    - OpenBSD x86-64 (ELF64, System V AMD64)
    - OpenBSD AArch64 (ELF64, AAPCS64)
+   - WebAssembly 32-bit WASI (`wasm32-wasip1`)
+   - WebAssembly 32-bit bare reactor (`wasm32-unknown-unknown`)
 3. **Aeneas-Extractable `beamc-core` Discipline (Enforced from Day 1!)**:
    - `crates/beamc-core` is `#![no_std]` + `extern crate alloc` + `#![forbid(unsafe_code)]` with **ZERO external crate dependencies**.
    - Even though Lean 4 proof writing starts in Phase 2, **`beamc-core` MUST pass `scripts/check-aeneas-subset.sh` on every PR**:
@@ -27,7 +29,8 @@
 5. **Strict BEAM Soft Real-Time**:
    - Every CFG cycle in compiled code MUST decrement `reds_left` (`r14` on x86-64, `x27` on AArch64) and branch to `beamrt_yield` when `<= 0`.
    - Per-process isolated heaps + per-process generational copying GC driven by `StackMap[pc]` (zero global STW).
-   - Dual-stack execution: BEAM code runs on tiny growable per-process stacks (initial 2 KB); runtime BIF/NIF calls switch to the per-scheduler OS stack.
+   - WebAssembly charges `ProcessCtx.reds_left`. Scheme S uses stackless CPS and per-process stack chunks in linear memory. A single scheduler drives bounded slices through `step`.
+   - Native dual-stack execution: BEAM code runs on tiny growable per-process stacks (initial 2 KB); runtime BIF/NIF calls switch to the per-scheduler OS stack.
 6. **No Unbounded OS-Stack Recursion (Hard Rule Across All Crates)**:
    - **NEVER** recurse on the OS call stack over arbitrary-depth runtime terms (lists, left-nested cons spines, tuples, maps, iolists/chardata, sub-binary chains, match-specs, ETF streams) or untrusted compiler inputs.
    - All general term traversals in `beamrt` (`copy_term`, `size_of_term`, `cmp`/`eq`, `hash_term`, `etf::{encode,decode}`, `display`/`fmt`, `iolist`/`chardata`/bitlist walkers, ETS match-spec compile/match/eval, `binary::parts`) MUST be **iterative using an explicit heap work-stack (`Vec<...>`)**, or strictly bounded by a small compile-time structural depth invariant (e.g., HAMT `MAX_DEPTH = 12`). Tail-only loops that still recurse on list heads or tuple elements are NOT sufficient.

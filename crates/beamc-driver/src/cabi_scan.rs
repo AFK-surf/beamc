@@ -98,6 +98,151 @@ pub fn link_extra_static_nifs(extra: &[PathBuf]) -> Vec<String> {
     names
 }
 
+/// Discover static libraries in the relocatable objects supplied to the Wasm linker.
+pub fn wasm_link_extra_static_nifs(extra: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for path in extra {
+        if path.extension().is_none_or(|ext| ext != "o" && ext != "a") {
+            return Err(format!(
+                "Wasm --link-extra requires a static Wasm .o or .a file (dynamic libraries are unsupported): {}",
+                path.display()
+            ));
+        }
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        scan_wasm_static_nifs(&bytes, &mut names).ok_or_else(|| {
+            format!(
+                "{}: invalid Wasm relocatable object or archive",
+                path.display()
+            )
+        })?;
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+fn scan_wasm_static_nifs(data: &[u8], names: &mut Vec<String>) -> Option<()> {
+    let mut members = Vec::new();
+    if data.starts_with(AR_MAGIC) {
+        if !push_archive_members(data, &mut members) {
+            return None;
+        }
+    } else {
+        members.push(data);
+    }
+    // Publish names only after all members have been parsed.
+    let mut found = Vec::new();
+    for member in members {
+        let mut object = WasmBytes(member.strip_prefix(b"\0asm\x01\0\0\0")?);
+        let mut linking_seen = false;
+        while !object.0.is_empty() {
+            let kind = object.byte()?;
+            let mut section = WasmBytes(object.block()?);
+            if kind != 0 || section.block()? != b"linking" {
+                continue;
+            }
+            if linking_seen || section.uleb()? != 2 {
+                return None;
+            }
+            linking_seen = true;
+            let mut symbols_seen = false;
+            while !section.0.is_empty() {
+                let kind = section.byte()?;
+                let subsection = section.block()?;
+                if kind == 8 {
+                    if symbols_seen {
+                        return None;
+                    }
+                    symbols_seen = true;
+                    scan_wasm_symbols(WasmBytes(subsection), &mut found)?;
+                }
+            }
+        }
+        if !linking_seen {
+            return None;
+        }
+    }
+    names.extend(found);
+    Some(())
+}
+
+// WebAssembly tool-conventions, linking v2, WASM_SYMBOL_TABLE.
+fn scan_wasm_symbols(mut table: WasmBytes<'_>, names: &mut Vec<String>) -> Option<()> {
+    const BINDING_MASK: u32 = 3;
+    const COMMON: u32 = 3;
+    const UNDEFINED: u32 = 0x10;
+    const EXPLICIT_NAME: u32 = 0x40;
+
+    for _ in 0..table.uleb()? {
+        let kind = table.byte()?;
+        let flags = table.uleb()?;
+        let defined = flags & UNDEFINED == 0;
+        match kind {
+            0 | 2 | 4 | 5 => {
+                table.uleb()?; // function, global, tag or table index
+                if defined || flags & EXPLICIT_NAME != 0 {
+                    let name = table.block()?;
+                    if kind == 0 && defined && flags & BINDING_MASK == 0 {
+                        if let Some(library) = nif_library_name(name) {
+                            names.push(library.to_owned());
+                        }
+                    }
+                }
+            }
+            1 => {
+                table.block()?; // data symbol name
+                if defined {
+                    if flags & BINDING_MASK == COMMON {
+                        table.uleb()?; // size
+                        table.byte()?; // alignment
+                    } else {
+                        table.uleb()?; // segment
+                        table.uleb()?; // offset
+                        table.uleb()?; // size
+                    }
+                }
+            }
+            3 => {
+                table.uleb()?; // section index
+            }
+            _ => return None,
+        }
+    }
+    table.0.is_empty().then_some(())
+}
+
+struct WasmBytes<'a>(&'a [u8]);
+
+impl<'a> WasmBytes<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        let (&byte, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(byte)
+    }
+
+    fn uleb(&mut self) -> Option<u32> {
+        let mut value = 0;
+        for shift in (0..32).step_by(7) {
+            let byte = self.byte()?;
+            if shift == 28 && byte > 0x0f {
+                return None;
+            }
+            value |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    fn block(&mut self) -> Option<&'a [u8]> {
+        let size = self.uleb()? as usize;
+        let (block, rest) = self.0.split_at_checked(size)?;
+        self.0 = rest;
+        Some(block)
+    }
+}
+
 pub(crate) fn bytes_static_nifs(data: &[u8], names: &mut Vec<String>) {
     let macho = is_macho(data);
     walk_symbols(data, &mut |symbol| {
@@ -107,16 +252,21 @@ pub(crate) fn bytes_static_nifs(data: &[u8], names: &mut Vec<String>) {
             } else {
                 Some(symbol.name)
             };
-            let library = name
-                .and_then(|name| name.strip_suffix(NIF_INIT_SUFFIX))
-                .filter(|library| !library.is_empty() && library.iter().all(|&b| is_c_ident(b)))
-                .and_then(|library| std::str::from_utf8(library).ok());
+            let library = name.and_then(nif_library_name);
             if let Some(library) = library {
                 names.push(library.to_owned());
             }
         }
         false
     });
+}
+
+fn nif_library_name(name: &[u8]) -> Option<&str> {
+    let library = name.strip_suffix(NIF_INIT_SUFFIX)?;
+    if library.is_empty() || !library.iter().copied().all(is_c_ident) {
+        return None;
+    }
+    std::str::from_utf8(library).ok()
 }
 
 fn is_c_ident(byte: u8) -> bool {
@@ -677,6 +827,55 @@ mod tests {
         bsd_member.extend_from_slice(&macho_nif);
         let bsd_ar = make_ar(&[(b"#1/16", &symdef_payload), (b"#1/20", &bsd_member)]);
         assert!(!bytes_need_cabi_wrappers(&bsd_ar));
+    }
+
+    fn wasm_obj(symbols: &[u8]) -> Vec<u8> {
+        let mut linking = b"\x07linking\x02\x08".to_vec();
+        // Padded LEB sizes are permitted and used by LLVM.
+        linking.extend_from_slice(&[symbols.len() as u8 | 0x80, 0]);
+        linking.extend_from_slice(symbols);
+        let mut object = b"\0asm\x01\0\0\0\0".to_vec();
+        object.push(linking.len() as u8);
+        object.extend(linking);
+        object
+    }
+
+    #[test]
+    fn wasm_nif_symbols_must_be_defined_global_functions() {
+        let obj = wasm_obj(
+            concat!(
+                "\x06",
+                "\x00\x04\x01\x0cfoo_nif_init", // hidden global function
+                "\x00\x02\x02\x0elocal_nif_init",
+                "\x00\x50\x00\x0cref_nif_init", // explicit undefined function
+                "\x00\x10\x01",                 // implicit undefined name, no string
+                "\x01\x00\x0cdat_nif_init\x00\x00\x04",
+                "\x00\x00\x04\x08nif_init",
+            )
+            .as_bytes(),
+        );
+        let mut names = Vec::new();
+        assert_eq!(scan_wasm_static_nifs(&obj, &mut names), Some(()));
+        assert_eq!(names, ["foo"]);
+        names.clear();
+        let archive = make_ar(&[(b"/", &[0; 8]), (b"//", b"longname/\n"), (b"/0", &obj)]);
+        assert_eq!(scan_wasm_static_nifs(&archive, &mut names), Some(()));
+        assert_eq!(names, ["foo"]);
+    }
+
+    #[test]
+    fn malformed_wasm_nif_objects_do_not_publish_partial_names() {
+        let good = wasm_obj(b"\x01\x00\x00\x01\x0cfoo_nif_init");
+        let bad = wasm_obj(b"\x02\x00\x00\x01\x0cfoo_nif_init\x00\xff\xff\xff\xff\x10");
+        let mut names = Vec::new();
+        assert_eq!(scan_wasm_static_nifs(&bad, &mut names), None);
+        assert!(names.is_empty());
+        for n in 0..good.len() {
+            assert_eq!(scan_wasm_static_nifs(&good[..n], &mut names), None);
+        }
+        let archive = make_ar(&[(b"bad.o/", &bad), (b"good.o/", &good)]);
+        assert_eq!(scan_wasm_static_nifs(&archive, &mut names), None);
+        assert!(names.is_empty());
     }
 
     fn static_nifs(data: &[u8]) -> Vec<String> {

@@ -23,6 +23,7 @@ pub mod wasm;
 
 pub use cabi_scan::{
     link_extra_needs_cabi_wrappers, link_extra_static_nifs, should_emit_cabi_wrappers,
+    wasm_link_extra_static_nifs,
 };
 pub use pipeline::Timings;
 

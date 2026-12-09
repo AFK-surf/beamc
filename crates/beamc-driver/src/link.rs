@@ -721,7 +721,16 @@ pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
             arg.as_encoded_bytes().to_vec()
         });
     }
-    for path in opts.inputs.iter().skip(1).chain(&opts.runtime_libs).chain(&implicit_inputs) {
+    for path in opts.inputs.iter().skip(1) {
+        parts.push(file_identity(path)?);
+        if opts.target.into().is_wasm() {
+            // Static NIF code can change without changing the bundle's library names.
+            let bytes =
+                std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            parts.push(crate::cas::Sha256::digest(&bytes).to_vec());
+        }
+    }
+    for path in opts.runtime_libs.iter().chain(&implicit_inputs) {
         parts.push(file_identity(path)?);
     }
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
@@ -878,6 +887,30 @@ mod tests {
         assert_ne!(rebuilt, key("a", b"object"), "linker program");
         std::fs::remove_file(&runtime).unwrap();
         assert!(link_cache_key(&opts("a"), &config, b"object").is_err());
+    }
+
+    #[test]
+    fn wasm_link_cache_reads_extra_object_contents() {
+        let dir = Scratch::new();
+        let extra = dir.file("static_nif.o");
+        std::fs::write(&extra, b"old").unwrap();
+        let mtime = extra.metadata().unwrap().modified().unwrap();
+        let config = LinkConfig {
+            linker: Some(dir.file("wasm-ld")),
+            ..LinkConfig::default()
+        };
+        let opts = LinkOptions {
+            target: BuildTarget::Wasm32Unknown,
+            inputs: vec![dir.0.join("program.o"), extra.clone()],
+            runtime_libs: vec![dir.file("libbeamrt.a")],
+            output: dir.0.join("program.wasm"),
+            extra_args: vec![],
+        };
+        let before = link_cache_key(&opts, &config, b"object").unwrap();
+        std::fs::write(&extra, b"new").unwrap();
+        std::fs::File::open(&extra).unwrap().set_modified(mtime).unwrap();
+        let after = link_cache_key(&opts, &config, b"object").unwrap();
+        assert_ne!(before, after);
     }
 
     #[test]
