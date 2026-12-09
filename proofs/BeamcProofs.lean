@@ -397,3 +397,5 @@ import BeamcProofs.Sim.BeamToSsa.LiftTupleConstruction
 import BeamcProofs.Sim.BeamToSsa.LiftExceptionClasses
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryHeaderSlice
 import BeamcProofs.Sim.BeamToSsa.LiftMarkerReceive
+import BeamcProofs.Opt.Preserve.Invariant
+import BeamcProofs.Opt.Preserve.DceFacts
