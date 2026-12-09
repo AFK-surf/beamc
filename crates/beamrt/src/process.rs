@@ -21,31 +21,59 @@ use core::mem::offset_of;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::abi_slot::{self, AbiPtr, AbiSlot, AbiUsize};
+
 mod proc_dict;
 pub use proc_dict::ProcDict;
 
 #[repr(C)]
 pub struct ProcessCtx {
-    pub heap_top: *mut u64,
-    pub heap_limit: *mut u64,
-    pub stack_limit: *mut u64,
-    pub sched_os_sp: *mut u8,
+    pub heap_top: AbiPtr<u64>,
+    pub heap_limit: AbiPtr<u64>,
+    pub stack_limit: AbiPtr<u64>,
+    pub sched_os_sp: AbiPtr<u8>,
     pub reds_left: i64,
     pub pid: u64,
     pub exc_class: u64,
     pub exc_reason: u64,
     pub exc_trace: u64,
-    pub catch_sp: *mut u8,
-    pub saved_pc: usize,
-    pub saved_sp: usize,
-    pub scheduler_ptr: *mut u8,
+    pub catch_sp: AbiPtr<u8>,
+    pub saved_pc: AbiUsize,
+    pub saved_sp: AbiUsize,
+    pub scheduler_ptr: AbiPtr<u8>,
     pub x_regs: [u64; abi::CTX_X_REG_COUNT],
     /// `x[16..256]` overflow registers (F2): the bottom `CTX_X_EXTRA_COUNT * 8` bytes of the
     /// process stack reservation, below the stack guard. Never null for a process with a
     /// stack, so compiled code addresses `x[i >= 16]` as `[ctx.x_extra + 8 * (i - 16)]`
     /// without a runtime call; the pages are committed lazily by the kernel, so processes
     /// that never touch `x16+` pay no memory for it.
-    pub x_extra: *mut u64,
+    pub x_extra: AbiPtr<u64>,
+}
+
+impl ProcessCtx {
+    abi_slot::accessors! {
+        heap_top, set_heap_top: *mut u64;
+        heap_limit, set_heap_limit: *mut u64;
+        stack_limit, set_stack_limit: *mut u64;
+        saved_pc, set_saved_pc: usize;
+        saved_sp, set_saved_sp: usize;
+        scheduler_ptr, set_scheduler_ptr: *mut u8;
+    }
+
+    #[inline(always)]
+    pub(crate) fn x_extra(&self) -> *mut u64 {
+        abi_slot::unpack(&self.x_extra)
+    }
+
+    #[inline(always)]
+    pub(crate) fn sched_os_sp(&self) -> *mut u8 {
+        abi_slot::unpack(&self.sched_os_sp)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_catch_sp(&mut self, value: *mut u8) {
+        self.catch_sp = abi_slot::pack(value);
+    }
 }
 
 // Compile-time verification that `ProcessCtx` matches `beamc_core::abi` byte-for-byte.
@@ -222,9 +250,16 @@ pub fn next_heap_size(need: usize) -> usize {
     }
     let mut s = SIZES[SIZES.len() - 1];
     while s < need {
-        s += s / 5;
+        s = s.saturating_add(s / 5);
     }
     s
+}
+
+/// Checks that the rounded minimum can be represented as an allocation size.
+pub(crate) fn min_heap_floor(words: usize) -> Option<usize> {
+    let words = next_heap_size(words);
+    core::alloc::Layout::array::<u64>(words).ok()?;
+    Some(words)
 }
 
 /// Default `min_heap_size` (words), as in OTP.
@@ -429,6 +464,8 @@ pub enum Entry {
     Compiled(usize),
     /// Rust-native process body (runtime services, tests, ports glue).
     Rust(Option<RustBody>),
+    #[doc(hidden)]
+    UserIo(Option<Box<crate::stdio::UserIo>>),
 }
 
 /// A Rust-native process body.
@@ -491,21 +528,21 @@ pub(crate) struct Link {
 pub struct Process {
     pub ctx: ProcessCtx,
     // ---- asm-visible extension ----
-    pub switch_sp: usize,
+    pub switch_sp: AbiUsize,
     pub yield_reason: u64,
     pub ret_val: u64,
-    pub stack_lo: usize,
-    pub stack_hi: usize,
+    pub stack_lo: AbiUsize,
+    pub stack_hi: AbiUsize,
     /// Read by compiled code before inlining a potentially overridden BIF.
     /// This pointer also keeps `cs_regs` 16-byte aligned.
-    pub(crate) nif_modules: &'static [AtomicU64; crate::nif::NIF_MODULE_WORDS],
+    pub(crate) nif_modules: AbiSlot<&'static [AtomicU64; crate::nif::NIF_MODULE_WORDS]>,
     pub cs_regs: [u64; 8],
     /// beamc (OS-stack) calling convention: helper to re-invoke when a suspended process is
     /// resumed, and its saved arguments 1..=3 (argument 0 is always `ctx`).
-    pub resume_fn: usize,
+    pub resume_fn: AbiUsize,
     pub resume_args: [u64; 3],
     /// Set by the owning normal scheduler for the duration of a run slice.
-    pub(crate) fast_mfa_cache: *mut crate::exports::fast_mfa::Cache,
+    pub(crate) fast_mfa_cache: AbiPtr<crate::exports::fast_mfa::Cache>,
     // ---- Rust-only state ----
     /// Resolved `(module, function, arity)` saved when `resolve_call` unwraps `erlang:apply/2,3`
     /// into a trapping/blocking BIF, so resume does not re-parse mutated `x_regs` as `apply`.
@@ -661,6 +698,14 @@ pub unsafe fn cell_from_ctx<'a>(ctx: *mut ProcessCtx) -> &'a ProcCell {
 }
 
 impl Process {
+    abi_slot::accessors! {
+        switch_sp, set_switch_sp: usize;
+        stack_lo, set_stack_lo: usize;
+        stack_hi, set_stack_hi: usize;
+        resume_fn, set_resume_fn: usize;
+        fast_mfa_cache, set_fast_mfa_cache: *mut crate::exports::fast_mfa::Cache;
+    }
+
     pub fn new(id: u64, entry: Entry, min_heap: usize, stack: Stack) -> Self {
         let heap = ProcHeap::new(min_heap.max(MIN_HEAP_SIZE));
         let (top, lim) = (heap.young.start(), heap.young.end());
@@ -668,32 +713,32 @@ impl Process {
         let hi = stack.hi;
         Process {
             ctx: ProcessCtx {
-                heap_top: top,
-                heap_limit: lim,
-                stack_limit: ((hi & !15) - crate::asm_ctx::STACK_INITIAL) as *mut u64,
-                sched_os_sp: core::ptr::null_mut(),
+                heap_top: abi_slot::pack(top),
+                heap_limit: abi_slot::pack(lim),
+                stack_limit: abi_slot::pack(((hi & !15) - crate::asm_ctx::STACK_INITIAL) as *mut u64),
+                sched_os_sp: abi_slot::pack(core::ptr::null_mut()),
                 reds_left: abi::CONTEXT_REDS,
                 pid: Eterm::from_pid(id).0,
                 exc_class: abi::EXC_NONE,
                 exc_reason: Eterm::NIL.0,
                 exc_trace: Eterm::NIL.0,
-                catch_sp: core::ptr::null_mut(),
-                saved_pc: 0,
-                saved_sp: 0,
-                scheduler_ptr: core::ptr::null_mut(),
+                catch_sp: abi_slot::pack(core::ptr::null_mut()),
+                saved_pc: abi_slot::pack(0),
+                saved_sp: abi_slot::pack(0),
+                scheduler_ptr: abi_slot::pack(core::ptr::null_mut()),
                 x_regs: [Eterm::NIL.0; abi::CTX_X_REG_COUNT],
-                x_extra: lo as *mut u64,
+                x_extra: abi_slot::pack(lo as *mut u64),
             },
-            switch_sp: 0,
+            switch_sp: abi_slot::pack(0),
             yield_reason: Y_NONE,
             ret_val: 0,
-            stack_lo: lo,
-            stack_hi: hi,
-            nif_modules: &crate::nif::NIF_MODULES,
+            stack_lo: abi_slot::pack(lo),
+            stack_hi: abi_slot::pack(hi),
+            nif_modules: abi_slot::pack(&crate::nif::NIF_MODULES),
             cs_regs: [0; 8],
-            resume_fn: 0,
+            resume_fn: abi_slot::pack(0),
             resume_args: [0; 3],
-            fast_mfa_cache: core::ptr::null_mut(),
+            fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
             apply_resume: None,
             id,
             heap,
@@ -784,7 +829,7 @@ impl Process {
         unsafe { &(*(self as *const Process as *const ProcCell)).sh }
     }
     pub fn is_rust_native(&self) -> bool {
-        matches!(self.entry, Entry::Rust(_))
+        matches!(self.entry, Entry::Rust(_) | Entry::UserIo(_))
     }
     /// Minimum fragment + overflow backlog (in words) before fragment pressure alone triggers GC.
     /// Small message-passing actors (e.g. default 233-word young heap) otherwise collect every
@@ -818,14 +863,14 @@ impl Process {
 
     /// True when the young heap was exhausted or fragments grew large: GC at the next safe point.
     pub fn gc_wanted(&self) -> bool {
-        std::ptr::eq(self.ctx.heap_limit, self.ctx.heap_top)
-            && self.ctx.heap_limit != self.heap.young.end()
+        std::ptr::eq(self.ctx.heap_limit(), self.ctx.heap_top())
+            && self.ctx.heap_limit() != self.heap.young.end()
             || self.frag_gc_due()
             || self.heap.binary_gc_due()
     }
     /// Words still free in the young heap.
     pub fn heap_free(&self) -> usize {
-        (self.ctx.heap_limit as usize - self.ctx.heap_top as usize) / 8
+        (self.ctx.heap_limit() as usize - self.ctx.heap_top() as usize) / 8
     }
     /// Total words owned by the heap (young capacity + old + fragments).
     pub fn heap_words(&self) -> usize {
@@ -842,7 +887,7 @@ impl Process {
             + heap.overflow.allocated_bytes()
             + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
         let stack_bytes = self.stack.as_ref().map_or(0, |stack| {
-            stack.hi.saturating_sub(self.ctx.stack_limit as usize)
+            stack.hi.saturating_sub(self.ctx.stack_limit() as usize)
         });
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
             + self.mbox.allocated_bytes()
@@ -854,7 +899,7 @@ impl Process {
         self.heap.attach_frag(frag);
         if self.frag_gc_due() || self.heap.binary_gc_due() {
             // Force compiled code into `beamrt_gc_alloc` at its next allocation.
-            self.ctx.heap_limit = self.ctx.heap_top;
+            self.ctx.set_heap_limit(self.ctx.heap_top());
         }
     }
     /// x register `i` (`0..CTX_X_MAX_ARGS`); registers `>= 16` live in `ctx.x_extra`.
@@ -881,7 +926,7 @@ impl Process {
             return Eterm(self.ctx.x_regs[i]);
         }
         assert!(i < abi::CTX_X_MAX_ARGS, "x register {i} out of range");
-        unsafe { Eterm(*self.ctx.x_extra.add(i - abi::CTX_X_REG_COUNT)) }
+        unsafe { Eterm(*self.ctx.x_extra().add(i - abi::CTX_X_REG_COUNT)) }
     }
     /// Slow path of [`Process::set_x`] for overflow registers.
     pub fn set_x_at(&mut self, i: usize, t: Eterm) {
@@ -893,30 +938,30 @@ impl Process {
     }
     /// The `x[16..256]` overflow registers (`ctx.x_extra`, see [`ProcessCtx::x_extra`]).
     pub fn x_extra(&mut self) -> &mut [u64; abi::CTX_X_EXTRA_COUNT] {
-        assert!(!self.ctx.x_extra.is_null(), "process without x_extra");
-        unsafe { &mut *(self.ctx.x_extra as *mut [u64; abi::CTX_X_EXTRA_COUNT]) }
+        assert!(!self.ctx.x_extra().is_null(), "process without x_extra");
+        unsafe { &mut *(self.ctx.x_extra() as *mut [u64; abi::CTX_X_EXTRA_COUNT]) }
     }
 }
 
 impl TermAlloc for Process {
     #[inline]
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
-        let top = self.ctx.heap_top;
-        let avail = (self.ctx.heap_limit as usize - top as usize) / 8;
+        let top = self.ctx.heap_top();
+        let avail = (self.ctx.heap_limit() as usize - top as usize) / 8;
         if words <= avail {
-            self.ctx.heap_top = unsafe { top.add(words) };
+            self.ctx.set_heap_top(unsafe { top.add(words) });
             return top;
         }
         // Young heap full: allocate in an overflow fragment (never GC inside Rust code);
         // pull the limit down so compiled code enters `beamrt_gc_alloc` next time.
-        self.ctx.heap_limit = self.ctx.heap_top;
+        self.ctx.set_heap_limit(self.ctx.heap_top());
         self.heap.overflow.alloc_words(words)
     }
     fn track_offheap(&mut self, obj: *mut u64) {
         self.heap.mso.push(obj);
         self.heap.charge_binary(obj);
         if self.heap.binary_gc_due() {
-            self.ctx.heap_limit = self.ctx.heap_top;
+            self.ctx.set_heap_limit(self.ctx.heap_top());
         }
     }
 }
@@ -1000,11 +1045,9 @@ impl Proc {
     /// Full-precision GC (roots: x registers, root stack, dictionary).
     pub fn gc(&mut self, major: bool) {
         let p = self.process();
-        p.ctx.saved_pc = 0;
+        p.ctx.set_saved_pc(0);
         crate::gc::collect(p, 0, major);
-        if p.pending_exit.is_some() {
-            crate::scheduler::die_now(p);
-        }
+        self.check_kill();
     }
     /// GC only when the heap asked for one.
     pub fn gc_if_needed(&mut self) {
@@ -1038,8 +1081,9 @@ impl Proc {
         }
     }
     pub(crate) fn check_kill(&mut self) {
-        if self.process().pending_exit.is_some() {
-            crate::scheduler::die_now(self.process());
+        let p = self.process();
+        if p.pending_exit.is_some() {
+            crate::scheduler::die_now(p);
         }
     }
 

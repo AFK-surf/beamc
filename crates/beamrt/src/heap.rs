@@ -17,12 +17,14 @@ use beamc_core::abi;
 use beamc_core::abi_names::term_layout::{
     REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
 };
-use std::alloc::{alloc, dealloc, Layout};
+use std::alloc::Layout;
+use crate::sys::memory;
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use crate::sys::clock::Instant;
+use std::time::Duration;
 
 /// Raw, uninitialised, 8-byte aligned block of `words` machine words.
 pub struct Block {
@@ -64,31 +66,7 @@ const FRAG_POOL_MAX_WORDS: usize = 256;
 impl BlockAllocation {
     fn new(words: usize) -> Self {
         let layout = Layout::array::<u64>(words).expect("heap block too large");
-        // SAFETY: the layout is nonzero and anonymous mappings require no descriptor.
-        let ptr: *mut u64 = unsafe {
-            if words >= POOL_MIN_WORDS {
-                let mapped = libc::mmap(
-                    std::ptr::null_mut(),
-                    layout.size(),
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                    -1,
-                    0,
-                );
-                if mapped == libc::MAP_FAILED {
-                    std::alloc::handle_alloc_error(layout);
-                }
-                // Sparse heaps can fault in 2 MiB pages on Linux hosts with THP enabled.
-                #[cfg(target_os = "linux")]
-                libc::madvise(mapped, layout.size(), libc::MADV_NOHUGEPAGE);
-                mapped.cast()
-            } else {
-                alloc(layout).cast()
-            }
-        };
-        if ptr.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
+        let ptr = memory::alloc_block(layout, words >= POOL_MIN_WORDS);
         crate::alloc_info::carrier_new(words * 8, words >= POOL_MIN_WORDS);
         Self { ptr, words }
     }
@@ -101,14 +79,7 @@ impl Drop for BlockAllocation {
         }
         let layout = Layout::array::<u64>(self.words).expect("layout");
         // SAFETY: this allocation uniquely owns the buffer created with this layout.
-        unsafe {
-            if self.words >= POOL_MIN_WORDS {
-                let result = libc::munmap(self.ptr.cast(), layout.size());
-                debug_assert_eq!(result, 0);
-            } else {
-                dealloc(self.ptr.cast(), layout);
-            }
-        }
+        unsafe { memory::free_block(self.ptr, layout, self.words >= POOL_MIN_WORDS) };
     }
 }
 
@@ -543,21 +514,9 @@ impl Block {
         if words >= old_words {
             return;
         }
-        // SAFETY: a positive POSIX page size rounds within the valid allocation extent.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if page <= 0 {
-            return;
-        }
-        let page = page as usize;
-        let retained = (words * 8).div_ceil(page) * page;
-        let size = (old_words * 8).div_ceil(page) * page;
-        // SAFETY: the caller keeps every live word in the retained prefix, and this
-        // Block uniquely owns an anonymous mapping of size rounded up to a page.
-        if retained < size
-            && unsafe {
-                libc::munmap(self.start().cast::<u8>().add(retained).cast(), size - retained)
-            } == 0
-        {
+        // SAFETY: the caller keeps every live word in the prefix and this Block
+        // uniquely owns the mapping.
+        if unsafe { memory::shrink_block(self.start(), old_words * 8, words * 8) } {
             let delta = (words as i64 - old_words as i64) * 8;
             crate::alloc_info::block_resized(delta, true);
             self.allocation.words = words;
@@ -652,6 +611,7 @@ struct CompactFragMso(*mut u64);
 
 const COMPACT_MSO_MANY_TAG: usize = 1;
 
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(core::mem::size_of::<CompactFragMso>() == 8);
     assert!(core::mem::align_of::<CompactFragMso>() == 8);
@@ -827,6 +787,12 @@ struct MbufHeader {
 const MBUF_HDR_WORDS: usize = core::mem::size_of::<MbufHeader>() / core::mem::size_of::<u64>();
 
 const _: () = {
+    assert!(core::mem::align_of::<MbufHeader>() <= core::mem::align_of::<u64>());
+    assert!(core::mem::size_of::<MbufHeader>().is_multiple_of(core::mem::size_of::<u64>()));
+};
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
     assert!(core::mem::size_of::<MbufHeader>() == 24);
     assert!(core::mem::align_of::<MbufHeader>() == 8);
     assert!(MBUF_HDR_WORDS == 3);
@@ -895,6 +861,7 @@ pub struct HeapFrag {
     tail: *mut MbufHeader,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(core::mem::size_of::<HeapFrag>() == 8);
     assert!(core::mem::size_of::<OwnedTerm>() == 16);
@@ -1537,7 +1504,7 @@ pub(crate) unsafe fn refc_binary_info(obj: *const u64) -> Option<(usize, usize, 
     }
     let oh = offheap_of_with_subtag(obj, abi::HDR_REFC_BIN);
     let size = Eterm::make_boxed(obj).word(0) as usize;
-    Some((oh as usize, size, (*oh).refc.load(Ordering::Relaxed)))
+    Some((oh as usize, size, (*oh).refc().load(Ordering::Relaxed)))
 }
 
 /// Increments an off-heap reference count.
@@ -1545,7 +1512,7 @@ pub(crate) unsafe fn refc_binary_info(obj: *const u64) -> Option<(usize, usize, 
 /// # Safety
 /// `oh` must be a live off-heap object.
 pub unsafe fn offheap_incref(oh: *mut OffHeapHeader) {
-    (*oh).refc.fetch_add(1, Ordering::Relaxed);
+    (*oh).refc().fetch_add(1, Ordering::Relaxed);
 }
 
 /// Decrements an off-heap reference count, destroying the object at zero.
@@ -1553,9 +1520,9 @@ pub unsafe fn offheap_incref(oh: *mut OffHeapHeader) {
 /// # Safety
 /// `oh` must be a live off-heap object and the caller must own one reference.
 pub unsafe fn offheap_decref(oh: *mut OffHeapHeader) {
-    if (*oh).refc.fetch_sub(1, Ordering::Release) == 1 {
+    if (*oh).refc().fetch_sub(1, Ordering::Release) == 1 {
         std::sync::atomic::fence(Ordering::Acquire);
-        ((*oh).destroy)(oh);
+        OffHeapHeader::destroy(oh);
     }
 }
 
@@ -2033,7 +2000,7 @@ pub(crate) fn make_fun_from_x(
         let dest = p.add(2);
         core::ptr::copy_nonoverlapping(process.ctx.x_regs.as_ptr(), dest, inline);
         if nfree > inline {
-            core::ptr::copy_nonoverlapping(process.ctx.x_extra, dest.add(inline), nfree - inline);
+            core::ptr::copy_nonoverlapping(process.ctx.x_extra(), dest.add(inline), nfree - inline);
         }
     }
     Eterm::make_boxed(p)
@@ -3323,9 +3290,9 @@ mod tests {
         assert_ne!(c.0, l.0);
         assert_eq!(format!("{c}"), "[{1,1.5,<<7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7>>},<<\"hi\">>,3]");
         let rc = unsafe { offheap_of(bin.boxed_ptr()) };
-        assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 2);
+        assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 2);
         drop(frag);
-        assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+        assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 1);
     }
 
     #[test]
@@ -3435,7 +3402,7 @@ mod tests {
         let binary = make_binary(&mut source, &[0x42; 256]);
         let root = make_tuple(&mut source, &[resource, binary, resource, binary]);
         let headers = [resource, binary].map(|t| unsafe { offheap_of(t.boxed_ptr()) });
-        let refcounts = || headers.map(|h| unsafe { (*h).refc.load(Ordering::Relaxed) });
+        let refcounts = || headers.map(|h| unsafe { (*h).refc().load(Ordering::Relaxed) });
         assert_eq!(refcounts(), [1, 1]);
 
         let copy = copy_term(root, &mut dest);
@@ -3485,7 +3452,7 @@ mod tests {
         unsafe { offheap_incref(header) };
         crate::gc::collect(&mut p, 0, false);
         assert!(p.heap.mso.is_empty() && p.heap.old_mso.is_empty());
-        assert_eq!(unsafe { (*header).refc.load(Ordering::Relaxed) }, 1);
+        assert_eq!(unsafe { (*header).refc().load(Ordering::Relaxed) }, 1);
         assert!(!p.heap.binary_gc_due());
         unsafe { offheap_decref(header) };
     }
@@ -3573,7 +3540,7 @@ mod tests {
         let mut src = HeapFrag::new();
         let big = make_binary(&mut src, &[0x5au8; 128]);
         let rc = unsafe { offheap_of(big.boxed_ptr()) };
-        assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+        assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 1);
 
         // Exercise every inline arity (`n = 1..=8`) plus bulk (`n = 9..=13`) through both
         // `plan_fragment_copy` (`copy_to_frag`) and `copy_shallow` (`copy_term`).
@@ -3594,17 +3561,17 @@ mod tests {
             assert!(term::eq_exact(pair, frag_copy));
             assert_eq!(frag.used_words(), size_of_term(pair));
             let expected_rc = if arity > 0 { 2 } else { 1 };
-            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, expected_rc);
+            assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, expected_rc);
             drop(frag);
-            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+            assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 1);
 
             let mut dst = HeapFrag::new();
             let direct_copy = copy_term(pair, &mut dst);
             assert!(term::eq_exact(pair, direct_copy));
             assert_eq!(dst.used_words(), size_of_term(pair));
-            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, expected_rc);
+            assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, expected_rc);
             drop(dst);
-            assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+            assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 1);
         }
     }
 
@@ -3626,7 +3593,7 @@ mod tests {
             rc_a = unsafe { offheap_of(bin_a.boxed_ptr()).cast::<RcBinary>() };
             assert_eq!(unsafe { (*rc_a).owner }, binary::BlobOwner::Inline);
             assert_eq!(
-                unsafe { (*rc_a).data as usize },
+                unsafe { (*rc_a).data() as usize },
                 rc_a as usize + core::mem::size_of::<RcBinary>()
             );
             assert_eq!(binary::as_bytes(bin_a), Some(payload_a.as_slice()));

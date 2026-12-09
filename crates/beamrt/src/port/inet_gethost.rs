@@ -292,7 +292,7 @@ type Reply = dyn Fn(Vec<u8>) + Send + Sync;
 type Spawn = dyn Fn(Arc<Shared>) -> std::io::Result<()> + Send;
 
 fn spawn_worker(shared: Arc<Shared>) -> std::io::Result<()> {
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("beamrt-inet-gethost".into())
         .spawn(move || work(&shared))
         .map(drop)

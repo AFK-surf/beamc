@@ -44,7 +44,7 @@ pub struct Eterm(pub u64);
 pub struct FunEntry {
     /// Boxed entry: `extern "C" fn(*mut ProcessCtx) -> u64`; arguments in `x_regs[0..arity]`,
     /// free variables in `x_regs[arity..arity + num_free]`.
-    pub code: usize,
+    pub code: crate::abi_slot::AbiUsize,
     /// Module atom term.
     pub module: u64,
     /// Lifted lambda function-name atom term.
@@ -54,6 +54,13 @@ pub struct FunEntry {
     pub num_free: u32,
     pub index: u32,
     pub uniq: u32,
+}
+
+impl FunEntry {
+    #[inline(always)]
+    pub(crate) fn code(&self) -> usize {
+        crate::abi_slot::unpack(&self.code)
+    }
 }
 
 const _: () = assert!(
@@ -88,9 +95,29 @@ pub(crate) mod export_fun_layout {
 /// Placed first in the object so the GC can release any of them uniformly.
 #[repr(C)]
 pub struct OffHeapHeader {
-    pub refc: core::sync::atomic::AtomicUsize,
+    pub refc: crate::abi_slot::AbiSlot<core::sync::atomic::AtomicUsize>,
     /// Called once when `refc` drops to zero.
-    pub destroy: unsafe fn(*mut OffHeapHeader),
+    pub destroy: crate::abi_slot::AbiSlot<unsafe fn(*mut OffHeapHeader)>,
+}
+
+impl OffHeapHeader {
+    pub(crate) const fn new(destroy: unsafe fn(*mut Self)) -> Self {
+        Self {
+            refc: crate::abi_slot::pack(core::sync::atomic::AtomicUsize::new(1)),
+            destroy: crate::abi_slot::pack(destroy),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn refc(&self) -> &core::sync::atomic::AtomicUsize {
+        crate::abi_slot::as_ref(&self.refc)
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn destroy(ptr: *mut Self) {
+        let destroy = crate::abi_slot::unpack(&(*ptr).destroy);
+        destroy(ptr);
+    }
 }
 
 /// Erlang term-order classes (`number < atom < reference < fun < port < pid < tuple <
@@ -2907,7 +2934,7 @@ pub(crate) mod tests {
 
         // 4. Local closure precedes external fun in both `cmp` and `cmp_exact`.
         let entry = FunEntry {
-            code: 0,
+            code: crate::abi_slot::pack(0),
             arity: 1,
             num_free: 0,
             module: Eterm::from_atom(atom::intern("lists")).0,

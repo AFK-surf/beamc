@@ -393,7 +393,7 @@ impl<A: TermAlloc> TermHeap<A> {
         } else {
             let blob = BinBlob::alloc(size)?;
             // SAFETY: fresh blob.
-            let data = unsafe { (*blob).data };
+            let data = unsafe { (*blob).data() };
             Some((self.refc_binary_owned(blob, data, size), data))
         }
     }
@@ -403,7 +403,7 @@ impl<A: TermAlloc> TermHeap<A> {
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn refc_binary_owned(&mut self, blob: *mut BinBlob, data: *const u8, size: usize) -> Term {
         // SAFETY: `blob` is a live `RcBinary` whose ownership transfers to this heap.
-        let (base, full_len) = unsafe { ((*blob).data as *const u8, (*blob).len) };
+        let (base, full_len) = unsafe { ((*blob).data() as *const u8, (*blob).len()) };
         if data == base {
             rt_heap::make_refc_binary(self, blob, size).0
         } else {
@@ -441,12 +441,12 @@ impl<A: TermAlloc> TermHeap<A> {
     }
 
     /// A bitstring with `bits` total bits (`bytes.len() == ceil(bits/8)`).
-    pub fn bitstring(&mut self, bytes: &[u8], bits: usize) -> Term {
+    pub fn bitstring(&mut self, bytes: &[u8], bits: u64) -> Term {
         let bin = self.binary(bytes);
-        if bits == bytes.len() * 8 {
+        if whole_binary(bytes.len(), bits) {
             return bin;
         }
-        rt_heap::make_sub_binary(self, Eterm(bin), 0, bits as u64).0
+        rt_heap::make_sub_binary(self, Eterm(bin), 0, bits).0
     }
 
     /// Slices `bin` (a byte-aligned binary term) to `[pos, pos+len)`.
@@ -792,8 +792,21 @@ pub fn view<'a>(t: Term) -> View<'a> {
     }
 }
 
+fn whole_binary(bytes: usize, bits: u64) -> bool {
+    (bytes as u64).checked_mul(8) == Some(bits)
+}
+
+#[cfg(test)]
+#[test]
+fn binary_bit_lengths_cross_the_32_bit_boundary() {
+    let bytes = 1usize << 29;
+    assert!(whole_binary(bytes, 1 << 32));
+    assert!(!whole_binary(bytes, 0));
+    assert!(!whole_binary(bytes, (1 << 32) - 1));
+}
+
 /// Byte data + bit size of a byte-offset-aligned bitstring term.
-pub fn binary_data(t: Term) -> Option<(*const u8, usize)> {
+pub fn binary_data(t: Term) -> Option<(*const u8, u64)> {
     let e = Eterm(t);
     if !e.is_bitstring() {
         return None;
@@ -808,7 +821,7 @@ pub fn binary_data(t: Term) -> Option<(*const u8, usize)> {
     } else {
         unsafe { base.add((off / 8) as usize) }
     };
-    Some((ptr, bits as usize))
+    Some((ptr, bits))
 }
 
 /// Byte slice of a byte-aligned binary term.

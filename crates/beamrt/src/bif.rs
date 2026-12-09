@@ -26,6 +26,8 @@ pub const EXC_TRAP: u64 = 0x7F;
 pub const EXC_HIBERNATE: u64 = 0x7E;
 pub(crate) const EXC_WAIT: u64 = 0x7D;
 pub(crate) const EXC_FALLBACK: u64 = 0x7C;
+#[cfg(target_arch = "wasm32")]
+pub(crate) const EXC_KILL: u64 = 0x7B;
 
 const _: () = {
     assert!(EXC_TRAP != EXC_HIBERNATE);
@@ -352,10 +354,9 @@ fn bool_arg(t: Eterm) -> Result<bool, Exc> {
     }
 }
 
-fn as_usize(t: Eterm) -> Result<usize, Exc> {
+pub(crate) fn as_usize(t: Eterm) -> Result<usize, Exc> {
     t.as_small()
-        .filter(|v| *v >= 0)
-        .map(|v| v as usize)
+        .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(Exc::badarg)
 }
 
@@ -806,8 +807,8 @@ fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
     // Fast path: write cons cells directly onto the young heap without per-element
     // `make_cons` / `budget_chunk` calls; fall through to the overflow/trapping loop
     // only when young space runs low.
-    let mut top = p.ctx.heap_top;
-    let limit = p.ctx.heap_limit;
+    let mut top = p.ctx.heap_top();
+    let limit = p.ctx.heap_limit();
     while st.cur.is_cons() && (limit as usize).saturating_sub(top as usize) >= 16 {
         let cell = top;
         // SAFETY: `limit - top >= 16` guarantees two writable words on the young heap.
@@ -820,14 +821,14 @@ fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
         st.cur = st.cur.tail();
         steps += 1;
         if steps.is_multiple_of(ELEMS_PER_RED) {
-            p.ctx.heap_top = top;
+            p.ctx.set_heap_top(top);
             charge(p, 1);
             if p.ctx.reds_left <= 0 && st.cur.is_cons() {
                 return Err(set_trap(p, BIF_REVERSE, st));
             }
         }
     }
-    p.ctx.heap_top = top;
+    p.ctx.set_heap_top(top);
     while st.cur.is_cons() {
         st.acc = heap::make_cons(p, st.cur.head(), st.acc);
         st.cur = st.cur.tail();
@@ -1536,8 +1537,8 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
         as usize;
     let limit = INLINE_IOLIST_STEPS.min(reductions * ELEMS_PER_RED - 1);
 
-    let top = p.ctx.heap_top;
-    let limit_ptr = p.ctx.heap_limit;
+    let top = p.ctx.heap_top();
+    let limit_ptr = p.ctx.heap_limit();
     let avail_words = if top <= limit_ptr {
         (limit_ptr as usize - top as usize) / 8
     } else {
@@ -1571,7 +1572,7 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
         }
         let term = unsafe {
             let (term, total_words) = crate::binary::commit_heap_binary(top, len);
-            p.ctx.heap_top = top.add(total_words);
+            p.ctx.set_heap_top(top.add(total_words));
             term
         };
         return Ok(term);
@@ -2179,7 +2180,13 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     scheduler::send_exit_signal(p.pid(), target, reason, priority, legacy);
     if legacy && target == p.pid() && (!p.trap_exit || reason == Eterm::KILL) {
         scheduler::fetch_signals(p);
+        #[cfg(not(target_arch = "wasm32"))]
         scheduler::die_now(p);
+        #[cfg(target_arch = "wasm32")]
+        {
+            scheduler::mark_exit(p);
+            return Err(Exc { class: EXC_KILL, reason: Eterm::NIL });
+        }
     }
     Ok(Eterm::TRUE)
 }
@@ -2228,8 +2235,8 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Ok(crate::process::Priority::from_u8(old).atom());
     }
     if flag == crate::atom!("fullsweep_after") {
-        let n = as_usize(a[1])?;
-        let old = std::mem::replace(&mut p.heap.fullsweep_after, n.min(u32::MAX as usize) as u32);
+        let n = a[1].as_small().filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
+        let old = std::mem::replace(&mut p.heap.fullsweep_after, u32::try_from(n).unwrap_or(u32::MAX));
         return Ok(heap::make_uint(p, u64::from(old)));
     }
     if flag == crate::atom!("max_heap_size") {
@@ -2237,7 +2244,7 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if flag == crate::atom!("min_heap_size") {
         let n = as_usize(a[1])?;
-        let new_min = crate::process::next_heap_size(n);
+        let new_min = crate::process::min_heap_floor(n).ok_or_else(Exc::badarg)?;
         if p.max_heap.size() != 0 && new_min > p.max_heap.size() {
             return Err(Exc::badarg());
         }
@@ -2251,7 +2258,7 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         let min = crate::process::binary_heap_floor(as_usize(a[1])?);
         let old = p.heap.set_binary_heap_floor(min);
         if p.heap.binary_gc_due() {
-            p.ctx.heap_limit = p.ctx.heap_top;
+            p.ctx.set_heap_limit(p.ctx.heap_top());
         }
         return Ok(heap::make_uint(p, old as u64));
     }
@@ -2330,13 +2337,19 @@ fn timer_dest(a: Eterm) -> Result<Eterm, Exc> {
     }
 }
 pub(crate) fn b_send_after(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ms = as_usize(a[0])? as u64;
+    let ms = a[0]
+        .as_small()
+        .and_then(|ms| u64::try_from(ms).ok())
+        .ok_or_else(Exc::badarg)?;
     let dest = timer_dest(a[1])?;
     let tref = scheduler::send_after(ms, dest, OwnedTerm::copy_of(a[2]));
     Ok(heap::make_ref(p, tref, 0))
 }
 pub(crate) fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ms = as_usize(a[0])? as u64;
+    let ms = a[0]
+        .as_small()
+        .and_then(|ms| u64::try_from(ms).ok())
+        .ok_or_else(Exc::badarg)?;
     let dest = timer_dest(a[1])?;
     let tref = scheduler::new_ref_id();
     // {timeout, TRef, Msg}: the ref must be known before scheduling.
@@ -2372,15 +2385,15 @@ fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let ns = crate::sys::clock::SystemTime::now()
+        .duration_since(crate::sys::clock::UNIX_EPOCH)
         .map(|d| d.as_nanos() as i128)
         .unwrap_or(0);
     crate::bif_apps::native_time_in(p, ns, a.first().copied())
 }
 fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let us = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let us = crate::sys::clock::SystemTime::now()
+        .duration_since(crate::sys::clock::UNIX_EPOCH)
         .map(|d| d.as_micros())
         .unwrap_or(0) as i64;
     Ok(heap::make_tuple(
@@ -2410,7 +2423,7 @@ fn request_gc(p: &mut Process, major: bool) -> BifResult {
     if major {
         p.heap.minor_since_major = p.heap.fullsweep_after;
     }
-    p.ctx.heap_limit = p.ctx.heap_top;
+    p.ctx.set_heap_limit(p.ctx.heap_top());
     Ok(Eterm::TRUE)
 }
 fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -2488,7 +2501,7 @@ fn b_load_nif(p: &mut Process, a: &[Eterm]) -> BifResult {
     let Some(path) = path_text(a[0]) else {
         return Err(Exc::badarg());
     };
-    let Some(module) = crate::program::module_at(p.ctx.saved_pc) else {
+    let Some(module) = crate::program::module_at(p.ctx.saved_pc()) else {
         return Err(Exc::badarg());
     };
     let mname = atom::name(module.atom_id()).unwrap_or("").to_owned();
@@ -2871,7 +2884,7 @@ fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
 /// CPU availability is fixed for the life of the runtime, like its scheduler set.
 pub(crate) fn logical_cpus() -> usize {
     static LOGICAL_CPUS: OnceLock<usize> = OnceLock::new();
-    *LOGICAL_CPUS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+    *LOGICAL_CPUS.get_or_init(|| crate::sys::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 /// The runtime uses one shared kernel poll set.
@@ -3325,10 +3338,16 @@ fn b_binary_copy(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let times = match a.get(1) {
-        Some(t) => t.as_small().filter(|v| *v >= 0).ok_or_else(Exc::badarg)? as usize,
+        Some(t) => as_usize(*t)?,
         None => 1,
     };
     let bytes = crate::binary::borrow_or_pack(a[0]);
+    if bytes.is_empty() || times == 0 {
+        return Ok(heap::make_binary(p, &[]));
+    }
+    if bytes.len().checked_mul(times).is_none_or(|len| len > isize::MAX as usize) {
+        return Err(Exc::system_limit());
+    }
     Ok(heap::make_binary_from_vec(p, bytes.repeat(times)))
 }
 /// `erlang:raise(Class, Reason, Stacktrace)`: raises (`badarg` for an invalid class).
@@ -3649,9 +3668,13 @@ static LINKED_FAMILIES: std::sync::LazyLock<Mutex<Vec<&'static BifFamily>>> =
 /// program descriptor lists before running any code; adding a family later rebuilds the
 /// index and invalidates cached call resolutions.
 pub fn link_bif_families(families: &[&'static BifFamily]) {
+    link_bif_families_iter(families.iter().copied());
+}
+
+pub(crate) fn link_bif_families_iter(families: impl IntoIterator<Item = &'static BifFamily>) {
     let mut linked = LINKED_FAMILIES.lock().unwrap_or_else(|e| e.into_inner());
     let before = linked.len();
-    for &family in families {
+    for family in families {
         if !linked.iter().any(|f| core::ptr::eq(*f, family)) {
             linked.push(family);
         }
@@ -4233,6 +4256,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn erl_integer_to_usize_never_wraps() {
+        let value = (1i64 << 32) + 1;
+        let term = Eterm::small(value);
+        assert_eq!(as_usize(term), usize::try_from(value).map_err(|_| Exc::badarg()));
+        assert_eq!(as_usize(Eterm::small(-1)), Err(Exc::badarg()));
+        let outcome = crate::scheduler::spawn_and_wait(
+            move |h| {
+                let tuple = h.tuple(&[Eterm::OK]);
+                assert_eq!(b_element(h.process(), &[term, tuple]), Err(Exc::badarg()));
+                let empty = h.binary(&[]);
+                let n = Eterm::small(1i64 << 40);
+                if usize::BITS == 32 {
+                    assert_eq!(b_binary_copy(h.process(), &[empty, n]), Err(Exc::badarg()));
+                } else {
+                    let result = b_binary_copy(h.process(), &[empty, n]).unwrap();
+                    assert_eq!(crate::binary::as_bytes(result), Some(&[][..]));
+                }
+                let data = h.binary(&[0; 32]);
+                let max_small = Eterm::small(i64::MAX >> abi::SMALL_SHIFT);
+                let exc = b_binary_copy(h.process(), &[data, max_small]).unwrap_err();
+                assert_eq!(exc, if usize::BITS == 32 { Exc::badarg() } else { Exc::system_limit() });
+            },
+            Default::default(),
+        );
+        assert_eq!(outcome.term, Eterm::NORMAL);
+    }
+
+    #[test]
     fn bif_index_matches_all_registry_entries() {
         link_all_bif_families();
         for (i, entry) in registered().iter().enumerate() {
@@ -4536,8 +4587,8 @@ mod tests {
             let iolist = heap::make_list(&mut p, &[bin]);
             // Poison uncommitted nursery scratch right before the direct-to-nursery call so
             // trailing-padding zeroing and exact heap_top advancement are verified.
-            let top_before = p.ctx.heap_top;
-            let limit = p.ctx.heap_limit;
+            let top_before = p.ctx.heap_top();
+            let limit = p.ctx.heap_limit();
             assert!(
                 top_before < limit && (limit as usize - top_before as usize) >= SMALL_IOLIST_WORDS * 8,
                 "nursery must have room for direct-to-nursery test"
@@ -4551,7 +4602,7 @@ mod tests {
                 assert_eq!(out.subtag(), abi::HDR_HEAP_BIN);
                 let words = chunk_len.div_ceil(8);
                 assert_eq!(
-                    p.ctx.heap_top,
+                    p.ctx.heap_top(),
                     unsafe { top_before.add(2 + words) },
                     "direct-to-nursery fast path must advance heap_top by exactly 2 + ceil(len/8) words"
                 );
@@ -4618,9 +4669,9 @@ mod tests {
 
         // 5. Mid-walk badarg must not advance heap_top.
         let bad_mid = heap::make_list(&mut p, &[a, Eterm::small(256)]);
-        let top_before = p.ctx.heap_top;
+        let top_before = p.ctx.heap_top();
         assert_eq!(b_iolist_to_binary(&mut p, &[bad_mid]), Err(Exc::badarg()));
-        assert_eq!(p.ctx.heap_top, top_before);
+        assert_eq!(p.ctx.heap_top(), top_before);
 
         // 6. Nursery nearly full (< SMALL_IOLIST_WORDS) falls back cleanly.
         let mut p2 = Process::new(
@@ -4632,12 +4683,12 @@ mod tests {
         let a2 = heap::make_binary(&mut p2, b"ab");
         let b2 = heap::make_binary(&mut p2, b"cd");
         let small_io = heap::make_list(&mut p2, &[a2, b2]);
-        let saved_limit = p2.ctx.heap_limit;
-        assert!((saved_limit as usize - p2.ctx.heap_top as usize) >= 4 * 8);
-        p2.ctx.heap_limit = unsafe { p2.ctx.heap_top.add(4) };
+        let saved_limit = p2.ctx.heap_limit();
+        assert!((saved_limit as usize - p2.ctx.heap_top() as usize) >= 4 * 8);
+        p2.ctx.set_heap_limit(unsafe { p2.ctx.heap_top().add(4) });
         let out = b_iolist_to_binary(&mut p2, &[small_io]).expect("low-nursery fallback");
         assert_eq!(crate::binary::as_bytes(out), Some(&b"abcd"[..]));
-        p2.ctx.heap_limit = saved_limit;
+        p2.ctx.set_heap_limit(saved_limit);
     }
 
     #[test]

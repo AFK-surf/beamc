@@ -707,8 +707,8 @@ pub fn erts_internal_ets_lookup_binary_info(p: &mut Process, x: &[Eterm]) -> Bif
                 let (id, size, refc) = unsafe {
                     (
                         rc as u64,
-                        (*rc).len as u64,
-                        (*rc).hdr.refc.load(core::sync::atomic::Ordering::Relaxed) as u64,
+                        (*rc).len() as u64,
+                        (*rc).hdr.refc().load(core::sync::atomic::Ordering::Relaxed) as u64,
                     )
                 };
                 let id_t = heap::make_int_i128(p, i128::from(id));
@@ -1319,10 +1319,12 @@ fn part_range(n: usize, pos: Eterm, len: Eterm) -> Result<(usize, usize), Exc> {
     } else {
         (pos + len, pos)
     };
-    if s < 0 || e < s || e as usize > n {
+    let start = usize::try_from(s).map_err(|_| Exc::badarg())?;
+    let end = usize::try_from(e).map_err(|_| Exc::badarg())?;
+    if start > end || end > n {
         return Err(Exc::badarg());
     }
-    Ok((s as usize, e as usize))
+    Ok((start, end))
 }
 
 /// Leftmost-longest matcher for several patterns: candidate positions are found by the
@@ -2565,6 +2567,12 @@ pub fn erts_internal_cmp_term(_: &mut Process, x: &[Eterm]) -> BifResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_part_rejects_non_addressable_end() {
+        assert_eq!(part_range(4, Eterm::small(0), Eterm::small(1 << 32)), Err(Exc::badarg()));
+        assert_eq!(part_range(4, Eterm::small(3), Eterm::small(-2)), Ok((1, 3)));
+    }
 
     #[test]
     fn math_bignum_out_of_f64_range_is_badarith() {

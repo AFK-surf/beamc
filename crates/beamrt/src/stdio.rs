@@ -17,7 +17,7 @@
 
 use crate::bif::{self, BifResult, Exc};
 use crate::heap;
-use crate::process::{Proc, Process};
+use crate::process::{self, Entry, Process, ProcessCtx};
 use crate::scheduler;
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -29,15 +29,7 @@ static USER: OnceLock<Eterm> = OnceLock::new();
 /// The `user` I/O server (started on first use).
 pub fn user_pid() -> Eterm {
     *USER.get_or_init(|| {
-        let pid = scheduler::spawn_rust(
-            user_server,
-            scheduler::SpawnOpts {
-                stack_reserve: crate::exports::COMPILED_STACK_RESERVE,
-                ..Default::default()
-            },
-            None,
-        );
-        scheduler::set_system_process(pid);
+        let pid = scheduler::spawn_user_io();
         scheduler::register_name(crate::atom!("user"), pid);
         pid
     })
@@ -109,111 +101,476 @@ pub fn printable_range(_: &mut Process, _: &[Eterm]) -> BifResult {
 // The server
 // ------------------------------------------------------------------------------------------
 
-struct Io {
+/// State owned by the `user` process. All movable terms that span actions
+/// are in `Process::roots` or the published x registers.
+#[doc(hidden)]
+pub struct UserIo {
     binary: bool,
     unicode: bool,
-    /// Unconsumed input is `inbuf[inpos..]`: requests advance `inpos` instead of shifting the
-    /// buffer (a line at a time from a 64 KiB read was a quadratic memmove); the consumed
-    /// prefix is dropped once per read, in [`stdin_msg`].
+    /// Unconsumed input is `inbuf[inpos..]`. Drop the consumed prefix once per read.
     inbuf: Vec<u8>,
     inpos: usize,
     eof: bool,
     stdin: Option<Eterm>,
+    reply_base: usize,
+    continuation: Continuation,
 }
 
-fn user_server(h: &mut Proc) {
-    let mut io = Io {
-        binary: false,
-        unicode: true,
-        inbuf: Vec::new(),
-        inpos: 0,
-        eof: false,
-        stdin: None,
-    };
-    loop {
-        h.gc_if_needed();
-        let Some(m) = h.receive_any(None) else {
-            continue;
-        };
-        if !m.is_tuple() {
-            continue;
-        }
-        let e = m.tuple_elems();
-        if e.len() == 4 && e[0] == crate::atom!("io_request") && e[1].is_pid() {
-            let base = h.process().roots.len();
-            h.push_root(e[1]);
-            h.push_root(e[2]);
-            let req = e[3];
-            let reply = request(h, &mut io, req);
-            let (from, reply_as) = (h.root(base), h.root(base + 1));
-            let msg = h.tuple(&[crate::atom!("io_reply"), reply_as, reply]);
-            h.send(from, msg);
-            h.process().roots.truncate(base);
-        } else if e.len() == 2 && Some(e[0]) == io.stdin {
-            stdin_msg(&mut io, e[1]);
-        }
-    }
+enum Continuation {
+    Idle,
+    Input(Input),
+    Bif {
+        encoding: Eterm,
+        index: usize,
+        args_start: usize,
+    },
+    Compiled {
+        encoding: Eterm,
+    },
 }
 
-fn request(h: &mut Proc, io: &mut Io, req: Eterm) -> Eterm {
-    if !req.is_tuple() {
-        return if req == crate::atom!("getopts") {
-            getopts(h, io)
-        } else {
-            error(h, "request")
-        };
-    }
-    let e = req.tuple_elems();
-    let tag = e[0];
-    match (e.len(), crate::atom::name(tag.atom_id()).unwrap_or("")) {
-        _ if !tag.is_atom() => error(h, "request"),
-        (3, "put_chars") => put_chars(h, e[1], e[2]),
-        (2, "put_chars") => put_chars(h, crate::atom!("latin1"), e[1]),
-        (5, "put_chars") => {
-            let enc = e[1];
-            let base = h.process().roots.len();
-            h.push_root(enc);
-            let r = call_mfa(h, e[2], e[3], e[4]);
-            let enc = h.root(base);
-            h.process().roots.truncate(base);
-            match r {
-                Some(chars) => put_chars(h, enc, chars),
-                None => error(h, "put_chars"),
-            }
+#[derive(Clone, Copy)]
+enum Input {
+    Line { unicode: bool },
+    Chars { unicode: bool, count: usize },
+}
+
+enum Event {
+    Ready,
+    Message(Eterm),
+    Bif(BifResult),
+    Compiled(u64),
+}
+
+enum Action {
+    Receive(Option<Eterm>),
+    CallBif { index: usize, args_start: usize },
+    CallCompiled(usize),
+    Yield,
+    Exit,
+}
+
+impl UserIo {
+    pub(crate) fn new() -> Self {
+        Self {
+            binary: false,
+            unicode: true,
+            inbuf: Vec::new(),
+            inpos: 0,
+            eof: false,
+            stdin: None,
+            reply_base: 0,
+            continuation: Continuation::Idle,
         }
-        (3, "get_line") => get_line(h, io, e[1] == crate::atom!("unicode")),
-        (2, "get_line") => get_line(h, io, false),
-        (4, "get_chars") => get_chars(h, io, e[1] == crate::atom!("unicode"), e[3]),
-        (3, "get_chars") => get_chars(h, io, false, e[2]),
-        (2, "setopts") => setopts(h, io, e[1]),
-        (1, "getopts") => getopts(h, io),
-        (2, "requests") => {
-            let mut last = crate::atom!("ok");
-            let reqs: Vec<Eterm> = e[1].list_iter().collect();
-            let base = h.process().roots.len();
-            for r in &reqs {
-                h.push_root(*r);
-            }
-            for i in 0..reqs.len() {
-                let r = h.root(base + i);
-                last = request(h, io, r);
-                if last.is_tuple()
-                    && last.tuple_elems().len() == 2
-                    && last.tuple_elems()[0] == crate::atom!("error")
-                {
-                    break;
+    }
+
+    fn step(&mut self, p: &mut Process, event: Event) -> Action {
+        if p.yield_reason == process::Y_EXIT {
+            return Action::Exit;
+        }
+        let result = match (&self.continuation, event) {
+            (Continuation::Idle, Event::Ready) => return Action::Receive(None),
+            (Continuation::Idle, Event::Message(msg)) => return self.handle_message(p, msg),
+            (Continuation::Input(_), Event::Ready) => return Action::Receive(self.stdin),
+            (Continuation::Input(input), Event::Message(msg)) => {
+                let input = *input;
+                self.stdin_msg(msg.tuple_elems()[1]);
+                match self.read(p, input) {
+                    Ok(reply) => reply,
+                    Err(action) => return action,
                 }
             }
-            h.process().roots.truncate(base);
-            last
+            (
+                Continuation::Bif {
+                    index, args_start, ..
+                },
+                Event::Ready,
+            ) => {
+                return Action::CallBif {
+                    index: *index,
+                    args_start: *args_start,
+                };
+            }
+            (Continuation::Bif { .. }, Event::Bif(Err(e))) if e.is_trap() => {
+                return Action::Yield;
+            }
+            (
+                Continuation::Bif {
+                    encoding,
+                    args_start,
+                    ..
+                },
+                Event::Bif(result),
+            ) => {
+                p.roots.truncate(*args_start);
+                self.format_result(p, *encoding, result.ok())
+            }
+            (Continuation::Compiled { encoding }, Event::Compiled(result)) => {
+                p.ctx.set_saved_pc(beamc_wasm_abi::SITE_NONE as usize);
+                p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
+                p.live_x = 0;
+                let result = if result == abi::TERM_THE_NON_VALUE {
+                    p.ctx.exc_class = abi::EXC_NONE;
+                    p.ctx.exc_reason = Eterm::NIL.0;
+                    p.ctx.exc_trace = Eterm::NIL.0;
+                    p.raw_trace.clear();
+                    None
+                } else {
+                    Some(Eterm(result))
+                };
+                self.format_result(p, *encoding, result)
+            }
+            _ => unreachable!("user I/O event does not match its continuation"),
+        };
+        self.dispatch(p, None, result)
+    }
+
+    fn handle_message(&mut self, p: &mut Process, msg: Eterm) -> Action {
+        if msg.is_tuple() {
+            match msg.tuple_elems() {
+                [tag, from, reply_as, request]
+                    if *tag == crate::atom!("io_request") && from.is_pid() =>
+                {
+                    self.reply_base = p.roots.len();
+                    p.roots.extend([*from, *reply_as]);
+                    return self.dispatch(p, Some(*request), Eterm::OK);
+                }
+                [port, what] if Some(*port) == self.stdin => self.stdin_msg(*what),
+                _ => {}
+            }
         }
-        _ => error(h, "request"),
+        Action::Receive(None)
+    }
+
+    /// Each active batch has one rooted cursor. Pop finished batches in place,
+    /// preserving the last reply and the early exit on `{error, _}`.
+    fn dispatch(
+        &mut self,
+        p: &mut Process,
+        mut request: Option<Eterm>,
+        mut reply: Eterm,
+    ) -> Action {
+        loop {
+            let req = match request.take() {
+                Some(req) => req,
+                None => {
+                    if reply.is_tuple()
+                        && matches!(reply.tuple_elems(), [tag, _] if *tag == crate::atom!("error"))
+                    {
+                        break;
+                    }
+                    let mut next = None;
+                    while p.roots.len() > self.reply_base + 2 {
+                        let cursor = p.roots.last_mut().unwrap();
+                        if cursor.is_cons() {
+                            next = Some(cursor.head());
+                            *cursor = cursor.tail();
+                            break;
+                        }
+                        p.roots.pop();
+                    }
+                    let Some(req) = next else { break };
+                    req
+                }
+            };
+
+            reply = match self.request(p, req) {
+                Ok(reply) => reply,
+                Err(action) => return action,
+            };
+        }
+        let from = p.roots[self.reply_base];
+        let reply_as = p.roots[self.reply_base + 1];
+        let msg = heap::make_tuple(p, &[crate::atom!("io_reply"), reply_as, reply]);
+        let _ = scheduler::send(Some(p), from, msg, false);
+        p.roots.truncate(self.reply_base);
+        self.continuation = Continuation::Idle;
+        Action::Receive(None)
+    }
+
+    fn request(&mut self, p: &mut Process, req: Eterm) -> Result<Eterm, Action> {
+        if !req.is_tuple() {
+            return Ok(if req == crate::atom!("getopts") {
+                self.getopts(p)
+            } else {
+                error(p, "request")
+            });
+        }
+        Ok(match req.tuple_elems() {
+            [tag, enc, chars] if *tag == crate::atom!("put_chars") => put_chars(p, *enc, *chars),
+            [tag, chars] if *tag == crate::atom!("put_chars") => {
+                put_chars(p, crate::atom!("latin1"), *chars)
+            }
+            [tag, enc, m, f, args] if *tag == crate::atom!("put_chars") => {
+                if let Some(action) = self.format(p, *enc, *m, *f, *args) {
+                    return Err(action);
+                }
+                error(p, "put_chars")
+            }
+            [tag, enc, _] if *tag == crate::atom!("get_line") => self.read(
+                p,
+                Input::Line {
+                    unicode: *enc == crate::atom!("unicode"),
+                },
+            )?,
+            [tag, _] if *tag == crate::atom!("get_line") => {
+                self.read(p, Input::Line { unicode: false })?
+            }
+            [tag, enc, _, count] if *tag == crate::atom!("get_chars") => {
+                self.get_chars(p, *enc == crate::atom!("unicode"), *count)?
+            }
+            [tag, _, count] if *tag == crate::atom!("get_chars") => {
+                self.get_chars(p, false, *count)?
+            }
+            [tag, opts] if *tag == crate::atom!("setopts") => self.setopts(p, *opts),
+            [tag] if *tag == crate::atom!("getopts") => self.getopts(p),
+            [tag, reqs] if *tag == crate::atom!("requests") => {
+                p.roots.push(*reqs);
+                Eterm::OK
+            }
+            _ => error(p, "request"),
+        })
+    }
+
+    fn format(
+        &mut self,
+        p: &mut Process,
+        encoding: Eterm,
+        m: Eterm,
+        f: Eterm,
+        args: Eterm,
+    ) -> Option<Action> {
+        let n = args.proper_list_len()?;
+        if n >= abi::CTX_X_MAX_ARGS || !m.is_atom() || !f.is_atom() {
+            return None;
+        }
+        // Store only immediates in the continuation. Every non-Unicode encoding
+        // takes the same byte-oriented path, even for a malformed encoding term.
+        let encoding = if encoding == crate::atom!("unicode") || encoding == crate::atom!("utf8") {
+            crate::atom!("unicode")
+        } else {
+            crate::atom!("latin1")
+        };
+        if let Some(index) = bif::lookup(m, f, n) {
+            let args_start = p.roots.len();
+            p.roots.extend(args.list_iter());
+            self.continuation = Continuation::Bif {
+                encoding,
+                index,
+                args_start,
+            };
+            return Some(Action::CallBif { index, args_start });
+        }
+        let code = crate::exports::lookup_export(m, f, n as u32)?;
+        for (i, x) in args.list_iter().enumerate() {
+            p.set_x(i, x);
+        }
+        p.live_x = n;
+        p.ctx.set_saved_pc(beamc_wasm_abi::SITE_NONE as usize);
+        self.continuation = Continuation::Compiled { encoding };
+        Some(Action::CallCompiled(code))
+    }
+
+    fn format_result(&self, p: &mut Process, encoding: Eterm, result: Option<Eterm>) -> Eterm {
+        match result {
+            Some(chars) => put_chars(p, encoding, chars),
+            None => error(p, "put_chars"),
+        }
+    }
+
+    fn stdin_msg(&mut self, what: Eterm) {
+        if what == crate::atom!("eof") {
+            self.eof = true;
+        } else if what.is_tuple() {
+            if let [tag, bytes] = what.tuple_elems() {
+                if *tag == crate::atom!("data") {
+                    if let Some(bytes) = crate::binary::as_bytes(*bytes) {
+                        self.inbuf.drain(..self.inpos);
+                        self.inpos = 0;
+                        self.inbuf.extend_from_slice(bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Opens the stdin port on the first incomplete read.
+    fn stdin_port(&mut self, p: &mut Process) -> Option<Eterm> {
+        if self.eof {
+            return None;
+        }
+        if self.stdin.is_none() {
+            let name = heap::make_tuple(p, &[crate::atom!("fd"), Eterm::small(0), Eterm::small(1)]);
+            let opts = heap::make_list(
+                p,
+                &[
+                    crate::atom!("in"),
+                    crate::atom!("binary"),
+                    crate::atom!("eof"),
+                    crate::atom!("stream"),
+                ],
+            );
+            self.stdin = crate::port::open_port(p, name, opts).ok();
+            self.eof = self.stdin.is_none();
+        }
+        self.stdin
+    }
+
+    fn read(&mut self, p: &mut Process, input: Input) -> Result<Eterm, Action> {
+        let start = self.inpos;
+        let buf = &self.inbuf[start..];
+        let (unicode, bytes) = match input {
+            Input::Line { unicode } => {
+                (unicode, buf.iter().position(|&c| c == b'\n').map(|i| i + 1))
+            }
+            Input::Chars { unicode, count } => (unicode, take_chars(buf, count, unicode)),
+        };
+        let reply = if let Some(bytes) = bytes {
+            self.inpos += bytes;
+            self.data(p, &self.inbuf[start..self.inpos], unicode)
+        } else if let Some(port) = self.stdin_port(p) {
+            self.continuation = Continuation::Input(input);
+            return Err(Action::Receive(Some(port)));
+        } else if start == self.inbuf.len() {
+            crate::atom!("eof")
+        } else {
+            self.inpos = self.inbuf.len();
+            self.data(p, &self.inbuf[start..], unicode)
+        };
+        Ok(reply)
+    }
+
+    fn get_chars(&mut self, p: &mut Process, unicode: bool, n: Eterm) -> Result<Eterm, Action> {
+        match bif::as_usize(n) {
+            Ok(count) => self.read(p, Input::Chars { unicode, count }),
+            Err(_) => Ok(error(p, "get_chars")),
+        }
+    }
+
+    fn data(&self, p: &mut Process, bytes: &[u8], unicode: bool) -> Eterm {
+        if self.binary {
+            return heap::make_binary(p, bytes);
+        }
+        if unicode {
+            if let Ok(s) = std::str::from_utf8(bytes) {
+                return heap::make_charlist(p, s);
+            }
+        }
+        heap::make_bytelist(p, bytes)
+    }
+
+    fn setopts(&mut self, p: &mut Process, opts: Eterm) -> Eterm {
+        if opts.proper_list_len().is_none() {
+            return error(p, "enotsup");
+        }
+        for o in opts.list_iter() {
+            if o == crate::atom!("binary") {
+                self.binary = true;
+            } else if o == crate::atom!("list") {
+                self.binary = false;
+            } else if o.is_tuple() {
+                if let [key, v] = o.tuple_elems() {
+                    if *key == crate::atom!("binary") {
+                        self.binary = *v == Eterm::TRUE;
+                    } else if *key == crate::atom!("encoding") {
+                        self.unicode = *v == crate::atom!("unicode") || *v == crate::atom!("utf8");
+                    }
+                }
+            }
+        }
+        Eterm::OK
+    }
+
+    fn getopts(&self, p: &mut Process) -> Eterm {
+        let b = heap::make_tuple(p, &[crate::atom!("binary"), Eterm::from_bool(self.binary)]);
+        let enc = if self.unicode {
+            crate::atom!("unicode")
+        } else {
+            crate::atom!("latin1")
+        };
+        let e = heap::make_tuple(p, &[crate::atom!("encoding"), enc]);
+        heap::make_list(p, &[b, e])
     }
 }
 
-fn error(h: &mut Proc, what: &str) -> Eterm {
+/// Runs the portable service on the native process ABI. The Rust adapter holds
+/// no request state when it yields or calls a compiled x-entry.
+pub(crate) extern "C" fn user_entry(ctx: *mut ProcessCtx) -> u64 {
+    let mut event = Event::Ready;
+    loop {
+        let p = unsafe { process::from_ctx(ctx) };
+        if p.pending_exit.is_some() {
+            scheduler::mark_exit(p);
+        }
+        let Entry::UserIo(state) = &mut p.entry else {
+            unreachable!()
+        };
+        let mut io = state.take().expect("running user I/O state");
+        let action = io.step(p, event);
+        p.entry = Entry::UserIo(Some(io));
+        event = match action {
+            Action::Exit => return Eterm::NORMAL.0,
+            Action::Receive(port) => {
+                if port.is_none() && p.gc_wanted() {
+                    p.ctx.set_saved_pc(beamc_wasm_abi::SITE_NONE as usize);
+                    crate::gc::collect(p, 0, false);
+                }
+                match poll_message(p, port) {
+                    Some(message) => Event::Message(message),
+                    None if p.yield_reason == process::Y_EXIT => return Eterm::NORMAL.0,
+                    None => {
+                        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
+                        Event::Ready
+                    }
+                }
+            }
+            Action::CallBif { index, args_start } => {
+                let args = p.roots[args_start..].to_vec();
+                Event::Bif(bif::call(p, index, &args))
+            }
+            Action::CallCompiled(entry) => {
+                Event::Compiled(unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) })
+            }
+            Action::Yield => {
+                p.yield_reason = process::Y_YIELD;
+                unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
+                Event::Ready
+            }
+        };
+    }
+}
+
+/// Scans the available mailbox and reports a wait without suspending a Rust frame.
+/// An outstanding input request selects only messages from the stdin port.
+fn poll_message(p: &mut Process, port: Option<Eterm>) -> Option<Eterm> {
+    loop {
+        scheduler::fetch_signals(p);
+        if p.pending_exit.is_some() {
+            scheduler::mark_exit(p);
+            return None;
+        }
+        while let Some(msg) = p.mbox.peek() {
+            if p.shared().prio_hint.load(Ordering::Relaxed) != 0 {
+                scheduler::fetch_signals(p);
+                p.mbox.reset_to_priority();
+                continue;
+            }
+            if port.is_none_or(|port| {
+                msg.is_tuple() && matches!(msg.tuple_elems(), [id, _] if *id == port)
+            }) {
+                return Some(scheduler::recv_remove(p));
+            }
+            p.mbox.advance();
+        }
+        if scheduler::recv_wait_body(p, -1, false) == crate::asm_ctx::BLOCK {
+            return None;
+        }
+    }
+}
+
+fn error(p: &mut Process, what: &str) -> Eterm {
     let w = crate::atom::atom(what);
-    h.tuple(&[crate::atom!("error"), w])
+    heap::make_tuple(p, &[crate::atom!("error"), w])
 }
 
 /// Bytes of `chars` in `enc` as written to stdout (`unicode`: UTF-8; `latin1`: bytes).
@@ -232,156 +589,19 @@ fn output_bytes(enc: Eterm, chars: Eterm) -> Option<Vec<u8>> {
     }
 }
 
-fn put_chars(h: &mut Proc, enc: Eterm, chars: Eterm) -> Eterm {
+fn put_chars(p: &mut Process, enc: Eterm, chars: Eterm) -> Eterm {
     match output_bytes(enc, chars) {
         Some(b) => {
             write_stdout(&b);
             crate::atom!("ok")
         }
-        None => error(h, "put_chars"),
+        None => error(p, "put_chars"),
     }
 }
 
-/// Writes to fd 1 (unbuffered: ordered with `{fd, _, 1}` ports and `display_string`).
-pub fn write_stdout(b: &[u8]) {
-    use std::io::Write;
-    // Anything Rust's own stdout buffered goes first.
-    let _ = std::io::stdout().flush();
-    let _ = crate::port::write_fd_all(1, b);
-}
-
-/// Applies `M:F(A...)` in the server (a BIF, or compiled code called with the BEAM ABI on
-/// this process's stack). `None` if it is undefined or raised.
-fn call_mfa(h: &mut Proc, m: Eterm, f: Eterm, args: Eterm) -> Option<Eterm> {
-    let n = args.proper_list_len()?;
-    if n >= abi::CTX_X_MAX_ARGS || !m.is_atom() || !f.is_atom() {
-        return None;
-    }
-    if let Some(idx) = bif::lookup(m, f, n) {
-        // The arguments live on the root stack across a trap (a GC may move them); each
-        // retry re-reads them from there.
-        let base = h.process().roots.len();
-        h.process().roots.extend(args.list_iter());
-        let r = loop {
-            let argv: Vec<Eterm> = h.process().roots[base..].to_vec();
-            match bif::call(h.process(), idx, &argv) {
-                Err(e) if e.is_trap() => h.yield_now(),
-                Ok(t) => break Some(t),
-                Err(_) => break None,
-            }
-        };
-        h.process().roots.truncate(base);
-        return r;
-    }
-    let code = crate::exports::lookup_export(m, f, n as u32)?;
-    let p = h.process();
-    for (i, x) in args.list_iter().enumerate() {
-        p.set_x(i, x);
-    }
-    // Exactly the n arguments are live on entry (x[16..n] included); the server's own
-    // live terms are on the root stack.
-    p.live_x = n;
-    p.ctx.saved_pc = 0;
-    let r = unsafe { crate::asm_ctx::beamrt_call_xentry(p.ctx_ptr(), code) };
-    let p = h.process();
-    p.ctx.saved_pc = 0;
-    // Nothing in the x registers is live any more: don't let a later GC scan (and keep
-    // alive) whatever the callee left there.
-    p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
-    p.live_x = 0;
-    if r == abi::TERM_THE_NON_VALUE {
-        p.ctx.exc_class = abi::EXC_NONE;
-        p.ctx.exc_reason = Eterm::NIL.0;
-        p.ctx.exc_trace = Eterm::NIL.0;
-        p.raw_trace.clear();
-        return None;
-    }
-    Some(Eterm(r))
-}
-
-// ---- input ----
-
-fn stdin_msg(io: &mut Io, what: Eterm) {
-    if what == crate::atom!("eof") {
-        io.eof = true;
-    } else if what.is_tuple()
-        && what.tuple_elems().len() == 2
-        && what.tuple_elems()[0] == crate::atom!("data")
-    {
-        if let Some(b) = crate::binary::as_bytes(what.tuple_elems()[1]) {
-            io.inbuf.drain(..io.inpos);
-            io.inpos = 0;
-            io.inbuf.extend_from_slice(b);
-        }
-    }
-}
-
-/// Waits for more input (opens the stdin port on first use). False at end of input.
-fn fill(h: &mut Proc, io: &mut Io) -> bool {
-    if io.eof {
-        return false;
-    }
-    let port = match io.stdin {
-        Some(p) => p,
-        None => {
-            let name = h.tuple(&[crate::atom!("fd"), Eterm::small(0), Eterm::small(1)]);
-            let opts = h.list(&[
-                crate::atom!("in"),
-                crate::atom!("binary"),
-                crate::atom!("eof"),
-                crate::atom!("stream"),
-            ]);
-            match crate::port::open_port(h.process(), name, opts) {
-                Ok(p) => {
-                    io.stdin = Some(p);
-                    p
-                }
-                Err(_) => {
-                    io.eof = true;
-                    return false;
-                }
-            }
-        }
-    };
-    let m = h.receive(
-        |m| m.is_tuple() && m.tuple_elems().len() == 2 && m.tuple_elems()[0] == port,
-        None,
-    );
-    if let Some(m) = m {
-        stdin_msg(io, m.tuple_elems()[1]);
-    }
-    true
-}
-
-/// Input text as returned to the caller: binary, or a list (code points with `unicode`).
-fn data(h: &mut Proc, io: &Io, b: &[u8], unicode: bool) -> Eterm {
-    if io.binary {
-        return h.binary(b);
-    }
-    let p = h.process();
-    if unicode {
-        if let Ok(s) = std::str::from_utf8(b) {
-            return heap::make_charlist(p, s);
-        }
-    }
-    heap::make_bytelist(p, b)
-}
-
-fn get_line(h: &mut Proc, io: &mut Io, unicode: bool) -> Eterm {
-    loop {
-        let start = io.inpos;
-        if let Some(i) = io.inbuf[start..].iter().position(|&c| c == b'\n') {
-            io.inpos = start + i + 1;
-            return data(h, io, &io.inbuf[start..=start + i], unicode);
-        }
-        if !fill(h, io) {
-            if io.inpos == io.inbuf.len() {
-                return crate::atom!("eof");
-            }
-            io.inpos = io.inbuf.len();
-            return data(h, io, &io.inbuf[start..], unicode);
-        }
-    }
+/// Writes to fd 1 (unbuffered, ordered with fd ports and display_string).
+pub fn write_stdout(bytes: &[u8]) {
+    crate::sys::fd::write_stdout(bytes);
 }
 
 /// Length in bytes of the first `n` characters of `buf` (bytes, or UTF-8 sequences with
@@ -411,61 +631,41 @@ fn take_chars(buf: &[u8], n: usize, unicode: bool) -> Option<usize> {
     Some(i)
 }
 
-fn get_chars(h: &mut Proc, io: &mut Io, unicode: bool, n: Eterm) -> Eterm {
-    let Some(n) = n.as_small().filter(|n| *n >= 0).map(|n| n as usize) else {
-        return error(h, "get_chars");
-    };
-    loop {
-        let start = io.inpos;
-        if let Some(k) = take_chars(&io.inbuf[start..], n, unicode) {
-            io.inpos = start + k;
-            return data(h, io, &io.inbuf[start..start + k], unicode);
-        }
-        if !fill(h, io) {
-            if io.inpos == io.inbuf.len() {
-                return crate::atom!("eof");
-            }
-            io.inpos = io.inbuf.len();
-            return data(h, io, &io.inbuf[start..], unicode);
-        }
-    }
-}
-
-fn setopts(h: &mut Proc, io: &mut Io, opts: Eterm) -> Eterm {
-    if opts.proper_list_len().is_none() {
-        return error(h, "enotsup");
-    }
-    for o in opts.list_iter() {
-        if o == crate::atom!("binary") {
-            io.binary = true;
-        } else if o == crate::atom!("list") {
-            io.binary = false;
-        } else if o.is_tuple() && o.tuple_elems().len() == 2 {
-            let (k, v) = (o.tuple_elems()[0], o.tuple_elems()[1]);
-            if k == crate::atom!("binary") {
-                io.binary = v == Eterm::TRUE;
-            } else if k == crate::atom!("encoding") {
-                io.unicode = v == crate::atom!("unicode") || v == crate::atom!("utf8");
-            }
-        }
-    }
-    crate::atom!("ok")
-}
-
-fn getopts(h: &mut Proc, io: &Io) -> Eterm {
-    let b = h.tuple(&[crate::atom!("binary"), Eterm::from_bool(io.binary)]);
-    let enc = if io.unicode {
-        crate::atom!("unicode")
-    } else {
-        crate::atom!("latin1")
-    };
-    let e = h.tuple(&[crate::atom!("encoding"), enc]);
-    h.list(&[b, e])
-}
-
 #[cfg(test)]
 mod tests {
-    use super::take_chars;
+    use super::*;
+    use crate::scheduler::{spawn_and_wait, SpawnOpts};
+
+    #[test]
+    fn nested_io_requests_use_rooted_cursors() {
+        let result = spawn_and_wait(
+            |h| {
+                let user = user_pid();
+                let mut request = crate::atom!("getopts");
+                // Exceeds the Rust process stack if batch requests are dispatched recursively.
+                for _ in 0..10_000 {
+                    let requests = h.list(&[request]);
+                    request = h.tuple(&[crate::atom!("requests"), requests]);
+                }
+                let tag = h.make_ref();
+                let msg = h.tuple(&[crate::atom!("io_request"), h.pid(), tag, request]);
+                h.send(user, msg);
+                let reply = h
+                    .receive_any(Some(std::time::Duration::from_secs(5)))
+                    .expect("io_reply");
+                let [kind, _, opts] = reply.tuple_elems() else {
+                    panic!("invalid I/O reply")
+                };
+                assert_eq!(*kind, crate::atom!("io_reply"));
+                let items: Vec<_> = opts.list_iter().collect();
+                assert!(items
+                    .iter()
+                    .any(|item| item.tuple_elems() == [crate::atom!("binary"), Eterm::FALSE]));
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
 
     #[test]
     fn take_chars_waits_for_a_utf8_sequence_split_across_reads() {

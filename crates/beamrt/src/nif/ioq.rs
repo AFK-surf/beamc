@@ -73,7 +73,7 @@ impl ErlNifIOQueue {
             if enif_inspect_iovec(
                 core::ptr::null_mut(),
                 limit,
-                term as usize,
+                term,
                 &mut tail,
                 &mut iov,
             ) == 0
@@ -82,7 +82,7 @@ impl ErlNifIOQueue {
             }
             let success = enif_ioq_enqv(self, iov, 0) != 0;
             enif_free_iovec(iov);
-            success.then_some(tail as Term)
+            success.then_some(tail)
         }
     }
 }
@@ -132,7 +132,7 @@ pub unsafe extern "C" fn enif_ioq_enq_binary(
         b.ref_bin = core::ptr::null_mut();
         blob
     };
-    push(q, blob, (*blob).data.add(skip), b.size - skip);
+    push(q, blob, (*blob).data().add(skip), b.size - skip);
     1
 }
 
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn enif_ioq_enqv(
         if rb.is_null() {
             let src = core::slice::from_raw_parts(e.iov_base as *const u8, e.iov_len);
             match BinBlob::try_from_slice(src) {
-                Some(nb) => staged.push((nb, (*nb).data as *const u8, e.iov_len)),
+                Some(nb) => staged.push((nb, (*nb).data() as *const u8, e.iov_len)),
                 None => {
                     for (b, _, _) in staged {
                         BinBlob::dec(b);
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn enif_ioq_peek_head(
     if !size.is_null() {
         *size = c.len;
     }
-    *head = term as ErlNifTerm;
+    *head = term;
     1
 }
 
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn enif_inspect_iovec(
                 (b, data)
             }
             None => match BinBlob::try_from_slice(core::slice::from_raw_parts(data, len)) {
-                Some(nb) => (nb, (*nb).data as *const u8),
+                Some(nb) => (nb, (*nb).data() as *const u8),
                 None => {
                     for (b, _, _) in parts {
                         BinBlob::dec(b);
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn enif_inspect_iovec(
         };
         *v.ref_bins.add(i) = blob.cast();
     }
-    *tail = cur as ErlNifTerm;
+    *tail = cur;
     *iovec = Box::into_raw(v);
     1
 }

@@ -4,7 +4,7 @@ use crate::bif::{BifResult, Exc};
 use crate::process::Process;
 use crate::{Eterm, heap, map, scheduler};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::sys::clock::{SystemTime, UNIX_EPOCH};
 
 /// Zero represents the default registered name, independent of atom numbering.
 static TARGET: AtomicU64 = AtomicU64::new(0);

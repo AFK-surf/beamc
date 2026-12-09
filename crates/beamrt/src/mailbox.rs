@@ -162,7 +162,9 @@ struct Node {
 
 // A new signal variant must not grow the signal or its queue node (both stay within one
 // cache line).
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<Signal>() == 40);
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<Node>() == 48);
 
 const NODE_POOL_MAX: usize = 256;
@@ -391,6 +393,7 @@ pub struct SignalQueue {
     state: AtomicUsize,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<SignalQueue>() == 16);
 
 unsafe impl Send for SignalQueue {}
@@ -432,7 +435,7 @@ impl SignalQueue {
                 spins += 1;
                 core::hint::spin_loop();
             } else {
-                std::thread::yield_now();
+                crate::sys::thread::yield_now();
             }
         }
     }
@@ -665,7 +668,9 @@ pub(crate) mod scan_layout {
     const _: () = {
         assert!(cfg!(target_endian = "little"));
         assert!(core::mem::size_of::<ScanNode>() == (1usize << NODE_SHIFT));
+        #[cfg(target_pointer_width = "64")]
         assert!(core::mem::size_of::<AtomicUsize>() == 8);
+        #[cfg(target_pointer_width = "64")]
         assert!(core::mem::align_of::<AtomicUsize>() == 8);
         assert!(NONE == 0);
         assert!(ORDINARY == 1);

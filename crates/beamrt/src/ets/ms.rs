@@ -1026,7 +1026,7 @@ fn binary_part_slice(bin: Term, pos: Term, len: Term, out: &mut Heap) -> Option<
     if s < 0 || e < s || e > size {
         return None;
     }
-    out.slice_binary(bin, s as usize, (e - s) as usize)
+    out.slice_binary(bin, usize::try_from(s).ok()?, usize::try_from(e - s).ok()?)
 }
 
 /// Helper used by tests and BIF glue: the text of an atom created from `s`.

@@ -492,7 +492,7 @@ fn run_dirty(p: &mut Process, kind: SchedulerType, operation: Eterm, value: Eter
             // BIF trampoline calls on the scheduler stack and only handles normal
             // traps. It requires a separate migration continuation.
             let here = &operation as *const Eterm as usize;
-            if !(p.stack_lo..p.stack_hi).contains(&here) {
+            if !(p.stack_lo()..p.stack_hi()).contains(&here) {
                 return Err(Exc::error(atom("notsup")));
             }
             let result = std::sync::Arc::new(std::sync::OnceLock::new());
@@ -546,12 +546,12 @@ fn dirty_operation(
                 .ok_or_else(Exc::badarg)?;
             let delay = std::time::Duration::from_millis(ms.max(0) as u64);
             if matches!(kind, SchedulerType::Cpu) {
-                let start = std::time::Instant::now();
+                let start = crate::sys::clock::Instant::now();
                 while start.elapsed() < delay {
-                    std::thread::yield_now();
+                    crate::sys::thread::yield_now();
                 }
             } else {
-                std::thread::sleep(delay);
+                crate::sys::thread::sleep(delay);
             }
             Ok(Eterm::OK)
         }

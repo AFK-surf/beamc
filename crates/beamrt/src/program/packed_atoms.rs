@@ -18,10 +18,10 @@ pub(super) struct PackedAtoms {
 pub(super) unsafe fn register(d: &ProgramDesc) -> Result<(), RegisterError> {
     let invalid = || RegisterError("invalid packed atom table".into());
     let span = d
-        .stackmap_table
-        .checked_sub(d.atom_table)
+        .stackmap_table()
+        .checked_sub(d.atom_table())
         .ok_or_else(invalid)?;
-    let packed = PackedAtoms::from_raw(d.atom_table, span).ok_or_else(invalid)?;
+    let packed = PackedAtoms::from_raw(d.atom_table(), span).ok_or_else(invalid)?;
     crate::atom::register_static_program_atoms(packed.names()).map_err(RegisterError)?;
     discard_packed_pages(packed.raw_dir_mapped);
     Ok(())

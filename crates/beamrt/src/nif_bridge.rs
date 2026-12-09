@@ -220,11 +220,11 @@ mod tests {
         let Some(arg) = (argc > 0).then(|| *argv.add(argc as usize - 1)) else {
             return api::enif_make_badarg(env);
         };
-        let mut list = nh::NIL as ErlNifTerm;
+        let mut list = nh::NIL;
         for _ in 0..4096 {
             list = api::enif_make_list_cell(env, arg, list);
         }
-        let mut binary = nh::NIL as ErlNifTerm;
+        let mut binary = nh::NIL;
         let data = api::enif_make_new_binary(env, 4096, &mut binary);
         if data.is_null() {
             return api::enif_make_badarg(env);

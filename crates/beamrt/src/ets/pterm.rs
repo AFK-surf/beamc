@@ -323,7 +323,7 @@ fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>
     let old_parity = s.epoch.fetch_add(1, Ordering::SeqCst) & 1;
     for counter in &s.readers[old_parity] {
         while counter.0.load(Ordering::SeqCst) != 0 {
-            std::thread::yield_now();
+            crate::sys::thread::yield_now();
         }
     }
     // Processes that used the old snapshot published their borrow before

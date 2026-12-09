@@ -778,7 +778,7 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
 
 /// [`walk_frame_views`] that stops as soon as `f` returns `false`.
 fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool) -> bool) {
-    if p.ctx.saved_pc == 0 {
+    if p.ctx.saved_pc() == 0 {
         return;
     }
     with_code(|generation, mods| {
@@ -786,9 +786,9 @@ fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usiz
             return;
         }
         let mut walk = |cache: Option<&[std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE]>| {
-            let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
+            let (mut pc, mut sp) = (p.ctx.saved_pc(), p.ctx.saved_sp());
             let mut top = true;
-            let (lo, hi) = (p.stack_lo, p.stack_hi);
+            let (lo, hi) = (p.stack_lo(), p.stack_hi());
             while let Some(e) = stack_map_for_with_cache(cache, generation, mods, pc) {
                 let frame_size = e.frame_size();
                 if !frame_in_bounds(sp, frame_size, lo, hi) {
@@ -1248,21 +1248,21 @@ pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
 }
 
 fn mapped_stack(p: &Process) -> bool {
-    if p.ctx.saved_pc == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+    if p.ctx.saved_pc() == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
         return false;
     }
-    let (sp, lo, hi) = (p.ctx.saved_sp, p.stack_lo, p.stack_hi);
+    let (sp, lo, hi) = (p.ctx.saved_sp(), p.stack_lo(), p.stack_hi());
     if sp < lo || sp >= hi {
         return false;
     }
-    with_code(|generation, mods| stack_map_for(generation, mods, p.ctx.saved_pc).is_some())
+    with_code(|generation, mods| stack_map_for(generation, mods, p.ctx.saved_pc()).is_some())
 }
 
 fn defer_gc(p: &mut Process, major: bool) {
     if major {
         p.heap.minor_since_major = p.heap.fullsweep_after;
     }
-    p.ctx.heap_limit = p.ctx.heap_top;
+    p.ctx.set_heap_limit(p.ctx.heap_top());
 }
 
 /// Runs a collection while `p` is suspended between scheduler slices.
@@ -1280,27 +1280,27 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
     // already registered as a live root by reset_hibernating_process (`live_x = 1`).
     if p.hibernating
         && p.yield_reason == crate::process::Y_HIBERNATE
-        && p.ctx.saved_pc == 0
+        && p.ctx.saved_pc() == 0
     {
         collect(p, 0, major);
         return true;
     }
     // Brand-new compiled process before its first slice: `spawn_compiled`
     // populated its live arguments in `x_regs` and left unused slots as NIL.
-    if !p.started && p.yield_reason == crate::process::Y_NONE && p.ctx.saved_pc == 0 {
+    if !p.started && p.yield_reason == crate::process::Y_NONE && p.ctx.saved_pc() == 0 {
         collect(p, 0, major);
         return true;
     }
-    let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn == 0;
+    let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn() == 0;
     let suspended_receive = is_suspended_receive(p);
     let suspended_hibernate0_bif = p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn == crate::exports::beamrt_call_bif as *const () as usize;
+        && p.resume_fn() == crate::exports::beamrt_call_bif as *const () as usize;
     let suspend_live_x = if reduction_yield || suspended_receive || suspended_hibernate0_bif {
         Some(0)
     } else if p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn == crate::exports::beamrt_apply_mfa as *const () as usize
+        && p.resume_fn() == crate::exports::beamrt_apply_mfa as *const () as usize
         && Eterm(p.resume_args[0]).is_immed()
         && Eterm(p.resume_args[1]).is_immed()
     {
@@ -1332,7 +1332,7 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
 
 fn is_suspended_receive(p: &Process) -> bool {
     p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
+        && p.resume_fn() == crate::exports::beamrt_recv_wait as *const () as usize
         && Eterm(p.resume_args[0]).is_immed()
 }
 
@@ -1343,7 +1343,7 @@ pub(crate) fn idle_heap_gc_candidate(p: &Process) -> bool {
     if p.heap.young.words() + old.map_or(0, Block::words) < MIN_UNCOLLECTED_WORDS {
         return false;
     }
-    let young = (p.ctx.heap_top as usize - p.heap.young.start() as usize) / 8;
+    let young = (p.ctx.heap_top() as usize - p.heap.young.start() as usize) / 8;
     let old = old.map_or(0, |b| (p.heap.old_top - b.start() as usize) / 8);
     (young + old).saturating_sub(p.heap.last_live) >= MIN_UNCOLLECTED_WORDS
         && p.max_heap.size() == 0
@@ -1359,7 +1359,7 @@ pub(crate) fn collect_idle_heap(p: &mut Process) {
     if collect_at_suspend(p, true) {
         let target = p.heap.min_heap.max(p.heap.last_live.saturating_mul(2));
         p.heap.young.shrink_mapped(target);
-        p.ctx.heap_limit = p.heap.young.end();
+        p.ctx.set_heap_limit(p.heap.young.end());
     }
 }
 
@@ -1399,7 +1399,7 @@ const YOUNG_GROW_MAX_GAP_SLICES: u64 = 2;
 
 fn adapt_young_target(p: &mut Process, requested_major: bool) {
     let slice = p.context_switches;
-    let used_words = (p.ctx.heap_top as usize).saturating_sub(p.heap.young.start() as usize) / 8;
+    let used_words = (p.ctx.heap_top() as usize).saturating_sub(p.heap.young.start() as usize) / 8;
     let h = &mut p.heap;
     if requested_major || h.minor_since_major >= h.fullsweep_after {
         h.young_target = h.min_heap;
@@ -1514,7 +1514,7 @@ fn collect_inner(
     }
     let force_major = force_major || p.heap.binary_gc_due() || retired.is_some();
     let young_start = p.heap.young.start() as usize;
-    let htop = p.ctx.heap_top as usize;
+    let htop = p.ctx.heap_top() as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
     // A minor repack pass (`repack_minor`) re-evacuates young survivors after an undersized
     // initial minor pass at the same safepoint: age-1 objects were already promoted in pass 0,
@@ -1757,7 +1757,7 @@ fn collect_inner(
     for (s, rel, rel_end) in rebase.drain(..) {
         let ms = unsafe { &mut *(s as *mut BsMatchState) };
         let (base, off, _) = crate::binary::parts(Eterm(ms.bin));
-        ms.base = base;
+        ms.set_base(base);
         ms.offset = off + rel;
         ms.end = off + rel_end;
     }
@@ -1860,8 +1860,8 @@ fn collect_inner(
     if spill_words > 0 {
         p.heap.survivors.push(spill);
     }
-    p.ctx.heap_top = top;
-    p.ctx.heap_limit = block.end();
+    p.ctx.set_heap_top(top);
+    p.ctx.set_heap_limit(block.end());
     p.heap.high_water = top as usize;
     let prev_young = std::mem::replace(&mut p.heap.young, block);
     // Steady-state GC keeps the same ladder rung and reuses `prev_young` via the
@@ -1932,7 +1932,7 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
     // redirected to each callee's prologue save slot as we unwind toward the caller.
     let mut csr_locs: [*mut u64; 8] = core::array::from_fn(|i| &mut cs[i] as *mut u64);
     let mut regs_touched = false;
-    let stack_hi = p.stack_hi;
+    let stack_hi = p.stack_hi();
     // (slot, relative offset, relative end) of match states to rebase after the scan.
     walk_frame_views(p, |e, sp, _top| {
         let mut saved_csr_mask: u8 = 0;
@@ -2047,10 +2047,10 @@ pub fn capture_trace(p: &Process, limit: usize) -> Vec<usize> {
 
 fn capture_trace_into(p: &Process, limit: usize, v: &mut Vec<usize>) {
     v.clear();
-    if p.ctx.saved_pc == 0 || limit == 0 {
+    if p.ctx.saved_pc() == 0 || limit == 0 {
         return;
     }
-    v.push(p.ctx.saved_pc);
+    v.push(p.ctx.saved_pc());
     walk_frame_views_while(p, |e, sp, _| {
         if v.len() >= limit {
             return false;
@@ -2242,7 +2242,7 @@ mod mailbox_collection_tests {
 
         assert!(p.heap.young.words() <= YOUNG_ADAPT_MAX);
         assert!(p.heap_free() >= need);
-        assert_eq!(p.ctx.heap_limit, p.heap.young.end());
+        assert_eq!(p.ctx.heap_limit(), p.heap.young.end());
         assert_eq!(p.roots[0].proper_list_len(), Some(3));
         assert!(p.roots[0].list_iter().all(|term| term == Eterm::FALSE));
     }
@@ -2340,7 +2340,7 @@ mod mailbox_collection_tests {
     fn promoted_parent_with_a_younger_child_forces_a_safe_fullsweep() {
         let mut p = test_process();
         let parent = heap::make_tuple(&mut p, &[Eterm::NIL]);
-        p.heap.high_water = p.ctx.heap_top as usize;
+        p.heap.high_water = p.ctx.heap_top() as usize;
         let child = heap::make_tuple(&mut p, &[Eterm::small(42)]);
         // Deliberately manufacture a mixed-age reference where another root forwards `child`
         // into young to-space before `parent` is scanned in old-gen, verifying the safety-net
@@ -2566,10 +2566,10 @@ mod mailbox_collection_tests {
 
         // 1. Suspended in receive wait with mapped stack: must clear stale x_regs[10].
         p.yield_reason = crate::process::Y_WAIT;
-        p.resume_fn = crate::exports::beamrt_recv_wait as *const () as usize;
+        p.set_resume_fn(crate::exports::beamrt_recv_wait as *const () as usize);
         p.resume_args = [Eterm::small(1000).0, 0, 0];
-        p.ctx.saved_pc = fake_base + 16;
-        p.ctx.saved_sp = p.stack_hi - 64;
+        p.ctx.set_saved_pc(fake_base + 16);
+        p.ctx.set_saved_sp(p.stack_hi() - 64);
         p.live_x = abi::CTX_X_REG_COUNT;
         p.ctx.x_regs[10] = bogus_boxed;
         assert!(collect_at_suspend(&mut p, true));
@@ -2579,7 +2579,7 @@ mod mailbox_collection_tests {
         let holder2 = heap::make_tuple(&mut p, &[Eterm(0x00ff_ffff_ffff_0000)]);
         let kept = heap::make_tuple(&mut p, &[Eterm::small(7)]);
         p.hibernating = true;
-        p.resume_fn = crate::exports::beamrt_apply_mfa as *const () as usize;
+        p.set_resume_fn(crate::exports::beamrt_apply_mfa as *const () as usize);
         p.resume_args = [crate::atom!("erlang").0, crate::atom!("apply").0, 3];
         p.ctx.x_regs[0] = crate::atom!("erlang").0;
         p.ctx.x_regs[1] = crate::atom!("hibernate").0;
@@ -2592,12 +2592,12 @@ mod mailbox_collection_tests {
 
         // 3. Opaque helper continuation: must defer instead of collecting unsafely.
         p.yield_reason = crate::process::Y_WAIT;
-        p.resume_fn = 0xdead_beef;
+        p.set_resume_fn(0xdead_beef);
         p.ctx.x_regs[10] = Eterm::make_boxed(unsafe { holder2.boxed_ptr().add(1) }).0;
         let before_gc = p.heap.gc_count;
         assert!(!collect_at_suspend(&mut p, true));
         assert_eq!(p.heap.gc_count, before_gc);
-        assert_eq!(p.ctx.heap_limit, p.ctx.heap_top);
+        assert_eq!(p.ctx.heap_limit(), p.ctx.heap_top());
     }
 
     #[test]
@@ -2968,14 +2968,14 @@ mod mailbox_collection_tests {
         let sentinel_reg: u64 = 0xDEAD_BEEF_CAFE_0001;
         let sentinel_slot: u64 = 0x1111_2222_3333_4444;
 
-        let sp0 = (p.stack_hi - 128) & !15;
+        let sp0 = (p.stack_hi() - 128) & !15;
         let save_off = csr_save_slot_offset(32, 1, 0).expect("valid save slot");
         unsafe {
             write_frame_ret(sp0, 32, 0);
             *((sp0 + save_off) as *mut u64) = sentinel_slot;
         }
-        p.ctx.saved_pc = BASE + 0x10;
-        p.ctx.saved_sp = sp0;
+        p.ctx.set_saved_pc(BASE + 0x10);
+        p.ctx.set_saved_sp(sp0);
         p.cs_regs[0] = old_top_bits;
         p.cs_regs[1] = sentinel_reg;
         p.live_x = 0;
@@ -3085,7 +3085,7 @@ mod mailbox_collection_tests {
         let t_c1 = heap::make_tuple(&mut p, &[Eterm::small(31), Eterm::small(32)]).0;
         let t_c2 = heap::make_tuple(&mut p, &[Eterm::small(32), Eterm::small(33)]).0;
 
-        let sp0 = (p.stack_hi - 256) & !15;
+        let sp0 = (p.stack_hi() - 256) & !15;
         let f0_r0_off = csr_save_slot_offset(32, 1, 0).expect("f0 r0 slot");
         let f1_r1_off = csr_save_slot_offset(32, 1, 0).expect("f1 r1 slot");
         let sp1 = unsafe { write_frame_ret(sp0, 32, BASE + 0x20) };
@@ -3097,8 +3097,8 @@ mod mailbox_collection_tests {
             *(sp1 as *mut u64) = t_slot;
         }
 
-        p.ctx.saved_pc = BASE + 0x10;
-        p.ctx.saved_sp = sp0;
+        p.ctx.set_saved_pc(BASE + 0x10);
+        p.ctx.set_saved_sp(sp0);
         p.cs_regs[0] = t_top;
         p.cs_regs[1] = t_mid;
         p.cs_regs[2] = t_c2;
@@ -3153,15 +3153,15 @@ mod mailbox_collection_tests {
             crate::asm_ctx::alloc_stack(65536),
         );
         let term = heap::make_tuple(&mut p, &[Eterm::small(77), Eterm::small(88)]).0;
-        let sp0 = (p.stack_hi - 128) & !15;
+        let sp0 = (p.stack_hi() - 128) & !15;
         unsafe {
             write_frame_ret(sp0, 32, 0);
         }
         p.started = true;
         p.yield_reason = Y_YIELD;
-        p.resume_fn = 0;
-        p.ctx.saved_pc = BASE + 0x10;
-        p.ctx.saved_sp = sp0;
+        p.set_resume_fn(0);
+        p.ctx.set_saved_pc(BASE + 0x10);
+        p.ctx.set_saved_sp(sp0);
         p.cs_regs[0] = term;
         p.live_x = 0;
 
@@ -3227,14 +3227,14 @@ mod mailbox_collection_tests {
             233,
             crate::asm_ctx::alloc_stack(65536),
         );
-        let sp0 = (p.stack_hi - 128) & !15;
+        let sp0 = (p.stack_hi() - 128) & !15;
         let sp1 = unsafe { write_frame_ret(sp0, 8, BASE + 0x20) };
         unsafe {
             write_frame_ret(sp1, 32, 0);
         }
         let sentinel: u64 = 0xCAFE_BABE_1234_5678;
-        p.ctx.saved_pc = BASE + 0x10;
-        p.ctx.saved_sp = sp0;
+        p.ctx.set_saved_pc(BASE + 0x10);
+        p.ctx.set_saved_sp(sp0);
         p.cs_regs[0] = sentinel;
         p.live_x = 0;
 
@@ -3338,7 +3338,8 @@ mod mailbox_collection_tests {
 
         let stack = p.stack.as_ref().expect("process stack");
         let entry = yield_csr_test_entry as *const () as usize;
-        p.switch_sp = unsafe { crate::asm_ctx::init_stack(stack, &mut p.ctx, entry) };
+        let sp = unsafe { crate::asm_ctx::init_stack(stack, &mut p.ctx, entry) };
+        p.set_switch_sp(sp);
 
         // First slice: enters `yield_csr_test_entry`, loads `term` into rbx/x19, calls `beamrt_yield`.
         unsafe { crate::asm_ctx::beamrt_ctx_switch_in(&mut p.ctx) };
@@ -3347,7 +3348,7 @@ mod mailbox_collection_tests {
 
         // Register a StackMap for the exact return PC after `call beamrt_yield`, clearing x_regs[0]
         // so ONLY `PhysReg(0)` keeps `term` alive across `collect_at_suspend`.
-        let ret_pc = p.ctx.saved_pc;
+        let ret_pc = p.ctx.saved_pc();
         #[cfg(target_arch = "x86_64")]
         let frame_size: u16 = 8;
         #[cfg(target_arch = "aarch64")]
@@ -3424,12 +3425,12 @@ mod mailbox_collection_tests {
             crate::asm_ctx::alloc_stack(65536),
         );
         let sentinel: u64 = 0x1234_5678_9ABC_DEF0;
-        let sp0 = (p.stack_hi - 128) & !15;
+        let sp0 = (p.stack_hi() - 128) & !15;
         unsafe {
             write_frame_ret(sp0, 32, 0);
         }
-        p.ctx.saved_pc = BASE + 0x10;
-        p.ctx.saved_sp = sp0;
+        p.ctx.set_saved_pc(BASE + 0x10);
+        p.ctx.set_saved_sp(sp0);
         p.cs_regs[0] = sentinel;
         p.live_x = 0;
 
@@ -3438,12 +3439,12 @@ mod mailbox_collection_tests {
         assert_eq!(p.cs_regs[0], sentinel);
 
         // Truncated frame (sp + frame_size exceeds stack_hi) and unaligned sp must stop cleanly.
-        p.ctx.saved_pc = BASE + 0x20;
-        p.ctx.saved_sp = p.stack_hi - 16;
+        p.ctx.set_saved_pc(BASE + 0x20);
+        p.ctx.set_saved_sp(p.stack_hi() - 16);
         collect(&mut p, 0, true);
         assert_eq!(p.cs_regs[0], sentinel);
 
-        p.ctx.saved_sp = sp0 + 4; // misaligned
+        p.ctx.set_saved_sp(sp0 + 4); // misaligned
         collect(&mut p, 0, true);
         assert_eq!(p.cs_regs[0], sentinel);
     }
@@ -3455,7 +3456,7 @@ mod mailbox_collection_tests {
         let fill_young = |p: &mut Process| {
             let start = p.heap.young.start() as usize;
             let words = p.heap.young.words();
-            p.ctx.heap_top = (start + (words * 4 / 5) * 8) as *mut u64;
+            p.ctx.set_heap_top((start + (words * 4 / 5) * 8) as *mut u64);
         };
 
         // 1. First GC on slice 1 must not grow (no prior GC in slice 0).

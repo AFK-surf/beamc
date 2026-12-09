@@ -5,6 +5,7 @@ members = [
     "crates/beamc-oracle",
     "crates/beamc-driver",
     "crates/beamrt",
+    "crates/beamc-wasm-abi",
     "crates/beamc-bench",
 ]
 

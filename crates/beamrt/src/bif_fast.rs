@@ -65,7 +65,7 @@ fn suspend(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
     // The compiled thunk has recorded this call's stack-walk anchor.
     unsafe {
         let p = from_ctx(ctx);
-        p.resume_fn = apply_mfa as *const () as usize;
+        p.set_resume_fn(apply_mfa as *const () as usize);
         p.resume_args = args;
         beamrt_t2_suspend(ctx)
     }
@@ -245,7 +245,7 @@ extern "C" fn resolve_static_bif(ctx: *mut ProcessCtx, module: u64, name: u64, a
 fn suspend_direct(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
     unsafe {
         let p = from_ctx(ctx);
-        p.resume_fn = resolve_static_bif as *const () as usize;
+        p.set_resume_fn(resolve_static_bif as *const () as usize);
         p.resume_args = args;
         beamrt_t2_suspend(ctx)
     }

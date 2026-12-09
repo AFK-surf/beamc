@@ -33,26 +33,26 @@ pub(super) unsafe fn register(
         PACKED_LITERAL_OFFSET_TABLE
         | PACKED_LITERAL_DEFLATE_TABLE
         | PACKED_LITERAL_COLUMN_DEFLATE_TABLE => {
-            let area = &*(d.literals as *const PackedLiteralAreaHeader);
+            let area = &*(d.literals() as *const PackedLiteralAreaHeader);
             materialize(area, format, &MATERIALIZED, discard_packed_pages)?;
             heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
             heap::register_literal_area(area.storage_base as usize, area.storage_len as usize);
             (area.ro_base, area.storage_base)
         }
         LITERAL_OFFSET_TABLE => {
-            let area = &*(d.literals as *const LiteralAreaHeader);
+            let area = &*(d.literals() as *const LiteralAreaHeader);
             if area.ro_len != 0 {
                 heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
             }
             let header = size_of::<LiteralAreaHeader>();
             if area.relro_len as usize > header {
-                heap::register_literal_area(d.literals + header, area.relro_len as usize - header);
+                heap::register_literal_area(d.literals() + header, area.relro_len as usize - header);
             }
-            (area.ro_base, d.literals as u64)
+            (area.ro_base, d.literals() as u64)
         }
         _ => {
-            if d.record_table > d.literals {
-                heap::register_literal_area(d.literals, d.record_table - d.literals);
+            if d.record_table() > d.literals() {
+                heap::register_literal_area(d.literals(), d.record_table() - d.literals());
             }
             return Ok(LiteralBases {
                 readonly: 0,
@@ -127,11 +127,10 @@ unsafe fn materialize(
 
 #[cfg(target_os = "linux")]
 pub(super) fn discard_packed_pages(encoded: &[u8]) {
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if page_size <= 0 {
+    let Some(page_size) = crate::sys::memory::page_size() else {
         return;
-    }
-    let Some(pages) = interior_pages(encoded.as_ptr() as usize, encoded.len(), page_size as usize)
+    };
+    let Some(pages) = interior_pages(encoded.as_ptr() as usize, encoded.len(), page_size)
     else {
         return;
     };
@@ -140,10 +139,10 @@ pub(super) fn discard_packed_pages(encoded: &[u8]) {
     // dropping pages. MADV_DONTNEED on an anonymous buffer would zero it.
     if in_readonly_load_segment(&pages) {
         unsafe {
-            libc::madvise(
+            crate::sys::memory::madvise(
                 pages.start as *mut libc::c_void,
                 pages.len(),
-                libc::MADV_DONTNEED,
+                crate::sys::memory::MADV_DONTNEED,
             );
         }
     }
@@ -231,11 +230,9 @@ struct StreamingDiscard {
 impl StreamingDiscard {
     #[cfg(target_os = "linux")]
     fn new(encoded: &[u8]) -> Self {
-        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if page_size <= 0 {
+        let Some(page_size) = crate::sys::memory::page_size() else {
             return Self { next_addr: 0, end_addr: 0, page_size: 4096 };
-        }
-        let page_size = page_size as usize;
+        };
         if let Some(pages) = interior_pages(encoded.as_ptr() as usize, encoded.len(), page_size) {
             if in_readonly_load_segment(&pages) {
                 return Self {
@@ -263,10 +260,10 @@ impl StreamingDiscard {
         let drop_end = reached - reached % self.page_size;
         if drop_end >= self.next_addr.saturating_add(STREAM_DISCARD_STEP) {
             unsafe {
-                libc::madvise(
+                crate::sys::memory::madvise(
                     self.next_addr as *mut libc::c_void,
                     drop_end - self.next_addr,
-                    libc::MADV_DONTNEED,
+                    crate::sys::memory::MADV_DONTNEED,
                 );
             }
             self.next_addr = drop_end;

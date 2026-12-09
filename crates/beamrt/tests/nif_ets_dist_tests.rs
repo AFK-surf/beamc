@@ -1163,7 +1163,7 @@ fn etf_rejects_hostile_lengths_without_allocating() {
 fn enif_allocation_failure_returns_null_instead_of_panicking() {
     use beamrt::nif::api::{enif_alloc_env, enif_free_env, enif_make_new_binary};
     let env = enif_alloc_env();
-    let mut t = 0usize;
+    let mut t: Term = 0;
     // An impossible size makes malloc fail; the C contract is a NULL return, never an unwind.
     let p = unsafe { enif_make_new_binary(env, usize::MAX / 2, &mut t) };
     assert!(p.is_null());

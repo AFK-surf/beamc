@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant};
+use crate::sys::clock::Instant;
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Interest {
@@ -369,7 +370,7 @@ fn poller_count() -> usize {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or_else(|| {
-            std::thread::available_parallelism()
+            crate::sys::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(4)
         });
@@ -534,7 +535,7 @@ fn pollers() -> io::Result<&'static [Poller]> {
                 } else {
                     format!("beamrt-io-{idx}")
                 };
-                std::thread::Builder::new().name(name).spawn(move || {
+                crate::sys::thread::Builder::new().name(name).spawn(move || {
                     if let Ok(shards) = POLLERS.wait() {
                         let poller = &shards[idx];
                         platform::run(poller, poller.queue.as_raw_fd());

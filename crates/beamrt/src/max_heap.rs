@@ -31,14 +31,15 @@ impl MaxHeap {
     }
 
     pub(crate) fn size(self) -> usize {
-        (self.0 & SIZE_MASK) as usize
+        // A cap above the entire address space cannot constrain an allocation.
+        usize::try_from(self.0 & SIZE_MASK).unwrap_or(usize::MAX)
     }
 
     pub(crate) fn as_map<A: crate::heap::TermAlloc + ?Sized>(self, p: &mut A) -> Eterm {
         map::from_pairs(
             p,
             &[
-                (crate::atom!("size"), Eterm::small(self.size() as i64)),
+                (crate::atom!("size"), Eterm::small((self.0 & SIZE_MASK) as i64)),
                 (crate::atom!("kill"), Eterm::from_bool(self.0 & KILL != 0)),
                 (
                     crate::atom!("error_logger"),
@@ -86,9 +87,9 @@ impl MaxHeap {
         for fragment in &p.heap.survivors {
             words = words.saturating_add(fragment.used_words());
         }
-        let sp = p.ctx.saved_sp;
-        if (p.stack_lo..p.stack_hi).contains(&sp) {
-            words = words.saturating_add((p.stack_hi - sp) / 8);
+        let sp = p.ctx.saved_sp();
+        if (p.stack_lo()..p.stack_hi()).contains(&sp) {
+            words = words.saturating_add((p.stack_hi() - sp) / 8);
         }
         if self.0 & SHARED_BINARIES != 0 {
             words = words.saturating_add(p.heap.binary_words());

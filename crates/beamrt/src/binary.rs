@@ -1,6 +1,7 @@
 //! Binaries and bitstrings: off-heap refc binaries, bit-level access, ordering,
 //! `bs_create` segment construction and `bs_match` match-state extraction.
 
+use crate::abi_slot::{self, AbiPtr, AbiSlot, AbiUsize};
 use crate::heap::{self, TermAlloc};
 use crate::term::{Eterm, OffHeapHeader};
 use beamc_core::abi;
@@ -214,9 +215,9 @@ impl Drop for AppendReservation<'_> {
 #[repr(C)]
 pub struct RcBinary {
     pub hdr: OffHeapHeader,
-    pub len: usize,
-    pub cap: usize,
-    pub data: *mut u8,
+    pub len: AbiUsize,
+    pub cap: AbiUsize,
+    pub data: AbiPtr<u8>,
     /// A term covering the published prefix of a Vec-owned payload may claim spare
     /// capacity with a compare-and-swap. Existing terms keep their own lengths.
     pub used: BinaryUsage,
@@ -228,29 +229,43 @@ const _: () = {
     assert!(offset_of!(OffHeapHeader, refc) == 0);
     assert!(offset_of!(OffHeapHeader, destroy) == 8);
 
+    #[cfg(target_pointer_width = "64")]
     assert!(size_of::<RcBinary>() == 64);
     assert!(offset_of!(RcBinary, hdr) == 0);
     assert!(offset_of!(RcBinary, len) == 16);
     assert!(offset_of!(RcBinary, cap) == 24);
     assert!(offset_of!(RcBinary, data) == RC_BINARY_DATA_OFFSET as usize);
     assert!(offset_of!(RcBinary, used) == 40);
+    #[cfg(target_pointer_width = "64")]
     assert!(offset_of!(RcBinary, owner) == 48);
 };
 
 impl RcBinary {
+    #[inline(always)]
+    pub(crate) fn len(&self) -> usize {
+        abi_slot::unpack(&self.len)
+    }
+
+    #[inline(always)]
+    pub(crate) fn data(&self) -> *mut u8 {
+        abi_slot::unpack(&self.data)
+    }
+
+    #[inline(always)]
+    fn cap(&self) -> usize {
+        abi_slot::unpack(&self.cap)
+    }
+
     /// Takes ownership of `v`; returns a binary with refcount 1.
     pub fn from_vec(v: Vec<u8>) -> *mut RcBinary {
         LIVE_RC_BINARIES.add(1);
         crate::alloc_info::binary_new(size_of::<RcBinary>() + v.capacity());
         let mut v = std::mem::ManuallyDrop::new(v);
         let rc = Box::new(RcBinary {
-            hdr: OffHeapHeader {
-                refc: AtomicUsize::new(1),
-                destroy: Self::destroy,
-            },
-            len: v.len(),
-            cap: v.capacity(),
-            data: v.as_mut_ptr(),
+            hdr: OffHeapHeader::new(Self::destroy),
+            len: abi_slot::pack(v.len()),
+            cap: abi_slot::pack(v.capacity()),
+            data: abi_slot::pack(v.as_mut_ptr()),
             used: BinaryUsage::new(v.len()),
             owner: BlobOwner::Vec,
         });
@@ -264,13 +279,10 @@ impl RcBinary {
         LIVE_RC_BINARIES.add(1);
         crate::alloc_info::binary_new(size_of::<RcBinary>());
         Box::into_raw(Box::new(RcBinary {
-            hdr: OffHeapHeader {
-                refc: AtomicUsize::new(1),
-                destroy: Self::destroy,
-            },
-            len: bytes.len(),
-            cap: bytes.len(),
-            data: bytes.as_ptr().cast_mut(),
+            hdr: OffHeapHeader::new(Self::destroy),
+            len: abi_slot::pack(bytes.len()),
+            cap: abi_slot::pack(bytes.len()),
+            data: abi_slot::pack(bytes.as_ptr().cast_mut()),
             used: BinaryUsage::new(bytes.len()),
             owner: BlobOwner::Static,
         }))
@@ -288,13 +300,10 @@ impl RcBinary {
         LIVE_RC_BINARIES.add(1);
         crate::alloc_info::binary_new(size_of::<RcBinary>() + cap);
         Some(Box::into_raw(Box::new(RcBinary {
-            hdr: OffHeapHeader {
-                refc: AtomicUsize::new(1),
-                destroy: Self::destroy,
-            },
-            len: size,
-            cap,
-            data,
+            hdr: OffHeapHeader::new(Self::destroy),
+            len: abi_slot::pack(size),
+            cap: abi_slot::pack(cap),
+            data: abi_slot::pack(data),
             used: BinaryUsage::new(size),
             owner: BlobOwner::Malloc,
         })))
@@ -330,13 +339,10 @@ impl RcBinary {
         unsafe {
             let data = raw.add(header_size);
             rc.write(RcBinary {
-                hdr: OffHeapHeader {
-                    refc: AtomicUsize::new(1),
-                    destroy,
-                },
-                len,
-                cap,
-                data,
+                hdr: OffHeapHeader::new(destroy),
+                len: abi_slot::pack(len),
+                cap: abi_slot::pack(cap),
+                data: abi_slot::pack(data),
                 used: BinaryUsage::new(len),
                 owner: BlobOwner::Inline,
             });
@@ -350,9 +356,9 @@ impl RcBinary {
     pub fn try_from_slice_inline(bytes: &[u8]) -> Option<*mut RcBinary> {
         let rc = Self::try_alloc_inline_uninit(bytes.len())?;
         if !bytes.is_empty() {
-            // SAFETY: `(*rc).data` is valid for `bytes.len()` writable bytes.
+            // SAFETY: `(*rc).data()` is valid for `bytes.len()` writable bytes.
             unsafe {
-                core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*rc).data, bytes.len());
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*rc).data(), bytes.len());
             }
         }
         Some(rc)
@@ -367,7 +373,7 @@ impl RcBinary {
     pub fn try_from_slice(bytes: &[u8]) -> Option<*mut RcBinary> {
         let b = Self::alloc(bytes.len())?;
         // SAFETY: freshly allocated with `bytes.len()` capacity.
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*b).data, bytes.len()) };
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*b).data(), bytes.len()) };
         Some(b)
     }
 
@@ -389,13 +395,10 @@ impl RcBinary {
         LIVE_RC_BINARIES.add(1);
         crate::alloc_info::binary_new(size_of::<RcBinary>());
         Box::into_raw(Box::new(RcBinary {
-            hdr: OffHeapHeader {
-                refc: AtomicUsize::new(1),
-                destroy: Self::destroy,
-            },
-            len: size,
-            cap: size,
-            data: data as *mut u8,
+            hdr: OffHeapHeader::new(Self::destroy),
+            len: abi_slot::pack(size),
+            cap: abi_slot::pack(size),
+            data: abi_slot::pack(data as *mut u8),
             used: BinaryUsage::new(size),
             owner: BlobOwner::Resource(res),
         }))
@@ -410,16 +413,16 @@ impl RcBinary {
         if blob.owner != BlobOwner::Malloc {
             return false;
         }
-        if size > blob.cap {
-            let p = crate::nif::sys::realloc(blob.data.cast(), size) as *mut u8;
+        if size > blob.cap() {
+            let p = crate::nif::sys::realloc(blob.data().cast(), size) as *mut u8;
             if p.is_null() {
                 return false;
             }
-            blob.data = p;
-            crate::alloc_info::binary_resized(size as i64 - blob.cap as i64);
-            blob.cap = size;
+            blob.data = abi_slot::pack(p);
+            crate::alloc_info::binary_resized(size as i64 - blob.cap() as i64);
+            blob.cap = abi_slot::pack(size);
         }
-        blob.len = size;
+        blob.len = abi_slot::pack(size);
         blob.used.0.store(size, AO::Relaxed);
         true
     }
@@ -449,19 +452,19 @@ impl RcBinary {
     /// # Safety
     /// `b` must be a live binary.
     pub unsafe fn refcount(b: *const RcBinary) -> usize {
-        (*b).hdr.refc.load(AO::Acquire)
+        (*b).hdr.refc().load(AO::Acquire)
     }
 
     unsafe fn destroy(oh: *mut OffHeapHeader) {
         let rc = Box::from_raw(oh as *mut RcBinary);
         let payload = match rc.owner {
-            BlobOwner::Vec | BlobOwner::Malloc => rc.cap,
+            BlobOwner::Vec | BlobOwner::Malloc => rc.cap(),
             _ => 0,
         };
         crate::alloc_info::binary_drop(size_of::<RcBinary>() + payload);
         match rc.owner {
-            BlobOwner::Vec => drop(Vec::from_raw_parts(rc.data, rc.len, rc.cap)),
-            BlobOwner::Malloc => crate::nif::sys::free(rc.data.cast()),
+            BlobOwner::Vec => drop(Vec::from_raw_parts(rc.data(), rc.len(), rc.cap())),
+            BlobOwner::Malloc => crate::nif::sys::free(rc.data().cast()),
             BlobOwner::Resource(r) => crate::nif::resource::release(r),
             BlobOwner::Static => {}
             BlobOwner::Inline => unreachable!("inline RcBinary uses destroy_inline"),
@@ -471,7 +474,7 @@ impl RcBinary {
 
     unsafe fn destroy_inline(oh: *mut OffHeapHeader) {
         let rc = oh.cast::<RcBinary>();
-        let cap = (*rc).cap;
+        let cap = (*rc).cap();
         let total = size_of::<RcBinary>() + cap;
         crate::alloc_info::binary_drop(total);
         let layout = std::alloc::Layout::from_size_align_unchecked(total, align_of::<RcBinary>());
@@ -481,7 +484,7 @@ impl RcBinary {
 
     unsafe fn destroy_pooled(oh: *mut OffHeapHeader) {
         let rc = oh.cast::<RcBinary>();
-        let cap = (*rc).cap;
+        let cap = (*rc).cap();
         let class = if cap == INLINE_SLAB_CAPS[0] {
             0
         } else {
@@ -526,7 +529,7 @@ pub fn parts(mut t: Eterm) -> (*const u8, u64, u64) {
         abi::HDR_REFC_BIN => {
             let rc = t.word(REFC_BIN_BLOB - 1) as *const RcBinary;
             (
-                unsafe { (*rc).data },
+                unsafe { (*rc).data() },
                 extra_off,
                 sub_size.unwrap_or_else(|| t.word(0).saturating_mul(8)),
             )
@@ -670,7 +673,7 @@ pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
                             orig.boxed_ptr().add(HEAP_BIN_DATA) as *const u8
                         },
                         abi::HDR_REFC_BIN => unsafe {
-                            (*(orig.word(REFC_BIN_BLOB - 1) as *const RcBinary)).data
+                            (*(orig.word(REFC_BIN_BLOB - 1) as *const RcBinary)).data()
                         },
                         _ => return as_bytes_chain(t),
                     };
@@ -690,7 +693,7 @@ pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
             Some(if len == 0 {
                 &[]
             } else {
-                unsafe { core::slice::from_raw_parts((*rc).data, len) }
+                unsafe { core::slice::from_raw_parts((*rc).data(), len) }
             })
         }
         _ => None,
@@ -1354,7 +1357,7 @@ impl BsOutput {
             }
             Self::Refc(owned) => {
                 let rc = owned.into_raw();
-                let len = unsafe { (*rc).len };
+                let len = unsafe { (*rc).len() };
                 heap::make_refc_binary(a, rc, len)
             }
             Self::Owned(w) => w.finish(a),
@@ -1430,10 +1433,10 @@ pub(crate) fn bs_prepare(
             }
             if let Some(rc) = RcBinary::try_alloc_inline_uninit(total_bytes) {
                 let owned = OwnedRcBinary(rc);
-                // SAFETY: `(*rc).data` has `total_bytes` writable uninitialized bytes, and
+                // SAFETY: `(*rc).data()` has `total_bytes` writable uninitialized bytes, and
                 // `owned` releases the allocation on any early `?` or panic path.
                 let dst = unsafe {
-                    core::slice::from_raw_parts_mut((*owned.0).data.cast::<MaybeUninit<u8>>(), total_bytes)
+                    core::slice::from_raw_parts_mut((*owned.0).data().cast::<MaybeUninit<u8>>(), total_bytes)
                 };
                 first.write_bytes(&mut dst[..first_len]);
                 let mut off = first_len;
@@ -1468,10 +1471,10 @@ fn bs_append(
     // unpublished suffix. It publishes the resulting length only after success
     // and restores the old length on error or fallback.
     unsafe {
-        if (*rc).owner == BlobOwner::Vec && size < (*rc).cap {
+        if (*rc).owner == BlobOwner::Vec && size < (*rc).cap() {
             if let Some(mut reservation) = (*rc).used.begin_append(size) {
                 let dst =
-                    core::slice::from_raw_parts_mut((*rc).data.add(size).cast(), (*rc).cap - size);
+                    core::slice::from_raw_parts_mut((*rc).data().add(size).cast(), (*rc).cap() - size);
                 if let Some(written) = write_aligned_tail(tail.clone(), dst)? {
                     let len = size + written;
                     reservation.end = len;
@@ -1524,7 +1527,7 @@ fn copy_append(
         .map_err(|_| BadArg)?;
     if size != 0 {
         // Only an initialized prefix is read, even if another process is appending.
-        bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((*rc).data, size) });
+        bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((*rc).data(), size) });
     }
     let dst = &mut bytes.spare_capacity_mut()[..extra];
     if let Some(packed) = packed {
@@ -1543,9 +1546,9 @@ fn append_packed_tail(bin: Eterm, size: usize, packed: &[u8]) -> Option<usize> {
     let len = size.checked_add(packed.len())?;
     // A successful reservation exclusively owns this suffix.
     unsafe {
-        if (*rc).owner == BlobOwner::Vec && len <= (*rc).cap {
+        if (*rc).owner == BlobOwner::Vec && len <= (*rc).cap() {
             let mut reservation = (*rc).used.begin_append(size)?;
-            core::ptr::copy_nonoverlapping(packed.as_ptr(), (*rc).data.add(size), packed.len());
+            core::ptr::copy_nonoverlapping(packed.as_ptr(), (*rc).data().add(size), packed.len());
             reservation.end = len;
             return Some(len);
         }
@@ -1796,7 +1799,7 @@ impl EncodedSegment {
 #[inline(always)]
 fn refc_data(bin: Eterm) -> *const u8 {
     let rc = bin.word(REFC_BIN_BLOB - 1) as *const RcBinary;
-    unsafe { (*rc).data }
+    unsafe { (*rc).data() }
 }
 
 fn f32_to_f16(f: f32) -> u16 {
@@ -1849,7 +1852,7 @@ fn f16_to_f64(h: u16) -> f64 {
 #[derive(Debug, Clone, Copy)]
 pub struct BsMatchState {
     pub bin: u64,
-    pub base: *const u8,
+    pub base: AbiSlot<*const u8>,
     /// Absolute bit offset into `base` of the next unread bit.
     pub offset: u64,
     /// Absolute bit offset one past the last bit.
@@ -1860,11 +1863,16 @@ const _: () = {
     assert!(size_of::<BsMatchState>() == 32);
     assert!(offset_of!(BsMatchState, bin) == 0);
     assert!(offset_of!(BsMatchState, base) == 8);
+    assert!(size_of::<AbiSlot<*const u8>>() == 8);
     assert!(offset_of!(BsMatchState, offset) == 16);
     assert!(offset_of!(BsMatchState, end) == 24);
 };
 
 impl BsMatchState {
+    abi_slot::accessors! {
+        base, set_base: *const u8;
+    }
+
     pub fn start(t: Eterm) -> Option<Self> {
         if !t.is_bitstring() {
             return None;
@@ -1876,7 +1884,7 @@ impl BsMatchState {
         let size = bit_size(t);
         Some(BsMatchState {
             bin: root.0,
-            base,
+            base: abi_slot::pack(base),
             offset: off,
             end: off.checked_add(size)?,
         })
@@ -1897,7 +1905,7 @@ impl BsMatchState {
         let _ = old_size;
         let (base, off, _) = parts(new_bin);
         self.bin = new_bin.0;
-        self.base = base;
+        self.set_base(base);
         self.offset = off.saturating_add(rel);
         self.end = off.saturating_add(rel_end);
     }
@@ -1932,7 +1940,7 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
             if size_bits > rem {
                 return None;
             }
-            let v = read_integer(a, ms.base, ms.offset, size_bits, little, signed);
+            let v = read_integer(a, ms.base(), ms.offset, size_bits, little, signed);
             ms.offset += size_bits;
             Some(v)
         }
@@ -1942,15 +1950,15 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
             }
             let f = match size_bits {
                 64 => {
-                    let b = read_bits(ms.base, ms.offset, 64);
+                    let b = read_bits(ms.base(), ms.offset, 64);
                     f64::from_bits(if little { b.swap_bytes() } else { b })
                 }
                 32 => {
-                    let b = read_bits(ms.base, ms.offset, 32) as u32;
+                    let b = read_bits(ms.base(), ms.offset, 32) as u32;
                     f32::from_bits(if little { b.swap_bytes() } else { b }) as f64
                 }
                 16 => {
-                    let b = read_bits(ms.base, ms.offset, 16) as u16;
+                    let b = read_bits(ms.base(), ms.offset, 16) as u16;
                     f16_to_f64(if little { b.swap_bytes() } else { b })
                 }
                 _ => return None,
@@ -1981,7 +1989,7 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
             }
             let mut buf = [0u8; 4];
             for (i, b) in buf.iter_mut().enumerate().take(avail) {
-                *b = read_bits(ms.base, ms.offset + 8 * i as u64, 8) as u8;
+                *b = read_bits(ms.base(), ms.offset + 8 * i as u64, 8) as u8;
             }
             let len = match buf[0] {
                 0x00..=0x7F => 1,
@@ -2003,7 +2011,7 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
                 return None;
             }
             let rd = |o: u64| {
-                let u = read_bits(ms.base, o, 16) as u16;
+                let u = read_bits(ms.base(), o, 16) as u16;
                 if little {
                     u.swap_bytes()
                 } else {
@@ -2033,7 +2041,7 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
             if rem < 32 {
                 return None;
             }
-            let u = read_bits(ms.base, ms.offset, 32) as u32;
+            let u = read_bits(ms.base(), ms.offset, 32) as u32;
             let u = if little { u.swap_bytes() } else { u };
             char::from_u32(u)?;
             ms.offset += 32;
@@ -2134,8 +2142,8 @@ mod tests {
         let rc = RcBinary::from_static(&BYTES);
         // SAFETY: `rc` is live until the last `dec`.
         unsafe {
-            assert_eq!((*rc).data.cast_const(), BYTES.as_ptr());
-            assert_eq!(((*rc).len, (*rc).cap), (200, 200));
+            assert_eq!((*rc).data().cast_const(), BYTES.as_ptr());
+            assert_eq!(((*rc).len(), (*rc).cap()), (200, 200));
             assert_eq!((*rc).owner, BlobOwner::Static);
             assert_eq!(RcBinary::refcount(rc), 1);
             RcBinary::dec(rc);
@@ -2527,10 +2535,10 @@ mod tests {
             let payload: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
             let rc1 = RcBinary::from_slice_inline(&payload);
             unsafe {
-                assert_eq!((*rc1).len, len);
-                assert_eq!((*rc1).cap, expected_cap);
+                assert_eq!((*rc1).len(), len);
+                assert_eq!((*rc1).cap(), expected_cap);
                 assert_eq!((*rc1).owner, BlobOwner::Inline);
-                assert_eq!(core::slice::from_raw_parts((*rc1).data, len), &payload[..]);
+                assert_eq!(core::slice::from_raw_parts((*rc1).data(), len), &payload[..]);
                 RcBinary::dec(rc1);
             }
             if len <= INLINE_SLAB_CAPS[1] {

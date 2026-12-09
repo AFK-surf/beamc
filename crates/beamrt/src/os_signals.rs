@@ -1,6 +1,7 @@
 //! POSIX signal dispositions and delivery to OTP's erl_signal_server.
 //! The handler performs only lock-free atomics and a nonblocking write.
 
+use crate::sys::signal;
 use crate::bif::{BifResult, Exc};
 use crate::process::Process;
 use crate::term::Eterm;
@@ -11,31 +12,31 @@ use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const SIGNALS: &[(&str, i32)] = &[
-    ("sighup", libc::SIGHUP),
-    ("sigquit", libc::SIGQUIT),
-    ("sigabrt", libc::SIGABRT),
-    ("sigalrm", libc::SIGALRM),
-    ("sigterm", libc::SIGTERM),
-    ("sigusr1", libc::SIGUSR1),
-    ("sigusr2", libc::SIGUSR2),
-    ("sigchld", libc::SIGCHLD),
-    ("sigstop", libc::SIGSTOP),
-    ("sigtstp", libc::SIGTSTP),
-    ("sigcont", libc::SIGCONT),
-    ("sigwinch", libc::SIGWINCH),
+    ("sighup", signal::SIGHUP),
+    ("sigquit", signal::SIGQUIT),
+    ("sigabrt", signal::SIGABRT),
+    ("sigalrm", signal::SIGALRM),
+    ("sigterm", signal::SIGTERM),
+    ("sigusr1", signal::SIGUSR1),
+    ("sigusr2", signal::SIGUSR2),
+    ("sigchld", signal::SIGCHLD),
+    ("sigstop", signal::SIGSTOP),
+    ("sigtstp", signal::SIGTSTP),
+    ("sigcont", signal::SIGCONT),
+    ("sigwinch", signal::SIGWINCH),
     #[cfg(any(target_os = "macos", target_os = "openbsd"))]
-    ("siginfo", libc::SIGINFO),
+    ("siginfo", signal::SIGINFO),
 ];
 
 thread_local! {
-    static SCHEDULER_MASK: Cell<Option<libc::sigset_t>> = const { Cell::new(None) };
+    static SCHEDULER_MASK: Cell<Option<signal::sigset_t>> = const { Cell::new(None) };
 }
 
-fn change_mask(how: i32, set: Option<&libc::sigset_t>) -> io::Result<libc::sigset_t> {
+fn change_mask(how: i32, set: Option<&signal::sigset_t>) -> io::Result<signal::sigset_t> {
     let mut old = core::mem::MaybeUninit::uninit();
     // pthread_sigmask returns the error number directly and initializes old on success.
     let set = set.map_or(core::ptr::null(), core::ptr::from_ref);
-    let error = unsafe { libc::pthread_sigmask(how, set, old.as_mut_ptr()) };
+    let error = unsafe { signal::pthread_sigmask(how, set, old.as_mut_ptr()) };
     if error == 0 {
         Ok(unsafe { old.assume_init() })
     } else {
@@ -46,19 +47,19 @@ fn change_mask(how: i32, set: Option<&libc::sigset_t>) -> io::Result<libc::sigse
 /// Block managed asynchronous signals before this thread can enter an Erlang stack.
 /// The entry thread waits on its OS stack and keeps the process's inherited mask.
 pub(crate) fn block_on_scheduler() -> io::Result<()> {
-    let mut set: libc::sigset_t = unsafe { core::mem::zeroed() };
+    let mut set: signal::sigset_t = unsafe { core::mem::zeroed() };
     unsafe {
-        libc::sigemptyset(&mut set);
+        signal::sigemptyset(&mut set);
         for &(_, signal) in SIGNALS {
-            libc::sigaddset(&mut set, signal);
+            signal::sigaddset(&mut set, signal);
         }
     }
-    let inherited = change_mask(libc::SIG_BLOCK, Some(&set))?;
+    let inherited = change_mask(signal::SIG_BLOCK, Some(&set))?;
     // Remember only the signals this runtime blocked, so children keep any blocks set by the host.
     unsafe {
         for &(_, signal) in SIGNALS {
-            if libc::sigismember(&inherited, signal) == 1 {
-                libc::sigdelset(&mut set, signal);
+            if signal::sigismember(&inherited, signal) == 1 {
+                signal::sigdelset(&mut set, signal);
             }
         }
     }
@@ -67,24 +68,24 @@ pub(crate) fn block_on_scheduler() -> io::Result<()> {
 }
 
 /// External ports inherit the host mask rather than the scheduler's additional blocks.
-pub(crate) fn child_mask() -> io::Result<Option<libc::sigset_t>> {
+pub(crate) fn child_mask() -> io::Result<Option<signal::sigset_t>> {
     let Some(blocked) = SCHEDULER_MASK.get() else {
         return Ok(None);
     };
-    let mut mask = change_mask(libc::SIG_SETMASK, None)?;
+    let mut mask = change_mask(signal::SIG_SETMASK, None)?;
     for &(_, signal) in SIGNALS {
         // Both sets are initialized, and all signal numbers come from SIGNALS.
         unsafe {
-            if libc::sigismember(&blocked, signal) == 1 {
-                libc::sigdelset(&mut mask, signal);
+            if signal::sigismember(&blocked, signal) == 1 {
+                signal::sigdelset(&mut mask, signal);
             }
         }
     }
     Ok(Some(mask))
 }
 
-pub(crate) fn set_child_mask(mask: &libc::sigset_t) -> io::Result<()> {
-    change_mask(libc::SIG_SETMASK, Some(mask)).map(|_| ())
+pub(crate) fn set_child_mask(mask: &signal::sigset_t) -> io::Result<()> {
+    change_mask(signal::SIG_SETMASK, Some(mask)).map(|_| ())
 }
 
 static RELAY: Mutex<Option<PipeWriter>> = Mutex::new(None);
@@ -93,17 +94,17 @@ static PENDING: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "linux")]
 unsafe fn errno() -> *mut i32 {
-    libc::__errno_location()
+    signal::errno()
 }
 
 #[cfg(target_os = "macos")]
 unsafe fn errno() -> *mut i32 {
-    libc::__error()
+    signal::errno()
 }
 
 #[cfg(target_os = "openbsd")]
 unsafe fn errno() -> *mut i32 {
-    libc::__errno()
+    signal::errno()
 }
 
 extern "C" fn handle(signum: i32) {
@@ -165,11 +166,11 @@ fn start_relay() -> io::Result<()> {
         }
     }
     let blocked = SCHEDULER_MASK.get();
-    std::thread::Builder::new()
+    crate::sys::thread::Builder::new()
         .name("beamrt-signals".into())
         .spawn(move || {
             if let Some(blocked) = blocked {
-                change_mask(libc::SIG_UNBLOCK, Some(&blocked)).expect("restore signal relay mask");
+                change_mask(signal::SIG_UNBLOCK, Some(&blocked)).expect("restore signal relay mask");
             }
             forward(read);
         })?;
@@ -179,19 +180,19 @@ fn start_relay() -> io::Result<()> {
 }
 
 /// Signals routed to `erl_signal_server` by default when booting OTP, matching ERTS.
-const OTP_DEFAULT_HANDLED: &[i32] = &[libc::SIGTERM, libc::SIGQUIT, libc::SIGUSR1];
+const OTP_DEFAULT_HANDLED: &[i32] = &[signal::SIGTERM, signal::SIGQUIT, signal::SIGUSR1];
 
-fn install_disposition(signal: i32, disposition: libc::sighandler_t) -> io::Result<()> {
+fn install_disposition(signal: i32, disposition: signal::sighandler_t) -> io::Result<()> {
     // OTP accepts sigstop, whose disposition POSIX fixes.
-    if signal == libc::SIGSTOP {
+    if signal == signal::SIGSTOP {
         return Ok(());
     }
-    let mut action: libc::sigaction = unsafe { core::mem::zeroed() };
+    let mut action: signal::sigaction = unsafe { core::mem::zeroed() };
     action.sa_sigaction = disposition;
-    action.sa_flags = libc::SA_RESTART;
+    action.sa_flags = signal::SA_RESTART;
     unsafe {
-        libc::sigemptyset(&mut action.sa_mask);
-        if libc::sigaction(signal, &action, core::ptr::null_mut()) != 0 {
+        signal::sigemptyset(&mut action.sa_mask);
+        if signal::sigaction(signal, &action, core::ptr::null_mut()) != 0 {
             return Err(io::Error::last_os_error());
         }
     }
@@ -201,7 +202,7 @@ fn install_disposition(signal: i32, disposition: libc::sighandler_t) -> io::Resu
 /// Installs ERTS's default `erl_signal_server` signal handlers for OTP-booted executables.
 pub(crate) fn install_otp_defaults() -> io::Result<()> {
     start_relay()?;
-    let handler = handle as *const () as libc::sighandler_t;
+    let handler = handle as *const () as signal::sighandler_t;
     for &signal in OTP_DEFAULT_HANDLED {
         install_disposition(signal, handler)?;
     }
@@ -217,12 +218,12 @@ pub fn set_signal(_: &mut Process, args: &[Eterm]) -> BifResult {
         .find(|(atom, _)| *atom == name)
         .ok_or_else(Exc::badarg)?;
     let disposition = if args[1] == crate::atom!("ignore") {
-        libc::SIG_IGN
+        signal::SIG_IGN
     } else if args[1] == crate::atom!("default") {
-        libc::SIG_DFL
+        signal::SIG_DFL
     } else if args[1] == crate::atom!("handle") {
         start_relay().map_err(|_| Exc::system_limit())?;
-        handle as *const () as libc::sighandler_t
+        handle as *const () as signal::sighandler_t
     } else {
         return Err(Exc::badarg());
     };
@@ -238,13 +239,13 @@ mod tests {
         let mut mask = core::mem::MaybeUninit::uninit();
         unsafe {
             assert_eq!(
-                libc::pthread_sigmask(libc::SIG_BLOCK, core::ptr::null(), mask.as_mut_ptr()),
+                signal::pthread_sigmask(signal::SIG_BLOCK, core::ptr::null(), mask.as_mut_ptr()),
                 0
             );
             let mask = mask.assume_init();
             SIGNALS.iter().all(|&(_, signal)| {
                 // SIGSTOP cannot be blocked.
-                signal == libc::SIGSTOP || libc::sigismember(&mask, signal) == 1
+                signal == signal::SIGSTOP || signal::sigismember(&mask, signal) == 1
             })
         }
     }

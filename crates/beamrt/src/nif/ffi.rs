@@ -7,8 +7,8 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-/// `ERL_NIF_TERM` — a full machine word holding a tagged `Eterm`.
-pub type ErlNifTerm = usize;
+/// `ERL_NIF_TERM` — a fixed 64-bit word holding a tagged `Eterm`.
+pub type ErlNifTerm = u64;
 
 pub const ERL_NIF_MAJOR_VERSION: c_int = 2;
 pub const ERL_NIF_MINOR_VERSION: c_int = 18;
@@ -142,8 +142,25 @@ pub struct ErlNifBinary {
     pub data: *mut u8,
     /// Internal: owning `BinBlob*` (or null for inspected binaries).
     pub ref_bin: *mut c_void,
-    /// Internal: `__spare__[0]` holds the source term of an inspected binary.
-    pub spare: [*mut c_void; 2],
+    // C reserves two pointer-sized words here. On a 32-bit host we use both
+    // words to store a term, with the low word first.
+    pub spare: [usize; 2],
+}
+
+impl ErlNifBinary {
+    pub(super) fn set_source(&mut self, term: ErlNifTerm) {
+        #[cfg(target_pointer_width = "64")]
+        { self.spare = [term as usize, 0]; }
+        #[cfg(target_pointer_width = "32")]
+        { self.spare = [term as usize, (term >> 32) as usize]; }
+    }
+
+    pub(super) fn source(&self) -> ErlNifTerm {
+        #[cfg(target_pointer_width = "64")]
+        { self.spare[0] as ErlNifTerm }
+        #[cfg(target_pointer_width = "32")]
+        { self.spare[0] as ErlNifTerm | ((self.spare[1] as ErlNifTerm) << 32) }
+    }
 }
 
 pub type ErlNifEvent = c_int;
@@ -160,11 +177,11 @@ pub struct ErlNifPort {
     pub port_id: ErlNifTerm,
 }
 
-/// `ErlNifMonitor` / `ErlDrvMonitor`: `unsigned char data[sizeof(void*)*4]`.
+/// Opaque NIF monitor storage, matching the bundled C header on both targets.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct ErlNifMonitor {
-    pub data: [u8; core::mem::size_of::<*const u8>() * 4],
+    pub data: [u8; 32],
 }
 
 pub type ErlNifResourceDtor = unsafe extern "C" fn(env: *mut ErlNifEnv, obj: *mut c_void);

@@ -1,0 +1,271 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! Wire layouts and execution contracts shared by the Wasm backend, runtime and host.
+
+use core::mem::{offset_of, size_of};
+
+/// No live compiled frame, including at entry to an idle runtime service.
+pub const SITE_NONE: u32 = 0;
+/// The bottom frame of a process stack.
+pub const SITE_ROOT: u32 = u32::MAX;
+/// A synthetic frame linking two stack chunks.
+pub const SITE_CHUNK_LINK: u32 = u32::MAX - 1;
+
+/// The first eight bytes of a frame at a call site.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameHeader {
+    pub continuation: u32,
+    pub site: u32,
+}
+
+/// A synthetic frame at the top of every stack chunk after the first.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkLink {
+    pub header: FrameHeader,
+    pub prev_sp: u32,
+    pub reserved: u32,
+}
+
+/// A GC root in a frame, with a byte offset from the current stack pointer.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RootDesc {
+    pub byte_offset: u32,
+    pub kind: u32,
+}
+
+/// Root-kind values are shared with the native runtime's precise walker.
+pub const ROOT_TAGGED_TERM: u32 = 0;
+pub const ROOT_RAW_HEAP_PTR: u32 = 1;
+pub const ROOT_BINARY_MATCH_BASE: u32 = 2;
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SiteFlags(pub u32);
+
+/// The resolver must finish before the current frame is popped.
+pub const SITE_FLAG_TAIL: SiteFlags = SiteFlags(1 << 0);
+
+impl SiteFlags {
+    pub const fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 == flag.0
+    }
+}
+
+/// Stack walk and source location information for a compiled call site.
+/// `first_root..first_root + root_count` indexes the program's root table.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SiteDesc {
+    pub frame_bytes: u32,
+    pub flags: SiteFlags,
+    pub first_root: u32,
+    pub root_count: u32,
+    pub mod_atom: u32,
+    pub fun_atom: u32,
+    pub arity: u32,
+    pub line: u32,
+}
+
+const _: () = {
+    assert!(size_of::<FrameHeader>() == 8);
+    assert!(offset_of!(FrameHeader, continuation) == 0);
+    assert!(offset_of!(FrameHeader, site) == 4);
+    assert!(size_of::<ChunkLink>() == 16);
+    assert!(offset_of!(ChunkLink, header) == 0);
+    assert!(offset_of!(ChunkLink, prev_sp) == 8);
+    assert!(offset_of!(ChunkLink, reserved) == 12);
+    assert!(size_of::<RootDesc>() == 8);
+    assert!(offset_of!(RootDesc, byte_offset) == 0);
+    assert!(offset_of!(RootDesc, kind) == 4);
+    assert!(size_of::<SiteFlags>() == 4);
+    assert!(size_of::<SiteDesc>() == 32);
+    assert!(offset_of!(SiteDesc, frame_bytes) == 0);
+    assert!(offset_of!(SiteDesc, flags) == 4);
+    assert!(offset_of!(SiteDesc, first_root) == 8);
+    assert!(offset_of!(SiteDesc, root_count) == 12);
+    assert!(offset_of!(SiteDesc, mod_atom) == 16);
+    assert!(offset_of!(SiteDesc, fun_atom) == 20);
+    assert!(offset_of!(SiteDesc, arity) == 24);
+    assert!(offset_of!(SiteDesc, line) == 28);
+};
+
+/// The calling convention for a compiled call into the runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperClass {
+    /// No GC, exception or suspension. The caller need not publish its stack.
+    Leaf,
+    /// May GC, raise or exit. The caller must publish its stack.
+    Safepoint,
+    /// May also suspend. The caller must publish a resumable continuation.
+    Suspend,
+}
+
+macro_rules! helpers {
+    ($($helper:ident => $class:ident),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Helper { $($helper),+ }
+
+        impl Helper {
+            pub const fn class(self) -> HelperClass {
+                match self { $(Self::$helper => HelperClass::$class),+ }
+            }
+        }
+    };
+}
+
+helpers! {
+    Compare => Leaf,
+    EqExact => Leaf,
+    GcAlloc => Safepoint,
+    StackGrow => Safepoint,
+    Raise => Safepoint,
+    BuildStacktrace => Safepoint,
+    Prim => Safepoint,
+    MakeFun => Safepoint,
+    Send => Safepoint,
+    RecvPeek => Safepoint,
+    RecvNext => Safepoint,
+    RecvRemove => Safepoint,
+    RecvMarkerReserve => Safepoint,
+    RecvMarkerBind => Safepoint,
+    RecvMarkerUse => Safepoint,
+    RecvMarkerClear => Safepoint,
+    BifAdd => Safepoint,
+    BifSub => Safepoint,
+    BifMul => Safepoint,
+    BifIntDiv => Safepoint,
+    BifRem => Safepoint,
+    BifFDiv => Safepoint,
+    InlineBif => Safepoint,
+    MapGet => Safepoint,
+    MapPut => Safepoint,
+    RecordGet => Safepoint,
+    RecordPut => Safepoint,
+    RecordMake => Safepoint,
+    BsCreate => Safepoint,
+    BsStartMatch => Safepoint,
+    BsMatch => Safepoint,
+    Yield => Suspend,
+    RecvWait => Suspend,
+    ApplyMfa => Suspend,
+    ApplyFun => Suspend,
+    CallBif => Suspend,
+}
+
+/// Status returned by a compiled Wasm x-entry or continuation.
+pub const EXEC_RETURNED: i32 = 0;
+pub const EXEC_SUSPENDED: i32 = 1;
+
+pub const MORE_WORK: u8 = 0;
+pub const WAIT_TIMER: u8 = 1;
+pub const IDLE: u8 = 2;
+pub const EXITED: u8 = 3;
+
+/// Encoded reactor step result. The high 56 bits are an unsigned timer
+/// delay in milliseconds or a sign-extended exit code, depending on the tag.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepResult(u64);
+
+const _: () = assert!(size_of::<StepResult>() == 8);
+
+impl StepResult {
+    pub const MAX_DELAY_MS: u64 = u64::MAX >> 8;
+
+    pub const fn more_work() -> Self {
+        Self(MORE_WORK as u64)
+    }
+
+    pub const fn wait_timer(delay_ms: u64) -> Self {
+        let delay = if delay_ms > Self::MAX_DELAY_MS {
+            Self::MAX_DELAY_MS
+        } else {
+            delay_ms
+        };
+        Self((delay << 8) | WAIT_TIMER as u64)
+    }
+
+    pub const fn idle() -> Self {
+        Self(IDLE as u64)
+    }
+
+    pub const fn exited(code: i32) -> Self {
+        Self(((code as i64 as u64) << 8) | EXITED as u64)
+    }
+
+    pub const fn from_bits(bits: u64) -> Self {
+        Self(bits)
+    }
+
+    pub const fn to_bits(self) -> u64 {
+        self.0
+    }
+
+    pub const fn tag(self) -> u8 {
+        self.0 as u8
+    }
+
+    pub const fn delay_ms(self) -> Option<u64> {
+        if self.tag() == WAIT_TIMER {
+            Some(self.0 >> 8)
+        } else {
+            None
+        }
+    }
+
+    pub const fn exit_code(self) -> Option<i32> {
+        if self.tag() == EXITED {
+            Some(((self.0 as i64) >> 8) as i32)
+        } else {
+            None
+        }
+    }
+}
+
+pub const SYM_INIT: &str = "beamrt_wasm_init";
+pub const SYM_STEP: &str = "beamrt_wasm_step";
+pub const SYM_ALLOC: &str = "beamrt_wasm_alloc";
+pub const SYM_FREE: &str = "beamrt_wasm_free";
+pub const SYM_DELIVER: &str = "beamrt_wasm_deliver";
+pub const SYM_EXIT_CODE: &str = "beamrt_wasm_exit_code";
+pub const SYM_STACK_GROW: &str = "beamrt_wasm_stack_grow";
+
+pub const HOST_MODULE: &str = "beamrt_host";
+pub const HOST_MONOTONIC_MS: &str = "monotonic_ms";
+pub const HOST_SYSTEM_TIME_MS: &str = "system_time_ms";
+pub const HOST_WRITE: &str = "write";
+pub const HOST_PORT_COMMAND: &str = "port_command";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_result_wire_format() {
+        assert_eq!(StepResult::more_work().to_bits(), u64::from(MORE_WORK));
+        assert_eq!(StepResult::idle().to_bits(), u64::from(IDLE));
+        let timer = StepResult::wait_timer((1u64 << 32) + 1);
+        assert_eq!(
+            timer.to_bits(),
+            (1u64 << 40) | (1 << 8) | u64::from(WAIT_TIMER)
+        );
+        assert_eq!(
+            StepResult::from_bits(timer.to_bits()).delay_ms(),
+            Some((1 << 32) + 1)
+        );
+        assert_eq!(
+            StepResult::wait_timer(u64::MAX).delay_ms(),
+            Some(StepResult::MAX_DELAY_MS)
+        );
+        for code in [i32::MIN, -1, 0, 1, i32::MAX] {
+            let result = StepResult::exited(code);
+            assert_eq!(result.tag(), EXITED);
+            assert_eq!(result.exit_code(), Some(code));
+            assert_eq!(result.delay_ms(), None);
+        }
+    }
+}
