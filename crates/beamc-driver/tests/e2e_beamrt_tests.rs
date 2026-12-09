@@ -897,6 +897,17 @@ fn e2e_f2_more_than_16_x_registers_match_erl() {
     }
 }
 
+/// `apply(M, F, Args)` whose `M` or `F` is a boxed non-atom raises `badarg` with the
+/// original `M` and `F` in its `erlang:apply/3` frame, also when the heap asks for a
+/// collection at the call (`e2e_apply_operand_gc.erl`). Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_apply_non_atom_operands_survive_gc() {
+    let beams = [e2e_fixture("e2e_apply_operand_gc.beam")];
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_apply_operand_gc.expected")).unwrap();
+    let exe = build_exe("e2e_apply_operand_gc", &beams, "e2e_apply_operand_gc", false);
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_magic_resource_is_reference() {
     let exe = build_exe(
