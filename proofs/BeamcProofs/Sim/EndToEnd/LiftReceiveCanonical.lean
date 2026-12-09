@@ -222,6 +222,29 @@ def recvArrivedState (state : State World) (messages : List (Bool × FullVal))
     state.process.mailbox
   { state.advance with process := { state.process with world := world, mailbox := mailbox } }
 
+private theorem exec_wait_arrived (runtime : Runtime World) (p : Program) (state : State World)
+    {value : FullVal} {ticks timeout : Option Nat}
+    {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
+    (valid : timeoutValue runtime value = some ticks) (positive : ticks ≠ some 0)
+    (empty : state.process.mailbox.peek = none)
+    (arrival : runtime.wait state.process.world state.process.pid ticks = (.arrived messages, world))
+    (resume : p.fetch state.advance.frame.point =
+      some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
+    execWait runtime p state value timeout =
+      (FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge).prepend [.evYield] := by
+  have waited : waitTimeout runtime state state.advance.frame.point.pc value =
+      .next [.evYield] (recvArrivedState state messages world) := by
+    simp [waitTimeout, valid, empty, positive, arrival, jump, State.advance, State.atPc,
+      recvArrivedState, TracedStep.prepend]
+  have unexpired : waitExpires runtime state value = false := by
+    cases ticks with
+    | none => simp [waitExpires, valid]
+    | some ticks =>
+      have nonzero : ticks ≠ 0 := fun h => positive (congrArg some h)
+      simp [waitExpires, valid, empty, nonzero, arrival]
+  change p.fetch (recvArrivedState state messages world).frame.point = _ at resume
+  simp [execWait, waited, valid, unexpired, resume]
+
 theorem recv_wait_arrived (runtime : Runtime World) (p : Program) (state : State World)
     {duration : FullSsa.Operand} {value : FullVal} {ticks : Option Nat} {timeout : Nat}
     {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
@@ -235,18 +258,24 @@ theorem recv_wait_arrived (runtime : Runtime World) (p : Program) (state : State
     step runtime p state =
       (FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge).prepend [.evYield] := by
   rw [step_of_fetch runtime p state fetched]
-  have waited : waitTimeout runtime state state.advance.frame.point.pc value =
-      .next [.evYield] (recvArrivedState state messages world) := by
-    simp [waitTimeout, valid, empty, positive, arrival, jump, State.advance, State.atPc,
-      recvArrivedState, TracedStep.prepend]
-  have unexpired : waitExpires runtime state value = false := by
-    cases ticks with
-    | none => simp [waitExpires, valid]
-    | some ticks =>
-      have nonzero : ticks ≠ 0 := fun h => positive (congrArg some h)
-      simp [waitExpires, valid, empty, nonzero, arrival]
-  change p.fetch (recvArrivedState state messages world).frame.point = _ at resume
-  simp [exec, execWait, read, waited, valid, unexpired, resume]
+  simpa only [exec, read] using exec_wait_arrived runtime p state
+    (timeout := some timeout) valid positive empty arrival resume
+
+/-- An unbounded wait enqueues arrivals and executes the ordinary linked
+resume edge with its full argument list. -/
+theorem recv_wait_forever_arrived (runtime : Runtime World) (p : Program) (state : State World)
+    {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
+    (fetched : p.fetch state.frame.point = some .recvWaitForever)
+    (empty : state.process.mailbox.peek = none)
+    (arrival : runtime.wait state.process.world state.process.pid none = (.arrived messages, world))
+    (resume : p.fetch state.advance.frame.point =
+      some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
+    step runtime p state =
+      (FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge).prepend [.evYield] := by
+  rw [step_of_fetch runtime p state fetched]
+  simpa only [exec] using exec_wait_arrived runtime p state
+    (value := .atom runtime.infinityAtom) (ticks := none) (timeout := none)
+    (by simp [timeoutValue]) (by decide) empty arrival resume
 
 theorem recv_wait_forever_ready (runtime : Runtime World) (p : Program) (state : State World)
     {resumeEdge : FullSsa.Edge}
@@ -296,6 +325,22 @@ theorem recv_wait_arrived_terminal_run (runtime : Runtime World) (p : Program) (
       (.evYield :: (resumeEvents ++ events), some (.inl final)) := by
   simp only [TracedStep.run, recv_wait_arrived runtime p state fetched read valid positive empty
     arrival resume, resumed, TracedStep.prepend, ran, List.nil_append, List.cons_append]
+
+theorem recv_wait_forever_arrived_terminal_run (runtime : Runtime World) (p : Program) (state : State World)
+    {fuel : Nat} {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
+    {next : State World} {resumeEvents events : Trace} {final : Final}
+    (fetched : p.fetch state.frame.point = some .recvWaitForever)
+    (empty : state.process.mailbox.peek = none)
+    (arrival : runtime.wait state.process.world state.process.pid none = (.arrived messages, world))
+    (resume : p.fetch state.advance.frame.point =
+      some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge))))
+    (resumed : FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge =
+      .next resumeEvents next)
+    (ran : TracedStep.run (step runtime p) fuel next = (events, some (.inl final))) :
+    TracedStep.run (step runtime p) (fuel + 1) state =
+      (.evYield :: (resumeEvents ++ events), some (.inl final)) := by
+  simp only [TracedStep.run, recv_wait_forever_arrived runtime p state fetched empty arrival resume,
+    resumed, TracedStep.prepend, ran, List.nil_append, List.cons_append]
 
 end BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
@@ -372,5 +417,39 @@ theorem SelectedLiftRefinement.canonicalExtended_receive_arrived {World : Type} 
   verified.canonicalExtended_terminal projected agreement coverage
     (LiftSsaExt.recv_wait_arrived_terminal_run runtime lifted start fetched read valid positive empty
       arrival resume resumed ran) completed
+
+/-- The resumed unbounded wait determines the exact canonical result. -/
+theorem SelectedLiftRefinement.canonicalExtended_receive_forever_arrived {World : Type} {isa : LTS}
+    {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St}
+    {costs machStep} {selected : TraceSelection isa abi runtime reds costs machStep}
+    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {lifted : LiftSsaExt.Program} {start sourceStart next : State World}
+    (verified : SelectedLiftRefinement selected native p external lifted start)
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
+    {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
+    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    (agreement : LiftMixed.StatesAgree p lifted sourceStart start)
+    (coverage : LiftReverse.Coverage p runtime
+      (LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw))
+      lifted sourceStart (some start))
+    {liftFuel : Nat} {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
+    {resumeEvents liftEvents nativeEvents : Trace} {expected actual : Final}
+    (fetched : lifted.fetch start.frame.point = some .recvWaitForever)
+    (empty : start.process.mailbox.peek = none)
+    (arrival : runtime.wait start.process.world start.process.pid none = (.arrived messages, world))
+    (resume : lifted.fetch start.advance.frame.point = some
+      (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge))))
+    (resumed : FullSsa.execEdge runtime (LiftSsaExt.recvArrivedState start messages world) resumeEdge =
+      .next resumeEvents next)
+    (ran : TracedStep.run (LiftSsaExt.step runtime lifted) liftFuel next = (liftEvents, some (.inl expected)))
+    (completed : SelectedTermination selected.group selected.stops native nativeEvents actual) :
+    actual = expected ∧
+      ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
+        fuel sourceStart = (events, some (.inl expected)) ∧
+        eraseRuntimeEvents events = eraseRuntimeEvents (.evYield :: (resumeEvents ++ liftEvents)) :=
+  verified.canonicalExtended_terminal projected agreement coverage
+    (LiftSsaExt.recv_wait_forever_arrived_terminal_run runtime lifted start fetched empty arrival
+      resume resumed ran) completed
 
 end BeamcProofs.Sim.EndToEnd
