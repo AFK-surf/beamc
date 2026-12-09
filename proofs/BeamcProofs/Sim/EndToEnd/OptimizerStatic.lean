@@ -63,7 +63,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_execution_static {World : Type}
     (after : CoreToFullSsa.program q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      Nonempty (OptimizerPrefix.StaticInput execution external))
+      Nonempty (OptimizerPrefix.StaticInput execution external Finish.RecordedInput))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
@@ -99,8 +99,9 @@ theorem VerifiedOptimizerRun.of_optimize_program_fold_cleanup_static {World : Ty
       ScalarRounds.ReachedFinish execution.prepared last ∧ opt.opt_finish last p plan = ok (q, stats) ∧
       VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) := by
   obtain ⟨execution, stages, verified⟩ :=
-    of_optimize_program_execution_static valid ran before after outside checked frontend linked callValid sourceEntry
-      targetEntry
+    of_optimize_program_execution_static valid ran before after outside
+      (fun execution => (checked execution).map OptimizerPrefix.StaticInput.withRecordedFinish)
+      frontend linked callValid sourceEntry targetEntry
   exact ⟨execution, stages.foldFacts, stages.foldIndex, stages.fold, stages.last, stages.foldStages,
     stages.reached, stages.finish, verified⟩
 
@@ -139,7 +140,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_plain_with_history {World : Typ
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
       ∀ execution : OptimizerPrefix.Execution p plan q stats,
-        Nonempty (OptimizerPrefix.StaticInput execution external))
+        Nonempty (OptimizerPrefix.StaticInput execution external Finish.RecordedInput))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)

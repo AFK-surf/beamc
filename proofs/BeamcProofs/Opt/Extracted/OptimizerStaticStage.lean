@@ -13,7 +13,8 @@ open BeamcProofs.Ssa (bind_eq_ok)
 /-- Static checks are indexed by a single extracted execution. Every
 intermediate program is taken from that execution. -/
 structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
-    {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports) where
+    {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports)
+    (finishCheck : opt.OptRun → Exports → Prop := Finish.StaticInput) where
   foldedCode : Program
   inlinedCode : Program
   preparedCode : Program
@@ -25,7 +26,12 @@ structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness
   inlineTco : InlineTco.StaticInput execution.foldChecked external
   specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
   rounds : ScalarRounds.StaticInput execution.prepared external
-  finish : ∀ {last}, ScalarRounds.ReachedFinish execution.prepared last → Finish.StaticInput last external
+  finish : ∀ {last}, ScalarRounds.ReachedFinish execution.prepared last → finishCheck last external
+
+def StaticInput.withRecordedFinish {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {stats : opt.OptStats} {execution : Execution p plan output stats} {external : Exports}
+    (checked : StaticInput execution external) : StaticInput execution external Finish.RecordedInput :=
+  { checked with finish := fun reached => Finish.StaticInput.recorded (checked.finish reached) }
 
 theorem with_stats_of_plain {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
     (ran : opt.optimize_program p plan = ok (.Ok q)) :
@@ -38,67 +44,6 @@ theorem with_stats_of_plain {p q : ssa.SsaProgram} {plan : witness.ProgramWitnes
     obtain ⟨output, stats⟩ := pair
     cases ok_injective matched
     exact ⟨stats, ranWithStats⟩
-
-/-- Forwarding and rematerialization run during finish. The scalar-round
-history records its own pre, speculation, post and end-round stages. -/
-def FinishRowStages (f g : ssa.SsaFunction) : Prop :=
-  ∃ cleaned rewritten count forwarded unrolled n u r intermediate,
-    opt.rewrite.cleanup f = ok cleaned ∧
-    opt.rewrite.forward_single_pred_params cleaned = ok (count, rewritten) ∧
-    Nonempty (ForwardRewrite.Forwarding cleaned forwarded n) ∧
-    opt.spec.unroll_counted forwarded = ok (u, unrolled) ∧
-    opt.rewrite.remat_consts unrolled = ok (r, rewritten) ∧
-    n + u = ok intermediate ∧ intermediate + r = ok count ∧
-    opt.rewrite.cleanup rewritten = ok g
-
-inductive FinishSweepHistory {initial : ssa.SsaProgram} :
-    {p : ssa.SsaProgram} → {i : Usize} → Finish.Sweep initial p i → Prop where
-  | start : FinishSweepHistory Finish.Sweep.start
-  | step {p i j f g} {prior : Finish.Sweep initial p i}
-      {selected : p.functions.val[i.val]? = some f} {ran : opt.finish_one f = ok g}
-      {advance : i + 1#usize = ok j} (earlier : FinishSweepHistory prior)
-      (stages : FinishRowStages f g) : FinishSweepHistory (Finish.Sweep.step prior selected ran advance)
-
-private theorem finish_sweep_history {initial p : ssa.SsaProgram} {i : Usize}
-    (sweep : Finish.Sweep initial p i) : FinishSweepHistory sweep := by
-  induction sweep with
-  | start => exact .start
-  | step _ selected ran advance ih =>
-    obtain ⟨cleaned, rewritten, count, first, forward, last⟩ := Pipeline.finish_one_stages ran
-    obtain ⟨forwarded, unrolled, n, u, r, intermediate, edit, unroll, remat, added, total⟩ :=
-      ForwardRewrite.production_stages forward
-    exact .step (selected := selected) (ran := ran) (advance := advance) ih
-      ⟨cleaned, rewritten, count, forwarded, unrolled, n, u, r, intermediate,
-        first, forward, edit, unroll, remat, added, total, last⟩
-
-/-- Record finish whether the final decision selects the optimized candidate
-or falls back to the original program. -/
-def FinishHistory (last : opt.OptRun) (original : ssa.SsaProgram)
-    (plan : witness.ProgramWitness) (output : ssa.SsaProgram) (stats : opt.OptStats) : Prop :=
-  (opt.skip last = ok true ∧ opt.opt_result last original true = ok (output, stats)) ∨
-    ∃ (rows : Pipeline.RunResult) (flagged : opt.OptRun) (valid : Bool) (i : Usize)
-      (sweep : Finish.Sweep last.p (Pipeline.resultProgram rows) i),
-      opt.skip last = ok false ∧ opt.opt_finish_loop last 0#usize = ok rows ∧ FinishSweepHistory sweep ∧
-      opt.opt_finish_flags (Pipeline.finishLoopRun rows) plan = ok flagged ∧
-      opt.opt_verify_final flagged = ok valid ∧ opt.opt_result flagged original valid = ok (output, stats)
-
-theorem finish_history_of_run {last : opt.OptRun} {original output : ssa.SsaProgram}
-    {plan : witness.ProgramWitness} {stats : opt.OptStats}
-    (ran : opt.opt_finish last original plan = ok (output, stats)) :
-    FinishHistory last original plan output stats := by
-  unfold opt.opt_finish at ran
-  obtain ⟨skip, tested, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  cases skip
-  · simp only [Bool.false_eq_true, ite_false] at ran
-    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, swept, ran⟩ :=
-      (bind_eq_ok _ _ _).mp ran
-    obtain ⟨flagged, flags, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨valid, verified, result⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨i, history⟩ := Finish.sweep_of_run swept
-    exact .inr ⟨_, flagged, valid, i, history, tested, swept, finish_sweep_history history,
-      flags, verified, result⟩
-  · simp only [ite_true] at ran
-    exact .inl ⟨tested, ran⟩
 
 /-- The proof-relevant milestones recovered from one optimizer invocation. -/
 structure StageHistory {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
@@ -130,7 +75,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
-    (checked : OptimizerPrefix.StaticInput execution external) :
+    (checked : OptimizerPrefix.StaticInput execution external Finish.RecordedInput) :
     ∃ _ : OptimizerPrefix.StageHistory execution, ProductionOptStage contract source target := by
   have begun := (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
   obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
@@ -157,9 +102,9 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
   have earlier : ProductionOptStage contract source finishCode :=
     ⟨fun runtime valid => (foldedToCheckpoint.sound runtime valid).trans
       ((inlined.sound runtime valid).trans ((sroa.sound runtime valid).trans (rounds.sound runtime valid)))⟩
-  exact ⟨⟨facts, i, history, phases, inlineRun, last, reached, roundStages, finished,
-    OptimizerPrefix.finish_history_of_run finished⟩,
-    Finish.stage finished before atFinish after earlier outside (checked.finish reached)⟩
+  have finishStages := OptimizerPrefix.finish_history_of_run finished
+  exact ⟨⟨facts, i, history, phases, inlineRun, last, reached, roundStages, finished, finishStages⟩,
+    Finish.stage_from_history finishStages before atFinish after earlier outside (checked.finish reached)⟩
 
 /-- Recover the Fold and finish milestones from the checked execution. -/
 theorem ProductionOptStage.ofOptimizeProgramExecutionStatic {contract : ProgramPassContract}
@@ -176,7 +121,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionStatic {contract : ProgramP
       ScalarRounds.ReachedFinish execution.prepared last ∧
       opt.opt_finish last p plan = ok (output, stats) ∧ ProductionOptStage contract source target := by
   obtain ⟨stages, stage⟩ :=
-    ofOptimizeProgramExecutionWithHistory (contract := contract) execution before after outside checked
+    ofOptimizeProgramExecutionWithHistory (contract := contract) execution before after outside checked.withRecordedFinish
   exact ⟨stages.foldFacts, stages.foldIndex, stages.fold, stages.last, stages.foldStages,
     stages.reached, stages.finish, stage⟩
 
@@ -195,7 +140,7 @@ theorem ProductionOptStage.ofOptimizeProgramStatic {contract : ProgramPassContra
   obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run ran
   obtain ⟨checks⟩ := checked execution
   obtain ⟨_, stage⟩ :=
-    ofOptimizeProgramExecutionWithHistory (contract := contract) execution before after outside checks
+    ofOptimizeProgramExecutionWithHistory (contract := contract) execution before after outside checks.withRecordedFinish
   exact stage
 
 /-- The plain entry point projects the output of the same checked run. -/

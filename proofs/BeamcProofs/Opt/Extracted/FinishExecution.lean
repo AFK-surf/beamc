@@ -45,7 +45,7 @@ theorem sweep_of_run {run : opt.OptRun} {rows : RunResult}
       exact .step prior selected rewritten indexStep
     · cases ok_injective advanced
 
-private theorem result_selected {run : opt.OptRun} {original output : ssa.SsaProgram}
+theorem result_selected {run : opt.OptRun} {original output : ssa.SsaProgram}
     {valid : Bool} {stats : opt.OptStats}
     (result : opt.opt_result run original valid = ok (output, stats)) :
     output = original ∨
