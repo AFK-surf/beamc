@@ -1364,7 +1364,7 @@ impl_def ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp : core.cmp.PartialEq
 }
 
 /-- [beamc_core::lower_rt::float_badarith_only]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3171:0-3180:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3166:0-3175:1 -/
 def lower_rt.float_badarith_only
   (ins : ssa.SsaInstr) (fail1 : Option ssa.BlockId) : Result Bool := do
   match ins with
@@ -1462,7 +1462,7 @@ def lower_rt.float_badarith_only
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::lower_rt::float_check_transparent]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3184:0-3211:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3179:0-3206:1 -/
 def lower_rt.float_check_transparent (ins : ssa.SsaInstr) : Result Bool := do
   match ins with
   | ssa.SsaInstr.ConstSmall _ _ => ok true
@@ -1563,7 +1563,7 @@ def lower_rt.float_check_transparent (ins : ssa.SsaInstr) : Result Bool := do
     | some _ => ok false
 
 /-- [beamc_core::lower_rt::val_in]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3215:4-3222:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3210:4-3217:1 -/
 @[rust_loop_body]
 def lower_rt.val_in_loop.body
   (vs : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) :
@@ -1581,7 +1581,7 @@ def lower_rt.val_in_loop.body
   else ok (done false)
 
 /-- [beamc_core::lower_rt::val_in]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3215:4-3222:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3210:4-3217:1 -/
 @[rust_loop]
 def lower_rt.val_in_loop
   (vs : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) : Result Bool := do
@@ -1590,13 +1590,13 @@ def lower_rt.val_in_loop
     k
 
 /-- [beamc_core::lower_rt::val_in]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3213:0-3222:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3208:0-3217:1 -/
 @[reducible]
 def lower_rt.val_in (vs : Slice ssa.ValId) (v : ssa.ValId) : Result Bool := do
   lower_rt.val_in_loop vs v 0#usize
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3291:16-3296:17 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3286:16-3291:17 -/
 @[rust_loop_body]
 def lower_rt.elide_float_checks_block_loop0_loop0.body
   (args : alloc.vec.Vec ssa.ValId) (nprop : Std.Usize)
@@ -1623,7 +1623,7 @@ def lower_rt.elide_float_checks_block_loop0_loop0.body
   else ok (done caught)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3291:16-3296:17 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3286:16-3291:17 -/
 @[rust_loop]
 def lower_rt.elide_float_checks_block_loop0_loop0
   (caught : alloc.vec.Vec ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
@@ -1636,7 +1636,7 @@ def lower_rt.elide_float_checks_block_loop0_loop0
     (caught, j)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3260:4-3320:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3255:4-3315:5 -/
 @[rust_loop_body]
 def lower_rt.elide_float_checks_block_loop0.body
   (v : alloc.vec.Vec ssa.SsaInstr) (caught : alloc.vec.Vec ssa.ValId)
@@ -3642,7 +3642,7 @@ def lower_rt.elide_float_checks_block_loop0.body
   else ok (done v)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3260:4-3320:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3255:4-3315:5 -/
 @[rust_loop]
 def lower_rt.elide_float_checks_block_loop0
   (v : alloc.vec.Vec ssa.SsaInstr) (caught : alloc.vec.Vec ssa.ValId)
@@ -3655,7 +3655,7 @@ def lower_rt.elide_float_checks_block_loop0
     (v, caught, seg_fail, k)
 
 /-- [beamc_core::lower_rt::elide_float_checks_block]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3255:0-3321:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3250:0-3316:1 -/
 def lower_rt.elide_float_checks_block
   (blk : ssa.SsaBlock) : Result ssa.SsaBlock := do
   let n := alloc.vec.Vec.len blk.instrs
@@ -3665,7 +3665,7 @@ def lower_rt.elide_float_checks_block
   ok { blk with instrs := v }
 
 /-- [beamc_core::lower_rt::elide_float_checks]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3248:4-3251:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3243:4-3246:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.elide_float_checks_loop.body
@@ -3690,7 +3690,7 @@ def lower_rt.elide_float_checks_loop.body
       out.param_types, out.ret_types, out.blocks, out.val_types))
 
 /-- [beamc_core::lower_rt::elide_float_checks]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3248:4-3251:5
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3243:4-3246:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.elide_float_checks_loop
@@ -3704,7 +3704,7 @@ def lower_rt.elide_float_checks_loop
     (out, b)
 
 /-- [beamc_core::lower_rt::elide_float_checks]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3245:0-3253:1
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 3240:0-3248:1
     Visibility: public -/
 def lower_rt.elide_float_checks
   (f : ssa.SsaFunction) : Result ssa.SsaFunction := do

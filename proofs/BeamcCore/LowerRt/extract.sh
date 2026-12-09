@@ -214,10 +214,24 @@ aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$work/shap
   -subdir BeamcCore/LowerRt -namespace BeamcCore.LowerRt "$work/shape.llbc"
 python3 "$here/project-shape.py" "$work/shape-out/BeamcCore/LowerRt" "$work/Shape.lean"
 
+# The safepoint checker and the `lower_program` call tree use `LowFunction` /
+# `Safepoint` from `Mach/Types.lean` (which imports `Funs.lean`): a separate file after Mach.
+(cd "$repo/crates/beamc-core" &&
+  charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::lower_rt::lower_program \
+    --start-from crate::lower_rt::low_program_from \
+    --start-from crate::lower_rt::stackmap_check::verify_lower_rt \
+    --dest-file "$work/stackmap.llbc")
+aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$work/stackmap-out" \
+  -subdir BeamcCore/LowerRt -namespace BeamcCore.LowerRt "$work/stackmap.llbc"
+python3 "$here/project-stackmap.py" "$work/stackmap-out/BeamcCore/LowerRt" "$work/StackMap.lean"
+
 if [[ $# -eq 1 ]]; then
   diff -u "$here/Funs.lean" "$work/Funs.lean"
   diff -u "$here/Shape.lean" "$work/Shape.lean"
+  diff -u "$here/StackMap.lean" "$work/StackMap.lean"
 else
   cp "$work/Funs.lean" "$here/Funs.lean"
   cp "$work/Shape.lean" "$here/Shape.lean"
+  cp "$work/StackMap.lean" "$here/StackMap.lean"
 fi
