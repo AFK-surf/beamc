@@ -51,9 +51,33 @@ theorem VerifiedOptimizerRun.of_optimize_program_static {World : Type} {runtime 
   .of_static valid (.withStats ran) before after frontend
     (.ofOptimizeProgramStatic ran before after outside checked) linked callValid sourceEntry targetEntry
 
-/-- Return the actual Fold and cleanup history and the verified executable
-result from one production optimizer run. The result uses that invocation's
-finish decision, including fallback, without a separate optimizer premise. -/
+/-- Return the recorded pipeline and the verified executable result of the
+same optimizer invocation, including its final selection. -/
+theorem VerifiedOptimizerRun.of_optimize_program_execution_static {World : Type} {runtime : Runtime World}
+    {contract : ProgramPassContract} (valid : contract runtime)
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
+    {source input target : FullSsa.Program} {external : Exports} {start : State World}
+    {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
+    (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)))
+    (before : CoreToFullSsa.program p external = some input)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
+      Nonempty (OptimizerPrefix.StaticInput execution external))
+    (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
+    (linked : input.RuntimeLinked runtime)
+    (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
+    (targetEntry : call.entry target = some targetPoint) :
+    ∃ (execution : OptimizerPrefix.Execution p plan q stats), ∃ _ : OptimizerPrefix.StageHistory execution,
+      VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) := by
+  obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run ran
+  obtain ⟨checks⟩ := checked execution
+  obtain ⟨history, stage⟩ :=
+    ProductionOptStage.ofOptimizeProgramExecutionWithHistory (contract := contract) execution before after outside checks
+  exact ⟨execution, history,
+    .of_static valid (.withStats ran) before after frontend stage linked callValid sourceEntry targetEntry⟩
+
+/-- Recover the Fold and finish milestones from the complete recorded pipeline. -/
 theorem VerifiedOptimizerRun.of_optimize_program_fold_cleanup_static {World : Type} {runtime : Runtime World}
     {contract : ProgramPassContract} (valid : contract runtime)
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
@@ -74,12 +98,11 @@ theorem VerifiedOptimizerRun.of_optimize_program_fold_cleanup_static {World : Ty
       (last : opt.OptRun), OptFold.CleanupHistory history ∧
       ScalarRounds.ReachedFinish execution.prepared last ∧ opt.opt_finish last p plan = ok (q, stats) ∧
       VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) := by
-  obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run ran
-  obtain ⟨checks⟩ := checked execution
-  obtain ⟨facts, i, history, last, phases, reached, finished, stage⟩ :=
-    ProductionOptStage.ofOptimizeProgramExecutionStatic (contract := contract) execution before after outside checks
-  exact ⟨execution, facts, i, history, last, phases, reached, finished,
-    .of_static valid (.withStats ran) before after frontend stage linked callValid sourceEntry targetEntry⟩
+  obtain ⟨execution, stages, verified⟩ :=
+    of_optimize_program_execution_static valid ran before after outside checked frontend linked callValid sourceEntry
+      targetEntry
+  exact ⟨execution, stages.foldFacts, stages.foldIndex, stages.fold, stages.last, stages.foldStages,
+    stages.reached, stages.finish, verified⟩
 
 theorem VerifiedOptimizerRun.of_optimize_program_plain_static {World : Type} {runtime : Runtime World}
     {contract : ProgramPassContract} (valid : contract runtime)
@@ -101,5 +124,33 @@ theorem VerifiedOptimizerRun.of_optimize_program_plain_static {World : Type} {ru
     VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) :=
   .of_static valid (.plain ran) before after frontend
     (.ofOptimizeProgramPlainStatic ran before after outside checked) linked callValid sourceEntry targetEntry
+
+/-- Recover the same history from the public optimizer entry, which erases
+the statistics of its successful invocation. -/
+theorem VerifiedOptimizerRun.of_optimize_program_plain_with_history {World : Type} {runtime : Runtime World}
+    {contract : ProgramPassContract} (valid : contract runtime)
+    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {source input target : FullSsa.Program} {external : Exports} {start : State World}
+    {call : ExportedCall} {sourcePoint targetPoint : Point} {process : Process World}
+    (ran : opt.optimize_program p plan = ok (.Ok q))
+    (before : CoreToFullSsa.program p external = some input)
+    (after : CoreToFullSsa.program q external = some target)
+    (outside : ScalarPost.ExternalWithoutCode external)
+    (checked : ∀ {stats : opt.OptStats},
+      opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
+      ∀ execution : OptimizerPrefix.Execution p plan q stats,
+        Nonempty (OptimizerPrefix.StaticInput execution external))
+    (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
+    (linked : input.RuntimeLinked runtime)
+    (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
+    (targetEntry : call.entry target = some targetPoint) :
+    ∃ (stats : opt.OptStats) (execution : OptimizerPrefix.Execution p plan q stats),
+      ∃ _ : OptimizerPrefix.StageHistory execution,
+        VerifiedOptimizerRun runtime p plan q source target start (State.initial targetPoint process call.args) := by
+  obtain ⟨stats, executed⟩ := OptimizerPrefix.with_stats_of_plain ran
+  obtain ⟨execution, history, verified⟩ :=
+    of_optimize_program_execution_static valid executed before after outside (checked executed) frontend linked
+      callValid sourceEntry targetEntry
+  exact ⟨stats, execution, history, verified⟩
 
 end BeamcProofs.Sim.EndToEnd

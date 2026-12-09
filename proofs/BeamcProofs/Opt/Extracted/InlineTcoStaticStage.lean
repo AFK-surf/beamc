@@ -12,6 +12,59 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa FullPassSound Gvn
 open Pipeline (replaceFunction)
 
+def Row.CleanupStages {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (row : Row p q fi facts next) : Prop :=
+  (0#u32 < row.starts ∧ Nonempty (Cleanup.Execution row.hoisted row.resultFunction)) ∨
+    (¬0#u32 < row.starts ∧ row.resultFunction = row.hoisted)
+
+theorem Row.cleanup_stages {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
+    (row : Row p q fi facts next) : row.CleanupStages := by
+  rcases row.cleanup with ⟨changed, executed⟩ | unchanged
+  · exact .inl ⟨changed, Cleanup.execution executed⟩
+  · exact .inr unchanged
+
+/-- Each TCO slot retains the hoist and conditional cleanup phases that ran. -/
+inductive StageHistory {initial : opt.OptRun} :
+    {last : opt.OptRun} → {index : Usize} → History initial last index → Prop where
+  | start : StageHistory History.start
+  | step {before : opt.OptRun} {fi nextIndex : Usize} {p : ssa.SsaProgram}
+      {facts : opt.facts.Facts} {stats : opt.OptStats}
+      {prior : History initial before fi} {inBounds : fi.val < before.p.functions.val.length}
+      {run : opt.tco_one before.p before.fx fi before.st = ok (p, facts, stats)}
+      {advance : fi + 1#usize = ok nextIndex}
+      (earlier : StageHistory prior) (row : Row before.p p fi before.fx facts)
+      (cleanup : row.CleanupStages) : StageHistory (History.step prior inBounds run advance)
+
+theorem History.with_stages {initial last : opt.OptRun} {index : Usize}
+    (history : History initial last index) : StageHistory history := by
+  induction history with
+  | start => exact .start
+  | step _ inBounds actual advance ih =>
+    obtain ⟨row⟩ := row_of_run actual
+    exact .step (inBounds := inBounds) (run := actual) (advance := advance) ih row row.cleanup_stages
+
+structure Execution (initial out : opt.OptRun) where
+  last : opt.OptRun
+  index : Usize
+  history : History initial last index
+  stages : StageHistory history
+  finalProgram : last.p = out.p
+  inlinePhase : (opt.skip initial = ok true ∧ out = initial) ∨
+    (opt.skip initial = ok false ∧ opt.opt_inline initial = ok initial)
+
+theorem execution_of_run {initial out : opt.OptRun} (keys : CheckedKeys initial)
+    (run : opt.opt_inline_tco initial = ok out) : Nonempty (Execution initial out) := by
+  obtain ⟨last, index, history, finalProgram⟩ := history_of_run keys run
+  refine ⟨⟨last, index, history, history.with_stages, finalProgram, ?_⟩⟩
+  unfold opt.opt_inline_tco at run
+  obtain ⟨skipped, checked, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases skipped
+  · simp only [Bool.false_eq_true, ite_false] at run
+    obtain ⟨inlined, actual, _⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    exact .inr ⟨checked, inline_unchanged_of_checked keys actual ▸ actual⟩
+  · simp only [ite_true] at run
+    exact .inl ⟨checked, (ok_injective run).symm⟩
+
 /-- Source checks for the function at any slot selected by the TCO sweep. -/
 structure TailChecks (p : ssa.SsaProgram) (fi : Usize) : Prop where
   verified : ∀ f, p.functions.val[fi.val]? = some f → ssa.verify.verify_code f = ok 0#u8
@@ -76,7 +129,8 @@ private theorem same_lowering {contract : ProgramPassContract} {p : ssa.SsaProgr
 private theorem row_stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {external : Exports} {source : Program}
-    (row : Row p q fi facts next) (checks : RowChecks row external)
+    (row : Row p q fi facts next) (cleanupStages : row.CleanupStages)
+    (checks : RowChecks row external)
     (before : CoreToFullSsa.program p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
     ProductionOptStage contract source checks.resultCode := by
@@ -102,14 +156,30 @@ private theorem row_stage {contract : ProgramPassContract}
     by_cases same : row.hoisted = row.resultFunction
     · have sameProgram := row.output.trans (congrArg (replaceFunction row.converted fi) same.symm)
       exact same_lowering checks.hoistedLowered (sameProgram ▸ checks.resultLowered)
-    · rcases row.cleanup with ⟨_, executed⟩ | ⟨_, notRun⟩
-      · refine .ofCleanupStatic executed (Cleanup.replace_selected row.selected _) checks.hoistedLowered
-          ?_ outside (checks.cleanup same)
+    · rcases cleanupStages with ⟨_, ⟨phases⟩⟩ | ⟨_, notRun⟩
+      · refine .ofCleanupExecution phases (Cleanup.replace_selected row.selected _) checks.hoistedLowered
+          ?_ outside (checks.cleanup same phases)
         rw [Cleanup.replace_twice, ← row.output]
         exact checks.resultLowered
       · exact (same notRun.symm).elim
   exact ⟨fun runtime valid => (tail.sound runtime valid).trans
     ((hoist.sound runtime valid).trans (cleanup.sound runtime valid))⟩
+
+theorem stage_history_sound {contract : ProgramPassContract}
+    {initial last : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
+    {history : History initial last fi} (stages : StageHistory history)
+    (before : CoreToFullSsa.program initial.p external = some source)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : StaticInput initial external) :
+    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code := by
+  induction stages with
+  | start => exact ⟨source, before, .ofIdentity contract rfl⟩
+  | @step _ _ _ _ _ _ prior inBounds actual _ _ row cleanup ih =>
+    obtain ⟨middle, lowered, earlier⟩ := ih
+    obtain ⟨checks⟩ := checked prior inBounds actual row
+    have next := row_stage (contract := contract) row cleanup checks lowered outside
+    exact ⟨checks.resultCode, checks.resultLowered,
+      ⟨fun runtime valid => (earlier.sound runtime valid).trans (next.sound runtime valid)⟩⟩
 
 theorem history_stage {contract : ProgramPassContract}
     {initial last : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}
@@ -117,16 +187,8 @@ theorem history_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code := by
-  induction history with
-  | start => exact ⟨source, before, .ofIdentity contract rfl⟩
-  | step prior inBounds actual _ ih =>
-    obtain ⟨middle, lowered, earlier⟩ := ih
-    obtain ⟨row⟩ := row_of_run actual
-    obtain ⟨checks⟩ := checked prior inBounds actual row
-    have next := row_stage (contract := contract) row checks lowered outside
-    exact ⟨checks.resultCode, checks.resultLowered,
-      ⟨fun runtime valid => (earlier.sound runtime valid).trans (next.sound runtime valid)⟩⟩
+    ∃ code, CoreToFullSsa.program last.p external = some code ∧ ProductionOptStage contract source code :=
+  stage_history_sound history.with_stages before outside checked
 
 end BeamcProofs.Opt.Extracted.InlineTco
 
@@ -134,6 +196,20 @@ namespace BeamcProofs.Opt.FullPassSound
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
+
+theorem ProductionOptStage.ofInlineTcoExecution {contract : ProgramPassContract}
+    {initial out : opt.OptRun} {external : Exports} {source target : Program}
+    (execution : InlineTco.Execution initial out)
+    (before : CoreToFullSsa.program initial.p external = some source)
+    (after : CoreToFullSsa.program out.p external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : InlineTco.StaticInput initial external) :
+    ProductionOptStage contract source target := by
+  obtain ⟨_, lowered, stage⟩ :=
+    InlineTco.stage_history_sound (contract := contract) execution.stages before outside checked
+  rw [execution.finalProgram, after] at lowered
+  cases Option.some.inj lowered
+  exact stage
 
 /-- Certify the combined driver when the inline sweep accepts no edits.
 The production loop may rewrite any number of functions via TCO, BSM hoisting
@@ -147,10 +223,7 @@ theorem ProductionOptStage.ofOptInlineTcoStatic {contract : ProgramPassContract}
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : InlineTco.StaticInput initial external) :
     ProductionOptStage contract source target := by
-  obtain ⟨last, _, history, same⟩ := InlineTco.history_of_run keys run
-  obtain ⟨code, lowered, stage⟩ := InlineTco.history_stage (contract := contract) history before outside checked
-  rw [same, after] at lowered
-  cases Option.some.inj lowered
-  exact stage
+  obtain ⟨execution⟩ := InlineTco.execution_of_run keys run
+  exact .ofInlineTcoExecution execution before after outside checked
 
 end BeamcProofs.Opt.FullPassSound
