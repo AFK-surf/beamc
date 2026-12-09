@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.Extracted.OptimizerPrefixStage
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerPrefixFoldExample
 import BeamcProofs.Opt.FullPassSound.All12.InlineTcoStageExample
-import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco
+import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.TailCall.Driver
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -14,7 +14,7 @@ open InlineAndTco InlineAndTco.TailCall
 open RealOptimizeProgram (emptyProgramWitness)
 open OptimizerFixture (checkpointOfCheck)
 
-private theorem fixture_states
+theorem fixture_states
     (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness
       tcoAfterProg tcoExpectedStats) :
     execution.begun = begun ∧ execution.foldChecked = folded ∧
@@ -64,7 +64,7 @@ theorem self_tail_call_prefix (contract : ProgramPassContract) :
       CoreToFullSsa.program tcoBeforeProg InlineTcoExample.external = some source ∧
       CoreToFullSsa.program execution.inlineChecked.p InlineTcoExample.external = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run tcoOpt_withStats_eval
+  obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run withStats_eval
   obtain ⟨atBegin, atFold, atInline, atPrepare⟩ := fixture_states execution
   obtain ⟨source, before⟩ := InlineTcoExample.lower_before
   obtain ⟨target, after⟩ := InlineTcoExample.lower_after

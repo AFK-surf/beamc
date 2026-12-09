@@ -7,6 +7,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
 open scoped BeamcProofs.Opt.FullPassSound.InlineAndTco.ScalarEvaluation
 
+set_option Elab.async false
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
@@ -17,5 +18,12 @@ theorem preStable :
     opt.scalar_pre stable.p stable.fx 0#usize stable.st =
       ok (stable.p, stable.fx, stable.st) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
+
+theorem unboxStable : opt.unbox.unbox stable.p 0#usize stable.fx =
+    ok (0#u32, stable.p, stable.fx) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.TailCall

@@ -7,6 +7,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 open scoped BeamcProofs.Opt.FullPassSound.OptimizerFixture.Evaluation
 open scoped BeamcProofs.Opt.FullPassSound.InlineAndTco.ScalarEvaluation
 
+set_option Elab.async false
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 4000000
 set_option maxRecDepth 4096
@@ -20,5 +21,29 @@ theorem preFirst :
   change Aeneas.Std.bind (opt.fold.local_fixpoint prepared.p 0#usize prepared.fx) _ = _
   rw [fixpointFirst, bind_ok]
   rcases System.Platform.numBits_eq with h | h <;> cbv
+
+theorem keepLoopReachability : opt.rewrite.remove_unreachable withLoopHeader = ok withLoopHeader := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem keepLoopBlocks : opt.rewrite.merge_blocks withLoopHeader = ok (0#u32, withLoopHeader) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem removeDeadLoopParameter : opt.rewrite.dce withLoopHeader = ok tcoAfterFn := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem cleanupLoopHeader : opt.rewrite.cleanup withLoopHeader = ok tcoAfterFn := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.TailCall
