@@ -7263,7 +7263,7 @@ def lower_rt.bs_webs (f : ssa.SsaFunction) : Result lower_rt.BsWebs := do
   lower_rt.bs_webs_impl f none
 
 /-- [beamc_core::mach::is_i64]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11003:0-11005:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11004:0-11006:1 -/
 def mach.is_i64 (t : ssa.ValType) : Result Bool := do
   match t with
   | ssa.ValType.Term => ok false
@@ -7273,7 +7273,7 @@ def mach.is_i64 (t : ssa.ValType) : Result Bool := do
   | ssa.ValType.RawHeapPtr => ok false
 
 /-- [beamc_core::mach::instr_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10971:0-11000:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 10972:0-11001:1 -/
 def mach.instr_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (i : ssa.SsaInstr) :
   Result Bool
@@ -7399,7 +7399,7 @@ def mach.instr_nothrow
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::term_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11007:0-11016:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11008:0-11017:1 -/
 def mach.term_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (t : ssa.SsaTerm) : Result Bool := do
   match t with
@@ -7419,7 +7419,7 @@ def mach.term_nothrow
   | ssa.SsaTerm.TailCallBif _ _ _ => ok false
 
 /-- [beamc_core::mach::block_nothrow]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11022:4-11027:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11023:4-11028:5 -/
 @[rust_loop_body]
 def mach.block_nothrow_loop.body
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (blk : ssa.SsaBlock)
@@ -7441,7 +7441,7 @@ def mach.block_nothrow_loop.body
   else ok (done (blk.term, ok1))
 
 /-- [beamc_core::mach::block_nothrow]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11022:4-11027:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11023:4-11028:5 -/
 @[rust_loop]
 def mach.block_nothrow_loop
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (blk : ssa.SsaBlock)
@@ -7453,7 +7453,7 @@ def mach.block_nothrow_loop
     (ok1, k)
 
 /-- [beamc_core::mach::block_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11019:0-11032:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11020:0-11033:1 -/
 def mach.block_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (blk : ssa.SsaBlock)
   :
@@ -7466,7 +7466,7 @@ def mach.block_nothrow
   else ok false
 
 /-- [beamc_core::mach::function_nothrow]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11037:4-11042:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11038:4-11043:5 -/
 @[rust_loop_body]
 def mach.function_nothrow_loop.body
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (ok1 : Bool)
@@ -7488,7 +7488,7 @@ def mach.function_nothrow_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::function_nothrow]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11037:4-11042:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11038:4-11043:5 -/
 @[rust_loop]
 def mach.function_nothrow_loop
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (ok1 : Bool)
@@ -7500,14 +7500,14 @@ def mach.function_nothrow_loop
     (ok1, b)
 
 /-- [beamc_core::mach::function_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11034:0-11044:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11035:0-11045:1 -/
 @[reducible]
 def mach.function_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) : Result Bool := do
   mach.function_nothrow_loop nf nt f true 0#usize
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11078:8-11084:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11079:8-11085:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_in_loop0_loop0.body
@@ -7541,7 +7541,7 @@ def mach.compute_nothrow_in_loop0_loop0.body
   else ok (done (nt, changed))
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11078:8-11084:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11079:8-11085:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_in_loop0_loop0
@@ -7555,7 +7555,7 @@ def mach.compute_nothrow_in_loop0_loop0
     (nt, changed, i)
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11075:4-11086:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11076:4-11087:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_in_loop0.body
@@ -7576,7 +7576,7 @@ def mach.compute_nothrow_in_loop0.body
   else ok (done nt)
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11075:4-11086:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11076:4-11087:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_in_loop0
@@ -7590,7 +7590,7 @@ def mach.compute_nothrow_in_loop0
     (nt, changed, rounds)
 
 /-- [beamc_core::mach::compute_nothrow_in]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11069:0-11088:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11070:0-11089:1
     Visibility: public -/
 def mach.compute_nothrow_in
   {T : Type _} (FuncTableInst : mach.FuncTable T) (fs : T) :
@@ -7602,7 +7602,7 @@ def mach.compute_nothrow_in
   mach.compute_nothrow_in_loop0 FuncTableInst fs n nt true 0#usize
 
 /-- [beamc_core::mach::instr_nothrow_local]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11140:0-11165:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11141:0-11166:1 -/
 def mach.instr_nothrow_local
   (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Result Bool := do
   match i with
@@ -7722,7 +7722,7 @@ def mach.instr_nothrow_local
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::block_summary]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11120:4-11130:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11121:4-11131:5 -/
 @[rust_loop_body]
 def mach.block_summary_loop.body
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
@@ -7964,7 +7964,7 @@ def mach.block_summary_loop.body
   else ok (done (blk.term, callees, «local»))
 
 /-- [beamc_core::mach::block_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11120:4-11130:5 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11121:4-11131:5 -/
 @[rust_loop]
 def mach.block_summary_loop
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
@@ -7977,7 +7977,7 @@ def mach.block_summary_loop
     (callees, «local», k)
 
 /-- [beamc_core::mach::block_summary]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11117:0-11137:1 -/
+    Source: 'crates/beamc-core/src/mach.rs', lines 11118:0-11138:1 -/
 def mach.block_summary
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
   :
@@ -8000,7 +8000,7 @@ def mach.block_summary
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (false, callees1)
 
 /-- [beamc_core::mach::nothrow_summary]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11106:4-11111:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11107:4-11112:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.nothrow_summary_loop.body
@@ -8024,7 +8024,7 @@ def mach.nothrow_summary_loop.body
   else ok (done («local», callees))
 
 /-- [beamc_core::mach::nothrow_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11106:4-11111:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11107:4-11112:5
     Visibility: public -/
 @[rust_loop]
 def mach.nothrow_summary_loop
@@ -8038,7 +8038,7 @@ def mach.nothrow_summary_loop
     («local», callees, b)
 
 /-- [beamc_core::mach::nothrow_summary]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11102:0-11113:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11103:0-11114:1
     Visibility: public -/
 def mach.nothrow_summary
   (f : ssa.SsaFunction) : Result mach.NothrowSummary := do
@@ -8047,7 +8047,7 @@ def mach.nothrow_summary
   ok { «local», callees }
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11180:8-11186:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11181:8-11187:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop0_loop0.body
@@ -8078,7 +8078,7 @@ def mach.compute_nothrow_from_summaries_loop0_loop0.body
   else ok (done deg)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11180:8-11186:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11181:8-11187:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop0_loop0
@@ -8092,7 +8092,7 @@ def mach.compute_nothrow_from_summaries_loop0_loop0
     (deg, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11177:4-11188:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11178:4-11189:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop0.body
@@ -8111,7 +8111,7 @@ def mach.compute_nothrow_from_summaries_loop0.body
   else ok (done deg)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11177:4-11188:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11178:4-11189:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop0
@@ -8125,7 +8125,7 @@ def mach.compute_nothrow_from_summaries_loop0
     (deg, i)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11190:4-11193:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11191:4-11194:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop1.body
@@ -8147,7 +8147,7 @@ def mach.compute_nothrow_from_summaries_loop1.body
   else ok (done deg)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11190:4-11193:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11191:4-11194:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop1
@@ -8160,7 +8160,7 @@ def mach.compute_nothrow_from_summaries_loop1
     (deg, c)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11202:8-11209:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11203:8-11210:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop2_loop0.body
@@ -8205,7 +8205,7 @@ def mach.compute_nothrow_from_summaries_loop2_loop0.body
   else ok (done (fill, callers))
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11202:8-11209:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11203:8-11210:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop2_loop0
@@ -8221,7 +8221,7 @@ def mach.compute_nothrow_from_summaries_loop2_loop0
     (fill, callers, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11199:4-11211:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11200:4-11212:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop2.body
@@ -8242,7 +8242,7 @@ def mach.compute_nothrow_from_summaries_loop2.body
   else ok (done callers)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11199:4-11211:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11200:4-11212:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop2
@@ -8258,7 +8258,7 @@ def mach.compute_nothrow_from_summaries_loop2
     (i, fill, callers)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11221:8-11226:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11222:8-11227:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop3_loop0.body
@@ -8280,7 +8280,7 @@ def mach.compute_nothrow_from_summaries_loop3_loop0.body
   else ok (done raises)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11221:8-11226:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11222:8-11227:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop3_loop0
@@ -8294,7 +8294,7 @@ def mach.compute_nothrow_from_summaries_loop3_loop0
     (raises, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11217:4-11232:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11218:4-11233:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop3.body
@@ -8326,7 +8326,7 @@ def mach.compute_nothrow_from_summaries_loop3.body
   else ok (done (nt, work))
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11217:4-11232:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11218:4-11233:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop3
@@ -8340,7 +8340,7 @@ def mach.compute_nothrow_from_summaries_loop3
     (i, nt, work)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11238:8-11245:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11239:8-11246:9
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop4_loop0.body
@@ -8379,7 +8379,7 @@ def mach.compute_nothrow_from_summaries_loop4_loop0.body
   else ok (done (nt, work))
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11238:8-11245:9
+    Source: 'crates/beamc-core/src/mach.rs', lines 11239:8-11246:9
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop4_loop0
@@ -8395,7 +8395,7 @@ def mach.compute_nothrow_from_summaries_loop4_loop0
     (nt, work, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11235:4-11247:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11236:4-11248:5
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop4.body
@@ -8422,7 +8422,7 @@ def mach.compute_nothrow_from_summaries_loop4.body
   else ok (done nt)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11235:4-11247:5
+    Source: 'crates/beamc-core/src/mach.rs', lines 11236:4-11248:5
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop4
@@ -8437,7 +8437,7 @@ def mach.compute_nothrow_from_summaries_loop4
     (nt, work, «at»)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11171:0-11249:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 11172:0-11250:1
     Visibility: public -/
 def mach.compute_nothrow_from_summaries
   (sums : Slice mach.NothrowSummary) : Result (alloc.vec.Vec Bool) := do
