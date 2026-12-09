@@ -66,7 +66,8 @@ private def linked (isCaller : Bool) (prep : Prepared) :
     ⟨functionInfo isCaller, analysis isCaller prep⟩, emitAll isCaller prep, compact isCaller,
     scheduled isCaller (input prep), rfl, 2#usize,
     .emit (infoSchedule isCaller prep) ⟨2#u32, rfl, by with_unfolding_all decide⟩ (lastBlock isCaller prep) rfl,
-    echoScheduledRowsNamed, slotsDistinct _ rfl twoRowsDistinct, rfl⟩
+    echoScheduledRowsNamed, slotsDistinct _ rfl twoRowsDistinct, rfl,
+      by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide⟩
 
 theorem caller_info_schedule (prep : Prepared) :
     LiftCfgSim.FunctionEmissionSteps (input prep) (callerEntry (input prep), 0#usize) (afterInfo true (input prep), 1#usize) :=

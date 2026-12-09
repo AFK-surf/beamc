@@ -31,6 +31,7 @@ structure CompactedExactSwitch (source target : ssa.SsaFunction) (row : Nat)
   relocated : match layout with
     | none => target = source ∧ rowAfter = row
     | some plan => ∃ id, plan.ids.val[row]? = some id ∧ rowAfter = id.val
+  sourceReachable : ∀ plan, layout = some plan → Reaches plan.graph row
   blockAt : target.blocks.val[rowAfter]? = some block
   control : block.term = .Switch selector .Exact casesAfter fallbackAfter args
   defaultEdge : CompactedLabel layout fallback fallbackAfter
@@ -50,14 +51,16 @@ theorem compacted_exact_switch {source target : ssa.SsaFunction} {row : Nat}
     Nonempty (CompactedExactSwitch source target row selector cases fallback args) := by
   rcases RemoveUnreachable.production_layout ran with same | available
   · subst target
-    refine ⟨⟨none, row, original, cases, fallback, ⟨rfl, rfl⟩, atRow, control, rfl, ?_⟩⟩
+    refine ⟨⟨none, row, original, cases, fallback, ⟨rfl, rfl⟩,
+      (fun _ same => nomatch same), atRow, control, rfl, ?_⟩⟩
     exact List.forall₂_of_length_eq_of_get rfl fun _ _ _ => ⟨rfl, rfl, rfl⟩
   · obtain ⟨layout⟩ := available
     obtain ⟨dense, out, _, id, outAt, _, _, _, lowered⟩ :=
       layout.retained atRow (reachable _ layout.graphRun)
     rw [control] at lowered
     obtain ⟨rewritten, otherwise, term, atDefault, size, indexed⟩ := LiftEdges.remap_switch lowered
-    refine ⟨⟨some layout, dense.val, out, rewritten, otherwise, ⟨dense, id, rfl⟩, outAt, term,
+    refine ⟨⟨some layout, dense.val, out, rewritten, otherwise, ⟨dense, id, rfl⟩,
+      (fun _ same => Option.some.inj same ▸ reachable _ layout.graphRun), outAt, term,
       ?_, List.forall₂_of_length_eq_of_get size.symm ?_⟩⟩
     · simpa only [CompactedLabel, BeamcProofs.Ssa.deref_val] using atDefault
     · intro i before after

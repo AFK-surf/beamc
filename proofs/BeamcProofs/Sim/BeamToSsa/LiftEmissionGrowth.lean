@@ -63,6 +63,16 @@ private theorem RowsGrow.append (rows : List ssa.SsaBlock) (fresh : ssa.SsaBlock
 /-- The number of SSA values allocated so far. -/
 abbrev count (state : FnLift) : Nat := state.val_types.val.length
 
+/-- The number of SSA rows created so far. -/
+abbrev rows (state : FnLift) : Nat := state.blocks.val.length
+
+/-- Rows of `origin` other than its open row are never written again and the
+cursor never returns to them. Once the row count reaches the width of a
+block number, fresh numbers may wrap, so nothing is claimed. -/
+def Frozen (origin : FnLift) (blocks : List ssa.SsaBlock) (cur : Option U32) : Prop :=
+  2 ^ 32 ≤ blocks.length ∨ ∀ c : U32, c.val < origin.blocks.val.length → origin.cur ≠ some c →
+    cur ≠ some c ∧ blocks[c.val]? = origin.blocks.val[c.val]?
+
 /-- Live register names are below the allocation count or below a floor
 fixed when the walk starts, such as the numbers of the block parameters. -/
 def Names (floor values : Nat) (regs : List (Option ssa.ValId)) : Prop :=
@@ -70,21 +80,33 @@ def Names (floor values : Nat) (regs : List (Option ssa.ValId)) : Prop :=
 
 private def KeepsFields (floor : Nat) (origin : FnLift) (lay : ssa.lift.Layout) (values : Nat)
     (blocks : List ssa.SsaBlock) (regs : List (Option ssa.ValId)) (params : alloc.vec.Vec (alloc.vec.Vec U32))
-    (numbers : alloc.vec.Vec U32) : Prop :=
+    (numbers : alloc.vec.Vec U32) (cur : Option U32) : Prop :=
   lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧ Names floor values regs ∧
-    params = origin.param_regs ∧ numbers = origin.ssa_of
+    params = origin.param_regs ∧ numbers = origin.ssa_of ∧ Frozen origin blocks cur
 
-/-- The emitter's monotone part. Only these fields matter, so changing the
-cursor, the handler stack, or the literal list preserves it directly. The
-block parameter registers and block numbers stay fixed. -/
+/-- The emitter's monotone part. Changing the handler stack or the literal
+list preserves it directly. The block parameter registers and block numbers
+stay fixed, and the cursor moves only to the open row or to fresh rows. -/
 def Keeps (floor : Nat) (origin state : FnLift) : Prop :=
   KeepsFields floor origin state.lay (count state) state.blocks.val state.regs.val state.param_regs state.ssa_of
+    state.cur
 
 theorem Keeps.names {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
     Names floor (count state) state.regs.val := held.2.2.2.1
 
 theorem Keeps.frame {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
-    state.param_regs = origin.param_regs ∧ state.ssa_of = origin.ssa_of := held.2.2.2.2
+    state.param_regs = origin.param_regs ∧ state.ssa_of = origin.ssa_of := ⟨held.2.2.2.2.1, held.2.2.2.2.2.1⟩
+
+theorem Keeps.frozen {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
+    Frozen origin state.blocks.val state.cur := held.2.2.2.2.2.2
+
+theorem RowsGrow.length_le {before after : List ssa.SsaBlock} (grown : RowsGrow before after) :
+    before.length ≤ after.length := by
+  rcases before.length.eq_zero_or_pos with empty | inside
+  · omega
+  · obtain ⟨_, found, _⟩ := grown.1 (before.length - 1) _ (List.getElem?_eq_getElem (by omega))
+    have := (List.getElem?_eq_some_iff.mp found).1
+    omega
 
 /-- Every successful result of a production action has the property. -/
 def Post (action : Result α) (property : α → Prop) : Prop := ∀ value, action = ok value → property value
@@ -202,26 +224,104 @@ private theorem Names.clear {values : Nat} {regs : alloc.vec.Vec (Option ssa.Val
     (names : Names floor values regs.val) : Names floor values (regs.set i none).val :=
   fun j other bound => names j other ((updated_entry bound).resolve_left nofun)
 
-private theorem keeps_regs {regs : alloc.vec.Vec (Option ssa.ValId)} (held : Keeps floor origin state)
+theorem keeps_regs {regs : alloc.vec.Vec (Option ssa.ValId)} (held : Keeps floor origin state)
     (names : Names floor (count state) regs.val) : Keeps floor origin { state with regs } :=
   ⟨held.1, held.2.1, held.2.2.1, names, held.2.2.2.2⟩
 
-private theorem keeps_blocks {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32}
-    (held : Keeps floor origin state) (rows : RowsGrow state.blocks.val blocks.val) :
+/-- A step that keeps every frozen row and moves the cursor only to rows
+that were not frozen keeps the frozen part. -/
+theorem frozen_of {blocks : List ssa.SsaBlock} {current : Option U32}
+    (held : Keeps floor origin state) (len : state.blocks.val.length ≤ blocks.length)
+    (step : 2 ^ 32 ≤ state.blocks.val.length ∨ ∀ c : U32, c.val < origin.blocks.val.length →
+      state.cur ≠ some c → current ≠ some c ∧ blocks[c.val]? = state.blocks.val[c.val]?) :
+    Frozen origin blocks current := by
+  rcases held.frozen with full | kept
+  · exact .inl (by omega)
+  rcases step with full | step
+  · exact .inl (by omega)
+  refine .inr fun c inside opened => ?_
+  obtain ⟨away, same⟩ := kept c inside opened
+  obtain ⟨moved, rows⟩ := step c inside away
+  exact ⟨moved, rows.trans same⟩
+
+theorem keeps_close {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32}
+    (held : Keeps floor origin state) (rows : RowsGrow state.blocks.val blocks.val)
+    (step : 2 ^ 32 ≤ state.blocks.val.length ∨ ∀ c : U32, c.val < origin.blocks.val.length →
+      state.cur ≠ some c → current ≠ some c ∧ blocks.val[c.val]? = state.blocks.val[c.val]?) :
     Keeps floor origin { state with blocks, cur := current } :=
-  ⟨held.1, held.2.1, held.2.2.1.trans rows, held.2.2.2.1, held.2.2.2.2⟩
+  ⟨held.1, held.2.1, held.2.2.1.trans rows, held.2.2.2.1, held.2.2.2.2.1, held.2.2.2.2.2.1,
+    frozen_of held rows.length_le step⟩
 
-private theorem keeps_row {i : Usize} {row next : ssa.SsaBlock} (held : Keeps floor origin state)
+/-- A terminator closes the open row and leaves the others. -/
+theorem keeps_finish {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32}
+    (held : Keeps floor origin state) (rows : RowsGrow state.blocks.val blocks.val)
+    (kept : ∀ c : U32, state.cur ≠ some c → blocks.val[c.val]? = state.blocks.val[c.val]?)
+    (closed : current = none) :
+    Keeps floor origin { state with blocks, cur := current } :=
+  keeps_close held rows (.inr fun c _ away => ⟨by rw [closed]; exact nofun, kept c away⟩)
+
+/-- A branch closes the open row and continues in a fresh one. -/
+theorem keeps_finish_fresh {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32} {next : U32}
+    (held : Keeps floor origin state) (grown : RowsGrow state.blocks.val blocks.val)
+    (kept : ∀ c : U32, state.cur ≠ some c → blocks.val[c.val]? = state.blocks.val[c.val]?)
+    (opened : current = some next)
+    (fresh : 2 ^ 32 ≤ rows state ∨ rows origin ≤ next.val) :
+    Keeps floor origin { state with blocks, cur := current } := by
+  refine keeps_close held grown ?_
+  simp only [rows] at fresh
+  rcases fresh with full | fresh
+  · exact .inl full
+  refine .inr fun c inside away => ⟨fun same => ?_, kept c away⟩
+  rw [opened] at same
+  have := congrArg UScalar.val (Option.some.inj same)
+  omega
+
+/-- The cursor moves to a fresh row. -/
+theorem keeps_cur {next : U32} (held : Keeps floor origin state)
+    (fresh : 2 ^ 32 ≤ rows state ∨ rows origin ≤ next.val) :
+    Keeps floor origin { state with cur := some next } :=
+  keeps_finish_fresh (blocks := state.blocks) (current := some next) held (.refl _) (fun _ _ => rfl) rfl fresh
+
+theorem keeps_row {i : Usize} {row next : ssa.SsaBlock} (held : Keeps floor origin state)
     (found : state.blocks.val[i.val]? = some row) (params : next.params = row.params)
-    (body : row.instrs.val <+: next.instrs.val) :
-    Keeps floor origin { state with blocks := state.blocks.set i next } :=
-  ⟨held.1, held.2.1, held.2.2.1.trans (by rw [alloc.vec.Vec.set_val_eq]; exact .set found params body),
-    held.2.2.2.1, held.2.2.2.2⟩
+    (body : row.instrs.val <+: next.instrs.val)
+    (away : 2 ^ 32 ≤ state.blocks.val.length ∨ ∀ c : U32, c.val < origin.blocks.val.length →
+      state.cur ≠ some c → i.val ≠ c.val) :
+    Keeps floor origin { state with blocks := state.blocks.set i next } := by
+  have grown : RowsGrow state.blocks.val (state.blocks.set i next).val := by
+    rw [alloc.vec.Vec.set_val_eq]; exact .set found params body
+  refine keeps_close (current := state.cur) held grown ?_
+  rcases away with full | away
+  · exact .inl full
+  refine .inr fun c inside open' => ⟨open', ?_⟩
+  rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (away c inside open')]
 
-private theorem keeps_term {i : Usize} {row : ssa.SsaBlock} {term : ssa.SsaTerm} (held : Keeps floor origin state)
-    (found : state.blocks.val[i.val]? = some row) :
-    Keeps floor origin { state with blocks := state.blocks.set i { row with term } } :=
-  keeps_row held found rfl List.prefix_rfl
+/-- A fresh row is never frozen. -/
+theorem fresh_away {t : U32}
+    (fresh : 2 ^ 32 ≤ rows state ∨ rows origin ≤ t.val) :
+    2 ^ 32 ≤ state.blocks.val.length ∨ ∀ c : U32, c.val < origin.blocks.val.length →
+      state.cur ≠ some c → (UScalar.cast .Usize t).val ≠ c.val := by
+  simp only [rows] at fresh
+  rcases fresh with full | fresh
+  · exact .inl full
+  refine .inr fun c inside _ => ?_
+  rw [BeamcProofs.Ssa.cast_usize]
+  omega
+
+/-- The open row is never frozen. -/
+theorem open_away {i : Usize} {c : U32} (held : Keeps floor origin state) (opened : state.cur = some c)
+    (index : i.val = c.val) :
+    2 ^ 32 ≤ state.blocks.val.length ∨ ∀ k : U32, k.val < origin.blocks.val.length →
+      state.cur ≠ some k → i.val ≠ k.val := by
+  refine .inr fun k _ away same => away ?_
+  rw [opened, show c = k from UScalar.eq_of_val_eq (index.symm.trans same)]
+
+theorem keeps_term_fresh {t : U32} {row : ssa.SsaBlock} {term : ssa.SsaTerm}
+    (held : Keeps floor origin state)
+    (found : state.blocks.val[(UScalar.cast .Usize t).val]? = some row)
+    (fresh : 2 ^ 32 ≤ rows state ∨ rows origin ≤ t.val) :
+    Keeps floor origin { state with blocks := state.blocks.set (UScalar.cast .Usize t) { row with term } } :=
+  keeps_row held found rfl List.prefix_rfl (fresh_away fresh)
 
 end Fields
 
@@ -257,20 +357,29 @@ theorem index_mut_post {α : Type} (items : alloc.vec.Vec α) (i : Usize) :
   obtain ⟨inside, read, stored⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ run
   exact ⟨by rw [List.getElem?_eq_getElem inside, read], stored⟩
 
+/-- A terminator grows the rows, keeps their number, writes only the open row
+and clears the cursor. -/
 private theorem terminate_post (blocks : Slice ssa.SsaBlock) (current : Option U32) (term : ssa.SsaTerm) :
-    Post (ssa.lift.terminate_block blocks current term) (fun out => RowsGrow blocks.val out.1.val) := by
+    Post (ssa.lift.terminate_block blocks current term)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) := by
   rintro ⟨out, next⟩ run
   cases current with
   | none =>
-    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective run)
-    exact .refl _
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨.refl _, rfl, fun _ _ => rfl, rfl⟩
   | some c =>
     by_cases inside : c.val < blocks.val.length
     · obtain ⟨actual, done, rows⟩ := BeamcProofs.Opt.Extracted.LiftEmission.terminate_block_spec blocks c term inside
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective (done.symm.trans run))
-      change RowsGrow blocks.val actual.val
-      rw [rows]
-      exact .set (List.getElem?_eq_getElem inside) rfl List.prefix_rfl
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (done.symm.trans run))
+      refine ⟨?_, by simp [rows], fun k away => ?_, rfl⟩
+      · change RowsGrow blocks.val actual.val
+        rw [rows]
+        exact .set (List.getElem?_eq_getElem inside) rfl List.prefix_rfl
+      · change actual.val[k.val]? = _
+        rw [rows, List.getElem?_set_ne]
+        intro same
+        exact away (congrArg some (UScalar.eq_of_val_eq same))
     · simp only [ssa.lift.terminate_block, lift, bind_ok] at run
       obtain ⟨⟨_, _⟩, read, _⟩ := (bind_eq_ok _ _ _).mp run
       unfold Slice.index_mut_usize at read
@@ -281,37 +390,52 @@ private theorem terminate_post (blocks : Slice ssa.SsaBlock) (current : Option U
 
 namespace Finish
 
-abbrev Grown (blocks : Slice ssa.SsaBlock) (out : Slice ssa.SsaBlock × Option U32) : Prop :=
-  RowsGrow blocks.val out.1.val
-
 theorem terminate_block (blocks : Slice ssa.SsaBlock) (current : Option U32) (term : ssa.SsaTerm) :
-    Post (ssa.lift.terminate_block blocks current term) (Grown blocks) := terminate_post _ _ _
+    Post (ssa.lift.terminate_block blocks current term)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) :=
+  terminate_post _ _ _
 
 theorem finish_tail_call (blocks : Slice ssa.SsaBlock) (current : Option U32) (target : ssa.lift.CallTarget)
     (args : alloc.vec.Vec ssa.ValId) :
-    Post (ssa.lift.finish_tail_call blocks current target args) (Grown blocks) :=
+    Post (ssa.lift.finish_tail_call blocks current target args)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) :=
   post_pure fun _ => terminate_post _ _ _
 
 theorem finish_return (blocks : Slice ssa.SsaBlock) (current : Option U32) (value : ssa.ValId) :
-    Post (ssa.lift.finish_return blocks current value) (Grown blocks) :=
+    Post (ssa.lift.finish_return blocks current value)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) :=
   post_pure fun _ => terminate_post _ _ _
 
 theorem finish_raise (blocks : Slice ssa.SsaBlock) (current : Option U32) (cls : U64) (reason : ssa.ValId) :
-    Post (ssa.lift.finish_raise blocks current cls reason) (Grown blocks) := terminate_post _ _ _
+    Post (ssa.lift.finish_raise blocks current cls reason)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) :=
+  terminate_post _ _ _
 
 theorem finish_jump (blocks : Slice ssa.SsaBlock) (current : Option U32) (target : ssa.BlockId)
     (args : alloc.vec.Vec ssa.ValId) :
-    Post (ssa.lift.finish_jump blocks current target args) (Grown blocks) := terminate_post _ _ _
+    Post (ssa.lift.finish_jump blocks current target args)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) :=
+  terminate_post _ _ _
 
 theorem finish_branch (blocks : Slice ssa.SsaBlock) (current : Option U32) (cond : ssa.ValId)
     (next failure : ssa.BlockId) (args : alloc.vec.Vec ssa.ValId) :
-    Post (ssa.lift.finish_branch blocks current cond next failure args) (Grown blocks) :=
-  post_bind (terminate_post _ _ _) fun _ grown => post_ok grown
+    Post (ssa.lift.finish_branch blocks current cond next failure args)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = some next) :=
+  post_bind (terminate_post _ _ _) fun _ grown => post_ok ⟨grown.1, grown.2.1, grown.2.2.1, rfl⟩
 
 theorem finish_switch (blocks : Slice ssa.SsaBlock) (current : Option U32) (value : ssa.ValId)
     (kind : ssa.SwitchKind) (cases : alloc.vec.Vec ssa.SwitchCase) (target : ssa.BlockId)
     (args : alloc.vec.Vec ssa.ValId) :
-    Post (ssa.lift.finish_switch blocks current value kind cases target args) (Grown blocks) := terminate_post _ _ _
+    Post (ssa.lift.finish_switch blocks current value kind cases target args)
+      (fun out => RowsGrow blocks.val out.1.val ∧ out.1.val.length = blocks.val.length ∧
+        (∀ c : U32, current ≠ some c → out.1.val[c.val]? = blocks.val[c.val]?) ∧ out.2 = none) :=
+  terminate_post _ _ _
 
 end Finish
 
@@ -337,6 +461,10 @@ private def tidy (e : Expr) : MetaM Expr := do
       let some field := (getStructureFields (← getEnv) ``FnLift).idxOf? `val_types | return .done e
       let values := e.appArg!.getAppArgs[field]!
       if values.isAppOfArity ``FnLift.val_types 1 then return .done (mkApp e.appFn! values.appArg!)
+    if e.isAppOfArity ``rows 1 && e.appArg!.isAppOf ``FnLift.mk then
+      let some field := (getStructureFields (← getEnv) ``FnLift).idxOf? `blocks | return .done e
+      let blocks := e.appArg!.getAppArgs[field]!
+      if blocks.isAppOfArity ``FnLift.blocks 1 then return .done (mkApp e.appFn! blocks.appArg!)
     return .done e)
 
 private def lastState : MetaM (Expr × Expr × Expr) := do
@@ -358,7 +486,8 @@ private partial def conjuncts (floor origin last state type value : Expr) : Meta
     mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[id], ← mkAppM ``max #[floor, mkApp (mkConst ``count) state]]
   if type.isConstOf ``FnLift then
     return [mkApp3 (mkConst ``Keeps) floor origin value,
-      ← mkAppM ``LE.le #[mkApp (mkConst ``count) last, mkApp (mkConst ``count) value]]
+      ← mkAppM ``LE.le #[mkApp (mkConst ``count) last, mkApp (mkConst ``count) value],
+      ← mkAppM ``LE.le #[mkApp (mkConst ``rows) last, mkApp (mkConst ``rows) value]]
   if type.isAppOfArity ``Prod 2 then
     return (← conjuncts floor origin last state type.appFn!.appArg! (← mkAppM ``Prod.fst #[value])) ++
       (← conjuncts floor origin last state type.appArg! (← mkAppM ``Prod.snd #[value]))
@@ -425,14 +554,17 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
       return (← field index) == mkApp (mkConst projection) base
     unless (← unchanged ``FnLift.param_regs `param_regs) && (← unchanged ``FnLift.ssa_of `ssa_of) do
       throwError "emitter changed a block frame field: {state}"
-    if (← unchanged ``FnLift.regs `regs) && (← unchanged ``FnLift.blocks `blocks) then
+    if (← unchanged ``FnLift.regs `regs) && (← unchanged ``FnLift.blocks `blocks) &&
+        (← unchanged ``FnLift.cur `cur) then
       goal.assign held.toExpr
       return
     setGoals [goal]
     if ← unchanged ``FnLift.regs `regs then
       evalTactic (← `(tactic| first
-        | exact keeps_blocks (by assumption) (by assumption)
-        | exact keeps_term (by assumption) (by assumption)))
+        | exact keeps_finish (by assumption) (by assumption) (by assumption) (by assumption)
+        | exact keeps_finish_fresh (by assumption) (by assumption) (by assumption) (by assumption) (by omega)
+        | exact keeps_term_fresh (by assumption) (by assumption) (by omega)
+        | exact keeps_cur (by assumption) (by omega)))
     else
       evalTactic (← `(tactic| (
         refine keeps_regs (by assumption) ?_
@@ -455,6 +587,8 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
     evalTactic (← `(tactic| first
       | assumption
       | omega
+      | (simp only [rows, alloc.vec.Vec.set_val_eq, List.length_set] at *; omega)
+      | (simp only [rows, alloc.vec.Vec.val] at *; omega)
       | (intro id same; cases same; first | done | omega)))
   unless (← getUnsolvedGoals).isEmpty do throwError "unproved emission fact: {type}"
 
@@ -646,36 +780,46 @@ scoped elab "emission_growth " operations:ident+ : command => liftTermElabM do
 
 /-- Appending to a row and allocating a name are the two primitive growth steps. -/
 private theorem emit_row {floor : Nat} {origin self : FnLift} (held : Keeps floor origin self) {i : Usize}
-    {row : ssa.SsaBlock} (found : self.blocks.val[i.val]? = some row) (ins : ssa.SsaInstr) :
+    {row : ssa.SsaBlock} (found : self.blocks.val[i.val]? = some row) (ins : ssa.SsaInstr)
+    (away : 2 ^ 32 ≤ self.blocks.val.length ∨ ∀ c : U32, c.val < origin.blocks.val.length →
+      self.cur ≠ some c → i.val ≠ c.val) :
     Post (alloc.vec.Vec.push row.instrs ins) (fun body =>
-      Keeps floor origin { self with blocks := self.blocks.set i { row with instrs := body } }) := by
+      Keeps floor origin { self with blocks := self.blocks.set i { row with instrs := body } } ∧
+        rows self ≤ rows { self with blocks := self.blocks.set i { row with instrs := body } }) := by
   intro body push
-  exact keeps_row held found rfl ⟨[ins], (BeamcProofs.Ssa.push_ok _ _ _ push).symm⟩
+  exact ⟨keeps_row held found rfl ⟨[ins], (BeamcProofs.Ssa.push_ok _ _ _ push).symm⟩ away,
+    by simp [rows, alloc.vec.Vec.set_val_eq]⟩
 
 namespace Worker
 
 theorem emit (self : FnLift) (ins : ssa.SsaInstr) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
-    Post (FnLift.emit self ins) (fun out => Keeps floor origin out ∧ count self ≤ count out) := by
+    Post (FnLift.emit self ins)
+      (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   unfold FnLift.emit
   split
-  · exact post_ok ⟨held, le_refl _⟩
-  · simp only [lift, bind_ok]
+  · exact post_ok ⟨held, le_refl _, le_refl _⟩
+  · rename_i c opened
+    simp only [lift, bind_ok]
     refine post_bind (index_mut_post _ _) ?_
     rintro ⟨row, put⟩ ⟨found, rfl⟩
-    exact post_bind (emit_row held found ins) fun _ grown => post_ok ⟨grown, le_refl _⟩
+    refine post_bind (emit_row held found ins (open_away held opened ?_)) fun _ grown =>
+      post_ok ⟨grown.1, le_refl _, grown.2⟩
+    exact BeamcProofs.Ssa.cast_usize _
 
 theorem emit_in (self : FnLift) (b : U32) (ins : ssa.SsaInstr) {floor : Nat} {origin : FnLift}
-    (held : Keeps floor origin self) :
-    Post (FnLift.emit_in self b ins) (fun out => Keeps floor origin out ∧ count self ≤ count out) := by
+    (held : Keeps floor origin self) (fresh : 2 ^ 32 ≤ rows self ∨ rows origin ≤ b.val) :
+    Post (FnLift.emit_in self b ins) (fun out => Keeps floor origin out ∧ count self ≤ count out ∧
+      rows self ≤ rows out) := by
   unfold FnLift.emit_in
   simp only [lift, bind_ok]
   refine post_bind (index_mut_post _ _) ?_
   rintro ⟨row, put⟩ ⟨found, rfl⟩
-  exact post_bind (emit_row held found ins) fun _ grown => post_ok ⟨grown, le_refl _⟩
+  exact post_bind (emit_row held found ins (fresh_away fresh)) fun _ grown =>
+    post_ok ⟨grown.1, le_refl _, grown.2⟩
 
 theorem new_val (self : FnLift) (ty : ssa.ValType) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
     Post (FnLift.new_val self ty) (fun out => out.1.val < max floor (count out.2) ∧
-      Keeps floor origin out.2 ∧ count self ≤ count out.2) := by
+      Keeps floor origin out.2 ∧ count self ≤ count out.2 ∧ rows self ≤ rows out.2) := by
   rintro ⟨id, after⟩ run
   unfold FnLift.new_val at run
   obtain ⟨types, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -692,42 +836,62 @@ theorem new_val (self : FnLift) (ty : ssa.ValType) {floor : Nat} {origin : FnLif
   have number : (UScalar.cast .U32 last).val ≤ last.val := by
     rw [UScalar.cast_val_eq]
     exact Nat.mod_le _ _
-  change (UScalar.cast .U32 last).val < max floor types.val.length ∧ _ ∧ count self ≤ types.val.length
+  change (UScalar.cast .U32 last).val < max floor types.val.length ∧ _ ∧ count self ≤ types.val.length ∧
+    rows self ≤ rows self
   obtain ⟨lay, values, rows, names, frame⟩ := held
-  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, frame⟩, by omega⟩
+  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, frame⟩, by omega, le_refl _⟩
   · change count origin ≤ types.val.length
     omega
   · have below := names i id bound
     change id.val < max floor types.val.length
     omega
 
+/-- A fresh row number is at least the origin's row count unless the rows
+already fill the block number width. -/
 theorem new_block (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
-    Post (FnLift.new_block self) (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2) := by
+    Post (FnLift.new_block self) (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2 ∧
+      rows self ≤ rows out.2 ∧ (2 ^ 32 ≤ rows out.2 ∨ rows origin ≤ out.1.val)) := by
   unfold FnLift.new_block
   simp only [lift, bind_ok]
   intro out run
   obtain ⟨blocks, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain rfl := Result.ok_injective run
-  exact ⟨keeps_blocks (current := self.cur) held (by rw [BeamcProofs.Ssa.push_ok _ _ _ pushed]; exact .append _ _ rfl),
-    le_refl _⟩
+  have appended := BeamcProofs.Ssa.push_ok _ _ _ pushed
+  have longer : blocks.val.length = self.blocks.val.length + 1 := by simp [appended]
+  have base := held.2.2.1.length_le
+  refine ⟨keeps_close (current := self.cur) held (by rw [appended]; exact .append _ _ rfl) ?_,
+    le_refl _, by change self.blocks.val.length ≤ blocks.val.length; omega, ?_⟩
+  · refine .inr fun c inside away => ⟨away, ?_⟩
+    rw [appended, List.getElem?_append_left (by omega)]
+  · change 2 ^ 32 ≤ blocks.val.length ∨
+      origin.blocks.val.length ≤ (UScalar.cast .U32 (alloc.vec.Vec.len self.blocks)).val
+    by_cases full : 2 ^ 32 ≤ blocks.val.length
+    · exact .inl full
+    · refine .inr ?_
+      rw [UScalar.cast_val_eq]
+      have : (alloc.vec.Vec.len self.blocks).val = self.blocks.val.length := by simp
+      rw [this, Nat.mod_eq_of_lt (by simp; omega)]
+      exact base
 
 theorem clobber_x (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
-    Post (FnLift.clobber_x self) (fun out => Keeps floor origin out ∧ count self ≤ count out) := by
+    Post (FnLift.clobber_x self)
+      (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   intro out run
   obtain ⟨shape, _, high, low⟩ := LiftFrame.clobber_x_fields run
   rw [shape]
-  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _⟩
+  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
   by_cases inside : i < self.lay.nx.val
   · rw [low i inside] at bound
     cases bound
   · exact held.2.2.2.1 i id ((high i (by omega)).symm.trans bound)
 
 theorem kill_y (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
-    Post (FnLift.kill_y self) (fun out => Keeps floor origin out ∧ count self ≤ count out) := by
+    Post (FnLift.kill_y self)
+      (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   intro out run
   obtain ⟨shape, _, kept, cleared⟩ := LiftFrame.kill_y_fields run
   rw [shape]
-  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _⟩
+  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
   by_cases inside : i < self.lay.nx.val ∨ self.lay.nx.val + self.lay.ny.val ≤ i
   · exact held.2.2.2.1 i id ((kept i inside).symm.trans bound)
   · have row := cleared (i - self.lay.nx.val) (by omega)
@@ -736,17 +900,18 @@ theorem kill_y (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps flo
 
 theorem write (self : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.ValId) (index : Usize) {floor : Nat}
     {origin : FnLift} (held : Keeps floor origin self) (named : v.val < max floor (count self)) :
-    Post (FnLift.write self input a v index) (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2) := by
+    Post (FnLift.write self input a v index)
+      (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2 ∧ rows self ≤ rows out.2) := by
   unfold FnLift.write
   refine post_pure fun slot => ?_
   cases slot with
-  | none => exact post_pure fun _ => post_ok ⟨held, le_refl _⟩
+  | none => exact post_pure fun _ => post_ok ⟨held, le_refl _, le_refl _⟩
   | some slot =>
     simp only [lift, alloc.vec.Vec.deref_mut, bind_ok]
     intro out run
     obtain ⟨regs, updated, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
-    refine ⟨keeps_regs held fun i id bound => ?_, le_refl _⟩
+    refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
     change regs.val[i]? = some (some id) at bound
     by_cases inside : slot.val < self.regs.val.length
     · obtain ⟨actual, done, rows⟩ :=

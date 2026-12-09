@@ -132,12 +132,12 @@ theorem prune_guard_failures (self : FnLift) (input : LiftInput) {floor : Nat} {
         | Ok _ =>
           simp only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at stepped
           obtain rfl := Result.ok_injective stepped
-          exact ⟨nextKept, grown.trans nextGrown⟩
+          exact ⟨nextKept, grown.trans nextGrown.1⟩
         | Err _ =>
           simp only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at stepped
           obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
           obtain rfl := Result.ok_injective stepped
-          exact ⟨nextKept, grown.trans nextGrown⟩
+          exact ⟨nextKept, grown.trans nextGrown.1⟩
       · obtain ⟨fields, pruned, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
         obtain ⟨_, rfl⟩ := prune_edges current 0#usize _ pruned
         simp only [uncurry_apply_pair] at stepped

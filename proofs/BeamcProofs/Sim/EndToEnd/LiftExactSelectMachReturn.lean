@@ -1,5 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Sim.EndToEnd.LiftExactSelectMachSelection
+import BeamcProofs.Sim.EndToEnd.LiftSmallReturnEmission
 
 set_option Elab.async false
 set_option maxHeartbeats 2000000
@@ -18,7 +19,54 @@ open BeamToSsa
 open private linked_return_value from BeamcProofs.Sim.EndToEnd.LiftOptimizerCompactionSites
 open private return_term_block from BeamcProofs.Sim.EndToEnd.LiftCanonicalCompaction
 open private prepared_entry_lookup from BeamcProofs.Sim.BeamToSsa.LiftSourceNames
-open BeamcProofs.Ssa (bind_eq_ok)
+open private directIntegerArm_labels from BeamcProofs.Sim.EndToEnd.LiftExactSelectMach
+open BeamcProofs.Ssa (bind_eq_ok sidx_ok cast_usize spec_iff_ok)
+
+/-- A successful singleton ABI type check locates the tagged value
+in the selected function's actual type table. -/
+private theorem match_single_term {types : Slice ssa.ValType} {values : Slice ssa.ValId} {rets : Slice ssa.ValType}
+    {id : ssa.ValId} (singleton : values.val = [id]) (signature : rets.val = [.Term])
+    (checked : mach.types_match types values rets = ok true) : types.val[id.val]? = some .Term := by
+  have count : Slice.len values = 1#usize := by
+    apply UScalar.eq_of_val_eq
+    simp [singleton]
+  have countRets : Slice.len rets = 1#usize := by
+    apply UScalar.eq_of_val_eq
+    simp [signature]
+  have first : Slice.index_usize values 0#usize = ok id := by simp [Slice.index_usize, singleton]
+  have ty : Slice.index_usize rets 0#usize = ok .Term := by simp [Slice.index_usize, signature]
+  have advance : (0#usize + 1#usize : Result Usize) = ok 1#usize := by
+    obtain ⟨next, run, sum⟩ := (spec_iff_ok _ _).mp
+      (UScalar.add_spec (x := 0#usize) (y := 1#usize) (by scalar_tac))
+    have eq : next = 1#usize := by apply UScalar.eq_of_val_eq; simpa using sum
+    rwa [eq] at run
+  have within : 0#usize < 1#usize := by decide
+  have equalCounts : (1#usize != 1#usize) = false := by decide
+  simp only [mach.types_match, count, countRets, equalCounts, Bool.false_eq_true, ite_false,
+    mach.types_match_loop] at checked
+  rw [loop.eq_1] at checked
+  obtain ⟨flow, checkedFirst, checked⟩ := (bind_eq_ok _ _ _).mp checked
+  change mach.types_match_loop.body types values rets true 0#usize = ok flow at checkedFirst
+  simp only [mach.types_match_loop.body, count, within, ite_true, first, lift, bind_ok] at checkedFirst
+  obtain ⟨actual, readType, checkedFirst⟩ := (bind_eq_ok _ _ _).mp checkedFirst
+  obtain ⟨inside, indexed⟩ := sidx_ok _ _ _ readType
+  have found : types.val[id.val]? = some actual := by
+    rw [← cast_usize id, List.getElem?_eq_getElem inside, indexed]
+  by_cases isTerm : actual = .Term
+  · simpa [isTerm] using found
+  · have different : core.cmp.PartialEq.ne.trait_default ssa.ValType.Insts.CoreCmpPartialEqValType
+        actual .Term = ok true := by
+      cases actual <;> (first | contradiction |
+        simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+          ssa.ValType.Insts.CoreCmpPartialEqValType.eq, ssa.ValType.read_discriminant])
+    simp only [ty, bind_ok, different, ite_true, advance] at checkedFirst
+    obtain rfl := (ok_injective checkedFirst).symm
+    change loop (fun cursor => mach.types_match_loop.body types values rets cursor.1 cursor.2)
+      (false, 1#usize) = ok true at checked
+    have next : mach.types_match_loop.body types values rets false 1#usize = ok (.done false) := by
+      simp [mach.types_match_loop.body, count]
+    rw [loop.eq_1, next, bind_ok] at checked
+    cases ok_injective checked
 
 private theorem return_moves_of_selected {s out : mach.Sel}
     {values : alloc.vec.Vec ssa.ValId} (run : mach.sel_term s (.Return values) = ok (.Ok (), out)) :
@@ -98,18 +146,20 @@ theorem AlignedReturnBlock.of_aligned_block {f : ssa.SsaFunction} {code : List m
       (rets : alloc.vec.Vec mach.MLoc) (moved : mach.Sel),
       mach.abi_locs input.before.target values.len true = ok (.Ok rets) →
       mach.move_vals input.before values.deref rets.deref = ok (.Ok (), moved) →
-      moved.ops.val = row.selected.entry.ops.val ++ bodyOps ∧
+      input.before.f = f ∧ moved.ops.val = row.selected.entry.ops.val ++ bodyOps ∧
         moved.in_cold = false ∧ moved.frame ≤ mach.MAX_FRAME_BYTES) :
-    ∃ selected : AlignedReturnBlock row, selected.values = values ∧ selected.bodyOps = bodyOps := by
+    ∃ selected : AlignedReturnBlock row, selected.values = values ∧ selected.bodyOps = bodyOps ∧
+      mach.types_match f.val_types.deref values.deref f.ret_types.deref = ok true := by
   obtain ⟨input, output, selected, stateAt⟩ := selected_block_terminator row.selected
   rw [control] at selected
   obtain ⟨rets, moved, types, abi, moves⟩ := return_moves_of_selected selected
-  obtain ⟨prefixAt, hot, bounded⟩ := hotPrefix input rets moved abi moves
+  obtain ⟨function, prefixAt, hot, bounded⟩ := hotPrefix input rets moved abi moves
   have suffix := (sel_term_return_hot_suffix types abi moves hot selected).1
   have same := congrArg mach.SelectionState.ops (ok_injective stateAt)
   change output.ops = row.selected.after.ops at same
-  refine ⟨⟨values, control, bodyOps, moved.frame, bounded, ?_⟩, rfl, rfl⟩
-  rw [← same, suffix, prefixAt]
+  refine ⟨⟨values, control, bodyOps, moved.frame, bounded, ?_⟩, rfl, rfl, ?_⟩
+  · rw [← same, suffix, prefixAt]
+  · rwa [function] at types
 
 /-- The selected label advances through the actual prefix and frame
 teardown to the emitted return opcode, in the production Mach semantics. -/
@@ -334,8 +384,18 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     {base afterBase row : Nat} {beforeBlock entry : ssa.SsaBlock} {selector : ssa.ValId}
     {cases : alloc.vec.Vec ssa.SwitchCase} {fallback : U32} {args : alloc.vec.Vec ssa.ValId}
     (site : CompactedExactSwitch build.source build.target row selector cases fallback args)
-    (mach : LinearExactSelection build.target site.rowAfter site.block selector site.casesAfter
-      site.fallbackAfter args)
+    {start emitted : mach.Sel} {live : lower_rt.Liveness} {offsets : Slice U32} {points switchIndex : Usize}
+    (selectorRun : mach.select_function_blocks start live offsets points = ok (.Ok emitted))
+    (function : start.f = build.target)
+    (switchRow : AlignedBlock build.target emitted.ops.val switchIndex)
+    (switchAt : switchIndex.val = site.rowAfter)
+    (switchBlock : switchRow.selected.block = site.block)
+    (operands : ∀ before : BlockTerminatorInput switchRow.selected.entry switchIndex switchRow.selected.block,
+      ∃ path : LinearExactOperands before.before build.target switchIndex selector site.casesAfter
+        site.fallbackAfter args,
+        native.pc = before.before.ops.val.length ∧ native.regs path.key.val = word.bv)
+    (labels : ∀ label, label = site.fallbackAfter ∨ label ∈ site.casesAfter.val.map ssa.SwitchCase.target →
+      ∃ pc, LabelAt emitted.ops.val label pc)
     (projected : LiftSourceNames.projectModules link build.plan literals = some (raw, names))
     (moduleRange : moduleIndex < build.plan.prog.modules.val.length)
     (moduleRun : LiftSourceNames.preparedModule link build.plan literals moduleIndex =
@@ -365,19 +425,25 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     (emptyArgs : ∀ arm ∈ cases.val, arm.args.val = []) (emptyDefault : args.val = [])
     (forwardBefore : ∀ label, label = fallback ∨ label ∈ cases.val.map ssa.SwitchCase.target →
       liftedState.frame.point.pc < CoreToFullSsa.blockPc build.source base label.val)
-    (forwardAfter : ∀ label, label = site.fallbackAfter ∨ label ∈ mach.arms.map Prod.snd →
+    (forwardAfter : ∀ label, label = site.fallbackAfter ∨ label ∈ site.casesAfter.val.map ssa.SwitchCase.target →
       CoreToFullSsa.blockPc build.target afterBase site.rowAfter + site.block.instrs.val.length <
         CoreToFullSsa.blockPc build.target afterBase label.val)
-    (nativePC : native.pc = mach.before.ops.val.length)
-    (nativeInput : native.regs mach.key.val = word.bv)
     (encoded : beamc_core.abi.encode_small input = ok (some word))
-    {destination : Usize} {dst : ssa.ValId} {result : I64} {resultWord : U64}
-    {returnRow : AlignedBlock build.target mach.emitted.ops.val destination}
-    (returns : AlignedReturnBlock returnRow)
+    {destination : Usize} {result : I64} {resultWord : U64}
+    (returnRow : AlignedBlock build.target emitted.ops.val destination)
     (label : exactBlockChoice input site.casesAfter.val site.fallbackAfter = UScalar.cast .U32 destination)
     (labelIndex : (UScalar.cast .U32 destination).val = destination.val)
-    (unique : ∀ pc pc', LabelAt mach.emitted.ops.val (UScalar.cast .U32 destination) pc →
-      LabelAt mach.emitted.ops.val (UScalar.cast .U32 destination) pc' → pc = pc')
+    (unique : ∀ pc pc', LabelAt emitted.ops.val (UScalar.cast .U32 destination) pc →
+      LabelAt emitted.ops.val (UScalar.cast .U32 destination) pc' → pc = pc')
+    (returnPlacement :
+      let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
+      let oldLabel := exactBlockChoice input cases.val fallback
+      LiftMixed.FramePlacement build.original (beamState.atPc (sourcePc + 1)).frame
+        (liftedState.atPc (CoreToFullSsa.blockPc build.source base oldLabel.val)).frame)
+    (returnCode : SmallReturnBytecode returnPlacement result)
+    (returnFunction : returnPlacement.fn = build.source)
+    (returnBase : returnPlacement.base = base)
+    (returnLabel : returnPlacement.dense.val = (exactBlockChoice input cases.val fallback).val)
     (sourceReturn :
       let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
       let moduleAtom := beamState.frame.point.modAtom
@@ -385,13 +451,18 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
       sourceModule.fetch ⟨moduleAtom, sourcePc + 1⟩ =
         some (.reference (.exec .move [.lit (.int result.val)] [0])) ∧
       sourceModule.fetch ⟨moduleAtom, sourcePc + 1 + 1⟩ = some (.reference (.ret (.reg 0))))
-    (body : returnRow.selected.block.instrs.val = [.ConstSmall dst result])
-    (singleton : returns.values.val = [dst])
-    (typed : build.target.val_types.val[dst.val]? = some .Term)
+    (returnSignature : build.target.ret_types.val = [.Term])
+    (returnPrefix : ∀ values, returnRow.selected.block.term = .Return values →
+      ∀ (before : BlockTerminatorInput returnRow.selected.entry destination returnRow.selected.block)
+        (rets : alloc.vec.Vec mach.MLoc) (moved : mach.Sel),
+        mach.abi_locs before.before.target values.len true = ok (.Ok rets) →
+        mach.move_vals before.before values.deref rets.deref = ok (.Ok (), moved) →
+        before.before.f = build.target ∧
+          moved.ops.val = returnRow.selected.entry.ops.val ++ [.MovRI 0#u8 resultWord] ∧
+          moved.in_cold = false ∧ moved.frame ≤ mach.MAX_FRAME_BYTES)
     (top : liftedState.stack = [])
-    (nativePrefix : returns.bodyOps = [.MovRI 0#u8 resultWord])
     (resultEncoded : beamc_core.abi.encode_small result = ok (some resultWord))
-    (stackRegister : mach.functionInput.ri.sp.val ≠ 0) :
+    (stackRegister : start.ri.sp.val ≠ 0) :
     let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
     let oldLabel := exactBlockChoice input cases.val fallback
     let newLabel := exactBlockChoice input site.casesAfter.val site.fallbackAfter
@@ -408,18 +479,67 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     TracedStep.run (LiftSsaExt.step runtime build.compacted) 3 optimized =
       ([.evReturn (.int result.val)], some (.inl (.returned (.int result.val)))) ∧
     ∃ finish : MState,
-      Star (functionLTS mach.functionInput.target mach.functionInput.ri.sp mach.emitted.ops.val)
-        native [] finish ∧ mach.emitted.ops.val[finish.pc]? = some .Ret ∧ finish.regs 0 = resultWord.bv := by
+      Star (functionLTS start.target start.ri.sp emitted.ops.val)
+        native [] finish ∧ emitted.ops.val[finish.pc]? = some .Ret ∧ finish.regs 0 = resultWord.bv := by
+  have emptyMoves : args.deref.len = 0#usize := by
+    apply UScalar.eq_of_val_eq
+    simp [emptyDefault, BeamcProofs.Ssa.deref_val]
+  obtain ⟨_, _, mach, actual, inputEq, _, _, nativePC, nativeInput⟩ :=
+    LinearExactSelection.of_aligned_block (checked := fun before key =>
+      native.pc = before.ops.val.length ∧ native.regs key.val = word.bv)
+      selectorRun function switchRow switchAt switchBlock ((congrArg ssa.SsaBlock.term switchBlock).trans site.control)
+      emptyMoves operands labels
+  subst emitted
   let optimized := liftedState.atPc
     (CoreToFullSsa.blockPc build.target afterBase site.rowAfter + site.block.instrs.val.length)
   let destinationPc := CoreToFullSsa.blockPc build.target afterBase destination.val
   let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
+  let oldLabel := exactBlockChoice input cases.val fallback
   let canonical := LiftSourceNames.canonicalModules names raw
   obtain ⟨_, outsideBefore, outsideAfter, coupled, relocated, beam, _, dispatch, arrived⟩ :=
     build.canonical_exact_select_to_mach runtime site mach projected moduleRange moduleRun sourceAt
       kind sourceRead sourceKeys agreement sourceTable sourceDefault sourceForward beforePlaced
       afterPlaced entryAt beforeAt beforeTerm atLeastTwo beforePC selectorRead emptyArgs emptyDefault
-      forwardBefore forwardAfter nativePC nativeInput encoded
+      forwardBefore (by rw [← directIntegerArm_labels mach.ordered]; exact forwardAfter) nativePC nativeInput encoded
+  have zeroOffset : returnPlacement.offset = 0 := by
+    have pc := congrArg Point.pc returnPlacement.targetPc
+    change CoreToFullSsa.blockPc build.source base oldLabel.val =
+      CoreToFullSsa.blockPc returnPlacement.fn returnPlacement.base returnPlacement.dense.val +
+        returnPlacement.offset at pc
+    rw [returnFunction, returnBase, returnLabel] at pc
+    change _ = CoreToFullSsa.blockPc build.source base oldLabel.val + _ at pc
+    omega
+  obtain ⟨oldBound, dst, values, liftedBody, liftedReturn, singleton⟩ :=
+    returnCode.lifted_row resultEncoded zeroOffset
+  have originalRow : build.source.blocks.val[oldLabel.val]? = some returnPlacement.row := by
+    have placement := returnPlacement.rowAt
+    rw [returnFunction, returnLabel] at placement
+    exact placement
+  have newRow : build.target.blocks.val[(exactBlockChoice input site.casesAfter.val site.fallbackAfter).val]? =
+      some returnRow.selected.block := by rw [label, labelIndex]; exact returnRow.selected.blockAt
+  have reachable : ∀ layout, site.layout = some layout → Reaches layout.graph oldLabel.val := by
+    intro layout chosen
+    apply layout.edge_reachable beforeAt (site.sourceReachable layout chosen)
+    · have inside := (List.getElem?_eq_some_iff.mp originalRow).1
+      rw [returnFunction] at oldBound
+      change oldLabel.val < (UScalar.cast .U32 build.source.blocks.len).val
+      rw [UScalar.cast_val_eq]
+      rw [Nat.mod_eq_of_lt (by simp; scalar_tac)]
+      simpa using inside
+    · have member := exactBlockChoice_mem input cases.val fallback
+      change oldLabel = fallback ∨ oldLabel ∈ cases.val.map ssa.SwitchCase.target at member
+      rw [beforeTerm]
+      exact .inr (by simpa only [BeamcProofs.Ssa.termTargets, List.mem_append, List.mem_singleton]
+        using member.symm)
+  obtain ⟨body, control⟩ := site.retained_small_return relocated originalRow newRow reachable liftedBody liftedReturn
+  obtain ⟨returns, valuesEq, nativePrefix, types⟩ :=
+    AlignedReturnBlock.of_aligned_block returnRow control (returnPrefix values control)
+  have checkedType := match_single_term (types := build.target.val_types.deref)
+    (values := values.deref) (rets := build.target.ret_types.deref) (id := dst)
+    (by simpa only [BeamcProofs.Ssa.deref_val] using singleton)
+    (by simpa only [BeamcProofs.Ssa.deref_val] using returnSignature) types
+  have typed : build.target.val_types.val[dst.val]? = some .Term := by
+    simpa only [BeamcProofs.Ssa.deref_val] using checkedType
   obtain ⟨atLabel, atMove, atReturn⟩ := sourceReturn
   have sourceFetch := (prepared_entry_lookup projected moduleRange moduleRun).2.2.2
   have sourceTop : beamState.stack = [] := by
@@ -448,14 +568,18 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
   have emptyStack : (optimized.atPc destinationPc).stack = [] := top
   obtain ⟨finish, returned, ran, atRet, _, bits⟩ :=
     mach.continue_to_small_integer_return runtime returns label unique arrived build.linkedOptimized
-      build.optimized_member afterPlaced body singleton typed entry emptyStack nativePrefix
-      resultEncoded stackRegister
+      build.optimized_member afterPlaced body (by rwa [valuesEq])
+      typed entry emptyStack nativePrefix
+      resultEncoded (by rwa [inputEq])
   have atDestination : LiftSsaExt.step runtime build.compacted optimized =
       .next [] (optimized.atPc destinationPc) := by
     simpa only [destinationPc, label, labelIndex] using dispatch
-  refine ⟨outsideBefore, outsideAfter, coupled, relocated, beam, beamReturns, ?_, finish, ran, atRet, bits⟩
-  change TracedStep.run (LiftSsaExt.step runtime build.compacted) 3 optimized = _
-  rw [TracedStep.run, atDestination]
-  exact returned
+  refine ⟨outsideBefore, outsideAfter, coupled, relocated, beam, beamReturns, ?_, finish,
+    ?_, atRet, bits⟩
+  · change TracedStep.run (LiftSsaExt.step runtime build.compacted) 3 optimized = _
+    rw [TracedStep.run, atDestination]
+    exact returned
+  · rw [← inputEq]
+    exact ran
 
 end BeamcProofs.Sim.EndToEnd
