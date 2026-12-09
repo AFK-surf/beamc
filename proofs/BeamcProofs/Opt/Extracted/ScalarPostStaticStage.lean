@@ -52,8 +52,7 @@ structure SinkChecks (f : ssa.SsaFunction) : Prop where
 /-- Structural checks and successful lowerings for the intermediate CoreSSA
 programs returned by the driver. Identical writes need no edit certificate. -/
 structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    (phases : Execution p q fi facts next) (f : ssa.SsaFunction) (external : Exports)
-    (source : Program) where
+    (phases : Execution p q fi facts next) (f : ssa.SsaFunction) (external : Exports) where
   peeledCode : Program
   numberedCode : Program
   firstCleanCode : Program
@@ -177,7 +176,7 @@ theorem ProductionOptStage.ofScalarPostStatic {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (outside : ExternalWithoutCode external)
-    (checked : ∀ phases : Execution p q fi facts next, StaticInput phases f external source) :
+    (checked : ∀ phases : Execution p q fi facts next, StaticInput phases f external) :
     ProductionOptStage contract source target := by
   obtain ⟨phases⟩ := execution run
   let checks := checked phases
