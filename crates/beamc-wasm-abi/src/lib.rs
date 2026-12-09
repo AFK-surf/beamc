@@ -61,6 +61,8 @@ pub struct SiteFlags(pub u32);
 
 /// The resolver must finish before the current frame is popped.
 pub const SITE_FLAG_TAIL: SiteFlags = SiteFlags(1 << 0);
+/// A synchronous raise discards this frame without reading any of its roots.
+pub const SITE_FLAG_DEAD_FRAME: SiteFlags = SiteFlags(1 << 1);
 
 impl SiteFlags {
     pub const fn contains(self, flag: Self) -> bool {

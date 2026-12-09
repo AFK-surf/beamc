@@ -31,7 +31,7 @@ CLBG = TESTS / "clbg_fixtures"
 FLOAT = TESTS / "float_fixtures"
 BEAMS = ROOT / "tests/fixtures"
 WASM_TARGETS = ("wasm32-wasip1", "wasm32-unknown-unknown")
-MODES = ("normal", "gc", "reds", "stack", "triple", "min-budget")
+MODES = ("normal", "gc", "reds", "stack", "triple", "min-budget", "cps")
 CLBG_SIZE_TASKS = ("binarytrees", "fannkuchredux", "fasta", "mandelbrot", "nbody",
                    "pidigits", "spectralnorm")
 HOST = ROOT / "scripts/run-wasm-corpus.mjs"
@@ -348,8 +348,9 @@ def run_case(case, args, root, abi, target_dir):
         builds = [("normal", exe, False, None)]
         if target != "native" and {"gc", "triple"}.intersection(case.modes):
             builds.append(("gc", exe.with_suffix(".gc.wasm"), True, None))
-        if target != "native" and "min-budget" in case.modes:
-            builds.append(("min-budget", exe.with_suffix(".min-budget.wasm"), False, "min-budget"))
+        for tier in ("min-budget", "cps"):
+            if target != "native" and tier in case.modes:
+                builds.append((tier, exe.with_suffix(f".{tier}.wasm"), False, tier))
         linked = {}
         for variant, artifact, stress_gc, tier in builds:
             link_mode = "link" if variant == "normal" else f"link-{variant}"
@@ -383,7 +384,7 @@ def run_case(case, args, root, abi, target_dir):
             for mode in modes:
                 name = ",".join(invocation.args)
                 label = f"{mode}/{name}" if name else mode
-                variant = "gc" if mode in ("gc", "triple") else mode if mode == "min-budget" else "normal"
+                variant = "gc" if mode in ("gc", "triple") else mode if mode in ("min-budget", "cps") else "normal"
                 if (exe := linked.get(variant)) is None:
                     continue
                 try:
@@ -391,7 +392,7 @@ def run_case(case, args, root, abi, target_dir):
                         command = [exe]
                     else:
                         node_flags = ["--liftoff-only", "--stack-size=96"] if mode == "liftoff" else []
-                        stress = "normal" if mode in ("liftoff", "min-budget") else mode
+                        stress = "normal" if mode in ("liftoff", "min-budget", "cps") else mode
                         command = ["node", "--no-warnings", *node_flags, HOST, abi, target, stress, exe]
                     child = run(command + list(invocation.args), args.timeout, env=env)
                     check_status(child, case.status, case.error_text)
@@ -423,7 +424,32 @@ def deep_fixture(root, compiler):
     # The corpus covers forced collections separately. Scanning a million live
     # frames at every allocation would measure quadratic GC work instead of stack depth.
     return Case("deep", module, f"{module}:main/0", (root / f"{module}.beam", E2E / "otp29_lists.beam"),
-                modes=("normal", "reds", "stack", "min-budget"))
+                modes=("normal", "reds", "stack", "min-budget", "cps"))
+
+
+EMITTER_CASES = (
+    Case("wasm", "wasm_emitter_exceptions", "wasm_emitter:main/0", (), modes=(*MODES, "liftoff")),
+    Case("wasm", "wasm_emitter_arithmetic", "wasm_tagged_arith:matrix/0", ()),
+    Case("wasm", "wasm_emitter_arithmetic_random", "wasm_tagged_arith:random/0", (),
+         modes=("normal", "cps")),
+)
+
+
+def emitter_fixtures(scratch, erlc, cases):
+    sources = TESTS / "wasm_fixtures"
+    beams = {}
+    for case in cases:
+        module = case.entry.split(":")[0]
+        if module not in beams:
+            source = sources / f"{module}.erl"
+            beam = scratch / f"{module}.beam"
+            if module == "wasm_emitter":
+                escript = Path(erlc).with_name("escript")
+                checked([escript, sources / "assemble_wasm_emitter.escript", source, beam])
+            else:
+                checked([erlc, "+deterministic", "-o", scratch, source])
+            beams[module] = beam
+        yield replace(case, beams=(beams[module],))
 
 
 STATIC_NIF_CASES = (
@@ -551,7 +577,7 @@ def main():
         return not args.case or any(fnmatchcase(name, glob) for glob in args.case for name in names)
 
     if args.list:
-        for case in cases + [*STATIC_NIF_CASES, STATIC_NIF_LEAF_CASE]:
+        for case in cases + [*STATIC_NIF_CASES, STATIC_NIF_LEAF_CASE, *EMITTER_CASES]:
             if selected(case.label, case.test, *case.equivalent_tests):
                 tests = ", ".join(case.equivalent_tests)
                 alias = f" (also {tests})" if tests else ""
@@ -568,11 +594,12 @@ def main():
     fast_ops = selected("wasm_fast_ops")
     direct_tier = selected("wasm_direct_tier")
     static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
+    emitter_cases = [case for case in EMITTER_CASES if selected(case.label)]
     static_nif_leaf = selected(STATIC_NIF_LEAF_CASE.label)
     if args.size_baseline and not {f"clbg_{task}" for task in CLBG_SIZE_TASKS}.issubset(
             case.label for case in cases):
         parser.error("--size-baseline requires selecting all seven CLBG workloads")
-    if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier)):
+    if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier, emitter_cases)):
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -603,6 +630,7 @@ def main():
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         if static_nif_leaf:
             cases.append(static_nif_leaf_fixture(scratch, args.erlc))
+        cases.extend(emitter_fixtures(scratch, args.erlc, emitter_cases))
         for case in cases:
             for beam in case.beams:
                 if not beam.is_file():

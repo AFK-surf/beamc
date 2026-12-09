@@ -1,7 +1,7 @@
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use beamc_core::{
     lower_rt::{instr_side_exit, term_succs},
-    ssa::{BlockId, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId},
+    ssa::{BlockId, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, TypeTest, ValId},
 };
 
 pub(crate) type NodeId = usize;
@@ -30,6 +30,8 @@ pub(crate) struct Graph {
     // labels. Single-predecessor subtrees are emitted at their incoming edge.
     pub merges: Vec<Vec<NodeId>>,
     pub direct: Option<Structure>,
+    /// Destinations of FloatUnbox instructions with a dominating true type test.
+    pub unboxes_known_float: Vec<bool>,
 }
 
 pub(crate) struct Structure {
@@ -37,6 +39,7 @@ pub(crate) struct Structure {
     pub owner: Vec<NodeId>,
     pub loops: Vec<bool>,
     pub merges: Vec<Vec<NodeId>>,
+    idom: Vec<NodeId>,
 }
 
 pub(crate) fn splits_call(instr: &SsaInstr) -> bool {
@@ -189,6 +192,7 @@ impl Graph {
             owner,
             loops,
             merges,
+            ..
         } = Structure::new(&nodes, headers);
         let mut direct_nodes = nodes.clone();
         for node in &mut direct_nodes {
@@ -216,6 +220,10 @@ impl Graph {
             }
         }
         let direct = Structure::new(&direct_nodes, [0]);
+        // The direct CFG models all logical control-flow edges, including
+        // those through a CPS continuation. GC preserves the type of a value
+        // spilled on those edges.
+        let unboxes_known_float = direct.float_unboxes(fun, &direct_nodes, &starts);
         let direct = (direct.entries == [0]).then_some(direct);
 
         // Emit one cold copy of each reachable node until an existing
@@ -248,6 +256,7 @@ impl Graph {
             cold,
             merges,
             direct,
+            unboxes_known_float,
         }
     }
 
@@ -360,9 +369,92 @@ impl Structure {
                     owner,
                     loops,
                     merges,
+                    idom,
                 };
             }
         }
+    }
+
+    fn float_unboxes(&self, fun: &SsaFunction, nodes: &[Node], starts: &[NodeId]) -> Vec<bool> {
+        let mut unboxes = Vec::new();
+        let mut tests = Vec::new();
+        for (node, data) in nodes.iter().enumerate() {
+            for instr in &fun.blocks[data.block].instrs[data.start..data.end] {
+                if let SsaInstr::Prim {
+                    op,
+                    args,
+                    dsts,
+                    fail,
+                } = instr
+                {
+                    match op {
+                        PrimOp::TypeTest(TypeTest::Float) if fail.is_none() => {
+                            tests.push((dsts[0], args[0]));
+                        }
+                        PrimOp::FloatUnbox => unboxes.push((node, args[0], dsts[0])),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if unboxes.is_empty() {
+            return Vec::new();
+        }
+        let mut known = vec![false; fun.val_types.len()];
+        if tests.is_empty() {
+            return known;
+        }
+        let mut test_inputs = vec![None; fun.val_types.len()];
+        for (cond, src) in tests {
+            test_inputs[cond.0 as usize] = Some(src);
+        }
+        let mut predecessors = vec![Vec::new(); nodes.len()];
+        for (node, data) in nodes.iter().enumerate() {
+            for &succ in &data.successors {
+                predecessors[succ].push(node);
+            }
+        }
+        let mut float_on_entry = vec![None; nodes.len()];
+        for (node, data) in nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, data)| data.next.is_none())
+        {
+            if let SsaTerm::Branch {
+                cond,
+                then_bb,
+                else_bb,
+                ..
+            } = &fun.blocks[data.block].term
+            {
+                let target = starts[then_bb.0 as usize];
+                // The true edge must be the only way into the target from
+                // outside its dominated subtree. Back edges may stay inside.
+                if let Some(src) = test_inputs[cond.0 as usize] {
+                    if then_bb != else_bb
+                        && self.idom[target] == node
+                        && node != target
+                        && predecessors[target].iter().all(|&pred| {
+                            pred == node || self.dominator_chain(pred).any(|dom| dom == target)
+                        })
+                    {
+                        float_on_entry[target] = Some(src);
+                    }
+                }
+            }
+        }
+        for (node, src, dst) in unboxes {
+            known[dst.0 as usize] = self
+                .dominator_chain(node)
+                .any(|dom| float_on_entry[dom] == Some(src));
+        }
+        known
+    }
+
+    fn dominator_chain(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        core::iter::successors((self.idom[node] != NONE).then_some(node), |&node| {
+            (self.idom[node] != node).then_some(self.idom[node])
+        })
     }
 }
 
@@ -508,6 +600,49 @@ mod tests {
             target: BlockId(target),
             args: vec![],
         }
+    }
+
+    #[test]
+    fn float_unbox_uses_the_true_edge_across_a_reduction_check() {
+        let mut f = function(vec![
+            branch(1, 2),
+            jump(3),
+            jump(3),
+            SsaTerm::Return(vec![]),
+        ]);
+        f.param_types = vec![ValType::Term];
+        f.ret_types.clear();
+        f.val_types = vec![ValType::Term, ValType::Bool, ValType::F64, ValType::F64];
+        f.blocks[0].term = SsaTerm::Branch {
+            cond: ValId(1),
+            then_bb: BlockId(1),
+            then_args: vec![],
+            else_bb: BlockId(2),
+            else_args: vec![],
+        };
+        f.blocks[0].instrs.push(SsaInstr::Prim {
+            dsts: vec![ValId(1)],
+            op: PrimOp::TypeTest(TypeTest::Float),
+            args: vec![ValId(0)],
+            fail: None,
+        });
+        f.blocks[1].instrs.push(SsaInstr::RedsCheck { cost: 1 });
+        for (block, dst) in [(1, 2), (3, 3)] {
+            f.blocks[block].instrs.push(SsaInstr::Prim {
+                dsts: vec![ValId(dst)],
+                op: PrimOp::FloatUnbox,
+                args: vec![ValId(0)],
+                fail: None,
+            });
+        }
+        let cfg = Graph::new(&f, false, |_| false, &[]);
+        assert!(cfg.unboxes_known_float[2]);
+        assert!(!cfg.unboxes_known_float[3]);
+
+        // A second path into the first unbox bypasses the true edge.
+        f.blocks[2].term = jump(1);
+        let cfg = Graph::new(&f, false, |_| false, &[]);
+        assert!(!cfg.unboxes_known_float[2]);
     }
 
     #[test]

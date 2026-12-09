@@ -388,11 +388,15 @@ impl Emitter<'_, '_> {
             return Check::Fail(overflow);
         }
 
+        if op != Arith::Mul {
+            return self.tagged_add_sub(op, dst, lhs, rhs, overflow);
+        }
+
         self.tag_is(lhs, TAG_SMALL_MASK, TAG_SMALL);
         self.tag_is(rhs, TAG_SMALL_MASK, TAG_SMALL);
         self.b.byte(0x71); // i32.and
-        let checked_mul = op == Arith::Mul && overflow.is_some();
-        if op == Arith::Mul && !checked_mul {
+        let checked_mul = overflow.is_some();
+        if !checked_mul {
             // Larger inputs go through the existing bignum/float helper.
             self.i32_operand(lhs);
             self.i32_operand(rhs);
@@ -431,6 +435,86 @@ impl Emitter<'_, '_> {
         } else {
             self.non_value(dst);
         }
+        Check::Fail(overflow)
+    }
+
+    fn tagged_add_sub(
+        &mut self,
+        op: Arith,
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        overflow: Option<BlockId>,
+    ) -> Check {
+        let small = |v: ValId| {
+            self.constant[v.0 as usize].filter(|&bits| bits & TAG_SMALL_MASK == TAG_SMALL)
+        };
+        let constant = small(rhs).map(|bits| (lhs, bits)).or_else(|| {
+            (op == Arith::Add)
+                .then(|| small(lhs).map(|bits| (rhs, bits)))
+                .flatten()
+        });
+        if let Some((input, _)) = constant {
+            self.tag_is(input, TAG_SMALL_MASK, TAG_SMALL);
+        } else {
+            self.both_small(lhs, rhs);
+        }
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        if let Some((input, bits)) = constant {
+            let delta = bits & !TAG_SMALL_MASK;
+            self.get(input);
+            if delta == 0 {
+                self.b.set(self.i64_temp);
+                self.b.const_i32(1);
+            } else {
+                self.b.const_i64(delta);
+                self.b.byte(op.instruction());
+                self.b.tee(self.i64_temp);
+                self.get(input);
+                // A nonzero delta must move the result in the expected
+                // signed direction. Subtraction works even for i64::MIN.
+                let increases = ((delta as i64) > 0) == (op == Arith::Add);
+                self.b.byte(if increases { 0x55 } else { 0x53 }); // i64.gt_s / lt_s
+            }
+        } else {
+            self.get(lhs);
+            self.get(rhs);
+            self.b.const_i64(!TAG_SMALL_MASK);
+            self.b.byte(0x83); // remove rhs's tag, preserving lhs's tag
+            self.b.tee(self.i64_aux);
+            self.b.byte(op.instruction());
+            self.b.set(self.i64_temp);
+            // Add: (lhs ^ result) & (delta ^ result).
+            // Sub: (lhs ^ result) & (delta ^ lhs).
+            self.get(lhs);
+            self.b.get(self.i64_temp);
+            self.b.byte(0x85); // i64.xor
+            self.b.get(self.i64_aux);
+            if op == Arith::Add {
+                self.b.get(self.i64_temp);
+            } else {
+                self.get(lhs);
+            }
+            self.b.raw(&[0x85, 0x83]); // i64.xor; i64.and
+            self.b.const_i64(0);
+            self.b.byte(0x59); // i64.ge_s, no overflow
+        }
+        self.b.byte(0x05);
+        self.b.const_i32(0);
+        self.b.byte(0x0b);
+        self.b.raw(&[0x04, I32 as u8]); // if (result failure)
+        self.b.get(self.i64_temp);
+        self.put(dst);
+        self.b.const_i32(0);
+        self.b.byte(0x05);
+        if overflow.is_none() {
+            let (helper, symbol) = op.helper();
+            self.runtime_arith(helper, symbol, dst, lhs, rhs);
+            self.non_value(dst);
+        } else {
+            self.b.const_i32(1);
+        }
+        self.b.byte(0x0b);
         Check::Fail(overflow)
     }
 
@@ -780,7 +864,7 @@ impl Emitter<'_, '_> {
                 e.b.byte(0xbd); // i64.reinterpret_f64
             }),
             PrimOp::FloatFromTerm | PrimOp::FloatUnbox => {
-                return Ok(self.float_from_term(dsts[0], op, args[0], fail));
+                return self.float_from_term(dsts[0], op, args[0], fail);
             }
             PrimOp::FloatArith(float) | PrimOp::FloatArithUnchecked(float) => {
                 self.get(args[0]);
@@ -803,6 +887,11 @@ impl Emitter<'_, '_> {
                     self.b.const_i64(f64::MAX.to_bits());
                     self.b.byte(0xbf); // f64.reinterpret_i64
                     self.b.byte(0x65); // f64.le (also false for NaN)
+                    if fail.is_none() {
+                        self.b.byte(0x45); // i32.eqz
+                        self.check_badarith()?;
+                        return Ok(Check::None);
+                    }
                     self.b.byte(0x04); // if (result i32)
                     self.b.byte(I32 as u8);
                     self.b.const_i32(0);
@@ -1253,8 +1342,22 @@ impl Emitter<'_, '_> {
         op: &PrimOp,
         src: ValId,
         fail: Option<BlockId>,
-    ) -> Check {
+    ) -> Result<Check, CompileError> {
         let convert_integer = matches!(op, PrimOp::FloatFromTerm);
+        if !convert_integer {
+            let is_float = self.plan.graph.unboxes_known_float[dst.0 as usize];
+            if is_float || fail.is_none() {
+                if !is_float {
+                    self.header_test(src, HDR_SUBTAG_MASK, &[HDR_FLOAT]);
+                    self.b.byte(0x45); // i32.eqz
+                    self.check_badarith()?;
+                }
+                self.ptr(src);
+                self.b.load(F64, 8);
+                self.put(dst);
+                return Ok(Check::None);
+            }
+        }
         if convert_integer {
             self.tag_is(src, TAG_SMALL_MASK, TAG_SMALL);
             self.b.raw(&[0x04, I32 as u8]); // if (result i32)
@@ -1271,17 +1374,21 @@ impl Emitter<'_, '_> {
         self.put(dst);
         self.b.const_i32(0);
         self.b.byte(0x05);
-        self.generic_primitive(&[dst], op, &[src], fail);
-        // The result already lives in a typed local. Later helpers may scan
-        // the x bank as tagged terms.
-        self.b.get(CTX);
-        self.b.const_i64(TERM_NIL);
-        self.b.store(I64, CTX_OFF_X_REGS as u32);
+        if !convert_integer && prim_branch_only(self.f, fail) {
+            self.b.const_i32(1);
+        } else {
+            self.generic_primitive(&[dst], op, &[src], fail);
+            // The result already lives in a typed local. Later helpers may scan
+            // the x bank as tagged terms.
+            self.b.get(CTX);
+            self.b.const_i64(TERM_NIL);
+            self.b.store(I64, CTX_OFF_X_REGS as u32);
+        }
         self.b.byte(0x0b);
         if convert_integer {
             self.b.byte(0x0b);
         }
-        Check::Fail(fail)
+        Ok(Check::Fail(fail))
     }
 
     fn call_primitive(&mut self, op: &PrimOp, nargs: u64) {
