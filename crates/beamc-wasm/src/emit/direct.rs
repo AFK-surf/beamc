@@ -18,6 +18,97 @@ const FULL: u32 = 2048;
 const W_CAP: u32 = 512;
 const _: () = assert!(W_CAP <= FULL);
 
+/// A boxed wrapper whose entry block charges reductions, unboxes small
+/// integer parameters and tail-calls a worker with the same results.
+pub(super) struct Forwarder {
+    target: FuncId,
+    cost: u32,
+    /// The wrapper parameter passed as each worker argument, and whether the
+    /// wrapper unboxes it first.
+    args: Vec<(usize, bool)>,
+}
+
+pub(super) fn forwarder(f: &SsaFunction) -> Option<Forwarder> {
+    let block = f.blocks.first()?;
+    let SsaTerm::TailCallDirect { callee, args } = &block.term else {
+        return None;
+    };
+    if *callee == f.id {
+        return None;
+    }
+    let mut instrs = block
+        .instrs
+        .iter()
+        .skip_while(|instr| matches!(instr, SsaInstr::Line { .. }));
+    let Some(SsaInstr::RedsCheck { cost }) = instrs.next() else {
+        return None;
+    };
+    let mut unboxed = Vec::new();
+    for instr in instrs {
+        match instr {
+            SsaInstr::Line { .. } => {}
+            SsaInstr::UnboxI64 { dst, src, .. }
+                if lower_rt::val_type(f, *src) == ssa::ValType::Term =>
+            {
+                unboxed.push((*dst, block.params.iter().position(|p| p == src)?));
+            }
+            _ => return None,
+        }
+    }
+    if unboxed.is_empty() {
+        return None;
+    }
+    let args = args
+        .iter()
+        .map(|arg| match unboxed.iter().find(|(dst, _)| dst == arg) {
+            Some(&(_, param)) => Some((param, true)),
+            None => block
+                .params
+                .iter()
+                .position(|p| p == arg)
+                .map(|param| (param, false)),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Forwarder {
+        target: *callee,
+        cost: *cost,
+        args,
+    })
+}
+
+/// The worker path never reads `dst`: it reaches the worker only unboxed,
+/// and the wrapper call is its only use. The wrapper path alone boxes it.
+fn box_only_unboxed(fast: &[FastArg], call_args: &[ValId], dst: ValId, uses: usize) -> bool {
+    let unboxed = fast
+        .iter()
+        .any(|arg| matches!(arg, FastArg::Unbox(v, _) if *v == dst));
+    let passed_boxed = fast
+        .iter()
+        .any(|arg| matches!(arg, FastArg::Pass(v) if *v == dst));
+    let call_uses = call_args.iter().filter(|&&arg| arg == dst).count();
+    unboxed && !passed_boxed && call_uses > 0 && uses == call_uses
+}
+
+#[derive(Clone, Copy)]
+enum FastArg {
+    Pass(ValId),
+    /// A tagged small integer. The second value is its unboxed source when
+    /// the caller boxed it with BoxI64.
+    Unbox(ValId, Option<ValId>),
+}
+
+/// A direct call of a forwarder that calls its worker when every unboxed
+/// argument is a small integer.
+#[derive(Clone)]
+pub(super) struct ForwardCall {
+    worker: Func,
+    cost: u32,
+    args: Vec<FastArg>,
+    /// A `HeapCheck(2)` and the `BoxI64` it reserves for, moved to the
+    /// wrapper call.
+    sunk: Option<(usize, usize)>,
+}
+
 pub(super) fn frame_weight(
     global: &ProgramState<'_>,
     f: &SsaFunction,
@@ -48,6 +139,9 @@ pub(super) fn frame_weight(
             values.extend_from_slice(&uses);
             lower_rt::instr_defs(instr, &mut values);
             let returns = if let SsaInstr::CallDirect { callee, .. } = instr {
+                if let Some(forwarder) = global.forwarders.get(&callee.0) {
+                    operands = operands.max(forwarder.args.len() + ARGS as usize);
+                }
                 global.function(*callee).ret_types.len() + 1
             } else {
                 0
@@ -194,7 +288,11 @@ pub(super) fn emit<'a>(
     if plan.frame != 0 {
         e.b.get(SP);
         e.b.set(e.incoming_sp);
-        e.allocate_frame(None);
+        if plan.frame_at == Some(0) {
+            e.allocate_frame(None);
+        } else {
+            e.frame_live = false;
+        }
     }
     e.reload_direct_heap_limit();
     for (i, &arg) in plan.inputs[0].iter().enumerate() {
@@ -215,6 +313,7 @@ pub(super) fn emit<'a>(
             e.rewind_at_entry(entry_cost);
             e.b.byte(0x0b);
         }
+        e.plan_forward_calls();
         e.work.push(Work::Tree(0));
         e.emit_regions()?;
         assert!(e.param_count + e.local_types.len() <= weight as usize);
@@ -360,6 +459,220 @@ fn shrink(b: &mut Code, object: &mut Object) {
 }
 
 impl Emitter<'_, '_> {
+    /// Selects the direct calls that may enter a forwarder's worker, and the
+    /// heap checks that move to their wrapper calls.
+    fn plan_forward_calls(&mut self) {
+        let f = self.f;
+        let mut boxed = BTreeMap::new();
+        let mut uses = vec![0usize; f.val_types.len()];
+        let mut operands = Vec::new();
+        for bb in &f.blocks {
+            for instr in &bb.instrs {
+                if let SsaInstr::BoxI64 { dst, src } = instr {
+                    boxed.insert(*dst, *src);
+                }
+                operands.clear();
+                lower_rt::instr_uses(instr, &mut operands);
+                for val in &operands {
+                    uses[val.0 as usize] += 1;
+                }
+            }
+            operands.clear();
+            lower_rt::term_uses(&bb.term, &mut operands);
+            for val in &operands {
+                uses[val.0 as usize] += 1;
+            }
+        }
+        let low = &self.global.low.functions[self.global.indexes[&f.id.0]];
+        for (block, bb) in f.blocks.iter().enumerate() {
+            for (index, instr) in bb.instrs.iter().enumerate() {
+                let SsaInstr::CallDirect { callee, args, .. } = instr else {
+                    continue;
+                };
+                let Some(forwarder) = self.global.forwarders.get(&callee.0) else {
+                    continue;
+                };
+                let worker = &self.plans[self.global.indexes[&forwarder.target.0]];
+                let (Some(direct), Some(_)) = (worker.direct, worker.weight) else {
+                    continue;
+                };
+                let wrapper = self.global.function(*callee);
+                let target = self.global.function(forwarder.target);
+                if target.ret_types != wrapper.ret_types
+                    || target.param_types.len() != forwarder.args.len()
+                {
+                    continue;
+                }
+                let fast: Vec<_> = forwarder
+                    .args
+                    .iter()
+                    .map(|&(param, unbox)| {
+                        let arg = args[param];
+                        if unbox {
+                            FastArg::Unbox(arg, boxed.get(&arg).copied())
+                        } else {
+                            FastArg::Pass(arg)
+                        }
+                    })
+                    .collect();
+                let mismatched = fast.iter().zip(&target.param_types).any(|(arg, &typ)| {
+                    typ != match *arg {
+                        FastArg::Unbox(..) => ssa::ValType::I64,
+                        FastArg::Pass(val) => lower_rt::val_type(f, val),
+                    }
+                });
+                if mismatched {
+                    continue;
+                }
+
+                // The HeapCheck reserves exactly the BoxI64 words, which only
+                // this wrapper call uses, and no other safepoint intervenes.
+                let preceding = |end: usize| {
+                    bb.instrs[..end]
+                        .iter()
+                        .rposition(|instr| !matches!(instr, SsaInstr::Line { .. }))
+                };
+                let sunk = preceding(index).and_then(|bx| {
+                    let SsaInstr::BoxI64 { dst, .. } = bb.instrs[bx] else {
+                        return None;
+                    };
+                    let hc = preceding(bx)?;
+                    let SsaInstr::HeapCheck { words: 2 } = bb.instrs[hc] else {
+                        return None;
+                    };
+                    let at = low
+                        .safepoints
+                        .partition_point(|r| (r.block as usize, r.instr as usize) < (block, index));
+                    let live_across = low.safepoints.get(at).is_some_and(|sp| {
+                        (sp.block as usize, sp.instr as usize) == (block, index)
+                            && sp.roots.iter().any(|&(root, _)| root == dst)
+                    });
+                    (!self.global.stress_gc
+                        && box_only_unboxed(&fast, args, dst, uses[dst.0 as usize])
+                        && !live_across
+                        && lower_rt::alloc_words(f, &bb.instrs[bx]) == 2)
+                        .then_some((hc, bx))
+                });
+                if let Some((hc, bx)) = sunk {
+                    self.sunk.push((block, hc));
+                    self.sunk.push((block, bx));
+                }
+                self.forward_calls.insert(
+                    (block, index),
+                    ForwardCall {
+                        worker: direct,
+                        cost: forwarder.cost,
+                        args: fast,
+                        sunk,
+                    },
+                );
+            }
+        }
+        self.sunk.sort_unstable();
+    }
+
+    /// Pushes the context, stack, host budget and state of a direct call.
+    fn direct_call_prefix(&mut self) {
+        self.b.get(CTX);
+        self.b.get(SP);
+        if matches!(self.global.tier, Tier::MinBudget) {
+            self.b.const_i32(0);
+        } else {
+            self.b.get(BUDGET);
+            self.b
+                .const_i32(self.plan.weight.expect("direct frame weight"));
+            self.b.byte(0x6b); // i32.sub
+        }
+        self.b.get(ST);
+    }
+
+    /// Calls a forwarder's worker when every unboxed argument is a small
+    /// integer and the wrapper's reduction check would pass. Otherwise runs
+    /// the moved heap check and calls the wrapper. Both callees return the
+    /// same values, which the caller handles once.
+    fn forward_call(&mut self, call: ForwardCall, wrapper: Func, args: &[ValId], dsts: &[ValId]) {
+        let mut guarded = Vec::new();
+        for arg in &call.args {
+            let FastArg::Unbox(term, source) = *arg else {
+                continue;
+            };
+            if guarded.contains(&term) {
+                continue;
+            }
+            if let Some(source) = source {
+                let local = self.value_local(source);
+                self.fits_small(local);
+            } else {
+                self.get(term);
+                self.b.const_i64(TAG_SMALL_MASK);
+                self.b.byte(0x83); // i64.and
+                self.b.const_i64(TAG_SMALL);
+                self.b.byte(0x51); // i64.eq
+            }
+            if !guarded.is_empty() {
+                self.b.byte(0x71); // i32.and
+            }
+            guarded.push(term);
+        }
+        // The wrapper's entry check yields when its charge leaves no
+        // reductions. That call keeps the same yield point and retry.
+        self.b.get(ST);
+        self.b.const_i64((u64::from(call.cost) + 1) << 32);
+        self.b.byte(0x59); // i64.ge_s
+        self.b.byte(0x71); // i32.and
+        self.open(0x04, None);
+        self.b.charge_packed(call.cost);
+        self.direct_call_prefix();
+        for arg in &call.args {
+            match *arg {
+                FastArg::Pass(val) | FastArg::Unbox(_, Some(val)) => self.get(val),
+                FastArg::Unbox(term, None) => {
+                    self.get(term);
+                    self.b.const_i64(u64::from(SMALL_SHIFT));
+                    self.b.byte(0x87); // i64.shr_s
+                }
+            }
+        }
+        self.b.call(call.worker);
+        self.b.set(self.result_local);
+        for &dst in dsts.iter().rev() {
+            self.put(dst);
+        }
+        self.b.byte(0x05);
+        if let Some((hc, bx)) = call.sunk {
+            let index = self.index;
+            let SsaInstr::BoxI64 { dst, src } = self.f.blocks[self.block].instrs[bx] else {
+                unreachable!("a moved heap check reserves for BoxI64");
+            };
+            // heap_check spills, publishes and reloads the roots of its own
+            // site at `hc`. The call's roots are spilled again and its SITE
+            // restored below, after the index returns to the call.
+            self.index = hc;
+            self.heap_check(2);
+            self.index = bx;
+            self.box_i64(dst, src);
+            self.index = index;
+            // A collection moved the call's roots and replaced its site.
+            for i in 0..self.site_roots().len() {
+                self.spill(self.site_roots()[i].0);
+            }
+            self.b.get(SP);
+            self.b.const_i32(self.plan.sites[&(self.block, self.index)]);
+            self.b.store(I32, SITE);
+        }
+        self.direct_call_prefix();
+        for &arg in args {
+            self.get(arg);
+        }
+        self.b.call(wrapper);
+        self.b.set(self.result_local);
+        for &dst in dsts.iter().rev() {
+            self.put(dst);
+        }
+        self.b.byte(0x0b);
+        self.labels.pop();
+    }
+
     pub(super) fn sync_in(&mut self) {
         if self.is_direct() {
             self.global.boundary.sync_in(&mut self.b, ST);
@@ -391,6 +704,7 @@ impl Emitter<'_, '_> {
     }
 
     fn rewind_at_entry(&mut self, cost: Option<u32>) {
+        let allocated = self.enter_cold_frame();
         if let Some(cost) = cost {
             // The retry credits back the charge it normally retries after a yield.
             self.b.charge_packed(cost);
@@ -412,9 +726,18 @@ impl Emitter<'_, '_> {
             self.sync_out();
         }
         self.return_status(REWIND);
+        // The rewound frame belongs to the CPS retry.
+        self.frame_live &= !allocated;
     }
 
     pub(super) fn pop_direct_frame(&mut self) {
+        if self.frame_live {
+            self.pop_frame_now();
+        }
+    }
+
+    /// Pops the direct frame regardless of the tracked emission state.
+    pub(super) fn pop_frame_now(&mut self) {
         if self.plan.frame == 0 {
             return;
         }
@@ -473,6 +796,7 @@ impl Emitter<'_, '_> {
         resume: NodeId,
     ) -> Check {
         let target = &self.plans[self.global.indexes[&callee.0]];
+        assert!(self.frame_live, "direct call without a frame");
         for i in 0..self.site_roots().len() {
             self.spill(self.site_roots()[i].0);
         }
@@ -484,25 +808,19 @@ impl Emitter<'_, '_> {
             self.b.const_i64(EXC_NONE);
             self.b.store(I64, CTX_OFF_EXC_CLASS as u32);
         }
-        self.b.get(CTX);
-        self.b.get(SP);
-        if matches!(self.global.tier, Tier::MinBudget) {
-            self.b.const_i32(0);
+        let wrapper = target.direct.expect("non-leaf target has direct ABI");
+        if let Some(call) = self.forward_calls.remove(&(self.block, self.index)) {
+            self.forward_call(call, wrapper, args, dsts);
         } else {
-            self.b.get(BUDGET);
-            self.b
-                .const_i32(self.plan.weight.expect("direct frame weight"));
-            self.b.byte(0x6b); // i32.sub
-        }
-        self.b.get(ST);
-        for &arg in args {
-            self.get(arg);
-        }
-        self.b
-            .call(target.direct.expect("non-leaf target has direct ABI"));
-        self.b.set(self.result_local);
-        for &dst in dsts.iter().rev() {
-            self.put(dst);
+            self.direct_call_prefix();
+            for &arg in args {
+                self.get(arg);
+            }
+            self.b.call(wrapper);
+            self.b.set(self.result_local);
+            for &dst in dsts.iter().rev() {
+                self.put(dst);
+            }
         }
 
         self.b.get(self.result_local);
@@ -659,5 +977,118 @@ impl Emitter<'_, '_> {
         self.put(dst);
         self.b.const_i32(1);
         Check::Fail(exc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::ssa::{CallConv, SsaBlock};
+
+    fn wrapper(instrs: Vec<SsaInstr>, args: Vec<ValId>) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(1),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: vec![ssa::ValType::Term; 2],
+            ret_types: vec![ssa::ValType::Term],
+            val_types: vec![
+                ssa::ValType::Term,
+                ssa::ValType::Term,
+                ssa::ValType::I64,
+                ssa::ValType::I64,
+            ],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1)],
+                    instrs,
+                    term: SsaTerm::TailCallDirect {
+                        callee: FuncId(2),
+                        args,
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Unreachable,
+                },
+            ],
+        }
+    }
+
+    fn unbox(dst: u32, src: u32) -> SsaInstr {
+        SsaInstr::UnboxI64 {
+            dst: ValId(dst),
+            src: ValId(src),
+            fail: BlockId(1),
+        }
+    }
+
+    #[test]
+    fn recognizes_an_unboxing_forwarder() {
+        let f = wrapper(
+            vec![
+                SsaInstr::Line { line: 3 },
+                SsaInstr::RedsCheck { cost: 2 },
+                unbox(2, 1),
+                SsaInstr::Line { line: 4 },
+            ],
+            vec![ValId(0), ValId(2), ValId(1)],
+        );
+        let forwarder = forwarder(&f).expect("forwarder");
+        assert_eq!(forwarder.target, FuncId(2));
+        assert_eq!(forwarder.cost, 2);
+        assert_eq!(forwarder.args, [(0, false), (1, true), (1, false)]);
+    }
+
+    #[test]
+    fn moves_a_box_only_when_the_worker_path_never_reads_it() {
+        let (x, boxed) = (ValId(5), ValId(6));
+        let worker = |dst| FastArg::Unbox(dst, Some(ValId(7)));
+        // Wrapper argument 1 reaches the worker both unboxed and boxed.
+        let fast = [FastArg::Pass(x), worker(boxed), FastArg::Pass(boxed)];
+        assert!(!box_only_unboxed(&fast, &[x, boxed], boxed, 1));
+        // The same box passed twice, once kept boxed for the worker.
+        let fast = [worker(boxed), worker(boxed), FastArg::Pass(boxed)];
+        assert!(!box_only_unboxed(&fast, &[boxed, boxed], boxed, 2));
+        // Another use outside this call keeps the box.
+        let fast = [FastArg::Pass(x), worker(boxed)];
+        assert!(!box_only_unboxed(&fast, &[x, boxed], boxed, 2));
+        assert!(box_only_unboxed(&fast, &[x, boxed], boxed, 1));
+        let fast = [worker(boxed)];
+        assert!(box_only_unboxed(&fast, &[boxed, boxed], boxed, 2));
+    }
+
+    #[test]
+    fn rejects_wrappers_with_other_work() {
+        let checked = vec![SsaInstr::RedsCheck { cost: 1 }, unbox(2, 1)];
+        // No unboxing, no reduction check, extra work, a non-parameter
+        // argument, or a self call keep the wrapper call.
+        let cases = [
+            wrapper(vec![SsaInstr::RedsCheck { cost: 1 }], vec![ValId(0)]),
+            wrapper(vec![unbox(2, 1)], vec![ValId(2)]),
+            wrapper(
+                [
+                    checked.clone(),
+                    vec![SsaInstr::ConstSmall {
+                        dst: ValId(3),
+                        val: 1,
+                    }],
+                ]
+                .concat(),
+                vec![ValId(2)],
+            ),
+            wrapper(checked.clone(), vec![ValId(3)]),
+        ];
+        for f in &cases {
+            assert!(forwarder(f).is_none());
+        }
+        let mut recursive = wrapper(checked, vec![ValId(2)]);
+        recursive.id = FuncId(2);
+        assert!(forwarder(&recursive).is_none());
     }
 }

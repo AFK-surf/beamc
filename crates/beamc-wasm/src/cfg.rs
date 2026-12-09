@@ -40,6 +40,7 @@ pub(crate) struct Structure {
     pub loops: Vec<bool>,
     pub merges: Vec<Vec<NodeId>>,
     idom: Vec<NodeId>,
+    successors: Vec<Vec<NodeId>>,
 }
 
 pub(crate) fn splits_call(instr: &SsaInstr) -> bool {
@@ -370,6 +371,7 @@ impl Structure {
                     loops,
                     merges,
                     idom,
+                    successors: nodes.iter().map(|node| node.successors.clone()).collect(),
                 };
             }
         }
@@ -449,6 +451,83 @@ impl Structure {
                 .any(|dom| float_on_entry[dom] == Some(src));
         }
         known
+    }
+
+    /// Whether `ancestor` dominates `node`. Unreachable nodes have no dominator.
+    pub fn dominates(&self, ancestor: NodeId, node: NodeId) -> bool {
+        self.dominator_chain(node).any(|dom| dom == ancestor)
+    }
+
+    /// The nearest common dominator of two reachable nodes.
+    pub fn common_dominator(&self, a: NodeId, b: NodeId) -> NodeId {
+        let mut on_chain = vec![false; self.idom.len()];
+        for dom in self.dominator_chain(a) {
+            on_chain[dom] = true;
+        }
+        self.dominator_chain(b)
+            .find(|&dom| on_chain[dom])
+            .expect("reachable nodes share the entry")
+    }
+
+    pub fn reachable(&self, node: NodeId) -> bool {
+        self.idom[node] != NONE
+    }
+
+    /// Nodes on a cycle: members of a strongly connected component with
+    /// more than one node, or with an edge to themselves.
+    pub fn cyclic(&self) -> Vec<bool> {
+        let n = self.successors.len();
+        let mut predecessors = vec![Vec::new(); n];
+        for (node, successors) in self.successors.iter().enumerate() {
+            for &succ in successors {
+                predecessors[succ].push(node);
+            }
+        }
+        // Kosaraju: order by DFS finish time, then collect components on
+        // the reversed graph in reverse finish order.
+        let mut finished = Vec::with_capacity(n);
+        let mut seen = vec![false; n];
+        for root in 0..n {
+            if core::mem::replace(&mut seen[root], true) {
+                continue;
+            }
+            let mut stack = vec![(root, 0)];
+            while let Some((node, index)) = stack.last_mut() {
+                if let Some(&next) = self.successors[*node].get(*index) {
+                    *index += 1;
+                    if !core::mem::replace(&mut seen[next], true) {
+                        stack.push((next, 0));
+                    }
+                } else {
+                    finished.push(*node);
+                    stack.pop();
+                }
+            }
+        }
+        let mut component = vec![NONE; n];
+        let mut cyclic = vec![false; n];
+        for &root in finished.iter().rev() {
+            if component[root] != NONE {
+                continue;
+            }
+            component[root] = root;
+            let mut members = vec![root];
+            let mut index = 0;
+            while let Some(&node) = members.get(index) {
+                index += 1;
+                for &pred in &predecessors[node] {
+                    if component[pred] == NONE {
+                        component[pred] = root;
+                        members.push(pred);
+                    }
+                }
+            }
+            let looped = members.len() > 1 || self.successors[root].contains(&root);
+            for node in members {
+                cyclic[node] = looped;
+            }
+        }
+        cyclic
     }
 
     fn dominator_chain(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -717,6 +796,29 @@ mod tests {
         assert_eq!(cfg.owner, [0, 0, 0, 3]);
         assert_eq!(cfg.cold, [false, true, true, false]);
         assert!(cfg.nodes[1].cold_resume && cfg.nodes[2].cold_resume);
+    }
+
+    #[test]
+    fn dominators_and_cycles_of_the_direct_cfg() {
+        // 0 -> {1, 2}; 1 -> 3; 2 -> 3; 3 -> 4 <-> 5; 4 -> 6
+        let f = function(vec![
+            branch(1, 2),
+            jump(3),
+            jump(3),
+            jump(4),
+            branch(5, 6),
+            jump(4),
+            SsaTerm::Return(vec![ValId(0)]),
+        ]);
+        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let direct = cfg.direct.as_ref().expect("single-entry direct CFG");
+        assert_eq!(direct.common_dominator(1, 2), 0);
+        assert_eq!(direct.common_dominator(5, 6), 4);
+        assert!(direct.dominates(3, 6) && !direct.dominates(1, 3));
+        assert_eq!(
+            direct.cyclic(),
+            [false, false, false, false, true, true, false]
+        );
     }
 
     #[test]

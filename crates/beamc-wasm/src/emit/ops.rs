@@ -283,7 +283,7 @@ impl Emitter<'_, '_> {
     }
 
     /// Check that the i64 in the local round-trips through a small's payload.
-    fn fits_small(&mut self, local: u32) {
+    pub(super) fn fits_small(&mut self, local: u32) {
         self.b.get(local);
         self.b.const_i64(u64::from(SMALL_SHIFT));
         self.b.byte(0x86); // i64.shl
@@ -312,7 +312,7 @@ impl Emitter<'_, '_> {
         self.b.byte(0x51); // i64.eq
     }
 
-    fn box_i64(&mut self, dst: ValId, src: ValId) {
+    pub(super) fn box_i64(&mut self, dst: ValId, src: ValId) {
         self.get(src);
         self.b.set(self.i64_temp);
         self.fits_small(self.i64_temp);

@@ -341,6 +341,9 @@ struct PlannedFunction {
     tuple_slots: BTreeMap<(usize, usize), u32>,
     sites: BTreeMap<(usize, usize), u32>,
     frame: u32,
+    /// Where the direct body allocates its frame: `Some(0)` at entry, another
+    /// node at the start of its body, or `None` only for cold sites.
+    frame_at: Option<NodeId>,
     leaf: Option<Func>,
     direct: Option<Func>,
     weight: Option<u32>,
@@ -700,6 +703,16 @@ impl PlannedFunction {
             });
         }
         let enter = enter.map(|func| (func, sites[&(0, u32::MAX as usize)]));
+        let frame_at = if weight.is_none()
+            || global.stress_gc
+            || webs.count > 0
+            || slotted_inputs.iter().any(|&slotted| slotted)
+            || !tuple_slots.is_empty()
+        {
+            Some(0)
+        } else {
+            frame_anchor(global, f, &graph)
+        };
         Ok(Self {
             entry,
             graph,
@@ -716,6 +729,7 @@ impl PlannedFunction {
             tuple_slots,
             sites,
             frame,
+            frame_at,
             leaf,
             direct,
             weight,
@@ -725,6 +739,78 @@ impl PlannedFunction {
             elide_reds,
             webs,
         })
+    }
+}
+
+/// Frame shrink-wrapping for the direct body. Anchors keep the frame alive
+/// across an instruction on every execution. Their nearest common dominator
+/// allocates the frame, unless it can run more than once per call. Other
+/// safepoints allocate a frame in their cold branch.
+fn frame_anchor(global: &ProgramState<'_>, f: &SsaFunction, graph: &Graph) -> Option<NodeId> {
+    let structure = graph.direct.as_ref().expect("direct tier has a direct CFG");
+    let mut placement = None;
+    for (id, node) in graph.nodes.iter().enumerate() {
+        if !structure.reachable(id) {
+            continue;
+        }
+        let anchored = f.blocks[node.block].instrs[node.start..node.end]
+            .iter()
+            .any(|instr| match instr {
+                SsaInstr::CallDirect { callee, .. } => !global.leaves.contains_key(&callee.0),
+                SsaInstr::CallBif {
+                    mod_atom,
+                    fun_atom,
+                    args,
+                    ..
+                } => direct_bif_key(&global.low.atom_table, *mod_atom, *fun_atom, args.len())
+                    .is_none(),
+                SsaInstr::CallFun { .. }
+                | SsaInstr::CallApply { .. }
+                | SsaInstr::RecvWait { .. }
+                | SsaInstr::MakeFun { .. }
+                | SsaInstr::Send { .. }
+                | SsaInstr::RecvPeek { .. }
+                | SsaInstr::RecvRemove => true,
+                SsaInstr::MakeTuple { stack_alloc, .. } => *stack_alloc,
+                // These reach a safepoint only on a slow path, or never.
+                SsaInstr::ConstSmall { .. }
+                | SsaInstr::ConstAtom { .. }
+                | SsaInstr::ConstNil { .. }
+                | SsaInstr::ConstFloatBits { .. }
+                | SsaInstr::ConstLiteral { .. }
+                | SsaInstr::BoxI64 { .. }
+                | SsaInstr::UnboxI64 { .. }
+                | SsaInstr::Add { .. }
+                | SsaInstr::Sub { .. }
+                | SsaInstr::Mul { .. }
+                | SsaInstr::IntDiv { .. }
+                | SsaInstr::IntRem { .. }
+                | SsaInstr::CmpEq { .. }
+                | SsaInstr::CmpLt { .. }
+                | SsaInstr::TupleGet { .. }
+                | SsaInstr::MakeCons { .. }
+                | SsaInstr::ConsHead { .. }
+                | SsaInstr::ConsTail { .. }
+                | SsaInstr::Prim { .. }
+                | SsaInstr::RedsCheck { .. }
+                | SsaInstr::HeapCheck { .. }
+                | SsaInstr::Line { .. } => false,
+            });
+        if anchored {
+            placement = Some(placement.map_or(id, |p| structure.common_dominator(p, id)));
+        }
+    }
+    // A frame allocated inside a loop would be allocated again on its back
+    // edge. A loop without the frame would allocate one at each cold site,
+    // and the stack pointer would change in its body. Both use the entry.
+    let cyclic = structure.cyclic();
+    let framed = |node| placement.is_some_and(|p| structure.dominates(p, node));
+    let frameless_loop = (0..graph.nodes.len())
+        .any(|node| cyclic[node] && structure.reachable(node) && !framed(node));
+    if frameless_loop || placement.is_some_and(|p| cyclic[p]) {
+        Some(0)
+    } else {
+        placement
     }
 }
 
@@ -749,6 +835,7 @@ struct ProgramState<'a> {
     roots: Vec<RootDesc>,
     indexes: BTreeMap<u32, usize>,
     leaves: BTreeMap<u32, Func>,
+    forwarders: BTreeMap<u32, direct::Forwarder>,
     nothrow: Vec<bool>,
     stress_gc: bool,
     tier: Tier,
@@ -883,6 +970,11 @@ pub(super) fn compile(
         literals,
         indexes,
         leaves,
+        forwarders: low
+            .functions
+            .iter()
+            .filter_map(|low| Some((low.ssa.id.0, direct::forwarder(&low.ssa)?)))
+            .collect(),
         links: Vec::new(),
         prims: Prims::default(),
         roots: Vec::new(),
@@ -1190,7 +1282,7 @@ fn emit_function<'a>(
             BodyKind::Resume => {
                 emitter.index -= 1;
                 let check = emitter.continuation(&f.blocks[node.block].instrs[emitter.index]);
-                emitter.work.push(Work::Edge(region, &[]));
+                emitter.work.push(Work::Edge(region, &[], true));
                 emitter.check(check);
             }
         }
@@ -1306,7 +1398,8 @@ enum Work<'a> {
     OpenBlock(NodeId),
     End,
     Else,
-    Edge(NodeId, &'a [ValId]),
+    /// An edge to a node. The flag records whether its source holds a frame.
+    Edge(NodeId, &'a [ValId], bool),
     SwitchDefault,
     EndSwitchDefault,
     SparseSplit(
@@ -1316,12 +1409,14 @@ enum Work<'a> {
         u64,
         NodeId,
         &'a [ValId],
+        bool,
     ),
     Sparse(
         Rc<[SwitchArm<'a>]>,
         core::ops::Range<usize>,
         NodeId,
         &'a [ValId],
+        bool,
     ),
 }
 
@@ -1410,6 +1505,11 @@ struct Emitter<'a, 'state> {
     state: StateCache,
     direct_heap_limit: Option<u32>,
     exc_site: Option<u32>,
+    /// A frameless node branches to the badarith sink.
+    frameless_sink: bool,
+    forward_calls: BTreeMap<(usize, usize), direct::ForwardCall>,
+    /// Sorted instructions that a forward call emits on its wrapper path.
+    sunk: Vec<(usize, usize)>,
     b: Code,
     labels: Vec<Option<NodeId>>,
     switch_defaults: Vec<usize>,
@@ -1421,6 +1521,12 @@ struct Emitter<'a, 'state> {
     f64_temp: u32,
     result_local: u32,
     incoming_sp: u32,
+    /// The i32 local that holds a grown stack pointer in allocate_frame.
+    grow_temp: u32,
+    /// The direct body has allocated its frame at the current emission point.
+    frame_live: bool,
+    /// A cold safepoint allocated the frame and pops it after its helper.
+    cold_frame: bool,
     suspend_at: Option<NodeId>,
     constant: &'state [Option<u64>],
 }
@@ -1445,6 +1551,14 @@ impl<'a, 'state> Emitter<'a, 'state> {
         if kind == BodyKind::Direct {
             local_types.push(I32);
         }
+        let lazy_frame = kind == BodyKind::Direct && plan.frame != 0 && plan.frame_at != Some(0);
+        let grow_temp = if lazy_frame {
+            // Cold sites allocate inside instructions that hold i32_temp.
+            local_types.push(I32);
+            (param_count + local_types.len() - 1) as u32
+        } else {
+            temp
+        };
         let direct_heap_limit = (kind == BodyKind::Direct
             && plan.weight.is_some()
             && !plan.nested
@@ -1473,6 +1587,9 @@ impl<'a, 'state> Emitter<'a, 'state> {
             state,
             direct_heap_limit,
             exc_site: None,
+            frameless_sink: false,
+            forward_calls: BTreeMap::new(),
+            sunk: Vec::new(),
             labels: Vec::new(),
             switch_defaults: Vec::new(),
             work: Vec::new(),
@@ -1486,6 +1603,9 @@ impl<'a, 'state> Emitter<'a, 'state> {
             f64_temp: temp + 4,
             result_local: temp + 5,
             incoming_sp,
+            grow_temp,
+            frame_live: true,
+            cold_frame: false,
             suspend_at: None,
             constant,
         }
@@ -1493,6 +1613,33 @@ impl<'a, 'state> Emitter<'a, 'state> {
 
     fn is_direct(&self) -> bool {
         self.kind == BodyKind::Direct
+    }
+
+    /// Some direct-body nodes run without the function's frame.
+    fn lazy_frame(&self) -> bool {
+        self.is_direct() && self.plan.frame != 0 && self.plan.frame_at != Some(0)
+    }
+
+    /// The static frame state on entry to a direct-body node.
+    fn has_frame(&self, node: NodeId) -> bool {
+        if !self.lazy_frame() {
+            return true;
+        }
+        let structure = self.plan.graph.direct.as_ref().expect("direct CFG");
+        self.plan
+            .frame_at
+            .is_some_and(|at| structure.dominates(at, node))
+    }
+
+    /// A cold safepoint in a frameless node allocates the frame that its
+    /// helper, spills and continuation use. Returns whether it allocated.
+    fn enter_cold_frame(&mut self) -> bool {
+        if self.frame_live || self.plan.frame == 0 {
+            return false;
+        }
+        self.allocate_frame(None);
+        self.frame_live = true;
+        true
     }
 
     fn val(&self, val: ValId) -> ssa::ValType {
@@ -1601,11 +1748,13 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     self.labels.pop().expect("switch default label");
                     self.b.byte(0x0b);
                 }
-                Work::SparseSplit(arms, lower, upper, key, default, args) => {
+                Work::SparseSplit(arms, lower, upper, key, default, args, frame) => {
                     if lower.is_empty() {
-                        self.work.push(Work::Sparse(arms, upper, default, args));
+                        self.work
+                            .push(Work::Sparse(arms, upper, default, args, frame));
                     } else if upper.is_empty() {
-                        self.work.push(Work::Sparse(arms, lower, default, args));
+                        self.work
+                            .push(Work::Sparse(arms, lower, default, args, frame));
                     } else {
                         self.b.get(self.i64_temp);
                         self.b.const_i64(key);
@@ -1613,13 +1762,15 @@ impl<'a, 'state> Emitter<'a, 'state> {
                         self.open(0x04, None);
                         self.work.push(Work::End);
                         self.work
-                            .push(Work::Sparse(arms.clone(), upper, default, args));
+                            .push(Work::Sparse(arms.clone(), upper, default, args, frame));
                         self.work.push(Work::Else);
-                        self.work.push(Work::Sparse(arms, lower, default, args));
+                        self.work
+                            .push(Work::Sparse(arms, lower, default, args, frame));
                     }
                 }
-                Work::Edge(id, args) => self.edge(id, args),
-                Work::Sparse(arms, range, default, default_args) => {
+                Work::Edge(id, args, frame) => self.edge(id, args, frame),
+                Work::Sparse(arms, range, default, default_args, frame) => {
+                    self.frame_live = frame;
                     self.sparse_switch(arms, range, default, default_args);
                 }
             }
@@ -1628,6 +1779,17 @@ impl<'a, 'state> Emitter<'a, 'state> {
         if let Some(site) = self.exc_site {
             self.b.byte(0x00); // the normal body always transfers control
             self.b.wrap_in_block(body_start);
+            if self.lazy_frame() {
+                // Frameless branches leave the inner block and allocate the
+                // frame that the shared sink publishes and pops.
+                if self.frameless_sink {
+                    self.frame_live = false;
+                    self.allocate_frame(None);
+                }
+                self.b.wrap_in_block(body_start);
+            }
+            self.frame_live = true;
+            self.cold_frame = false;
             self.sync_out();
             self.b.publish_site(|b| b.get(site));
             // Each incoming branch has already registered its own safepoint.
@@ -1647,11 +1809,21 @@ impl<'a, 'state> Emitter<'a, 'state> {
         self.node = id;
         let n = &self.plan.graph.nodes[id];
         self.block = n.block;
+        if self.lazy_frame() {
+            self.cold_frame = false;
+            self.frame_live = self.has_frame(id);
+            if self.plan.frame_at == Some(id) {
+                self.allocate_frame(None);
+            }
+        }
         let f = self.f;
         let bb = &f.blocks[self.block];
         for (offset, instr) in bb.instrs[n.start..n.end].iter().enumerate() {
             let index = n.start + offset;
             self.index = index;
+            if self.sunk.binary_search(&(self.block, index)).is_ok() {
+                continue;
+            }
             if self.global.stress_gc
                 && self.plan.sites.contains_key(&(self.block, self.index))
                 && !matches!(
@@ -1705,7 +1877,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 let next = n.next.expect("call continuation");
                 if self.is_direct() {
                     let check = self.direct_call_or_helper(instr, next);
-                    self.work.push(Work::Edge(next, &[]));
+                    self.work.push(Work::Edge(next, &[], self.frame_live));
                     self.check(check);
                 } else {
                     self.call(instr, next);
@@ -1737,15 +1909,18 @@ impl<'a, 'state> Emitter<'a, 'state> {
             if let Check::Fail(Some(_)) = check {
                 // Side exits are last in their synthetic CFG node.
                 assert_eq!(index + 1, n.end);
-                self.work
-                    .push(Work::Edge(n.next.expect("side-exit split"), &[]));
+                self.work.push(Work::Edge(
+                    n.next.expect("side-exit split"),
+                    &[],
+                    self.frame_live,
+                ));
                 self.check(check);
                 return Ok(());
             }
             self.check(check);
         }
         if let Some(next) = n.next {
-            self.work.push(Work::Edge(next, &[]));
+            self.work.push(Work::Edge(next, &[], self.frame_live));
         } else {
             self.index = bb.instrs.len();
             if self.global.stress_gc && self.plan.sites.contains_key(&(self.block, self.index)) {
@@ -1769,13 +1944,25 @@ impl<'a, 'state> Emitter<'a, 'state> {
             Check::Fail(Some(block)) => {
                 self.open(0x04, None);
                 self.work.push(Work::End);
-                self.work
-                    .push(Work::Edge(self.plan.graph.starts[block.0 as usize], &[]));
+                self.work.push(Work::Edge(
+                    self.plan.graph.starts[block.0 as usize],
+                    &[],
+                    self.frame_live,
+                ));
             }
         }
     }
 
-    fn edge(&mut self, id: NodeId, args: &[ValId]) {
+    fn edge(&mut self, id: NodeId, args: &[ValId], from_frame: bool) {
+        if self.is_direct() && from_frame != self.has_frame(id) {
+            // The frame's allocating node dominates every framed node, so
+            // only its own body allocates. Other edges can only leave the region.
+            if from_frame {
+                self.pop_frame_now();
+            } else {
+                assert_eq!(self.plan.frame_at, Some(id), "edge into a framed region");
+            }
+        }
         let n = &self.plan.graph.nodes[id];
         assert!(
             self.is_direct() || !n.resumes,
@@ -1933,9 +2120,11 @@ impl<'a, 'state> Emitter<'a, 'state> {
     fn terminator(&mut self, term: &'a SsaTerm) -> Result<(), CompileError> {
         match term {
             SsaTerm::Return(vals) => self.return_to_caller(vals),
-            SsaTerm::Jump { target, args } => {
-                self.edge(self.plan.graph.starts[target.0 as usize], args)
-            }
+            SsaTerm::Jump { target, args } => self.edge(
+                self.plan.graph.starts[target.0 as usize],
+                args,
+                self.frame_live,
+            ),
             SsaTerm::Branch {
                 cond,
                 then_bb,
@@ -1961,11 +2150,13 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 self.work.push(Work::Edge(
                     self.plan.graph.starts[else_bb.0 as usize],
                     else_args,
+                    self.frame_live,
                 ));
                 self.work.push(Work::Else);
                 self.work.push(Work::Edge(
                     self.plan.graph.starts[then_bb.0 as usize],
                     then_args,
+                    self.frame_live,
                 ));
             }
             SsaTerm::Switch {
@@ -1983,7 +2174,9 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     default_args,
                 );
             }
-            SsaTerm::TailCallDirect { callee, args } if *callee == self.f.id => self.edge(0, args),
+            SsaTerm::TailCallDirect { callee, args } if *callee == self.f.id => {
+                self.edge(0, args, self.frame_live)
+            }
             SsaTerm::TailCallDirect { callee, args } => {
                 if self.is_direct() {
                     self.tail_direct(*callee, args);
@@ -2076,7 +2269,7 @@ impl<'a> Emitter<'a, '_> {
         default_args: &'a [ValId],
     ) {
         if cases.is_empty() {
-            self.edge(default, default_args);
+            self.edge(default, default_args, self.frame_live);
             return;
         }
         let mut arms: Vec<_> = cases
@@ -2169,23 +2362,27 @@ impl<'a> Emitter<'a, '_> {
                 self.b.u32(index);
             }
             self.b.u32(arms.len() as u32);
-            self.work.push(Work::Edge(default, default_args));
+            self.work
+                .push(Work::Edge(default, default_args, self.frame_live));
             self.work.push(Work::End);
             for arm in arms.iter().rev() {
-                self.work.push(Work::Edge(arm.target, arm.args));
+                self.work
+                    .push(Work::Edge(arm.target, arm.args, self.frame_live));
                 self.work.push(Work::End);
             }
         } else {
             let count = arms.len();
             self.switch_defaults.push(self.labels.len());
             self.open(0x02, None);
-            self.work.push(Work::Edge(default, default_args));
+            self.work
+                .push(Work::Edge(default, default_args, self.frame_live));
             self.work.push(Work::EndSwitchDefault);
             self.work.push(Work::Sparse(
                 Rc::from(arms),
                 0..count,
                 default,
                 default_args,
+                self.frame_live,
             ));
         }
     }
@@ -2216,12 +2413,14 @@ impl<'a> Emitter<'a, '_> {
                 arm.key,
                 default,
                 default_args,
+                self.frame_live,
             ));
         } else {
             self.work.push(Work::SwitchDefault);
         }
         self.work.push(Work::Else);
-        self.work.push(Work::Edge(arm.target, arm.args));
+        self.work
+            .push(Work::Edge(arm.target, arm.args, self.frame_live));
     }
 }
 
@@ -2246,6 +2445,9 @@ impl Emitter<'_, '_> {
         self.global.object.import(name, inputs, &[I64])
     }
 
+    /// Allocates `plan.frame` bytes below SP. When the frame does not fit,
+    /// the `if (result i32)` check calls the grow helper. Its `then` arm
+    /// produces the grown SP from the local set by `tee` after `call(grow)`.
     fn allocate_frame(&mut self, existing_frame: Option<u32>) {
         let direct = self.is_direct();
         let grow = self.global.object.import(
@@ -2264,6 +2466,7 @@ impl Emitter<'_, '_> {
             b.open(0x04);
         }
         let check = self.plan.frame < (1 << 31);
+        let temp = self.grow_temp;
         if check {
             // Both addresses are in the same stack chunk.
             b.get(SP);
@@ -2282,7 +2485,8 @@ impl Emitter<'_, '_> {
         b.const_i32(self.plan.frame);
         b.table_index(self.plan.returns.link);
         b.call(grow);
-        b.tee(self.i32_temp);
+        // The `then` arm of `if (result i32)` leaves this local's new SP.
+        b.tee(temp);
         b.byte(0x45);
         b.open(0x04);
         if direct {
@@ -2301,7 +2505,7 @@ impl Emitter<'_, '_> {
         if direct {
             self.global.boundary.sync_in(b, direct::ST);
         }
-        b.get(self.i32_temp);
+        b.get(temp);
         if check {
             b.byte(0x05);
             b.get(SP);
@@ -2347,6 +2551,9 @@ impl Emitter<'_, '_> {
     }
 
     fn save_site(&mut self) {
+        if self.is_direct() && self.enter_cold_frame() {
+            self.cold_frame = true;
+        }
         self.sync_out();
         let site = self.plan.sites[&(self.block, self.index)];
         let low = &self.global.low.functions[self.global.indexes[&self.f.id.0]];
@@ -2398,6 +2605,11 @@ impl Emitter<'_, '_> {
         self.return_if_block();
         self.sync_in();
         self.reload_roots();
+        if core::mem::take(&mut self.cold_frame) {
+            // The helper returned to a frameless node.
+            self.pop_frame_now();
+            self.frame_live = false;
+        }
     }
 
     fn reload_roots(&mut self) {
@@ -2433,8 +2645,19 @@ impl Emitter<'_, '_> {
         self.b.const_i32(site);
         self.b.set(exc_site);
         // emit_regions places the sink immediately outside the structured body.
+        // Every enclosing Wasm block must have an entry in self.labels: a
+        // raw b.open() between here and the body would shift the depth.
+        // With a lazy frame, a second block separates frameless branches.
+        let depth = if !self.lazy_frame() {
+            self.labels.len()
+        } else if self.frame_live {
+            self.labels.len() + 1
+        } else {
+            self.frameless_sink = true;
+            self.labels.len()
+        };
         self.b.byte(0x0c); // br
-        self.b.u32(self.labels.len() as u32);
+        self.b.u32(depth as u32);
         Ok(())
     }
 
@@ -2849,6 +3072,7 @@ impl Emitter<'_, '_> {
             self.b.byte(0x57); // i64.le_s
         }
         self.b.open(0x04);
+        let allocated = self.enter_cold_frame();
         for &val in &self.plan.live[self.node] {
             // save_site spills and publishes the roots.
             if self
@@ -2874,6 +3098,8 @@ impl Emitter<'_, '_> {
             self.b.byte(0x0f);
         }
         self.b.byte(0x0b);
+        // The suspended frame belongs to the retry continuation.
+        self.frame_live &= !allocated;
     }
 
     fn heap_check(&mut self, words: u32) {
