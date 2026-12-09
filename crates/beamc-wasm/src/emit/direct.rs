@@ -109,6 +109,7 @@ enum FastArg {
 #[derive(Clone)]
 pub(super) struct ForwardCall {
     worker: Func,
+    target: FuncId,
     cost: u32,
     args: Vec<FastArg>,
     /// A `HeapCheck(2)` and the `BoxI64` it reserves for, moved to the
@@ -583,6 +584,7 @@ impl Emitter<'_, '_> {
                     (block, index),
                     ForwardCall {
                         worker: direct,
+                        target: forwarder.target,
                         cost: forwarder.cost,
                         args: fast,
                         sunk,
@@ -650,6 +652,22 @@ impl Emitter<'_, '_> {
         self.b.byte(0x71); // i32.and
         self.open(0x04, None);
         self.b.charge_packed(call.cost);
+        let base_args: Vec<_> = call
+            .args
+            .iter()
+            .map(|arg| match *arg {
+                FastArg::Pass(val) | FastArg::Unbox(_, Some(val)) => base::BaseArg::Val(val),
+                FastArg::Unbox(term, None) => base::BaseArg::Untag(term),
+            })
+            .collect();
+        let base = self.base_guard(call.target, &base_args);
+        if let Some((result, cost)) = base {
+            self.base_hit(result, cost, dsts);
+            // The shared status check below reads the state as a callee's return.
+            self.b.get(ST);
+            self.b.set(self.result_local);
+            self.b.byte(0x05);
+        }
         self.direct_call_prefix();
         for arg in &call.args {
             match *arg {
@@ -665,6 +683,10 @@ impl Emitter<'_, '_> {
         self.b.set(self.result_local);
         for &dst in dsts.iter().rev() {
             self.put(dst);
+        }
+        if base.is_some() {
+            self.b.byte(0x0b);
+            self.labels.pop();
         }
         self.b.byte(0x05);
         if let Some((hc, bx)) = call.sunk {
@@ -829,17 +851,23 @@ impl Emitter<'_, '_> {
     ) -> Check {
         let target = &self.plans[self.global.indexes[&callee.0]];
         assert!(self.frame_live, "direct call without a frame");
+        self.clear_exception_for(callee);
+        let base_args: Vec<_> = args.iter().map(|&arg| base::BaseArg::Val(arg)).collect();
+        let base = self.base_guard(callee, &base_args);
+        if let Some((result, cost)) = base {
+            self.base_hit(result, cost, dsts);
+            if exc.is_some() {
+                self.b.const_i32(0);
+                self.b.set(self.i32_aux);
+            }
+            self.b.byte(0x05);
+        }
         for i in 0..self.site_roots().len() {
             self.spill(self.site_roots()[i].0);
         }
         self.b.get(SP);
         self.b.const_i32(self.plan.sites[&(self.block, self.index)]);
         self.b.store(I32, SITE);
-        if self.global.function(callee).ret_types.first() != Some(&ssa::ValType::Term) {
-            self.b.get(CTX);
-            self.b.const_i64(EXC_NONE);
-            self.b.store(I64, CTX_OFF_EXC_CLASS as u32);
-        }
         let wrapper = target.direct.expect("non-leaf target has direct ABI");
         if let Some(call) = self.forward_calls.remove(&(self.block, self.index)) {
             self.forward_call(call, wrapper, args, dsts);
@@ -887,12 +915,26 @@ impl Emitter<'_, '_> {
         }
         self.b.byte(0x0b);
         self.reload_roots();
+        if base.is_some() {
+            self.b.byte(0x0b);
+            self.labels.pop();
+        }
         if exc.is_some() {
             self.b.get(self.i32_aux);
             Check::Fail(exc)
         } else {
             Check::None
         }
+    }
+
+    /// Opens the branch of a call site whose callee's base clause applies.
+    fn base_hit(&mut self, result: u32, cost: u32, dsts: &[ValId]) {
+        self.open(0x04, None);
+        if cost != 0 {
+            self.b.charge_packed(cost);
+        }
+        self.b.get(result);
+        self.put(dsts[0]);
     }
 
     pub(super) fn return_tail_bif(&mut self) {

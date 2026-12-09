@@ -20,6 +20,7 @@ use crate::{
     tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs, Tier},
 };
 
+mod base;
 mod bits;
 mod direct;
 mod ops;
@@ -480,6 +481,8 @@ struct PlannedFunction {
     remat: Vec<Option<Remat>>,
     /// LowSSA safepoints without rematerialized roots.
     safepoints: Vec<lower_rt::Safepoint>,
+    /// A pure path from the entry to a return that call sites evaluate.
+    base: Option<base::BaseClause>,
 }
 
 /// A value that each use rematerializes. Immediates and static literals are
@@ -905,6 +908,10 @@ impl PlannedFunction {
         } else {
             frame_anchor(global, f, &graph)
         };
+        let base = leaf
+            .is_none()
+            .then(|| base::base_clause(f, elide_reds, &remat, &webs))
+            .flatten();
         Ok(Self {
             entry,
             graph,
@@ -930,6 +937,7 @@ impl PlannedFunction {
             returns,
             elide_reds,
             webs,
+            base,
             remat,
             safepoints,
         })
@@ -2937,6 +2945,16 @@ impl Emitter<'_, '_> {
         self.b.store(I32, CONT);
     }
 
+    /// A callee with an unboxed result reports an exception only through the
+    /// context's class, so its caller clears that class first.
+    fn clear_exception_for(&mut self, callee: FuncId) {
+        if self.global.function(callee).ret_types.first() != Some(&ssa::ValType::Term) {
+            self.b.get(CTX);
+            self.b.const_i64(EXC_NONE);
+            self.b.store(I64, CTX_OFF_EXC_CLASS as u32);
+        }
+    }
+
     fn continuation(&mut self, instr: &SsaInstr) -> Check {
         for &val in &self.plan.live[self.node] {
             self.reload(val);
@@ -3002,6 +3020,27 @@ impl Emitter<'_, '_> {
             SsaInstr::CallDirect { callee, args, .. } => {
                 self.state.sync(&mut self.b);
                 self.install_continuation(resume);
+                // The continuation reads this for an unboxed result, also
+                // after an inlined base clause.
+                self.clear_exception_for(*callee);
+                let base_args: Vec<_> = args.iter().map(|&arg| base::BaseArg::Val(arg)).collect();
+                if let Some((result, cost)) = self.base_guard(*callee, &base_args) {
+                    // The continuation takes the clause's result as the callee's return.
+                    self.b.open(0x04);
+                    if cost != 0 {
+                        self.b.get(CTX);
+                        self.b.ctx_load(I64, CTX_OFF_REDS_LEFT);
+                        self.b.const_i64(u64::from(cost));
+                        self.b.byte(0x7d); // i64.sub
+                        self.b.store(I64, CTX_OFF_REDS_LEFT as u32);
+                    }
+                    self.b.get(CTX);
+                    self.b.get(SP);
+                    self.b.get(result);
+                    self.b
+                        .return_call(self.plan.regions[resume].expect("call continuation entry"));
+                    self.b.byte(0x0b);
+                }
                 let site = self.plan.sites[&(self.block, self.index)];
                 // The callee publishes its own site at the next runtime
                 // boundary. Walking its parent frame only needs this header.
@@ -3014,11 +3053,6 @@ impl Emitter<'_, '_> {
                 self.b.get(SP);
                 self.b.const_i32(site);
                 self.b.store(I32, SITE);
-                if self.global.function(*callee).ret_types.first() != Some(&ssa::ValType::Term) {
-                    self.b.get(CTX);
-                    self.b.const_i64(EXC_NONE);
-                    self.b.store(I64, CTX_OFF_EXC_CLASS as u32);
-                }
                 self.b.get(CTX);
                 self.b.get(SP);
                 for &arg in args {
