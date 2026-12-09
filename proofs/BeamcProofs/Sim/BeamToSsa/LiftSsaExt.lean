@@ -103,7 +103,7 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
       if flags.val = 0 then some (.reference (.bsGetBinary unit.val)) else none
     | .BsSkip .Integer unit flags =>
       if flags.val = 0 then some (.bsSkipInteger unit.val) else none
-    | .BsTestTail width => some (.bsTestTail width.val)
+    | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
     -- The unit test reads a live match context. A zero lower bound tests
     -- only divisibility and returns the unboxed flag used by the branch.
     | .BsTestUnit unit => some (.reference (.bsEnsureAtLeast 0 unit.val false))
@@ -390,6 +390,14 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
           let failure ← (coreLowering% continuation) f base fail
           return primitiveBlock f base translated operands writes fail failure
       | _ => none
+
+/-- The exact-width command of BS_MATCH has the same linked row as
+BS_TEST_TAIL2, including its destinations and any failure continuation. -/
+theorem ensure_exactly_instr (names : List String) (f : ssa.SsaFunction) (base : Nat)
+    (entry : List ssa.ValId) (link : CoreToFullSsa.Link)
+    (dsts args : alloc.vec.Vec ssa.ValId) (failure : Option ssa.BlockId) (width : U64) :
+    instr names f base entry (.Prim dsts (.BsEnsureExactly width) args failure) link =
+      instr names f base entry (.Prim dsts (.BsTestTail width) args failure) link := rfl
 
 /-- A translated binary construction uses its projected operands and the
 same ordinary failure continuation as the other bitstring primitives. -/
