@@ -2,29 +2,42 @@
 //! `{packet, 1|2|4}`, `{line, L}`, `stream`, `exit_status`, `use_stdio`, `eof`,
 //! `stderr_to_stdout`, `{args, _}`, `{arg0, _}`, `{cd, _}`, `{env, _}`, `in`, `out`, `hide`.
 //!
-//! All port I/O runs on one poll(2)-driven I/O thread (non-blocking pipes, a self-pipe for
+//! On native targets child-process I/O runs on one poll(2)-driven thread (non-blocking pipes, a self-pipe for
 //! wake-ups), so no scheduler ever blocks on a port. Incoming data is framed and delivered
 //! to the connected process as `{Port, {data, Data}}`; on EOF the port reports
 //! `{Port, {exit_status, Status}}` (if requested) and closes, sending exit signals to its
 //! links (reason `normal`). Port commands are queued and written as the pipe drains.
+//!
+//! Wasm connects stdout/stderr directly and treats stdin as EOF. A reactor
+//! `open_port({host, Name}, Options)` exchanges complete binary messages with the host.
 
+#[cfg(not(target_arch = "wasm32"))]
 mod inet_gethost;
 mod ram_file;
 
-use crate::sys::fd as sys;
 use crate::bif::{BifResult, Exc};
-use crate::heap::{self, HeapFrag, OwnedTerm};
+use crate::heap::{self, OwnedTerm};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::net::prim_inet::{Driver, Protocol};
 use crate::process::Process;
 use crate::scheduler;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sys::fd as sys;
 use crate::term::Eterm;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, PipeReader, PipeWriter};
+#[cfg(not(target_arch = "wasm32"))]
 use std::os::fd::AsRawFd;
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock, RwLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+#[cfg(not(target_arch = "wasm32"))]
 struct SpawnRequest {
     command: Command,
     mask: libc::sigset_t,
@@ -33,6 +46,7 @@ struct SpawnRequest {
 
 /// Start external commands on an OS stack with the caller's host signal mask.
 /// This lets Command use posix_spawn where available.
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_child(mut command: Command) -> io::Result<Child> {
     let Some(mask) = crate::os_signals::child_mask()? else {
         return command.spawn();
@@ -145,19 +159,29 @@ struct PortState {
     links: Vec<Eterm>,
     monitors: PortMonitors,
     data: Option<OwnedTerm>,
+    #[cfg(not(target_arch = "wasm32"))]
     stdin: Option<PipeWriter>,
+    #[cfg(not(target_arch = "wasm32"))]
     stdout: Option<PipeReader>,
+    #[cfg(not(target_arch = "wasm32"))]
     child: Option<Child>,
+    #[cfg(not(target_arch = "wasm32"))]
     out: VecDeque<u8>,
+    #[cfg(not(target_arch = "wasm32"))]
     inbuf: Vec<u8>,
+    #[cfg(not(target_arch = "wasm32"))]
     got_eof: bool,
     closed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     close_after_flush: bool,
     /// `{fd, In, Out}` port: OS file descriptor written by `port_command` (blocking
     /// `write_all` on the caller's scheduler, like `erlang:display_string/2`), if `out`.
     fd_out: Option<i32>,
     ram_file: Option<Box<ram_file::RamFile>>,
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    host: bool,
     /// The port is the name resolver program of the executable's own release tree.
+    #[cfg(not(target_arch = "wasm32"))]
     resolver: Option<inet_gethost::Resolver>,
 }
 
@@ -168,16 +192,26 @@ impl PortState {
             links: vec![owner],
             monitors: PortMonitors::default(),
             data: None,
+            #[cfg(not(target_arch = "wasm32"))]
             stdin: None,
+            #[cfg(not(target_arch = "wasm32"))]
             stdout: None,
+            #[cfg(not(target_arch = "wasm32"))]
             child: None,
+            #[cfg(not(target_arch = "wasm32"))]
             out: VecDeque::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             inbuf: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             got_eof: false,
             closed: false,
+            #[cfg(not(target_arch = "wasm32"))]
             close_after_flush: false,
             fd_out: None,
             ram_file: None,
+            #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+            host: false,
+            #[cfg(not(target_arch = "wasm32"))]
             resolver: None,
         }
     }
@@ -192,6 +226,7 @@ pub struct Port {
     /// unset / non-immediate / closed (falls back to `st`). Updated only while holding `st`.
     data_immed: AtomicU64,
     opts: PortOpts,
+    #[cfg(not(target_arch = "wasm32"))]
     inet: Option<Arc<Driver>>,
     st: Mutex<PortState>,
     /// Serialises whole `port_command` writes of an `{fd, In, Out}` port.
@@ -230,7 +265,7 @@ impl PortShardMap {
     #[inline]
     fn direct_slot(id: u64) -> Option<usize> {
         let slot = (id as usize) >> PORT_SHARD_SHIFT;
-        (slot < SHARD_DIRECT_CAP && (id as usize) < PORT_DIRECT_CAP).then_some(slot)
+        (slot < SHARD_DIRECT_CAP && id < PORT_DIRECT_CAP as u64).then_some(slot)
     }
 
     #[inline]
@@ -279,6 +314,7 @@ impl PortShardMap {
             .chain(self.overflow.keys().copied())
     }
 
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     fn values(&self) -> impl Iterator<Item = &Arc<Port>> + '_ {
         self.direct
             .iter()
@@ -303,8 +339,10 @@ struct PortTable {
     /// to a single port lifetime; `0` means unset, non-immediate, or closed (falls back to shard).
     direct_data_immed: Box<[AtomicU64]>,
     next: AtomicU64,
+    #[cfg(not(target_arch = "wasm32"))]
     wake_w: OnceLock<PipeWriter>,
     /// Children of closed ports still to be reaped.
+    #[cfg(not(target_arch = "wasm32"))]
     zombies: Mutex<Vec<Child>>,
 }
 
@@ -316,9 +354,8 @@ impl PortTable {
 
     #[inline]
     fn load_data_immed(&self, id: u64) -> u64 {
-        let idx = id as usize;
-        if idx < PORT_DIRECT_CAP {
-            self.direct_data_immed[idx].load(Ordering::Acquire)
+        if id < PORT_DIRECT_CAP as u64 {
+            self.direct_data_immed[id as usize].load(Ordering::Acquire)
         } else {
             0
         }
@@ -326,9 +363,8 @@ impl PortTable {
 
     #[inline]
     fn store_data_immed(&self, id: u64, raw: u64) {
-        let idx = id as usize;
-        if idx < PORT_DIRECT_CAP {
-            self.direct_data_immed[idx].store(raw, Ordering::Release);
+        if id < PORT_DIRECT_CAP as u64 {
+            self.direct_data_immed[id as usize].store(raw, Ordering::Release);
         }
     }
 
@@ -362,11 +398,14 @@ fn table() -> &'static PortTable {
             .collect::<Vec<_>>()
             .into_boxed_slice(),
         next: AtomicU64::new(1),
+        #[cfg(not(target_arch = "wasm32"))]
         wake_w: OnceLock::new(),
+        #[cfg(not(target_arch = "wasm32"))]
         zombies: Mutex::new(Vec::new()),
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn wake_io() {
     let w = table().wake_w.get_or_init(|| {
         let (r, w) = std::io::pipe().expect("port wake pipe");
@@ -421,6 +460,7 @@ fn get(port: Eterm) -> Option<Arc<Port>> {
 /// cloning/dropping the outer `Arc<Port>` (which shares a cache line with `bytes_in`/`bytes_out`).
 /// Releases the shard read lock before returning so callers never hold a shard lock across I/O
 /// or `Driver` internal mutexes.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
     if !port.is_local_port() {
         return None;
@@ -434,6 +474,7 @@ pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
         .and_then(|port| port.inet.clone())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn close_distribution(port: Eterm) {
     if let Some(port) = get(port) {
         close(&port, crate::atom!("noconnection"));
@@ -463,7 +504,7 @@ pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
         return Err(Exc::badarg());
     }
     let id = target.port_id();
-    let is_direct = (id as usize) < PORT_DIRECT_CAP;
+    let is_direct = id < PORT_DIRECT_CAP as u64;
     if is_direct {
         let cached = table().load_data_immed(id);
         if cached != 0 {
@@ -471,10 +512,7 @@ pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
         }
     }
     let port = {
-        let shard = table()
-            .shard(id)
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
+        let shard = table().shard(id).read().unwrap_or_else(|e| e.into_inner());
         let Some(port) = shard.get(&id) else {
             return Err(Exc::badarg());
         };
@@ -511,7 +549,7 @@ pub fn set_data(_: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
     state.data = Some(data);
     // Single-atomic SSOT per port ID: low IDs publish exclusively to
     // `direct_data_immed[id]`; high IDs publish exclusively to `port.data_immed`.
-    if (port.id as usize) < PORT_DIRECT_CAP {
+    if port.id < PORT_DIRECT_CAP as u64 {
         table().store_data_immed(port.id, immed_raw);
     } else {
         port.data_immed.store(immed_raw, Ordering::Release);
@@ -557,11 +595,8 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
     let kind = name.tuple_elems()[0];
     let mut o = PortOpts::default();
     let (mut want_in, mut want_out) = (false, false);
-    let mut args: Vec<String> = Vec::new();
-    let mut arg0 = None;
-    let mut cd = None;
-    let mut env: Vec<(String, Option<String>)> = Vec::new();
-    let mut stderr_to_stdout = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut spawn = SpawnOpts::default();
     let a = crate::atom::atom;
     for opt in opts.list_iter() {
         if opt.is_atom() {
@@ -572,7 +607,14 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
                 "out" => want_out = true,
                 "use_stdio" | "stream" | "hide" | "overlapped_io" => {}
                 "eof" => o.eof = true,
-                "stderr_to_stdout" => stderr_to_stdout = true,
+                "stderr_to_stdout" => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        spawn.stderr_to_stdout = true;
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    return Err(unsupported());
+                }
                 _ => return Err(badopt()),
             }
             continue;
@@ -587,37 +629,17 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
                 _ => return Err(badopt()),
             };
         } else if k == a("line") {
-            o.line = Some(crate::bif::as_usize(v).ok().filter(|n| *n > 0).ok_or_else(badopt)?);
-        } else if k == a("args") {
-            if v.proper_list_len().is_none() {
-                return Err(badopt());
-            }
-            for x in v.list_iter() {
-                args.push(text(x).map_err(|_| badopt())?);
-            }
-        } else if k == a("arg0") {
-            arg0 = Some(text(v).map_err(|_| badopt())?);
-        } else if k == a("cd") {
-            cd = Some(text(v).map_err(|_| badopt())?);
-        } else if k == a("env") {
-            if v.proper_list_len().is_none() {
-                return Err(badopt());
-            }
-            for e in v.list_iter() {
-                if !e.is_tuple() || e.tuple_elems().len() != 2 {
-                    return Err(badopt());
-                }
-                let key = text(e.tuple_elems()[0]).map_err(|_| badopt())?;
-                let val = e.tuple_elems()[1];
-                env.push((
-                    key,
-                    if val == Eterm::FALSE {
-                        None
-                    } else {
-                        Some(text(val).map_err(|_| badopt())?)
-                    },
-                ));
-            }
+            o.line = Some(
+                crate::bif::as_usize(v)
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(badopt)?,
+            );
+        } else if k == a("args") || k == a("arg0") || k == a("cd") || k == a("env") {
+            #[cfg(not(target_arch = "wasm32"))]
+            spawn.parse(k, v)?;
+            #[cfg(target_arch = "wasm32")]
+            return Err(unsupported());
         } else if k == a("parallelism") {
             if !v.is_boolean() {
                 return Err(badopt());
@@ -643,13 +665,18 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
                 .ok_or_else(Exc::badarg)
         };
         let (fd_in, fd_out) = (fd(name.tuple_elems()[1])?, fd(name.tuple_elems()[2])?);
-        return Ok(open_fd_port(
-            p,
-            o,
-            format!("{fd_in}/{fd_out}"),
-            want_in.then_some(fd_in),
-            want_out.then_some(fd_out),
-        ));
+        let name = format!("{fd_in}/{fd_out}");
+        let (fd_in, fd_out) = (want_in.then_some(fd_in), want_out.then_some(fd_out));
+        #[cfg(target_arch = "wasm32")]
+        if !matches!(fd_in, None | Some(crate::sys::fd::STDIN_FILENO))
+            || !matches!(
+                fd_out,
+                None | Some(crate::sys::fd::STDOUT_FILENO | crate::sys::fd::STDERR_FILENO)
+            )
+        {
+            return Err(unsupported());
+        }
+        return Ok(open_fd_port(p, o, name, fd_in, fd_out));
     }
     if name.tuple_elems().len() != 2 {
         return Err(Exc::badarg());
@@ -662,7 +689,92 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         }
         return Ok(open_ram_file(p, o, target));
     }
-    if spawn_driver {
+    #[cfg(target_arch = "wasm32")]
+    {
+        #[cfg(not(target_os = "wasi"))]
+        if kind == a("host") {
+            if o.exit_status || o.eof || o.line.is_some() || o.packet != 0 {
+                return Err(badopt());
+            }
+            return Ok(open_host(p, o, target));
+        }
+        if spawn_driver || kind == a("spawn") || kind == a("spawn_executable") || kind == a("host")
+        {
+            return Err(unsupported());
+        }
+        Err(Exc::badarg())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    open_native_port(p, kind, target, o, spawn)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct SpawnOpts {
+    args: Vec<String>,
+    arg0: Option<String>,
+    cd: Option<String>,
+    env: Vec<(String, Option<String>)>,
+    stderr_to_stdout: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SpawnOpts {
+    fn parse(&mut self, key: Eterm, value: Eterm) -> Result<(), Exc> {
+        let badopt = || Exc::error(crate::atom!("badopt"));
+        let a = crate::atom::atom;
+        if key == a("args") {
+            if value.proper_list_len().is_none() {
+                return Err(badopt());
+            }
+            for item in value.list_iter() {
+                self.args.push(text(item).map_err(|_| badopt())?);
+            }
+        } else if key == a("arg0") {
+            self.arg0 = Some(text(value).map_err(|_| badopt())?);
+        } else if key == a("cd") {
+            self.cd = Some(text(value).map_err(|_| badopt())?);
+        } else {
+            if value.proper_list_len().is_none() {
+                return Err(badopt());
+            }
+            for item in value.list_iter() {
+                if !item.is_tuple() || item.tuple_elems().len() != 2 {
+                    return Err(badopt());
+                }
+                let name = text(item.tuple_elems()[0]).map_err(|_| badopt())?;
+                let val = item.tuple_elems()[1];
+                self.env.push((
+                    name,
+                    if val == Eterm::FALSE {
+                        None
+                    } else {
+                        Some(text(val).map_err(|_| badopt())?)
+                    },
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_native_port(
+    p: &mut Process,
+    kind: Eterm,
+    target: String,
+    o: PortOpts,
+    spawn: SpawnOpts,
+) -> Result<Eterm, Exc> {
+    let a = crate::atom::atom;
+    let SpawnOpts {
+        args,
+        arg0,
+        cd,
+        env,
+        stderr_to_stdout,
+    } = spawn;
+    if kind == a("spawn_driver") {
         let protocol = match target.as_str() {
             "tcp_inet" => Protocol::Tcp,
             "udp_inet" => Protocol::Udp,
@@ -781,6 +893,7 @@ fn open_fd_port(
         bytes_out: AtomicU64::new(0),
         data_immed: AtomicU64::new(0),
         opts: o,
+        #[cfg(not(target_arch = "wasm32"))]
         inet: None,
         st: Mutex::new(PortState {
             fd_out,
@@ -789,6 +902,7 @@ fn open_fd_port(
         fd_write: Mutex::new(()),
     });
     t.insert(id, Arc::clone(&port));
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(fd) = fd_in {
         FD_READERS.fetch_add(1, Ordering::SeqCst);
         let spawned = crate::sys::thread::Builder::new()
@@ -805,6 +919,14 @@ fn open_fd_port(
     let pt = Eterm::from_port(id);
     p.add_link(pt, None);
     p.ports.push(id);
+    #[cfg(target_arch = "wasm32")]
+    if fd_in.is_some() {
+        if port.opts.eof {
+            scheduler::send_external(p.pid(), |f| heap::make_tuple(f, &[pt, crate::atom!("eof")]));
+        } else if fd_out.is_none() {
+            close(&port, Eterm::NORMAL);
+        }
+    }
     pt
 }
 
@@ -818,6 +940,7 @@ fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
         bytes_out: AtomicU64::new(0),
         data_immed: AtomicU64::new(0),
         opts,
+        #[cfg(not(target_arch = "wasm32"))]
         inet: None,
         st: Mutex::new(PortState {
             ram_file: Some(Box::default()),
@@ -832,8 +955,79 @@ fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
     tag
 }
 
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+static HOST_PORTS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+#[link(wasm_import_module = "beamrt_host")]
+extern "C" {
+    #[link_name = "port_command"]
+    fn host_port_command(port: u64, bytes: *const u8, len: usize) -> i32;
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+fn open_host(p: &mut Process, mut opts: PortOpts, name: String) -> Eterm {
+    opts.binary = true;
+    let t = table();
+    let id = t.next.fetch_add(1, Ordering::Relaxed);
+    let port = Arc::new(Port {
+        id,
+        name,
+        bytes_in: AtomicU64::new(0),
+        bytes_out: AtomicU64::new(0),
+        data_immed: AtomicU64::new(0),
+        opts,
+        st: Mutex::new(PortState {
+            host: true,
+            ..PortState::new(p.pid())
+        }),
+        fd_write: Mutex::new(()),
+    });
+    t.insert(id, port);
+    HOST_PORTS.fetch_add(1, Ordering::Relaxed);
+    let tag = Eterm::from_port(id);
+    p.add_link(tag, None);
+    p.ports.push(id);
+    tag
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+fn send_host(port: &Port, bytes: &[u8]) -> Result<bool, Exc> {
+    let tag = Eterm::from_port(port.id);
+    let status = unsafe { host_port_command(tag.0, bytes.as_ptr(), bytes.len()) };
+    if status != beamc_wasm_abi::HOST_OK {
+        return Err(Exc::error(crate::atom!("eio")));
+    }
+    port.bytes_out
+        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    Ok(true)
+}
+
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub(crate) fn host_deliver(tag: Eterm, bytes: &[u8]) -> bool {
+    let Some(port) = get(tag) else { return false };
+    let owner = {
+        let st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed || !st.host {
+            return false;
+        }
+        st.owner
+    };
+    if !scheduler::is_alive(owner) {
+        return false;
+    }
+    deliver_data(&port, owner, bytes);
+    true
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+pub(crate) fn host_deliver(_: Eterm, _: &[u8]) -> bool {
+    false
+}
+
 /// Opens the built-in `inet_gethost`: requests are answered on its worker threads, which
 /// send the owner `{Port, {data, Reply}}` as the program's output would be delivered.
+#[cfg(not(target_arch = "wasm32"))]
 fn open_inet_gethost(p: &mut Process, opts: PortOpts, name: String, args: &[String]) -> Eterm {
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
@@ -870,6 +1064,7 @@ fn open_inet_gethost(p: &mut Process, opts: PortOpts, name: String, args: &[Stri
     tag
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
@@ -891,6 +1086,7 @@ fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
 }
 
 /// An accepted socket is created on the I/O thread on behalf of the acceptor.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn accept_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Option<Eterm> {
     let proc = scheduler::lookup(owner.pid_id())?;
     let port = insert_inet(owner, init);
@@ -904,6 +1100,7 @@ pub(crate) fn accept_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>)
     Some(port)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn port_control(
     p: &mut Process,
     port: Eterm,
@@ -938,11 +1135,22 @@ pub(crate) fn port_control(
     Ok(heap::make_bytelist(p, &result))
 }
 
+#[cfg(target_arch = "wasm32")]
+fn unsupported() -> Exc {
+    Exc::error(crate::atom!("enotsup"))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn port_control(_: &mut Process, _: Eterm, _: Eterm, _: Eterm) -> BifResult {
+    Err(unsupported())
+}
+
 /// Fast path for flat proper byte-lists (`[b0, b1, ...]`, e.g. `inet:setopts` `[21, 2]`)
 /// fitting in `out`, avoiding heap `Vec` allocation on every `port_control` call.
 /// Returns `None` on nested iolists, binaries, improper lists, out-of-range integers, or overflow
 /// so the caller falls back to `flatten_iolist` (which preserves exact error semantics).
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn try_flatten_small_bytelist(mut term: Eterm, out: &mut [u8]) -> Option<usize> {
     let mut len = 0;
     while term.is_cons() {
@@ -986,8 +1194,10 @@ pub(crate) fn demonitor(port: Eterm, reference: u64) -> bool {
 pub use crate::sys::fd::write_fd_all;
 
 /// `{fd, In, _}` reader threads still able to deliver input.
+#[cfg(not(target_arch = "wasm32"))]
 static FD_READERS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fd_reader(pt: &Arc<Port>, fd: i32) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -1031,6 +1241,7 @@ fn fd_reader(pt: &Arc<Port>, fd: i32) {
 }
 
 /// At end of input: an unterminated last line goes out as `{noeol, Line}` (line mode).
+#[cfg(not(target_arch = "wasm32"))]
 fn flush_partial_input(pt: &Port, st: &mut PortState) {
     if pt.opts.packet == 0 && pt.opts.line.is_some() && !st.inbuf.is_empty() {
         let rest = std::mem::take(&mut st.inbuf);
@@ -1041,6 +1252,7 @@ fn flush_partial_input(pt: &Port, st: &mut PortState) {
 /// True while some port can still deliver a message to a process on its own (a spawned
 /// program's output and exit, an `{fd, In, _}` reader): with none, processes
 /// blocked in `receive` without a timer can never be woken by I/O.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn may_deliver() -> bool {
     if FD_READERS.load(Ordering::SeqCst) != 0 || crate::net::prim_inet::sendfile_may_deliver() {
         return true;
@@ -1055,6 +1267,17 @@ pub fn may_deliver() -> bool {
                 !st.closed && st.stdout.is_some()
             })
     })
+}
+
+/// A reactor host port can receive an event even while its owner is idle.
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub fn may_deliver() -> bool {
+    HOST_PORTS.load(Ordering::Relaxed) != 0
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+pub fn may_deliver() -> bool {
+    false
 }
 
 pub fn internal_open_port(p: &mut Process, args: &[Eterm]) -> BifResult {
@@ -1124,6 +1347,13 @@ const INFO_KEYS: &[&str] = &[
 ];
 
 fn info_value(p: &mut Process, port: &Port, state: &PortState, key: &str) -> Option<Eterm> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let (buffer_bytes, queued) = (
+        state.inbuf.capacity() + state.out.capacity(),
+        state.out.len(),
+    );
+    #[cfg(target_arch = "wasm32")]
+    let (buffer_bytes, queued) = (0, 0);
     let value = match key {
         "name" => heap::make_bytelist(p, port.name.as_bytes()),
         "links" => heap::make_list(p, &state.links),
@@ -1131,18 +1361,20 @@ fn info_value(p: &mut Process, port: &Port, state: &PortState, key: &str) -> Opt
         "connected" => state.owner,
         "input" => heap::make_int_i128(p, i128::from(port.bytes_in.load(Ordering::Relaxed))),
         "output" => heap::make_int_i128(p, i128::from(port.bytes_out.load(Ordering::Relaxed))),
+        #[cfg(not(target_arch = "wasm32"))]
         "os_pid" => state.child.as_ref().map_or(Eterm::UNDEFINED, |child| {
             heap::make_int(p, i64::from(child.id()))
         }),
+        #[cfg(target_arch = "wasm32")]
+        "os_pid" => Eterm::UNDEFINED,
         "memory" => heap::make_int_i128(
             p,
             (size_of::<Port>()
                 + port.name.capacity()
                 + state.links.capacity() * size_of::<Eterm>()
-                + state.inbuf.capacity()
-                + state.out.capacity()) as i128,
+                + buffer_bytes) as i128,
         ),
-        "queue_size" => heap::make_int_i128(p, state.out.len() as i128),
+        "queue_size" => heap::make_int_i128(p, queued as i128),
         "monitors" => Eterm::NIL,
         "locking" => crate::atom!("driver_level"),
         "parallelism" => Eterm::from_bool(port.opts.parallelism),
@@ -1201,8 +1433,9 @@ fn frame_out(opts: &PortOpts, data: &[u8]) -> Result<Vec<u8>, Exc> {
         0 => {}
         1 if data.len() <= 0xFF => v.push(data.len() as u8),
         2 if data.len() <= 0xFFFF => v.extend_from_slice(&(data.len() as u16).to_be_bytes()),
-        4 if data.len() <= u32::MAX as usize => {
-            v.extend_from_slice(&(data.len() as u32).to_be_bytes())
+        4 => {
+            let len = u32::try_from(data.len()).map_err(|_| Exc::badarg())?;
+            v.extend_from_slice(&len.to_be_bytes());
         }
         _ => return Err(Exc::badarg()),
     }
@@ -1217,9 +1450,12 @@ fn enqueue_command(
     data: Eterm,
     nosuspend: bool,
 ) -> Result<bool, Exc> {
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(driver) = &port.inet {
         return driver.command_with_proc(sender, caller, data, nosuspend);
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (sender, caller, nosuspend);
     let mut bytes = Vec::new();
     crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
@@ -1241,6 +1477,7 @@ fn enqueue_command(
         }
         return Ok(true);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(resolver) = &mut st.resolver {
         // The port's packet framing is between it and the program: a request is one packet.
         port.bytes_out
@@ -1254,6 +1491,11 @@ fn enqueue_command(
         }
         return Ok(true);
     }
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if st.host {
+        drop(st);
+        return send_host(port, &bytes);
+    }
     let framed = if port.opts.packet == 0 {
         bytes.as_slice()
     } else {
@@ -1262,7 +1504,10 @@ fn enqueue_command(
     if let Some(fd) = st.fd_out {
         drop(st);
         let w = port.fd_write.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(not(target_arch = "wasm32"))]
         let r = sys::write_all(fd, framed);
+        #[cfg(target_arch = "wasm32")]
+        let r = write_fd_all(fd, framed);
         drop(w);
         if let Err(errno) = r {
             // Like the fd driver: a failed write (e.g. EPIPE) closes the port.
@@ -1276,15 +1521,20 @@ fn enqueue_command(
         }
         return Ok(true);
     }
-    if st.stdin.is_none() {
-        return Err(Exc::badarg());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if st.stdin.is_none() {
+            return Err(Exc::badarg());
+        }
+        st.out.extend(framed.iter().copied());
+        port.bytes_out
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        drop(st);
+        wake_io();
+        Ok(true)
     }
-    st.out.extend(framed.iter().copied());
-    port.bytes_out
-        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-    drop(st);
-    wake_io();
-    Ok(true)
+    #[cfg(target_arch = "wasm32")]
+    Err(Exc::badarg())
 }
 
 /// `port_command(Port, Data)`.
@@ -1356,6 +1606,7 @@ pub fn port_connect(_p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc
         return Err(Exc::badarg());
     }
     st.owner = pid;
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(inet) = &pt.inet {
         inet.change_owner(pid);
     }
@@ -1398,6 +1649,7 @@ pub fn port_message(port: Eterm, sender: Eterm, msg: Eterm) -> Result<(), crate:
         if k == a("connect") && v.is_local_pid() {
             let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
             st.owner = v;
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(inet) = &pt.inet {
                 inet.change_owner(v);
             }
@@ -1448,6 +1700,7 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
 /// The driver ends its port (ERTS `driver_exit`), e.g. a TCP socket with `exit_on_close`
 /// after its peer closed in active mode. `serial` names the driver that asks: a port number
 /// reused by a newer port is left alone.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn driver_exit(port: Eterm, serial: u64, reason: Eterm) {
     if let Some(pt) = get(port) {
         if pt.inet.as_ref().is_some_and(|inet| inet.serial() == serial) {
@@ -1487,28 +1740,36 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
         }
         st.closed = true;
         st.data = None;
-        if (pt.id as usize) < PORT_DIRECT_CAP {
+        if pt.id < PORT_DIRECT_CAP as u64 {
             table().store_data_immed(pt.id, 0);
         } else {
             pt.data_immed.store(0, Ordering::Release);
         }
         st.ram_file = None;
-        // Ends the resolver's workers; a lookup in progress ends without a reply.
-        st.resolver = None;
-        st.stdin = None;
-        st.stdout = None;
-        if let Some(c) = st.child.take() {
-            table()
-                .zombies
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(c);
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+        if st.host {
+            HOST_PORTS.fetch_sub(1, Ordering::Relaxed);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // Ends the resolver's workers; a lookup in progress ends without a reply.
+            st.resolver = None;
+            st.stdin = None;
+            st.stdout = None;
+            if let Some(c) = st.child.take() {
+                table()
+                    .zombies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(c);
+            }
         }
         (
             std::mem::take(&mut st.links),
             std::mem::take(&mut st.monitors),
         )
     };
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(inet) = &pt.inet {
         inet.close();
     }
@@ -1517,6 +1778,7 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
     if let Some(name) = scheduler::registered_name(me) {
         scheduler::unregister_name_of(name, me);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     crate::dist::control::owner_exited(me, reason);
     for l in links {
         if closed_by_process && reason == Eterm::NORMAL && l.is_local_pid() {
@@ -1528,6 +1790,7 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
     monitors.for_each(|id, pid| {
         scheduler::port_down(pid, id, me, reason);
     });
+    #[cfg(not(target_arch = "wasm32"))]
     if pt.inet.is_none() && table().wake_w.get().is_some() {
         wake_io();
     }
@@ -1537,12 +1800,13 @@ fn close_with(pt: &Arc<Port>, reason: Eterm, closed_by_process: bool) {
 // I/O thread
 // ------------------------------------------------------------------------------------------
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
 fn deliver_data(pt: &Port, owner: Eterm, payload: &[u8]) {
     pt.bytes_in
         .fetch_add(payload.len() as u64, Ordering::Relaxed);
     let port = Eterm::from_port(pt.id);
     let binary = pt.opts.binary;
-    scheduler::send_external(owner, |f: &mut HeapFrag| {
+    scheduler::send_external(owner, |f| {
         let d = if binary {
             heap::make_binary(f, payload)
         } else {
@@ -1553,12 +1817,13 @@ fn deliver_data(pt: &Port, owner: Eterm, payload: &[u8]) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn deliver_line(pt: &Port, owner: Eterm, line: &[u8], eol: bool) {
     pt.bytes_in
         .fetch_add((line.len() + usize::from(eol)) as u64, Ordering::Relaxed);
     let port = Eterm::from_port(pt.id);
     let binary = pt.opts.binary;
-    scheduler::send_external(owner, |f: &mut HeapFrag| {
+    scheduler::send_external(owner, |f| {
         let d = if binary {
             heap::make_binary(f, line)
         } else {
@@ -1576,6 +1841,7 @@ fn deliver_line(pt: &Port, owner: Eterm, line: &[u8], eol: bool) {
 }
 
 /// Frames buffered input and delivers complete messages.
+#[cfg(not(target_arch = "wasm32"))]
 fn drain_input(pt: &Port, st: &mut PortState) {
     let owner = st.owner;
     match (pt.opts.packet, pt.opts.line) {
@@ -1626,6 +1892,7 @@ fn drain_input(pt: &Port, st: &mut PortState) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn exit_code(status: std::process::ExitStatus) -> i64 {
     #[cfg(unix)]
     {
@@ -1637,6 +1904,7 @@ fn exit_code(status: std::process::ExitStatus) -> i64 {
     status.code().unwrap_or(0) as i64
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn io_loop(wake_r: PipeReader) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -1793,8 +2061,10 @@ pub fn deliver(dest: Eterm, msg: OwnedTerm) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::os::unix::process::ExitStatusExt;
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn spawner_preserves_each_callers_host_mask() {
         let spawn_with_host_mask = |how| {
@@ -1896,32 +2166,26 @@ mod tests {
             bytes_out: AtomicU64::new(0),
             data_immed: AtomicU64::new(0),
             opts: PortOpts::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             inet: None,
             st: Mutex::new(PortState {
-                owner: Eterm::UNDEFINED,
-                closed: false,
-                data: None,
                 links: Vec::new(),
-                monitors: Default::default(),
-                stdin: None,
-                stdout: None,
-                child: None,
-                ram_file: None,
-                resolver: None,
-                fd_out: None,
-                out: VecDeque::new(),
-                got_eof: false,
-                close_after_flush: false,
-                inbuf: Vec::new(),
+                ..PortState::new(Eterm::UNDEFINED)
             }),
             fd_write: Mutex::new(()),
         });
         table().insert(high_id, Arc::clone(&high_port));
         let high_term = Eterm::from_port(high_id);
-        assert_eq!(set_data(&mut proc, &[high_term, inet_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(
+            set_data(&mut proc, &[high_term, inet_tcp]).unwrap(),
+            Eterm::TRUE
+        );
         assert_eq!(high_port.data_immed.load(Ordering::Acquire), inet_tcp.0);
         assert_eq!(get_data(&mut proc, &[high_term]).unwrap(), inet_tcp);
-        assert_eq!(set_data(&mut proc, &[high_term, inet6_tcp]).unwrap(), Eterm::TRUE);
+        assert_eq!(
+            set_data(&mut proc, &[high_term, inet6_tcp]).unwrap(),
+            Eterm::TRUE
+        );
         assert_eq!(high_port.data_immed.load(Ordering::Acquire), inet6_tcp.0);
         assert_eq!(get_data(&mut proc, &[high_term]).unwrap(), inet6_tcp);
         close(&high_port, crate::atom!("normal"));
@@ -1939,30 +2203,19 @@ mod tests {
                 bytes_out: AtomicU64::new(0),
                 data_immed: AtomicU64::new(0),
                 opts: PortOpts::default(),
+                #[cfg(not(target_arch = "wasm32"))]
                 inet: None,
                 st: Mutex::new(PortState {
-                    owner: Eterm::UNDEFINED,
-                    closed: false,
-                    data: None,
                     links: Vec::new(),
-                    monitors: Default::default(),
-                    stdin: None,
-                    stdout: None,
-                    child: None,
-                    ram_file: None,
-                    resolver: None,
-                    fd_out: None,
-                    out: VecDeque::new(),
-                    got_eof: false,
-                    close_after_flush: false,
-                    inbuf: Vec::new(),
+                    ..PortState::new(Eterm::UNDEFINED)
                 }),
                 fd_write: Mutex::new(()),
             })
         };
         let mut map = PortShardMap::new();
         let low_id = 32u64;
-        let high_id = PORT_DIRECT_CAP as u64 + 64;
+        // The high identifier shares the low 32 bits, including the shard.
+        let high_id = (1u64 << 32) + low_id;
         map.insert(low_id, make_dummy_port(low_id));
         map.insert(high_id, make_dummy_port(high_id));
         assert_eq!(map.len(), 2);
@@ -1983,6 +2236,7 @@ mod tests {
         assert!(map.get(&high_id).is_none());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn small_bytelist_fast_path_and_make_bytelist_roundtrip() {
         let mut proc = Process::new(

@@ -322,6 +322,9 @@ fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>
     let old = s.ptr.swap(Box::into_raw(Box::new(next)), Ordering::SeqCst);
     let old_parity = s.epoch.fetch_add(1, Ordering::SeqCst) & 1;
     for counter in &s.readers[old_parity] {
+        #[cfg(target_arch = "wasm32")]
+        assert_eq!(counter.0.load(Ordering::SeqCst), 0, "active persistent_term reader during write");
+        #[cfg(not(target_arch = "wasm32"))]
         while counter.0.load(Ordering::SeqCst) != 0 {
             crate::sys::thread::yield_now();
         }
@@ -512,7 +515,7 @@ pub fn get_all(out: &mut Heap) -> Vec<(Term, Term)> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::process::{from_ctx, Entry, ProcessCtx, ST_WAITING, Y_HIBERNATE};

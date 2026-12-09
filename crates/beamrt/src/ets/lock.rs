@@ -112,14 +112,24 @@ impl<T: Clear> TableLock<T> {
         if let Some(slots) = &self.readers {
             self.writing.store(true, Ordering::SeqCst);
             for slot in slots.iter() {
+                #[cfg(target_arch = "wasm32")]
+                assert_eq!(slot.0.load(Ordering::SeqCst), 0, "ETS reader crossed a Wasm scheduler boundary");
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    #[cfg(target_arch = "wasm32")]
+                assert_eq!(slot.0.load(Ordering::SeqCst), 0, "active ETS reader during write");
+                #[cfg(not(target_arch = "wasm32"))]
+                {
                 let mut spins = 0u32;
-                while slot.0.load(Ordering::SeqCst) != 0 {
-                    if spins < 64 {
-                        core::hint::spin_loop();
-                        spins += 1;
-                    } else {
-                        crate::sys::thread::yield_now();
+                    while slot.0.load(Ordering::SeqCst) != 0 {
+                        if spins < 64 {
+                            core::hint::spin_loop();
+                            spins += 1;
+                        } else {
+                            crate::sys::thread::yield_now();
+                        }
                     }
+                }
                 }
             }
         }
@@ -183,6 +193,7 @@ impl<T: Clear> Drop for WriteGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::sync::Arc;
 
     impl Clear for Vec<u64> {
@@ -191,6 +202,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn distributed_readers_exclude_writers() {
         // Writers keep the two cells equal; readers must never see them differ.

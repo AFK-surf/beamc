@@ -17,7 +17,9 @@
 
 use crate::bif::{self, BifResult, Exc};
 use crate::heap;
-use crate::process::{self, Entry, Process, ProcessCtx};
+use crate::process::{self, Entry, Process};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::process::ProcessCtx;
 use crate::scheduler;
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -395,6 +397,13 @@ impl UserIo {
     }
 
     /// Opens the stdin port on the first incomplete read.
+    #[cfg(target_arch = "wasm32")]
+    fn stdin_port(&mut self, _: &mut Process) -> Option<Eterm> {
+        self.eof = true;
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn stdin_port(&mut self, p: &mut Process) -> Option<Eterm> {
         if self.eof {
             return None;
@@ -493,22 +502,58 @@ impl UserIo {
     }
 }
 
+fn user_action(p: &mut Process, event: Event) -> Action {
+    if p.pending_exit.is_some() {
+        scheduler::mark_exit(p);
+    }
+    let Entry::UserIo(state) = &mut p.entry else {
+        unreachable!()
+    };
+    let mut io = state.take().expect("running user I/O state");
+    let action = io.step(p, event);
+    p.entry = Entry::UserIo(Some(io));
+    action
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wasm_user_step(p: &mut Process, result: Option<u64>) -> Option<usize> {
+    let mut event = result.map_or(Event::Ready, Event::Compiled);
+    loop {
+        event = match user_action(p, event) {
+            Action::Exit => return None,
+            Action::Receive(port) => {
+                if p.ctx.reds_left <= 0 {
+                    p.yield_reason = process::Y_YIELD;
+                    return None;
+                }
+                if p.gc_wanted() {
+                    crate::gc::collect(p, 0, false);
+                }
+                let msg = poll_message(p, port)?;
+                p.ctx.reds_left -= 1;
+                Event::Message(msg)
+            }
+            Action::CallBif { index, args_start } => {
+                let args = p.roots[args_start..].to_vec();
+                Event::Bif(bif::call(p, index, &args))
+            }
+            Action::CallCompiled(entry) => return Some(entry),
+            Action::Yield => {
+                p.yield_reason = process::Y_YIELD;
+                return None;
+            }
+        };
+    }
+}
+
 /// Runs the portable service on the native process ABI. The Rust adapter holds
 /// no request state when it yields or calls a compiled x-entry.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn user_entry(ctx: *mut ProcessCtx) -> u64 {
     let mut event = Event::Ready;
     loop {
         let p = unsafe { process::from_ctx(ctx) };
-        if p.pending_exit.is_some() {
-            scheduler::mark_exit(p);
-        }
-        let Entry::UserIo(state) = &mut p.entry else {
-            unreachable!()
-        };
-        let mut io = state.take().expect("running user I/O state");
-        let action = io.step(p, event);
-        p.entry = Entry::UserIo(Some(io));
-        event = match action {
+        event = match user_action(p, event) {
             Action::Exit => return Eterm::NORMAL.0,
             Action::Receive(port) => {
                 if port.is_none() && p.gc_wanted() {
@@ -631,7 +676,7 @@ fn take_chars(buf: &[u8], n: usize, unicode: bool) -> Option<usize> {
     Some(i)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::scheduler::{spawn_and_wait, SpawnOpts};

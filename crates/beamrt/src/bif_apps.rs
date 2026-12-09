@@ -230,10 +230,7 @@ pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 fn now_ns() -> i128 {
-    crate::sys::clock::SystemTime::now()
-        .duration_since(crate::sys::clock::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as i128)
-        .unwrap_or(0)
+    crate::sys::clock::system_time_ns()
 }
 
 /// `erlang:time_offset/0,1`: Erlang system time minus Erlang monotonic time.
@@ -340,6 +337,7 @@ fn unix_secs() -> i64 {
 
 /// C `struct tm` (glibc and Darwin share the leading fields; trailing room for
 /// `tm_gmtoff` / `tm_zone`).
+#[cfg(not(target_arch = "wasm32"))]
 #[repr(C)]
 #[derive(Default)]
 struct Tm {
@@ -355,11 +353,13 @@ struct Tm {
     _rest: [u64; 4],
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" {
     fn localtime_r(t: *const i64, tm: *mut Tm) -> *mut Tm;
     fn mktime(tm: *mut Tm) -> i64;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn local_datetime(secs: i64) -> DateTime {
     let mut tm = Tm::default();
     // SAFETY: `localtime_r` writes the `struct tm` (fits in `Tm`).
@@ -374,6 +374,11 @@ fn local_datetime(secs: i64) -> DateTime {
         tm.min as i64,
         tm.sec as i64,
     ]
+}
+
+#[cfg(target_arch = "wasm32")]
+fn local_datetime(secs: i64) -> DateTime {
+    utc_datetime(secs)
 }
 
 /// `erlang:universaltime/0`.
@@ -424,6 +429,7 @@ pub fn universaltime_to_localtime(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 /// `erlang:localtime_to_universaltime/1,2` (`IsDst`: `true`, `false` or `undefined`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
     let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
     let year = i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
@@ -448,14 +454,25 @@ pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(datetime_term(p, utc_datetime(secs)))
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let Some(&flag) = x.get(1).filter(|&&flag| flag != Eterm::UNDEFINED) {
+        bool_arg(flag)?;
+    }
+    let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
+    i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
+        .map_err(|_| Exc::badarg())?;
+    Ok(datetime_term(p, dt))
+}
+
 pub fn isatty(_: &mut Process, x: &[Eterm]) -> BifResult {
     let fd = match atom::name(x[0].atom_id()).filter(|_| x[0].is_atom()) {
-        Some("stdin") => libc::STDIN_FILENO,
-        Some("stdout") => libc::STDOUT_FILENO,
-        Some("stderr") => libc::STDERR_FILENO,
+        Some("stdin") => crate::sys::tty::STDIN_FILENO,
+        Some("stdout") => crate::sys::tty::STDOUT_FILENO,
+        Some("stderr") => crate::sys::tty::STDERR_FILENO,
         _ => return Err(Exc::badarg()),
     };
-    Ok(Eterm::from_bool(unsafe { libc::isatty(fd) } != 0))
+    Ok(Eterm::from_bool(unsafe { crate::sys::tty::isatty(fd) } != 0))
 }
 
 pub fn bin_is_7bit(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1020,7 +1037,7 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
         },
         Some("new_uniq") => match local {
             Some((entry, _)) => {
-                let reflection = (entry.code != 0)
+                let reflection = (entry.code() != 0)
                     .then(|| crate::program::module_reflection(m.atom_id()))
                     .flatten();
                 let digest = reflection.map(|data| *data.md5()).unwrap_or_else(|| {

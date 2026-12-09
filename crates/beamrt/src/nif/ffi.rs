@@ -270,6 +270,22 @@ mod layout_tests {
     use super::*;
     use core::mem::{offset_of, size_of};
 
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn ilp32_layouts_keep_64_bit_terms() {
+        assert_eq!(size_of::<ErlNifTerm>(), 8);
+        assert_eq!(size_of::<ErlNifFunc>(), 16);
+        assert_eq!(offset_of!(ErlNifFunc, fptr), 8);
+        assert_eq!(offset_of!(ErlNifFunc, flags), 12);
+        assert_eq!(size_of::<ErlNifEntry>(), 52);
+        assert_eq!(offset_of!(ErlNifEntry, funcs), 16);
+        assert_eq!(offset_of!(ErlNifEntry, vm_variant), 36);
+        assert_eq!(offset_of!(ErlNifEntry, options), 40);
+        assert_eq!(offset_of!(ErlNifEntry, sizeof_erl_nif_resource_type_init), 44);
+        assert_eq!(offset_of!(ErlNifEntry, min_erts), 48);
+    }
+
+    #[cfg(target_pointer_width = "64")]
     #[test]
     fn lp64_layouts_match_otp29_header() {
         assert_eq!(size_of::<ErlNifFunc>(), 32);

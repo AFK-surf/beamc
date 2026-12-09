@@ -88,8 +88,13 @@ impl MaxHeap {
             words = words.saturating_add(fragment.used_words());
         }
         let sp = p.ctx.saved_sp();
+        #[cfg(not(target_arch = "wasm32"))]
         if (p.stack_lo()..p.stack_hi()).contains(&sp) {
             words = words.saturating_add((p.stack_hi() - sp) / 8);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(stack) = &p.stack {
+            words = words.saturating_add(stack.live_bytes(sp) / 8);
         }
         if self.0 & SHARED_BINARIES != 0 {
             words = words.saturating_add(p.heap.binary_words());

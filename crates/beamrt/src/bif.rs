@@ -12,14 +12,18 @@ use crate::atom;
 use crate::bignum::Int;
 use crate::heap::{self, OwnedTerm, TermAlloc};
 use crate::map;
-use crate::process::{Proc, Process, Trap};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::process::Proc;
+use crate::process::{Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
 use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, net, process_request};
 use beamc_core::abi;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
 
 /// Internal exception class used to request a trap (never visible to Erlang code).
 pub const EXC_TRAP: u64 = 0x7F;
@@ -97,6 +101,7 @@ impl Exc {
     ///
     /// Contract: callers returning `Exc::fallback()` must not allocate on the process
     /// heap / trigger GC and must leave `p.ctx.x_regs[0..arity]` unmodified.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn fallback() -> Exc {
         Exc {
             class: EXC_FALLBACK,
@@ -1909,7 +1914,7 @@ fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     let mut len = 0usize;
     while cur.is_cons() {
         let item = cur.head();
-        if !item.is_boxed() || item.header() != term::cmp_fast_layout::TUPLE_2_HEADER {
+        if !item.is_boxed() || item.header() != term::TUPLE_2_HEADER {
             return Err(Exc::badarg());
         }
         let pair = (item.word_term(0), item.word_term(1));
@@ -1927,7 +1932,7 @@ fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
             pairs.push(pair);
             while cur.is_cons() {
                 let item = cur.head();
-                if !item.is_boxed() || item.header() != term::cmp_fast_layout::TUPLE_2_HEADER {
+                if !item.is_boxed() || item.header() != term::TUPLE_2_HEADER {
                     return Err(Exc::badarg());
                 }
                 pairs.push((item.word_term(0), item.word_term(1)));
@@ -2385,17 +2390,11 @@ fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ns = crate::sys::clock::SystemTime::now()
-        .duration_since(crate::sys::clock::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as i128)
-        .unwrap_or(0);
+    let ns = crate::sys::clock::system_time_ns();
     crate::bif_apps::native_time_in(p, ns, a.first().copied())
 }
 fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let us = crate::sys::clock::SystemTime::now()
-        .duration_since(crate::sys::clock::UNIX_EPOCH)
-        .map(|d| d.as_micros())
-        .unwrap_or(0) as i64;
+    let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
     Ok(heap::make_tuple(
         p,
         &[
@@ -2525,11 +2524,16 @@ fn b_nif_error(_: &mut Process, a: &[Eterm]) -> BifResult {
 // ---- I/O & system ----
 /// `erlang:display/1`: prints the term (ERTS `display` formatting) and a newline to stdout.
 fn b_display(_: &mut Process, a: &[Eterm]) -> BifResult {
-    use std::io::Write;
     let s = display_string(a[0]);
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{s}");
-    let _ = out.flush();
+    #[cfg(target_arch = "wasm32")]
+    crate::sys::fd::write_stdout(format!("{s}\n").as_bytes());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{s}");
+        let _ = out.flush();
+    }
     Ok(Eterm::TRUE)
 }
 /// ERTS `erlang:display/1` text of a term (floats in `%e` notation).
@@ -2666,6 +2670,13 @@ fn format_float_e(f: f64) -> String {
     }
 }
 /// `os:getenv/1`: the value as a charlist, or `false`.
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+fn b_os_getenv(_: &mut Process, a: &[Eterm]) -> BifResult {
+    path_text(a[0]).ok_or_else(Exc::badarg)?;
+    Ok(Eterm::FALSE)
+}
+
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 fn b_os_getenv(p: &mut Process, a: &[Eterm]) -> BifResult {
     let Some(name) = path_text(a[0]) else {
         return Err(Exc::badarg());
@@ -2745,6 +2756,35 @@ fn parse_halt_args(a: &[Eterm]) -> Result<(HaltStatus, bool), Exc> {
 }
 
 /// `erlang:halt/0,1,2`: validates status and options, flushes if requested, and terminates.
+#[cfg(target_arch = "wasm32")]
+fn b_halt(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let (status, flush) = parse_halt_args(a)?;
+    #[cfg(target_os = "wasi")]
+    if flush {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+    }
+    #[cfg(not(target_os = "wasi"))]
+    let _ = flush;
+    let code = match status {
+        HaltStatus::Code(code) => code,
+        HaltStatus::Abort => 134,
+        HaltStatus::Slogan(msg) => {
+            if !msg.is_empty() {
+                let _ = crate::sys::fd::write_fd_all(2, format!("{msg}\n").as_bytes());
+            }
+            1
+        }
+    };
+    crate::wasm::request_halt(code);
+    Err(Exc {
+        class: EXC_KILL,
+        reason: Eterm::NIL,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn b_halt(_: &mut Process, a: &[Eterm]) -> BifResult {
     use std::io::Write;
     let (status, flush) = parse_halt_args(a)?;
@@ -2857,6 +2897,7 @@ fn b_get_module_info(p: &mut Process, a: &[Eterm]) -> BifResult {
 
 /// `erlang:display_string/1,2`: writes a string (charlist or binary) to stdout / stderr.
 fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
+    #[cfg(not(target_arch = "wasm32"))]
     use std::io::Write;
     let (dev, s) = if a.len() == 2 {
         (a[0], a[1])
@@ -2869,25 +2910,42 @@ fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
         path_text(s).ok_or_else(Exc::badarg)?
     };
     if dev == crate::atom!("stderr") {
-        let mut e = std::io::stderr().lock();
-        let _ = e.write_all(text.as_bytes());
-        let _ = e.flush();
+        #[cfg(target_arch = "wasm32")]
+        let _ = crate::sys::fd::write_fd_all(2, text.as_bytes());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut e = std::io::stderr().lock();
+            let _ = e.write_all(text.as_bytes());
+            let _ = e.flush();
+        }
     } else if dev == crate::atom!("stdout") {
-        let mut o = std::io::stdout().lock();
-        let _ = o.write_all(text.as_bytes());
-        let _ = o.flush();
+        #[cfg(target_arch = "wasm32")]
+        crate::sys::fd::write_stdout(text.as_bytes());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut o = std::io::stdout().lock();
+            let _ = o.write_all(text.as_bytes());
+            let _ = o.flush();
+        }
     } else {
         return Err(Exc::badarg());
     }
     Ok(Eterm::TRUE)
 }
 /// CPU availability is fixed for the life of the runtime, like its scheduler set.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn logical_cpus() -> usize {
     static LOGICAL_CPUS: OnceLock<usize> = OnceLock::new();
     *LOGICAL_CPUS.get_or_init(|| crate::sys::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn logical_cpus() -> usize {
+    1
+}
+
 /// The runtime uses one shared kernel poll set.
+#[cfg(not(target_arch = "wasm32"))]
 fn check_io(p: &mut Process) -> Eterm {
     let stats = crate::io_poller::stats();
     let backend = atom::atom(stats.backend);
@@ -3290,14 +3348,17 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                     "little"
                 })
             }
-            "smp_support" | "threads" => return Ok(Eterm::TRUE),
+            "smp_support" | "threads" => return Ok(Eterm::from_bool(!cfg!(target_arch = "wasm32"))),
             "debug_compiled" | "lock_checking" | "lock_counting" | "ets_always_compress" => {
                 return Ok(Eterm::FALSE)
             }
             "build_type" => return atom("opt"),
             "heap_type" => return atom("private"),
-            "kernel_poll" => return Ok(Eterm::TRUE),
+            "kernel_poll" => return Ok(Eterm::from_bool(!cfg!(target_arch = "wasm32"))),
+            #[cfg(not(target_arch = "wasm32"))]
             "check_io" => return Ok(check_io(p)),
+            #[cfg(target_arch = "wasm32")]
+            "check_io" => return Ok(Eterm::NIL),
             "nif_version" => return Ok(heap::make_charlist(p, "2.18")),
             "driver_version" => return Ok(heap::make_charlist(p, "3.3")),
             "os_version" => {
@@ -3390,6 +3451,7 @@ fn b_port_command(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_port_control(p: &mut Process, a: &[Eterm]) -> BifResult {
     crate::port::port_control(p, a[0], a[1], a[2])
 }
+#[cfg(any(unix, test))]
 fn parse_os_version(release: &str) -> (usize, usize, usize) {
     let mut parts = [0usize; 3];
     for (slot, seg) in parts.iter_mut().zip(release.split('.')) {
@@ -4239,6 +4301,7 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
 }
 
 /// Calls a BIF by name from a Rust-native process, yielding through traps.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult {
     let idx = lookup(atom::atom(m), atom::atom(f), args.len())
         .ok_or_else(|| Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)))?;
@@ -4261,26 +4324,29 @@ mod tests {
         let term = Eterm::small(value);
         assert_eq!(as_usize(term), usize::try_from(value).map_err(|_| Exc::badarg()));
         assert_eq!(as_usize(Eterm::small(-1)), Err(Exc::badarg()));
-        let outcome = crate::scheduler::spawn_and_wait(
-            move |h| {
-                let tuple = h.tuple(&[Eterm::OK]);
-                assert_eq!(b_element(h.process(), &[term, tuple]), Err(Exc::badarg()));
-                let empty = h.binary(&[]);
-                let n = Eterm::small(1i64 << 40);
-                if usize::BITS == 32 {
-                    assert_eq!(b_binary_copy(h.process(), &[empty, n]), Err(Exc::badarg()));
-                } else {
-                    let result = b_binary_copy(h.process(), &[empty, n]).unwrap();
-                    assert_eq!(crate::binary::as_bytes(result), Some(&[][..]));
-                }
-                let data = h.binary(&[0; 32]);
-                let max_small = Eterm::small(i64::MAX >> abi::SMALL_SHIFT);
-                let exc = b_binary_copy(h.process(), &[data, max_small]).unwrap_err();
-                assert_eq!(exc, if usize::BITS == 32 { Exc::badarg() } else { Exc::system_limit() });
-            },
-            Default::default(),
+        let mut process = Process::new(
+            1,
+            crate::process::Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
         );
-        assert_eq!(outcome.term, Eterm::NORMAL);
+        let tuple = heap::make_tuple(&mut process, &[Eterm::OK]);
+        assert_eq!(b_element(&mut process, &[term, tuple]), Err(Exc::badarg()));
+        let empty = heap::make_binary(&mut process, &[]);
+        let n = Eterm::small(1i64 << 40);
+        if usize::BITS == 32 {
+            assert_eq!(b_binary_copy(&mut process, &[empty, n]), Err(Exc::badarg()));
+        } else {
+            let result = b_binary_copy(&mut process, &[empty, n]).unwrap();
+            assert_eq!(crate::binary::as_bytes(result), Some(&[][..]));
+        }
+        let data = heap::make_binary(&mut process, &[0; 32]);
+        let max_small = Eterm::small(i64::MAX >> abi::SMALL_SHIFT);
+        let exc = b_binary_copy(&mut process, &[data, max_small]).unwrap_err();
+        assert_eq!(
+            exc,
+            if usize::BITS == 32 { Exc::badarg() } else { Exc::system_limit() }
+        );
     }
 
     #[test]

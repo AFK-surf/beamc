@@ -383,12 +383,13 @@ fn deflate_dictionary(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     if code != ReturnCode::Ok {
         return status(code);
     }
+    #[allow(clippy::useless_conversion)] // c_ulong is narrower on wasm32.
     let adler = if codec.raw_deflate {
-        adler32_update(0, &dictionary).into()
+        u64::from(adler32_update(0, &dictionary))
     } else {
-        codec.raw.adler
+        u64::from(codec.raw.adler)
     };
-    Ok(env.heap.uint(adler))
+    Ok(env.heap.uint(u64::from(adler as u32)))
 }
 
 fn inflate_dictionary(env: &mut ErlNifEnv, args: &[Term]) -> Result {
@@ -586,7 +587,8 @@ fn chunk_output(
         env.heap.list(&[bytes])
     };
     Ok(if code == ReturnCode::NeedDict {
-        let adler = env.heap.uint(codec.raw.adler);
+        #[allow(clippy::useless_conversion)] // c_ulong is narrower on wasm32.
+        let adler = env.heap.uint(u64::from(codec.raw.adler));
         env.heap
             .tuple(&[heap::mk_atom("need_dictionary"), adler, output])
     } else {

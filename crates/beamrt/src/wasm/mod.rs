@@ -1,0 +1,417 @@
+//! Stackless Wasm process driver and single-threaded host interface.
+
+use crate::exports::{self, BootAction};
+use crate::heap::{self, OwnedTerm};
+use crate::process::{from_ctx, Entry, ProcessCtx, Y_EXIT, Y_NONE};
+use crate::{scheduler, stdio, Eterm};
+use beamc_wasm_abi::{
+    FrameHeader, BLOCK, EXEC_RETURNED, EXEC_SUSPENDED, HOST_ERROR, HOST_OK, HOST_REENTRANT,
+    SITE_FLAG_TAIL, SITE_NONE, SITE_ROOT, STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK,
+};
+use core::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
+type XEntry = unsafe extern "C" fn(*mut ProcessCtx, u32) -> i32;
+type Continuation = unsafe extern "C" fn(*mut ProcessCtx, u32, u64) -> i32;
+pub(crate) type Resume = extern "C" fn(*mut ProcessCtx, u64, u64, u64) -> u64;
+
+#[derive(Default)]
+pub(crate) struct Execution {
+    in_compiled_call: bool,
+    pub(crate) resume_resolver: bool,
+    pub(crate) resume_helper: usize,
+    pub(crate) reserve: usize,
+}
+
+impl Execution {
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            reserve: self.reserve,
+            ..Self::default()
+        };
+    }
+}
+
+/// Code addresses are indices into the linker-populated funcref table.
+pub(crate) unsafe fn call_entry(ctx: *mut ProcessCtx, sp: u32, entry: usize) -> i32 {
+    assert_ne!(entry, 0, "missing Wasm x-entry");
+    let code = unsafe { core::mem::transmute::<usize, XEntry>(entry) };
+    unsafe { code(ctx, sp) }
+}
+
+pub(crate) unsafe fn continue_term(ctx: *mut ProcessCtx, sp: u32, value: u64) -> i32 {
+    let index = unsafe { (*(sp as *const FrameHeader)).continuation };
+    assert_ne!(index, 0, "missing Wasm term continuation");
+    let code = unsafe { core::mem::transmute::<usize, Continuation>(index as usize) };
+    unsafe { code(ctx, sp, value) }
+}
+
+pub(crate) unsafe fn resolve_entry(ctx: *mut ProcessCtx, sp: u32, result: u64) -> i32 {
+    match result {
+        BLOCK => EXEC_SUSPENDED,
+        0 => unsafe { continue_term(ctx, sp, Eterm::THE_NON_VALUE.0) },
+        entry => unsafe { call_entry(ctx, sp, entry as usize) },
+    }
+}
+
+pub(crate) unsafe fn save_resume(
+    ctx: *mut ProcessCtx,
+    resume: Resume,
+    helper: usize,
+    args: [u64; 3],
+    resolver: bool,
+) {
+    let p = unsafe { from_ctx(ctx) };
+    p.set_resume_fn(resume as *const () as usize);
+    p.resume_args = args;
+    p.wasm.resume_resolver = resolver;
+    p.wasm.resume_helper = helper;
+}
+
+extern "C" fn root_return(ctx: *mut ProcessCtx, _sp: u32, value: u64) -> i32 {
+    let p = unsafe { from_ctx(ctx) };
+    p.ret_val = value;
+    p.ctx.set_saved_sp(0);
+    p.ctx.set_saved_pc(SITE_NONE as usize);
+    EXEC_RETURNED
+}
+
+unsafe fn start_compiled(ctx: *mut ProcessCtx, entry: usize) -> i32 {
+    let p = unsafe { from_ctx(ctx) };
+    if p.stack.is_none() {
+        p.stack = Some(crate::wasm_stack::Stack::new(p.wasm.reserve));
+    }
+    let sp = crate::wasm_stack::bind_root(p, root_return as *const () as u32);
+    debug_assert!(p.ctx.stack_limit() as u32 <= sp);
+    p.ctx.set_saved_pc(SITE_ROOT as usize);
+    p.ctx.set_saved_sp(sp as usize);
+    p.wasm.in_compiled_call = true;
+    unsafe { call_entry(ctx, sp, entry) }
+}
+
+unsafe fn resume_compiled(ctx: *mut ProcessCtx) -> i32 {
+    let p = unsafe { from_ctx(ctx) };
+    let [a, b, c] = p.resume_args;
+    let resume = p.resume_fn();
+    let result = if resume == 0 {
+        0
+    } else {
+        let resume = unsafe { core::mem::transmute::<usize, Resume>(resume) };
+        resume(ctx, a, b, c)
+    };
+    if result == BLOCK {
+        return EXEC_SUSPENDED;
+    }
+    let p = unsafe { from_ctx(ctx) };
+    p.set_resume_fn(0);
+    p.resume_args = [0; 3];
+    p.wasm.resume_helper = 0;
+    let resolver = core::mem::take(&mut p.wasm.resume_resolver);
+    let mut sp = p.ctx.saved_sp() as u32;
+    let site = p.ctx.saved_pc() as u32;
+    if let Some(site) = crate::program::site_desc(site as usize) {
+        if site.flags.contains(SITE_FLAG_TAIL) {
+            sp = crate::wasm_stack::pop_frame(p, sp, site.frame_bytes);
+        }
+    }
+    if resolver {
+        unsafe { resolve_entry(ctx, sp, result) }
+    } else {
+        unsafe { continue_term(ctx, sp, result) }
+    }
+}
+
+/// Runs a single process slice. Only the process and its linear-memory BEAM
+/// frames survive suspension. Root boot and I/O state can start subsequent calls.
+pub(crate) unsafe fn run_slice(ctx: *mut ProcessCtx) {
+    let mut status = None;
+    if unsafe { from_ctx(ctx) }.wasm.in_compiled_call {
+        status = Some(unsafe { resume_compiled(ctx) });
+    }
+    let mut root_value = None;
+    loop {
+        let p = unsafe { from_ctx(ctx) };
+        match status.take() {
+            Some(EXEC_SUSPENDED) => {
+                assert_ne!(
+                    p.yield_reason, Y_NONE,
+                    "Wasm suspended without a yield reason"
+                );
+                return;
+            }
+            Some(EXEC_RETURNED) => {
+                p.wasm.in_compiled_call = false;
+                root_value = Some(p.ret_val);
+            }
+            Some(other) => panic!("invalid Wasm execution status {other}"),
+            None => {}
+        }
+        let next = match &mut p.entry {
+            Entry::Compiled(entry) if root_value.is_none() => Some(*entry),
+            Entry::Compiled(_) => {
+                p.yield_reason = Y_EXIT;
+                return;
+            }
+            Entry::Boot(state) => {
+                let mut boot = state.take().expect("boot state");
+                let action = boot.advance(p, root_value.take().unwrap_or(Eterm::OK.0));
+                p.entry = Entry::Boot(Some(boot));
+                match action {
+                    BootAction::Call(entry) => Some(entry),
+                    BootAction::Return(value) => {
+                        p.ret_val = value;
+                        p.yield_reason = Y_EXIT;
+                        return;
+                    }
+                }
+            }
+            Entry::UserIo(_) => stdio::wasm_user_step(p, root_value.take()),
+            Entry::Rust(_) => unreachable!("Wasm processes use explicit root state"),
+        };
+        if let Some(entry) = next {
+            status = Some(unsafe { start_compiled(ctx, entry) });
+        } else {
+            return;
+        }
+    }
+}
+
+thread_local! {
+    static ENTERED: Cell<bool> = const { Cell::new(false) };
+    static INITIALIZED: Cell<bool> = const { Cell::new(false) };
+    static INIT_PID: Cell<u64> = const { Cell::new(0) };
+    static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
+    static STRESS: Cell<u32> = const { Cell::new(0) };
+    static BUFFERS: RefCell<BTreeMap<usize, HostBuffer>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+struct Entered;
+
+impl Entered {
+    fn acquire() -> Option<Self> {
+        if ENTERED.replace(true) {
+            None
+        } else {
+            Some(Self)
+        }
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        ENTERED.set(false);
+    }
+}
+
+pub(crate) fn stress_gc() -> bool {
+    STRESS.get() & STRESS_GC != 0
+}
+
+pub(crate) fn stress_reds() -> bool {
+    STRESS.get() & STRESS_REDS != 0
+}
+
+pub(crate) fn stress_stack() -> bool {
+    STRESS.get() & STRESS_STACK != 0
+}
+
+pub(crate) fn exit_status() -> Option<i32> {
+    EXIT.get()
+}
+
+pub(crate) fn request_halt(code: i32) {
+    EXIT.set(Some(code));
+}
+
+pub(crate) fn process_exited(pid: u64, reason: Eterm) {
+    if pid == INIT_PID.get() && reason != Eterm::NORMAL && exit_status().is_none() {
+        let text = format!("beamrt: init process exited: {reason}\n");
+        let _ = crate::sys::fd::write_fd_all(2, text.as_bytes());
+        request_halt(1);
+    }
+}
+
+unsafe fn init(
+    argc: i32,
+    argv: *const *const core::ffi::c_char,
+    desc: *const crate::program::ProgramDesc,
+) -> i32 {
+    if desc.is_null() || INITIALIZED.replace(true) {
+        return HOST_ERROR;
+    }
+    match unsafe { exports::initialize_program(argc, argv, desc) } {
+        Ok(program) => {
+            let pid = scheduler::spawn_boot(exports::Boot::new(program));
+            INIT_PID.set(pid.pid_id());
+            HOST_OK
+        }
+        Err(status) => {
+            request_halt(status);
+            status
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_wasm_init(desc: *const crate::program::ProgramDesc) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    unsafe { init(0, core::ptr::null(), desc) }
+}
+
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_step(now_ms: u64, budget_reds: u64) -> u64 {
+    let Some(_guard) = Entered::acquire() else {
+        return STEP_ERROR;
+    };
+    if !INITIALIZED.get() {
+        return STEP_ERROR;
+    }
+    let result = scheduler::step(now_ms, budget_reds);
+    if let Some(code) = result.exit_code() {
+        request_halt(code);
+    }
+    result.to_bits()
+}
+
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_exit_code() -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    exit_status().unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_set_stress(flags: u32) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    if flags & !(STRESS_GC | STRESS_REDS | STRESS_STACK) != 0 {
+        return HOST_ERROR;
+    }
+    STRESS.set(flags);
+    HOST_OK
+}
+
+struct HostBuffer {
+    ptr: *mut [u8],
+    len: usize,
+}
+
+impl Drop for HostBuffer {
+    fn drop(&mut self) {
+        // The buffer registry owns this allocation until a successful free.
+        drop(unsafe { Box::from_raw(self.ptr) });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_alloc(len: usize) -> *mut u8 {
+    let Some(_guard) = Entered::acquire() else {
+        return core::ptr::null_mut();
+    };
+    let size = len.max(1);
+    let mut storage = Vec::new();
+    if storage.try_reserve_exact(size).is_err() {
+        return core::ptr::null_mut();
+    }
+    storage.resize(size, 0);
+    let owner = Box::into_raw(storage.into_boxed_slice());
+    let ptr = owner.cast::<u8>();
+    BUFFERS.with_borrow_mut(|buffers| {
+        buffers.insert(ptr as usize, HostBuffer { ptr: owner, len });
+    });
+    ptr
+}
+
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_free(ptr: *mut u8, len: usize) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    BUFFERS.with_borrow_mut(|buffers| match buffers.entry(ptr as usize) {
+        std::collections::btree_map::Entry::Occupied(entry) if entry.get().len == len => {
+            entry.remove();
+            HOST_OK
+        }
+        _ => HOST_ERROR,
+    })
+}
+
+fn deliver(dest: Eterm, bytes: &[u8]) -> bool {
+    if dest.is_local_port() {
+        return crate::port::host_deliver(dest, bytes);
+    }
+    let Some(pid) = (if dest.is_atom() {
+        scheduler::whereis(dest)
+    } else {
+        Some(dest)
+    }) else {
+        return false;
+    };
+    if !pid.is_local_pid() || !scheduler::is_alive(pid) {
+        return false;
+    }
+    scheduler::deliver_owned(pid, OwnedTerm::build(|frag| heap::make_binary(frag, bytes)));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_deliver(dest: u64, ptr: *const u8, len: usize) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    if !INITIALIZED.get() || exit_status().is_some() {
+        return HOST_ERROR;
+    }
+    let ok = BUFFERS.with_borrow(|buffers| {
+        if ptr.is_null() && len == 0 {
+            return deliver(Eterm(dest), &[]);
+        }
+        buffers.get(&(ptr as usize)).is_some_and(|buf| {
+            // The allocation remains registered while the guest borrows these bytes.
+            len <= buf.len
+                && deliver(Eterm(dest), unsafe {
+                    core::slice::from_raw_parts(buf.ptr.cast::<u8>(), len)
+                })
+        })
+    });
+    if ok {
+        HOST_OK
+    } else {
+        HOST_ERROR
+    }
+}
+
+#[cfg(target_os = "wasi")]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_entry_main(
+    argc: i32,
+    argv: *const *const core::ffi::c_char,
+    desc: *const crate::program::ProgramDesc,
+) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    let code = unsafe { init(argc, argv, desc) };
+    if code != HOST_OK {
+        return code;
+    }
+    loop {
+        let result = scheduler::step(
+            crate::sys::clock::monotonic_ms(),
+            beamc_core::abi::CONTEXT_REDS as u64,
+        );
+        if let Some(code) = result.exit_code() {
+            request_halt(code);
+            return code;
+        }
+        if let Some(delay) = result.delay_ms() {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        } else if result.tag() == beamc_wasm_abi::IDLE {
+            return 0;
+        }
+    }
+}

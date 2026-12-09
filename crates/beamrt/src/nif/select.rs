@@ -2,36 +2,50 @@
 
 #![allow(clippy::missing_safety_doc)]
 
-use super::env::{env_mut, t, EnvKind, ErlNifEnv};
+#[cfg(not(target_arch = "wasm32"))]
+use super::env::{env_mut, t, EnvKind};
+use super::env::ErlNifEnv;
 use super::ffi::*;
+#[cfg(not(target_arch = "wasm32"))]
 use super::heap::{self, Heap, OwnedTerm, NON_VALUE};
+#[cfg(not(target_arch = "wasm32"))]
 use super::hooks;
+#[cfg(not(target_arch = "wasm32"))]
 use super::resource::{self, ResourceHdr};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::io_poller::{self, Interest, Watches};
+#[cfg(not(target_arch = "wasm32"))]
 use beamc_core::abi;
 use core::ffi::{c_int, c_void};
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(not(target_arch = "wasm32"))]
 struct EventResource {
     resource: *mut ResourceHdr,
     stopping: bool,
 }
 
 // SAFETY: the event table owns a counted reference until STOP completes.
+#[cfg(not(target_arch = "wasm32"))]
 unsafe impl Send for EventResource {}
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for EventResource {
     fn drop(&mut self) {
         unsafe { resource::release(self.resource) };
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn events() -> &'static Mutex<HashMap<c_int, EventResource>> {
     static EVENTS: OnceLock<Mutex<HashMap<c_int, EventResource>>> = OnceLock::new();
     EVENTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const KINDS: [(c_int, Interest, c_int, &str); 3] = [
     (
         ERL_NIF_SELECT_READ,
@@ -55,6 +69,7 @@ const KINDS: [(c_int, Interest, c_int, &str); 3] = [
 
 const FAIL: c_int = i32::MIN;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
 unsafe fn do_select(
     env: *mut ErlNifEnv,
@@ -176,6 +191,21 @@ unsafe fn do_select(
         }
     }
     0
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn do_select(
+    _: *mut ErlNifEnv,
+    _: ErlNifEvent,
+    _: c_int,
+    _: *mut c_void,
+    _: *const ErlNifPid,
+    _: ErlNifTerm,
+    _: *mut ErlNifEnv,
+    _: bool,
+) -> c_int {
+    FAIL | ERL_NIF_SELECT_NOTSUP
 }
 
 #[no_mangle]

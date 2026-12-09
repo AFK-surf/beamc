@@ -1,4 +1,4 @@
-//! Built-in Unix NIFs for OTP 29's `prim_tty` module so `standard_error` and
+//! Built-in NIFs for OTP 29's `prim_tty` module so `standard_error` and
 //! `prim_tty` boot cleanly without an external `prim_tty.so`.
 
 use crate::sys::tty;
@@ -170,7 +170,7 @@ fn tputs_nif(env: &mut ErlNifEnv, _args: &[Term]) -> Result {
     enotsup(env)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use std::io::Read;

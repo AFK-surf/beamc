@@ -69,6 +69,7 @@ const _: () = assert!(
 );
 
 /// The local closure header and its payload offsets from a tagged pointer.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod local_fun_layout {
     use beamc_core::abi;
     use beamc_core::abi_names::term_layout::LOCAL_FUN_ENTRY;
@@ -81,6 +82,7 @@ pub(crate) mod local_fun_layout {
 }
 
 /// The external export fun header and its payload offsets from a tagged pointer.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod export_fun_layout {
     use beamc_core::abi;
 
@@ -147,7 +149,10 @@ pub const HEAP_BIN_LIMIT: usize = 64;
 pub const fn header(subtag: u64, arity: usize) -> u64 {
     abi::make_header(subtag, arity as u64)
 }
+pub(crate) const TUPLE_2_HEADER: u64 = header(abi::HDR_TUPLE, 2);
+
 /// Canonical boxed-term layout constants for the process-stack `beamrt_bif_cmp_thunk` fast path.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cmp_fast_layout {
     use super::header;
     use beamc_core::abi;
@@ -164,7 +169,7 @@ pub(crate) mod cmp_fast_layout {
     pub const HEAP_BIN_OFF: u64 = abi::HDR_HEAP_BIN - abi::HDR_REFC_BIN;
     pub const BIN_SUBTAG_SPAN: u64 = abi::HDR_SUB_BIN - abi::HDR_REFC_BIN;
     pub const REF_2_HEADER: u64 = header(abi::HDR_REF, 2);
-    pub const TUPLE_2_HEADER: u64 = header(abi::HDR_TUPLE, 2);
+    pub(crate) use super::TUPLE_2_HEADER;
     pub const FIRST_WORD: usize =
         core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
     /// Word 0 of `HDR_REFC_BIN`: raw **byte** length (always byte-aligned).

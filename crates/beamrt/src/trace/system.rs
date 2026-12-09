@@ -267,6 +267,7 @@ fn gc_info(frag: &mut HeapFrag, p: &Process, timeout: Option<u64>) -> Eterm {
     let young_top = p.ctx.heap_top() as usize;
     let young_start = p.heap.young.start() as usize;
     let old = p.heap.old.as_ref();
+    #[cfg(not(target_arch = "wasm32"))]
     let stack_words = p.stack.as_ref().map_or(0, |stack| {
         if (stack.lo..stack.hi).contains(&p.ctx.saved_sp()) {
             (stack.hi - p.ctx.saved_sp()) / 8
@@ -274,6 +275,11 @@ fn gc_info(frag: &mut HeapFrag, p: &Process, timeout: Option<u64>) -> Eterm {
             0
         }
     });
+    #[cfg(target_arch = "wasm32")]
+    let stack_words = p
+        .stack
+        .as_ref()
+        .map_or(0, |stack| stack.live_bytes(p.ctx.saved_sp()) / 8);
     let mut info = Vec::with_capacity(7);
     for (key, value) in [
         (
@@ -410,10 +416,12 @@ pub(crate) fn message_queue_changed(p: &mut Process) {
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn port_enabled() -> bool {
     interested(PORT)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn port_backpressure(pid: Eterm, port: Eterm) {
     if let Some(monitor) = monitor(pid).filter(|monitor| monitor.options.busy_port) {
         monitor.notify(pid, atom!("busy_port"), |_| port);

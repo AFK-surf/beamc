@@ -5,10 +5,15 @@
 //! writing resume state. A blocking result records precisely the arguments of
 //! the call that produced it, so the same resolver resumes its trap or NIF.
 
-use crate::asm_ctx::{beamrt_t2_suspend, BLOCK};
-use crate::exports::{resolve_mfa_impl, run_bif_xregs};
+use crate::asm_ctx::BLOCK;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::asm_ctx::beamrt_t2_suspend;
+use crate::exports::resolve_mfa_impl;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::exports::run_bif_xregs;
 use crate::process::{from_ctx, ProcessCtx};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn apply_mfa(ctx: *mut ProcessCtx, module: u64, name: u64, arity: u64) -> u64 {
     let entry = resolve_mfa_impl(ctx, module, name, arity);
     if entry == BLOCK {
@@ -19,6 +24,7 @@ pub(crate) extern "C" fn apply_mfa(ctx: *mut ProcessCtx, module: u64, name: u64,
 
 // The compiled thunk has checked the cache generation, key, NIF bitmap and
 // call-safepoint guards before passing the registry index.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn apply_cached_bif(
     ctx: *mut ProcessCtx,
     module: u64,
@@ -39,6 +45,7 @@ pub(crate) extern "C" fn apply_cached_bif(
 
 // The compiled thunk has checked the cache generation, key, and call-safepoint
 // guards before passing the permanent `&'static NifExport` pointer.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn apply_cached_nif(
     ctx: *mut ProcessCtx,
     module: u64,
@@ -61,6 +68,7 @@ pub(crate) extern "C" fn apply_cached_nif(
 }
 
 #[cold]
+#[cfg(not(target_arch = "wasm32"))]
 fn suspend(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
     // The compiled thunk has recorded this call's stack-walk anchor.
     unsafe {
@@ -80,6 +88,7 @@ const _: () =
 /// `!nif_override(module)` have been verified. Returns a valid tagged term
 /// (always non-zero), or `0` (`TERM_THE_NON_VALUE`) to bail to
 /// `call_direct_on_os` for exceptions or non-leaf cases.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn fast_leaf_direct(id: u32, arg0: u64) -> u64 {
     use crate::term::Eterm;
     let a = Eterm(arg0);
@@ -222,7 +231,7 @@ fn static_bif_slow(
     let name = crate::atom::atom(entry.name).0;
     let arity = u64::from(entry.arity);
     if trapped {
-        suspend_direct(ctx, [module, name, arity]);
+        return suspend_direct(ctx, [module, name, arity]);
     }
     resolve_static_bif(ctx, module, name, arity)
 }
@@ -242,11 +251,30 @@ extern "C" fn resolve_static_bif(ctx: *mut ProcessCtx, module: u64, name: u64, a
 }
 
 #[cold]
-fn suspend_direct(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
+fn suspend_direct(ctx: *mut ProcessCtx, args: [u64; 3]) -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
     unsafe {
         let p = from_ctx(ctx);
         p.set_resume_fn(resolve_static_bif as *const () as usize);
         p.resume_args = args;
         beamrt_t2_suspend(ctx)
     }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let helper = beamrt_call_bif_direct as *const () as usize;
+        unsafe { crate::wasm::save_resume(ctx, resolve_static_bif, helper, args, false) };
+        BLOCK
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn beamrt_call_bif_direct(
+    ctx: *mut ProcessCtx,
+    key: u32,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64,
+) -> u64 {
+    call_direct(ctx, key, arg0, arg1, arg2)
 }

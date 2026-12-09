@@ -1,9 +1,14 @@
 //! Shared POSIX failure reasons used by Erlang's file and port interfaces.
 
 pub(crate) fn atom_name(error: &std::io::Error) -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
     use libc::*;
+    #[cfg(target_arch = "wasm32")]
+    use crate::sys::errno::*;
     match error.raw_os_error() {
         Some(EACCES) => "eacces",
+        #[cfg(target_arch = "wasm32")]
+        Some(ENOTCAPABLE) => "eacces",
         Some(EAGAIN) => "eagain",
         Some(EBADF) => "ebadf",
         Some(EBUSY) => "ebusy",
@@ -36,6 +41,8 @@ pub(crate) fn atom_name(error: &std::io::Error) -> &'static str {
         Some(ESTALE) => "estale",
         Some(ETXTBSY) => "etxtbsy",
         Some(EXDEV) => "exdev",
+        #[cfg(target_arch = "wasm32")]
+        _ if error.kind() == std::io::ErrorKind::Unsupported => "enotsup",
         _ => "eio",
     }
 }

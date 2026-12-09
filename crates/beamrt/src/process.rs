@@ -42,11 +42,10 @@ pub struct ProcessCtx {
     pub saved_sp: AbiUsize,
     pub scheduler_ptr: AbiPtr<u8>,
     pub x_regs: [u64; abi::CTX_X_REG_COUNT],
-    /// `x[16..256]` overflow registers (F2): the bottom `CTX_X_EXTRA_COUNT * 8` bytes of the
-    /// process stack reservation, below the stack guard. Never null for a process with a
-    /// stack, so compiled code addresses `x[i >= 16]` as `[ctx.x_extra + 8 * (i - 16)]`
-    /// without a runtime call; the pages are committed lazily by the kernel, so processes
-    /// that never touch `x16+` pay no memory for it.
+    /// `x[16..256]` overflow registers (F2). Native targets use the lazily
+    /// committed bottom of the stack reservation. Wasm allocates this bank on
+    /// its first use through `beamrt_ensure_x_extra`. Once present, register
+    /// `i >= 16` is addressed as `[ctx.x_extra + 8 * (i - 16)]`.
     pub x_extra: AbiPtr<u64>,
 }
 
@@ -66,6 +65,7 @@ impl ProcessCtx {
     }
 
     #[inline(always)]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn sched_os_sp(&self) -> *mut u8 {
         abi_slot::unpack(&self.sched_os_sp)
     }
@@ -460,12 +460,17 @@ impl Drop for ProcHeap {
 
 /// How the process starts.
 pub enum Entry {
-    /// Compiled boxed entry `extern "C" fn(*mut ProcessCtx) -> u64` (args in `x_regs`).
+    /// Compiled boxed entry with arguments in the x registers. Native entries take
+    /// a context and return a term. Wasm x-entries also take a linear-memory SP and
+    /// return an execution status to the driver.
     Compiled(usize),
     /// Rust-native process body (runtime services, tests, ports glue).
     Rust(Option<RustBody>),
     #[doc(hidden)]
     UserIo(Option<Box<crate::stdio::UserIo>>),
+    #[cfg(target_arch = "wasm32")]
+    #[doc(hidden)]
+    Boot(Option<Box<crate::exports::Boot>>),
 }
 
 /// A Rust-native process body.
@@ -542,6 +547,7 @@ pub struct Process {
     pub resume_fn: AbiUsize,
     pub resume_args: [u64; 3],
     /// Set by the owning normal scheduler for the duration of a run slice.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fast_mfa_cache: AbiPtr<crate::exports::fast_mfa::Cache>,
     // ---- Rust-only state ----
     /// Resolved `(module, function, arity)` saved when `resolve_call` unwraps `erlang:apply/2,3`
@@ -553,6 +559,10 @@ pub struct Process {
     pub(crate) max_heap: crate::max_heap::MaxHeap,
     pub mbox: MsgQueue,
     pub stack: Option<Stack>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) wasm: crate::wasm::Execution,
+    #[cfg(target_arch = "wasm32")]
+    wasm_x_extra: Option<Box<[u64; abi::CTX_X_EXTRA_COUNT]>>,
     pub entry: Entry,
     pub started: bool,
     pub hibernating: bool,
@@ -699,10 +709,12 @@ pub unsafe fn cell_from_ctx<'a>(ctx: *mut ProcessCtx) -> &'a ProcCell {
 
 impl Process {
     abi_slot::accessors! {
+        #[cfg(not(target_arch = "wasm32"))]
         switch_sp, set_switch_sp: usize;
         stack_lo, set_stack_lo: usize;
         stack_hi, set_stack_hi: usize;
         resume_fn, set_resume_fn: usize;
+        #[cfg(not(target_arch = "wasm32"))]
         fast_mfa_cache, set_fast_mfa_cache: *mut crate::exports::fast_mfa::Cache;
     }
 
@@ -715,7 +727,10 @@ impl Process {
             ctx: ProcessCtx {
                 heap_top: abi_slot::pack(top),
                 heap_limit: abi_slot::pack(lim),
+                #[cfg(not(target_arch = "wasm32"))]
                 stack_limit: abi_slot::pack(((hi & !15) - crate::asm_ctx::STACK_INITIAL) as *mut u64),
+                #[cfg(target_arch = "wasm32")]
+                stack_limit: abi_slot::pack(lo as *mut u64),
                 sched_os_sp: abi_slot::pack(core::ptr::null_mut()),
                 reds_left: abi::CONTEXT_REDS,
                 pid: Eterm::from_pid(id).0,
@@ -727,7 +742,10 @@ impl Process {
                 saved_sp: abi_slot::pack(0),
                 scheduler_ptr: abi_slot::pack(core::ptr::null_mut()),
                 x_regs: [Eterm::NIL.0; abi::CTX_X_REG_COUNT],
+                #[cfg(not(target_arch = "wasm32"))]
                 x_extra: abi_slot::pack(lo as *mut u64),
+                #[cfg(target_arch = "wasm32")]
+                x_extra: abi_slot::pack(core::ptr::null_mut()),
             },
             switch_sp: abi_slot::pack(0),
             yield_reason: Y_NONE,
@@ -738,6 +756,7 @@ impl Process {
             cs_regs: [0; 8],
             resume_fn: abi_slot::pack(0),
             resume_args: [0; 3],
+            #[cfg(not(target_arch = "wasm32"))]
             fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
             apply_resume: None,
             id,
@@ -745,6 +764,10 @@ impl Process {
             max_heap: crate::max_heap::MaxHeap::current_default(),
             mbox: MsgQueue::new(),
             stack: Some(stack),
+            #[cfg(target_arch = "wasm32")]
+            wasm: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            wasm_x_extra: None,
             entry,
             started: false,
             hibernating: false,
@@ -886,9 +909,13 @@ impl Process {
         let fragment_bytes = heap.frags.allocated_bytes()
             + heap.overflow.allocated_bytes()
             + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
+        #[cfg(not(target_arch = "wasm32"))]
         let stack_bytes = self.stack.as_ref().map_or(0, |stack| {
             stack.hi.saturating_sub(self.ctx.stack_limit() as usize)
         });
+        #[cfg(target_arch = "wasm32")]
+        let stack_bytes = self.stack.as_ref().map_or(0, Stack::allocated_bytes)
+            + self.wasm_x_extra.as_ref().map_or(0, |regs| size_of_val(regs.as_ref()));
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
             + self.mbox.allocated_bytes()
             + self.dict.allocated_bytes()
@@ -926,6 +953,10 @@ impl Process {
             return Eterm(self.ctx.x_regs[i]);
         }
         assert!(i < abi::CTX_X_MAX_ARGS, "x register {i} out of range");
+        #[cfg(target_arch = "wasm32")]
+        if self.ctx.x_extra().is_null() {
+            return Eterm::NIL;
+        }
         unsafe { Eterm(*self.ctx.x_extra().add(i - abi::CTX_X_REG_COUNT)) }
     }
     /// Slow path of [`Process::set_x`] for overflow registers.
@@ -936,8 +967,19 @@ impl Process {
         }
         self.x_extra()[i - abi::CTX_X_REG_COUNT] = t.0;
     }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn release_wasm_x_extra(&mut self) {
+        self.ctx.x_extra = abi_slot::pack(core::ptr::null_mut());
+        drop(self.wasm_x_extra.take());
+    }
+
     /// The `x[16..256]` overflow registers (`ctx.x_extra`, see [`ProcessCtx::x_extra`]).
     pub fn x_extra(&mut self) -> &mut [u64; abi::CTX_X_EXTRA_COUNT] {
+        #[cfg(target_arch = "wasm32")]
+        if self.ctx.x_extra().is_null() {
+            let regs = self.wasm_x_extra.get_or_insert_with(|| Box::new([Eterm::NIL.0; abi::CTX_X_EXTRA_COUNT]));
+            self.ctx.x_extra = abi_slot::pack(regs.as_mut_ptr());
+        }
         assert!(!self.ctx.x_extra().is_null(), "process without x_extra");
         unsafe { &mut *(self.ctx.x_extra() as *mut [u64; abi::CTX_X_EXTRA_COUNT]) }
     }
@@ -1047,6 +1089,7 @@ impl Proc {
         let p = self.process();
         p.ctx.set_saved_pc(0);
         crate::gc::collect(p, 0, major);
+        #[cfg(not(target_arch = "wasm32"))]
         self.check_kill();
     }
     /// GC only when the heap asked for one.
@@ -1058,12 +1101,14 @@ impl Proc {
 
     // ---- scheduling ----
     /// Voluntarily ends the time slice.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn yield_now(&mut self) {
         let p = self.process();
         p.yield_reason = Y_YIELD;
         unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
         self.check_kill();
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn wait_bif(&mut self) {
         let process = self.process();
         process.yield_reason = Y_WAIT;
@@ -1073,6 +1118,7 @@ impl Proc {
 
     /// Consumes reductions like compiled code does at every call/loop edge.
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn bump_reds(&mut self, n: i64) {
         let p = self.process();
         p.ctx.reds_left -= n;
@@ -1080,6 +1126,7 @@ impl Proc {
             self.yield_now();
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn check_kill(&mut self) {
         let p = self.process();
         if p.pending_exit.is_some() {
@@ -1097,6 +1144,7 @@ impl Proc {
     }
     /// Selective receive: returns the first message for which `matches` is true, or `None`
     /// on timeout. The message is attached to the process heap.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn receive(
         &mut self,
         mut matches: impl FnMut(Eterm) -> bool,
@@ -1132,11 +1180,13 @@ impl Proc {
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn receive_any(&mut self, timeout: Option<std::time::Duration>) -> Option<Eterm> {
         self.receive(|_| true, timeout)
     }
 
     // ---- process management ----
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn(&mut self, f: impl FnOnce(&mut Proc) + Send + 'static) -> Eterm {
         crate::scheduler::spawn_rust(
             f,
@@ -1144,6 +1194,7 @@ impl Proc {
             Some(self.process()),
         )
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn_opt(
         &mut self,
         f: impl FnOnce(&mut Proc) + Send + 'static,
@@ -1174,6 +1225,7 @@ impl Proc {
         crate::scheduler::alias(self.process(), priority)
     }
     /// Exits the calling process with `reason` (unwinds the Rust body).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn exit(&mut self, reason: Eterm) -> ! {
         let p = self.process();
         p.pending_exit = PendingExit::Some(OwnedTerm::copy_of(reason));
@@ -1196,6 +1248,7 @@ impl Proc {
         crate::scheduler::run_dirty(self.process(), io, Box::new(f))
     }
     /// Calls a registered BIF by `{Module, Function, Arity}`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn call_bif(&mut self, m: &str, f: &str, args: &[Eterm]) -> Result<Eterm, crate::bif::Exc> {
         crate::bif::call_by_name(self, m, f, args)
     }

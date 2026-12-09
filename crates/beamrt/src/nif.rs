@@ -41,6 +41,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -151,13 +152,16 @@ pub enum DirtyKind {
     Io,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type Job = Box<dyn FnOnce() + Send>;
 
+#[cfg(not(target_arch = "wasm32"))]
 struct DirtyPool {
     tx: Mutex<mpsc::Sender<Job>>,
     threads: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl DirtyPool {
     fn start(kind: DirtyKind, threads: usize) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
@@ -192,6 +196,7 @@ impl DirtyPool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn dirty_pool(kind: DirtyKind) -> &'static DirtyPool {
     static CPU: OnceLock<DirtyPool> = OnceLock::new();
     static IO: OnceLock<DirtyPool> = OnceLock::new();
@@ -205,12 +210,14 @@ fn dirty_pool(kind: DirtyKind) -> &'static DirtyPool {
 }
 
 /// Number of dirty scheduler threads of `kind`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn dirty_scheduler_count(kind: DirtyKind) -> usize {
     dirty_pool(kind).threads
 }
 
 /// Submits `job` to a dirty pool (asynchronous; the scheduler suspends the
 /// calling process and resumes it from the job's completion).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn submit_dirty(kind: DirtyKind, job: impl FnOnce() + Send + 'static) {
     let tx = dirty_pool(kind)
         .tx
@@ -218,6 +225,20 @@ pub fn submit_dirty(kind: DirtyKind, job: impl FnOnce() + Send + 'static) {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     tx.send(Box::new(job)).expect("dirty pool alive");
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn dirty_scheduler_count(_: DirtyKind) -> usize {
+    0
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn submit_dirty(kind: DirtyKind, job: impl FnOnce() + Send + 'static) {
+    let _guard = ThreadTypeGuard::enter(match kind {
+        DirtyKind::Cpu => ERL_NIF_THR_DIRTY_CPU_SCHEDULER,
+        DirtyKind::Io => ERL_NIF_THR_DIRTY_IO_SCHEDULER,
+    });
+    job();
 }
 
 fn dirty_kind(flags: u32) -> Option<DirtyKind> {
@@ -478,6 +499,7 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
     if let Some(entry) = stat {
         return load_static(module, entry as *const ErlNifEntry, load_info);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(entry) = crate::net::builtin(module) {
         return load_static(module, entry, load_info);
     }
@@ -488,17 +510,25 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
     if let Some(entry) = static_entry(module, true) {
         return load_static(module, entry as *const ErlNifEntry, load_info);
     }
-    let mut p = PathBuf::from(path);
-    if p.extension().is_none() || !p.exists() {
-        let mut s = p.into_os_string();
-        s.push(if cfg!(target_os = "windows") {
-            ".dll"
-        } else {
-            ".so"
-        });
-        p = PathBuf::from(s);
+    #[cfg(target_arch = "wasm32")]
+    {
+        load_nif_dynamic(module, Path::new(path), load_info)
     }
-    load_nif_dynamic(module, &p, load_info)
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut p = PathBuf::from(path);
+        if p.extension().is_none() || !p.exists() {
+            let mut s = p.into_os_string();
+            s.push(if cfg!(target_os = "windows") {
+                ".dll"
+            } else {
+                ".so"
+            });
+            p = PathBuf::from(s);
+        }
+        load_nif_dynamic(module, &p, load_info)
+    }
 }
 
 /// Loads a statically registered NIF for `module`.
@@ -535,6 +565,7 @@ pub(crate) fn load_preloaded() -> Result<(), NifLoadError> {
 }
 
 /// `dlopen`s a NIF shared library and binds it to `module`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_nif_dynamic(
     module: &str,
     so_path: &Path,
@@ -584,6 +615,17 @@ pub fn load_nif_dynamic(
             Err(e)
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_nif_dynamic(
+    _module: &str,
+    _path: &Path,
+    _load_info: Term,
+) -> Result<Arc<NifModule>, NifLoadError> {
+    Err(NifLoadError::LoadFailed(
+        "dynamic NIF loading is unavailable on Wasm; link the NIF statically".to_owned(),
+    ))
 }
 
 /// # Safety
@@ -923,12 +965,15 @@ impl Default for Caller {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct SendPtr<T>(*mut T);
 // SAFETY: the caller blocks until the dirty job finishes, so the pointee is never shared concurrently.
+#[cfg(not(target_arch = "wasm32"))]
 unsafe impl<T> Send for SendPtr<T> {}
 
 /// Calls a dirty NIF job synchronously from a caller outside the process
 /// migration path. Platform dispatch owns the wait for completion.
+#[cfg(not(target_arch = "wasm32"))]
 fn call_on_dirty(kind: DirtyKind, job: impl FnOnce() -> Term + Send + 'static) -> Term {
     let (send, receive) = mpsc::channel();
     submit_dirty(kind, move || {
@@ -940,6 +985,7 @@ fn call_on_dirty(kind: DirtyKind, job: impl FnOnce() -> Term + Send + 'static) -
 fn invoke(env: &mut ErlNifEnv<'static>, fptr: NifFptr, args: &[Term], dirty: Option<DirtyKind>) -> Term {
     let argc = args.len() as c_int;
     let argv = args.as_ptr();
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(kind) = dirty {
         let envp = SendPtr(env as *mut ErlNifEnv);
         let argvp = SendPtr(argv.cast_mut());
@@ -950,6 +996,15 @@ fn invoke(env: &mut ErlNifEnv<'static>, fptr: NifFptr, args: &[Term], dirty: Opt
             // accesses either borrowed pointer again.
             unsafe { fptr(envp.0, argc, argvp.0) }
         });
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(kind) = dirty {
+        let _guard = ThreadTypeGuard::enter(match kind {
+            DirtyKind::Cpu => ERL_NIF_THR_DIRTY_CPU_SCHEDULER,
+            DirtyKind::Io => ERL_NIF_THR_DIRTY_IO_SCHEDULER,
+        });
+        // The single scheduler keeps ownership of the process and env.
+        return unsafe { fptr(env, argc, argv) };
     }
     let _guard = if thread_type() == ERL_NIF_THR_UNDEFINED {
         Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
@@ -1346,6 +1401,7 @@ mod registry_tests {
             Err(NifLoadError::Reload)
         ));
 
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::scope(|scope| {
             let registry_writer = registry()
                 .write()

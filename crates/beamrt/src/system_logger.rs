@@ -4,7 +4,6 @@ use crate::bif::{BifResult, Exc};
 use crate::process::Process;
 use crate::{Eterm, heap, map, scheduler};
 use std::sync::atomic::{AtomicU64, Ordering};
-use crate::sys::clock::{SystemTime, UNIX_EPOCH};
 
 /// Zero represents the default registered name, independent of atom numbering.
 static TARGET: AtomicU64 = AtomicU64::new(0);
@@ -78,9 +77,7 @@ fn report_error(
         return;
     }
     let group_leader = crate::stdio::group_leader_of(process);
-    let time = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_micros() as i64);
+    let time = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
     scheduler::send_external(receiver, |frag| {
         let format = heap::make_charlist(frag, message);
         let args = arguments(frag);

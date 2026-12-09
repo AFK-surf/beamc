@@ -3,7 +3,14 @@ pub(crate) mod memory;
 pub mod nif;
 
 pub(crate) mod clock {
-    pub(crate) use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    pub(crate) use std::time::Instant;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    pub(crate) fn system_time_ns() -> i128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as i128)
+    }
 
     pub(crate) fn process_cpu_ms() -> i64 {
         let mut ts = libc::timespec {

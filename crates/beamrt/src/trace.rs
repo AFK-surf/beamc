@@ -264,10 +264,7 @@ pub(crate) fn seq_trace_print(p: &mut Process, args: &[Eterm]) -> BifResult {
 
 fn seq_timestamp(fragment: &mut heap::HeapFrag, flags: u8) -> Option<Eterm> {
     if flags & SEQ_TIMESTAMP != 0 {
-        let us = crate::sys::clock::SystemTime::now()
-            .duration_since(crate::sys::clock::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_micros() as i64;
+        let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
         return Some(heap::make_tuple(
             fragment,
             &[

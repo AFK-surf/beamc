@@ -24,6 +24,7 @@ use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use crate::sys::clock::Instant;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 /// Raw, uninitialised, 8-byte aligned block of `words` machine words.
@@ -49,11 +50,12 @@ const LOCAL_SIZE_COPIES: usize = 4;
 /// Larger blocks are visible to every scheduler and share a single byte budget.
 const SHARED_MAX_BLOCKS: usize = 32;
 const SHARED_MAX_WORDS: usize = 6 * 1024 * 1024; // 48 MiB
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
 /// Smaller blocks of the heap-size ladder and power-of-two message fragments have a
 /// per-size-class local pool (Track 12B / Wave 3D-56) so `Block::new`/`Drop` is O(1)
 /// without linear scanning across mixed size classes.
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 const SMALL_POOL_MAX_BLOCKS: usize = 64;
 /// Per-size-class local bucket cap (spills older half to [`SMALL_DEPOT`] in one lock).
 const SMALL_CLASS_LOCAL_MAX: usize = 64;
@@ -66,20 +68,22 @@ const FRAG_POOL_MAX_WORDS: usize = 256;
 impl BlockAllocation {
     fn new(words: usize) -> Self {
         let layout = Layout::array::<u64>(words).expect("heap block too large");
-        let ptr = memory::alloc_block(layout, words >= POOL_MIN_WORDS);
-        crate::alloc_info::carrier_new(words * 8, words >= POOL_MIN_WORDS);
+        let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
+        let ptr = memory::alloc_block(layout, mapped);
+        crate::alloc_info::carrier_new(words * 8, mapped);
         Self { ptr, words }
     }
 }
 
 impl Drop for BlockAllocation {
     fn drop(&mut self) {
+        let mapped = !cfg!(target_arch = "wasm32") && self.words >= POOL_MIN_WORDS;
         if self.words != 0 {
-            crate::alloc_info::carrier_drop(self.words * 8, self.words >= POOL_MIN_WORDS);
+            crate::alloc_info::carrier_drop(self.words * 8, mapped);
         }
         let layout = Layout::array::<u64>(self.words).expect("layout");
         // SAFETY: this allocation uniquely owns the buffer created with this layout.
-        unsafe { memory::free_block(self.ptr, layout, self.words >= POOL_MIN_WORDS) };
+        unsafe { memory::free_block(self.ptr, layout, mapped) };
     }
 }
 
@@ -402,6 +406,7 @@ thread_local! {
 
 /// Returns true when this thread or the shared large-block cache currently holds cached
 /// large blocks that should be reclaimed after [`LARGE_BLOCK_IDLE_MS`].
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn has_idle_large_blocks() -> bool {
     if SHARED_BLOCKS_COUNT.load(Ordering::Acquire) > 0 {
         return true;
@@ -419,15 +424,23 @@ pub(crate) fn release_idle_large_blocks() {
     });
     let mut expired: [Option<BlockAllocation>; SHARED_MAX_BLOCKS] = Default::default();
     if let Ok(mut shared) = SHARED_BLOCKS.try_lock() {
+        #[cfg(not(target_arch = "wasm32"))]
         let now = Instant::now();
         for slot in &mut expired {
-            let Some((cached_at, _)) = shared.blocks.front() else {
-                break;
-            };
-            if now.duration_since(*cached_at) < Duration::from_millis(LARGE_BLOCK_IDLE_MS) {
-                break;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Some((cached_at, _)) = shared.blocks.front() else {
+                    break;
+                };
+                if now.duration_since(*cached_at) < Duration::from_millis(LARGE_BLOCK_IDLE_MS) {
+                    break;
+                }
             }
             *slot = shared.pop_oldest();
+            #[cfg(target_arch = "wasm32")]
+            if slot.is_none() {
+                break;
+            }
         }
     }
 }
@@ -1685,13 +1698,21 @@ mod literal_tests {
     fn literal_ranges_keep_gaps_and_publish_concurrent_registrations() {
         const FIRST: usize = 0x1000;
         const SECOND: usize = 0x2000;
+        let first = || {
+            register_literal_area(FIRST, 0x100);
+            register_literal_area(FIRST + 0x20, 0x20);
+        };
+        let second = || register_literal_area(SECOND, 0x100);
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::scope(|threads| {
-            threads.spawn(|| {
-                register_literal_area(FIRST, 0x100);
-                register_literal_area(FIRST + 0x20, 0x20);
-            });
-            threads.spawn(|| register_literal_area(SECOND, 0x100));
+            threads.spawn(first);
+            threads.spawn(second);
         });
+        #[cfg(target_arch = "wasm32")]
+        {
+            first();
+            second();
+        }
         // Cover production `is_literal`, `is_literal_in_bounds`, and `LiteralSnapshot`
         // across inline slots 0/1, gaps, overflow chain, and out-of-bounds addresses.
         const THIRD: usize = 0x3000;
@@ -3084,6 +3105,18 @@ pub fn binary_bytes(t: Eterm) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    fn in_fresh_block_pool(test: impl FnOnce() + Send + 'static) {
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(test).join().unwrap();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let prior = super::BLOCK_POOL
+                .replace((super::SmallBlockPool::new(), super::BlockPool::new()));
+            test();
+            super::BLOCK_POOL.set(prior);
+        }
+    }
+
     #[test]
     fn depot_classes_keep_separate_budgets() {
         // Classes do not crowd each other out: filling one size's budget leaves another
@@ -3095,7 +3128,7 @@ mod tests {
         assert_eq!(super::small_class(10946), Some(super::SMALL_CLASSES - 1));
         assert_eq!(super::small_class(17711), None);
         assert_eq!(super::small_class(100), None);
-        std::thread::spawn(move || {
+        in_fresh_block_pool(move || {
             let depot = super::SmallDepot {
                 classes: [const {
                     super::DepotClass {
@@ -3133,10 +3166,9 @@ mod tests {
                     .load(std::sync::atomic::Ordering::Relaxed),
                 full
             );
-        })
-        .join()
-        .unwrap();
+        });
     }
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn small_blocks_freed_on_one_thread_are_reused_on_another() {
         // A producer thread allocates message-sized blocks, a consumer thread frees them
@@ -3174,7 +3206,7 @@ mod tests {
 
     #[test]
     fn idle_reclaim_preserves_live_blocks_and_small_pool() {
-        std::thread::spawn(|| {
+        in_fresh_block_pool(|| {
             let live = Block::new(POOL_MIN_WORDS + 1);
             // SAFETY: the live block has at least one word.
             unsafe { live.start().write(42) };
@@ -3198,14 +3230,12 @@ mod tests {
             });
             // SAFETY: this word was initialized above and the live block still owns it.
             assert_eq!(unsafe { live.start().read() }, 42);
-        })
-        .join()
-        .unwrap();
+        });
     }
 
     #[test]
     fn drop_large_now_unmaps_without_pooling_and_preserves_small_pool() {
-        std::thread::spawn(|| {
+        in_fresh_block_pool(|| {
             release_idle_large_blocks();
 
             // Oversized blocks (> LOCAL_MAX_BLOCK_WORDS) must bypass SHARED_BLOCKS.
@@ -3243,11 +3273,10 @@ mod tests {
             BLOCK_POOL.with(|pool| {
                 assert!(pool.borrow().0.words >= 16);
             });
-        })
-        .join()
-        .unwrap();
+        });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn shared_block_can_move_between_threads_without_remapping() {
         let shared = Mutex::new(SharedBlockPool {
@@ -3930,7 +3959,7 @@ mod tests {
     #[test]
     fn intrusive_mbuf_multi_chunk_fifo_and_many_mso_drop_safety() {
         use super::{make_refc_binary, HeapFrag, OwnedTerm, RcBinary, TermAlloc};
-        assert_eq!(core::mem::size_of::<HeapFrag>(), 8);
+        assert_eq!(core::mem::size_of::<HeapFrag>(), core::mem::size_of::<usize>());
         assert_eq!(core::mem::size_of::<OwnedTerm>(), 16);
 
         // Allocate 4 distinct RefcBins with extra test pins so we can inspect refcounts.
@@ -4132,15 +4161,19 @@ mod tests {
     #[test]
     fn compact_mbuf_header_keeps_small_ets_fragments_in_compact_slabs() {
         use super::{HeapFrag, MbufHeader, MBUF_HDR_WORDS};
-        assert_eq!(core::mem::size_of::<MbufHeader>(), 24);
-        assert_eq!(core::mem::align_of::<MbufHeader>(), 8);
-        assert_eq!(MBUF_HDR_WORDS, 3);
-        // 11-word payload + 3-word MbufHeader = 14 words -> fits in 16-word (128 B) slab.
+        #[cfg(target_pointer_width = "64")]
+        let header_words = 3;
+        #[cfg(target_pointer_width = "32")]
+        let header_words = 2;
+        assert_eq!(core::mem::size_of::<MbufHeader>(), header_words * 8);
+        assert_eq!(core::mem::align_of::<MbufHeader>(), core::mem::align_of::<usize>());
+        assert_eq!(MBUF_HDR_WORDS, header_words);
+        // Payload plus header falls within a 16-word (128 B) slab.
         let frag11 = HeapFrag::with_capacity(11);
         assert_eq!(frag11.allocated_bytes(), 16 * 8);
-        // 14-word payload (e.g. 64-byte HeapBin + 3-tuple ETS WAL entry) + 3-word MbufHeader
-        // = 17 words -> fits in 20-word (160 B) midpoint slab instead of doubling to 32 words (256 B).
+        // The 14-word payload fits a 16-word slab on ILP32 and the 20-word midpoint on LP64.
         let frag14 = HeapFrag::with_capacity(14);
-        assert_eq!(frag14.allocated_bytes(), 20 * 8);
+        let slab_words = if header_words == 2 { 16 } else { 20 };
+        assert_eq!(frag14.allocated_bytes(), slab_words * 8);
     }
 }

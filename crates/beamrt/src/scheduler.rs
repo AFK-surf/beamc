@@ -9,7 +9,14 @@
 //! Also hosts the process table, the name registry and every signal path: send, exit
 //! signals, links, monitors, aliases (EEP-76 priority aliases) and process exit.
 
-use crate::asm_ctx::{self, beamrt_ctx_switch_in, beamrt_ctx_switch_out, BLOCK};
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::{spawn_boot, step};
+
+use crate::asm_ctx::{self, BLOCK};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::asm_ctx::{beamrt_ctx_switch_in, beamrt_ctx_switch_out};
 use crate::ets::pterm;
 use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::mailbox::{ExitKind, InlineMessage, MessageQueueData, Signal};
@@ -19,9 +26,13 @@ use beamc_core::abi;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Condvar;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::sys::thread::Thread;
 use crate::sys::clock::Instant;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 // ------------------------------------------------------------------------------------------
@@ -42,6 +53,15 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        return Config {
+            schedulers: 1,
+            dirty_cpu: 0,
+            dirty_io: 0,
+            os_stack: 0,
+            spin_ns: 0,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let n = std::env::var("BEAMRT_SCHEDULERS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -50,6 +70,7 @@ impl Default for Config {
                     .map(|n| n.get())
                     .unwrap_or(4)
             });
+        #[cfg(not(target_arch = "wasm32"))]
         Config {
             schedulers: n.max(1),
             dirty_cpu: n.max(1),
@@ -76,6 +97,7 @@ impl Default for Config {
 ///   used solely by `should_skip_idle_spin` so oversubscribed schedulers do not repeatedly resume
 ///   50 µs busy-spinning every 5 ms against competing OS threads while recovering quickly after
 ///   transient host-load blips on normal hosts.
+#[cfg(not(target_arch = "wasm32"))]
 struct OversubscriptionBackoff {
     /// [`Runtime::now_ns`] deadline for short wake-compaction / dirty-CPU backoff (5 ms).
     spin_backoff_until_ns: crate::pad::CachePadded<AtomicU64>,
@@ -87,6 +109,7 @@ struct OversubscriptionBackoff {
     last_slow_wake_ns: AtomicU64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OversubscriptionBackoff {
     fn new() -> Self {
         Self {
@@ -181,6 +204,7 @@ impl OversubscriptionBackoff {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(not(target_arch = "wasm32"))]
 enum SpinOutcome {
     FoundWork,
     TimedOut,
@@ -193,6 +217,7 @@ enum SpinOutcome {
 /// sampling `fallback_now_ns` so socket delivery time is never mistaken for OS scheduler
 /// wakeup latency.
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn resolve_park_wake_ns(wake_at_ns: u64, fallback_now_ns: impl FnOnce() -> u64) -> u64 {
     if wake_at_ns != 0 {
         wake_at_ns
@@ -206,6 +231,7 @@ fn resolve_park_wake_ns(wake_at_ns: u64, fallback_now_ns: impl FnOnce() -> u64) 
 /// racing `on_wake` (`sent_ns > wake_now_ns`), records valid wakeup delays into `oversub`,
 /// and returns `true` when `spin_misses` should reset to 0.
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn observe_park_wakeup(
     oversub: &OversubscriptionBackoff,
     did_park: bool,
@@ -226,6 +252,7 @@ fn observe_park_wakeup(
 /// within one spin window of parking (`sent_ns - park_start_ns < spin_ns`, preventing
 /// permanent spin-miss lockout on platforms whose baseline wake latency is 25–100 us).
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn should_reset_spin_misses(wake_lat: u64, sent_ns: u64, park_start_ns: u64, spin_ns: u64) -> bool {
     wake_lat < FAST_WAKE_RESET_NS || sent_ns.saturating_sub(park_start_ns) < spin_ns
 }
@@ -233,19 +260,29 @@ fn should_reset_spin_misses(wake_lat: u64, sent_ns: u64, park_start_ns: u64, spi
 pub struct Runtime {
     pub config: Config,
     pub schedulers: Vec<Scheduler>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub dirty_cpu: DirtyPool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub dirty_io: DirtyPool,
     pub start: Instant,
+    #[cfg(target_arch = "wasm32")]
+    step_time_ms: AtomicU64,
+    #[cfg(target_arch = "wasm32")]
+    user_processes: AtomicUsize,
     next_pid: AtomicU64,
     pub live_processes: AtomicUsize,
     pub spawned: AtomicU64,
+    #[cfg(not(target_arch = "wasm32"))]
     sleepers: AtomicUsize,
     /// Idle schedulers currently in their busy-wait window.
+    #[cfg(not(target_arch = "wasm32"))]
     spinners: AtomicUsize,
     /// Runtime-wide oversubscription backoff state shared across schedulers.
+    #[cfg(not(target_arch = "wasm32"))]
     oversub: OversubscriptionBackoff,
     /// Total queued `max`/`high` priority processes across all schedulers (skips O(N) urgent
     /// steal scans on the 99.99% normal-priority path).
+    #[cfg(not(target_arch = "wasm32"))]
     urgent_total: AtomicUsize,
     names: Mutex<HashMap<u32, Eterm>>,
     registry: Box<[RwLock<ProcTable>]>,
@@ -260,52 +297,67 @@ pub const DEFAULT_SPIN_US: u64 = 50;
 /// futex wake. After `DIRTY_HANDOFF_HOT_SPIN_NS` of tight `spin_loop()`, the remainder uses
 /// cooperative `yield_now()` (`sched_yield`) so sibling threads and dirty workers are never
 /// starved while still avoiding futex sleep/wake overhead.
+#[cfg(not(target_arch = "wasm32"))]
 const DIRTY_HANDOFF_SPIN_NS: u64 = 350_000;
+#[cfg(not(target_arch = "wasm32"))]
 const DIRTY_HANDOFF_HOT_SPIN_NS: u64 = 50_000;
 /// Maximum age (ns) of the most recent dirty-CPU push that qualifies for the extended handoff
 /// spin window (symmetric with `dirty::SHORT_JOB_LIMIT`, 2 ms). Long-running dirty NIFs fall
 /// back to the normal `spin_ns` window so schedulers do not repeatedly spin.
+#[cfg(not(target_arch = "wasm32"))]
 const DIRTY_SHORT_JOB_LIMIT_NS: u64 = 2_000_000;
 /// Single-step wall-clock jump above which a hot-spinning scheduler assumes real OS CFS
 /// preemption / CPU oversubscription and immediately aborts spinning to park (80 us
 /// tolerates normal Linux timer IRQ / softirq jitter while catching ms-scale preemption).
+#[cfg(not(target_arch = "wasm32"))]
 const SPIN_PREEMPT_THRESHOLD_NS: u64 = 80_000;
 /// Higher single-step wall-clock jump threshold during cooperative `yield_phase` (`yield_now()`):
 /// normal cooperative yields take ~10–300 us under moderate load, while a >1 ms stall indicates
 /// real CFS oversubscription and activates oversubscription backoff so the spinner releases its slot.
+#[cfg(not(target_arch = "wasm32"))]
 const YIELD_CONTENTION_THRESHOLD_NS: u64 = 1_000_000;
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     SPIN_PREEMPT_THRESHOLD_NS as u128 == crate::dirty::SPIN_PREEMPT_THRESHOLD.as_nanos(),
     "scheduler and dirty spin preempt thresholds must stay aligned"
 );
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     YIELD_CONTENTION_THRESHOLD_NS as u128 == crate::dirty::YIELD_CONTENTION_THRESHOLD.as_nanos(),
     "scheduler and dirty yield contention thresholds must stay aligned"
 );
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     SPIN_BACKOFF_COOLDOWN_NS as u128 == crate::dirty::SPIN_BACKOFF_COOLDOWN.as_nanos(),
     "scheduler and dirty spin backoff cooldowns must stay aligned"
 );
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     DIRTY_SHORT_JOB_LIMIT_NS as u128 == crate::dirty::SHORT_JOB_LIMIT.as_nanos(),
     "scheduler and dirty short-job limits must stay aligned"
 );
 /// Cooldown (ns) after OS preemption during which wake compaction and dirty-CPU backoff stay
 /// active (5 ms, aligned with `dirty::SPIN_BACKOFF_COOLDOWN`).
+#[cfg(not(target_arch = "wasm32"))]
 const SPIN_BACKOFF_COOLDOWN_NS: u64 = 5_000_000;
 /// Decoupled cooldown (ns) during which idle schedulers skip busy-waiting after observing
 /// oversubscription (15 ms). Kept separate from `SPIN_BACKOFF_COOLDOWN_NS` so oversubscribed
 /// hosts suppress 50 µs spin bursts without starving peer wakeups or locking normal hosts for long.
+#[cfg(not(target_arch = "wasm32"))]
 const SPIN_SKIP_COOLDOWN_NS: u64 = 15_000_000;
 /// Park-wakeup scheduling delay (ns) indicating CPU oversubscription (on an uncontended host
 /// `unpark()` resumes in ~3–15 µs; under oversubscription threads wait 100–4,000 µs in the OS
 /// runqueue). Two wakes above this threshold within `WAKE_OVERSUB_WINDOW_NS` (or one wake
 /// above `WAKE_OVERSUB_SEVERE_NS`) activate the runtime-wide spin backoff.
+#[cfg(not(target_arch = "wasm32"))]
 const WAKE_OVERSUB_THRESHOLD_NS: u64 = 100_000;
+#[cfg(not(target_arch = "wasm32"))]
 const WAKE_OVERSUB_SEVERE_NS: u64 = 250_000;
+#[cfg(not(target_arch = "wasm32"))]
 const WAKE_OVERSUB_WINDOW_NS: u64 = 10_000_000;
 /// Wakeup delay (ns) below which a scheduler considers the host uncontended and resets its
 /// consecutive spin-miss backoff immediately.
+#[cfg(not(target_arch = "wasm32"))]
 const FAST_WAKE_RESET_NS: u64 = 25_000;
 /// Minimum local run-queue age (ns) before waking a sleeping peer scheduler for a normal-priority
 /// local backlog while CPU oversubscription backoff is active. Short fanout bursts that drain in
@@ -314,12 +366,14 @@ const FAST_WAKE_RESET_NS: u64 = 25_000;
 /// Note: if the running process enters a non-preemptible long NIF/BIF/large-heap GC stretch while
 /// a local wake is deferred, waking a sleeping peer is bounded by the next `enqueue()` or
 /// `run_loop` pop after that stretch returns (urgent and off-scheduler enqueues are never deferred).
+#[cfg(not(target_arch = "wasm32"))]
 const OVERSUB_WAKE_AGE_NS: u64 = 200_000;
 
 /// Local run-queue depth at or above which an active scheduler immediately wakes a sleeping
 /// peer even while oversubscription backoff is active, preventing parallel fanout bursts
 /// (e.g. pub/sub fanout or multi-connection RPC waves) from serializing on a single core
 /// while still compacting small 2–3 process handoff bursts for [`OVERSUB_WAKE_AGE_NS`].
+#[cfg(not(target_arch = "wasm32"))]
 const OVERSUB_WAKE_LEN_THRESHOLD: usize = 4;
 
 /// Returns whether a local normal-priority backlog of `len` runnable processes on an already
@@ -328,6 +382,7 @@ const OVERSUB_WAKE_LEN_THRESHOLD: usize = 4;
 /// on active schedulers until the backlog has persisted for at least [`OVERSUB_WAKE_AGE_NS`]
 /// (failing open if `last_push_ns == 0`), while deeper bursts wake peers immediately.
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn should_wake_peer_for_local_backlog(
     len: usize,
     oversub_active: bool,
@@ -344,15 +399,18 @@ fn should_wake_peer_for_local_backlog(
 }
 /// Consecutive spin-misses after which a scheduler drops its effective spin budget to 0 until
 /// a spin-hit or a fast (`< FAST_WAKE_RESET_NS`) wakeup indicates uncontended cores.
+#[cfg(not(target_arch = "wasm32"))]
 const SPIN_MISS_CUTOFF: u8 = 3;
 /// A lone runnable process freshly queued on a *running* scheduler (it was just woken by the
 /// process running there, which is about to block or yield) is not stolen by idle peers for
 /// this long: the owner picks it up from its warm local queue instead of bouncing every
 /// message hop across cores (Go's `runnext` grace, BEAM's local run-queue affinity).
+#[cfg(not(target_arch = "wasm32"))]
 const STEAL_GRACE_NS: u64 = 10_000;
 /// Maximum consecutive in-place reduction-slice continuations for a lone runnable process
 /// before returning to `run_loop` (ensuring bounded latency for `pterm::reap()`, work-stealing
 /// checks, and periodic maintenance; note `spin_handoff` only targets sleeping schedulers).
+#[cfg(not(target_arch = "wasm32"))]
 const SOLO_YIELD_CONTINUE_CAP: u8 = 8;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
@@ -371,24 +429,40 @@ thread_local! {
 }
 
 /// Starts the runtime with `config` (no-op if already running). Returns the runtime.
-pub fn start(config: Config) -> &'static Runtime {
+pub fn start(#[cfg_attr(target_arch = "wasm32", allow(unused_variables))] config: Config) -> &'static Runtime {
     crate::port::ignore_sigpipe();
+    #[cfg(not(target_arch = "wasm32"))]
     let mut fresh = false;
     let rt = RT.get_or_init(|| {
-        crate::io_poller::enable_integrated_mode();
-        fresh = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::io_poller::enable_integrated_mode();
+            fresh = true;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let config = Config::default();
         let n = config.schedulers;
         Runtime {
             schedulers: (0..n).map(Scheduler::new).collect(),
+            #[cfg(not(target_arch = "wasm32"))]
             dirty_cpu: DirtyPool::new(false, config.dirty_cpu),
+            #[cfg(not(target_arch = "wasm32"))]
             dirty_io: DirtyPool::new(true, config.dirty_io),
             start: Instant::now(),
+            #[cfg(target_arch = "wasm32")]
+            step_time_ms: AtomicU64::new(0),
+            #[cfg(target_arch = "wasm32")]
+            user_processes: AtomicUsize::new(0),
             next_pid: AtomicU64::new(1),
             live_processes: AtomicUsize::new(0),
             spawned: AtomicU64::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             sleepers: AtomicUsize::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             spinners: AtomicUsize::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             oversub: OversubscriptionBackoff::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             urgent_total: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             registry: (0..REG_SHARDS)
@@ -399,6 +473,7 @@ pub fn start(config: Config) -> &'static Runtime {
             config,
         }
     });
+    #[cfg(not(target_arch = "wasm32"))]
     if fresh {
         for i in 0..rt.schedulers.len() {
             let h = crate::sys::thread::Builder::new()
@@ -432,11 +507,17 @@ pub fn new_ref_id() -> u64 {
 
 impl Runtime {
     pub fn now_ms(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        #[cfg(target_arch = "wasm32")]
+        return self.step_time_ms.load(Ordering::Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.start.elapsed().as_millis() as u64;
     }
     /// Nanoseconds since the runtime started (never 0 once running).
     pub fn now_ns(&self) -> u64 {
-        self.start.elapsed().as_nanos() as u64 + 1
+        #[cfg(target_arch = "wasm32")]
+        return self.now_ms().saturating_mul(1_000_000).saturating_add(1);
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.start.elapsed().as_nanos() as u64 + 1;
     }
     fn shard(&self, id: u64) -> &RwLock<ProcTable> {
         &self.registry[(id as usize) % REG_SHARDS]
@@ -637,6 +718,7 @@ pub fn registered() -> Vec<Eterm> {
 const WHEEL_SLOTS: usize = 1024;
 const WHEEL_WORDS: usize = WHEEL_SLOTS / u64::BITS as usize;
 const NO_TIMER: usize = usize::MAX;
+#[cfg(not(target_arch = "wasm32"))]
 const IDLE_HEAP_DELAY_MS: u64 = 500;
 
 struct TimerRef {
@@ -649,6 +731,7 @@ enum TimerKind {
     /// `receive ... after` of process `pid`, valid while its wait generation is `gen`.
     Recv { pid: u64, gen: u64 },
     /// A maintenance timer, which never delivers a user message.
+    #[cfg(not(target_arch = "wasm32"))]
     IdleHeap { pid: u64 },
     /// `send_after` / `start_timer`; dropped when the ref was cancelled.
     Send {
@@ -969,30 +1052,40 @@ pub struct Scheduler {
     rq: Mutex<RunQueues>,
     len: AtomicUsize,
     /// Queued `max` + `high` processes (checked by peers for priority stealing).
+    #[cfg(not(target_arch = "wasm32"))]
     urgent: AtomicUsize,
+    #[cfg(not(target_arch = "wasm32"))]
     sleeping: AtomicBool,
     /// True while this sleeping scheduler is parked inside `io_poller::poll_blocking()`
     /// rather than `crate::sys::thread::park()`, so `wake()` interrupts it via `break_netpoll()`.
+    #[cfg(not(target_arch = "wasm32"))]
     netpoller: AtomicBool,
     /// Set by [`wake_spinner`] together with unparking this scheduler: the wake-up also handed
     /// it one `Runtime::spinners` slot (it starts spinning instead of being counted again).
+    #[cfg(not(target_arch = "wasm32"))]
     spin_handoff: AtomicBool,
     /// A process is executing on this scheduler right now.
+    #[cfg(not(target_arch = "wasm32"))]
     running: AtomicBool,
     /// [`Runtime::now_ns`] of the last push onto this run queue.
+    #[cfg(not(target_arch = "wasm32"))]
     last_push_ns: AtomicU64,
     /// [`Runtime::now_ns`] deadline until which this scheduler skips idle spinning after
     /// detecting OS preemption / CPU oversubscription.
+    #[cfg(not(target_arch = "wasm32"))]
     spin_backoff_until_ns: AtomicU64,
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     spin_loop_entries: AtomicUsize,
     /// [`Runtime::now_ns`] stamped by `wake()` / `wake_as_spinner()` immediately before
     /// `unpark()`; read by the woken scheduler on return from `park()` to detect OS runqueue
     /// oversubscription without any extra syscall.
+    #[cfg(not(target_arch = "wasm32"))]
     wake_sent_ns: AtomicU64,
     /// Set by `enqueue()` when oversubscription compaction suppressed a local peer wakeup, so
     /// `run_loop` only re-checks backlog age on the pop path when a wake was actually deferred.
+    #[cfg(not(target_arch = "wasm32"))]
     wake_deferred: AtomicBool,
+    #[cfg(not(target_arch = "wasm32"))]
     thread: OnceLock<Thread>,
     timers: Mutex<TimerWheel>,
     /// Cached earliest deadline in `timers` (clamped to `< NO_TIMER_DEADLINE`), or
@@ -1034,6 +1127,7 @@ impl Drop for TimersGuard<'_> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(not(target_arch = "wasm32"))]
 enum IdlePeerState {
     WorkAvailable,
     Grace(u64),
@@ -1041,6 +1135,7 @@ enum IdlePeerState {
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn classify_peer(
     len: usize,
     urgent: usize,
@@ -1065,6 +1160,7 @@ fn classify_peer(
 /// Computes the adaptive per-scheduler spin budget (ns) given the configured `base_spin_ns`
 /// and the number of consecutive spin-misses since the last spin-hit or fast wakeup.
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn effective_spin_budget_ns(base_spin_ns: u64, consecutive_misses: u8) -> u64 {
     if base_spin_ns == 0 || consecutive_misses >= SPIN_MISS_CUTOFF {
         return 0;
@@ -1075,6 +1171,7 @@ fn effective_spin_budget_ns(base_spin_ns: u64, consecutive_misses: u8) -> u64 {
 /// Returns `true` when the scheduler must bypass idle spinning (including dirty-CPU
 /// handoff spin) and park directly.
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn should_skip_idle_spin(
     config_spin_ns: u64,
     now_ns: u64,
@@ -1093,6 +1190,7 @@ fn should_skip_idle_spin(
 /// Returns `None` when no timer, peer locality grace, or deferred large-block release is pending
 /// (allowing an indefinite event-driven `crate::sys::thread::park()` with zero periodic polling).
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn compute_idle_park_wait(
     now_ms: u64,
     next_timer_ms: Option<u64>,
@@ -1117,17 +1215,27 @@ impl Scheduler {
             id,
             rq: Mutex::new(RunQueues::default()),
             len: AtomicUsize::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             urgent: AtomicUsize::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             sleeping: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             netpoller: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             spin_handoff: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             running: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             last_push_ns: AtomicU64::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             spin_backoff_until_ns: AtomicU64::new(0),
-            #[cfg(test)]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             spin_loop_entries: AtomicUsize::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             wake_sent_ns: AtomicU64::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             wake_deferred: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             thread: OnceLock::new(),
             timers: Mutex::new(TimerWheel::new()),
             next_timer_deadline: AtomicU64::new(NO_TIMER_DEADLINE),
@@ -1144,6 +1252,7 @@ impl Scheduler {
         pending.push(control);
         self.controls_pending.store(true, Ordering::SeqCst);
         drop(pending);
+        #[cfg(not(target_arch = "wasm32"))]
         self.wake();
     }
 
@@ -1166,10 +1275,12 @@ impl Scheduler {
         rq.q[prio].push_back(pr);
         // Publish `last_push_ns` with `Release` before incrementing `len` (`SeqCst`) so any peer
         // observing `len == 1` in `idle_peer_state` sees the matching push timestamp.
+        #[cfg(not(target_arch = "wasm32"))]
         if self.len.load(Ordering::Relaxed) == 0 && self.running.load(Ordering::Relaxed) {
             self.last_push_ns
                 .store(runtime().now_ns(), Ordering::Release);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if prio <= 1 {
             self.urgent.fetch_add(1, Ordering::SeqCst);
             runtime().urgent_total.fetch_add(1, Ordering::Release);
@@ -1198,6 +1309,7 @@ impl Scheduler {
         let pr = rq.q[pick].pop_front();
         if pr.is_some() {
             self.len.fetch_sub(1, Ordering::SeqCst);
+            #[cfg(not(target_arch = "wasm32"))]
             if pick <= 1 {
                 self.urgent.fetch_sub(1, Ordering::SeqCst);
                 runtime().urgent_total.fetch_sub(1, Ordering::Release);
@@ -1208,6 +1320,7 @@ impl Scheduler {
 
     /// Steals from peers: `urgent_only` takes one queued max/high process; otherwise half of
     /// the victim's highest non-empty queue.
+    #[cfg(not(target_arch = "wasm32"))]
     fn steal(&self, rt: &Runtime, urgent_only: bool) -> Option<ProcRef> {
         let n = rt.schedulers.len();
         for k in 1..n {
@@ -1219,6 +1332,7 @@ impl Scheduler {
         None
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn steal_from(&self, v: &Scheduler, rt: &Runtime, urgent_only: bool) -> Option<ProcRef> {
         let has = if urgent_only {
             v.urgent.load(Ordering::Relaxed) > 0
@@ -1291,6 +1405,7 @@ impl Scheduler {
     /// process that its own (busy) scheduler has not picked up within [`STEAL_GRACE_NS`] or
     /// that sits on a scheduler not running anything (parked or about to pop it).
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn stealable(&self, rt: &Runtime) -> bool {
         match self.len.load(Ordering::Relaxed) {
             0 => false,
@@ -1310,6 +1425,7 @@ impl Scheduler {
     /// Timestamp-reusing variant of [`Self::stealable`] for [`Self::spin_for_work`], avoiding
     /// per-peer `clock_gettime` vDSO calls on every spin iteration.
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn stealable_at(&self, now_ns: u64) -> bool {
         match self.len.load(Ordering::Relaxed) {
             0 => false,
@@ -1326,6 +1442,7 @@ impl Scheduler {
     /// Single-snapshot classification of local + peer work before parking. Using one `now_ns`
     /// and `SeqCst` loads guarantees a peer with `len > 0` can never slip between a
     /// `work_available` check and a separate `grace_left` check into an indefinite `park()`.
+    #[cfg(not(target_arch = "wasm32"))]
     fn idle_peer_state(&self, rt: &Runtime, now_ns: u64) -> IdlePeerState {
         if self.len.load(Ordering::SeqCst) > 0 || self.controls_pending.load(Ordering::SeqCst) {
             return IdlePeerState::WorkAvailable;
@@ -1360,6 +1477,7 @@ impl Scheduler {
     }
 
     /// Work this scheduler could run now: its own queue or stealable work on a peer.
+    #[cfg(not(target_arch = "wasm32"))]
     fn work_available(&self, rt: &Runtime) -> bool {
         if self.len.load(Ordering::SeqCst) > 0 || self.controls_pending.load(Ordering::SeqCst) {
             return true;
@@ -1370,6 +1488,7 @@ impl Scheduler {
     }
 
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn work_available_at(&self, rt: &Runtime, now_ns: u64) -> bool {
         if self.len.load(Ordering::Acquire) > 0 || self.controls_pending.load(Ordering::Acquire) {
             return true;
@@ -1379,6 +1498,7 @@ impl Scheduler {
             .any(|s| !std::ptr::eq(s, self) && s.stealable_at(now_ns))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn wake(&self) -> bool {
         // Claim the sleeping -> awake transition once so concurrent enqueues do not issue
         // redundant futex(FUTEX_WAKE) syscalls for the same parked scheduler.
@@ -1403,6 +1523,7 @@ impl Scheduler {
     /// Like [`Scheduler::wake`], but the woken scheduler inherits a spinner slot the caller
     /// already counted in `Runtime::spinners`. The flag is published before the unpark, so the
     /// thread observes it on its next pass through the loop at the latest.
+    #[cfg(not(target_arch = "wasm32"))]
     fn wake_as_spinner(&self) -> bool {
         if self
             .sleeping
@@ -1448,11 +1569,13 @@ impl Scheduler {
             order: 0,
         });
         drop(wheel);
+        #[cfg(not(target_arch = "wasm32"))]
         if SCHED_ID.with(|s| s.get()) != self.id {
             self.wake();
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn add_idle_heap_timer(&self, deadline: u64, pid: u64) {
         let mut wheel = self.lock_timers();
         wheel.insert(Timer {
@@ -1486,6 +1609,7 @@ impl Scheduler {
                 },
             );
         drop(wheel);
+        #[cfg(not(target_arch = "wasm32"))]
         self.wake();
     }
 
@@ -1522,6 +1646,7 @@ impl Scheduler {
                         }
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 TimerKind::IdleHeap { pid } => {
                     if let Some(pr) = lookup(pid) {
                         self.collect_waiting_heap(pr, now);
@@ -1542,6 +1667,7 @@ impl Scheduler {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn collect_waiting_heap(&self, pr: ProcRef, now: u64) {
         let deadline = pr.sh.idle_heap_deadline.load(Ordering::Acquire);
         if deadline == 0 {
@@ -1591,6 +1717,7 @@ impl Scheduler {
         (d != NO_TIMER_DEADLINE).then_some(d)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn run_loop(&self) {
         crate::os_signals::block_on_scheduler().expect("block scheduler signals");
         // Publish thread handle before any `sleeping = true` / `park()` so an early wake can
@@ -1823,6 +1950,7 @@ impl Scheduler {
     }
 
     #[cfg(test)]
+    #[cfg(not(target_arch = "wasm32"))]
     fn spin_for_work(&self, rt: &Runtime, spinning: &mut bool, spin_deadline_ns: &mut u64) -> bool {
         self.spin_for_work_budget(rt, spinning, spin_deadline_ns, rt.config.spin_ns)
             == SpinOutcome::FoundWork
@@ -1843,6 +1971,7 @@ impl Scheduler {
     /// a cooperative `yield_phase` step (including on the `FoundWork` hit exit) jumps by
     /// `> YIELD_CONTENTION_THRESHOLD_NS`, spinning activates the runtime-wide
     /// `SPIN_BACKOFF_COOLDOWN_NS` cooldown (and aborts spinning on miss).
+    #[cfg(not(target_arch = "wasm32"))]
     fn spin_for_work_budget(
         &self,
         rt: &Runtime,
@@ -1854,12 +1983,14 @@ impl Scheduler {
     }
 
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn latch_spin_backoff(&self, rt: &Runtime, cur: u64) {
         self.spin_backoff_until_ns
             .store(cur + SPIN_BACKOFF_COOLDOWN_NS, Ordering::Relaxed);
         rt.oversub.note_oversubscription(cur);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn spin_for_work_budget_clock(
         &self,
         rt: &Runtime,
@@ -1880,6 +2011,7 @@ impl Scheduler {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(not(target_arch = "wasm32"))]
     fn spin_for_work_budget_clock_with(
         &self,
         rt: &Runtime,
@@ -2060,13 +2192,14 @@ impl Scheduler {
     /// hands the search on (Go's `resetspinning`): if more work is still queued or stealable,
     /// it wakes one parked peer as the new spinner, so parallelism ramps up one wake at a time
     /// while there is a backlog instead of one wake per enqueue.
+    #[cfg(not(target_arch = "wasm32"))]
     fn stop_spinning(&self, rt: &Runtime) {
         if rt.spinners.fetch_sub(1, Ordering::SeqCst) == 1 && self.work_available(rt) {
             wake_spinner(rt);
         }
     }
 
-    fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
+    fn prepare_slice(&self, pr: ProcRef) -> Option<ProcRef> {
         let cell: &ProcCell = &pr;
         cell.sh.state.store(ST_RUNNING, Ordering::SeqCst);
         cell.sh.home.store(self.id, Ordering::Relaxed);
@@ -2075,10 +2208,11 @@ impl Scheduler {
         if p.literal_sweep_requested && p.pending_exit.is_none() {
             crate::gc::sweep_at_suspend(p);
         }
-        if p.pending_exit.is_some() && !(p.is_rust_native() && p.started) {
+        let needs_unwind = cfg!(not(target_arch = "wasm32")) && p.is_rust_native() && p.started;
+        if p.pending_exit.is_some() && !needs_unwind {
             let r = p.pending_exit.take().expect("pending exit");
             finalize(pr, r);
-            return;
+            return None;
         }
         if p.pending_exit.is_none()
             && p.trap.is_none()
@@ -2089,24 +2223,32 @@ impl Scheduler {
             for task in std::mem::take(&mut p.system_tasks) {
                 task.run(Some(p));
             }
-            if !(p.is_rust_native() && p.started) {
+            if !needs_unwind {
                 if let Some(reason) = p.pending_exit.take() {
                     finalize(pr, reason);
-                    return;
+                    return None;
                 }
             }
         }
         if !p.suspended_by.is_empty() && p.pending_exit.is_none() {
             park_process(pr, false, None);
-            return;
+            return None;
         }
         if p.hibernating {
             if p.mbox.is_empty() {
                 park_process(pr, false, None);
-                return;
+                return None;
             }
             p.hibernating = false;
         }
+        Some(pr)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
+        let Some(pr) = self.prepare_slice(pr) else { return };
+        let cell: &ProcCell = &pr;
+        let p = unsafe { cell.proc_mut() };
         let rt = runtime();
         let mut solo_continuations = 0u8;
         loop {
@@ -2135,7 +2277,7 @@ impl Scheduler {
             }
             break;
         }
-        after_switch_out(pr, false);
+        after_switch_out(pr, false, abi::CONTEXT_REDS);
     }
 
     /// Returns `true` when a process that just yielded on reduction exhaustion (`Y_YIELD`) is
@@ -2143,6 +2285,7 @@ impl Scheduler {
     /// timers, or integrated netpoller busy-poll demand, so it can refill its reduction budget
     /// in place without a `run_loop` roundtrip.
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn can_continue_solo_yield(&self, rt: &Runtime, cell: &ProcCell, p: &Process) -> bool {
         self.can_continue_solo_yield_inner(
             rt,
@@ -2154,6 +2297,7 @@ impl Scheduler {
     }
 
     #[inline]
+    #[cfg(not(target_arch = "wasm32"))]
     fn can_continue_solo_yield_inner(
         &self,
         rt: &Runtime,
@@ -2181,6 +2325,7 @@ impl Scheduler {
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn check_stack_overflow(p: &Process) {
     if let Some(s) = &p.stack {
         if !s.sp_ok(p.switch_sp()) {
@@ -2194,16 +2339,23 @@ fn check_stack_overflow(p: &Process) {
     }
 }
 
+fn reductions_used(p: &Process, budget: i64) -> u64 {
+    budget.saturating_sub(p.ctx.reds_left).max(0) as u64
+}
+
 /// Handles a process that just switched out (normal or dirty scheduler).
-fn after_switch_out(pr: ProcRef, on_dirty: bool) {
+fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     let p = unsafe { pr.proc_mut() };
+    #[cfg(not(target_arch = "wasm32"))]
     check_stack_overflow(p);
-    p.reductions += (abi::CONTEXT_REDS - p.ctx.reds_left).max(0) as u64;
+    p.reductions += reductions_used(p, budget);
     match p.yield_reason {
         Y_EXIT => {
             // A compiled entry that returned THE_NON_VALUE propagated an uncaught exception.
-            let uncaught = matches!(p.entry, Entry::Compiled(_))
-                && p.ret_val == abi::TERM_THE_NON_VALUE
+            let compiled = matches!(p.entry, Entry::Compiled(_));
+            #[cfg(target_arch = "wasm32")]
+            let compiled = compiled || matches!(p.entry, Entry::Boot(_));
+            let uncaught = compiled && p.ret_val == abi::TERM_THE_NON_VALUE
                 && p.ctx.exc_class != abi::EXC_NONE;
             let r = p
                 .exit_reason
@@ -2228,6 +2380,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             }
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();
+            #[cfg(not(target_arch = "wasm32"))]
             if !on_dirty && !exiting && crate::gc::idle_heap_gc_candidate(p) {
                 let deadline = runtime().now_ms() + IDLE_HEAP_DELAY_MS;
                 // Waiting again can extend an armed timer without adding a duplicate.
@@ -2235,6 +2388,16 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
                     current_scheduler(p).add_idle_heap_timer(deadline, p.id);
                 }
             }
+            #[cfg(target_arch = "wasm32")]
+            if !exiting {
+                if crate::gc::idle_heap_gc_candidate(p) {
+                    crate::gc::collect_idle_heap(p);
+                } else if p.gc_wanted() {
+                    crate::gc::collect_at_suspend(p, false);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let exiting = p.pending_exit.is_some();
             park_process(pr, exiting, timer);
         }
         Y_HIBERNATE => {
@@ -2242,6 +2405,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             let runnable = !p.mbox.is_empty() || p.pending_exit.is_some();
             park_process(pr, runnable, None);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         Y_DIRTY => {
             let io = p.dirty.as_ref().is_some_and(|call| call.io);
             enqueue_dirty_process(pr, io);
@@ -2253,8 +2417,13 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             // never allocates itself would never reach `beamrt_gc_alloc`: its garbage would
             // pile up for the whole loop. A reduction yield is a mapped safepoint, so collect
             // there when the heap asks for it (ERTS likewise collects at schedule-out).
-            if !on_dirty && p.yield_reason == Y_YIELD && p.gc_wanted() {
-                crate::gc::collect_at_suspend(p, false);
+            if !on_dirty && p.yield_reason == Y_YIELD {
+                let collect = p.gc_wanted();
+                #[cfg(target_arch = "wasm32")]
+                let collect = collect || crate::wasm::stress_gc();
+                if collect {
+                    crate::gc::collect_at_suspend(p, false);
+                }
             }
             pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
             enqueue(pr);
@@ -2277,15 +2446,28 @@ fn park_process(pr: ProcRef, runnable: bool, timer: Option<u64>) {
 }
 
 fn reset_hibernating_process(p: &mut Process) {
+    #[cfg(not(target_arch = "wasm32"))]
     let Entry::Compiled(entry) = p.entry else {
         unreachable!("a native process cannot hibernate");
     };
-    let ctx = p.ctx_ptr();
-    if let Some(stack) = &p.stack {
-        // The process has switched out and does not resume the abandoned stack.
-        let sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
-        p.ctx.set_stack_limit(((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64);
-        p.set_switch_sp(sp);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ctx = p.ctx_ptr();
+        if let Some(stack) = &p.stack {
+            // The process has switched out and does not resume the abandoned stack.
+            let sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
+            p.ctx.set_stack_limit(((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64);
+            p.set_switch_sp(sp);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        drop(p.stack.take());
+        p.set_stack_lo(0);
+        p.set_stack_hi(0);
+        p.ctx.set_stack_limit(core::ptr::null_mut());
+        p.wasm.reset();
+        p.release_wasm_x_extra();
     }
     p.ctx.set_saved_pc(0);
     p.ctx.set_saved_sp(0);
@@ -2310,6 +2492,12 @@ fn reset_hibernating_process(p: &mut Process) {
 }
 
 /// Makes `pr` runnable on the current scheduler (or its home when called off-scheduler).
+#[cfg(target_arch = "wasm32")]
+pub fn enqueue(pr: ProcRef) {
+    runtime().schedulers[0].push(pr);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn enqueue(pr: ProcRef) {
     let rt = runtime();
     let cur = SCHED_ID.with(|s| s.get());
@@ -2364,6 +2552,7 @@ pub fn enqueue(pr: ProcRef) {
 /// reads `spinners`/`sleepers`; a spinner releases its slot (`SeqCst`) and a parking scheduler
 /// bumps `sleepers` and publishes `sleeping` before re-checking `work_available` — whichever
 /// side comes second in the total order sees the other's write.
+#[cfg(not(target_arch = "wasm32"))]
 fn wake_spinner(rt: &Runtime) {
     if rt.sleepers.load(Ordering::SeqCst) == 0 || rt.spinners.load(Ordering::SeqCst) != 0 {
         return;
@@ -2392,6 +2581,7 @@ fn wake_spinner(rt: &Runtime) {
 
 /// Wakes one sleeping normal scheduler (if any) so it can pick up the integrated
 /// netpoller role after an external non-scheduler thread arms an I/O watch or timer.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn wake_for_netpoll() {
     let Some(rt) = RT.get() else {
         return;
@@ -2442,6 +2632,7 @@ pub(crate) fn on_normal_scheduler() -> bool {
 // Dirty schedulers
 // ------------------------------------------------------------------------------------------
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DirtyPool {
     pub io: bool,
     queue: crate::dirty::DirtyQueue<ProcRef>,
@@ -2457,6 +2648,7 @@ pub struct DirtyPool {
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl DirtyPool {
     fn new(io: bool, threads: usize) -> Self {
         DirtyPool {
@@ -2501,20 +2693,24 @@ impl DirtyPool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct InFlightGuard<'a>(&'a AtomicUsize);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for InFlightGuard<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn enqueue_dirty_process(pr: ProcRef, io: bool) {
     let rt = runtime();
     let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
     pool.push(pr, rt.now_ns());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_dirty_thread(io: bool, i: usize) {
     let name = format!("beamrt-dirty-{}-{i}", if io { "io" } else { "cpu" });
     crate::sys::thread::Builder::new()
@@ -2538,7 +2734,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 p.ctx.set_scheduler_ptr(core::ptr::null_mut());
                 p.yield_reason = Y_NONE;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
-                after_switch_out(pr, true);
+                after_switch_out(pr, true, abi::CONTEXT_REDS);
                 drop(_in_flight);
                 pool.wall_time[i].end();
             }
@@ -2548,6 +2744,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
 
 /// Implementation detail of [`run_dirty`]: executes the pending dirty call (on the dirty
 /// thread's OS stack via the `beamrt_rt_dirty_exec` thunk).
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn dirty_exec_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     if let Some(mut call) = p.dirty.take() {
@@ -2564,10 +2761,17 @@ extern "C" fn dirty_exec_impl(ctx: *mut ProcessCtx) -> u64 {
 /// Runs a dirty process job. Native callers enter on the process stack so
 /// the dedicated pool can migrate the caller out and back.
 pub fn run_dirty(p: &mut Process, io: bool, f: Box<dyn FnOnce(&mut Process) -> u64 + Send>) -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = io;
+        f(p)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     dispatch_dirty_process(p, DirtyCall { io, f, result: 0 })
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_dirty_process(p: &mut Process, call: DirtyCall) -> u64 {
     p.dirty = Some(call);
     p.yield_reason = Y_DIRTY;
@@ -2581,6 +2785,7 @@ fn dispatch_dirty_process(p: &mut Process, call: DirtyCall) -> u64 {
     r
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// Internal: runs the pending dirty call on the current (dirty) scheduler's OS stack.
     beamrt_rt_dirty_exec => dirty_exec_impl; (ctx: *mut ProcessCtx)
@@ -2639,6 +2844,7 @@ pub struct Spawned {
     pub monitor: Option<Eterm>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn rust_entry(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let f = match &mut p.entry {
@@ -2673,6 +2879,7 @@ fn make_process(
 ) -> (ProcRef, Option<Eterm>) {
     let rt = runtime();
     let id = rt.next_pid.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(target_arch = "wasm32"))]
     let code = match &entry {
         Entry::Compiled(c) => *c,
         Entry::Rust(_) => rust_entry as *const () as usize,
@@ -2700,8 +2907,15 @@ fn make_process(
         },
     });
     let p = unsafe { cell.proc_mut() };
-    let ctx = p.ctx_ptr();
-    p.set_switch_sp(unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) });
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ctx = p.ctx_ptr();
+        p.set_switch_sp(unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) });
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        p.wasm.reserve = opts.stack_reserve;
+    }
     p.trap_exit = opts.trap_exit;
     p.mbox.set_data(opts.message_queue_data);
     if let Some(call) = opts.initial_call {
@@ -2760,6 +2974,10 @@ fn make_process(
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, cell.clone());
     rt.live_processes.fetch_add(1, Ordering::Relaxed);
+    #[cfg(target_arch = "wasm32")]
+    if !opts.system {
+        rt.user_processes.fetch_add(1, Ordering::Relaxed);
+    }
     rt.spawned.fetch_add(1, Ordering::Relaxed);
     if let Some(n) = opts.name {
         register_name(n, Eterm::from_pid(id));
@@ -2782,6 +3000,7 @@ pub(crate) fn spawn_user_io() -> Eterm {
 }
 
 /// Spawns a Rust-native process.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_rust(
     f: impl FnOnce(&mut Proc) + Send + 'static,
     opts: SpawnOpts,
@@ -2790,6 +3009,7 @@ pub fn spawn_rust(
     spawn_rust_ex(Box::new(f), opts, parent).pid
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_rust_ex(
     f: Box<dyn FnOnce(&mut Proc) + Send + 'static>,
     opts: SpawnOpts,
@@ -3005,13 +3225,16 @@ fn send_untraced(
 }
 
 fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> Result<(), BadDest> {
-    if EXT_SEND.get().is_some_and(|f| f(dest, msg))
-        || crate::dist::control::send_remote(sender, dest, msg)
-    {
-        Ok(())
-    } else {
-        Err(BadDest)
+    if EXT_SEND.get().is_some_and(|f| f(dest, msg)) {
+        return Ok(());
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = sender;
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::dist::control::send_remote(sender, dest, msg) {
+        return Ok(());
+    }
+    Err(BadDest)
 }
 
 /// Pushes `sig` to local process `id` under its registry shard read lock without
@@ -3114,6 +3337,7 @@ pub fn send_external(dest: Eterm, build: impl FnOnce(&mut HeapFrag) -> Eterm) {
 /// `HeapFrag` or touching `SignalQueue`, whenever `p` uses on-heap mailbox data and has
 /// no queued inbound signals ahead of this message. Returns `false` if the caller must
 /// fall back to [`send_external`].
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn try_deliver_self_direct(
     p: &mut Process,
     build: impl FnOnce(&mut Process) -> Eterm,
@@ -3131,6 +3355,7 @@ pub(crate) fn try_deliver_self_direct(
 }
 
 /// Delivers a batch of ordinary messages sharing one `HeapFrag` to `dest` as a single signal.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn deliver_owned_batch(dest: Eterm, frag: HeapFrag, terms: Vec<Eterm>) {
     if terms.is_empty() {
         return;
@@ -3190,6 +3415,7 @@ impl TestProcGuard {
         Self { id, cell }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn pid(&self) -> Eterm {
         Eterm::from_pid(self.id)
     }
@@ -3295,6 +3521,7 @@ pub(crate) fn port_down(pid: Eterm, reference: u64, port: Eterm, reason: Eterm) 
     send_monitor_down(pid, reference, port, reason, false);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn demonitor_from_port(pid: Eterm, port: Eterm, ref_id: u64) {
     deliver_to_pid(
         pid.pid_id(),
@@ -3841,6 +4068,8 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
                 let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 p.recv_timer = Some(g);
                 let deadline = runtime().now_ms().saturating_add(timeout);
+                #[cfg(target_arch = "wasm32")]
+                let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
                 p.recv_timer_deadline = deadline;
                 current_scheduler(p).add_recv_timer(deadline, p.id, g);
             }
@@ -3871,6 +4100,9 @@ pub(crate) fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm
             .contains_key(&tref),
         "send_after_with_id called with duplicate tref {tref}"
     );
+    #[cfg(target_arch = "wasm32")]
+    let deadline = rt.now_ms().saturating_add(ms).min(NO_TIMER_DEADLINE - 1);
+    #[cfg(not(target_arch = "wasm32"))]
     let deadline = rt.now_ms() + ms;
     let cur = SCHED_ID.with(|s| s.get());
     let idx = if cur < rt.schedulers.len() {
@@ -3930,11 +4162,13 @@ pub(crate) fn exit_helper(p: &mut Process) -> u64 {
 }
 
 /// Terminates a stackful Rust `Proc` body and runs its destructors.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn die_now(p: &mut Process) -> ! {
     mark_exit(p);
     leave_process_stack(p)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn leave_process_stack(p: &mut Process) -> ! {
     let sp = asm_ctx::current_sp();
     if matches!(p.entry, Entry::Rust(_)) && sp >= p.stack_lo() && sp < p.stack_hi() {
@@ -3954,6 +4188,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     pr.sh.alive.store(false, Ordering::SeqCst);
     // Cancel driver's pending operations before other watchers see DOWN and
     // can start a replacement acceptor.
+    #[cfg(not(target_arch = "wasm32"))]
     for monitor in &p.monitors {
         if let &MonEntry::In { ref_id, watcher, .. } = monitor {
             if watcher.is_local_port() {
@@ -3993,6 +4228,12 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         // `collector` right after the previous one unregistered it and exited).
         unregister_name_of(n, me);
     }
+    // Publish ETS deletion or ownership transfer before link exits and DOWN.
+    // A watcher can act on either signal on another scheduler immediately.
+    for (heir, msg) in crate::ets::on_process_exit(me.0) {
+        let m = msg.term();
+        send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(m, f));
+    }
     let r = reason.term;
     for l in std::mem::take(&mut p.links) {
         send_exit(me, l.peer, r, true);
@@ -4026,15 +4267,12 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }
     let sigs = pr.sh.inbound.take_all();
     answer_dead_signals(p.id, sigs);
-    // ETS tables owned by the process are deleted or handed to their heir.
-    for (heir, msg) in crate::ets::on_process_exit(me.0) {
-        let m = msg.term();
-        send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(m, f));
-    }
     for port in std::mem::take(&mut p.ports) {
         crate::port::owner_exited(Eterm::from_port(port), me, r);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     crate::net::prim_socket::owner_exited(me);
+    #[cfg(not(target_arch = "wasm32"))]
     crate::dist::control::owner_exited(me, r);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
     p.dict.clear();
@@ -4054,8 +4292,18 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }
     p.set_stack_lo(0);
     p.set_stack_hi(0);
+    #[cfg(target_arch = "wasm32")]
+    p.release_wasm_x_extra();
     rt.live_processes.fetch_sub(1, Ordering::Relaxed);
+    #[cfg(not(target_arch = "wasm32"))]
     USER_EXIT.ring();
+    #[cfg(target_arch = "wasm32")]
+    {
+        if !pr.sh.system.load(Ordering::Relaxed) {
+            rt.user_processes.fetch_sub(1, Ordering::Relaxed);
+        }
+        crate::wasm::process_exited(p.id, reason.term);
+    }
     if let Some(tx) = EXIT_WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -4071,6 +4319,7 @@ static EXIT_WAITERS: std::sync::LazyLock<ExitWaiters> =
 
 /// Spawns a Rust-native process and blocks the calling OS thread until it exits;
 /// returns its exit reason.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_and_wait(f: impl FnOnce(&mut Proc) + Send + 'static, opts: SpawnOpts) -> OwnedTerm {
     let (tx, rx) = std::sync::mpsc::channel();
     let (cell, _) = make_process(Entry::Rust(Some(Box::new(f))), &opts, None);
@@ -4101,6 +4350,7 @@ pub fn wait_exit_channel(pid: Eterm) -> Option<std::sync::mpsc::Receiver<OwnedTe
 }
 
 /// Spawns compiled code and waits for it (entry point / tests).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) -> OwnedTerm {
     let (tx, rx) = std::sync::mpsc::channel();
     let (cell, _) = make_process(Entry::Compiled(entry), &opts, None);
@@ -4116,12 +4366,18 @@ pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) ->
 /// Marks `pid` as a runtime-internal system process (see [`Shared::system`]).
 pub fn set_system_process(pid: Eterm) {
     if let Some(c) = lookup(pid.pid_id()) {
+        #[cfg(not(target_arch = "wasm32"))]
         c.sh.system.store(true, Ordering::SeqCst);
+        #[cfg(target_arch = "wasm32")]
+        if !c.sh.system.swap(true, Ordering::SeqCst) {
+            runtime().user_processes.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
 /// What the non-system processes are doing (see [`wait_user_processes`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(not(target_arch = "wasm32"))]
 enum UserState {
     /// No non-system process is alive.
     Done,
@@ -4132,6 +4388,7 @@ enum UserState {
 }
 
 /// A timer that can still fire into a live receive or deliver a message.
+#[cfg(not(target_arch = "wasm32"))]
 fn live_timer_pending(rt: &Runtime) -> bool {
     let mut recv: Vec<(u64, u64)> = Vec::new();
     let mut send: Vec<u64> = Vec::new();
@@ -4161,6 +4418,7 @@ fn live_timer_pending(rt: &Runtime) -> bool {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn user_state(rt: &Runtime) -> UserState {
     let mut any = false;
     let mut all_blocked = true;
@@ -4189,6 +4447,7 @@ fn user_state(rt: &Runtime) -> UserState {
 }
 
 /// Activity fingerprint: changes whenever any process runs, is spawned or exits.
+#[cfg(not(target_arch = "wasm32"))]
 fn activity(rt: &Runtime) -> (u64, u64, usize) {
     (
         total_context_switches(),
@@ -4203,6 +4462,7 @@ fn activity(rt: &Runtime) -> (u64, u64, usize) {
 /// process calls `halt(0)`). Returns when no non-system process is left, or when all of
 /// them are blocked in `receive` with nothing left that could ever wake them (where `erl`
 /// would hang forever, a beamc executable exits); `erlang:halt/0,1` exits directly.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wait_user_processes() {
     let rt = runtime();
     let mut quiet_since: Option<(u64, u64, usize)> = None;
@@ -4229,6 +4489,7 @@ pub fn wait_user_processes() {
 }
 
 /// Wakes [`wait_user_processes`] when a process exits.
+#[cfg(not(target_arch = "wasm32"))]
 struct ExitBell {
     /// Someone waits (process exits only take the lock then).
     armed: AtomicBool,
@@ -4236,6 +4497,7 @@ struct ExitBell {
     cv: Condvar,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ExitBell {
     #[inline]
     fn ring(&self) {
@@ -4255,6 +4517,7 @@ impl ExitBell {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 static USER_EXIT: ExitBell = ExitBell {
     armed: AtomicBool::new(false),
     m: Mutex::new(0),
@@ -4270,7 +4533,7 @@ pub fn total_context_switches() -> u64 {
         .sum()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -5699,8 +5962,8 @@ mod tests {
 
         let blob = RcBinary::from_static(&[7; 128]);
         unsafe {
-            DESTROY.set((*blob).hdr.destroy).unwrap();
-            (*blob).hdr.destroy = count_destroy;
+            DESTROY.set(crate::abi_slot::unpack(&(*blob).hdr.destroy)).unwrap();
+            (*blob).hdr.destroy = crate::abi_slot::pack(count_destroy as unsafe fn(*mut OffHeapHeader));
         }
         let mut source = HeapFrag::new();
         let binary = heap::make_refc_binary(&mut source, blob, 96);

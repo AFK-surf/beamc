@@ -18,7 +18,7 @@ impl Request {
         Self(Box::new(action))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn noop() -> Self {
         Self::new(|_| {})
     }
@@ -453,12 +453,16 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         "heap_size" => heap::make_int(out, process.heap.young.words() as i64),
         "min_bin_vheap_size" => heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
         "stack_size" => {
-            let sp = if process.ctx.saved_sp() == 0 {
+            let sp = process.ctx.saved_sp();
+            #[cfg(not(target_arch = "wasm32"))]
+            let bytes = process.stack_hi().saturating_sub(if sp == 0 {
                 process.switch_sp()
             } else {
-                process.ctx.saved_sp()
-            };
-            heap::make_int(out, (process.stack_hi().saturating_sub(sp) / 8) as i64)
+                sp
+            });
+            #[cfg(target_arch = "wasm32")]
+            let bytes = process.stack.as_ref().map_or(0, |stack| stack.live_bytes(sp));
+            heap::make_int(out, (bytes / 8) as i64)
         }
         "reductions" => heap::make_int_i128(out, i128::from(process.reductions)),
         "max_heap_size" => process.max_heap.as_map(out),

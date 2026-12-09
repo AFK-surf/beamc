@@ -469,15 +469,22 @@ fn matches_otp_29_1_2_on_supported_paths() {
         D = erlang:trace_delivered(self()),
         Delivered = receive {trace_delivered,This,D} when This =:= self() -> true after 5000 -> false end,
         {ok, Drivers} = erl_ddll:loaded_drivers(),
-        io:format("S4=~w~n",[[
+        % beamrt implements OTP's no-DTrace behavior. DTrace-enabled reference
+        % builds such as Homebrew OTP use a different tag data contract.
+        Tags = case erlang:system_info(dynamic_trace) of
+            none ->
+                [erlang:dt_get_tag(),erlang:dt_get_tag_data(),erlang:dt_put_tag(x),
+                 erlang:dt_spread_tag(false),erlang:dt_restore_tag(true),
+                 erlang:dt_append_vm_tag_data([tag]),erlang:dt_prepend_vm_tag_data([tag])];
+            _ -> [undefined,undefined,undefined,true,true,[tag],[tag]]
+        end,
+        io:format("S4=~w\n",[[
           erts_debug:flat_size(T),erts_debug:size_shared(T),erts_debug:same(T,C),
           erts_debug:same(element(1,C),element(2,C)),
           binary_to_integer(erts_debug:unaligned_bitstring(<<"-71">>,5)),
           erts_debug:dist_ext_to_term({cached},<<131,82,0>>),
-          Disabled,Prev,Enabled,Re,Status,Restore,Seq0,Old,P,Seq1,Delivered,
-          erlang:dt_get_tag(),erlang:dt_get_tag_data(),erlang:dt_put_tag(x),
-          erlang:dt_spread_tag(false),erlang:dt_restore_tag(true),
-          erlang:dt_append_vm_tag_data([tag]),erlang:dt_prepend_vm_tag_data([tag]),
+          Disabled,Prev,Enabled,Re,Status,Restore,Seq0,Old,P,Seq1,Delivered
+        ] ++ Tags ++ [
           erts_debug:dirty(normal,scheduler,type),erts_debug:dirty_cpu(scheduler,type),
           erts_debug:dirty_io(scheduler,type),erts_debug:lcnt_clear(),
           is_list(Drivers),erl_ddll:try_unload(s4_missing_driver,[]),

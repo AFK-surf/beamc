@@ -23,30 +23,41 @@ use beamc_core::abi_names::tables::{
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     AtomTableEntry, CodeExportEntry, CompactExportEntry, CompactExportHeader, CompactExportModule,
-    ExportTableEntry, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry, PclnTableEntry,
+    ExportTableEntry, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry,
     RecordTableEntry, RecordTableField, TableHeader, CODE_EXPORT_COMPACT_ENTRIES,
     CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION,
-    CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_EXPORT_DEFLATED_ENTRIES, COMPACT_PCLN,
-    COMPACT_STACK_MAPS, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
-    PACKED_ATOMS, PACKED_ATOMS_DEFLATED_DIR, PACKED_PCLN, PACKED_STACK_MAPS, PAGED_PCLN, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
+    CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_EXPORT_DEFLATED_ENTRIES,
+    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
+    PACKED_ATOMS, PACKED_ATOMS_DEFLATED_DIR, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
     PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN,
     PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
     PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use beamc_core::abi_names::tables::{
+    PclnTableEntry, COMPACT_PCLN, COMPACT_STACK_MAPS, PACKED_PCLN, PACKED_STACK_MAPS, PAGED_PCLN,
+};
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::sync::RwLock;
 
 mod literals;
 mod packed_atoms;
 mod reflection;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::{site_desc, site_roots, xentry_at, xentry_ordinal};
 use reflection::{ReflectionBytes, ReflectionData};
 
 pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
 
-/// Program descriptor emitted by `beamc_driver::append_entry_glue` (all addresses absolute).
+/// Program descriptor emitted by the linker glue. On Wasm the code fields
+/// use the table convention documented in [`beamc_wasm_abi::SYM_XENTRY_TABLE`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct ProgramDesc {
@@ -395,7 +406,6 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             d.magic,
             PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS | PROGRAM_DESC_MAGIC_PACKED_STARTUP
         );
-    let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
     if !matches!(
         d.magic,
         PROGRAM_DESC_MAGIC
@@ -409,30 +419,10 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
-    let pcln_header = d.pcln_table() as *const TableHeader;
-    let line_flags = COMPACT_PCLN | PAGED_PCLN;
-    let flags = (*pcln_header).extra & line_flags;
-    let has_paged_pcln = flags == line_flags;
-    let packed_pcln = paged_pcln && flags == PACKED_PCLN;
-    // Wide line numbers (> PCLN_LINE_MASK) keep a non-paged COMPACT_PCLN table even when
-    // compact metadata or compact stack maps upgrade the program descriptor version.
-    let non_paged_compact_pcln = compact_metadata && flags == COMPACT_PCLN;
-    if !packed_pcln && !non_paged_compact_pcln && (delta_pcln || paged_pcln != has_paged_pcln) {
-        return Err(RegisterError("line table does not match the program descriptor version".into()));
-    }
-    let stackmap_header = d.stackmap_table() as *const TableHeader;
-    let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
-        || ((delta_pcln || compact_metadata)
-            && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS)
-                == PACKED_STACK_MAPS);
-    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
-        stackmap_header,
-        packed_stack_maps,
-        compact_stack_maps,
-    )
-    .ok_or_else(|| {
-        RegisterError("stack map table does not match the program descriptor version".into())
-    })?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let native_code = read_native_code(d, delta_pcln, compact_metadata, packed_startup)?;
+    #[cfg(target_arch = "wasm32")]
+    let modules = Cow::Borrowed(wasm::register(d)?);
     // 1. Atoms: program ids are global ids.
     let atom_extra = rd32(d.atom_table() + offset_of!(TableHeader, extra));
     if packed_startup && (atom_extra == PACKED_ATOMS || atom_extra == PACKED_ATOMS_DEFLATED_DIR) {
@@ -494,6 +484,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         let rows = compact_rows
             .unwrap_or_else(|| CodeExportRows::Legacy(table::<CodeExportEntry>(d.export_table()).0));
         let code = CodeExports {
+            #[cfg(not(target_arch = "wasm32"))]
             base: d.code_start(),
             rows,
         };
@@ -504,41 +495,9 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         crate::exports::register_absolute_exports(entries);
         (None, entries)
     };
-    // 4. Code module: stack maps, line info and the compact module inventory.
-    let (pcln, modules) = if packed_pcln {
-        let (lines, modules) =
-            crate::pcln::read_packed(pcln_header, delta_pcln || compact_metadata)
-                .map_err(|error| RegisterError(error.into()))?;
-        (gc::PclnTable::Packed(Box::new(lines)), Cow::Borrowed(modules))
-    } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
-        let (pcln, modules) = crate::pcln::read_compact(pcln_header, has_paged_pcln)
-            .map_err(|error| RegisterError(error.into()))?;
-        (pcln, Cow::Borrowed(modules))
-    } else {
-        let (rows, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table());
-        let modules = if module_count == 0 {
-            // Older objects omit the module inventory.
-            let unique: BTreeSet<_> = rows
-                .iter()
-                .map(|line| line.mod_atom)
-                .chain(
-                    absolute_exports
-                        .iter()
-                        .filter(|e| e.xentry != 0)
-                        .map(|e| e.mod_atom),
-                )
-                .collect();
-            Cow::Owned(unique.into_iter().collect())
-        } else {
-            Cow::Borrowed(core::slice::from_raw_parts(
-                module_data.cast::<u32>(),
-                module_count,
-            ))
-        };
-        (gc::PclnTable::Flat(rows), modules)
-    };
-    gc::register_static_code_module(d.code_start(), d.text_len as usize, stack_maps, pcln);
-
+    // 4. Native code module: stack maps, line info and the module inventory.
+    #[cfg(not(target_arch = "wasm32"))]
+    let modules = native_code.register(d, absolute_exports)?;
     // 5. Native record definitions + defaults.
     let rt = d.record_table();
     let rn = record_header.count as usize;
@@ -579,7 +538,15 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         .unwrap_or_else(|e| e.into_inner()) = Some(declarations);
     // 6. Primitive descriptors, `beamc_xret`.
     crate::prim::set_prim_table(d.prim_table());
-    crate::exports::set_xret(d.xret());
+    #[cfg(not(target_arch = "wasm32"))]
+    let desc = *d;
+    #[cfg(target_arch = "wasm32")]
+    let desc = ProgramDesc {
+        xret: abi_slot::pack(wasm::resolve_ordinal(d.xret() as u64)?),
+        entry: abi_slot::pack(wasm::resolve_ordinal(d.entry() as u64)?),
+        ..*d
+    };
+    crate::exports::set_xret(desc.xret());
     // 7. on_load functions.
     let on = d.on_load_table();
     let on_load_format = (*(on as *const TableHeader)).extra;
@@ -590,40 +557,46 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             entries
                 .iter()
                 .enumerate()
-                .map(|(i, row)| OnLoad {
-                    module: Some(row.mod_atom),
-                    entry: d.code_start() + row.xentry as usize,
-                    digest: otp_boot.then(|| {
-                        *(extra.add(i * ON_LOAD_DIGEST_LEN) as *const [u8; ON_LOAD_DIGEST_LEN])
-                    }),
+                .map(|(i, row)| {
+                    Ok(OnLoad {
+                        module: Some(row.mod_atom),
+                        entry: relative_xentry(d, row.xentry)?,
+                        digest: otp_boot.then(|| {
+                            *(extra.add(i * ON_LOAD_DIGEST_LEN) as *const [u8; ON_LOAD_DIGEST_LEN])
+                        }),
+                    })
                 })
-                .collect()
+                .collect::<Result<_, RegisterError>>()?
         }
         CODE_OFFSET_TABLE => {
             let (offsets, _, _) = table::<u32>(on);
             offsets
                 .iter()
-                .map(|&off| OnLoad {
-                    module: None,
-                    entry: d.code_start() + off as usize,
-                    digest: None,
+                .map(|&off| {
+                    Ok(OnLoad {
+                        module: None,
+                        entry: relative_xentry(d, off)?,
+                        digest: None,
+                    })
                 })
-                .collect()
+                .collect::<Result<_, RegisterError>>()?
         }
         _ => {
             let (addresses, _, _) = table::<u64>(on);
             addresses
                 .iter()
-                .map(|&addr| OnLoad {
-                    module: None,
-                    entry: addr as usize,
-                    digest: None,
+                .map(|&addr| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let entry = addr as usize;
+                    #[cfg(target_arch = "wasm32")]
+                    let entry = wasm::resolve_ordinal(addr)?;
+                    Ok(OnLoad { module: None, entry, digest: None })
                 })
-                .collect()
+                .collect::<Result<_, RegisterError>>()?
         }
     };
     let prog = Program {
-        desc: *d,
+        desc,
         on_load,
         otp_boot,
         modules,
@@ -633,6 +606,112 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     };
     *PROGRAM.write().unwrap_or_else(|e| e.into_inner()) = Some(prog.clone());
     Ok(prog)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn relative_xentry(d: &ProgramDesc, offset: u32) -> Result<usize, RegisterError> {
+    Ok(d.code_start() + offset as usize)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn relative_xentry(_: &ProgramDesc, ordinal: u32) -> Result<usize, RegisterError> {
+    wasm::resolve_ordinal(u64::from(ordinal))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct NativeCode {
+    stack_maps: crate::stackmap::StaticStackMaps,
+    pcln_header: *const TableHeader,
+    packed_pcln: bool,
+    has_paged_pcln: bool,
+    compact_metadata: bool,
+    delta_pcln: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn read_native_code(
+    d: &ProgramDesc,
+    delta_pcln: bool,
+    compact_metadata: bool,
+    packed_startup: bool,
+) -> Result<NativeCode, RegisterError> {
+    let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
+    let compact_stack_maps = d.magic == PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS;
+    let pcln_header = d.pcln_table() as *const TableHeader;
+    let line_flags = COMPACT_PCLN | PAGED_PCLN;
+    let flags = (*pcln_header).extra & line_flags;
+    let has_paged_pcln = flags == line_flags;
+    let packed_pcln = paged_pcln && flags == PACKED_PCLN;
+    // Wide line numbers (> PCLN_LINE_MASK) keep a non-paged COMPACT_PCLN table even when
+    // compact metadata or compact stack maps upgrade the program descriptor version.
+    let non_paged_compact_pcln = compact_metadata && flags == COMPACT_PCLN;
+    if !packed_pcln && !non_paged_compact_pcln && (delta_pcln || paged_pcln != has_paged_pcln) {
+        return Err(RegisterError("line table does not match the program descriptor version".into()));
+    }
+    let stackmap_header = d.stackmap_table() as *const TableHeader;
+    let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+        || ((delta_pcln || compact_metadata)
+            && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS)
+                == PACKED_STACK_MAPS);
+    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
+        stackmap_header,
+        packed_stack_maps,
+        compact_stack_maps,
+    )
+    .ok_or_else(|| {
+        RegisterError("stack map table does not match the program descriptor version".into())
+    })?;
+    Ok(NativeCode {
+        stack_maps, pcln_header, packed_pcln, has_paged_pcln,
+        compact_metadata, delta_pcln,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NativeCode {
+    unsafe fn register(
+        self,
+        d: &ProgramDesc,
+        absolute_exports: &[ExportTableEntry],
+    ) -> Result<Cow<'static, [u32]>, RegisterError> {
+        let Self { stack_maps, pcln_header, packed_pcln, has_paged_pcln,
+            compact_metadata, delta_pcln } = self;
+        let (pcln, modules) = if packed_pcln {
+            let (lines, modules) =
+                crate::pcln::read_packed(pcln_header, delta_pcln || compact_metadata)
+                    .map_err(|error| RegisterError(error.into()))?;
+            (gc::PclnTable::Packed(Box::new(lines)), Cow::Borrowed(modules))
+        } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
+            let (pcln, modules) = crate::pcln::read_compact(pcln_header, has_paged_pcln)
+                .map_err(|error| RegisterError(error.into()))?;
+            (pcln, Cow::Borrowed(modules))
+        } else {
+            let (rows, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table());
+            let modules = if module_count == 0 {
+                // Older objects omit the module inventory.
+                let unique: BTreeSet<_> = rows
+                    .iter()
+                    .map(|line| line.mod_atom)
+                    .chain(
+                        absolute_exports
+                            .iter()
+                            .filter(|e| e.xentry != 0)
+                            .map(|e| e.mod_atom),
+                    )
+                    .collect();
+                Cow::Owned(unique.into_iter().collect())
+            } else {
+                Cow::Borrowed(core::slice::from_raw_parts(
+                    module_data.cast::<u32>(),
+                    module_count,
+                ))
+            };
+            (gc::PclnTable::Flat(rows), modules)
+        };
+        gc::register_static_code_module(d.code_start(), d.text_len as usize, stack_maps, pcln);
+
+        Ok(modules)
+    }
 }
 
 /// The definition and its defaults from the linked module. ETF and
@@ -650,31 +729,48 @@ pub(crate) fn record_declaration(module: Eterm, name: Eterm) -> Option<RecordDec
 /// whose x-entry it is, else the module whose code contains it.
 pub fn fun_owner(addr: usize) -> (Eterm, Eterm) {
     if let Some(p) = PROGRAM.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let export_key = Some(addr as u64);
+        #[cfg(target_arch = "wasm32")]
+        let export_key = xentry_ordinal(addr).map(u64::from);
         let owner = p
             .code_exports
             .and_then(|code| code.owner(addr))
             .or_else(|| {
                 p.absolute_exports
                     .iter()
-                    .find(|e| e.xentry != 0 && e.xentry as usize == addr)
+                    .find(|e| e.xentry != 0 && Some(e.xentry) == export_key)
                     .map(|e| (e.mod_atom, e.fun_atom))
             });
+        #[cfg(target_arch = "wasm32")]
+        let owner = owner.or_else(|| {
+            let ordinal = xentry_ordinal(addr)?;
+            let rows = p.reflection?.local_funs;
+            let index = rows.binary_search_by_key(&ordinal, |entry| entry.key().0).ok()?;
+            let entry = &rows[index];
+            Some((entry.mod_atom, entry.fun_atom))
+        });
         if let Some((module, function)) = owner {
             return (Eterm::from_atom(module), Eterm::from_atom(function));
         }
     }
-    let frames = gc::symbolize(&[addr + 1]);
-    match frames.first() {
-        Some(f) => (Eterm::from_atom(f.module), crate::atom!("-fun-")),
-        None => (Eterm::from_atom(abi::ATOM_UNDEFINED), crate::atom!("-fun-")),
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let module = gc::symbolize(&[addr + 1])
+        .first()
+        .map_or(abi::ATOM_UNDEFINED, |f| f.module);
+    #[cfg(target_arch = "wasm32")]
+    let module = abi::ATOM_UNDEFINED;
+    (Eterm::from_atom(module), crate::atom!("-fun-"))
 }
 
 /// Look up the original identity of a closure by its exact x-entry.
 pub(crate) fn local_fun(code: usize, nfree: u32) -> Option<&'static LocalFunEntry> {
     let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
     let program = guard.as_ref()?;
+    #[cfg(not(target_arch = "wasm32"))]
     let offset = u32::try_from(code.checked_sub(program.desc.code_start())?).ok()?;
+    #[cfg(target_arch = "wasm32")]
+    let offset = xentry_ordinal(code)?;
     let rows = program.reflection?.local_funs;
     let index = rows
         .binary_search_by_key(&(offset, nfree), LocalFunEntry::key)
@@ -835,7 +931,7 @@ pub fn resolve_fun_entry(
         return fe;
     }
     let fe: &'static FunEntry = Box::leak(Box::new(FunEntry {
-        code: 0,
+        code: abi_slot::pack(0),
         module: module.0,
         name: crate::atom!("-remote_fun-").0,
         arity,
@@ -856,6 +952,7 @@ pub struct CompactExportsTestResult {
     pub mod_exports: Vec<Vec<(u32, u32)>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub unsafe fn decode_compact_exports_for_test(
     addr: usize,
@@ -877,6 +974,7 @@ pub unsafe fn decode_compact_exports_for_test(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub unsafe fn decode_stackmaps_for_test(
     table: *const TableHeader,
@@ -897,6 +995,7 @@ pub type DecodedStackMapRoots = (bool, u16, Vec<(u8, u8, i16)>);
 /// `table` must point to a complete, aligned compact stack-map table emitted by `beamc`
 /// whose backing storage remains valid for `'static` (e.g. a linked image or leaked test
 /// buffer).
+#[cfg(not(target_arch = "wasm32"))]
 pub unsafe fn decode_stackmap_roots_for_test(
     table: *const TableHeader,
     pc: u32,
