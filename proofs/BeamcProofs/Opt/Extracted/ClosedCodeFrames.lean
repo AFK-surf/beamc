@@ -19,7 +19,7 @@ structure StateInside {World : Type} (inside : Point → Prop) (state : State Wo
   callers : ∀ caller ∈ state.stack, FrameInside inside caller.frame
 
 def Stays {World : Type} (inside : Point → Prop) : TracedStep (State World) → Prop
-  | .next _ state => StateInside inside state
+  | .next _ state | .blocked _ state => StateInside inside state
   | _ => True
 
 theorem Stays.prepend {World : Type} {inside : Point → Prop}
@@ -48,15 +48,12 @@ private theorem call_stack_inside {inside : Point → Prop}
   · exact saved
   · exact prior cont previous
 
-theorem StateInside.callLocal {World : Type} {inside : Point → Prop} {s : State World}
-    (started : StateInside inside s) (runtime : Runtime World) {pc : Nat}
-    (target : inside ⟨s.frame.point.modAtom, pc⟩) (args : List FullVal) (mode : CallMode)
+theorem StateInside.enterCall {World : Type} {inside : Point → Prop} {s : State World}
+    (started : StateInside inside s) {entry : Point} (target : inside entry)
+    (args : List FullVal) (mode : CallMode)
     (returned : ReturnAddressInside inside s.frame.point mode) :
-    Stays inside (FullMachine.callLocal runtime s pc args mode) := by
-  unfold FullMachine.callLocal
-  apply Stays.prepend
-  have callee : FrameInside inside ⟨⟨s.frame.point.modAtom, pc⟩, (fun slot => args[slot]?), [], none⟩ :=
-    ⟨target, by simp⟩
+    Stays inside (FullMachine.enterCall s entry args mode) := by
+  have callee : FrameInside inside ⟨entry, (fun slot => args[slot]?), [], none⟩ := ⟨target, by simp⟩
   cases mode with
   | tail => exact ⟨callee, started.callers⟩
   | keep dst =>
@@ -65,6 +62,16 @@ theorem StateInside.callLocal {World : Type} {inside : Point → Prop} {s : Stat
   | keepMany dsts =>
     exact ⟨callee, call_stack_inside (caller := ⟨s.advance.frame, 0, some dsts⟩)
       ⟨returned, started.frame.handlers⟩ started.callers⟩
+
+theorem StateInside.callLocal {World : Type} {inside : Point → Prop} {s : State World}
+    (started : StateInside inside s) (runtime : Runtime World) {pc : Nat}
+    (target : inside ⟨s.frame.point.modAtom, pc⟩) (args : List FullVal) (mode : CallMode)
+    (returned : ReturnAddressInside inside s.frame.point mode) :
+    Stays inside (FullMachine.callLocal runtime s pc args mode) := by
+  unfold FullMachine.callLocal
+  apply Stays.prepend
+  refine StateInside.enterCall ?_ target args mode returned
+  exact ⟨started.frame, started.callers⟩
 
 theorem StateInside.returnValues {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (values : List FullVal) :
@@ -164,5 +171,29 @@ theorem StateInside.catchEnd {World : Type} {inside : Point → Prop} {s : State
   · exact pop_stays started slot .catchHandler next
 
 end
+
+/-- A receive can retry its resume address, fall through on timeout, or
+suspend at the current address with the same checked frames. -/
+theorem StateInside.waitTimeout {World : Type} {inside : Point → Prop} {s : State World}
+    (started : StateInside inside s) (runtime : Runtime World) (resume : Nat) (timeout : FullVal)
+    (retry : inside ⟨s.frame.point.modAtom, resume⟩)
+    (next : inside s.advance.frame.point) :
+    Stays inside (FullMachine.waitTimeout runtime s resume timeout) := by
+  unfold FullMachine.waitTimeout
+  split
+  · exact started.raise _
+  · split
+    · exact started.jump runtime retry
+    · split
+      · exact ⟨⟨next, started.frame.handlers⟩, started.callers⟩
+      · dsimp only
+        split
+        · apply Stays.prepend
+          refine StateInside.jump (runtime := runtime) ?_ retry
+          exact ⟨started.frame, started.callers⟩
+        · split
+          · exact ⟨⟨next, started.frame.handlers⟩, started.callers⟩
+          · trivial
+        · exact ⟨started.frame, started.callers⟩
 
 end BeamcProofs.Opt.Extracted.ClosedCodeRegion
