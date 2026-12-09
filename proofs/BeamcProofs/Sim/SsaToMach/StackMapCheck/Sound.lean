@@ -8,11 +8,13 @@ If the checker accepts `(f, lv, webs, safepoints)`, then
   `term_safepoint_count` entries naming `(b, n)` with no roots (`BlockCover`);
 * every GC-traced value live across instruction `k` (`LiveAcross`, the least solution of the
   backward use/def transfer of the extracted `instr_uses` / `instr_defs` / `instr_side_exit` /
-  `term_uses` / `term_succs`) is a root, with the kind of its type, of every one of those entries.
+  `term_uses` / `term_succs`) is a root, with the kind of its type, of every one of those entries;
+* conversely every root of those entries is defined on every path from the entry block that
+  reaches instruction `k` (`¬ Undef`, `Defined.lean`).
 
 No hypothesis on `lv` (the producer's liveness): it is an untrusted certificate.
 -/
-import BeamcProofs.Sim.SsaToMach.StackMapCheck.Cert
+import BeamcProofs.Sim.SsaToMach.StackMapCheck.Defined
 
 namespace BeamcProofs.Sim.SsaToMach.StackMapCheck
 
@@ -26,25 +28,35 @@ def StackMapSound (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (sps : Slice lo
   ∃ pos : Nat → Nat, pos 0 = 0 ∧ pos f.blocks.val.length = sps.val.length ∧
   ∀ b (hb : b < f.blocks.val.length), ∃ first : Slice Usize,
     Nonempty (BlockCover f consts.deref webs sps.val b (pos b) (pos (b + 1)) first.val) ∧
-    ∀ k v, LiveAcross f b k v → GcVal f v →
+    (∀ k v, LiveAcross f b k v → GcVal f v →
       ∃ lo hi : Usize, first.val[k]? = some lo ∧ first.val[k + 1]? = some hi ∧
         ∀ j (hj : j < sps.val.length), lo.val ≤ j → j < hi.val →
           ∃ r ∈ sps.val[j].roots.val, r.1.val = v ∧
-            ∃ h : v < f.val_types.val.length, kindOf f.val_types.val[v] = some r.2
+            ∃ h : v < f.val_types.val.length, kindOf f.val_types.val[v] = some r.2) ∧
+    ∀ k blk, f.blocks.val[b]? = some blk → k < blk.instrs.val.length →
+      ∃ lo hi : Usize, first.val[k]? = some lo ∧ first.val[k + 1]? = some hi ∧
+        ∀ j (hj : j < sps.val.length), lo.val ≤ j → j < hi.val →
+          ∀ r ∈ sps.val[j].roots.val, ¬ Undef f r.1.val b k
 
 private theorem sound_of_tiled {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     {webs : lower_rt.BsWebs} {sps : Slice lower_rt.Safepoint} {consts : alloc.vec.Vec (Option U64)}
     {nb nv : Usize} {pos : Nat → Nat}
     (nbEq : nb.val = f.blocks.val.length)
     (shape : lower_rt.stackmap_check.cert_shape_ok lv nb nv = ok true)
-    (tiled : Tiled f consts.deref webs lv sps nb.val pos) :
+    (tiled : Tiled f consts.deref webs lv sps nb.val pos)
+    (entry0 : ∀ (u : Usize) (s : Slice ssa.ValId), u.val = 0 → lower_rt.Liveness.live_in lv u = ok s →
+      s.val = []) :
     ∀ b (hb : b < f.blocks.val.length), ∃ first : Slice Usize,
       Nonempty (BlockCover f consts.deref webs sps.val b (pos b) (pos (b + 1)) first.val) ∧
-      ∀ k v, LiveAcross f b k v → GcVal f v →
+      (∀ k v, LiveAcross f b k v → GcVal f v →
         ∃ lo hi : Usize, first.val[k]? = some lo ∧ first.val[k + 1]? = some hi ∧
           ∀ j (hj : j < sps.val.length), lo.val ≤ j → j < hi.val →
             ∃ r ∈ sps.val[j].roots.val, r.1.val = v ∧
-              ∃ h : v < f.val_types.val.length, kindOf f.val_types.val[v] = some r.2 := by
+              ∃ h : v < f.val_types.val.length, kindOf f.val_types.val[v] = some r.2) ∧
+      ∀ k blk, f.blocks.val[b]? = some blk → k < blk.instrs.val.length →
+        ∃ lo hi : Usize, first.val[k]? = some lo ∧ first.val[k + 1]? = some hi ∧
+          ∀ j (hj : j < sps.val.length), lo.val ≤ j → j < hi.val →
+            ∀ r ∈ sps.val[j].roots.val, ¬ Undef f r.1.val b k := by
   classical
   obtain ⟨_, tiles⟩ := tiled
   have pick : ∀ b, b < f.blocks.val.length → ∃ bu : Usize, ∃ first : Slice Usize, bu.val = b ∧
@@ -74,9 +86,16 @@ private theorem sound_of_tiled {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     replay := fun b hb => Classical.choice (spec b hb).2.2,
     nodup := fun b hb => cert_nodup shape (by rw [(spec b hb).1]; omega)
       (Classical.choice (spec b hb).2.2).certRun }
+  have entryEmpty : ∀ h : 0 < f.blocks.val.length, (rs.replay 0 h).cert.val = [] :=
+    fun h => entry0 _ _ (rs.usizeVal 0 h) (rs.replay 0 h).certRun
   intro b hb
-  refine ⟨first b, (spec b hb).2.1, fun k v across gc => ?_⟩
-  exact across_roots rs hb across gc
+  refine ⟨first b, (spec b hb).2.1, fun k v across gc => across_roots rs hb across gc,
+    fun k blk atB kLt => ?_⟩
+  have blkEq : (rs.replay b hb).blk = blk := by
+    have h := (rs.replay b hb).atBlock
+    rw [rs.usizeVal b hb, atB] at h
+    exact (Option.some.inj h).symm
+  exact roots_defined rs entryEmpty hb (by rw [blkEq]; exact kLt)
 
 theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     {webs : lower_rt.BsWebs} {sps : Slice lower_rt.Safepoint}
@@ -106,6 +125,20 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     split at run
     · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       cases Result.ok_injective run
+    rename_i s1Zero
+    have entry0 : ∀ (u : Usize) (s : Slice ssa.ValId), u.val = 0 →
+        lower_rt.Liveness.live_in lv u = ok s → s.val = [] := by
+      intro u s u0 liveRun
+      obtain ⟨b1, b1Val, h0, h1, eq⟩ := live_in_spec liveRun
+      obtain ⟨_, s1Eq⟩ := vidx_ok _ _ _ read1
+      have b1One : b1.val = 1 := by omega
+      have startOne : lv.start.val[b1.val].val = 0 := by
+        have hs : s1.val = 0 := by simpa using s1Zero
+        rw [s1Eq] at hs
+        simp only [b1One]
+        simpa using hs
+      rw [eq, startOne]
+      simp [List.slice]
     obtain ⟨consts, constsRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨mark, markRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨cursor, ok1⟩, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -124,7 +157,7 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     have nbEq : (alloc.vec.Vec.len f.blocks).val = f.blocks.val.length := by simp
     obtain ⟨pos, tiled, posN⟩ := blocks_loop_spec nbEq (by omega) (fresh_zero markRun) loopRun
     refine ⟨consts, constsRun, pos, tiled.1, by rw [← nbEq, posN, cursorLen], ?_⟩
-    exact sound_of_tiled nbEq shape tiled
+    exact sound_of_tiled nbEq shape tiled entry0
   · -- No blocks: the table must be empty.
     rename_i noBlocks
     have nb0 : f.blocks.val.length = 0 := by
