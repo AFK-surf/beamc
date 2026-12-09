@@ -13,6 +13,35 @@ open BeamToSsa
 open BeamcProofs.Opt.Extracted
 open Pipeline (DriverProjection DriverStageRefinements)
 
+/-- Both endpoints of a production optimizer run can use linked function
+rows, including projections that normalize a primitive's operands. The
+source conclusion includes finite observations and exact termination. -/
+theorem selected_production_optimizer_linked_rows_canonical
+    {World : Type} {isa : LTS} {abi : EventABI isa.St World}
+    {runtime : Runtime World} {reds : RedsBackend isa.St} {costs layout}
+    (ctx : DriverProjection World) {p plan q} (ran : OptimizerResult p plan q)
+    (stages : DriverStageRefinements runtime (linkedOptimizerProgram ctx.external ctx.fallback)
+      (fun code => ctx.entry (linkedOptimizerProgram ctx.external ctx.fallback code)))
+    {before after : LiftSsaExt.Program}
+    (linkedBefore : LiftSsaExt.program p (ctx.external p) = some before)
+    (linkedAfter : LiftSsaExt.program q (ctx.external q) = some after)
+    (beforeRows : LiftVertical.LinkedFunctionRows p) (afterRows : LiftVertical.LinkedFunctionRows q)
+    (selected : TraceSelection isa abi runtime reds costs
+      (SsaToMach.FullTrace.step runtime (LiftVertical.project after) layout))
+    {native} (initial : selected.represents (ctx.entry (LiftVertical.project after)) native)
+    {liftPlan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
+    {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool} {sourceStart : State World}
+    (projected : LiftSourceNames.projectModules link liftPlan literals = some (raw, names))
+    (agreement : LiftMixed.StatesAgree p before sourceStart (ctx.entry (LiftVertical.project before)))
+    (coverage : LiftReverse.Coverage p runtime
+      (LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw))
+      before sourceStart (some (ctx.entry (LiftVertical.project before)))) :
+    SelectedCanonicalRefinement selected native (LiftSourceNames.canonicalModules names raw) sourceStart :=
+  (selected_production_optimizer_refines_linked_rows ctx ran stages linkedBefore linkedAfter
+    beforeRows afterRows selected initial).canonical
+      (LiftVertical.representable_of_linked_function_rows linkedBefore beforeRows) projected agreement coverage
+
 /-- A linked binary construction with accepted descriptors, including inline
 strings, supplies the input coverage for native execution. Given production
 optimizer and source coverage, it preserves canonical finite observations
@@ -49,10 +78,8 @@ theorem selected_production_optimizer_binary_create_canonical
   intro p source ran sourceCoverage
   obtain ⟨tables, rows, linked, covered, _⟩ := LiftVertical.binary_create_link
     template f b (ctx.external p) unit segments args result onMiss recognized
-  have verified := selected_production_optimizer_refines_linked_rows ctx ran stages linked linkedAfter
-    covered afterRows selected initial
   obtain ⟨agreement, coverage⟩ := sourceCoverage (.extended tables rows) linked
-  exact verified.canonical (LiftVertical.representable_of_linked_function_rows linked covered)
-    projected agreement coverage
+  exact selected_production_optimizer_linked_rows_canonical ctx ran stages linked linkedAfter
+    covered afterRows selected initial projected agreement coverage
 
 end BeamcProofs.Sim.EndToEnd
