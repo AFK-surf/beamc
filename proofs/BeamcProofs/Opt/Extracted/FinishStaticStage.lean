@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
 import BeamcProofs.Opt.Extracted.FinishExecution
 import BeamcProofs.Opt.Extracted.FinishForwarding
+import BeamcProofs.Opt.Extracted.FinishRematConsts
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 
 set_option Elab.async false
@@ -351,23 +352,46 @@ structure BranchRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten 
   last : rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
     Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external forwardedCode)
 
-/-- Each recorded row can use the existing no-edit certificate or certify a
-positive forwarding count whose result is carried to the final cleanup. -/
+/-- Exact lowered programs around the recorded rematerialization and
+the cleanup that follows it. The latter can remove the old literal using
+the same symbolic return expression. -/
+structure RematRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten g : ssa.SsaFunction)
+    (external : Exports) (source : Program) where
+  cleanedCode : Program
+  rematCode : Program
+  resultCode : Program
+  cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
+  rematLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some rematCode
+  resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
+  remat : FinishRematConsts.Checked cleanedCode rematCode
+  first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
+    Nonempty (Cleanup.StaticInput p i phases external source)
+  last : FinishRematConsts.Checked rematCode resultCode ∨
+    (rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
+      Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external rematCode))
+
+/-- Check each recorded row against the no-edit, forwarding, or
+rematerialization proof at its actual pass boundaries. -/
 def RecordedInput (initial : opt.OptRun) (external : Exports) : Prop :=
-  ∀ {p : ssa.SsaProgram} {i : Usize} {f cleaned forwarded rewritten g : ssa.SsaFunction} {n count : U32},
+  ∀ {p : ssa.SsaProgram} {i : Usize}
+    {f cleaned forwarded unrolled rewritten g : ssa.SsaFunction} {n unrolls copies count : U32},
     Sweep initial.p p i → p.functions.val[i.val]? = some f →
     opt.rewrite.cleanup f = ok cleaned →
     opt.rewrite.forward_single_pred_params cleaned = ok (count, rewritten) →
     ForwardRewrite.Forwarding cleaned forwarded n →
+    opt.spec.unroll_counted forwarded = ok (unrolls, unrolled) →
+    opt.rewrite.remat_consts unrolled = ok (copies, rewritten) →
     opt.rewrite.cleanup rewritten = ok g →
     ∀ {source : Program}, CoreToFullSsa.program p external = some source →
     (count = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)) ∨
     (0#u32 < n ∧ forwarded = rewritten ∧
-      Nonempty (BranchRowChecks p i f cleaned rewritten g external source))
+      Nonempty (BranchRowChecks p i f cleaned rewritten g external source)) ∨
+    (0#u32 < copies ∧ cleaned = unrolled ∧
+      Nonempty (RematRowChecks p i f cleaned rewritten g external source))
 
 theorem StaticInput.recorded {initial : opt.OptRun} {external : Exports}
     (checked : StaticInput initial external) : RecordedInput initial external := by
-  intro p i f cleaned forwarded rewritten g n count prior selected first forward edit last source before
+  intro p i f cleaned forwarded unrolled rewritten g n unrolls copies count prior selected first forward edit unroll remat last source before
   exact .inl (checked prior selected first forward last before)
 
 private theorem cleanup_stage {contract : ProgramPassContract} {p : ssa.SsaProgram}
@@ -394,9 +418,10 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
     (outside : ∀ m n a pc, external m n a ≠ .function pc) (checked : RecordedInput initial external) :
     ∃ target, CoreToFullSsa.program (replaceFunction p i g) external = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨cleaned, rewritten, count, forwarded, _, n, _, _, _,
-    first, forward, ⟨edit⟩, _, _, _, _, last⟩ := stages
-  rcases checked prior selected first forward edit last before with ⟨rfl, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩
+  obtain ⟨cleaned, rewritten, count, forwarded, unrolled, n, unrolls, copies, _,
+    first, forward, ⟨edit⟩, unroll, remat, _, _, last⟩ := stages
+  rcases checked prior selected first forward edit unroll remat last before with
+    ⟨rfl, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩
   · have same := FinishForwarding.unchanged forward row.checkedForward
     subst rewritten
     have firstStage : ProductionOptStage contract source row.cleanedCode :=
@@ -420,6 +445,20 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
     exact ⟨row.resultCode, row.resultLowered, ⟨fun runtime valid =>
       (firstStage.sound runtime valid).trans
         ((row.branch.sound runtime row.forwardedLowered).trans (lastStage.sound runtime valid))⟩⟩
+
+  · have firstStage : ProductionOptStage contract source row.cleanedCode :=
+      cleanup_stage selected first before row.cleanedLowered outside row.first
+    have finalStage : ProductionOptStage contract row.rematCode row.resultCode := by
+      rcases row.last with pure | cleanup
+      · exact ⟨fun runtime _ => pure.sound runtime row.resultLowered⟩
+      · have after : CoreToFullSsa.program (replaceFunction (replaceFunction p i rewritten) i g) external =
+            some row.resultCode := by
+          rw [Cleanup.replace_twice]
+          exact row.resultLowered
+        exact cleanup_stage (Cleanup.replace_selected selected _) last row.rematLowered after outside cleanup
+    exact ⟨row.resultCode, row.resultLowered, ⟨fun runtime valid =>
+      (firstStage.sound runtime valid).trans
+        ((row.remat.sound runtime row.rematLowered).trans (finalStage.sound runtime valid))⟩⟩
 
 private theorem sweep_stage {contract : ProgramPassContract} {initial : opt.OptRun}
     {p : ssa.SsaProgram} {i : Usize} {external : Exports} {source : Program}
