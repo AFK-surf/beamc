@@ -64,4 +64,48 @@ theorem removes_folded_dead_row : opt.rewrite.remove_unreachable foldedWithDead 
     conv_lhs => cbv
     with_unfolding_all rfl
 
+namespace ThreePass
+
+private def jumpRow (instructions : alloc.vec.Vec ssa.SsaInstr) : ssa.SsaBlock :=
+  { row instructions with term := .Jump 1#u32 (vector []) }
+
+private def returnRow : ssa.SsaBlock :=
+  { row (vector []) with id := 1#u32, params := vector [] }
+
+private def lastDead : ssa.SsaBlock := { deadRow with id := 2#u32 }
+
+def original : ssa.SsaFunction :=
+  { beforeFn with blocks := vector [jumpRow (vector [raw, boxed]), returnRow, lastDead] }
+
+def foldedFunction : ssa.SsaFunction :=
+  { original with blocks := vector [jumpRow (vector [raw, folded]), returnRow, lastDead] }
+
+def pruned : ssa.SsaFunction :=
+  { foldedFunction with blocks := vector [jumpRow (vector [raw, folded]), returnRow] }
+
+def merged : ssa.SsaFunction :=
+  { afterFn with blocks := vector [row (vector [raw, folded]), deadRow] }
+
+theorem fold_run :
+    opt.fold.fold_function (EmittedIsaYieldAndMultiPass.mkCoreProg original) 0#usize initialFactsWithDead true =
+      ok (EmittedIsaYieldAndMultiPass.mkCoreProg foldedFunction, finalFactsWithDead) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem remove_run : opt.rewrite.remove_unreachable foldedFunction = ok pruned := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem merge_run : opt.rewrite.merge_blocks pruned = ok (1#u32, merged) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+end ThreePass
+
 end BeamcProofs.Opt.FullPassSound.FoldLiteralExample
