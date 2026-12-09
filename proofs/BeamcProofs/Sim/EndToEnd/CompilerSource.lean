@@ -1,8 +1,9 @@
 import BeamcProofs.Opt.Extracted.OptimizerTerminal
+import BeamcProofs.Sim.BeamToSsa.LiftCaughtTermination
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerCore
 
 set_option Elab.async false
-set_option maxHeartbeats 3000000
+set_option maxHeartbeats 2000000
 
 namespace BeamcProofs.Sim.EndToEnd
 
@@ -67,13 +68,14 @@ structure SelectedCanonicalRefinement {World : Type} {isa : LTS} {abi : EventABI
     ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime source) fuel start =
       (events, some (.inl final)) ∧ eraseRuntimeEvents events = eraseRuntimeEvents trace
 
-theorem SelectedLiftRefinement.canonical {World : Type} {isa : LTS}
+/-- Recover the canonical final result directly from the linked lift trace,
+including executions through caught calls, primitives, and landings. -/
+theorem SelectedLiftRefinement.canonicalExtended {World : Type} {isa : LTS}
     {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St} {costs machStep}
     {selected : TraceSelection isa abi runtime reds costs machStep} {native : EventState isa.St World}
     {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
     {lifted : LiftSsaExt.Program} {start sourceStart : State World}
     (verified : SelectedLiftRefinement selected native p external lifted start)
-    (representable : LiftVertical.Representable lifted)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
     {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
     {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
@@ -89,9 +91,26 @@ theorem SelectedLiftRefinement.canonical {World : Type} {isa : LTS}
   obtain ⟨events, ⟨fuel, before⟩, agrees⟩ :=
     finite (eraseRuntimeEvents trace) ⟨trace, completed.toTrace, rfl⟩
   obtain ⟨liftFuel, liftTrace, liftRun, liftAgrees⟩ := verified.terminal completed
-  have after := (LiftVertical.run_project representable runtime liftFuel start).symm.trans liftRun
   exact ⟨fuel, events,
-    match_terminal (source_step_terminal runtime _) (ssa_step_terminal runtime _)
-      before after (agrees.trans liftAgrees.symm), agrees⟩
+    match_terminal (source_step_terminal runtime _) (LiftSsaExt.step_terminal runtime _)
+      before liftRun (agrees.trans liftAgrees.symm), agrees⟩
+
+theorem SelectedLiftRefinement.canonical {World : Type} {isa : LTS}
+    {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St} {costs machStep}
+    {selected : TraceSelection isa abi runtime reds costs machStep} {native : EventState isa.St World}
+    {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {lifted : LiftSsaExt.Program} {start sourceStart : State World}
+    (verified : SelectedLiftRefinement selected native p external lifted start)
+    (_representable : LiftVertical.Representable lifted)
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
+    {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
+    {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
+    (projected : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    (agreement : LiftMixed.StatesAgree p lifted sourceStart start)
+    (coverage : LiftReverse.Coverage p runtime
+      (LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw))
+      lifted sourceStart (some start)) :
+    SelectedCanonicalRefinement selected native (LiftSourceNames.canonicalModules names raw) sourceStart :=
+  verified.canonicalExtended projected agreement coverage
 
 end BeamcProofs.Sim.EndToEnd
