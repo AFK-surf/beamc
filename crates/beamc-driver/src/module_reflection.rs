@@ -6,14 +6,57 @@ use beamc_core::CompileError;
 /// headers for `AtU8`/`Atom` and decodes only atom 1 (the module name) instead of re-decoding the
 /// entire module.
 pub(crate) fn read_beam_module_name(bytes: &[u8]) -> Option<String> {
+    let chunks = scan_chunks(bytes)?;
+    atom_table(&chunks, Some(1))?.into_iter().next()
+}
+
+/// An `ImpT` entry resolved to `(module, function, arity)` names.
+pub(crate) type ImportName = (String, String, u32);
+
+/// Lightweight import reader (the Wasm `crypto` diagnostic): the module's name and its
+/// `ImpT` entries resolved through the atom table, without decoding code.
+pub(crate) fn read_beam_imports(bytes: &[u8]) -> Option<(String, Vec<ImportName>)> {
+    let chunks = scan_chunks(bytes)?;
+    let atoms = atom_table(&chunks, None)?;
+    let imports = chunks.imports?;
+    let count = u32::from_be_bytes(imports.get(..4)?.try_into().ok()?) as usize;
+    let entries = imports.get(4..)?;
+    if entries.len() / 12 < count {
+        return None;
+    }
+    // Atom indices are 1-based.
+    let atom = |i: u32| atoms.get((i as usize).checked_sub(1)?).cloned();
+    let resolved = entries
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .take(count)
+        .map(|entry| {
+            let word = |at: usize| u32::from_be_bytes(entry[at..at + 4].try_into().unwrap());
+            Some((atom(word(0))?, atom(word(4))?, word(8)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((atoms.first()?.clone(), resolved))
+}
+
+struct Chunks<'a> {
+    atu8: Option<&'a [u8]>,
+    atom: Option<&'a [u8]>,
+    imports: Option<&'a [u8]>,
+}
+
+fn scan_chunks(bytes: &[u8]) -> Option<Chunks<'_>> {
     if bytes.len() < 12 || &bytes[..4] != b"FOR1" || &bytes[8..12] != b"BEAM" {
         return None;
     }
     let form_size = u32::from_be_bytes(bytes[4..8].try_into().ok()?) as usize;
     let end = (8usize.checked_add(form_size)?).min(bytes.len());
     let mut pos = 12usize;
-    let mut atu8: Option<&[u8]> = None;
-    let mut atom: Option<&[u8]> = None;
+    let mut chunks = Chunks {
+        atu8: None,
+        atom: None,
+        imports: None,
+    };
     while pos + 8 <= end {
         let tag = &bytes[pos..pos + 4];
         let len = u32::from_be_bytes(bytes[pos + 4..pos + 8].try_into().ok()?) as usize;
@@ -22,14 +65,22 @@ pub(crate) fn read_beam_module_name(bytes: &[u8]) -> Option<String> {
         if data_end > end {
             return None;
         }
-        if tag == b"AtU8" && atu8.is_none() {
-            atu8 = Some(&bytes[data_start..data_end]);
-        } else if tag == b"Atom" && atom.is_none() {
-            atom = Some(&bytes[data_start..data_end]);
+        let data = &bytes[data_start..data_end];
+        if tag == b"AtU8" && chunks.atu8.is_none() {
+            chunks.atu8 = Some(data);
+        } else if tag == b"Atom" && chunks.atom.is_none() {
+            chunks.atom = Some(data);
+        } else if tag == b"ImpT" && chunks.imports.is_none() {
+            chunks.imports = Some(data);
         }
         pos = data_end.next_multiple_of(4);
     }
-    let (data, utf8) = match (atu8, atom) {
+    Some(chunks)
+}
+
+/// Decodes the first `limit` atoms (all without a limit) of `AtU8`, or of a Latin-1 `Atom`.
+fn atom_table(chunks: &Chunks<'_>, limit: Option<usize>) -> Option<Vec<String>> {
+    let (data, utf8) = match (chunks.atu8, chunks.atom) {
         (Some(d), _) => (d, true),
         (None, Some(d)) => (d, false),
         (None, None) => return None,
@@ -42,29 +93,36 @@ pub(crate) fn read_beam_module_name(bytes: &[u8]) -> Option<String> {
     if (compact && !utf8) || raw_count == 0 {
         return None;
     }
-    let rest = &data[4..];
-    let (len, name_start): (usize, usize) = if compact {
-        let b0 = *rest.first()?;
-        if (b0 & 0x07) != 0 {
-            return None;
-        }
-        if (b0 & 0x08) == 0 {
-            ((b0 >> 4) as usize, 1)
-        } else if (b0 & 0x10) == 0 {
-            let b1 = *rest.get(1)?;
-            ((((b0 & 0xe0) as usize) << 3) | (b1 as usize), 2)
+    let count = (raw_count.unsigned_abs() as usize).min(limit.unwrap_or(usize::MAX));
+    let mut rest = &data[4..];
+    let mut atoms = Vec::with_capacity(count.min(rest.len()));
+    for _ in 0..count {
+        let (len, name_start): (usize, usize) = if compact {
+            let b0 = *rest.first()?;
+            if (b0 & 0x07) != 0 {
+                return None;
+            }
+            if (b0 & 0x08) == 0 {
+                ((b0 >> 4) as usize, 1)
+            } else if (b0 & 0x10) == 0 {
+                let b1 = *rest.get(1)?;
+                ((((b0 & 0xe0) as usize) << 3) | (b1 as usize), 2)
+            } else {
+                return None;
+            }
         } else {
-            return None;
-        }
-    } else {
-        (*rest.first()? as usize, 1)
-    };
-    let name_bytes = rest.get(name_start..name_start.checked_add(len)?)?;
-    if utf8 {
-        String::from_utf8(name_bytes.to_vec()).ok()
-    } else {
-        Some(name_bytes.iter().map(|&b| char::from(b)).collect())
+            (*rest.first()? as usize, 1)
+        };
+        let name_end = name_start.checked_add(len)?;
+        let name_bytes = rest.get(name_start..name_end)?;
+        atoms.push(if utf8 {
+            String::from_utf8(name_bytes.to_vec()).ok()?
+        } else {
+            name_bytes.iter().map(|&b| char::from(b)).collect()
+        });
+        rest = &rest[name_end..];
     }
+    Some(atoms)
 }
 
 /// Preserve the validated ETF payloads and hash the original object before lifting,

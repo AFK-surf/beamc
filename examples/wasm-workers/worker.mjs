@@ -1,70 +1,54 @@
-import module from "./guest.wasm";
-import { Reactor } from "./reactor.mjs";
+import module from './guest.wasm';
+import { createReactor } from '@beamc/wasm';
+import { workersAdapter } from '@beamc/wasm/workers';
+import { exampleDriver } from './beam.mjs';
 
 const text = new TextDecoder();
-const PACKET_LIMIT = 64 * 1024 - 1;
+const PAYLOAD_LIMIT = 64 * 1024 - 1;
 
-async function readPacket(request) {
-  const packet = new Uint8Array(PACKET_LIMIT + 1);
-  packet[0] = 1;
-  let size = 1;
-  if (request.body) {
-    const reader = request.body.getReader();
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (size + value.length > packet.length) {
-          await reader.cancel();
-          throw new RangeError("packet too large");
-        }
-        packet.set(value, size);
-        size += value.length;
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  }
-  return packet.subarray(0, size);
-}
-
+// One Durable Object runs one reactor. Its timers run on setTimeout, which keeps running
+// after a request ends in a Durable Object. Create the reactor in a handler, never in
+// global scope.
 export class BeamObject {
-  #port;
-  #reactor;
+  #ctx;
+  #env;
+  #started;
 
-  constructor(ctx) {
-    this.#reactor = new Reactor(module, {
-      setAlarm: at => ctx.storage.setAlarm(at),
-      deleteAlarm: () => ctx.storage.deleteAlarm(),
-      write: (fd, bytes) => (fd === 2 ? console.error : console.log)(text.decode(bytes)),
-      onPacket: (port, bytes, vm) => {
-        if (bytes[0] === 0) {
-          this.#port = port;
-        } else if (bytes[0] === 2) {
-          console.log("guest accepted", text.decode(bytes.subarray(1)));
-          vm.deliver(port, Uint8Array.of(3));
-        }
-      },
-    });
+  constructor(ctx, env) {
+    this.#ctx = ctx;
+    this.#env = env;
+  }
+
+  #start() {
+    this.#started ??= (async () => {
+      const driver = exampleDriver();
+      const opened = driver.next(0);
+      const reactor = await createReactor(module, {
+        adapter: workersAdapter(),
+        drivers: [driver],
+        // String vars and secrets become os:getenv/1 variables before the guest starts.
+        env: { GREETING: 'hi', ...this.#env },
+        // A trap leaves the instance unusable: reset the object.
+        onFatal: () => this.#ctx.abort(),
+      });
+      await opened;
+      return { reactor, driver };
+    })();
+    return this.#started;
   }
 
   async fetch(request) {
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    await this.#reactor.wake();
-    let payload;
-    try {
-      payload = await readPacket(request);
-    } catch (error) {
-      if (error instanceof RangeError) return new Response("packet too large", { status: 413 });
-      throw error;
-    }
-    this.#reactor.deliver(this.#port, payload);
-    await this.#reactor.wake();
+    if (request.method !== 'POST') return new Response(null, { status: 405 });
+    const payload = new Uint8Array(await request.arrayBuffer());
+    if (payload.length > PAYLOAD_LIMIT) return new Response('payload too large', { status: 413 });
+    const { driver } = await this.#start();
+    const accepted = driver.next(2);
+    const packet = new Uint8Array(payload.length + 1);
+    packet[0] = 1;
+    packet.set(payload, 1);
+    if (!driver.port.deliver(packet)) return new Response('the guest port is closed', { status: 503 });
+    console.log('guest accepted', text.decode((await accepted).subarray(1)));
     return new Response(null, { status: 202 });
-  }
-
-  async alarm() {
-    await this.#reactor.wake();
   }
 }
 

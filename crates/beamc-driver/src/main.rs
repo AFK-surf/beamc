@@ -339,6 +339,14 @@ fn main() {
                 names.join(", ")
             );
         }
+        // Report the calls the subset cannot serve now rather than as undef in production.
+        let raw: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+        for ((function, arity), modules) in beamc_driver::wasm::crypto_calls_outside_subset(&raw) {
+            eprintln!(
+                "beamc: {target}: crypto:{function}/{arity} is outside the runtime's crypto subset and raises undef if called (imported by {}; from import tables, without reachability pruning)",
+                modules.join(", ")
+            );
+        }
     }
     let mut slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
     timings.mark("read_inputs");

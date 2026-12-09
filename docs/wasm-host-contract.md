@@ -4,6 +4,10 @@ Build a `wasm32-unknown-unknown` executable with `beamc --emit exe --target wasm
 Instantiate it on a runtime that supports Wasm tail calls. Each instance owns one BEAM VM,
 including its atom table, processes, mailboxes, ETS tables and timers.
 
+The [`@beamc/wasm`](../js/beamc-wasm/README.md) package implements this contract for the Web,
+Node, Bun and Cloudflare Workers, with pluggable host drivers for port types, frame protocol v1
+and an RPC driver. This document describes the underlying ABI.
+
 ## Imports
 
 This is host ABI version 2. The module imports these functions from `beamrt_host`. In
@@ -74,7 +78,7 @@ arithmetic shift for the exit status.
 | Tag | Meaning | Host action |
 | --- | --- | --- |
 | 0 `MORE_WORK` | Runnable work remains | Call `step` again from a **new macrotask**, for example `setTimeout(0)`. |
-| 1 `WAIT_TIMER` | No runnable process and a timer is pending | Schedule a wake in the returned number of milliseconds. On a Durable Object, call `storage.setAlarm(Date.now() + delay)`. |
+| 1 `WAIT_TIMER` | No runnable process and a timer is pending | Schedule a wake in the returned number of milliseconds. In a Durable Object, `setTimeout` keeps running after a request ends. `storage.setAlarm` also wakes an evicted object, but each alarm is a billed storage write and the VM does not survive eviction. |
 | 2 `IDLE` | No runnable process or timer | Wait for a delivery or another external event. |
 | 3 `EXITED` | VM halted or the last user process exited | Record the signed exit code and stop scheduling the instance. |
 
@@ -103,8 +107,8 @@ Messages and exit signals from one port reach the guest in that order. A process
 
 ## The `crypto` subset
 
-Both Wasm targets carry OTP's OpenSSL `crypto` NIF as runtime functions for a subset of the
-API: `hash/2`, `hash_init/1`, `hash_update/2`, `hash_final/1`, `mac/4` with `hmac`,
+Both Wasm targets implement a subset of OTP's `crypto` API as runtime functions written in
+Rust, without OpenSSL: `hash/2`, `hash_init/1`, `hash_update/2`, `hash_final/1`, `mac/4` with `hmac`,
 `hash_equals/2` and `strong_rand_bytes/1`. The digests are `sha`, `sha224`, `sha256`,
 `sha384`, `sha512` and `md5`. Results and exceptions match OTP 29. Other digests that OTP
 knows raise its `notsup` error, and other `crypto` functions are `undef`. A hash state is an
@@ -112,7 +116,11 @@ immutable binary: `hash_update/2` returns a new state, and an abandoned state ne
 cleanup. Large inputs are processed across reduction slices. When the compiler inputs
 include the `crypto` application's modules, the driver leaves them out of a Wasm program and
 says so on stderr. Calls then reach the runtime functions, and the application's `crypto.app`
-is still bundled, so `application:ensure_all_started(crypto)` succeeds.
+is still bundled, so `application:ensure_all_started(crypto)` succeeds. The driver also lists
+on stderr every `crypto:F/A` that the inputs import outside the subset, with the importing
+modules, because such a call raises `undef` at run time. The list comes from the modules'
+import tables before reachability pruning, so it can name a call that never runs. Linking
+still succeeds.
 
 ## Memory and Durable Objects
 

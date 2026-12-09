@@ -1,51 +1,35 @@
-import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
-import { Reactor, REASONS } from "./reactor.mjs";
+// Runs the example's guest and driver on Node with @beamc/wasm.
+import { strict as assert } from 'node:assert';
+import { createReactor } from '@beamc/wasm';
+import { loadWasm, nodeAdapter } from '@beamc/wasm/node';
+import { exampleDriver } from './beam.mjs';
 
-const module = new WebAssembly.Module(readFileSync(new URL("./guest.wasm", import.meta.url)));
-let port;
-let now = 100;
-let alarm;
-let opened;
-const packets = [];
-const closed = [];
-const reactor = new Reactor(module, {
-  env: { GREETING: "hi" },
-  admit: name => (name === "example" ? REASONS.normal : REASONS.enoent),
-  onOpen: dest => { opened = dest; },
-  onClosed: dest => closed.push(dest),
-  now: () => now,
-  setAlarm: at => { alarm = at; },
-  deleteAlarm: () => { alarm = undefined; },
-  onPacket: (dest, bytes, vm) => {
-    packets.push(bytes);
-    if (bytes[0] === 0) port = dest;
-    if (bytes[0] === 2) vm.deliver(port, Uint8Array.of(3));
-  },
+const driver = exampleDriver();
+const greeting = driver.next();
+const reactor = await createReactor(await loadWasm(new URL('./guest.wasm', import.meta.url)), {
+  adapter: nodeAdapter(),
+  drivers: [driver],
+  env: { GREETING: 'hi' },
 });
+assert.deepEqual(await greeting, Uint8Array.of(0, 104, 105));
+assert.equal(driver.greeting, 'hi', 'the variable reached the guest before its first step');
 
-await reactor.wake();
-assert.equal(typeof port, "bigint");
-assert.equal(opened, port);
-assert.deepEqual(packets[0], Uint8Array.of(0, 104, 105));
-assert.equal(alarm, undefined);
-reactor.deliver(port, Uint8Array.of(1, 72, 105));
-await reactor.wake();
-assert.deepEqual(packets[1], Uint8Array.of(2, 72, 105));
-assert.equal(alarm, 110);
-await reactor.wake();
-assert.equal(alarm, 110);
-assert.equal(packets.length, 2);
-now = 110;
-await reactor.wake();
-assert.deepEqual(packets[2], Uint8Array.of(4));
-assert.equal(alarm, undefined);
-reactor.deliver(port, new Uint8Array());
-await reactor.wake();
-assert.deepEqual(packets[3], Uint8Array.of(5));
-reactor.deliver(port, Uint8Array.of(6));
-await reactor.wake();
-assert.deepEqual(closed, [port]);
-assert.equal(reactor.exitCode, 0);
-assert.equal(reactor.portExit(port), false, "the guest closed the port");
-console.log("reactor ABI v2, env, port delivery, frozen timer, alarm wake and port_closed passed");
+let reply = driver.next();
+assert(driver.port.deliver(Uint8Array.of(1, 72, 105)));
+assert.deepEqual(await reply, Uint8Array.of(2, 72, 105));
+// The driver acknowledged with <<3>>; the guest answers after its 10 ms timer.
+const acknowledged = performance.now();
+reply = driver.next();
+assert.equal(reactor.state === 'waiting' || reactor.state === 'running', true);
+assert.deepEqual(await reply, Uint8Array.of(4));
+assert(performance.now() - acknowledged >= 9, 'the guest timer fired after 10 ms');
+
+reply = driver.next();
+assert(driver.port.deliver(new Uint8Array()));
+assert.deepEqual(await reply, Uint8Array.of(5));
+assert(driver.port.deliver(Uint8Array.of(6)));
+assert.equal(await reactor.exited, 0);
+assert.equal(driver.closed, 'guest');
+assert.equal(driver.port.isOpen, false);
+assert.equal(driver.port.deliver(Uint8Array.of(1)), false, 'a closed port refuses packets');
+console.log('example: env before init, port delivery, guest timer, guest close and exit passed on @beamc/wasm');

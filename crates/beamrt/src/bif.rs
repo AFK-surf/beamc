@@ -4093,6 +4093,27 @@ const _: () = {
         i += 1;
     }
 };
+// The driver reports `crypto` calls outside this table from `WASM_CRYPTO_BIFS`: both name
+// the same functions in the same order.
+#[cfg(target_arch = "wasm32")]
+const _: () = {
+    let listed = &beamc_wasm_abi::WASM_CRYPTO_BIFS;
+    assert!(
+        WASM_BIFS.len() == listed.len(),
+        "WASM_BIFS and WASM_CRYPTO_BIFS differ"
+    );
+    let mut i = 0;
+    while i < listed.len() {
+        let w = &WASM_BIFS[i];
+        assert!(
+            same_name(w.module, "crypto")
+                && same_name(w.name, listed[i].0)
+                && w.arity == listed[i].1,
+            "WASM_BIFS and WASM_CRYPTO_BIFS differ"
+        );
+        i += 1;
+    }
+};
 #[cfg(target_arch = "wasm32")]
 const fn crypto_bif(name: &'static str, arity: u8, f: BifFn) -> BifEntry {
     BifEntry {

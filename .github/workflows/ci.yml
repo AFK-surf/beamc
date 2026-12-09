@@ -37,7 +37,7 @@ jobs:
 
   wasm:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,7 +61,7 @@ jobs:
           [[ -s "$changed" ]] || exit 0
           while IFS= read -r -d '' path; do
             case "$path" in
-              crates/*|scripts/*|examples/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
+              crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
               *) exit 0 ;;
             esac
@@ -84,7 +84,18 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.wasm-paths.outputs.skip != 'true'
         with:
+          node-version: 22
+      - name: Keep Node 22 for the JS host package
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: echo "NODE22=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
           node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          bun-version: 1.4.4
       - uses: erlef/setup-beam@v1
         if: steps.wasm-paths.outputs.skip != 'true'
         with:
@@ -114,11 +125,26 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           bash scripts/test-beamrt-wasm.sh --release --no-build
-          erlc +deterministic -o examples/wasm-workers examples/wasm-workers/guest.erl
-          target/release/beamc --target wasm32-unknown-unknown --emit exe --entry guest:main/0 \
-            --runtime target/wasm32-unknown-unknown/release/libbeamrt.a \
-            -o examples/wasm-workers/guest.wasm examples/wasm-workers/guest.beam
-          node examples/wasm-workers/test.mjs
+      - name: Cache Playwright browsers
+        if: steps.wasm-paths.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.65.1-chromium-webkit-firefox
+      - name: JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: |
+          tools="$RUNNER_TEMP/js-tools"
+          npm install --no-save --no-audit --no-fund --prefix "$tools" \
+            workerd@1.20261129.1 playwright-core@1.65.1
+          # Cached browsers skip the download; the system packages still come from apt.
+          npx --yes playwright@1.65.1 install --with-deps chromium webkit firefox
+          python3 scripts/test-beamc-wasm-js.py --no-build --node node --node "$NODE22" \
+            --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
+            --browser chromium="$tools/node_modules/playwright-core" \
+            --browser webkit="$tools/node_modules/playwright-core" \
+            --browser firefox="$tools/node_modules/playwright-core" \
+            --require node22,node24,bun,workerd,chromium,webkit,firefox
       - name: Host ABI v2 and adaptive initial memory
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-host-abi.py --no-build

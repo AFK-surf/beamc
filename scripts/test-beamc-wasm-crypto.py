@@ -13,10 +13,12 @@ and, for gleam_crypto, gleam.
 import argparse
 import importlib.util
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
@@ -201,6 +203,29 @@ def main():
             assert not re.search(rb"load_nif|on_load|nif_not_loaded", out.stderr), out.stderr
             print(f"ok {target} links OTP's crypto ebin without its modules ({notes[0]!r}); "
                   "application:ensure_all_started(crypto) and the calls match OTP 29")
+
+        # 7b. Calls outside the subset are listed at link time; native targets stay silent.
+        (scratch / "crypto_outside.erl").write_text(
+            "-module(crypto_outside).\n-export([main/0]).\n"
+            "main() ->\n    _ = crypto:hash(sha256, <<>>),\n"
+            "    try crypto:pbkdf2_hmac(sha256, <<\"p\">>, <<\"s\">>, 1, 32) catch error:undef -> ok end,\n"
+            "    try crypto:generate_key(ecdh, x25519) catch error:undef -> ok end.\n")
+        run([erlc, "-o", scratch, scratch / "crypto_outside.erl"])
+        outside = re.compile(r"(?m)^beamc: \S+: crypto:(\S+) is outside the runtime's crypto subset "
+                             r"and raises undef if called \(imported by crypto_outside; from import "
+                             r"tables, without reachability pruning\)$")
+        for target in TARGETS:
+            listed = outside.findall(link([scratch / "crypto_outside.beam"], "crypto_outside:main/0", target,
+                                          scratch / f"crypto_outside.{target}.wasm"))
+            assert listed == ["generate_key/2", "pbkdf2_hmac/5"], listed
+            print(f"ok {target} lists crypto calls outside the subset at link time: {', '.join(listed)}")
+        machine = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}[
+            platform.machine().lower()]
+        native_target = f"{'macos' if sys.platform == 'darwin' else sys.platform.rstrip('0123456789')}-{machine}"
+        out = run([host / "beamc", "--target", native_target, "--emit", "obj", "--cache-dir", scratch / "cas",
+                   "-o", scratch / "crypto_outside.o", scratch / "crypto_outside.beam"], env=env)
+        assert "crypto subset" not in out.stderr.decode(), out.stderr
+        print(f"ok {native_target} links the same module without the Wasm crypto note")
 
         # 8. gleam_crypto v1.6.0's own test suite.
         if gleam is None:

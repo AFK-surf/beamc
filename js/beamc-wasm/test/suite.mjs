@@ -1,0 +1,638 @@
+// Platform-neutral conformance suite for @beamc/wasm. Every harness (run-node.mjs for Node
+// and Bun, run-browser.mjs for Chromium/WebKit/Firefox, run-workerd.mjs for a Worker and a
+// Durable Object) passes the same guest module (test/erlang/js_host_suite.erl) and its
+// platform adapter. Only public package entry points are imported.
+import { createReactor, HOST_REASONS } from '@beamc/wasm';
+import {
+  FrameReader, FrameWriter, OP_CREDIT_TO_GUEST, creditFrame, errorFrame, finishPort, streamFromGuest,
+} from '@beamc/wasm/protocol';
+import { rpcDriver } from '@beamc/wasm/rpc';
+import { kvDriver } from './thirdparty-kv.mjs';
+
+const text = new TextDecoder();
+const utf8 = new TextEncoder();
+const CASE_TIMEOUT_MS = 60000;
+
+class Failure extends Error {}
+
+function check(condition, message) {
+  if (!condition) throw new Failure(message);
+}
+
+function equalBytes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; ++i) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function pattern(n, from = 0) {
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n; ++i) out[i] = ((from + i) * 31 + 7) % 256;
+  return out;
+}
+
+const hexBytes = hex => Uint8Array.from(hex.match(/../g) ?? [], byte => parseInt(byte, 16));
+
+/** Counts the adapter's live timers, yields and clock reads. */
+function countingAdapter(base) {
+  const stats = { timers: 0, armed: 0, yields: 0, clockReads: 0 };
+  const adapter = {
+    name: base.name,
+    slice: base.slice,
+    monotonicNow() {
+      ++stats.clockReads;
+      return base.monotonicNow();
+    },
+    wallNow: () => base.wallNow(),
+    yieldTask() {
+      ++stats.yields;
+      return base.yieldTask();
+    },
+    setTimer(ms, fire) {
+      ++stats.timers;
+      ++stats.armed;
+      let live = true;
+      const cancel = base.setTimer(ms, () => {
+        if (!live) return;
+        live = false;
+        --stats.timers;
+        fire();
+      });
+      return () => {
+        if (!live) return;
+        live = false;
+        --stats.timers;
+        cancel();
+      };
+    },
+    randomFill: view => base.randomFill(view),
+    compile: source => base.compile(source),
+  };
+  return { adapter, stats };
+}
+
+/** The suite's control port: a queue of guest packets and a reply channel. */
+function ctlDriver() {
+  const queue = [];
+  const waiters = [];
+  let opened;
+  const ctl = {
+    port: undefined,
+    opened: new Promise(resolve => {
+      opened = resolve;
+    }),
+    names: ['test:ctl'],
+    open(port) {
+      ctl.port = port;
+      opened(port);
+    },
+    command(_port, payload) {
+      const waiter = waiters.shift();
+      if (waiter) waiter(payload);
+      else queue.push(payload);
+    },
+    next(ms = CASE_TIMEOUT_MS) {
+      if (queue.length) return Promise.resolve(queue.shift());
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiters.splice(waiters.indexOf(settle), 1);
+          reject(new Failure(`no control packet within ${ms} ms`));
+        }, ms);
+        const settle = payload => {
+          clearTimeout(timer);
+          resolve(payload);
+        };
+        waiters.push(settle);
+      });
+    },
+    async expect(expected) {
+      const got = text.decode(await ctl.next());
+      check(got === expected, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
+    },
+    send(payload) {
+      check(ctl.port.deliver(typeof payload === 'string' ? utf8.encode(payload) : payload), 'ctl delivery failed');
+    },
+  };
+  return ctl;
+}
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function until(predicate, what, ms = 5000) {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > ms) throw new Failure(`timed out waiting for ${what}`);
+    await sleep(1);
+  }
+}
+
+async function exitsWith(reactor, code) {
+  const status = await reactor.exited;
+  check(status === code, `exit status ${status}, expected ${code}`);
+  check(reactor.state === 'exited', `state ${reactor.state} after exit`);
+}
+
+/** A synthetic reactor that reports host ABI 1. */
+function oldAbiModule() {
+  const name = s => [s.length, ...utf8.encode(s)];
+  const section = (id, body) => [id, body.length, ...body];
+  const exports = [3, ...name('memory'), 2, 0, ...name('beamc_program_desc'), 3, 0,
+    ...name('beamrt_wasm_abi_version'), 0, 0];
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, [1, 0x60, 0, 1, 0x7f]),
+    ...section(3, [1, 0]),
+    ...section(5, [1, 0, 1]),
+    ...section(6, [1, 0x7f, 0, 0x41, 0, 0x0b]),
+    ...section(7, exports),
+    ...section(10, [1, 4, 0, 0x41, 1, 0x0b]),
+  ]);
+}
+
+export function cases({ module, adapter: baseAdapter, vectors, platform }) {
+  const reactorFor = (scenario, options = {}) => createReactor(module, {
+    adapter: baseAdapter,
+    ...options,
+    env: { SCENARIO: scenario, ...options.env },
+  });
+
+  return {
+    async 'abi version check'() {
+      if (!platform.compilesAtRuntime) return 'skipped: the platform cannot compile Wasm at run time';
+      let error;
+      try {
+        await createReactor(new WebAssembly.Module(oldAbiModule()), { adapter: baseAdapter });
+      } catch (caught) {
+        error = caught;
+      }
+      check(/host ABI 1, but @beamc\/wasm needs 2/.test(error?.message), `got ${error}`);
+    },
+
+    async 'env is injected before init and set between steps'() {
+      const ctl = ctlDriver();
+      const reactor = await reactorFor('env', {
+        drivers: [ctl],
+        env: { BEAMC_A: 'ü✓', NOT_A_STRING: { binding: true }, FILTERED: 'x' },
+        injectEnv: key => key !== 'FILTERED',
+      });
+      await ctl.expect('env:ü✓');
+      reactor.setenv('LATE', 'yes');
+      reactor.setenv('BEAMC_A', null);
+      let invalid;
+      try {
+        reactor.setenv('A=B', 'x');
+      } catch (error) {
+        invalid = error;
+      }
+      check(invalid instanceof RangeError, 'an invalid key throws RangeError');
+      ctl.send('check');
+      await ctl.expect('late:yes:gone');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'deliver and setenv during a step are queued'() {
+      const ctl = ctlDriver();
+      const seen = {};
+      let reactor;
+      const finish = { names: ['test:finish'], port: undefined, open(port) { finish.port = port; }, command() {} };
+      const queue = {
+        names: ['test:queue'],
+        admit() {
+          // Inside beamrt_wasm_step: an immediate call would be rejected as reentrant.
+          seen.state = reactor.state;
+          reactor.setenv('QUEUED', 'yes');
+          seen.delivered = reactor.deliver(ctl.port.id, utf8.encode('queued'));
+          // A terminal frame then the exit, both queued: the frame must not be dropped.
+          seen.finished = finishPort(finish.port, Uint8Array.of(0x83));
+          return true;
+        },
+        open() {},
+        command() {},
+      };
+      const errors = [];
+      reactor = await reactorFor('queue', { drivers: [ctl, finish, queue], onError: error => errors.push(error) });
+      await ctl.expect('queue:ready');
+      ctl.send('go');
+      await ctl.expect('queue:ok');
+      check(seen.state === 'running', `state during the step was ${seen.state}`);
+      check(seen.delivered === true, 'a queued delivery reports true');
+      check(seen.finished === true && !finish.port.isOpen, 'finishPort during a step');
+      check(errors.length === 0, `no error reports: ${errors.map(String)}`);
+      await exitsWith(reactor, 0);
+    },
+
+    async 'a trap fails the instance and aborts its ports'() {
+      const ctl = ctlDriver();
+      const fatal = [];
+      const probe = { names: ['test:probe'], port: undefined, cause: undefined,
+        open(port) { probe.port = port; }, command() {}, closed(_port, cause) { probe.cause = cause; } };
+      const reactor = await reactorFor('trap', { drivers: [ctl, probe], onFatal: error => fatal.push(error) });
+      await ctl.expect('trap:armed');
+      ctl.send('go');
+      let rejection;
+      try {
+        await reactor.exited;
+      } catch (error) {
+        rejection = error;
+      }
+      check(rejection instanceof WebAssembly.RuntimeError, `exited rejected with ${rejection}`);
+      check(reactor.state === 'failed', `state ${reactor.state}`);
+      check(fatal.length === 1 && fatal[0] === rejection, 'onFatal ran once with the trap');
+      check(probe.cause === 'vm' && probe.port.signal.aborted && !probe.port.isOpen, 'the probe port was aborted');
+      check(ctl.port.signal.aborted, 'the control port was aborted');
+      check(reactor.deliver(ctl.port.id, utf8.encode('late')) === false, 'deliver after failure');
+      let threw = false;
+      try {
+        reactor.setenv('X', '1');
+      } catch {
+        threw = true;
+      }
+      check(threw, 'setenv after failure throws');
+      reactor.dispose();
+      check(reactor.state === 'disposed', 'dispose after failure');
+    },
+
+    async 'views stay valid after memory.grow'() {
+      const ctl = ctlDriver();
+      const reactor = await reactorFor('grow', { drivers: [ctl] });
+      await ctl.opened;
+      ctl.send('small');
+      const big = await ctl.next();
+      check(equalBytes(big, pattern(60000)), 'the guest packet read after growth');
+      ctl.send(pattern(60001));
+      await ctl.expect('grow:ok:100');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'dispose while waiting on a timer leaves no timer'() {
+      const ctl = ctlDriver();
+      const { adapter, stats } = countingAdapter(baseAdapter);
+      const reactor = await reactorFor('idle', { adapter, drivers: [ctl] });
+      await ctl.expect('waiting');
+      await until(() => reactor.state === 'waiting', 'the waiting state');
+      check(stats.timers === 1, `${stats.timers} live timers while waiting`);
+      reactor.dispose(new Error('test dispose'));
+      check(stats.timers === 0, `${stats.timers} live timers after dispose`);
+      check(reactor.state === 'disposed' && ctl.port.signal.aborted, 'disposed and aborted');
+      let reason;
+      try {
+        await reactor.exited;
+      } catch (error) {
+        reason = error;
+      }
+      check(reason?.message === 'test dispose', 'exited rejects with the dispose reason');
+      reactor.wake();
+      await sleep(20);
+      check(stats.timers === 0, 'wake after dispose does nothing');
+    },
+
+    async 'dispose while running stops stepping'() {
+      const ctl = ctlDriver();
+      const { adapter, stats } = countingAdapter(baseAdapter);
+      const reactor = await reactorFor('busy', { adapter, drivers: [ctl] });
+      await ctl.expect('busy');
+      check(reactor.state === 'running', `state ${reactor.state}`);
+      reactor.dispose();
+      const reads = stats.clockReads;
+      const yields = stats.yields;
+      await sleep(30);
+      check(stats.clockReads === reads, `${stats.clockReads - reads} clock reads after dispose`);
+      check(stats.yields <= yields, 'no yield after dispose');
+      check(stats.timers === 0, `${stats.timers} live timers after dispose`);
+    },
+
+    async 'soft real-time latency under CPU load'(metrics) {
+      const ctl = ctlDriver();
+      const reactor = await reactorFor('latency', { drivers: [ctl] });
+      await ctl.expect('ready');
+      const rtts = [];
+      const started = Date.now();
+      for (let i = 0; i < 40; ++i) {
+        await sleep(5);
+        const t0 = performance.now();
+        ctl.send(`ping${i}`);
+        const reply = text.decode(await ctl.next());
+        rtts.push(performance.now() - t0);
+        check(reply === `ping${i}`, `echo ${reply}`);
+      }
+      ctl.send('stop');
+      const stopped = text.decode(await ctl.next());
+      const seconds = (Date.now() - started) / 1000;
+      await exitsWith(reactor, 0);
+      rtts.sort((a, b) => a - b);
+      const pick = q => rtts[Math.min(rtts.length - 1, Math.floor(q * rtts.length))];
+      const slice = baseAdapter.slice;
+      Object.assign(metrics, {
+        slice: slice.kind === 'time' ? `${slice.targetMs} ms` : `${slice.reds} reds`,
+        budget: reactor.budget,
+        rtt_p50_ms: +pick(0.5).toFixed(2),
+        rtt_p90_ms: +pick(0.9).toFixed(2),
+        rtt_p99_ms: +pick(0.99).toFixed(2),
+        rtt_max_ms: +rtts[rtts.length - 1].toFixed(2),
+        calls_per_s: Math.round(Number(stopped.split(':')[1]) / seconds),
+      });
+      // A ping waits for the slice in progress, one yield and the echo's slice. The bound is
+      // on p90 because shared machines preempt the process; p99 and max are reported.
+      // Workers freeze the clock during JavaScript, so there it is only a sanity check.
+      const bound = slice.kind === 'time' ? 3 * slice.targetMs + 10 : 1000;
+      check(pick(0.9) <= bound, `p90 ${pick(0.9).toFixed(1)} ms exceeds ${bound} ms`);
+    },
+
+    async 'rpc: replies, credit-bounded streams, timeouts and owner crashes'(metrics) {
+      const ctl = ctlDriver();
+      const aborted = new Map();
+      const granted = new Map();
+      let maxAhead = 0;
+      const driver = rpcDriver({
+        names: ['test:rpc/1'],
+        methods: {
+          echo: async args => args.slice(),
+          bytes: async args => pattern(new DataView(args.buffer, args.byteOffset).getUint32(0)),
+          async stream(args, { signal }) {
+            const total = new DataView(args.buffer, args.byteOffset).getUint32(0);
+            const credit = granted.get(signal);
+            let sent = 0;
+            return new ReadableStream({
+              pull(controller) {
+                // The pump reads only within credit: at most one chunk beyond what is granted.
+                maxAhead = Math.max(maxAhead, sent - credit.total);
+                if (sent >= total) return controller.close();
+                const n = Math.min(50000, total - sent);
+                controller.enqueue(pattern(n, sent));
+                sent += n;
+              },
+            }, { highWaterMark: 0 });
+          },
+          hang: (args, { signal }) => new Promise((_resolve, reject) => {
+            const key = text.decode(args);
+            signal.addEventListener('abort', () => {
+              aborted.set(key, true);
+              reject(signal.reason);
+            });
+          }),
+          async fail() {
+            throw Object.assign(new Error('kaput'), { reason: 'boom' });
+          },
+          async fail_long() {
+            throw Object.assign(new Error('é'.repeat(70000)), { reason: 'long' });
+          },
+        },
+      });
+      // Observe CALL windows and CREDIT frames without touching the driver's internals.
+      const observed = {
+        names: driver.names,
+        open(port) {
+          granted.set(port.signal, { total: 0 });
+          return driver.open(port);
+        },
+        command(port, payload) {
+          const frame = new FrameReader(payload);
+          const op = frame.u8();
+          if (op === 0x01 || op === 0x0f) granted.get(port.signal).total += frame.u32();
+          return driver.command(port, payload);
+        },
+        closed: (port, cause) => driver.closed?.(port, cause),
+      };
+      // Drivers whose terminal frame cannot be delivered, or is of an unknown kind.
+      const broken = {
+        names: ['test:oversize', 'test:badop'],
+        open() {},
+        command(port) {
+          port.deliver(port.name === 'test:badop' ? Uint8Array.of(0x99) : new Uint8Array(70000));
+          port.exit('normal');
+        },
+      };
+      const errors = [];
+      // An error frame is cut on a character boundary to fit maxFrameBytes.
+      const cut = errorFrame('long', 'é'.repeat(70000), 1000);
+      const cutReader = new FrameReader(cut);
+      check(cut.length <= 1000 && cutReader.u8() === 0xff && cutReader.str() === 'long' &&
+        /^é+$/.test(cutReader.str()), 'errorFrame fits and stays UTF-8');
+      const reactor = await reactorFor('rpc', { drivers: [ctl, observed, broken], onError: error => errors.push(error) });
+      await ctl.expect('rpc:timeout');
+      await until(() => aborted.get('timeout'), 'the timed-out call to abort');
+      ctl.send('aborted');
+      await ctl.expect('rpc:crashed');
+      await until(() => aborted.get('crash'), 'the crashed owner\'s call to abort');
+      ctl.send('aborted');
+      await ctl.expect('rpc:ok');
+      await exitsWith(reactor, 0);
+      check(errors.length === 2 && errors.every(error => /exceeds maxFrameBytes/.test(error.message)),
+        `the undeliverable frames were reported: ${errors.map(String)}`);
+      check(aborted.get('trapped'), 'the trapping caller\'s timeout aborted the host method');
+      metrics.max_bytes_read_beyond_credit = maxAhead;
+      check(maxAhead <= 50000, `the pump read ${maxAhead} bytes beyond the guest's credit`);
+    },
+
+    async 'streamFromGuest grants credit as the consumer reads, and cancels'() {
+      const ctl = ctlDriver();
+      const errors = [];
+      const streams = new Map();
+      const consume = async (port, readable, limit) => {
+        const reader = readable.getReader();
+        let received = 0;
+        for (;;) {
+          await sleep(0);
+          const { value, done } = await reader.read();
+          if (done) return received;
+          check(equalBytes(value, pattern(value.length, received)), `upload bytes at ${received}`);
+          received += value.length;
+          if (received >= limit) {
+            await reader.cancel(new Error('client went away'));
+            return received;
+          }
+        }
+      };
+      const results = {};
+      const upload = {
+        names: ['test:upload', 'test:upload-cancel'],
+        open(port) {
+          const cancel = port.name === 'test:upload-cancel';
+          const stream = streamFromGuest(port, n => creditFrame(OP_CREDIT_TO_GUEST, n), 65536, {
+            onCancel: () => port.exit('econnreset'),
+          });
+          streams.set(port, stream);
+          consume(port, stream.readable, cancel ? 200000 : Infinity)
+            .then(n => { results[port.name] = n; }, error => { results[port.name] = error; });
+        },
+        command(port, payload) {
+          const stream = streams.get(port);
+          if (payload[0] === 2) stream.push(payload.subarray(1));
+          else if (payload[0] === 3) {
+            stream.end();
+            port.exit('normal');
+          }
+        },
+      };
+      const reactor = await reactorFor('upload', { drivers: [ctl, upload], onError: error => errors.push(error) });
+      await ctl.expect('upload:done');
+      await until(() => results['test:upload'] !== undefined, 'the upload to finish');
+      check(results['test:upload'] === 300000, `received ${results['test:upload']}`);
+      await ctl.expect('upload:econnreset');
+      await until(() => results['test:upload-cancel'] !== undefined, 'the cancelled read to settle');
+      check(results['test:upload-cancel'] >= 200000, `cancelled after ${results['test:upload-cancel']}`);
+      check(errors.length === 0, `driver errors: ${errors}`);
+      await exitsWith(reactor, 0);
+    },
+
+    async 'a third-party driver adds a port type through the public interface'() {
+      const ctl = ctlDriver();
+      const reactor = await reactorFor('plugin', { drivers: [ctl] });
+      const registration = reactor.use(kvDriver());
+      let duplicate;
+      try {
+        reactor.use(kvDriver());
+      } catch (error) {
+        duplicate = error;
+      }
+      check(/already registered/.test(duplicate?.message), 'a duplicate name throws');
+      await ctl.expect('plugin:ok');
+      registration.dispose();
+      ctl.send('unregistered');
+      await ctl.expect('plugin:gone');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'admission: unknown names, refusals, prefixes and port limits'() {
+      const ctl = ctlDriver();
+      const errors = [];
+      const which = [];
+      const handler = label => ({
+        open() {},
+        command(port, payload) {
+          if (text.decode(payload) === 'which') which.push(`${port.name}=${label}`);
+        },
+      });
+      const drivers = [
+        ctl,
+        { names: ['test:deny'], admit: () => 'eacces', open() {}, command() {} },
+        { names: ['test:throw'], admit() { throw new Error('admit bug'); }, open() {}, command() {} },
+        { names: ['test:pre*'], ...handler('prefix') },
+        { names: ['test:pre/exact'], ...handler('exact') },
+      ];
+      const reactor = await reactorFor('admit', {
+        drivers,
+        limits: { maxOpenPorts: 4 },
+        onError: error => errors.push(error),
+      });
+      await ctl.expect('admit:ok');
+      check(which.sort().join() === 'test:pre/exact=exact,test:pre/x=prefix', `routing ${which}`);
+      check(errors.length === 1 && errors[0].message === 'admit bug', 'onError saw the admit failure');
+      check(HOST_REASONS.emfile === 6, 'reason table');
+      ctl.send('done');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'stdio is decoded as UTF-8 and split into lines'() {
+      const lines = [];
+      const reactor = await reactorFor('stdio', { stdio: (fd, line) => lines.push(`${fd}:${line}`) });
+      await exitsWith(reactor, 0);
+      const expected = ['1:héllo wörld ✓', '2:to stderr', '1:tail without newline'];
+      check(JSON.stringify(lines) === JSON.stringify(expected), `lines ${JSON.stringify(lines)}`);
+    },
+
+    async 'golden frames match byte for byte in both directions'(metrics) {
+      const ctl = ctlDriver();
+      const encode = fields => {
+        const writer = new FrameWriter();
+        for (const [type, value] of fields) {
+          if (type === 'rest') writer.rest(hexBytes(value));
+          else writer[type](value);
+        }
+        return writer.finish();
+      };
+      // JavaScript against the recorded bytes, both ways.
+      for (const { name, fields, hex } of vectors) {
+        const bytes = hexBytes(hex);
+        check(equalBytes(encode(fields), bytes), `JavaScript encodes ${name}`);
+        const reader = new FrameReader(bytes);
+        for (const [type, value] of fields) {
+          const got = type === 'rest' ? [...reader.rest()].map(b => b.toString(16).padStart(2, '0')).join('') : reader[type]();
+          check(JSON.stringify(got) === JSON.stringify(value), `JavaScript decodes ${name}.${type}`);
+        }
+      }
+      const reactor = await reactorFor('golden', { drivers: [ctl] });
+      // Erlang-encoded frames from the guest against JavaScript's encoding.
+      for (const { name, fields, hex } of vectors) {
+        const bytes = await ctl.next();
+        check(equalBytes(bytes, hexBytes(hex)) && equalBytes(bytes, encode(fields)), `Erlang encodes ${name}`);
+      }
+      await ctl.expect(`golden:sent:${vectors.length}`);
+      // JavaScript-encoded frames decoded by the guest.
+      for (const { fields } of vectors) ctl.send(encode(fields));
+      await ctl.expect('golden:ok');
+      await exitsWith(reactor, 0);
+      metrics.vectors = vectors.length;
+    },
+  };
+}
+
+/**
+ * Slice benchmark behind the default slices: for each workload and slice, two guest
+ * processes compete with an echo process for `seconds`, the host pings every 5 ms, and the
+ * report gives guest iterations per second and the ping round trip.
+ */
+export async function benchSlices({ module, adapterFor, slices, workloads = ['spin', 'alloc'], seconds = 2 }) {
+  const rows = [];
+  for (const work of workloads) {
+    for (const slice of slices) {
+      const adapter = adapterFor(slice);
+      const ctl = ctlDriver();
+      const reactor = await createReactor(module, { adapter, drivers: [ctl], env: { SCENARIO: 'latency', WORK: work } });
+      await ctl.expect('ready');
+      const rtts = [];
+      const started = Date.now();
+      while (Date.now() - started < seconds * 1000) {
+        await sleep(5);
+        const t0 = performance.now();
+        ctl.send('ping');
+        await ctl.next();
+        rtts.push(performance.now() - t0);
+      }
+      ctl.send('stop');
+      const iterations = Number(text.decode(await ctl.next()).split(':')[1]);
+      const elapsed = (Date.now() - started) / 1000;
+      await reactor.exited;
+      rtts.sort((a, b) => a - b);
+      const pick = q => +rtts[Math.min(rtts.length - 1, Math.floor(q * rtts.length))].toFixed(2);
+      rows.push({
+        work,
+        slice: slice.kind === 'time' ? `${slice.targetMs} ms` : `${slice.reds} reds`,
+        iterations_per_s: Math.round(iterations / elapsed),
+        rtt_p50_ms: pick(0.5),
+        rtt_p99_ms: pick(0.99),
+        pings: rtts.length,
+        final_budget: reactor.budget,
+      });
+    }
+  }
+  return rows;
+}
+
+/** Runs every case and returns a report. Each case runs on its own reactor instance. */
+export async function runSuite(options) {
+  const results = [];
+  const all = cases(options);
+  for (const [name, body] of Object.entries(all)) {
+    if (options.only && !options.only.some(part => name.includes(part))) continue;
+    options.onStart?.(name);
+    const metrics = {};
+    const started = Date.now();
+    let timer;
+    try {
+      const outcome = await Promise.race([
+        body(metrics),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Failure(`timed out after ${CASE_TIMEOUT_MS} ms`)), CASE_TIMEOUT_MS);
+        }),
+      ]);
+      results.push({ name, ok: true, ms: Date.now() - started, ...(typeof outcome === 'string' ? { note: outcome } : {}), ...(Object.keys(metrics).length ? { metrics } : {}) });
+    } catch (error) {
+      results.push({ name, ok: false, ms: Date.now() - started, error: String(error?.stack ?? error) });
+    } finally {
+      clearTimeout(timer);
+    }
+    options.log?.(results[results.length - 1]);
+  }
+  return { platform: options.platform.name, adapter: options.adapter.name, results, ok: results.every(r => r.ok) };
+}
