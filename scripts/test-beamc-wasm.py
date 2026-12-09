@@ -427,6 +427,22 @@ def deep_fixture(root, compiler):
                 modes=("normal", "reds", "stack", "min-budget", "cps"))
 
 
+def chunk_entry_fixtures(root, erlc):
+    module = "wasm_chunk_entry"
+    checked([erlc, "+deterministic", "-o", root, TESTS / f"wasm_fixtures/{module}.erl"])
+    beams = (root / f"{module}.beam",)
+    # Stack stress puts each frame in its own chunk, so Scheme S tail calls
+    # enter direct bodies at an empty chunk's link. The stress_gc builds also
+    # assert that no direct body starts there.
+    return [
+        Case("wasm", module, f"{module}:main/1", beams,
+             invocations=(Invocation(args=("1000000",)),),
+             modes=("normal", "reds", "stack", "min-budget", "cps")),
+        Case("wasm", module, f"{module}:main/1", beams, name=f"{module}_gc",
+             invocations=(Invocation(args=("2000",)),), modes=("gc", "triple")),
+    ]
+
+
 EMITTER_CASES = (
     Case("wasm", "wasm_emitter_exceptions", "wasm_emitter:main/0", (), modes=(*MODES, "liftoff")),
     Case("wasm", "wasm_emitter_arithmetic", "wasm_tagged_arith:matrix/0", ()),
@@ -590,18 +606,22 @@ def main():
             print("  COMPARE deep/wasm_deep_recursion")
         if selected("wasm_direct_tier"):
             print("  COMPARE wasm/wasm_direct_tier")
+        if selected("wasm_chunk_entry"):
+            print("  COMPARE wasm/wasm_chunk_entry")
         return 0
     cases = [case for case in cases if selected(case.label, case.test, *case.equivalent_tests)]
     deep = selected("wasm_deep_recursion")
     fast_ops = selected("wasm_fast_ops")
     direct_tier = selected("wasm_direct_tier")
+    chunk_entry = selected("wasm_chunk_entry")
     static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
     emitter_cases = [case for case in EMITTER_CASES if selected(case.label)]
     static_nif_leaf = selected(STATIC_NIF_LEAF_CASE.label)
     if args.size_baseline and not {f"clbg_{task}" for task in CLBG_SIZE_TASKS}.issubset(
             case.label for case in cases):
         parser.error("--size-baseline requires selecting all seven CLBG workloads")
-    if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier, emitter_cases)):
+    if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier, chunk_entry,
+                emitter_cases)):
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -628,6 +648,8 @@ def main():
             except (OSError, subprocess.TimeoutExpired, ValueError) as error:
                 totals["wasm", "reductions", "FAIL"] += 1
                 print(f"FAIL wasm_direct_tier reductions parity: {error}", flush=True)
+        if chunk_entry:
+            cases.extend(chunk_entry_fixtures(scratch, args.erlc))
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         if static_nif_leaf:
