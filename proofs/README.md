@@ -24,7 +24,9 @@ bash proofs/scripts/gate-targeted.sh BeamcProofs.Abi
 
 The JSON report lists changed and removed modules, unchanged direct clients, surviving
 imports those clients lose, and imports of missing local modules. Losing a removed
-module is not reported, because a client that still uses it fails to build. The check includes staged,
+module is not reported, because a client that still uses it fails to build. When a
+module is removed, every other module that could see it before the change is listed
+under `indirect_clients` and selected as a target. The check includes staged,
 unstaged, and untracked Lean source files. It exits 1 for an import gap and 2 for an
 input or execution error.
 
