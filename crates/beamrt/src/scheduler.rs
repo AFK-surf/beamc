@@ -818,7 +818,6 @@ impl TimerSlot {
     fn deadline(&self) -> Option<u64> {
         self.first.as_ref().map(|(deadline, _)| *deadline)
     }
-
 }
 
 /// Hashed timing wheel with 1 ms slots. Timer references name stable nodes;
@@ -952,9 +951,9 @@ impl TimerWheel {
         timer
     }
 
-    /// Gives the node array back when the wheel holds no timer. Only `advance` firing the last
-    /// timers empties the wheel this way (an empty wheel returns from `advance` early, and
-    /// removal does not shrink). A wheel that never empties on expiry (native `IdleHeap` timers,
+    /// Gives the node array back when the wheel holds no timer. Only `advance` does this, once
+    /// it has taken every due timer (a call stopped by its limit does not, and removal does not
+    /// shrink). A wheel that never empties on expiry (native `IdleHeap` timers,
     /// a long `send_after`) keeps its peak capacity and reuses it: nothing leaks.
     fn release_empty_nodes(&mut self) {
         if self.occupied_words == 0 {
@@ -1105,8 +1104,6 @@ pub(crate) const TIMERS_PER_RUN: usize = 100;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const TIMER_FIRE_REDS: u64 = abi::CONTEXT_REDS as u64 / TIMERS_PER_RUN as u64;
 
-/// How many due timers a Wasm step may fire now: what its budget pays for at [`TIMER_FIRE_REDS`]
-/// each, at most [`TIMERS_PER_RUN`] a call, and at least one in a step that fired none yet.
 /// The part of a Wasm step's remaining `budget` its due timers may use: all of it, or half
 /// with processes runnable, which keep the rest. A fired timer is charged at most this share,
 /// so the one timer every step fires leaves a budget of 1 to a runnable process.
@@ -1119,6 +1116,8 @@ pub(crate) fn timer_share(budget: u64, runnable: bool) -> u64 {
     }
 }
 
+/// How many due timers a Wasm step may fire now: what its budget pays for at [`TIMER_FIRE_REDS`]
+/// each, at most [`TIMERS_PER_RUN`] a call, and at least one in a step that fired none yet.
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn timer_limit(budget: u64, fired_this_step: bool) -> usize {
     let paid = (budget / TIMER_FIRE_REDS).min(TIMERS_PER_RUN as u64) as usize;
@@ -1763,7 +1762,8 @@ impl Scheduler {
         count
     }
 
-    /// Whether a timer is due: some fired call of [`Self::run_timers`] stopped at its limit.
+    /// Whether a timer is due, its deadline at or before now: a call of [`Self::run_timers`]
+    /// stopped at its limit, or the clock has reached a deadline not fired yet.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn timers_due(&self, rt: &Runtime) -> bool {
         let next = self.next_timer_deadline.load(Ordering::Relaxed);
@@ -5080,34 +5080,93 @@ mod tests {
 
     #[test]
     fn timer_wheel_preserves_slot_and_insertion_order_for_large_batches() {
-        let mut wheel = TimerWheel::new();
-        let mut pending = Vec::new();
-        let mut fired = Vec::new();
-        for pid in 0..4096 {
-            let deadline = 1 + (pid * 139) % 5000;
-            wheel.insert(receive_timer(deadline, pid));
-            pending.push((deadline, pid));
+        // Against a model: due timers leave in deadline order, then insertion order, in batches
+        // of `limit`. Between batches, timers are armed (some at deadlines the stopped cursor
+        // clamps, some far) and pending ones cancelled. The clock jumps over more than a
+        // revolution between some calls.
+        struct Model {
+            wheel: TimerWheel,
+            /// `(deadline, insertion, pid, node)` of the timers armed and not fired.
+            pending: Vec<(u64, u64, u64, usize)>,
+            inserted: u64,
+            rng: u64,
         }
-        for now in [1, 64, 1024, 1030, 1500, 4000, 5001] {
-            let mut expected: Vec<_> = pending
-                .extract_if(.., |entry| entry.0 <= now)
-                .collect();
-            expected.sort_by_key(|&(deadline, pid)| (deadline, pid));
-            wheel.advance(now, usize::MAX, &mut fired);
-            let observed: Vec<_> = fired
-                .drain(..)
-                .filter_map(|timer| match timer.kind {
-                    TimerKind::Recv { pid, .. } => Some((timer.deadline, pid)),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(observed, expected);
-            assert_eq!(
-                wheel.next_deadline(),
-                pending.iter().map(|&(deadline, _)| deadline).min()
-            );
+        impl Model {
+            fn random(&mut self, n: u64) -> u64 {
+                self.rng ^= self.rng << 13;
+                self.rng ^= self.rng >> 7;
+                self.rng ^= self.rng << 17;
+                self.rng % n
+            }
+            fn arm(&mut self, deadline: u64) {
+                let pid = self.inserted;
+                let effective = deadline.max(self.wheel.cursor + 1);
+                let node = self.wheel.insert(receive_timer(deadline, pid));
+                self.pending.push((effective, self.inserted, pid, node));
+                self.inserted += 1;
+            }
+            fn cancel_one(&mut self) {
+                if self.pending.is_empty() {
+                    return;
+                }
+                let index = self.random(self.pending.len() as u64) as usize;
+                let (_, _, pid, node) = self.pending.swap_remove(index);
+                assert!(self.wheel.cancel_recv(node, pid, 1).is_some());
+            }
         }
-        assert!(pending.is_empty());
+        for limit in [1, 7, 100, usize::MAX] {
+            let mut model = Model {
+                wheel: TimerWheel::new(),
+                pending: Vec::new(),
+                inserted: 0,
+                rng: 0x2545_f491_4f6c_dd1d,
+            };
+            for pid in 0..1024 {
+                model.arm(1 + (pid * 139) % 5000);
+            }
+            let mut fired = Vec::new();
+            for now in [1, 64, 1024, 1030, 1500, 4000, 5001, 7000] {
+                loop {
+                    let done = model.wheel.advance(now, limit, &mut fired);
+                    model.pending.sort_by_key(|&(deadline, inserted, ..)| (deadline, inserted));
+                    let due = model.pending.iter().take_while(|entry| entry.0 <= now).count();
+                    let expected: Vec<_> = model
+                        .pending
+                        .drain(..due.min(limit))
+                        .map(|(deadline, _, pid, _)| (deadline, pid))
+                        .collect();
+                    let observed: Vec<_> = fired
+                        .drain(..)
+                        .map(|timer| match timer.kind {
+                            TimerKind::Recv { pid, .. } => (timer.deadline, pid),
+                            _ => unreachable!(),
+                        })
+                        .collect();
+                    assert_eq!(observed, expected, "limit {limit}, now {now}");
+                    assert_eq!(done, due <= limit, "limit {limit}, now {now}");
+                    assert_eq!(
+                        model.wheel.next_deadline(),
+                        model.pending.iter().map(|entry| entry.0).min()
+                    );
+                    if done {
+                        break;
+                    }
+                    // Stopped: arm one at or before now (clamped behind the cursor) and one
+                    // far, and cancel one pending.
+                    let cursor = model.wheel.cursor;
+                    let back = model.random(now - cursor + 8);
+                    model.arm((now + 1).saturating_sub(back));
+                    let ahead = model.random(3 * WHEEL_SLOTS as u64);
+                    model.arm(now + 1 + ahead);
+                    model.cancel_one();
+                }
+            }
+            // What is left lies past the last `now`: one more call takes all of it in order.
+            let rest = model.pending.len();
+            assert!(model.wheel.advance(u64::MAX - 1, usize::MAX, &mut fired));
+            assert_eq!(fired.len(), rest);
+            assert!(fired.windows(2).all(|pair| pair[0].deadline <= pair[1].deadline));
+        }
     }
 
     #[test]
