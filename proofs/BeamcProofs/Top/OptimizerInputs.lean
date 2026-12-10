@@ -7,8 +7,9 @@ make up the optimizer layer of `top-obligations.sh`.
 
 Each row names the Lean field that carries the premise today. The names are resolved when this
 file is elaborated (double-backtick quotation), so a PR that proves a premise away and deletes
-its field fails to build until the row is removed here too, which lowers `OPEN TOTAL` in the
-same PR (rule R8). A premise that becomes derived while its field stays (the stage now proves
+its field fails to build until the row is removed here too, which lowers `DEFAULT-BUILD` in the
+same PR (rule R8; the optimizer layers are owed only by a build that runs the optimizer, so they
+are counted apart from the certified build's `OPEN TOTAL`). A premise that becomes derived while its field stays (the stage now proves
 it instead of assuming it) is removed here by the PR that derives it. A PR that replaces a field
 by a new premise must rename the row and say why the new premise is an obligation.
 

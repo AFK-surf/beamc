@@ -58,26 +58,30 @@ structure Stages where
   low : lower_rt.LowProgram
   mach : mach.PhysMachProgram
 
-/-- The certified build mode, `build_mode::CERTIFIED | build_mode::OPT_VERIFY`
-(`crates/beamc-core/src/build_mode.rs`): the one value of `compile_program_with`'s `mode` the
-top theorems speak about (Top.lean, "The certified build"). -/
-def certifiedMode : Std.U64 := 3#u64
+/-- The certified build mode, `build_mode::CERTIFIED_BUILD` (`CERTIFIED | OPT_VERIFY`,
+`crates/beamc-core/src/build_mode.rs`) as extracted in the `orch` slice: the mode
+`compile_program_certified` passes, the one value of `compile_program_with`'s `mode` the top
+theorems speak about (Top.lean, "The certified build"). -/
+def certifiedMode : Std.U64 := BeamcCore.Orch.build_mode.CERTIFIED_BUILD
 
 /-- `mode & build_mode::CERTIFIED != 0`, the test `compile_program_with` makes, as extracted. -/
 def certified (mode : Std.U64) : Bool := (mode &&& BeamcCore.Orch.build_mode.CERTIFIED) != 0#u64
 
 /-- The optimizer step of `compile_program_with` in build mode `mode`: in the certified build the
-optimizer does not run and the optimized program is the lifted one. -/
+optimizer does not run (only its read-only IR contract check `wf::check_program` does) and the
+optimized program is the lifted one. -/
 def OptimizeStep (mode : Std.U64) (w : witness.ProgramWitness) (p q : ssa.SsaProgram) : Prop :=
-  if certified mode then q = p else opt.optimize_program p w = ok (.Ok q)
+  if certified mode then BeamcCore.Orch.opt.wf.check_program p = ok (.Ok ()) ∧ q = p
+  else opt.optimize_program p w = ok (.Ok q)
 
 theorem certified_certifiedMode : certified certifiedMode = true := by
-  unfold certified certifiedMode BeamcCore.Orch.build_mode.CERTIFIED
+  unfold certified certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
+    BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
   first | decide | rfl
 
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
-`Ok` result (`crates/beamc-core/src/lib.rs:46-71`).
+`Ok` result (`compile_program_with`, `crates/beamc-core/src/lib.rs`).
 
 `extra` is the `extra_external` list computed by `reflected_fun_ids_for_low` (not extracted).
 The top-level theorem holds for every `extra`, so that function needs no model. -/

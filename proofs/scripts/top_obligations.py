@@ -708,11 +708,13 @@ def main(obligations_file):
     default_total = sum(n for _, n, _ in default_layers)
     fields_total = len(plain) + len(deliver)
     print("\n== Open items, layered (scoreboard) ==")
-    print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows, mechanical): %d"
-          % (total, fields_total))
+    print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows,"
+          " mechanical; without the optimizer input premise rows): %d" % (total, fields_total))
     print("DEFAULT-BUILD (owed only by a build that runs the optimizer; outside the certified build by"
           " SCOPE-PROOFMODE, a scope choice, not progress): %d   (optimizer input premise rows: %d)"
           % (default_total, len(premises)))
+    print("OPEN TOTAL + DEFAULT-BUILD (comparable with the totals before the split): %d"
+          % (total + default_total))
     binders = theorem_binders(root)
     premises_list = [b for b in binders if THEOREM_BINDERS[b][0] == "premise"]
     print("ASSUMED-DRIVER (driver assertions argued and tested, not proved in Lean): %d   TCB (trusted, permanent): %d"

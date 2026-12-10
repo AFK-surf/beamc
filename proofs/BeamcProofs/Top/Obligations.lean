@@ -421,7 +421,7 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     unfold OptimizeStep at ran
     by_cases bypass : certified mode = true
     · rw [if_pos bypass] at ran
-      rw [ran]
+      rw [ran.2]
       exact StageResumable.refl obligations.inputLinks
     · rw [if_neg bypass] at ran
       exact (obligations.optimizer (by simpa using bypass)).refines ran
