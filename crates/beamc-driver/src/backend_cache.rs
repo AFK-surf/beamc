@@ -1980,10 +1980,7 @@ fn run_backend_v4_v5(
             compact_cold[i],
             match_ctx_params[i],
         );
-        let f = crate::pipeline::verify_selected_function(
-            low, i, target, f, &nothrow, match_ctx_params[i],
-        );
-        crate::pipeline::linear_check_selected(low, i, target, f, match_ctx_params[i])
+        crate::pipeline::gate_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
     };
     let selected = par_map(&need, |_, &i| select(&low, i));
     let mut selected = selected.into_iter();
@@ -2036,6 +2033,14 @@ fn run_backend_v4_v5(
             });
         }
         functions[i] = f;
+    }
+    // Functions whose code is reused from the cache were neither selected nor checked here.
+    if crate::pipeline::gate_report_enabled() {
+        for (i, code) in codes.iter().enumerate() {
+            if code.is_some() {
+                crate::pipeline::gate_report_cached_function(&low, i, target);
+            }
+        }
     }
     Ok(V5Output {
         n,

@@ -453,8 +453,15 @@ fn main() {
         {
             fail("--certified does not run verify_selection's driver gate yet; unset BEAMC_VERIFY_SELECTION");
         }
+        if beamc_driver::pipeline::gate_report_requested() {
+            fail("--certified does not write the per-function gate report yet; unset BEAMC_GATE_REPORT");
+        }
         // Function-level tree-shake masks are not used: core compiles whole modules.
         prune_functions = false;
+    }
+    // Created (with its header) before any work, so no stale report survives a failed build.
+    if let Err(m) = beamc_driver::pipeline::gate_report_init() {
+        fail(m);
     }
     let native_inputs = !extra.is_empty();
     // What the executable carries besides code: the static NIF libraries among the native
@@ -615,6 +622,7 @@ fn main() {
                 .filter(|_| !beamc_driver::fresh_build_required());
             timings.mark("cas.pre_treeshake_lookup");
             if let Some(bytes) = cached {
+                beamc_driver::pipeline::gate_report_cached_object(core_target, "pre-treeshake");
                 if has_entry && !target.is_wasm() {
                     if let Some((&flag, obj)) = bytes.split_first() {
                         exports_nifs = flag != 0;
@@ -762,6 +770,10 @@ fn main() {
                             drop_in_background(pre);
                         }
                         exports_nifs = flag != 0;
+                        beamc_driver::pipeline::gate_report_cached_object(
+                            Some(core_target),
+                            "exe-object",
+                        );
                         (bytes.to_vec(), "cas exe-object-hit".to_string())
                     } else {
                         let built = compile_beams_timed_with_func_masks_and_decoded(
@@ -1014,6 +1026,9 @@ fn main() {
     if let Some(cas) = &cas {
         // A lost record only lets `beamc cache gc` drop entries this build used.
         let _ = cas.flush_usage();
+    }
+    if beamc_driver::pipeline::gate_report_failed() {
+        fail("BEAMC_GATE_REPORT: writing the gate report failed (see above)");
     }
     let cache_note = cache_note.trim_start_matches(", ");
     if cache_note.is_empty() {
