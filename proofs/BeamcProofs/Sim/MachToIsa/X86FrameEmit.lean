@@ -1,5 +1,5 @@
 /- Byte-level emission facts for the x86-64 frame ops of the extracted per-op emitter
-`encode.x86_64.emit_op`: `FrameEnter`, `FrameExit`, `Ret` and `GrowStack`
+`encode.x86_64.emit_op`: `FrameEnter`, `FrameExit` and `Ret`
 (`crates/beamc-core/src/encode/x86_64.rs`, `emit_op` and `emit_frame_exit`). -/
 import BeamcProofs.EncodeX86.DivRem
 import BeamcProofs.EncodeX86.MovImm
@@ -124,7 +124,7 @@ def pushBytes (r : Nat) : List Std.U8 :=
 def popBytes (r : Nat) : List Std.U8 :=
   if r < 8 then [⟨BitVec.ofNat 8 (88 + r)⟩] else [65#u8, ⟨BitVec.ofNat 8 (80 + r)⟩]
 
-/-- The registers `FrameEnter`/`FrameExit`/`GrowStack` push and pop. -/
+/-- The registers `FrameEnter`/`FrameExit` push and pop. -/
 def StackReg (r : Nat) : Prop := r = 1 ∨ r = 2 ∨ r = 3 ∨ r = 5 ∨ r = 6 ∨ r = 7 ∨ r = 8 ∨ r = 9 ∨ r = 12
 
 theorem push_reg_bytes (e : Em) (r : Std.U8) (n : Nat) (hr : r = ⟨BitVec.ofNat 8 n⟩)
@@ -201,22 +201,6 @@ theorem loop2_emits (mask : Std.U8) : ∀ (n : Nat) (k : Std.Usize) (e : Em), k.
 theorem csr_len : (Slice.len (Array.to_slice mach.X86_CSR)).val = 3 := by
   simp [mach.X86_CSR, Array.to_slice, Slice.len, Array.make]
 
-theorem args_len : (Slice.len (Array.to_slice encode.X86_ARGS)).val = 6 := by
-  simp [encode.X86_ARGS, Array.to_slice, Slice.len, Array.make]
-
-/-- `X86_ARGS = [rdi, rsi, rdx, rcx, r8, r9]`. -/
-def argRegN : Nat → Nat
-  | 0 => 7 | 1 => 6 | 2 => 2 | 3 => 1 | 4 => 8 | _ => 9
-
-theorem argRegN_stack (n : Nat) : StackReg (argRegN n) := by
-  unfold argRegN StackReg; split <;> simp
-
-theorem args_index (k : Std.Usize) (hk : k.val < 6) :
-    encode.X86_ARGS.index_usize k = ok ⟨BitVec.ofNat 8 (argRegN k.val)⟩ := by
-  have : k.val = 0 ∨ k.val = 1 ∨ k.val = 2 ∨ k.val = 3 ∨ k.val = 4 ∨ k.val = 5 := by omega
-  rcases this with h | h | h | h | h | h <;>
-    simp [encode.X86_ARGS, Array.index_usize, Array.make, h, argRegN] <;> rfl
-
 /-- The pops of `emit_frame_exit`'s loop from CSR index `k` up to `2`. -/
 def csrPopFrom (m k : Nat) : List Std.U8 :=
   (List.range' k (3 - k)).flatMap fun i => if m.testBit i then popBytes (csrRegN i) else []
@@ -271,146 +255,6 @@ theorem exit_loop_emits (mask : Std.U8) : ∀ (d : Nat) (k : Std.Usize) (e : Em)
     · simp only [hb, ite_false, Bool.false_eq_true, bind_ok, hk1, List.nil_append]
       exact ih k1 e (by omega) (by omega)
 
-theorem grow0_eq (e : Em) (a : Std.Usize) :
-    encode.x86_64.emit_op_loop0 e a = (do
-      let r ← encode.x86_64.emit_op_loop0.body e a
-      match r with
-      | ControlFlow.cont x => encode.x86_64.emit_op_loop0 x.1 x.2
-      | ControlFlow.done e1 => ok e1) := by
-  conv => lhs; unfold encode.x86_64.emit_op_loop0; rw [loop]
-  change Std.bind (encode.x86_64.emit_op_loop0.body e a) _ = _
-  congr 1
-  funext r
-  rcases r with ⟨e1, k1⟩ | e1 <;> rfl
-
-theorem grow1_eq (e : Em) (a : Std.Usize) :
-    encode.x86_64.emit_op_loop1 e a = (do
-      let r ← encode.x86_64.emit_op_loop1.body e a
-      match r with
-      | ControlFlow.cont x => encode.x86_64.emit_op_loop1 x.1 x.2
-      | ControlFlow.done e1 => ok e1) := by
-  conv => lhs; unfold encode.x86_64.emit_op_loop1; rw [loop]
-  change Std.bind (encode.x86_64.emit_op_loop1.body e a) _ = _
-  congr 1
-  funext r
-  rcases r with ⟨e1, k1⟩ | e1 <;> rfl
-
-def argPushFrom (a : Nat) : List Std.U8 :=
-  (List.range' a (6 - a)).flatMap fun i => pushBytes (argRegN i)
-
-theorem grow0_emits : ∀ (d : Nat) (a : Std.Usize) (e : Em), a.val + d = 6 →
-    e.buf.val.length + 2 * d ≤ U32.max →
-    Emits (encode.x86_64.emit_op_loop0 e a) e (argPushFrom a.val) := by
-  intro d
-  induction d with
-  | zero =>
-    intro a e ha _
-    rw [grow0_eq]
-    have : ¬ (a < Slice.len (Array.to_slice encode.X86_ARGS)) := by
-      intro hc; have : a.val < (Slice.len (Array.to_slice encode.X86_ARGS)).val := hc
-      rw [args_len] at this; omega
-    simp only [encode.x86_64.emit_op_loop0.body, lift, bind_ok, this, ite_false]
-    have : argPushFrom a.val = [] := by simp [argPushFrom, show 6 - a.val = 0 by omega]
-    rw [this]
-    exact emits_ok e
-  | succ d ih =>
-    intro a e ha h
-    rw [grow0_eq]
-    have hlt : a < Slice.len (Array.to_slice encode.X86_ARGS) := by
-      show a.val < (Slice.len (Array.to_slice encode.X86_ARGS)).val
-      rw [args_len]; omega
-    obtain ⟨a1, ha1, hv1⟩ := uadd_ok a 1#usize (by have := usize_max_ge; simp; omega)
-    have hv1' : a1.val = a.val + 1 := by simp at hv1; omega
-    have hsplit : argPushFrom a.val = pushBytes (argRegN a.val) ++ argPushFrom a1.val := by
-      simp only [argPushFrom, hv1', show 6 - a.val = (6 - (a.val + 1)) + 1 by omega,
-        List.range'_succ, List.flatMap_cons]
-    rw [hsplit]
-    simp only [encode.x86_64.emit_op_loop0.body, lift, bind_ok, hlt, ite_true,
-      args_index a (by omega), Std.bind_assoc]
-    refine emits_bind (push_reg_bytes e _ _ rfl (argRegN_stack a.val) (by omega)) (fun e1 he1 => ?_)
-    simp only [ha1, bind_ok]
-    exact ih a1 e1 (by omega) (by rw [he1]; simp [pushBytes]; split <;> simp <;> omega)
-
-def argPopUpTo : Nat → List Std.U8
-  | 0 => []
-  | n + 1 => popBytes (argRegN n) ++ argPopUpTo n
-
-theorem grow1_emits : ∀ (n : Nat) (a : Std.Usize) (e : Em), a.val = n → n ≤ 6 →
-    e.buf.val.length + 2 * n ≤ U32.max →
-    Emits (encode.x86_64.emit_op_loop1 e a) e (argPopUpTo n) := by
-  intro n
-  induction n with
-  | zero =>
-    intro a e ha _ _
-    rw [grow1_eq]
-    have : ¬ (a > 0#usize) := by intro hc; have : (0#usize : Std.Usize).val < a.val := hc; omega
-    simp only [encode.x86_64.emit_op_loop1.body, this, ite_false, bind_ok, argPopUpTo]
-    exact emits_ok e
-  | succ n ih =>
-    intro a e ha hn h
-    rw [grow1_eq]
-    have hpos : a > 0#usize := by show (0#usize : Std.Usize).val < a.val; simp; omega
-    obtain ⟨a1, ha1, hv1⟩ := usub_ok a 1#usize (by simp; omega)
-    have hv1' : a1.val = n := by simp at hv1; omega
-    simp only [encode.x86_64.emit_op_loop1.body, hpos, ite_true, bind_ok, ha1,
-      args_index a1 (by omega), hv1', argPopUpTo, Std.bind_assoc]
-    refine emits_bind (pop_reg_bytes e _ _ rfl (argRegN_stack n) (by omega)) (fun e1 he1 => ?_)
-    exact ih a1 e1 hv1' (by omega) (by rw [he1]; simp [popBytes]; split <;> simp <;> omega)
-
-theorem store_rsp_r15_emits (e : Em) (h : e.buf.val.length + 4 ≤ U32.max) :
-    Emits (encode.x86_64.X86Emitter.store e encode.x86_64.RSP encode.x86_64.R15
-      encode.CTX_OFF_SAVED_SP) e [73#u8, 137#u8, 103#u8, 88#u8] := by
-  unfold encode.x86_64.X86Emitter.store encode.x86_64.X86Emitter.op_mem
-  simp (config := {decide := true}) (disch := decide) only [ushl_lit, lift, bind_ok,
-    encode.x86_64.RSP, encode.x86_64.R15, encode.CTX_OFF_SAVED_SP, fits_i8_spec,
-    ite_true, ite_false]
-  have hl : rexBytes true 4#u8 0#u8 15#u8 false = [73#u8] := by decide
-  refine emits_congr (emits_bind (rex_emits e true 4#u8 0#u8 15#u8 false (by omega)) (fun e1 he1 =>
-    emits_bind (opcode1_emits e1 137#u8 (by rw [he1, hl]; simp; omega)) (fun e2 he2 =>
-    emits_bind (b_emits e2 _ (by rw [he2, he1, hl]; simp; omega)) (fun e3 he3 =>
-    b_emits e3 _ (by rw [he3, he2, he1, hl]; simp; omega))))) ?_
-  rw [hl]
-  decide
-
-theorem load_rsp_r15_emits (e : Em) (disp : Std.I32) (db : Std.U8)
-    (hd : disp = 24#i32 ∧ db = 24#u8 ∨ disp = 88#i32 ∧ db = 88#u8)
-    (h : e.buf.val.length + 4 ≤ U32.max) :
-    Emits (encode.x86_64.X86Emitter.load e encode.x86_64.RSP encode.x86_64.R15 disp) e
-      [73#u8, 139#u8, 103#u8, db] := by
-  have hl : rexBytes true 4#u8 0#u8 15#u8 false = [73#u8] := by decide
-  rcases hd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-  · unfold encode.x86_64.X86Emitter.load encode.x86_64.X86Emitter.op_mem
-    simp (config := {decide := true}) (disch := decide) only [ushl_lit, lift, bind_ok,
-      encode.x86_64.RSP, encode.x86_64.R15, fits_i8_spec, ite_true, ite_false]
-    refine emits_congr (emits_bind (rex_emits e true 4#u8 0#u8 15#u8 false (by omega)) (fun e1 he1 =>
-      emits_bind (opcode1_emits e1 139#u8 (by rw [he1, hl]; simp; omega)) (fun e2 he2 =>
-      emits_bind (b_emits e2 _ (by rw [he2, he1, hl]; simp; omega)) (fun e3 he3 =>
-      b_emits e3 _ (by rw [he3, he2, he1, hl]; simp; omega))))) ?_
-    rw [hl]
-    decide
-
-/-- `mov esi, imm32` (`BE id`) for the frame size of `GrowStack`. -/
-theorem mov_ri_rsi_emits (e : Em) (frame : Std.U32) (h : e.buf.val.length + 5 ≤ U32.max) :
-    Emits (encode.x86_64.X86Emitter.mov_ri e encode.x86_64.RSI (UScalar.cast .U64 frame)) e
-      ([190#u8] ++ le32 (BitVec.ofNat 32 frame.val)) := by
-  have hle : UScalar.cast .U64 frame ≤ 4294967295#u64 := by
-    show (UScalar.cast .U64 frame).val ≤ (4294967295#u64 : Std.U64).val
-    have := frame.hBounds
-    simp only [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]
-    simp at this ⊢
-    omega
-  have hr : rexBytes false 0#u8 0#u8 6#u8 false = [] := by decide
-  unfold encode.x86_64.X86Emitter.mov_ri
-  simp only [hle, ite_true, lift, bind_ok, encode.x86_64.RSI]
-  obtain ⟨e1, h1, he1⟩ := rex_emits e false 0#u8 0#u8 6#u8 false (by omega)
-  rw [hr, List.append_nil] at he1
-  rw [h1, bind_ok, show (184#u8 + (6#u8 &&& 7#u8) : Result Std.U8) = ok 190#u8 from rfl, bind_ok]
-  obtain ⟨e3, h3, he3⟩ := emits_bind (b_emits e1 190#u8 (by rw [he1]; omega)) (fun e2 he2 =>
-    put_u32_emits e2 (UScalar.cast .U32 (UScalar.cast .U64 frame)) (by rw [he2, he1]; simp; omega))
-  refine ⟨e3, h3, ?_⟩
-  rw [he3, he1]
-  congr 3
-
 theorem alu_sub_rsp_emits (e : Em) (x : Std.U32) (hx : x.val < 2 ^ 31)
     (h : e.buf.val.length + 7 ≤ U32.max) :
     Emits (encode.x86_64.X86Emitter.alu_ri e .Sub encode.x86_64.RSP (UScalar.hcast .I32 x)) e
@@ -430,22 +274,6 @@ theorem alu_add_rsp_emits (e : Em) (x : Std.U32) (hx : x.val < 2 ^ 31)
     simp (config := {decide := true}) [encode.x86_64.X86Emitter.alu_ri, encode.x86_64.RSP]
   rw [he]
   exact alu_digit_rsp_emits e 0#u8 196#u8 (by decide) (by decide) x hx h
-
-theorem eight_i32 : (8#i32 : Std.I32) = UScalar.hcast .I32 (8#u32 : Std.U32) := by
-  apply IScalar.eq_of_val_eq
-  rw [hcast_i32_val _ (by decide)]
-  rfl
-
-/-- `mov rdi, r15` (`REX.W 89 /r`). -/
-theorem mov_rdi_r15_emits (e : Em) (h : e.buf.val.length + 3 ≤ U32.max) :
-    Emits (encode.x86_64.X86Emitter.mov_rr e encode.x86_64.RDI encode.x86_64.R15) e
-      [76#u8, 137#u8, 255#u8] := by
-  simp only [encode.x86_64.RDI, encode.x86_64.R15]
-  refine emits_congr (mov_rr_emits e 7#u8 15#u8 h) ?_
-  have h1 : rexBytes true 15#u8 0#u8 7#u8 false = [76#u8] := by decide
-  have h2 : modrmRR 15#u8 7#u8 = 255#8 := by decide
-  rw [h1, h2]
-  rfl
 
 end BeamcProofs.X86
 
@@ -481,30 +309,6 @@ def frameExitBytes (frame m : Nat) : List Std.U8 :=
 
 /-- `Ret`: `C3`. -/
 def retBytes : List Std.U8 := [195#u8]
-
-/-- `GrowStack frame` up to (not including) the call: `mov [r15+88], rsp; mov rsp, [r15+24];
-push rdi; push rsi; push rdx; push rcx; push r8; push r9; sub rsp, 8; mov rdi, r15;
-mov esi, frame`. -/
-def growPrefixBytes (frame : Nat) : List Std.U8 :=
-  [73#u8, 137#u8, 103#u8, 88#u8, 73#u8, 139#u8, 103#u8, 24#u8] ++
-    [7, 6, 2, 1, 8, 9].flatMap pushBytes ++
-    [72#u8, 131#u8, 236#u8, 8#u8, 76#u8, 137#u8, 255#u8, 190#u8] ++ le32 (BitVec.ofNat 32 frame)
-
-/-- `call rel32` (`E8 d`); the emitter writes `d = 0` and a `RelocReq::GrowStack` at its
-offset. -/
-def growCallBytes (d : BitVec 32) : List Std.U8 := [232#u8] ++ le32 d
-
-/-- After the call: `add rsp, 8; pop r9; pop r8; pop rcx; pop rdx; pop rsi; pop rdi;
-mov rsp, [r15+88]`. -/
-def growSuffixBytes : List Std.U8 :=
-  [72#u8, 131#u8, 196#u8, 8#u8] ++ [9, 8, 1, 2, 6, 7].flatMap popBytes ++
-    [73#u8, 139#u8, 103#u8, 88#u8]
-
-def growStackBytes (frame : Nat) : List Std.U8 :=
-  growPrefixBytes frame ++ growCallBytes 0 ++ growSuffixBytes
-
-theorem growPrefixBytes_length (frame : Nat) : (growPrefixBytes frame).length = 28 := by
-  simp [growPrefixBytes, pushBytes, le32]
 
 /-! ## Emission -/
 
@@ -669,80 +473,5 @@ theorem x86_emit_ret (e : Em) (st : encode.x86_64.OpsState) (ops : Slice mach.Ma
   simp only []
   rw [he1, bind_ok]
   exact ⟨e1, rfl, hb1⟩
-
-theorem argPushFrom_zero : argPushFrom 0 = [7, 6, 2, 1, 8, 9].flatMap pushBytes := rfl
-theorem argPopUpTo_six : argPopUpTo 6 = [9, 8, 1, 2, 6, 7].flatMap popBytes := rfl
-
-/-- `GrowStack frame` appends exactly `growStackBytes frame` (rel32 placeholder `0` at offset
-29 of the expansion) and records `RelocReq::GrowStack` at that offset. -/
-theorem x86_emit_growStack (e : Em) (st : encode.x86_64.OpsState) (ops : Slice mach.MachOp)
-    (i : Std.Usize) (pb frame : Std.U32) (hop : ops.val[i.val]? = some (.GrowStack frame))
-    (h : e.buf.val.length + 53 ≤ U32.max) (hr : st.relocs.val.length + 1 ≤ U32.max) :
-    ∃ (e' : Em) (pos : Std.U32) (relocs' : alloc.vec.Vec encode.x86_64.RelocReq), encode.x86_64.emit_op e st ops i pb =
-        ok (1#usize, e', { st with relocs := relocs' }) ∧
-      relocs'.val = st.relocs.val ++ [.GrowStack pos] ∧
-      pos.val = e.buf.val.length + (growPrefixBytes frame.val).length + 1 ∧
-      e'.buf.val = e.buf.val ++ growStackBytes frame.val := by
-  unfold encode.x86_64.emit_op
-  rw [slice_index_ok' ops i _ hop, bind_ok]
-  simp only [lift, bind_ok]
-  obtain ⟨e1, h1, b1⟩ := store_rsp_r15_emits e (by omega)
-  rw [h1, bind_ok]
-  obtain ⟨e2, h2, b2⟩ := load_rsp_r15_emits e1 encode.CTX_OFF_SCHED_OS_SP 24#u8
-    (.inl ⟨by simp [encode.CTX_OFF_SCHED_OS_SP], rfl⟩) (by rw [b1]; simp; omega)
-  rw [h2, bind_ok]
-  obtain ⟨e3, h3, b3⟩ := grow0_emits 6 0#usize e2 rfl (by rw [b2, b1]; simp; omega)
-  rw [h3, bind_ok, eight_i32]
-  have l3 : (argPushFrom (0#usize : Std.Usize).val).length = 8 := by decide
-  obtain ⟨e4, h4, b4⟩ := alu_sub_rsp_emits e3 8#u32 (by decide)
-    (by rw [b3, b2, b1]; simp only [List.length_append, l3]; simp; omega)
-  rw [h4, bind_ok]
-  have l4 : (rspImmBytes 236#u8 (8#u32 : Std.U32).val) = [72#u8, 131#u8, 236#u8, 8#u8] := by
-    decide
-  rw [l4] at b4
-  obtain ⟨e5, h5, b5⟩ := mov_rdi_r15_emits e4
-    (by rw [b4, b3, b2, b1]; simp only [List.length_append, l3]; simp; omega)
-  rw [h5, bind_ok]
-  obtain ⟨e6, h6, b6⟩ := mov_ri_rsi_emits e5 frame
-    (by rw [b5, b4, b3, b2, b1]; simp only [List.length_append, l3]; simp; omega)
-  rw [h6, bind_ok]
-  obtain ⟨p, e7, h7, hp, b7, -⟩ := call32_spec e6
-    (by rw [b6, b5, b4, b3, b2, b1]; simp only [List.length_append, l3]; simp [le32]; omega)
-  simp only [h7, bind_ok]
-  have hl6 : e6.buf.val.length = e.buf.val.length + 28 := by
-    rw [b6, b5, b4, b3, b2, b1]; simp only [List.length_append, l3]; simp [le32]
-  have hpos : (UScalar.cast .U32 p).val = e.buf.val.length + 29 := by
-    rw [UScalar.cast_val_eq]
-    simp only [UScalarTy.U32_numBits_eq, hp, hl6]
-    have : e.buf.val.length + 29 < 2 ^ 32 := by rw [u32_max_eq] at h; omega
-    exact Nat.mod_eq_of_lt this
-  obtain ⟨e8, h8, b8⟩ := alu_add_rsp_emits e7 8#u32 (by decide)
-    (by rw [b7]; simp [le32, hl6]; rw [u32_max_eq] at h ⊢; omega)
-  have l8 : (rspImmBytes 196#u8 (8#u32 : Std.U32).val) = [72#u8, 131#u8, 196#u8, 8#u8] := by
-    decide
-  rw [l8] at b8
-  have ha : (Slice.len (Array.to_slice encode.X86_ARGS)).val = 6 := args_len
-  obtain ⟨e9, h9, b9⟩ := grow1_emits 6 _ e8 ha (by omega)
-    (by rw [b8, b7]; simp [le32, hl6]; rw [u32_max_eq] at h ⊢; omega)
-  obtain ⟨e10, h10, b10⟩ := load_rsp_r15_emits e9 encode.CTX_OFF_SAVED_SP 88#u8
-    (.inr ⟨by simp [encode.CTX_OFF_SAVED_SP], rfl⟩)
-    (by rw [b9, b8, b7]; simp [le32, argPopUpTo_six, popBytes, hl6]; rw [u32_max_eq] at h ⊢; omega)
-  refine ⟨e10, UScalar.cast .U32 p,
-    alloc.vec.Vec.from (st.relocs.val ++ [.GrowStack (UScalar.cast .U32 p)])
-      (vec_len_ok _ (by simpa using hr)), ?_, by simp [alloc.vec.Vec.from_val], by rw [hpos, growPrefixBytes_length], ?_⟩
-  · show Std.bind
-      (alloc.vec.Vec.push st.relocs (encode.x86_64.RelocReq.GrowStack (UScalar.cast .U32 p)))
-      (fun v => Std.bind (encode.x86_64.X86Emitter.alu_ri e7 mach.AluOp.Add encode.x86_64.RSP
-        (UScalar.hcast .I32 8#u32)) (fun e8 => Std.bind
-      (encode.x86_64.emit_op_loop1 e8 (Slice.len (Array.to_slice encode.X86_ARGS))) (fun e9 =>
-      Std.bind (encode.x86_64.X86Emitter.load e9 encode.x86_64.RSP encode.x86_64.R15
-        encode.CTX_OFF_SAVED_SP) (fun e10 =>
-      ok (1#usize, e10, { st with relocs := v }))))) = _
-    rw [push_ok _ _ hr, bind_ok, h8, bind_ok, h9, bind_ok, h10, bind_ok]
-  · rw [b10, b9, b8, b7, b6, b5, b4, b3, b2, b1, argPopUpTo_six,
-      show (0#usize : Std.Usize).val = 0 from rfl, argPushFrom_zero]
-    simp only [growStackBytes, growPrefixBytes, growCallBytes, growSuffixBytes, List.append_assoc,
-      List.cons_append, List.nil_append]
-    rfl
 
 end BeamcProofs.Sim

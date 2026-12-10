@@ -12,8 +12,8 @@ Premises the layout witness discharges later:
   function's `MachConsts` satisfies on this target).
 
 `CallInd`: `a64_callInd_machEv` (through `a64_blr_run`, `ExecA64.blr`).
-`CallRt`: only the ISA prefix run (`a64_callRt_prefix_run`); its `MachEv` edge is the trusted
-`RtContract` row.
+`CallRt`: production emits a `CallFunc` to the native thunk (`encode_function`), so
+`a64_callFunc_machEv` reaches the thunk entry; the runtime call itself is the trusted `rtCall` row.
 -/
 import BeamcProofs.Sim.MachToIsa.A64Call
 import BeamcProofs.Sim.MachEv
