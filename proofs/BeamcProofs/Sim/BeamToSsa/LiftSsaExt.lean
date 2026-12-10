@@ -165,8 +165,8 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .isMap, [value] => .values [.bool (match value with | .map _ => true | _ => false)] process
   | .isCons, [value] => .values [.bool (match value with | .cons _ _ => true | _ => false)] process
   | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
-  | .tupleArity n, [value] =>
-    .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
+  -- `test_arity` assumes a tuple (see `Spec.ExtPrim.eval`): any other operand is stuck.
+  | .tupleArity n, [.tuple fields] => .values [.bool (fields.length == n)] process
   | .makeCons, [head, tail] => .values [.cons head tail] process
   -- The native integer skip accepts numeric widths only. The shared source
   -- operation also accepts `all`, which the binary-skip instruction uses.

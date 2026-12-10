@@ -31,8 +31,10 @@ private theorem source_step_terminal (runtime : Runtime World) (p : LiftGuard.So
         split
         · trivial
         · split
-          · rfl
-          · exact jump_terminal _ _ _
+          · split
+            · rfl
+            · exact jump_terminal _ _ _
+          · trivial
       | data data =>
         simp only [LiftGuard.SourceData.step]
         split

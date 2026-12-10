@@ -105,7 +105,8 @@ theorem source_type_guard (runtime : Runtime World) (source : LiftGuard.SourcePr
     {link : Frontend.Linkage} {module : beam.BeamModule} {literals : List (Option FullVal)}
     (projected : LiftGuard.projectSource link module literals = some source)
     (fetched : source.fetch before.frame.point = some (.guard test))
-    (read : test.subject.read before.frame.regs = some value) :
+    (read : test.subject.read before.frame.regs = some value)
+    (defined : test.guard.defined value = true) :
     ∃ passes : Bool,
       (∀ (caller : Nat) (proc : Process World),
         test.guard.primitive.eval runtime caller proc [value] = .values [.bool passes] proc []) ∧
@@ -118,8 +119,8 @@ theorem source_type_guard (runtime : Runtime World) (source : LiftGuard.SourcePr
     have step : LiftGuard.sourceStep runtime (.extended tables code) before = test.step runtime before := by
       simp only [LiftGuard.sourceStep, State.currentModule]
       rw [show (code before.frame.point.modAtom)[before.frame.point.pc]? = _ from fetched]
-    refine ⟨test.guard.test value, fun caller proc => test.guard.target_eval castSound runtime caller proc value, ?_⟩
-    simp [step, LiftGuard.SourceGuard.step, read]
+    refine ⟨test.guard.test value, fun caller proc => test.guard.target_eval castSound runtime caller proc value defined, ?_⟩
+    simp [step, LiftGuard.SourceGuard.step, read, defined]
 
 /-- Entering a compiled callee installs the same positional arguments in
 both machines. The production entry binder justifies the SSA names of

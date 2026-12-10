@@ -687,6 +687,11 @@ theorem match_folded_progress {runtime : Runtime World} {source : LiftGuard.Sour
       | none => exact .stuck
       | some value =>
         dsimp only
+        by_cases defined : op.guard.defined value = true
+        swap
+        · simp only [defined, Bool.false_eq_true, ↓reduceIte]
+          exact .stuck
+        simp only [defined, ↓reduceIte]
         by_cases passes : op.guard.test value = true
         · simp only [ite_eq_left passes]
           exact .next related.advance

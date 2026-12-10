@@ -461,10 +461,14 @@ theorem execute_renamed {names : ModuleNames} {runtime : Runtime World}
     | some v =>
       have same : guard.guard.test (value (forward names) v) = guard.guard.test v := by
         cases guard.guard <;> cases v <;> simp [TypeGuard.test, value]
-      simp only [Option.map_some, same]
+      have sameDefined : guard.guard.defined (value (forward names) v) = guard.guard.defined v := by
+        cases guard.guard <;> cases v <;> simp [TypeGuard.defined, value]
+      simp only [Option.map_some, same, sameDefined]
       split
+      · split
+        · rfl
+        · exact jump_renamed rename runtime s guard.failure
       · rfl
-      · exact jump_renamed rename runtime s guard.failure
   | raise op =>
     cases op with
     | atom tag => exact raise_renamed rename s ⟨.error, .atom tag, .nil⟩
