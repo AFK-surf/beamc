@@ -8,12 +8,14 @@ on:
       - 'AGENTS.md'
       - 'LICENSE'
       - 'docs/**'
+      - 'proofs/**'
   pull_request:
     paths-ignore:
       - 'README.md'
       - 'AGENTS.md'
       - 'LICENSE'
       - 'docs/**'
+      - 'proofs/**'
   workflow_dispatch:
 
 concurrency:
@@ -49,6 +51,9 @@ jobs:
             ci-check-v2-${{ runner.os }}-
             ci-check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
             ci-check-${{ runner.os }}-
+      - name: Mark the restored Cargo units (main)
+        if: github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci-prune-cargo-target.sh mark
       - name: Aeneas subset gate (beamc-core)
         run: bash scripts/check-aeneas-subset.sh
       - name: Boxed-layout SSOT gate (beamrt)
@@ -57,6 +62,9 @@ jobs:
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: Drop Cargo units this build did not use (main)
+        if: github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci-prune-cargo-target.sh prune
       - name: Save Cargo registry and build artifacts (main)
         if: github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -72,6 +80,9 @@ jobs:
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      # The browsers and their system packages come in Playwright's image, not from apt.
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,9 +174,20 @@ jobs:
       - name: Build compiler and runtimes
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
+          # Fetch the JS host package's tools and browser image while the compiler builds.
+          (
+            npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
+              workerd@1.20261129.1 playwright-core@1.65.1
+            docker pull --quiet "$PLAYWRIGHT_IMAGE"
+          ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
+          fetch=$!
           cargo check -p beamc-wasm --target wasm32-unknown-unknown
           cargo build --release -p beamc-driver -p beamrt -p beamc-core -p beamc-wasm-abi
           cargo build --release -p beamrt --target wasm32-wasip1 --target wasm32-unknown-unknown
+          status=0
+          wait "$fetch" || status=$?
+          cat "$RUNNER_TEMP/js-tools.log"
+          exit "$status"
       - name: Runtime and reactor host fixtures
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
@@ -174,12 +196,7 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           tools="$RUNNER_TEMP/js-tools"
-          npm install --no-save --no-audit --no-fund --prefix "$tools" \
-            workerd@1.20261129.1 playwright-core@1.65.1
-          # The browsers and their system packages come in Playwright's image, not from apt.
-          image=mcr.microsoft.com/playwright:v1.65.1-noble
-          docker pull --quiet "$image"
-          runner="docker run --rm --init --ipc=host -v $HOME:$HOME -v /tmp:/tmp -w $PWD $image"
+          runner="docker run --rm --init --ipc=host -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
           python3 scripts/test-beamc-wasm-js.py --no-build --node node --node "$NODE22" \
             --browser-runner "$runner" \
             --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
@@ -187,18 +204,26 @@ jobs:
             --browser webkit="$tools/node_modules/playwright-core" \
             --browser firefox="$tools/node_modules/playwright-core" \
             --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
-      - name: Host ABI v2 and adaptive initial memory
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-wasm-host-abi.py --no-build
       - name: Wasm crypto subset gate
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam
-      - name: Static C NIF and core differential corpus
+      - name: Static C NIF and core differential corpus, with host ABI v2 and adaptive initial memory
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
+          # The host ABI check uses a frozen clock and its own temporary directory, so it shares
+          # the machine with the corpus's two jobs; the timing gates (crypto soft real-time and
+          # the single-scheduler latency gate) still run alone.
+          python3 scripts/test-beamc-wasm-host-abi.py --no-build > "$RUNNER_TEMP/host-abi.log" 2>&1 &
+          host_abi=$!
+          corpus=0
           python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier --case '*inline_bif*' --case '*bs_web*' \
-            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*'
+            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*' || corpus=$?
+          abi=0
+          wait "$host_abi" || abi=$?
+          echo "Host ABI v2 and adaptive initial memory (exit $abi):"
+          cat "$RUNNER_TEMP/host-abi.log"
+          [[ $corpus -eq 0 && $abi -eq 0 ]]
       - name: Single-scheduler latency and frozen-clock gate
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
