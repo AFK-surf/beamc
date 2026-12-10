@@ -43,7 +43,7 @@ impl CompileError {
 
 /// The raw `.beam` modules of one compilation, by index (`compile_program_with`'s input: a
 /// slice of slices is outside the Aeneas subset, so the orchestration reads them through this).
-pub trait RawModules {
+pub(crate) trait RawModules {
     fn count(&self) -> usize;
     fn module(&self, i: usize) -> &[u8];
 }
@@ -52,7 +52,7 @@ pub trait RawModules {
 /// per module (`record`, given the chunks `beam::take_reflection_chunks` took out of it), names
 /// the extra external functions instruction selection must keep (`extra_external`), and the
 /// encoder plus `module_reflection::attach` produce the output (`finish`).
-pub trait PipelineEnds<O> {
+pub(crate) trait PipelineEnds<O> {
     fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]);
     fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId>;
     fn finish(&mut self, mach: &mach::PhysMachProgram, target: Target) -> Result<O, CompileError>;
@@ -63,7 +63,7 @@ pub trait PipelineEnds<O> {
 /// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
 /// `0` production, `CERTIFIED | OPT_VERIFY` the certified build the top theorems speak about);
 /// no stage reads it yet.
-pub fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
+pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     inputs: &I,
     target: Target,
     program_witness: &witness::ProgramWitness,
@@ -145,8 +145,9 @@ pub fn compile_program(
 
 /// The certified build (the mode the top theorems are stated at, `certifiedMode` in
 /// `proofs/BeamcProofs/Top/Pipeline.lean`): `compile_program_with` with the production ends in
-/// mode `CERTIFIED | OPT_VERIFY`. The driver's certified path calls this; the ends stay private so
-/// that it cannot substitute others.
+/// mode `CERTIFIED | OPT_VERIFY`: the one public entry of the certified build, which the driver's
+/// certified path (`DRIVER-PIPELINE`, Front K's follow-up PR) will call. The orchestration and its
+/// ends are crate-private, so no caller can substitute other ends.
 pub fn compile_program_certified(
     raw_modules: &[&[u8]],
     target: Target,
