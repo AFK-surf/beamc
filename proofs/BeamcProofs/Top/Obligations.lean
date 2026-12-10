@@ -259,10 +259,12 @@ structure OptimizerParts (runtime : Runtime World) (p q : ssa.SsaProgram)
 
 /-- Every step from the decoded modules to the final bytes that is not proved on `main`. Each hop
 is one instance of the resumable refinement interface (`Top/Resumable.lean`): lift and the
-optimizer / `lower_rt` stages a `ResumableHop`, the backend a `NativeSimulation`. -/
+optimizer / `lower_rt` stages a `ResumableHop`, the backend a `NativeSimulation`. `mode` is the
+build mode of the compilation (`CompileSpec`); the optimizer fields are owed only where that mode
+runs the optimizer. -/
 structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (mode : Std.U64)
     (st : Stages) (plan : witness.ProgramWitness) (img obj : Image) : Type where
   -- Front end and lifter (Front C, lifter line)
   /-- [O] `DECODE-LIT-TOTAL` (E1): every literal of every module converts to a value. A
@@ -340,8 +342,12 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   entries : ∀ call process native, model.boot obj call process native →
     ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
       linkedStart call process = State.initial s process call.args
-  /-- [S] The optimizer stages of the actual invocation. -/
-  optimizer : OptimizerParts model.runtime st.core st.optimized plan (linkExternal model.link)
+  /-- [S] The optimizer stages of the actual invocation, owed only in a build mode that runs the
+  optimizer: the certified build (`certified mode`) hands the lifter output to `lower_rt`
+  unchanged (`OptimizeStep`), and the optimizer hop is the identity there
+  (`StageResumable.refl inputLinks`, in `OpenObligations.chain`). -/
+  optimizer : certified mode = false → OptimizerParts model.runtime st.core st.optimized plan
+    (linkExternal model.link)
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
   backend : BackendParts isa reds model block st img obj (linkExternal model.link)
@@ -395,13 +401,14 @@ theorem liftProject_of_program {core : ssa.SsaProgram} {external : Exports}
 
 /-- **The chain below the lift** (proved): from each booted entry, the program `lower_rt` hands to
 instruction selection refines the lifted program resumably, from its entry of the same call to the
-linked entry. -/
+linked entry. In the certified build the optimizer hop is the identity; otherwise it is the chain
+of the optimizer stages (`OptimizerParts.refines`). -/
 theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages}
+    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {mode : Std.U64} {st : Stages}
     {plan : witness.ProgramWitness} {img obj : Image}
-    (obligations : OpenObligations isa reds model block st plan img obj)
-    (ran : opt.optimize_program st.core plan = ok (.Ok st.optimized))
+    (obligations : OpenObligations isa reds model block mode st plan img obj)
+    (ran : OptimizeStep mode plan st.core st.optimized)
     (interned : model.InternedAtomsAgree) (names : model.link.names = st.core.atom_table.val)
     {call : ExportedCall} {process : Process World} {native : EventState isa.St World}
     (booted : model.boot obj call process native) :
@@ -410,8 +417,16 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
         (FullSsa.step model.runtime (LiftVertical.project obligations.lifted))
         (State.initial point process call.args) (obligations.linkedStart call process) := by
   obtain ⟨s, valid, hs, linked⟩ := obligations.entries call process native booted
+  have optimizerHop : StageResumable model.runtime (linkExternal model.link) st.core st.optimized := by
+    unfold OptimizeStep at ran
+    by_cases bypass : certified mode = true
+    · rw [if_pos bypass] at ran
+      rw [ran]
+      exact StageResumable.refl obligations.inputLinks
+    · rw [if_neg bypass] at ran
+      exact (obligations.optimizer (by simpa using bypass)).refines ran
   obtain ⟨A, C, ha, hc, atoms, signatures, exported, hop⟩ :=
-    (obligations.optimizer.refines ran).trans obligations.backend.lowHop
+    optimizerHop.trans obligations.backend.lowHop
   obtain rfl := Option.some.inj (ha.symm.trans obligations.inputLinks)
   obtain rfl := Option.some.inj (hc.symm.trans obligations.backend.lowLinks)
   have present : (call.entry obligations.backend.lowered).isSome := by rw [exported call, hs]; rfl
@@ -443,6 +458,6 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
         (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.ends.finish eR st.mach target = ok (.Ok img, e1)) →
-    DriverAgrees obj img → OpenObligations isa reds model block st witness img obj
+    DriverAgrees obj img → OpenObligations isa reds model block certifiedMode st witness img obj
 
 end BeamcProofs.Top

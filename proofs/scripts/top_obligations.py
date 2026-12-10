@@ -200,7 +200,7 @@ SCOPE_FRAGMENT_OWNERS = {
 # land if off by default: Route B (an off-by-default validation beyond --strict-opt-verify's
 # keep-input fallback, which is inside the theorem) and V2 verify_selection.
 SCOPE_VERIFY = [
-    "SCOPE-PROOFMODE (scope choice, certified build): the optimizer runs in proof mode, only the passes in PassSet::PROVEN (passes that hand over a hop; Front K / P2, not on main yet); a build that runs another pass is outside the conclusion. Closes when the default build's pass set equals PROVEN",
+    "SCOPE-PROOFMODE (scope choice, certified build): the certified build does not run the optimizer (compile_program_with hands the lifter output to lower_rt, OptimizeStep in Top/Pipeline.lean); a build that runs an optimizer pass is outside the conclusion. A pass comes back into the certified build only with a hop stated on programExt; closes when every pass the default build runs is back. The optimizer layers it removed are counted apart as DEFAULT-BUILD (not progress: they come back with the passes)",
     "SCOPE-NOCACHE (scope choice, certified build): no build cache is read or written (the --cache-dir store: IRC regalloc witnesses, whole-program and pre-tree-shake objects, the link cache; v3_cache; backend_cache; the Wasm module store); a build that uses a cache hit is outside the conclusion. Closes when the default build uses no cache, or when caches are brought back into the theorem; then the items this scope choice removed come back unchanged: TCB-COMPILER-ID, TCB-CACHE-DIR, TCB-SHA256, the assertions META-V3-SER, META-V3-RUNNER, META-V3-BIND and the DRIVER cache-key argument (a cached regalloc witness may stay inside if its O(N) check is stated)",
     "SCOPE-VERIFY-LINEAR (V2): mach_verify::linear is off by default (BEAMC_LINEAR_CHECK=report|on|strict). The certified build (Top.lean) assumes it runs in strict mode, but the driver's --certified does not run it yet (it refuses BEAMC_LINEAR_CHECK). It accepts about 4% of functions (F0 fragment: OTP 29 x86_64 4,286 of 102,646 whole-program, 4,254 per-module; 2,640 of them module_info/0,1, the rest trivial). In on mode functions outside the fragment are not checked and still compiled; strict rejects them; so the conclusion covers F0 functions only. Closes when --certified runs it in strict mode and its coverage is enough to turn it on in the default build",
     "SCOPE-VERIFY-F0-BUILTINS (V2): the linear checker's builtin list (mach_verify::linear::F0_BUILTINS) and Lean's f0Builtins (Spec/F0Builtins.lean) are two copies until the mach_verify extraction slice lands, kept equal by a name-by-name test; closes when the slice is merged",
@@ -243,7 +243,12 @@ IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has text, stackMap, redsSite
 RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is a runtime call with no EventEdge of its own; that it agrees with runtime.wait (message arrival while waiting) is assumed, not stated. Close by fixing its ABI and adding the edge plus a NativeModel.Coherent clause"
 # Spine vs leaf (reporting only): the items every end-to-end instance needs, whatever the program.
 SPINE_FIELDS = ["simulates", "progress", "liftHop", "lowHop"]
-SPINE_LAYERS = ["BACKEND-COMPOSE: premises", "MachEv (G1)", "Route B validators"]
+SPINE_LAYERS = ["BACKEND-COMPOSE: premises", "MachEv (G1)"]
+# Layers owed only by a build that runs the optimizer (the certified build bypasses it,
+# OptimizeStep): counted apart as DEFAULT-BUILD, never in OPEN TOTAL; a pass brought back into
+# the certified build moves its rows back.
+DEFAULT_BUILD_LAYERS = ["optimizer: input premises", "optimizer: 7 Route B validators",
+                        "optimizer: items absorbed", "OPT-EXT:"]
 SPINE_CLOSURE = "no dated closing PR for any spine item"
 
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
@@ -694,11 +699,20 @@ def main(obligations_file):
          " when the rule becomes a checker-owned sequence or an extraction; consumed by V1.9)",
          len(opaque_rules), "mechanical (OPAQUE_RULES in scripts/check-verify-extractable.sh)"),
     ]
+    for x in DEFAULT_BUILD_LAYERS:
+        if len([1 for label, _, _ in layers if label.startswith(x)]) != 1:
+            fail("DEFAULT_BUILD_LAYERS entry %r does not match exactly one layer" % x)
+    default_layers = [l for l in layers if any(l[0].startswith(x) for x in DEFAULT_BUILD_LAYERS)]
+    layers = [l for l in layers if l not in default_layers]
     total = sum(n for _, n, _ in layers)
-    fields_total = len(plain) + len(deliver) + len(premises)
+    default_total = sum(n for _, n, _ in default_layers)
+    fields_total = len(plain) + len(deliver)
     print("\n== Open items, layered (scoreboard) ==")
-    print("OPEN TOTAL (weighted, authoritative): %d   FIELDS (Lean fields and rows, mechanical): %d"
+    print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows, mechanical): %d"
           % (total, fields_total))
+    print("DEFAULT-BUILD (owed only by a build that runs the optimizer; outside the certified build by"
+          " SCOPE-PROOFMODE, a scope choice, not progress): %d   (optimizer input premise rows: %d)"
+          % (default_total, len(premises)))
     binders = theorem_binders(root)
     premises_list = [b for b in binders if THEOREM_BINDERS[b][0] == "premise"]
     print("ASSUMED-DRIVER (driver assertions argued and tested, not proved in Lean): %d   TCB (trusted, permanent): %d"
@@ -707,6 +721,9 @@ def main(obligations_file):
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
     print("(sub-goals, not counted: %d)" % len(sub))
     for label, n, kind in layers:
+        print("  %3d  %-70s [%s]" % (n, label, kind))
+    print("  DEFAULT-BUILD layers (not in OPEN TOTAL):")
+    for label, n, kind in default_layers:
         print("  %3d  %-70s [%s]" % (n, label, kind))
     field_names = {f[1] for f in plain + deliver}
     missing = [x for x in SPINE_FIELDS if x not in field_names]

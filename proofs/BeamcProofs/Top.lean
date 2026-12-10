@@ -27,25 +27,26 @@ outside the process (other processes, message arrival, links, ETS) is the truste
   keyed through it (IRC register-allocation witnesses, `incremental.rs`; whole-program and
   pre-tree-shake objects; the link cache, `link_cache_key`, whose hit supplies the final artifact),
   `v3_cache`, `backend_cache`, and the Wasm module store (`wasm.rs`);
-* the optimizer runs in proof mode, only the passes that hand over a hop.
+* the optimizer does not run: the lifter output goes to `lower_rt` unchanged (`OptimizeStep`,
+  `compile_program_with`); a pass comes back into the certified build only with a hop stated on
+  `programExt`.
 
 The default production build is outside the conclusion until it coincides with the certified
 build; each switch the default build does not set is a scope row (`SCOPE-VERIFY-*`,
 `SCOPE-NOCACHE`, `SCOPE-PROOFMODE`, printed by `top-obligations.sh`).
 
 **Today the certified build is a scope statement, not a parameter.** The single mode of
-`compile_program` that sets the three switches, the proof-mode pass set (`PassSet::PROVEN`,
-Front K / P2) and the per-stage switches behind it (Front K's `pass_enabled`, C2's lowering
+`compile_program` that sets the three switches and the per-stage switches behind them (Front K's `pass_enabled`, C2's lowering
 checks, V2's `linear_check`, B2's encoding route) are not on `main`, and no binder of the top
 theorems names a mode. What exists: omitting `--cache-dir` turns every cache above off (they all
 go through `cas::Cas`); `BEAMC_VERIFY_SELECTION=strict` and `BEAMC_VERIFY_ENCODED=1` turn the two
-validators on. What cannot be set yet: the optimizer runs its default pass set, including passes
-without a hop. The orchestration is a definition (`Production.compileProgram` is the extracted
+validators on. The orchestration is a definition (`Production.compileProgram` is the extracted
 `compile_program_with`, ORCH) and takes the build mode (`build_mode`, `mode : u64`); the top
 theorems are stated at `certifiedMode` (`CERTIFIED | OPT_VERIFY`), so the certified build is one
-value of that parameter, not a claim about the build outside Lean. No stage reads the mode yet:
-the optimizer bypass (P2) and the per-stage switches (Front K's `stage_proven`, C2) read it when
-they land.
+value of that parameter, not a claim about the build outside Lean. The optimizer bypass reads the
+mode (`OptimizeStep`: in the certified build the optimizer step is the identity, so the optimizer
+fields of `OpenObligations` are owed only by the default build); the per-stage switches (Front K's
+`stage_proven`, C2) read it when they land.
 
 Progress is measured on two axes next to `OPEN TOTAL`: coverage (the share of functions and
 modules of the OTP corpus the certified build accepts) and cost (the certified build's compile
@@ -203,7 +204,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))
     (interned : model.InternedAtomsAgree)
     (linkTable : model.link.names = st.core.atom_table.val)
-    (obligations : OpenObligations isa reds model block st witness img obj) :
+    (obligations : OpenObligations isa reds model block certifiedMode st witness img obj) :
     ∃ source, SourceProgramOf model.link st.beam source ∧ EndToEndRefines isa reds model obj source := by
   obtain ⟨plan, prepared, _, _⟩ := LiftProgram.lift_program_tables compiled.lifted
   obtain ⟨rawSource, names, projected⟩ := obligations.sourceProjects plan prepared inFragment
