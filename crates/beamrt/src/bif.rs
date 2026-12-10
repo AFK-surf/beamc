@@ -2382,18 +2382,28 @@ fn record_err(p: &mut Process, rec: Eterm, e: record::RecordError) -> Exc {
         }
     }
 }
-fn b_records_get(p: &mut Process, a: &[Eterm]) -> BifResult {
-    record::get(a[1], a[0]).map_err(|e| record_err(p, a[1], e))
+// The `records` BIFs follow `erts/emulator/beam/erl_record.c` (OTP 29.1.2) case by case:
+// `get/2`, `get_module/1` and `get_name/1` raise `badarg`, `get_field_names/1` and
+// `is_exported/1` raise `{badrecord, Arg}` on a non-record.
+fn b_records_get(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let (key, rec) = (a[0], a[1]);
+    if !rec.is_record() || !key.is_atom() {
+        return Err(Exc::badarg());
+    }
+    record::desc_of(rec)
+        .field_index(key)
+        .map(|i| record::value(rec, i))
+        .ok_or_else(Exc::badarg)
 }
-fn b_records_get_module(p: &mut Process, a: &[Eterm]) -> BifResult {
+fn b_records_get_module(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
-        return Err(record_err(p, a[0], record::RecordError::BadRecord));
+        return Err(Exc::badarg());
     }
     Ok(record::desc_of(a[0]).module)
 }
-fn b_records_get_name(p: &mut Process, a: &[Eterm]) -> BifResult {
+fn b_records_get_name(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
-        return Err(record_err(p, a[0], record::RecordError::BadRecord));
+        return Err(Exc::badarg());
     }
     Ok(record::desc_of(a[0]).name)
 }
@@ -2410,39 +2420,71 @@ fn b_records_get_field_names(p: &mut Process, a: &[Eterm]) -> BifResult {
     let f = record::desc_of(a[0]).fields.clone();
     Ok(heap::make_list(p, &f))
 }
-/// `records:update(Rec, Module, Name, #{Field => Value})`.
+/// `records:update(Rec, Module, Name, #{Field => Value})`; `Name = '_'` skips the
+/// module/name check, a mismatch raises `{badrecord, Name}`.
 fn b_records_update(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let rec = a[0];
-    if !rec.is_record() || !a[3].is_map() {
-        return Err(Exc::badarg());
-    }
-    let d = record::desc_of(rec);
-    if d.module != a[1] || d.name != a[2] {
+    let (rec, module, name, ups) = (a[0], a[1], a[2], a[3]);
+    if !rec.is_record() {
         return Err(record_err(p, rec, record::RecordError::BadRecord));
     }
-    let ups = map::sorted_entries(a[3]);
-    record::update(p, rec, &ups).map_err(|e| record_err(p, rec, e))
-}
-/// `records:create(Module, Name, #{Field => Value}, Opts)`.
-fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let d = record::find(a[0], a[1]).ok_or_else(|| {
-        let mn = heap::make_tuple(p, &[a[0], a[1]]);
-        Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), mn)
-    })?;
-    if !a[2].is_map() {
-        return Err(Exc::badarg());
-    }
-    let mut vals = Vec::with_capacity(d.fields.len());
-    for f in &d.fields {
-        match map::get(a[2], *f) {
-            Some(v) => vals.push(v),
-            None => {
-                let mn = heap::make_tuple(p, &[d.module, d.name]);
-                let inner = heap::make_tuple(p, &[mn, *f]);
-                return Err(Exc::error2(p, crate::atom!("novalue"), inner));
-            }
+    if name != crate::atom!("_") {
+        let d = record::desc_of(rec);
+        if !module.is_atom() || !name.is_atom() || d.module != module || d.name != name {
+            return Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), name));
         }
     }
+    if !ups.is_map() {
+        return Err(badmap(p, ups));
+    }
+    if map::size(ups) == 0 {
+        return Ok(rec);
+    }
+    let ups = map::sorted_entries(ups);
+    record::update(p, rec, &ups).map_err(|e| record_err(p, rec, e))
+}
+/// `records:create(Module, Name, [{Field, Value}], #{is_exported => Bool})`: builds a
+/// record from the given fields alone (no definition needed), fields in list order.
+fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let (module, name, fs, opts) = (a[0], a[1], a[2], a[3]);
+    if !module.is_atom() || !name.is_atom() {
+        return Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), name));
+    }
+    if !opts.is_map() {
+        return Err(badmap(p, opts));
+    }
+    if map::size(opts) != 1 {
+        return Err(Exc::badarg());
+    }
+    let exported = match map::get(opts, crate::atom!("is_exported")) {
+        Some(v) if v == Eterm::TRUE => true,
+        Some(v) if v == Eterm::FALSE => false,
+        _ => return Err(Exc::badarg()),
+    };
+    if fs.proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut keys = Vec::new();
+    let mut vals = Vec::new();
+    for pair in fs.list_iter() {
+        let &[k, v] = (if pair.is_tuple() { pair.tuple_elems() } else { &[] }) else {
+            return Err(Exc::badarg());
+        };
+        if !k.is_atom() {
+            let mn = heap::make_tuple(p, &[module, name]);
+            let inner = heap::make_tuple(p, &[mn, k]);
+            return Err(Exc::error2(p, crate::atom!("badfield"), inner));
+        }
+        keys.push(k);
+        vals.push(v);
+    }
+    // Duplicates are rejected only after every key passed the atom check.
+    let mut ids: Vec<u32> = keys.iter().map(|k| k.atom_id()).collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|w| w[0] == w[1]) {
+        return Err(Exc::badarg());
+    }
+    let d = record::desc(record::register(module, name, exported, &keys))
+        .expect("record descriptor registered");
     Ok(record::make(p, d, &vals))
 }
 
