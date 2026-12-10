@@ -17,6 +17,9 @@ def a64WrittenReg : Inst → Option Reg
   | .ldStImm true false d _ _ | .ldStUnscaled true false d _ _ | .ldStReg true false d _ _
   | .ldrRegNarrow _ d _ _ => some d
   | .fmovXD d _ | .fcvtzs d _ => some d
+  -- `LDP` writes both transfer registers (its writeback form only `SP`): report `x27` if either
+  -- transfer register is `x27`.
+  | .pair true _ t1 t2 _ _ => if t2 = 27 then some 27 else some t1
   | _ => none
 
 private theorem wz_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) (hd : d ≠ 27) :
@@ -57,6 +60,24 @@ private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenRe
   case branchLink => simp [A64St.wz, Function.update]
   case fmovXD | fcvtzs =>
     exact wz_keep_reds _ _ _ (fun h => hi (congrArg some h))
+  case pair load mode rt1 rt2 rn imm7 _ _ hwb =>
+    have hwb' : ∀ (t : A64St) (v : BitVec 64), mode ≠ 2 → (t.wsp rn v).x 27 = t.x 27 := by
+      intro t v hm; rw [hwb hm]; rfl
+    unfold A64St.pairExec
+    simp only [A64St.adv]
+    cases load
+    · simp only [Bool.false_eq_true, ite_false]
+      split
+      · rfl
+      · next hm => exact hwb' _ _ hm
+    · have h2 : rt2 ≠ 27 := by
+        intro h; subst h; simp [a64WrittenReg] at hi
+      have h1 : rt1 ≠ 27 := by
+        intro h; subst h; simp [a64WrittenReg] at hi
+      simp only [ite_true]
+      split
+      · rw [wz_keep_reds _ _ _ h2, wz_keep_reds _ _ _ h1]
+      · next hm => rw [hwb' _ _ hm, wz_keep_reds _ _ _ h2, wz_keep_reds _ _ _ h1]
   all_goals
     first
     | rfl
