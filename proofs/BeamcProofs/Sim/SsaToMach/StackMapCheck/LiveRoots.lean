@@ -21,13 +21,23 @@ roots `gc_preserves_full` is about):
   roots and the terminator's operands are in `x_regs` (`term_live_cover`: there the frame is
   compared only on them, premise `P-OPND`).
 
-Where collections happen (production, checked 2026-12-10): a reduction yield is the `RedsCheck`
-*instruction* `hoist_reds` puts first in a block (one safepoint, `instr_safepoint_count_w`), and
-`beamrt::gc::collect_at_suspend` walks the stack from its return address with `StackMap[pc]`
-(`PhysReg` roots of the top frame in `Process::cs_regs`, `R-GC-CSR`); idle-heap collection runs
-only at a suspended receive (`RecvWait`, an instruction); every other suspension defers the
-collection to the next safepoint. So instruction points (`InstrPoint`) and the terminator
-safepoints above are all the points a collection observes.
+Where collections happen (production, checked 2026-12-10). A collection walks the compiled frames
+from `saved_pc` with `StackMap[pc]` (`beamrt::gc::walk_frames`), and stack-map rows exist only at
+safepoints: `instr_safepoint_count_w` rows per instruction, `term_safepoint_count` rows per
+terminator (the ones above). The paths into the collector:
+* synchronous, `beamrt_gc_alloc` (`exports.rs:837` `gc_alloc_impl` → `gc::collect`), called from a
+  `HeapCheck` instruction or an allocating runtime helper (instruction safepoints; `live_x = 0`,
+  every live value in mapped frame slots or `Process::cs_regs`);
+* at a suspension, `gc::collect_at_suspend`, which collects only when the stack is mapped
+  (`mapped_stack`: a stack map at `saved_pc`) and the suspension is a reduction yield (the
+  `RedsCheck` *instruction* `hoist_reds` puts first in a block), a suspended receive (`RecvWait`,
+  an instruction; also the only idle-heap trigger) or a hibernating call whose arguments are in
+  `x_regs`; otherwise it defers to the next safepoint;
+* at a dynamic call (`beamrt_apply_mfa` and the terminator safepoints), with the arguments in
+  `x_regs`.
+At an unmapped pc the collector gives up or defers, so every frame a collection sees is stopped
+at an instruction point (`InstrPoint`, `stateRel_of_rootsKept`) or, the active frame only, at a
+terminator safepoint (`stateRel_of_rootsKept_term`).
 
 Registers only: the heap is `gc_preserves_full`'s (both states here have the same process). The
 proofs use the reachability invariants of the current `CoreToFullSsa` image (`reachable_quiet`);
@@ -678,5 +688,80 @@ theorem stateRel_of_rootsKept_term {core : ssa.SsaProgram} {external : Exports}
   · intro h m
     rw [q.1] at m
     cases m
+
+/-- Two placed positions at the same code point are the same position. -/
+theorem site_unique {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    {f g : ssa.SsaFunction} {base bg b b' k k' : Nat} {blk blk' : ssa.SsaBlock}
+    (fAt : ModuleFunctionAt core f base) (gAt : ModuleFunctionAt core g bg)
+    (sameMod : f.mod_atom.val = g.mod_atom.val)
+    (hb : f.blocks.val[b]? = some blk) (hb' : g.blocks.val[b']? = some blk')
+    (hk : k ≤ blk.instrs.val.length) (hk' : k' ≤ blk'.instrs.val.length)
+    (pcEq : blockPc f base b + k = blockPc g bg b' + k') :
+    g = f ∧ bg = base ∧ b' = b ∧ k' = k := by
+  have fAt' : (f, base) ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core f.mod_atom.val := fAt
+  have gAt' : (g, bg) ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core f.mod_atom.val := by
+    rw [sameMod]; exact gAt
+  obtain ⟨hbL, hbE⟩ := List.getElem?_eq_some_iff.mp hb
+  obtain ⟨hbL', hbE'⟩ := List.getElem?_eq_some_iff.mp hb'
+  have fEnd := BeamcProofs.Opt.FullPassSound.Gvn.blockPc_gap' f base (row := b)
+    (row' := f.blocks.val.length) hbL (Nat.le_refl _)
+  have gEnd := BeamcProofs.Opt.FullPassSound.Gvn.blockPc_gap' g bg (row := b')
+    (row' := g.blocks.val.length) hbL' (Nat.le_refl _)
+  rw [hbE] at fEnd
+  rw [hbE'] at gEnd
+  have fStart := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc_eq_add_zero_local f base b
+  have gStart := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc_eq_add_zero_local g bg b'
+  have same : g = f ∧ bg = base := by
+    by_cases order : bg ≤ base
+    · exact BeamcProofs.Opt.FullPassSound.Gvn.placeFunctions_owner gAt' fAt'
+        (BeamcProofs.Opt.FullPassSound.Gvn.layout_nonempty run fAt') order (by omega)
+    · obtain ⟨h1, h2⟩ := BeamcProofs.Opt.FullPassSound.Gvn.placeFunctions_owner fAt' gAt'
+        (BeamcProofs.Opt.FullPassSound.Gvn.layout_nonempty run gAt') (by omega) (by omega)
+      exact ⟨h1.symm, h2.symm⟩
+  obtain ⟨hg, hbg⟩ := same
+  subst g
+  subst bg
+  have hkk : k ≤ (f.blocks.val[b]'hbL).instrs.val.length := by rw [hbE]; exact hk
+  have hkk' : k' ≤ (f.blocks.val[b']'hbL').instrs.val.length := by rw [hbE']; exact hk'
+  obtain ⟨hrow, hcol⟩ := BeamcProofs.Opt.FullPassSound.Gvn.position_eq f base hbL hbL' hkk hkk' pcEq
+  exact ⟨rfl, rfl, hrow.symm, hcol.symm⟩
+
+/-- At an instruction point no register is a terminator operand slot: the terminator of a block
+owns `blockPc + length` alone. So at an instruction point `RootsKept.regs` asks only for the
+live-across registers and the instruction's operands (`RootsKept.ofInstr`). -/
+theorem not_termOperandSlot {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    {pt : FullMachine.Point} {f : ssa.SsaFunction} {base b k : Nat}
+    (at_ : InstrPoint core pt f base b k) (r : Nat) : ¬ TermOperandSlot core pt r := by
+  rintro ⟨g, bg, gb, gblk, _, _, gAt, gm, ghb, gpc, _, _, _⟩
+  obtain ⟨fAt, fm, blk, hb, hkL, hpc⟩ := at_
+  obtain ⟨rfl, rfl, rfl, hk⟩ := site_unique run fAt gAt (fm.symm.trans gm) hb ghb (Nat.le_of_lt hkL)
+    (Nat.le_refl _) (hpc.symm.trans gpc)
+  rw [hb] at ghb
+  cases Option.some.inj ghb
+  omega
+
+/-- Build `RootsKept` at an instruction point from agreement on the live-across registers and
+the instruction's operands only. -/
+theorem RootsKept.ofInstr {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    {s s' : State World} {f : ssa.SsaFunction} {base b k : Nat}
+    (at_ : InstrPoint core s.frame.point f base b k)
+    (point : s.frame.point = s'.frame.point) (handlers : s.frame.handlers = s'.frame.handlers)
+    (caught : s.frame.caught = s'.frame.caught) (process : s.process = s'.process)
+    (regs : Agree (fun r => AcrossSlot core s.frame.point r ∨ OperandSlot core s.frame.point r)
+      s.frame.regs s'.frame.regs)
+    (stack : List.Forall₂ (fun c c' => c.dst = c'.dst ∧ c.workerDsts = c'.workerDsts ∧
+      c.callHandler = c'.callHandler ∧ c.frame.point = c'.frame.point ∧
+      c.frame.handlers = c'.frame.handlers ∧ c.frame.caught = c'.frame.caught ∧
+      Agree (AcrossSlot core { c.frame.point with pc := c.frame.point.pc - 1 }) c.frame.regs c'.frame.regs)
+      s.stack s'.stack) :
+    RootsKept core s s' :=
+  ⟨point, handlers, caught, process, fun r hr => by
+    rcases hr with h | h | h
+    · exact regs r (Or.inl h)
+    · exact regs r (Or.inr h)
+    · exact absurd h (not_termOperandSlot run at_ r), stack⟩
 
 end BeamcProofs.Sim.SsaToMach.StackMapCheck.LiveStep
