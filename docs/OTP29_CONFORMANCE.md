@@ -260,6 +260,25 @@ ends the node:
 - **An OS stack overflow** of a scheduler thread hits the thread's guard page and ends the
   native program with `SIGSEGV`. Process stacks are checked by the runtime itself.
 
+## Per-process stack reservation
+
+OTP has no separate limit on a process's stack: its stack shares one block with the heap and
+grows with it, under `max_heap_size` if that is set. beamc runs compiled code on a separate
+native stack per process, committed lazily inside a fixed virtual reservation: 64 MiB for a
+spawned process and 1 GiB for the init process of a standalone executable (OpenBSD, which
+charges a whole writable mapping to `RLIMIT_DATA`: 1 MiB and 64 MiB;
+`crates/beamrt/src/exports.rs` `COMPILED_STACK_RESERVE`, `INIT_STACK_RESERVE`). A process whose
+recursion reaches the end of its reservation exits with reason `system_limit`
+(`grow_stack_impl`, `crates/beamrt/src/exports.rs`); the rest of the instance runs on. In OTP
+the same recursion keeps growing the heap until `max_heap_size` kills the process or memory runs
+out.
+
+A process stack must also lie above `2^31 + 64` in the address space, so that compiled code's
+stack check cannot wrap (`asm_ctx::MIN_STACK_LO`). If the system maps a stack lower than that,
+even after a second attempt that asks for an address at the bound, the instance ends as on
+memory exhaustion, with the line
+`beamrt: fatal: a process stack was mapped at <address>, below the lowest address compiled code supports (<bound>)`.
+
 ## Busy ports on the Wasm reactor
 
 A reactor host port is busy when the host answers `HOST_BUSY` (`docs/wasm-host-contract.md`).

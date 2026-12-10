@@ -248,9 +248,16 @@ pub fn alloc_stack(reserve: usize) -> Stack {
         Some(s) => s,
         None => {
             let capacity = stacks_per_slab(reserve);
-            let (base, guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity);
+            let (mut base, mut guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity, 0);
             if !stack_lo_supported(base + guard) {
-                crate::fatal::stack_too_low(base + guard);
+                // Systems that place anonymous mappings at random (OpenBSD) may, rarely, pick
+                // an address this low: map once more asking for one at the bound.
+                // SAFETY: the slab was just mapped and none of its stacks was handed out.
+                unsafe { crate::sys::memory::unmap_stack_slab(base, reserve * capacity) };
+                (base, guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity, MIN_STACK_LO);
+                if !stack_lo_supported(base + guard) {
+                    crate::fatal::stack_too_low(base + guard);
+                }
             }
             let slab = pool.slabs.len();
             pool.slabs.push(Slab {
@@ -3972,6 +3979,9 @@ pub fn current_sp() -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
     #[test]
     fn stacks_start_above_the_lowest_supported_address() {
         assert!(!stack_lo_supported(0));
@@ -3985,9 +3995,6 @@ mod tests {
             free_stack(s);
         }
     }
-
-    use super::*;
-    use std::sync::atomic::Ordering;
 
     /// Words written at the top, middle and bottom pages of a stack while it is owned.
     fn pattern_slots(s: &Stack) -> [usize; 3] {
