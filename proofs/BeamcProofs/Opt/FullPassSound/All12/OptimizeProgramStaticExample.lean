@@ -24,7 +24,7 @@ theorem output_changed : tcoBeforeProg ≠ tcoAfterProg := by
   change some 1 = some 2 at blocks
   cases blocks
 
-theorem fixture_checks_of_runs {plan : witness.ProgramWitness} {source mid target : Program}
+theorem fixture_checks_of_runs {contract : ProgramPassContract} {plan : witness.ProgramWitness} {source mid target : Program}
     (before : CoreToFullSsa.program tcoBeforeProg external = some source)
     (between : CoreToFullSsa.program converted.p external = some mid)
     (after : CoreToFullSsa.program tcoAfterProg external = some target)
@@ -32,7 +32,7 @@ theorem fixture_checks_of_runs {plan : witness.ProgramWitness} {source mid targe
     (beginRun : opt.opt_begin_checked tcoBeforeProg plan = ok begun)
     (specializeRun : opt.opt_sroa_dualabi converted plan = ok converted)
     (noPlans : plan.sroa_returns.val = []) :
-    Nonempty (OptimizerPrefix.StaticInput execution external) := by
+    Nonempty (OptimizerPrefix.StaticInput contract execution external) := by
   obtain ⟨atBegin, atFold, atInline, atPrepare⟩ :=
     OptimizerPrefixExample.fixture_states_of_runs execution beginRun specializeRun
   have ran := execution.specializeRun
@@ -46,7 +46,7 @@ theorem fixture_checks_of_runs {plan : witness.ProgramWitness} {source mid targe
     inlineLowered := atInline.symm ▸ between
     prepareLowered := atPrepare.symm ▸ between
     inlineKeys := InlineTco.CheckedKeys.of_empty (atFold.symm ▸ (show folded.keys.val = [] from rfl))
-    fold := atBegin.symm ▸ OptimizerPrefixExample.fold_checks before
+    fold := atBegin.symm ▸ OptimizerPrefixExample.fold_checks (contract := contract) before
     inlineTco := atFold.symm ▸ InlineTcoExample.checked_fixture between
     specialize := ⟨atSpecialize.symm ▸ (show converted.specs.val = [] from rfl),
       fun different => (different noPlans).elim⟩
@@ -65,13 +65,13 @@ theorem fixture_checks_of_runs {plan : witness.ProgramWitness} {source mid targe
   rw [same]
   exact @OptimizerFinishExample.checked external
 
-theorem fixture_checks {source mid target : Program}
+theorem fixture_checks {contract : ProgramPassContract} {source mid target : Program}
     (before : CoreToFullSsa.program tcoBeforeProg external = some source)
     (between : CoreToFullSsa.program converted.p external = some mid)
     (after : CoreToFullSsa.program tcoAfterProg external = some target)
     (execution : OptimizerPrefix.Execution tcoBeforeProg emptyProgramWitness tcoAfterProg tcoExpectedStats) :
-    Nonempty (OptimizerPrefix.StaticInput execution external) :=
-  fixture_checks_of_runs before between after execution beginEval replaceEval rfl
+    Nonempty (OptimizerPrefix.StaticInput contract execution external) :=
+  fixture_checks_of_runs (contract := contract) before between after execution beginEval replaceEval rfl
 
 /-- Both platform widths execute the real optimizer on a self tail call.
 The optimizer adopts the changed loop after both input and output checks. -/

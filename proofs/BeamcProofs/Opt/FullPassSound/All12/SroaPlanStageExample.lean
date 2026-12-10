@@ -21,11 +21,11 @@ theorem plain_run : opt.optimize_program input plan = ok (.Ok output) := by
   simp only [opt.optimize_program, with_stats_run, bind_ok]
   rfl
 
-private theorem execution_checks {source target : Program}
+private theorem execution_checks {contract : ProgramPassContract} {source target : Program}
     (before : CoreToFullSsa.program input external = some source)
     (after : CoreToFullSsa.program output external = some target)
     (execution : OptimizerPrefix.Execution input plan output effects) :
-    Nonempty (OptimizerPrefix.StaticInput execution external) := by
+    Nonempty (OptimizerPrefix.StaticInput contract execution external) := by
   have beginActual : opt.opt_begin input plan = ok (.Ok begun) := by
     simp only [opt.opt_begin, checked_input, bind_ok,
       core.result.Result.Insts.CoreOpsTry.branch, begin_run]
@@ -59,7 +59,7 @@ private theorem execution_checks {source target : Program}
     inlineLowered := atInlineChecked.symm ▸ before
     prepareLowered := atPrepare.symm ▸ after
     inlineKeys := InlineTco.CheckedKeys.of_empty (atFoldChecked.symm ▸ (show folded.keys.val = [] from rfl))
-    fold := atBegin.symm ▸ fold_checks before
+    fold := atBegin.symm ▸ fold_checks (contract := contract) before
     inlineTco := atFoldChecked.symm ▸ tco_checks before
     specialize := ⟨atSpecialize.symm ▸ (show replaced.specs.val = [] from rfl),
       atInlineChecked.symm ▸ (fun _ => ⟨plan_ready, function_ids, verified_input, plan_room⟩)⟩

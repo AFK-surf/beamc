@@ -33,8 +33,8 @@ private theorem fold_cursor {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi :
     · change 1 < 1 at inside
       omega
 
-theorem fold_checks {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
-    OptFold.StaticInput begun external := by
+theorem fold_checks {contract : ProgramPassContract} {source : Program} (lowered : CoreToFullSsa.program input external = some source) :
+    OptFold.StaticInput contract begun external := by
   intro p q facts next fi history inside ran row
   rcases fold_cursor history with ⟨rfl, ⟨rfl, rfl⟩ | rfl⟩
   · have pSame := fold_one_inv ran
