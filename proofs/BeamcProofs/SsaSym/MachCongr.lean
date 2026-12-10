@@ -1,24 +1,28 @@
 import BeamcProofs.SsaSym.Rel
 
 /-!
-# Group 4, machine level: the FullSsa machine operations respect `StateRel`
+# Group 4, machine level: the FullSsa machine operations respect `StateRelS`
 
 Every operation below reads registers only through operands (checked by the caller), so
-two states related by `StateRel R` step to related results.
+two states related by `StateRelS R Rs` step to results related as `After R Rs` says: the
+same relations while the stack is unchanged, a fresh one for a callee, the saved caller's
+one after a return or an unwinding exception.
 -/
 
 namespace BeamcProofs.SsaSym
 
 open Spec FullMachine
 
-theorem frameRel_iff {R : RegFile → RegFile → Prop} {a b : Frame} :
+abbrev Regs := RegFile → RegFile → Prop
+
+theorem frameRel_iff {R : Regs} {a b : Frame} :
     FrameRel R a b ↔ R a.regs b.regs ∧ a.point = b.point ∧ a.handlers = b.handlers ∧
       a.caught = b.caught := by
   rcases a with ⟨pa, ra, ha, ca⟩
   rcases b with ⟨pb, rb, hb, cb⟩
   simp [FrameRel]
 
-theorem contRel_iff {R : RegFile → RegFile → Prop} {a b : Continuation} :
+theorem contRel_iff {R : Regs} {a b : Continuation} :
     ContRel R a b ↔ FrameRel R a.frame b.frame ∧ a.dst = b.dst ∧
       a.workerDsts = b.workerDsts ∧ a.callHandler = b.callHandler := by
   rcases a with ⟨⟨pa, ra, ha, ca⟩, da, wa, cha⟩
@@ -27,18 +31,18 @@ theorem contRel_iff {R : RegFile → RegFile → Prop} {a b : Continuation} :
   tauto
 
 /-- Build a related pair of states from shared parts. -/
-theorem stateRel_mk {R : RegFile → RegFile → Prop} {pt : Point} {r₁ r₂ : RegFile}
+theorem stateRelS_mk {R : Regs} {Rs : List Regs} {pt : Point} {r₁ r₂ : RegFile}
     {h : List Handler} {c : Option (Handler × Exception)} {st₁ st₂ : List Continuation}
-    {pr : Process World} (hr : R r₁ r₂) (hs : List.Forall₂ (ContRel R) st₁ st₂) :
-    StateRel R (⟨⟨pt, r₁, h, c⟩, st₁, pr⟩ : State World) ⟨⟨pt, r₂, h, c⟩, st₂, pr⟩ :=
+    {pr : Process World} (hr : R r₁ r₂) (hs : StackRel Rs st₁ st₂) :
+    StateRelS R Rs (⟨⟨pt, r₁, h, c⟩, st₁, pr⟩ : State World) ⟨⟨pt, r₂, h, c⟩, st₂, pr⟩ :=
   ⟨rfl, ⟨hr, rfl⟩, hs⟩
 
 /-- Take a related pair of states apart: the same point, handlers, caught exception and
 process, related registers and stacks. -/
-theorem stateRel_cases {R : RegFile → RegFile → Prop} {s₁ s₂ : State World}
-    (h : StateRel R s₁ s₂) :
+theorem stateRelS_cases {R : Regs} {Rs : List Regs} {s₁ s₂ : State World}
+    (h : StateRelS R Rs s₁ s₂) :
     ∃ pt r₁ r₂ hs c st₁ st₂ pr, s₁ = ⟨⟨pt, r₁, hs, c⟩, st₁, pr⟩ ∧
-      s₂ = ⟨⟨pt, r₂, hs, c⟩, st₂, pr⟩ ∧ R r₁ r₂ ∧ List.Forall₂ (ContRel R) st₁ st₂ := by
+      s₂ = ⟨⟨pt, r₂, hs, c⟩, st₂, pr⟩ ∧ R r₁ r₂ ∧ StackRel Rs st₁ st₂ := by
   obtain ⟨hp, hf, hst⟩ := h
   obtain ⟨hr, hpt, hh, hc⟩ := frameRel_iff.mp hf
   rcases s₁ with ⟨⟨pt₁, r₁, h₁, c₁⟩, st₁, pr₁⟩
@@ -47,21 +51,46 @@ theorem stateRel_cases {R : RegFile → RegFile → Prop} {s₁ s₂ : State Wor
   subst hp hpt hh hc
   exact ⟨_, _, _, _, _, _, _, _, rfl, rfl, hr, hst⟩
 
-theorem jump_congr {R : RegFile → RegFile → Prop} (runtime : Runtime World)
-    {s₁ s₂ : State World} (t : Nat) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (jump runtime s₁ t) (jump runtime s₂ t) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+theorem prepend_congr {Q : State World → State World → Prop} (tr : Trace)
+    {x y : TracedStep (State World)} (h : StepRel Q x y) :
+    StepRel Q (x.prepend tr) (y.prepend tr) := by
+  cases x <;> cases y <;> simp only [StepRel] at h <;>
+    simp only [TracedStep.prepend, StepRel] <;> first | trivial | exact ⟨by rw [h.1], h.2⟩
+
+theorem After.prepend {R : Regs} {Rs : List Regs} (tr : Trace) {x y : TracedStep (State World)}
+    (h : After R Rs x y) : After R Rs (x.prepend tr) (y.prepend tr) := by
+  cases h with
+  | same h => exact .same (prepend_congr tr h)
+  | call h => exact .call fun R' rel => prepend_congr tr (h R' rel)
+  | tail h => exact .tail fun R' rel => prepend_congr tr (h R' rel)
+  | pop k drop h => exact .pop k drop (prepend_congr tr h)
+
+theorem jump_congr {R : Regs} {Rs : List Regs} (runtime : Runtime World)
+    {s₁ s₂ : State World} (t : Nat) (h : StateRelS R Rs s₁ s₂) :
+    StepRel (StateRelS R Rs) (jump runtime s₁ t) (jump runtime s₂ t) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold jump
   dsimp only
   split
-  · exact ⟨rfl, stateRel_mk hr hst⟩
-  · exact ⟨rfl, stateRel_mk hr hst⟩
+  · exact ⟨rfl, stateRelS_mk hr hst⟩
+  · exact ⟨rfl, stateRelS_mk hr hst⟩
 
-theorem unwind_congr {R : RegFile → RegFile → Prop} (process : Process World) (exc : Exception) :
-    ∀ (n : Nat) (f₁ f₂ : Frame) (st₁ st₂ : List Continuation), st₁.length ≤ n →
-      FrameRel R f₁ f₂ → List.Forall₂ (ContRel R) st₁ st₂ →
-      StepRel (StateRel R) (unwind process exc f₁ st₁) (unwind process exc f₂ st₂)
-  | n, f₁, f₂, st₁, st₂, hn, hf, hst => by
+/-- An unwinding exception lands in the active frame or in some saved caller. -/
+def Popped (R : Regs) (Rs : List Regs) (x y : TracedStep (State World)) : Prop :=
+  StepRel (StateRelS R Rs) x y ∨
+    ∃ k R' rest, Rs.drop k = R' :: rest ∧ StepRel (StateRelS R' rest) x y
+
+theorem Popped.after {R : Regs} {Rs : List Regs} {x y : TracedStep (State World)}
+    (h : Popped R Rs x y) : After R Rs x y := by
+  rcases h with h | ⟨k, R', rest, drop, h⟩
+  · exact .same h
+  · exact .pop k drop h
+
+theorem unwind_congr (process : Process World) (exc : Exception) :
+    ∀ (n : Nat) {R : Regs} {Rs : List Regs} (f₁ f₂ : Frame) (st₁ st₂ : List Continuation),
+      st₁.length ≤ n → FrameRel R f₁ f₂ → StackRel Rs st₁ st₂ →
+      Popped R Rs (unwind process exc f₁ st₁) (unwind process exc f₂ st₂)
+  | n, R, Rs, f₁, f₂, st₁, st₂, hn, hf, hst => by
     obtain ⟨hr, hpt, hh, hc⟩ := frameRel_iff.mp hf
     rw [unwind.eq_def, unwind.eq_def]
     dsimp only
@@ -69,13 +98,13 @@ theorem unwind_congr {R : RegFile → RegFile → Prop} (process : Process World
     cases hfh : f₁.handlers with
     | cons hd tl =>
       dsimp only
-      refine ⟨rfl, rfl, frameRel_iff.mpr ⟨hr, by rw [hpt], rfl, rfl⟩, hst⟩
+      exact .inl ⟨rfl, rfl, frameRel_iff.mpr ⟨hr, by rw [hpt], rfl, rfl⟩, hst⟩
     | nil =>
       dsimp only
       cases hst with
-      | nil => exact ⟨rfl, rfl⟩
-      | cons hc' rest =>
-        rename_i c₁ c₂ cs₁ cs₂
+      | nil => exact .inl ⟨rfl, rfl⟩
+      | cons hrel hc' rest =>
+        rename_i Q Qs c₁ c₂ cs₁ cs₂
         obtain ⟨hcf, hd, hw, hch⟩ := contRel_iff.mp hc'
         dsimp only
         rw [← hch]
@@ -83,37 +112,29 @@ theorem unwind_congr {R : RegFile → RegFile → Prop} (process : Process World
         | some handler =>
           dsimp only
           obtain ⟨hr', hpt', hh', hc''⟩ := frameRel_iff.mp hcf
-          refine ⟨rfl, rfl, frameRel_iff.mpr ⟨hr', by rw [hpt'], hh', rfl⟩, rest⟩
+          exact .inr ⟨0, Q, Qs, rfl,
+            rfl, rfl, frameRel_iff.mpr ⟨hr', by rw [hpt'], hh', rfl⟩, rest⟩
         | none =>
           dsimp only
           cases n with
           | zero => simp at hn
           | succ n =>
-            exact unwind_congr process exc n _ _ _ _ (by simp at hn; omega) hcf rest
+            rcases unwind_congr process exc n _ _ _ _ (by simp at hn; omega) hcf rest with
+              h | ⟨k, R', rest', drop, h⟩
+            · exact .inr ⟨0, Q, Qs, rfl, h⟩
+            · exact .inr ⟨k + 1, R', rest', by simpa using drop, h⟩
 
-theorem raise_congr {R : RegFile → RegFile → Prop} {s₁ s₂ : State World} (e : Exception)
-    (h : StateRel R s₁ s₂) : StepRel (StateRel R) (s₁.raise e) (s₂.raise e) := by
+theorem raise_congr {R : Regs} {Rs : List Regs} {s₁ s₂ : State World} (e : Exception)
+    (h : StateRelS R Rs s₁ s₂) : After R Rs (s₁.raise e) (s₂.raise e) := by
   obtain ⟨hp, hf, hst⟩ := h
   unfold State.raise
   rw [hp]
-  exact unwind_congr _ e _ _ _ _ _ (Nat.le_refl _) hf hst
+  exact (unwind_congr _ e _ _ _ _ _ (Nat.le_refl _) hf hst).after
 
-/-- Unfold a private definition of `Spec/FullMachine.lean` in the goal. -/
-local elab "unfold_machine " helper:ident : tactic => do
-  let declaration := Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine
-    (Lean.Name.append `BeamcProofs.Spec.FullMachine helper.getId.eraseMacroScopes)
-  Lean.Elab.Tactic.unfoldTarget declaration
-
-theorem prepend_congr {Q : State World → State World → Prop} (tr : Trace)
-    {x y : TracedStep (State World)} (h : StepRel Q x y) :
-    StepRel Q (x.prepend tr) (y.prepend tr) := by
-  cases x <;> cases y <;> simp only [StepRel] at h <;>
-    simp only [TracedStep.prepend, StepRel] <;> first | trivial | exact ⟨by rw [h.1], h.2⟩
-
-theorem contRel_refl {R : RegFile → RegFile → Prop} (rel : RegRel R) (c : Continuation) :
+theorem contRel_refl {R : Regs} (rel : RegRel R) (c : Continuation) :
     ContRel R c c := ⟨⟨rel.refl _, rfl⟩, rfl⟩
 
-theorem writeMany_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) :
+theorem writeMany_congr {R : Regs} (rel : RegRel R) :
     ∀ (ds : List Nat) (vs : List FullVal) {r₁ r₂ : RegFile}, R r₁ r₂ →
       Option.Rel R (r₁.writeMany ds vs) (r₂.writeMany ds vs)
   | [], [], _, _, h => .some h
@@ -121,72 +142,76 @@ theorem writeMany_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) :
   | [], _ :: _, _, _, _ => .none
   | _ :: _, [], _, _, _ => .none
 
-theorem pushHandler_congr {R : RegFile → RegFile → Prop} {s₁ s₂ : State World}
-    (slot target : Nat) (kind : HandlerKind) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (pushHandler s₁ slot target kind) (pushHandler s₂ slot target kind) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
-  exact ⟨rfl, stateRel_mk hr hst⟩
+theorem pushHandler_congr {R : Regs} {Rs : List Regs} {s₁ s₂ : State World}
+    (slot target : Nat) (kind : HandlerKind) (h : StateRelS R Rs s₁ s₂) :
+    StepRel (StateRelS R Rs) (pushHandler s₁ slot target kind)
+      (pushHandler s₂ slot target kind) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
+  exact ⟨rfl, stateRelS_mk hr hst⟩
 
-theorem tryEnd_congr {R : RegFile → RegFile → Prop} {s₁ s₂ : State World}
-    (slot : Nat) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (tryEnd s₁ slot) (tryEnd s₂ slot) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+theorem tryEnd_congr {R : Regs} {Rs : List Regs} {s₁ s₂ : State World}
+    (slot : Nat) (h : StateRelS R Rs s₁ s₂) :
+    StepRel (StateRelS R Rs) (tryEnd s₁ slot) (tryEnd s₂ slot) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold tryEnd
   unfold BeamcProofs.Spec.FullMachine.popHandler
   dsimp only
   split
   · split
-    · exact ⟨rfl, stateRel_mk hr hst⟩
+    · exact ⟨rfl, stateRelS_mk hr hst⟩
     · trivial
   · trivial
 
-theorem tryCase_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) {s₁ s₂ : State World}
-    (slot : Nat) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (tryCase s₁ slot) (tryCase s₂ slot) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+theorem tryCase_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) {s₁ s₂ : State World}
+    (slot : Nat) (h : StateRelS R Rs s₁ s₂) :
+    StepRel (StateRelS R Rs) (tryCase s₁ slot) (tryCase s₂ slot) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold tryCase
   dsimp only
   split
   · split
-    · exact ⟨rfl, stateRel_mk (rel.write _ _ (rel.write _ _ (rel.write _ _ hr))) hst⟩
+    · exact ⟨rfl, stateRelS_mk (rel.write _ _ (rel.write _ _ (rel.write _ _ hr))) hst⟩
     · trivial
   · trivial
 
-theorem catchEnd_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) (runtime : Runtime World)
-    {s₁ s₂ : State World} (slot : Nat) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (catchEnd runtime s₁ slot) (catchEnd runtime s₂ slot) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+theorem catchEnd_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
+    {s₁ s₂ : State World} (slot : Nat) (h : StateRelS R Rs s₁ s₂) :
+    StepRel (StateRelS R Rs) (catchEnd runtime s₁ slot) (catchEnd runtime s₂ slot) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold catchEnd
   dsimp only
   split
   · split
-    · exact ⟨rfl, stateRel_mk (rel.write _ _ hr) hst⟩
+    · exact ⟨rfl, stateRelS_mk (rel.write _ _ hr) hst⟩
     · trivial
   · unfold BeamcProofs.Spec.FullMachine.popHandler
     dsimp only
     split
     · split
-      · exact ⟨rfl, stateRel_mk hr hst⟩
+      · exact ⟨rfl, stateRelS_mk hr hst⟩
       · trivial
     · trivial
 
-theorem returnValues_congr {R : RegFile → RegFile → Prop} (rel : RegRel R)
-    {s₁ s₂ : State World} (vs : List FullVal) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (returnValues s₁ vs) (returnValues s₂ vs) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+/-- A return continues in the first saved caller, written with the returned values. -/
+theorem returnValues_congr {R : Regs} {Rs : List Regs}
+    {s₁ s₂ : State World} (vs : List FullVal) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (returnValues s₁ vs) (returnValues s₂ vs) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold returnValues
   dsimp only
   cases hst with
   | nil =>
     dsimp only
+    refine .same ?_
     split <;> first | exact ⟨rfl, rfl⟩ | trivial
-  | cons hc rest =>
-    rename_i c₁ c₂ cs₁ cs₂
+  | cons hrel hc rest =>
+    rename_i Q Qs c₁ c₂ cs₁ cs₂
     obtain ⟨hcf, hd, hw, hch⟩ := contRel_iff.mp hc
     obtain ⟨hr', hpt', hh', hc'⟩ := frameRel_iff.mp hcf
     dsimp only
     rw [← hd, ← hw]
-    have := writeMany_congr rel (c₁.workerDsts.getD [c₁.dst]) vs hr'
+    refine .pop 0 (R' := Q) (rest := Qs) rfl ?_
+    have := writeMany_congr hrel (c₁.workerDsts.getD [c₁.dst]) vs hr'
     revert this
     generalize c₁.frame.regs.writeMany (c₁.workerDsts.getD [c₁.dst]) vs = w₁
     generalize c₂.frame.regs.writeMany (c₁.workerDsts.getD [c₁.dst]) vs = w₂
@@ -194,112 +219,115 @@ theorem returnValues_congr {R : RegFile → RegFile → Prop} (rel : RegRel R)
     cases hw' with
     | none => trivial
     | some hrr =>
-      refine ⟨rfl, rfl, frameRel_iff.mpr ⟨hrr, hpt', hh', hc'⟩, rest⟩
+      exact ⟨rfl, rfl, frameRel_iff.mpr ⟨hrr, hpt', hh', hc'⟩, rest⟩
 
-theorem enterCall_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) {s₁ s₂ : State World}
-    (point : Point) (args : List FullVal) (mode : CallMode) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (enterCall s₁ point args mode) (enterCall s₂ point args mode) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+/-- A kept call pushes the caller with its relation; the callee may start with any. -/
+theorem enterCall_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) {s₁ s₂ : State World}
+    (point : Point) (args : List FullVal) (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (enterCall s₁ point args mode) (enterCall s₂ point args mode) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold enterCall
-  refine ⟨rfl, rfl, ⟨rel.refl _, rfl⟩, ?_⟩
   cases mode with
-  | tail => exact hst
-  | keep dst => exact .cons ⟨⟨hr, rfl⟩, rfl⟩ hst
-  | keepMany dsts => exact .cons ⟨⟨hr, rfl⟩, rfl⟩ hst
+  | tail => exact .tail fun R' rel' => ⟨rfl, rfl, ⟨rel'.refl _, rfl⟩, hst⟩
+  | keep dst => exact .call fun R' rel' => ⟨rfl, rfl, ⟨rel'.refl _, rfl⟩, .cons rel ⟨⟨hr, rfl⟩, rfl⟩ hst⟩
+  | keepMany dsts =>
+    exact .call fun R' rel' => ⟨rfl, rfl, ⟨rel'.refl _, rfl⟩, .cons rel ⟨⟨hr, rfl⟩, rfl⟩ hst⟩
 
-theorem callLocal_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) (runtime : Runtime World)
+theorem callLocal_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
     {s₁ s₂ : State World} (pc : Nat) (args : List FullVal) (mode : CallMode)
-    (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (callLocal runtime s₁ pc args mode) (callLocal runtime s₂ pc args mode) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+    (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (callLocal runtime s₁ pc args mode) (callLocal runtime s₂ pc args mode) := by
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold callLocal
-  exact prepend_congr _ (enterCall_congr rel _ args mode (stateRel_mk hr hst))
+  exact (enterCall_congr rel _ args mode (stateRelS_mk hr hst)).prepend _
 
-theorem invokeExport_congr {R : RegFile → RegFile → Prop} (rel : RegRel R)
+theorem invokeExport_congr {R : Regs} {Rs : List Regs} (rel : RegRel R)
     (runtime : Runtime World) (exports : Exports) {s₁ s₂ : State World}
-    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (invokeExport runtime exports s₁ modAtom funAtom args mode)
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (invokeExport runtime exports s₁ modAtom funAtom args mode)
       (invokeExport runtime exports s₂ modAtom funAtom args mode) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold invokeExport
   simp only [State.currentModule]
   split
-  · exact enterCall_congr rel _ args mode (stateRel_mk hr hst)
-  · apply prepend_congr
+  · exact enterCall_congr rel _ args mode (stateRelS_mk hr hst)
+  · apply After.prepend
     split
     · unfold BeamcProofs.Spec.FullMachine.returnCall
       dsimp only
       split
-      · exact returnValues_congr rel _ (stateRel_mk hr hst)
-      · exact ⟨rfl, stateRel_mk (rel.write _ _ hr) hst⟩
-      · exact ⟨rfl, stateRel_mk (rel.write _ _ hr) hst⟩
-      · trivial
-    · exact raise_congr _ (stateRel_mk hr hst)
-  · exact raise_congr _ (stateRel_mk hr hst)
+      · exact returnValues_congr _ (stateRelS_mk hr hst)
+      · exact .same ⟨rfl, stateRelS_mk (rel.write _ _ hr) hst⟩
+      · exact .same ⟨rfl, stateRelS_mk (rel.write _ _ hr) hst⟩
+      · exact .same trivial
+    · exact raise_congr _ (stateRelS_mk hr hst)
+  · exact raise_congr _ (stateRelS_mk hr hst)
 
-theorem callExt_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) (runtime : Runtime World)
+theorem callExt_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
     (exports : Exports) {s₁ s₂ : State World} (modAtom funAtom : Nat) (args : List FullVal)
-    (mode : CallMode) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (callExt runtime exports s₁ modAtom funAtom args mode)
+    (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (callExt runtime exports s₁ modAtom funAtom args mode)
       (callExt runtime exports s₂ modAtom funAtom args mode) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold callExt
-  exact prepend_congr _ (invokeExport_congr rel runtime exports _ _ args mode (stateRel_mk hr hst))
+  exact (invokeExport_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)).prepend _
 
-theorem apply_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) (runtime : Runtime World)
+theorem apply_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
     (exports : Exports) {s₁ s₂ : State World} (modVal funVal : FullVal) (args : List FullVal)
-    (mode : CallMode) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (apply runtime exports s₁ modVal funVal args mode)
+    (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (apply runtime exports s₁ modVal funVal args mode)
       (apply runtime exports s₂ modVal funVal args mode) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold apply
-  apply prepend_congr
+  apply After.prepend
   split
-  · exact prepend_congr _ (invokeExport_congr rel runtime exports _ _ args mode (stateRel_mk hr hst))
-  · exact raise_congr _ (stateRel_mk hr hst)
+  · exact (invokeExport_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)).prepend _
+  · exact raise_congr _ (stateRelS_mk hr hst)
 
-theorem callFun_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) (runtime : Runtime World)
+theorem callFun_congr {R : Regs} {Rs : List Regs} (rel : RegRel R) (runtime : Runtime World)
     (exports : Exports) (funs : FunEntries) {s₁ s₂ : State World} (funVal : FullVal)
-    (args : List FullVal) (mode : CallMode) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (callFun runtime exports funs s₁ funVal args mode)
+    (args : List FullVal) (mode : CallMode) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (callFun runtime exports funs s₁ funVal args mode)
       (callFun runtime exports funs s₂ funVal args mode) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold callFun
-  apply prepend_congr
+  apply After.prepend
   split
-  · apply prepend_congr
+  · apply After.prepend
     split
     · split
-      · exact raise_congr _ (stateRel_mk hr hst)
+      · exact raise_congr _ (stateRelS_mk hr hst)
       · split
         · split
-          · exact enterCall_congr rel _ _ mode (stateRel_mk hr hst)
-          · trivial
-        · trivial
+          · exact enterCall_congr rel _ _ mode (stateRelS_mk hr hst)
+          · exact .same trivial
+        · exact .same trivial
     · split
-      · exact invokeExport_congr rel runtime exports _ _ args mode (stateRel_mk hr hst)
-      · exact raise_congr _ (stateRel_mk hr hst)
-    · trivial
-  · exact raise_congr _ (stateRel_mk hr hst)
+      · exact invokeExport_congr rel runtime exports _ _ args mode (stateRelS_mk hr hst)
+      · exact raise_congr _ (stateRelS_mk hr hst)
+    · exact .same trivial
+  · exact raise_congr _ (stateRelS_mk hr hst)
 
-theorem waitTimeout_congr {R : RegFile → RegFile → Prop} (runtime : Runtime World)
-    {s₁ s₂ : State World} (resume : Nat) (timeout : FullVal) (h : StateRel R s₁ s₂) :
-    StepRel (StateRel R) (waitTimeout runtime s₁ resume timeout)
+theorem waitTimeout_congr {R : Regs} {Rs : List Regs} (runtime : Runtime World)
+    {s₁ s₂ : State World} (resume : Nat) (timeout : FullVal) (h : StateRelS R Rs s₁ s₂) :
+    After R Rs (waitTimeout runtime s₁ resume timeout)
       (waitTimeout runtime s₂ resume timeout) := by
-  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
+  obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
   unfold waitTimeout
   dsimp only
   split
-  · exact raise_congr _ (stateRel_mk hr hst)
-  · split
-    · exact jump_congr runtime _ (stateRel_mk hr hst)
+  · exact raise_congr _ (stateRelS_mk hr hst)
+  · refine .same ?_
+    split
+    · exact jump_congr runtime _ (stateRelS_mk hr hst)
     · split
-      · exact ⟨rfl, stateRel_mk hr hst⟩
+      · exact ⟨rfl, stateRelS_mk hr hst⟩
       · split
-        · exact prepend_congr _ (jump_congr runtime _ (stateRel_mk hr hst))
+        · exact prepend_congr _ (jump_congr runtime _ (stateRelS_mk hr hst))
         · split
-          · exact ⟨rfl, stateRel_mk hr hst⟩
+          · exact ⟨rfl, stateRelS_mk hr hst⟩
           · trivial
-        · exact ⟨rfl, stateRel_mk hr hst⟩
+        · exact ⟨rfl, stateRelS_mk hr hst⟩
 
 end BeamcProofs.SsaSym
