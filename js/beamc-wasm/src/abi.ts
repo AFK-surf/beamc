@@ -7,6 +7,12 @@ export const HOST_ABI_VERSION = 2;
 export const HOST_OK = 0;
 export const HOST_ERROR = -1;
 export const HOST_REENTRANT = -2;
+/**
+ * `port_command`: this step is full, and not one byte of the frame was taken; the runtime
+ * holds the frame and its sender, and offers it again in a later step. A runtime up to .15
+ * takes it as any failure (eio), as before. Never the answer to a step's first frame.
+ */
+export const HOST_BUSY = 1;
 /** `beamrt_wasm_step` result for a rejected call: all 64 bits set. */
 export const STEP_ERROR = -1n;
 

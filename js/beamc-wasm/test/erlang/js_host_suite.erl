@@ -202,16 +202,35 @@ scenario("stdio") ->
 
 scenario("step-overrun") ->
     %% More than 64 frames of packets outside dataOps (maxFrameBytes is 1,024 here) in one
-    %% step: port_command raises a retryable eio past the budget, and the port lives on.
+    %% step: past the budget the host answers HOST_BUSY, the sender waits, and its packet
+    %% goes in the next step. Every call returns true; none raises eio.
     Ctl = ctl(),
     Sink = erlang:open_port({host, "test:sink"}, [binary]),
     Piece = binary:copy(<<"x">>, 1000),
     Results = [catch erlang:port_command(Sink, Piece) || _ <- lists:seq(1, 70)],
-    65 = length([ok || true <- Results]),
-    {'EXIT', {eio, _}} = lists:nth(66, Results),
+    70 = length([ok || true <- Results]),
     receive after 10 -> ok end,
     true = erlang:port_command(Sink, Piece),
     send(Ctl, <<"step-overrun:ok">>);
+
+scenario("busy-burst") ->
+    %% 128 processes each send one 60,000-byte head frame in the same step: almost twice the
+    %% step's 4 MiB budget for packets outside dataOps. The ones past it wait and go in the
+    %% next step: all are delivered, and none gets eio.
+    Ctl = ctl(),
+    Parent = self(),
+    Frame = binary:copy(<<"h">>, 60000),
+    Pids = [spawn(fun() ->
+                          Port = erlang:open_port({host, "test:sink"}, [binary]),
+                          Parent ! {ready, self()},
+                          receive go -> ok end,
+                          Parent ! {sent, self(), (catch erlang:port_command(Port, Frame))}
+                  end) || _ <- lists:seq(1, 128)],
+    [receive {ready, Pid} -> ok end || Pid <- Pids],
+    [Pid ! go || Pid <- Pids],
+    Results = [receive {sent, Pid, Result} -> Result end || Pid <- Pids],
+    128 = length([ok || true <- Results]),
+    send(Ctl, <<"busy-burst:ok">>);
 
 scenario("no-grant") ->
     %% A data frame (the driver declares op 2 a data op) before any credit: badarg, and the
@@ -243,19 +262,12 @@ scenario("hold") ->
     send(Ctl, <<"hold:ok">>);
 
 scenario("grant-fail") ->
-    %% A grant the host refuses (the step's budget for packets outside dataOps is used up:
-    %% maxFrameBytes is 1,024 here, so 64 such packets fill it): recv answers the error
-    %% instead of waiting for data the lost grant would have let through.
+    %% A grant the host refuses (the test's host answers port_command for every CREDIT frame
+    %% with a permanent failure): recv answers the error instead of waiting for data the lost
+    %% grant would have let through.
     Ctl = ctl(),
     {ok, Rpc} = beamc_wasm_rpc:open("test:grantrpc", "chunks", <<>>),
-    Sink = erlang:open_port({host, "test:sink"}, [binary]),
-    %% Wait for the first chunk without taking it, then fill the budget in the same step.
-    receive {Rpc, {data, _}} = First -> self() ! First end,
-    Piece = binary:copy(<<"x">>, 1024),
-    [_ = (catch erlang:port_command(Sink, Piece)) || _ <- lists:seq(1, 65)],
     {error, eio} = beamc_wasm_rpc:recv(Rpc, 5000),
-    %% Report in a later step, with a fresh budget.
-    receive after 10 -> ok end,
     send(Ctl, <<"grant-fail:ok">>);
 
 scenario("golden") ->
