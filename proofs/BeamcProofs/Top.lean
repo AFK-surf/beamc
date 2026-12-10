@@ -28,7 +28,9 @@ OTP 29.1.2 only 5 lie entirely inside (`SCOPE-FRAGMENT` rows; E1's measurement a
 (2) every literal decodes to a value under `model.link` (`DECODE-LIT-TOTAL`); (3) the module's
 FunT index / label, export keys, atom names and record names are unique (the compiler does not
 check them yet; `SCOPE-FRAGMENT`); and (4) `model.link` is the compiler's atom table, an explicit
-premise (`LinkAgrees`).
+premise (`LinkAgrees`). Condition (3), and condition (1) for the opcode groups `Top/Fragment.lean`
+lists, are the explicit premise `InFragmentAll` (one field per `SCOPE-FRAGMENT` row); an opcode in
+no listed group stays under `DECODE-PROJ`.
 
 * **Compiler**: the hypothesis is that the production driver turned the raw module bytes into the
   loaded image `obj` (`Production.driver … = some obj`). The driver compiles the modules in its
@@ -67,7 +69,10 @@ removable by extraction — each `Production` function is the Rust function it s
 (`compile_program`, `encode_program` + `attach`, `reflected_fun_ids_for_low`), `Image` is how a
 `CompiledProgram` is loaded, `stripReflection` is `from_module`'s effect; assertions about the
 driver code, which is not extracted (`ASSUMED-DRIVER`: argued and tested, not proved, not counted
-in `OPEN TOTAL`); and the trusted base (TCB): the system linker and loader, and the `NativeModel`.
+in `OPEN TOTAL`); and the trusted base (TCB): the system linker and loader, the `NativeModel`,
+the Lean ISA models, the reference semantics itself (its faithfulness to OTP is the premise the
+whole statement rests on; the evidence is a `Prim.eval`-level differential, `SPEC-OTP`), the
+Aeneas extraction and the Lean kernel.
 
 **Degenerate trusted models.** The theorem's content is relative to `NativeModel`, which is not
 checked against `beamrt`. Three choices would make it say less than it seems to:
@@ -124,6 +129,15 @@ def LinkAgrees (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : T
     (witness : witness.ProgramWitness) : Prop :=
   ∀ extra st, CompileSpec raw target witness extra st → link.names = st.core.atom_table.val
 
+/-- **The program lies in the modelled fragment.** Every module the compiler decodes satisfies
+`Fragment.InFragment`: its instructions lower under the reference front end and its tables are
+unique. An explicit premise: outside the fragment the source program does not exist and the
+statement would be vacuous; `SCOPE-FRAGMENT` counts what remains to widen it to all of OTP 29. -/
+def InFragmentAll (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : witness.ProgramWitness) : Prop :=
+  ∀ extra st, CompileSpec raw target witness extra st → ∀ i m, st.beam.modules.val[i]? = some m →
+    Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)
+
 /-- One compilation: the extracted stages `st`, the image `img` encoded from them and the loaded
 driver output `obj` that agrees with it. -/
 theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
@@ -133,10 +147,12 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     {extra : Slice ssa.FuncId} {st : Stages} {img obj : Image}
     (compiled : CompileSpec raw target witness extra st) (agrees : DriverAgrees obj img)
     (coherent : model.Coherent)
+    (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))
     (obligations : OpenObligations isa reds model block st witness img obj) :
     ∃ source, SourceProgramOf model.link st.beam source ∧ EndToEndRefines isa reds model obj source := by
   obtain ⟨plan, prepared, _, _⟩ := LiftProgram.lift_program_tables compiled.lifted
-  obtain ⟨rawSource, names, projected⟩ := obligations.sourceProjects plan prepared
+  obtain ⟨rawSource, names, projected⟩ := obligations.sourceProjects plan prepared inFragment
   have sourceOf : SourceProgramOf model.link st.beam (LiftSourceNames.canonicalModules names rawSource) :=
     ⟨plan, rawSource, names, prepared, projected, rfl⟩
   refine ⟨_, sourceOf, fun call process native booted => ⟨obligations.bootExported _ sourceOf call process
@@ -160,13 +176,14 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
     (ran : prod.driver raw target witness = some obj) (coherent : model.Coherent)
     (_linked : LinkAgrees model.link (prod.canonicalOrder raw) target witness)
+    (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target witness)
     (obligations : EndToEndObligations isa reds model block prod raw target witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, spec, encoded⟩ := obligations.orchestration img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
-    (obligations.compilation st img spec encoded agrees)
+    (fragment _ st spec) (obligations.compilation st img spec encoded agrees)
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
 /-- The bytes at `pc` implement the straight-line effect of `op` on x86-64. -/
@@ -188,6 +205,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
+    (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -198,7 +216,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
-    coherent linked obligations
+    coherent linked fragment obligations
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics (`a64LTS`, reduction checks by `a64RedsBackend`). -/
@@ -208,6 +226,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     {witness : witness.ProgramWitness}
     (ran : prod.driver raw target.1 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
+    (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -218,6 +237,6 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
-    coherent linked obligations
+    coherent linked fragment obligations
 
 end BeamcProofs.Top
