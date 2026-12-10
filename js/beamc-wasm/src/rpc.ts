@@ -11,7 +11,7 @@
 // terminal frame the host ends the port with port_exit(normal). When the guest closes the
 // port (a timeout, or the owner's exit), the method's signal aborts.
 
-import { dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_HOST, failPort, finishPort, pumpToGuest } from './protocol.js';
+import { dataFrame, FrameReader, FrameWriter, HostCredit, OP_CREDIT_TO_HOST, failPort, finishPort, pumpToGuest } from './protocol.js';
 import { limitsOf } from './internal.js';
 import type { HostDriver, PortHandle } from './reactor.js';
 
@@ -32,8 +32,8 @@ export interface RpcSpec<Env> {
 
 interface CallState {
   called: boolean;
-  credit: number;
-  grant: ((bytes: number) => void) | undefined;
+  /** What the guest granted for a streamed result; the pump spends it. */
+  credit: HostCredit;
 }
 
 /**
@@ -93,10 +93,8 @@ export function rpcDriver<Env>(spec: RpcSpec<Env>): HostDriver<Env> {
       result,
       chunk => dataFrame(RPC_CHUNK, chunk),
       () => Uint8Array.of(RPC_END),
+      state.credit,
     );
-    state.grant = pump.grant;
-    pump.grant(state.credit);
-    state.credit = 0;
     let outcome: 'ended' | 'closed';
     try {
       outcome = await pump.done;
@@ -109,25 +107,27 @@ export function rpcDriver<Env>(spec: RpcSpec<Env>): HostDriver<Env> {
 
   return {
     names: spec.names,
+    dataOps: [],
     open(port) {
-      calls.set(port, { called: false, credit: 0, grant: undefined });
+      calls.set(port, { called: false, credit: new HostCredit() });
     },
     command(port, payload) {
       const state = calls.get(port)!;
       const frame = new FrameReader(payload);
       const op = frame.u8();
       if (op === OP_CREDIT_TO_HOST) {
-        const bytes = frame.u32();
-        if (state.grant) state.grant(bytes);
-        else state.credit += bytes;
+        state.credit.add(frame.u32());
         return;
       }
-      if (op !== RPC_CALL || state.called) throw new Error(`unexpected rpc frame ${op}`);
+      if (op !== RPC_CALL || state.called) {
+        failPort(port, 'badarg', `unexpected rpc frame ${op}`);
+        return;
+      }
       state.called = true;
       const window = frame.u32();
       const name = frame.str();
       const args = frame.rest();
-      state.credit += window;
+      state.credit.add(window);
       const method = Object.prototype.hasOwnProperty.call(methods, name) ? methods[name] : undefined;
       if (typeof method !== 'function') {
         fail(port, 'undef', `no rpc method ${name} on ${port.name}`);

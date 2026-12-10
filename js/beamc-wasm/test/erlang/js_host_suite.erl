@@ -130,6 +130,8 @@ scenario("rpc") ->
     {Lost, LostRef} = spawn_monitor(fun() -> beamc_wasm_rpc:call("test:oversize", "x", <<>>, infinity) end),
     receive {'DOWN', LostRef, process, Lost, eio} -> ok end,
     {error, {badframe, <<16#99, _/binary>>}} = beamc_wasm_rpc:call("test:badop", "x", <<>>, infinity),
+    {Async, AsyncRef} = spawn_monitor(fun() -> beamc_wasm_rpc:call("test:async-open", "x", <<>>, infinity) end),
+    receive {'DOWN', AsyncRef, process, Async, eio} -> ok end,
     %% A caller that traps exits gets every outcome as a value and keeps an empty mailbox.
     Self = self(),
     spawn(fun() ->
@@ -139,6 +141,7 @@ scenario("rpc") ->
                   {error, {<<"boom">>, <<"kaput">>}} = beamc_wasm_rpc:call(Rpc, "fail", <<>>, 5000),
                   {error, {port_exit, eio}} = beamc_wasm_rpc:call("test:oversize", "x", <<>>, infinity),
                   {error, {badframe, _}} = beamc_wasm_rpc:call("test:badop", "x", <<>>, infinity),
+                  {error, {port_exit, eio}} = beamc_wasm_rpc:call("test:async-open", "x", <<>>, infinity),
                   receive after 50 -> ok end,
                   Self ! {trapped, erlang:process_info(self(), messages)}
           end),
@@ -192,6 +195,48 @@ scenario("stdio") ->
     true = erlang:display_string(<<"wörld ✓\n"/utf8>>),
     true = erlang:display_string(stderr, <<"to stderr\n">>),
     true = erlang:display_string(<<"tail without newline">>);
+
+scenario("step-overrun") ->
+    %% More than 64 frames of packets outside dataOps (maxFrameBytes is 1,024 here) in one
+    %% step: port_command raises a retryable eio past the budget, and the port lives on.
+    Ctl = ctl(),
+    Sink = erlang:open_port({host, "test:sink"}, [binary]),
+    Piece = binary:copy(<<"x">>, 1000),
+    Results = [catch erlang:port_command(Sink, Piece) || _ <- lists:seq(1, 70)],
+    65 = length([ok || true <- Results]),
+    {'EXIT', {eio, _}} = lists:nth(66, Results),
+    receive after 10 -> ok end,
+    true = erlang:port_command(Sink, Piece),
+    send(Ctl, <<"step-overrun:ok">>);
+
+scenario("no-grant") ->
+    %% A data frame (the driver declares op 2 a data op) before any credit: badarg, and the
+    %% driver never sees it.
+    Ctl = ctl(),
+    Port = erlang:open_port({host, "test:nogrant"}, [binary]),
+    true = erlang:port_command(Port, <<2, "x">>),
+    receive
+        {Port, {data, <<16#FF, Body/binary>>}} ->
+            {ok, [<<"badarg">>, _]} = beamc_wasm_frame:decode([str, str], Body)
+    after 5000 -> error(no_error_frame)
+    end,
+    send(Ctl, <<"no-grant:ok">>);
+
+scenario("hold") ->
+    %% Closed ports whose sockets are not closed yet keep their places in maxOpenPorts (3:
+    %% the control port and two connections).
+    Ctl = ctl(),
+    {ok, A} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
+    {ok, B} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
+    _ = beamc_wasm_tcp:close(A),
+    _ = beamc_wasm_tcp:close(B),
+    send(Ctl, <<"closed">>),
+    <<"go">> = wait(Ctl),
+    {error, emfile} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
+    send(Ctl, <<"refused">>),
+    <<"released">> = wait(Ctl),
+    {ok, _} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
+    send(Ctl, <<"hold:ok">>);
 
 scenario("golden") ->
     Ctl = ctl(),

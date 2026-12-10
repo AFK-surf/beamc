@@ -23,7 +23,7 @@
 import type { HostDriver, PortHandle } from '../reactor.js';
 import { limitsOf } from '../internal.js';
 import {
-  FrameReader, FrameWriter, GuestCredit, OP_CREDIT_TO_HOST, dataFrame, failPort, finishPort, frameCost,
+  FrameReader, FrameWriter, HostCredit, OP_CREDIT_TO_HOST, dataFrame, failPort, finishPort, frameCost,
 } from '../protocol.js';
 import { bindToPort, messageOf, reasonOf, type NetPolicy } from './common.js';
 import { canonicalHost, isAlpn, isPort } from './validate.js';
@@ -92,7 +92,7 @@ interface Connection {
   host: string;
   port: number;
   /** Bytes the guest may still receive. */
-  credit: number;
+  credit: HostCredit;
   wake: (() => void) | undefined;
   /** Received bytes not delivered yet for lack of credit. */
   pending: Uint8Array;
@@ -106,8 +106,8 @@ interface Connection {
   readRequested: boolean;
   /** Guest writes in order. */
   writes: Promise<void>;
-  /** What the guest may still send: more fails the port (GuestCredit). */
-  sendCredit: GuestCredit;
+  /** A STARTTLS upgrade in progress, or a settled promise. */
+  upgrade: Promise<unknown>;
 }
 
 
@@ -130,20 +130,17 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
     const maxChunk = limitsOf(port).maxFrameBytes - 1;
     for (;;) {
       if (!port.isOpen || c.readDone) return;
-      if (c.pending.length > 0) {
-        if (c.upgrading || c.credit <= 0) {
-          await wait(c);
-          continue;
-        }
-        const n = Math.min(c.credit, maxChunk, c.pending.length);
-        if (!port.deliver(dataFrame(TCP_DATA_IN, c.pending.subarray(0, n)))) return;
-        c.credit -= frameCost(n);
-        c.pending = c.pending.subarray(n);
-        if (c.pending.length === 0 && c.pull) readDelivered(port, c);
+      // fit(0) is 0 while there is credit: then reading is allowed, as one frame would fit.
+      const n = c.upgrading ? undefined : c.credit.fit(c.pending.length, maxChunk);
+      if (n === undefined || (c.pending.length === 0 && c.pull && !c.readRequested)) {
+        await wait(c);
         continue;
       }
-      if (c.upgrading || c.credit <= 0 || (c.pull && !c.readRequested)) {
-        await wait(c);
+      if (c.pending.length > 0) {
+        if (!port.deliver(dataFrame(TCP_DATA_IN, c.pending.subarray(0, n)))) return;
+        c.credit.spend(n);
+        c.pending = c.pending.subarray(n);
+        if (c.pending.length === 0 && c.pull) readDelivered(port, c);
         continue;
       }
       const reader = c.reader!;
@@ -184,7 +181,7 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
 
   async function connect(port: PortHandle<any>, c: Connection, frame: FrameReader) {
     const tls = TLS_MODES[frame.u8()];
-    c.credit += frame.u32();
+    c.credit.add(frame.u32());
     const target = frame.u16();
     // Policies see, and the transport connects to, the canonical forms (validate.ts).
     const host = canonicalHost(frame.str());
@@ -202,22 +199,30 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
       if (named !== true) return failPort(port, named, `the host policy refused ${serverName}`);
     }
     Object.assign(c, { tls, serverName, host, port: target, pull: tls === 'starttls' });
-    const socket = await transport!.connect({
-      host, port: target, tls, serverName: serverName || undefined, alpn, signal: port.signal,
-      allowAddress: address => check({ host: canonicalHost(address) ?? address, port: target }) === true,
-    });
-    if (!port.isOpen) {
-      await socket.close().catch(() => undefined);
-      return;
+    // The port keeps its place in maxOpenPorts until the socket is really closed.
+    const release = port.hold();
+    let socket: TcpSocket;
+    try {
+      socket = await transport!.connect({
+        host, port: target, tls, serverName: serverName || undefined, alpn, signal: port.signal,
+        allowAddress: address => check({ host: canonicalHost(address) ?? address, port: target }) === true,
+      });
+    } catch (error) {
+      release();
+      throw error;
     }
     attach(c, socket);
+    // Closes at once if the port closed while connecting. An upgrade in progress has its own
+    // socket: the place is released once both settled (on workerd, a socket in the middle of
+    // its TLS handshake does not, until the request ends).
     const bound = bindToPort(port, () => {
       resume(c);
-      c.socket?.close().catch(() => undefined);
+      const closing = c.socket!.close();
+      Promise.allSettled([closing, c.upgrade]).then(release);
     });
     if (!bound) return;
     if (!port.deliver(new FrameWriter().u8(TCP_CONNECTED).str(socket.remote).str(socket.alpn ?? '').finish())) return;
-    c.sendCredit.grant(limitsOf(port).window);
+    port.credit.grant(limitsOf(port).window);
     readLoop(port, c).catch(error => {
       if (port.isOpen) failPort(port, reasonOf(error) === 'eio' ? 'econnreset' : reasonOf(error), messageOf(error));
     });
@@ -267,14 +272,15 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
 
   return {
     names: options.names ?? ['beamc:tcp/1'],
+    dataOps: [TCP_DATA],
     admit() {
       return transport ? true : 'enotsup';
     },
     open(port) {
       connections.set(port, {
         started: false, socket: undefined, reader: undefined, writer: undefined, tls: 'off', serverName: '', host: '',
-        port: 0, credit: 0, wake: undefined, pending: new Uint8Array(), readDone: false, writeDone: false,
-        upgrading: false, pull: false, readRequested: false, writes: Promise.resolve(), sendCredit: new GuestCredit(port),
+        port: 0, credit: new HostCredit(), wake: undefined, pending: new Uint8Array(), readDone: false, writeDone: false,
+        upgrading: false, pull: false, readRequested: false, writes: Promise.resolve(), upgrade: Promise.resolve(),
       });
     },
     command(port, payload) {
@@ -289,7 +295,7 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
         failPort(port, 'badarg', `${what} on this tcp connection`);
       };
       if (op === OP_CREDIT_TO_HOST) {
-        c.credit += frame.u32();
+        c.credit.add(frame.u32());
         resume(c);
       } else if (op === TCP_READ) {
         if (!c.pull || c.readRequested || c.upgrading || !c.socket) return refuse('READ');
@@ -300,10 +306,9 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
         connect(port, c, frame).catch(fail);
       } else if (op === TCP_DATA && c.writer && !c.writeDone && !c.upgrading) {
         const data = frame.rest();
-        if (!c.sendCredit.take(data.length)) return refuse('DATA beyond the credit');
         const writer = c.writer;
         c.writes = c.writes.then(() => writer.write(data)).then(() => {
-          if (port.isOpen) c.sendCredit.grant(frameCost(data.length));
+          if (port.isOpen) port.credit.grant(frameCost(data.length));
         });
         c.writes.catch(fail);
       } else if (op === TCP_SHUTDOWN && c.writer && !c.writeDone && !c.upgrading) {
@@ -312,7 +317,7 @@ export function tcpDriver(transport?: TcpTransport, options: TcpDriverOptions = 
         c.writes = c.writes.then(() => writer.close()).then(() => finishIfDone(port, c));
         c.writes.catch(fail);
       } else if (op === TCP_STARTTLS && c.socket?.startTls && c.tls === 'starttls' && !c.upgrading && !c.writeDone) {
-        startTls(port, c).catch(fail);
+        c.upgrade = startTls(port, c).catch(fail);
       } else {
         refuse(`frame ${op}`);
       }

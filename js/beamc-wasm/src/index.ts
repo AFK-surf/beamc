@@ -11,5 +11,6 @@ export {
 } from './adapter.js';
 export {
   createReactor, DEFAULT_MAX_FRAME_BYTES, DEFAULT_WINDOW,
+  stdioLines,
   type HostDriver, type PortHandle, type Reactor, type ReactorOptions, type ReactorState,
 } from './reactor.js';

@@ -12,6 +12,10 @@ export const KV_GET = 2;
 export function kvDriver(store = new Map(), names = ['thirdparty:kv/1']) {
   return {
     names,
+    // PUT and GET are handled within command(): no frame's data is buffered, queued or
+    // written out later, so there are no data ops to charge. (The store itself is the
+    // embedder's, as any key-value store is.)
+    dataOps: [],
     open() {},
     command(port, payload) {
       const frame = new FrameReader(payload);

@@ -19,7 +19,7 @@
 
 import type { HostDriver, PortHandle } from '../reactor.js';
 import {
-  dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_HOST, pumpToGuest,
+  dataFrame, FrameReader, FrameWriter, HostCredit, OP_CREDIT_TO_HOST, failPort, pumpToGuest,
   streamFromGuest,
 } from '../protocol.js';
 import { limitsOf } from '../internal.js';
@@ -55,14 +55,13 @@ export interface IngressDriver extends HostDriver<any> {
 
 interface Slot {
   port: PortHandle<any>;
-  window: number;
   listener: string;
 }
 
 interface Exchange {
   respond: ((response: Response) => void) | undefined;
-  upload: { grant(bytes: number): void } | undefined;
-  credit: number;
+  /** What the guest granted for the request body; the pump spends it. */
+  credit: HostCredit;
   download: ReturnType<typeof streamFromGuest> | undefined;
 }
 
@@ -114,10 +113,8 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
       request.body,
       chunk => dataFrame(INGRESS_REQUEST_BODY, chunk),
       () => Uint8Array.of(INGRESS_REQUEST_END),
+      exchange.credit,
     );
-    exchange.upload = pump;
-    pump.grant(slot.window + exchange.credit);
-    exchange.credit = 0;
     // An upload that fails is a client that went away.
     pump.done.catch(() => port.exit('econnreset'));
   }
@@ -153,7 +150,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
     const body = frame.rest();
     if (!exchange.respond) throw new Error('a response without a request');
     if (flags & INGRESS_STREAM && !nullBodyStatus(status)) {
-      const download = streamFromGuest(port, undefined, {
+      const download = streamFromGuest(port, {
         onCancel: () => port.exit('econnreset'),
       });
       exchange.download = download;
@@ -166,21 +163,21 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
 
   return {
     names: options.names ?? ['beamc:ingress/1'],
+    dataOps: [INGRESS_BODY],
     open(port) {
-      exchanges.set(port, { respond: undefined, upload: undefined, credit: 0, download: undefined });
+      exchanges.set(port, { respond: undefined, credit: new HostCredit(), download: undefined });
     },
     command(port, payload) {
       const exchange = exchanges.get(port)!;
       const frame = new FrameReader(payload);
       const op = frame.u8();
       if (op === INGRESS_ACCEPT && !exchange.respond) {
-        const window = frame.u32();
+        // The guest's window for the request body.
+        exchange.credit.add(frame.u32());
         const listener = frame.str();
-        offer({ port, window, listener });
+        offer({ port, listener });
       } else if (op === OP_CREDIT_TO_HOST) {
-        const bytes = frame.u32();
-        if (exchange.upload) exchange.upload.grant(bytes);
-        else exchange.credit += bytes;
+        exchange.credit.add(frame.u32());
       } else if (op === INGRESS_RESPONSE) {
         respondFromGuest(port, exchange, frame);
       } else if (op === INGRESS_BODY && exchange.download) {
@@ -189,7 +186,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
         exchange.download.end();
         port.exit('normal');
       } else {
-        throw new Error(`unexpected ingress frame ${op}`);
+        failPort(port, 'badarg', `unexpected ingress frame ${op}`);
       }
     },
     closed(port) {

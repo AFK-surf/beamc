@@ -7,6 +7,7 @@ import {
 } from './abi.js';
 import { defaultAdapter, type RuntimeAdapter, type WasmSource } from './adapter.js';
 import { registerLimits, type Limits } from './internal.js';
+import { OP_CREDIT_TO_GUEST, creditFrame, failPort, frameCost } from './protocol.js';
 import { DriverRegistry } from './registry.js';
 
 export interface ReactorOptions<Env = unknown> {
@@ -20,11 +21,20 @@ export interface ReactorOptions<Env = unknown> {
   /** Which string properties of `env` the guest sees with os:getenv. Default true. */
   injectEnv?: boolean | ((key: string) => boolean);
   argv?: readonly string[];
-  /** Guest stdout (1) and stderr (2), decoded as UTF-8 and split into lines. */
-  stdio?(fd: 1 | 2, line: string): void;
+  /**
+   * Guest stdout (1) and stderr (2), as text decoded from UTF-8 incrementally per fd, in the
+   * chunks the guest wrote: not split into lines. When the VM ends, each fd that wrote gets one
+   * last call with `end` true (and what the decoder still held, perhaps ''). `stdioLines`
+   * turns this into lines. Default: `stdioLines` to console.log and console.error.
+   */
+  stdio?(fd: 1 | 2, text: string, end: boolean): void;
   onError?(error: unknown, port?: PortHandle<Env>): void;
   onFatal?(error: unknown): void;
   limits?: {
+    /**
+     * Ports open, or closed with a platform resource not yet released (PortHandle.hold), at
+     * most. Default 1024.
+     */
     maxOpenPorts?: number;
     /** Largest packet in either direction, including its op byte. Default 64 KiB. */
     maxFrameBytes?: number;
@@ -52,10 +62,26 @@ export interface Reactor<Env = unknown> {
 export interface HostDriver<Env = unknown> {
   /** Exact port names. A trailing `*` matches a prefix. Duplicates throw. */
   readonly names: readonly string[];
+  /**
+   * The guest-to-host ops (0x00-0x7F, the first byte of a frame of protocol v1) whose frames
+   * carry data the host may hold. The reactor charges each such frame frameCost(its length
+   * - 1) of the port's credit as the guest sends it, before copying it; a frame past the
+   * credit is not copied and ends the port with badarg. The invariant: a port holds at most
+   * the credit granted plus one head frame (at most maxFrameBytes), and an instance at most
+   * the sum of credit plus maxOpenPorts x maxFrameBytes. A head frame (CONNECT, REQUEST,
+   * CALL, ingress's RESPONSE) arrives before any credit for its data, so it is not a data op;
+   * every other frame whose data the driver keeps beyond `command` (buffers, queues, writes
+   * out asynchronously) must be one. `[]` for none.
+   */
+  readonly dataOps: readonly number[];
   /** Synchronous admission inside the step. Must not have side effects. */
   admit?(name: string, env: Env): true | Exclude<PortReason, 'normal'>;
-  /** Called after the step, in guest event order. Commands wait until it settles. */
-  open(port: PortHandle<Env>): void | Promise<void>;
+  /**
+   * Called after the step, in guest event order, and synchronous: a driver that sets up
+   * something asynchronously says when it is ready in its own protocol. A returned promise is
+   * a driver error and fails the port.
+   */
+  open(port: PortHandle<Env>): void;
   /** Called in order for each guest packet. The reactor does not await it. */
   command(port: PortHandle<Env>, payload: Uint8Array): void | Promise<void>;
   /** The guest closed the port, or the VM exited, failed or was disposed. */
@@ -80,6 +106,19 @@ export interface PortHandle<Env = unknown> {
   exit(reason?: PortReason): void;
   /** exit('eio') and report the error through onError. */
   fail(error: unknown): void;
+  /**
+   * What the guest may still send in frames of the driver's `dataOps`. grant() delivers a
+   * CREDIT frame (0x8F) and counts it; false if it could not be delivered (nothing counted).
+   * The reactor spends it: a driver only grants, when the data it holds is consumed.
+   */
+  readonly credit: { grant(bytes: number): boolean; readonly left: number };
+  /**
+   * Holds this port's place in `limits.maxOpenPorts` while the driver holds a platform
+   * resource for it (a socket, a fetch): call when acquiring it and call the returned
+   * function once the resource is really released. A closed port whose resources are not all
+   * released still counts. Calling the release function again does nothing.
+   */
+  hold(): () => void;
 }
 
 interface WasmExports {
@@ -100,7 +139,8 @@ interface WasmExports {
 type GuestEvent =
   | { kind: 'open'; port: PortRecord<any> }
   | { kind: 'command'; port: PortRecord<any>; payload: Uint8Array }
-  | { kind: 'closed'; port: PortRecord<any> };
+  | { kind: 'closed'; port: PortRecord<any> }
+  | { kind: 'overrun'; port: PortRecord<any> };
 
 interface PortRecord<Env> {
   handle: PortHandle<Env>;
@@ -112,12 +152,19 @@ interface PortRecord<Env> {
    * the driver: deliveries are dropped, as nobody in the guest can receive them.
    */
   guestClosed: boolean;
-  /** Commands that arrived while an asynchronous open was pending. */
-  backlog: Uint8Array[] | undefined;
+  /** The port's credit for frames of the driver's dataOps. */
+  credit: number;
+  /** Unreleased hold() calls; a closed port with any counts in #lingering. */
+  holds: number;
+  lingering: boolean;
+  /** The guest sent data past its credit: its later commands are dropped, and the port ends. */
+  overrun: boolean;
 }
 
 export const DEFAULT_MAX_FRAME_BYTES = 64 * 1024;
 export const DEFAULT_WINDOW = 256 * 1024;
+/** The default of limits.maxOpenPorts: Linux's usual soft RLIMIT_NOFILE, as each socket is a descriptor on Node and Bun. */
+export const DEFAULT_MAX_OPEN_PORTS = 1024;
 
 // Time slices use AIMD in the time domain: a step that used its whole budget and finished
 // early adds the reductions of a tenth of the target at the measured rate (at most
@@ -127,7 +174,11 @@ const QUANTUM = 4000;
 const INITIAL_TIME_BUDGET = 8 * QUANTUM;
 const MIN_BUDGET = QUANTUM;
 const MAX_BUDGET = 0x7fffffff;
-// One step may queue at most this many frames of guest packets for the host.
+// Frames outside every driver's dataOps are not charged to credit: one step may queue at
+// most this many maxFrameBytes of them, across all ports (at frameCost each), and
+// port_command past it raises a retryable eio. A safeguard per step: beamrt charges
+// port_command one reduction whatever its size. Data frames are bounded by the credit
+// granted.
 const OUTBOX_FRAMES = 64;
 const MIN_SCRATCH = 4096;
 
@@ -145,6 +196,49 @@ function validEnvKey(key: string): boolean {
 }
 
 function noop(): void {}
+
+/**
+ * Turns `ReactorOptions.stdio` chunks into lines for `onLine`, per fd, without the '\n'. A
+ * line longer than `maxLine` (UTF-16 code units, default 8,192) comes in pieces of at most
+ * `maxLine`, each passed on as a line of its own and never splitting a surrogate pair, so
+ * at most `maxLine` is held per fd. What is left when the VM ends is passed on as a last line.
+ */
+export function stdioLines(
+  onLine: (fd: 1 | 2, line: string) => void,
+  options: { maxLine?: number } = {},
+): (fd: 1 | 2, text: string, end: boolean) => void {
+  const maxLine = options.maxLine ?? 8192;
+  if (!Number.isInteger(maxLine) || maxLine < 2) throw new RangeError('maxLine must be an integer of at least 2');
+  const held = new Map<1 | 2, string>();
+  return (fd, text, end) => {
+    let line = held.get(fd) ?? '';
+    let from = 0;
+    for (;;) {
+      const newline = text.indexOf('\n', from);
+      const piece = line + text.slice(from, newline === -1 ? text.length : newline);
+      // Pass on whole maxLine pieces; `line` keeps at most maxLine.
+      let at = 0;
+      while (piece.length - at > maxLine) {
+        let cut = at + maxLine;
+        const unit = piece.charCodeAt(cut - 1);
+        if (unit >= 0xd800 && unit <= 0xdbff) cut -= 1;
+        onLine(fd, piece.slice(at, cut));
+        at = cut;
+      }
+      line = piece.slice(at);
+      if (newline === -1) break;
+      onLine(fd, line);
+      line = '';
+      from = newline + 1;
+    }
+    if (end) {
+      if (line) onLine(fd, line);
+      held.delete(fd);
+    } else {
+      held.set(fd, line);
+    }
+  };
+}
 
 /** Instantiates a beamc reactor module, injects env and starts its first step. */
 export async function createReactor<Env = unknown>(
@@ -165,6 +259,11 @@ class ReactorCore<Env> implements Reactor<Env> {
   readonly #env: Env;
   readonly #limits: Limits;
   readonly #maxOpenPorts: number;
+  /** Closed ports whose drivers still hold a platform resource (PortHandle.hold). */
+  #lingering = 0;
+  /** frameCost of the uncharged frames queued in this step, across ports. */
+  #uncharged = 0;
+  readonly #dataOps = new WeakMap<HostDriver<Env>, Uint8Array>();
   readonly #registry = new DriverRegistry<HostDriver<Env>>();
   readonly #ports = new Map<bigint, PortRecord<Env>>();
   readonly #exited: Promise<number>;
@@ -178,9 +277,9 @@ class ReactorCore<Env> implements Reactor<Env> {
   #importFailure: { error: unknown } | undefined;
   #deferred: Array<() => void> = [];
   #outbox: GuestEvent[] = [];
-  #outboxBytes = 0;
   #writes: Array<[1 | 2, Uint8Array]> = [];
-  readonly #decoders = new Map<number, { decoder: TextDecoder; partial: string }>();
+  readonly #decoders = new Map<1 | 2, TextDecoder>();
+  readonly #stdio: (fd: 1 | 2, text: string, end: boolean) => void;
 
   #loop: Promise<void> | undefined;
   #requested = false;
@@ -195,6 +294,7 @@ class ReactorCore<Env> implements Reactor<Env> {
   constructor(adapter: RuntimeAdapter, options: ReactorOptions<Env>) {
     this.#adapter = adapter;
     this.#options = options;
+    this.#stdio = options.stdio ?? stdioLines((fd, line) => (fd === 2 ? console.error : console.log)(line));
     this.#env = options.env as Env;
     const limits = options.limits ?? {};
     this.#limits = Object.freeze({
@@ -204,7 +304,7 @@ class ReactorCore<Env> implements Reactor<Env> {
     if (!(this.#limits.maxFrameBytes >= 16) || !(this.#limits.window >= 1)) {
       throw new RangeError('limits.maxFrameBytes must be at least 16 and limits.window at least 1');
     }
-    this.#maxOpenPorts = limits.maxOpenPorts ?? Infinity;
+    this.#maxOpenPorts = limits.maxOpenPorts ?? DEFAULT_MAX_OPEN_PORTS;
     this.#budget = adapter.slice.kind === 'reds' ? adapter.slice.reds : INITIAL_TIME_BUDGET;
     this.#exited = new Promise<number>((resolve, reject) => {
       this.#resolveExit = resolve;
@@ -212,7 +312,7 @@ class ReactorCore<Env> implements Reactor<Env> {
     });
     // Callers that never await `exited` must not see an unhandled rejection.
     this.#exited.catch(noop);
-    for (const driver of options.drivers ?? []) this.#registry.add(driver);
+    for (const driver of options.drivers ?? []) this.use(driver);
   }
 
   // ---- imports -------------------------------------------------------------------------
@@ -241,8 +341,25 @@ class ReactorCore<Env> implements Reactor<Env> {
       port_command: guard(-1, (port: bigint, ptr: number, len: number) => {
         const record = this.#ports.get(port);
         if (!record?.open || len > this.#limits.maxFrameBytes) return -1;
-        if (this.#outboxBytes + len > OUTBOX_FRAMES * this.#limits.maxFrameBytes) return -1;
-        this.#outboxBytes += len;
+        if (record.overrun) return HOST_OK;
+        // Paid before the host copies it. A data frame comes from the port's credit: past it
+        // is the guest breaking the protocol, so the frame is not copied and the port ends
+        // with badarg after the commands queued before. Any other frame comes from the
+        // step's budget, a safeguard: past it the frame is not copied either, and the
+        // sender gets a retryable eio, as no protocol was broken.
+        const data = len > 0 && this.#dataOps.get(record.driver)![this.#view(ptr, 1)[0]!] === 1;
+        const cost = frameCost(data ? len - 1 : len);
+        if (data) {
+          if (cost > record.credit) {
+            record.overrun = true;
+            this.#outbox.push({ kind: 'overrun', port: record });
+            return HOST_OK;
+          }
+          record.credit -= cost;
+        } else {
+          if (this.#uncharged + cost > OUTBOX_FRAMES * this.#limits.maxFrameBytes) return -1;
+          this.#uncharged += cost;
+        }
         this.#outbox.push({ kind: 'command', port: record, payload: this.#view(ptr, len).slice() });
         return HOST_OK;
       }),
@@ -270,7 +387,7 @@ class ReactorCore<Env> implements Reactor<Env> {
   #admit(id: bigint, name: string): number {
     const driver = this.#registry.find(name);
     if (!driver) return HOST_REASONS.enotsup;
-    if (this.#ports.size >= this.#maxOpenPorts) return HOST_REASONS.emfile;
+    if (this.#ports.size + this.#lingering >= this.#maxOpenPorts) return HOST_REASONS.emfile;
     let verdict: true | string = true;
     if (driver.admit) {
       try {
@@ -293,7 +410,8 @@ class ReactorCore<Env> implements Reactor<Env> {
     const controller = new AbortController();
     const core = this;
     const record: PortRecord<Env> = {
-      driver, controller, open: true, guestClosed: false, backlog: undefined, handle: undefined!,
+      driver, controller, open: true, guestClosed: false, overrun: false,
+      credit: 0, holds: 0, lingering: false, handle: undefined!,
     };
     record.handle = Object.freeze({
       id,
@@ -308,6 +426,34 @@ class ReactorCore<Env> implements Reactor<Env> {
       },
       exit(reason: PortReason = 'normal'): void {
         core.#portExit(record, reason);
+      },
+      credit: Object.freeze({
+        grant(bytes: number): boolean {
+          if (!(Number.isSafeInteger(bytes) && bytes > 0)) return true;
+          if (!core.#portDeliver(record, creditFrame(OP_CREDIT_TO_GUEST, bytes))) return false;
+          record.credit += bytes;
+          return true;
+        },
+        get left() {
+          return record.credit;
+        },
+      }),
+      hold(): () => void {
+        record.holds += 1;
+        if (!record.open && !record.lingering) {
+          record.lingering = true;
+          core.#lingering += 1;
+        }
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          record.holds -= 1;
+          if (record.holds === 0 && record.lingering) {
+            record.lingering = false;
+            core.#lingering -= 1;
+          }
+        };
       },
       fail(error: unknown): void {
         if (!record.open) return;
@@ -513,7 +659,7 @@ class ReactorCore<Env> implements Reactor<Env> {
   #dispatch(): void {
     const events = this.#outbox;
     this.#outbox = [];
-    this.#outboxBytes = 0;
+    this.#uncharged = 0;
     for (const event of events) {
       const record = event.port;
       if (event.kind === 'closed') {
@@ -521,14 +667,17 @@ class ReactorCore<Env> implements Reactor<Env> {
         continue;
       }
       if (!record.open) continue;
-      if (event.kind === 'open') {
-        this.#call(record, () => record.driver.open(record.handle), () => {
-          const backlog = record.backlog ?? [];
-          record.backlog = undefined;
-          for (const payload of backlog) this.#command(record, payload);
+      if (event.kind === 'overrun') {
+        failPort(record.handle, 'badarg', 'the guest sent more data than it was granted');
+      } else if (event.kind === 'open') {
+        this.#call(record, () => {
+          const result: unknown = record.driver.open(record.handle);
+          if (typeof (result as PromiseLike<void> | undefined)?.then === 'function') {
+            // Its outcome no longer matters, but a rejection must not go unhandled.
+            (result as PromiseLike<void>).then(undefined, error => this.#report(error, record.handle));
+            throw new TypeError(`the driver of ${record.handle.name} returned a promise from open(): open is synchronous`);
+          }
         });
-      } else if (record.backlog) {
-        record.backlog.push(event.payload);
       } else {
         this.#command(record, event.payload);
       }
@@ -540,7 +689,7 @@ class ReactorCore<Env> implements Reactor<Env> {
   }
 
   /** Runs a driver callback. A throw or rejection fails the port. */
-  #call(record: PortRecord<Env>, body: () => void | Promise<void>, settled?: () => void): void {
+  #call(record: PortRecord<Env>, body: () => void | Promise<void>): void {
     let result: void | Promise<void>;
     try {
       result = body();
@@ -549,27 +698,29 @@ class ReactorCore<Env> implements Reactor<Env> {
       return;
     }
     if (result && typeof (result as Promise<void>).then === 'function') {
-      if (settled) record.backlog = [];
-      (result as Promise<void>).then(settled, error => {
-        record.backlog = undefined;
-        record.handle.fail(error);
-      });
-    } else {
-      settled?.();
+      (result as Promise<void>).then(undefined, error => record.handle.fail(error));
     }
   }
 
   /** The port is gone in the guest: guest close, VM exit, failure or disposal. */
   #close(record: PortRecord<Env>, cause: 'guest' | 'vm'): void {
     if (!record.open) return;
-    record.open = false;
-    record.backlog = undefined;
+    this.#closed(record);
     this.#ports.delete(record.handle.id);
     record.controller.abort(abortError(`beamc port closed (${cause})`));
     try {
       record.driver.closed?.(record.handle, cause);
     } catch (error) {
       this.#report(error, record.handle);
+    }
+  }
+
+  /** Marks the port closed; with resources still held, its place in maxOpenPorts stays taken. */
+  #closed(record: PortRecord<Env>): void {
+    record.open = false;
+    if (record.holds > 0 && !record.lingering) {
+      record.lingering = true;
+      this.#lingering += 1;
     }
   }
 
@@ -590,8 +741,7 @@ class ReactorCore<Env> implements Reactor<Env> {
   #portExit(record: PortRecord<Env>, reason: PortReason): void {
     if (!record.open) return;
     const code = isPortReason(reason) ? HOST_REASONS[reason] : HOST_REASONS.eio;
-    record.open = false;
-    record.backlog = undefined;
+    this.#closed(record);
     this.#ports.delete(record.handle.id);
     record.controller.abort(abortError(`beamc port exited by the host (${reason})`));
     const id = record.handle.id;
@@ -704,6 +854,13 @@ class ReactorCore<Env> implements Reactor<Env> {
   }
 
   use(driver: HostDriver<Env>): { dispose(): void } {
+    const ops = (driver as { dataOps?: unknown }).dataOps;
+    if (!Array.isArray(ops) || !ops.every(op => Number.isInteger(op) && op >= 0 && op <= 0x7f)) {
+      throw new TypeError('a host driver needs a dataOps array of guest-to-host ops (0x00-0x7F)');
+    }
+    const mask = new Uint8Array(0x80);
+    for (const op of ops) mask[op] = 1;
+    this.#dataOps.set(driver, mask);
     return this.#registry.add(driver);
   }
 
@@ -748,7 +905,7 @@ class ReactorCore<Env> implements Reactor<Env> {
     this.#requested = false;
     this.#deferred = [];
     this.#outbox = [];
-    this.#outboxBytes = 0;
+    this.#uncharged = 0;
     this.#flushStdio(true);
     for (const record of [...this.#ports.values()]) this.#close(record, 'vm');
   }
@@ -763,27 +920,22 @@ class ReactorCore<Env> implements Reactor<Env> {
   #flushStdio(final: boolean): void {
     const writes = this.#writes;
     this.#writes = [];
+    // Each write is decoded once, as it comes: nothing already passed on is scanned again.
     for (const [fd, bytes] of writes) {
-      let state = this.#decoders.get(fd);
-      if (!state) this.#decoders.set(fd, (state = { decoder: new TextDecoder(), partial: '' }));
-      const text = state.partial + state.decoder.decode(bytes, { stream: true });
-      const lines = text.split('\n');
-      state.partial = lines.pop()!;
-      for (const line of lines) this.#emit(fd, line);
+      let decoder = this.#decoders.get(fd);
+      if (!decoder) this.#decoders.set(fd, (decoder = new TextDecoder()));
+      const text = decoder.decode(bytes, { stream: true });
+      if (text) this.#emit(fd, text, false);
     }
     if (final) {
-      for (const [fd, state] of this.#decoders) {
-        const rest = state.partial + state.decoder.decode();
-        state.partial = '';
-        if (rest) this.#emit(fd as 1 | 2, rest);
-      }
+      for (const [fd, decoder] of this.#decoders) this.#emit(fd, decoder.decode(), true);
+      this.#decoders.clear();
     }
   }
 
-  #emit(fd: 1 | 2, line: string): void {
+  #emit(fd: 1 | 2, text: string, end: boolean): void {
     try {
-      if (this.#options.stdio) this.#options.stdio(fd, line);
-      else (fd === 2 ? console.error : console.log)(line);
+      this.#stdio(fd, text, end);
     } catch (error) {
       this.#report(error);
     }
