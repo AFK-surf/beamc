@@ -1608,6 +1608,14 @@ fn recv_timeout(p: &mut Process) {
     p.mbox.reset();
 }
 
+/// The primitives that may create an off-heap binary: a collection the process asked for runs
+/// before them (`gc::collect_wanted_at_call`). Their operands are all tagged terms.
+/// `bs_create_bin` (and `bs_append` / `bs_private_append`, which it carries), a writable
+/// binary, and the raw stacktrace binary of an exception (up to 512 bytes).
+const fn may_create_offheap_binary(op: u32) -> bool {
+    matches!(op, OP_BS_CREATE_BIN | OP_BS_INIT_WRITABLE | OP_GET_EXCEPTION)
+}
+
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let desc = descriptor(desc);
@@ -1632,6 +1640,12 @@ extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
         }
     }
     let n = ((nargs & !PRIM_BRANCH_ONLY) as usize).min(abi::CTX_X_MAX_ARGS);
+    if desc.is_some_and(|(op, _)| may_create_offheap_binary(op)) {
+        gc::collect_wanted_at_call(p, n);
+        if p.pending_exit.is_some() {
+            return crate::scheduler::exit_helper(p);
+        }
+    }
     p.live_x = n;
     let r = match desc {
         Some((op, rd)) => dispatch(p, op, rd, n, nargs & PRIM_BRANCH_ONLY != 0),
