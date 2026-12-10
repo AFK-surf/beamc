@@ -222,10 +222,13 @@ fn sort_relocs(prog: &CompiledProgram) -> RelocIndex {
             let mut y = mid;
             let mut o = lo;
             while o < hi {
+                // Literal `true` / `false` arms: Aeneas would otherwise bind a `Prop` here.
                 let take_x = if x < mid && y < hi {
-                    prog.relocs[a[x] as usize].offset <= prog.relocs[a[y] as usize].offset
+                    if prog.relocs[a[x] as usize].offset <= prog.relocs[a[y] as usize].offset { true } else { false }
+                } else if x < mid {
+                    true
                 } else {
-                    x < mid
+                    false
                 };
                 if take_x {
                     b[o] = a[x];

@@ -553,7 +553,7 @@ fn record_default(lits: &[LitNode], c: &mut Check, t: &[u8], f: usize, def: Opti
                 None => match (kind, v) {
                     (Some(k), Some(off)) => {
                         let readonly = k == crate::abi_names::tables::RECORD_DEFAULT_RODATA;
-                        let known = readonly || k == crate::abi_names::tables::RECORD_DEFAULT_RELRO;
+                        let known = if readonly || k == crate::abi_names::tables::RECORD_DEFAULT_RELRO { true } else { false };
                         known && off <= u64::from(u32::MAX) && bind(lits, c, node, Place { readonly, offset: off as u32 })
                     }
                     _ => false,
@@ -715,7 +715,14 @@ fn desc_merge(ops: &[u32], payloads: &[Vec<u8>], a: &[usize], b: &mut [usize], l
     let mut y = mid;
     let mut o = lo;
     while o < hi {
-        let take_x = if x < mid && y < hi { desc_cmp(ops, payloads, a[x], a[y]) <= 0 } else { x < mid };
+        // Literal `true` / `false` arms: Aeneas would otherwise bind a `Prop` here.
+        let take_x = if x < mid && y < hi {
+            if desc_cmp(ops, payloads, a[x], a[y]) <= 0 { true } else { false }
+        } else if x < mid {
+            true
+        } else {
+            false
+        };
         if take_x {
             b[o] = a[x];
             x += 1;

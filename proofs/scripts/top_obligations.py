@@ -261,6 +261,21 @@ def effect_ops(root):
     return re.findall(r"\.(\w+) \.\.", d.group(1))
 
 
+def encode_opaque_rules(root):
+    """Rows of OPAQUE_RULES in scripts/check-verify-extractable.sh (mechanical): the step kinds /
+    rules `encode::verify` still checks by calling production code instead of extracted or
+    checker-owned definitions, counted per rule (not per module). Columns: id, what, Lean names of
+    the opaque functions used, opaque Rust items."""
+    path = root.rsplit("/", 1)[0] + "/scripts/check-verify-extractable.sh"
+    body = re.search(r"^OPAQUE_RULES=\((.*?)^\)", open(path).read(), re.S | re.M)
+    if body is None:
+        fail("no OPAQUE_RULES array in %s" % path)
+    rows = [r.split("|") for r in re.findall(r'^\s*"([^"]+)"\s*$', body.group(1), re.M)]
+    if not rows or any(len(r) != 4 or not r[2].split() for r in rows):
+        fail("OPAQUE_RULES rows must be id|what|opaque Lean functions|opaque items")
+    return rows
+
+
 def mach_ops(root):
     types = open(root + "/BeamcCore/Encode/Types.lean").read()
     body = re.search(r"^inductive mach\.MachOp where\n(.*?)\n\n", types, re.S | re.M).group(1)
@@ -320,6 +335,7 @@ def main(obligations_file):
     if sum(len(x) for x in parts) != len(ctors) or set().union(*parts) != set(ctors):
         fail("MachOp split (EffectOp / control / MachEv / no effOp meaning) is not a partition of %s"
              % " ".join(ctors))
+    opaque_rules = encode_opaque_rules(root)
 
     expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
     plain = [f for f in obl if f[1] not in expanded]
@@ -358,6 +374,9 @@ def main(obligations_file):
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
+        ("encode opaque rules: verify_encoded checks by calling production code (owner B2; closes"
+         " when the rule becomes a checker-owned sequence or an extraction; consumed by V1.9)",
+         len(opaque_rules), "mechanical (OPAQUE_RULES in scripts/check-verify-extractable.sh)"),
     ]
     total = sum(n for _, n, _ in layers)
     fields_total = len(plain) + len(deliver) + len(premises)
@@ -405,6 +424,9 @@ def main(obligations_file):
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
         print("    " + p)
+    print("  encode opaque rules (verify_encoded):")
+    for rid, what, funs, items in opaque_rules:
+        print("    %-18s %s: %s  [%s]" % (rid, what, funs, items))
     print("  META removable:")
     for i, d in META_REMOVABLE:
         print("    %-20s %s" % (i, d))

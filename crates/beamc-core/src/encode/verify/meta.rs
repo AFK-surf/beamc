@@ -126,7 +126,14 @@ fn merge_run(keys: &[u64], a: &[u32], b: &mut [u32], lo: usize, width: usize, n:
     let mut y = mid;
     let mut o = lo;
     while o < hi {
-        let take_x = if x < mid && y < hi { keys[a[x] as usize] <= keys[a[y] as usize] } else { x < mid };
+        // Literal `true` / `false` arms: Aeneas would otherwise bind a `Prop` here.
+        let take_x = if x < mid && y < hi {
+            if keys[a[x] as usize] <= keys[a[y] as usize] { true } else { false }
+        } else if x < mid {
+            true
+        } else {
+            false
+        };
         if take_x {
             b[o] = a[x];
             x += 1;

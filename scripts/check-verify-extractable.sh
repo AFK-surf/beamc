@@ -7,6 +7,7 @@
 # Aeneas reports any error located in the validator sources.
 #
 #   bash scripts/check-verify-extractable.sh
+#   bash scripts/check-verify-extractable.sh --list   # the opaque rules, one per line (no toolchain needed)
 #
 # Needs `proofs/.deps/bin/{charon,aeneas}`; prints a notice and exits 0 when they are missing
 # (CI does not install the Lean/Aeneas toolchain). Peak memory about 3 GiB, about 15 minutes
@@ -14,18 +15,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$ROOT/proofs/.deps/bin"
-if [ ! -x "$BIN/charon" ] || [ ! -x "$BIN/aeneas" ]; then
-  echo "check-verify-extractable: no Aeneas toolchain (run proofs/scripts/setup-aeneas.sh); skipped"
-  exit 0
-fi
-export PATH="$BIN:$HOME/.cargo/bin:$PATH"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 
 # Production encoder code the validator calls but that is not extracted yet (V1.7c turns these
-# into checker-owned canonical sequences or extracted definitions; keep this list in sync with
-# the V1.7c ledger count).
+# into checker-owned canonical sequences or extracted definitions; every item backs a row of
+# OPAQUE_RULES below).
 OPAQUE=(
   crate::encode::native
   crate::encode::aarch64::cold_moves
@@ -36,6 +29,54 @@ OPAQUE=(
   crate::encode::payload_free_prim_opcode
   crate::encode::export_index
 )
+# What the opaque items cover, one row per step kind / rule the validator checks by calling
+# production code with no Lean definition:
+#   `id|what it re-emits or trusts|Lean names of the opaque functions / types it uses|opaque items`
+# `proofs/scripts/top_obligations.py` counts these rows (layer "encode opaque rules"). Checked
+# here: every opaque item backs a row, and a row names only opaque items. Checked by
+# `proofs/scripts/project-verify.py`: the `opaque` declarations of BeamcCore/Verify/*External.lean
+# are exactly the union of column 3. A row is removed when its check becomes a checker-owned
+# canonical sequence or an extracted definition.
+OPAQUE_RULES=(
+  "x64-sites|x86-64 cold-copy call sites and frame setup (STEP_SITES)|encode.native.cold_copies.Sites encode.native.cold_copies.Sites.new encode.native.cold_copies.Sites.sync encode.native.cold_copies.Sites.emit_checked encode.native.switch_stubs.emit_x64_site|crate::encode::native"
+  "a64-sites|AArch64 cold-copy call sites (STEP_SITES)|encode.aarch64.cold_moves.Sites encode.aarch64.cold_moves.Sites.new encode.aarch64.cold_moves.Sites.emit_cold encode.native.switch_stubs.emit_a64_site encode.native.a64_cold_start|crate::encode::native crate::encode::aarch64::cold_moves"
+  "a64-setup|AArch64 frame setup groups (STEP_A64_SETUP)|encode.native.a64_setup.emit|crate::encode::native"
+  "a64-pair|AArch64 fused pairs incl. cbz/tbz (STEP_A64_PAIR)|encode.native.a64_pairs.emit_pair|crate::encode::native"
+  "a64-prim-site|AArch64 primitive call sites (STEP_A64_PRIM_SITE)|encode.native.a64_setup.prim_site encode.native.a64_setup.emit_prim encode.native.a64_setup.emit_prim_opcode|crate::encode::native"
+  "rt-thunk|runtime calls CallRt (STEP_RT) and thunk names|encode.native.runtime_call abi_names.native_thunk.thunk_symbol|crate::encode::native crate::abi_names::native_thunk"
+  "grow|stack growth GrowStack (STEP_GROW)|encode.native.x86_grow_stack encode.native.a64_setup.emit_grow_stack|crate::encode::native"
+  "prim|primitive descriptors (STEP_PRIM IDs, .rodata primitive rows)|encode.serialize_prim encode.payload_free_prim_opcode|crate::encode::serialize_prim crate::encode::payload_free_prim_opcode"
+  "x64-shared-stubs|x86-64 shared stubs (cold copies, setup, switch helpers)|encode.native.stub_kind encode.native.expected_x64_stub|crate::encode::native"
+  "a64-shared-stubs|AArch64 shared stubs (cold copies, setup, switch helpers, cold moves, cold pool)|encode.native.stub_kind encode.native.expected_a64_stub|crate::encode::native crate::encode::aarch64::cold_pool"
+  "witness-prims|shared-stub primitive IDs from the witness's PrimTable, not checked against the Mach program or .rodata|encode.native.expected_x64_stub encode.native.expected_a64_stub|crate::encode::native"
+  "sym-names|relocation symbol names of Mach symbol references|encode.sym_ref_name|crate::encode::sym_ref_name"
+  "export-index|export table row order|encode.export_index|crate::encode::export_index"
+)
+for p in "${OPAQUE[@]}"; do
+  used=0
+  for r in "${OPAQUE_RULES[@]}"; do
+    case " ${r##*|} " in *" $p "*) used=1 ;; esac
+  done
+  [ "$used" = 1 ] || { echo "check-verify-extractable: opaque item $p backs no OPAQUE_RULES row" >&2; exit 1; }
+done
+for r in "${OPAQUE_RULES[@]}"; do
+  for p in ${r##*|}; do
+    case " ${OPAQUE[*]} " in *" $p "*) ;; *) echo "check-verify-extractable: OPAQUE_RULES names $p, which is not opaque" >&2; exit 1 ;; esac
+  done
+done
+if [ "${1:-}" = "--list" ]; then
+  for r in "${OPAQUE_RULES[@]}"; do echo "$r"; done
+  exit 0
+fi
+
+BIN="$ROOT/proofs/.deps/bin"
+if [ ! -x "$BIN/charon" ] || [ ! -x "$BIN/aeneas" ]; then
+  echo "check-verify-extractable: no Aeneas toolchain (run proofs/scripts/setup-aeneas.sh); skipped"
+  exit 0
+fi
+export PATH="$BIN:$HOME/.cargo/bin:$PATH"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
 args=(--start-from crate::encode::verify::verify_encoded)
 for p in "${OPAQUE[@]}"; do args+=(--opaque "$p"); done
 
@@ -57,4 +98,4 @@ if grep -q 'Error' "$WORK/aeneas.log"; then
   echo "check-verify-extractable: Aeneas errors outside the validator" >&2
   exit 1
 fi
-echo "check-verify-extractable: OK (0 Aeneas errors, ${#OPAQUE[@]} opaque items)"
+echo "check-verify-extractable: OK (0 Aeneas errors, ${#OPAQUE[@]} opaque items backing ${#OPAQUE_RULES[@]} opaque rules)"

@@ -7,6 +7,7 @@
 #   bash proofs/scripts/extract.sh --slice lift   # production BEAM-to-SSA lifter
 #   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
 #   bash proofs/scripts/extract.sh --slice mach       # production register validation and Mach kernels
+#   bash proofs/scripts/extract.sh --slice verify     # post-encoding validator encode::verify (V1.7c)
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -457,6 +458,43 @@ extract_mach() {
   fi
 }
 
+# The post-encoding validator (`encode::verify::verify_encoded`, V1.7c). Its `--opaque` items
+# (production encoder code it still calls) are the OPAQUE array of
+# `scripts/check-verify-extractable.sh`, the single source also counted by the scoreboard. The
+# slice reuses the ABI, Encode, Opt, LowerRt and Mach models: `project-verify.py` keeps only
+# the declarations no earlier slice emits; the externals are the hand-written
+# `BeamcCore/Verify/{FunsExternal,TypesExternal}.lean` (std definitions, `opaque` production
+# items, no axioms).
+extract_verify() {
+  local raw="$WORK/out-verify" llbc="$WORK/verify.llbc" log="$WORK/verify.log"
+  local generated="$WORK/verify" dst="$HERE/BeamcCore/Verify" item
+  local -a args=(--start-from crate::encode::verify::verify_encoded)
+  while IFS= read -r item; do args+=(--opaque "$item"); done < <(
+    awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
+      "$REPO/scripts/check-verify-extractable.sh")
+  ( cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
+      --dest-file "$llbc" ) >"$log" 2>&1 || { cat "$log" >&2; echo "extract.sh: charon failed on 'verify'" >&2; return 1; }
+  rm -rf "$raw"
+  aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/Verify -namespace BeamcCore.Verify "$llbc" >>"$log" 2>&1 || {
+    grep -A3 'Error' "$log" >&2; echo "extract.sh: aeneas failed on 'verify'" >&2; return 1; }
+  if grep -q 'Error' "$log"; then
+    grep -A3 'Error' "$log" >&2
+    echo "extract.sh: aeneas reported errors on slice 'verify'" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-verify.py" "$raw/BeamcCore/Verify" "$HERE/BeamcCore" "$generated" ||
+    return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" && diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # Incremental regcheck extension (`check_assignments_mach`, `build_loc_tables`)
 # reusing the canonical `BeamcCore.Opt` model in seconds.
 extract_regcheck_ext() {
@@ -548,6 +586,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = bsm-ext ]; then
     if extract_bsm_ext; then
       report bsm-ext proofs/BeamcCore/Opt/BsmExt.lean
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = verify ]; then
+    if extract_verify; then
+      report verify proofs/BeamcCore/Verify
     else
       STATUS=1
     fi
