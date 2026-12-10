@@ -764,6 +764,60 @@ fn empty_instance_cycles_are_rejected() {
     }
 }
 
+/// An edge without code into a block already walked is rejected by the walk itself
+/// (`matcher.rs` `edge`, the unlabelled-target arm): `b0: jump b1; b1: jump b1`, lowered (both
+/// blocks get their reduction check), with hand-laid x86-64 code in which both checks rejoin at
+/// internal labels and `b1`'s back edge has no code.
+#[test]
+fn empty_edge_into_a_walked_block_is_rejected() {
+    use crate::mach::{AluOp, Cond, RtSym};
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let looped = func(
+        0,
+        vec![],
+        0,
+        vec![
+            block(0, vec![], vec![reds], SsaTerm::Jump { target: BlockId(1), args: vec![] }),
+            block(1, vec![], vec![], SsaTerm::Jump { target: BlockId(1), args: vec![] }),
+        ],
+    );
+    let prog = LowProgram {
+        atom_table: atoms(),
+        functions: vec![lower_function(&looped).expect("lower the loop")],
+        exports: vec![],
+        literals: vec![],
+        on_load: vec![],
+        records: vec![],
+    };
+    let t = Target::LinuxX86_64;
+    let mut g = select(&prog, 0, t);
+    assert_eq!(g.frame_size, 0);
+    g.ops = vec![
+        MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+        MachOp::Jcc { cond: Cond::Le, label: 10 },
+        MachOp::Label(11),
+        MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+        MachOp::Jcc { cond: Cond::Le, label: 12 },
+        MachOp::Label(13),
+        MachOp::Trap,
+        MachOp::Label(10),
+        MachOp::MovRR { dst: 7, src: 15 },
+        MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+        MachOp::Jmp { label: 11 },
+        MachOp::Label(12),
+        MachOp::MovRR { dst: 7, src: 15 },
+        MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 },
+        MachOp::Jmp { label: 13 },
+    ];
+    g.num_labels = 14;
+    let v = linear_check(&prog, 0, t, &g, 0);
+    assert!(
+        matches!(v, LinearVerdict::Mismatch { why: "jump target code not found", .. }),
+        "{v:?}\n{:#?}",
+        g.ops
+    );
+}
+
 /// The x86-64 selection of `module_info/0` (function 0) is the code transcribed into the Lean
 /// non-vacuity witness `ops0` (`proofs/BeamcProofs/Sim/F0/Witness.lean`); change both together.
 #[test]
@@ -797,4 +851,21 @@ fn module_info0_selection_is_the_lean_witness() {
     assert_eq!(mf.ops, expected);
     assert_eq!((mf.frame_size, mf.saved_csr_mask), (8, 0));
     assert!(accepted(&prog, 0, Target::LinuxX86_64, &mf));
+    // The Lean certificate `fc0`: `opAt` = SSA row 0 (RedsCheck) at op 1, rows 1 (ConstAtom) and
+    // 2 (TailCallBif) at op 4; `loc` = v0 at row 2 is the immediate `ENC 'm'`.
+    let op_at = [1usize, 4, 4];
+    // Row 0 starts right after the entry template (FrameEnter) with the reduction decrement.
+    assert_eq!(mf.ops[op_at[0] - 1], MachOp::FrameEnter { frame: 8 });
+    assert!(matches!(mf.ops[op_at[0]], MachOp::AluRI { op: AluOp::Sub, .. }));
+    // Row 0's instance ends with its rejoin label; the constant row has no code.
+    assert_eq!(mf.ops[op_at[1] - 1], MachOp::Label(5));
+    assert_eq!(op_at[2], op_at[1]);
+    // v0 is never kept: the tail call's moves materialise `ENC 'm'` into x0.
+    let enc = crate::abi::encode_atom(0);
+    assert_eq!(enc, 11);
+    assert_eq!(mf.ops[op_at[2]], MachOp::MovRI { dst: 0, imm: enc });
+    assert_eq!(
+        mf.ops[op_at[2] + 1],
+        MachOp::Store { src: 0, base: 15, off: crate::abi::CTX_OFF_X_REGS }
+    );
 }
