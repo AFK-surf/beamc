@@ -679,6 +679,10 @@ pub struct Process {
     pub(crate) links: Vec<Link>,
     pub(crate) suspensions: Vec<(Eterm, u32)>,
     pub(crate) suspended_by: Vec<Eterm>,
+    /// An op this process waits on in a busy reactor host port's queue: the scheduler keeps
+    /// the process suspended until the op is done (`port.rs` `HostQueue`).
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    pub(crate) host_port_wait: Option<crate::port::HostSlot>,
     pub(crate) system_tasks: Vec<crate::process_request::Request>,
     pub monitors: MonitorList,
     pub trap_exit: bool,
@@ -887,6 +891,8 @@ impl Process {
             links: Vec::new(),
             suspensions: Vec::new(),
             suspended_by: Vec::new(),
+            #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+            host_port_wait: None,
             system_tasks: Vec::new(),
             monitors: MonitorList::default(),
             trap_exit: false,

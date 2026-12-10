@@ -802,6 +802,9 @@ pub(crate) const BIF_BINARY_COPY: usize = 28;
 pub(crate) const BIF_IOLIST_SIZE: usize = 29;
 pub(crate) const BIF_BITLIST: usize = 30;
 pub(crate) const BIF_COMMON_AFFIX: usize = 31;
+/// A port BIF waiting on an op a busy reactor host port queued (`port.rs` `HostQueue`).
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub(crate) const BIF_HOST_PORT_WAIT: usize = 32;
 
 struct SuspendTrap {
     ref_id: u64,
@@ -2743,9 +2746,14 @@ fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &pids))
 }
 fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let prio = a.len() == 3 && a[2].list_iter().any(|o| o == crate::atom!("priority"));
-    scheduler::send(Some(p), a[0], a[1], prio).map_err(|_| Exc::badarg())?;
-    Ok(if a.len() == 3 { Eterm::OK } else { a[1] })
+    let has = |name: Eterm| a.len() == 3 && a[2].list_iter().any(|o| o == name);
+    let (prio, nosuspend) = (has(crate::atom!("priority")), has(crate::atom!("nosuspend")));
+    let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend).map_err(|_| Exc::badarg())?;
+    Ok(match (a.len(), sent) {
+        (3, true) => Eterm::OK,
+        (3, false) => crate::atom!("nosuspend"),
+        _ => a[1],
+    })
 }
 fn b_alias(p: &mut Process, a: &[Eterm]) -> BifResult {
     let prio = a

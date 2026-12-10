@@ -20,7 +20,7 @@ all of them. Imports run synchronously inside `step`.
 | `system_time_ms() -> i64` | Wall-clock time in milliseconds since the Unix epoch. |
 | `write(fd: i32, ptr: i32, len: i32) -> i32` | Write stdout (fd 1) or stderr (fd 2). The runtime's `user` I/O server (`standard_io`) writes fd 1 and its `standard_error` server fd 2, without kernel's `user` or `standard_error` modules. Return the number of bytes accepted or a negative error. Buffer the bytes and print them after `step` returns. |
 | `port_open(port: i64, name_ptr: i32, name_len: i32) -> i32` | Admit `open_port({host, Name}, Options)` with the UTF-8 name before the port exists. Return 0 to accept or a reason code from the table below. The guest then raises `error:Reason`, and the refused port leaves no port, link or pending input behind. Decide from the name alone. Start any asynchronous work after `step` returns. |
-| `port_command(port: i64, ptr: i32, len: i32) -> i32` | Accept an outgoing host-port packet. Return 0 for success or a nonzero value to raise `eio` in the guest. |
+| `port_command(port: i64, ptr: i32, len: i32) -> i32` | Accept an outgoing host-port packet. Return 0 to take it, 1 (`HOST_BUSY`) to take none of it for now, or any other value to refuse it for good, which raises `eio` in the guest. See [Busy ports](#busy-ports). |
 | `port_closed(port: i64)` | The guest closed an admitted port, with `port_close/1`, `{Port, close}`, `exit(Port, Reason)` or the exit of its owner or a linked process. Called once per port, after the port's last `port_command`. A close by `beamrt_wasm_port_exit` is not reported. When the VM exits or traps, the runtime does not report each open port. |
 | `random_bytes(ptr: i32, len: i32) -> i32` | Fill the range with cryptographically secure random bytes and return 0, or return nonzero on failure. The runtime asks for at most 65,536 bytes per call, the `crypto.getRandomValues` limit. `crypto:strong_rand_bytes/1` raises `error:low_entropy` on failure. |
 
@@ -105,6 +105,31 @@ closes and the host receives `port_closed`, so it can cancel the resource. When 
 ends on the host side, deliver any final packet and then call `beamrt_wasm_port_exit`.
 Messages and exit signals from one port reach the guest in that order. A process blocked in
 `receive` with no timer is woken only by host input, and the reactor reports `IDLE` until then.
+
+### Busy ports
+
+A host that cannot take more this step returns `HOST_BUSY` (1) from `port_command`. It copies
+nothing of that packet. The port is then busy, as an ERTS port that set busy: the runtime
+queues the packet and every later one for the port, in order, and suspends their senders
+(`port_command/2,3` until its packet is sent, a `Port ! {Owner, {command, Data}}` sender at its
+next reduction check). `port_command(Port, Data, [nosuspend])` returns `false` and
+`erlang:send(Port, Msg, [nosuspend])` returns `nosuspend` instead, and neither queues.
+
+The port's queue is sent at the start of the next `step`, in order, until the host answers
+`HOST_BUSY` again; then the step sends no more queued packets. Queued ports take turns: a port
+the step did not reach goes first in the next one, and the refused port last. While packets
+wait, `step` reports `MORE_WORK`, not `IDLE`: call it again from a new macrotask as usual, which
+lets the host drain its output first. Closing the port drops the queue; a waiting
+`port_command` raises `badarg`. An owner that exits with packets of its own queued leaves the
+port open until they are sent, then the port closes: what the host delivers to it meanwhile is
+accepted and dropped.
+
+- Return `HOST_BUSY` only when the step's own budget is spent, never to the first
+  `port_command` of a step: then every step sends at least one packet, and senders cannot wait
+  forever. A packet that will never be taken (a closed port, one past the host's size limit) is
+  not busy: return -1.
+- The value needs no version check. A runtime without busy ports reads it as a failure, `eio`,
+  and a host that never returns it never makes a port busy.
 
 ## The `crypto` subset
 

@@ -14,6 +14,11 @@ main() ->
     random(Ctl),
     guest_closes(Ctl),
     host_exits(Ctl),
+    busy_senders(Ctl, command),
+    busy_senders(Ctl, bang),
+    busy_closes(Ctl),
+    busy_order(Ctl),
+    busy_fair(Ctl),
     Ref = erlang:monitor(port, Ctl),
     ctl_send(Ctl, <<"done">>),
     receive {'DOWN', Ref, port, Ctl, normal} -> ok end,
@@ -145,6 +150,138 @@ host_exits(Ctl) ->
     [] = [L || L <- Links, is_port(L), L =/= Ctl],
     [] = [P || P <- Many, member(P, erlang:ports())],
     ok.
+
+%% A busy port: the host answers `HOST_BUSY` to a `busy:` port once it took 64 KiB of it in
+%% a step (never to its first command of a step). 128 senders each send a 32 KiB first
+%% frame and a short second one in the same step: every frame arrives, without `eio`, each
+%% sender's in order, and the host checks that no step was idle while a frame waited.
+-define(SENDERS, 128).
+-define(FRAME_BYTES, 32768).
+
+busy_senders(Ctl, How) ->
+    Self = self(),
+    P = open("busy:" ++ atom_to_list(How)),
+    Pids = [spawn(fun() -> send_frames(How, P, Self, I) end) || I <- lists_seq(?SENDERS)],
+    [receive {sent, Pid} -> ok end || Pid <- Pids],
+    %% Queued behind every frame queued before it, so it returns once they are sent.
+    true = erlang:port_command(P, <<"sync">>),
+    ctl(Ctl, <<"busy:", (atom_to_binary(How))/binary>>),
+    true = erlang:port_close(P).
+
+send_frames(command, P, Parent, I) ->
+    true = erlang:port_command(P, <<I:16, 1, 0:(?FRAME_BYTES * 8)>>),
+    true = erlang:port_command(P, <<I:16, 2>>),
+    Parent ! {sent, self()};
+send_frames(bang, P, Parent, I) ->
+    P ! {Parent, {command, <<I:16, 1, 0:(?FRAME_BYTES * 8)>>}},
+    P ! {Parent, {command, <<I:16, 2>>}},
+    Parent ! {sent, self()}.
+
+%% The host keeps a `hold:` port busy, every command refused, until `release:`.
+busy_closes(Ctl) ->
+    Self = self(),
+    %% Closing a busy port: waiting `port_command`s raise `badarg`, as OTP aborts the
+    %% output tasks of a port that ends; a `!` sender goes on.
+    P = open("hold:close"),
+    Waiters = [spawn(fun() -> Self ! {self(), error_of(fun() -> erlang:port_command(P, <<I>>) end)} end)
+               || I <- lists_seq(4)],
+    Banger = spawn(fun() -> P ! {Self, {command, <<"bang">>}}, Self ! {self(), sent} end),
+    receive after 10 -> ok end,
+    false = erlang:port_command(P, <<"nosuspend">>, [nosuspend]),
+    nosuspend = erlang:send(P, {Self, {command, <<"nosuspend">>}}, [nosuspend]),
+    true = erlang:port_close(P),
+    [badarg = receive {W, R} -> R end || W <- Waiters],
+    receive {Banger, sent} -> ok end,
+    ctl(Ctl, <<"check:hold:close">>),
+    %% `!` then `close` from one sender: the close reaches the port after the command.
+    X = spawn(fun() ->
+        Q = open("hold:x"),
+        Self ! {x_port, self()},
+        Q ! {self(), {command, <<"x">>}},
+        Q ! {self(), close},
+        receive {Q, closed} -> Self ! {x_closed, self()} end
+    end),
+    receive {x_port, X} -> ok end,
+    receive after 10 -> ok end,
+    ctl(Ctl, <<"release:hold:x">>),
+    receive {x_closed, X} -> ok end,
+    ctl(Ctl, <<"check:x">>),
+    %% A queued command is the port's: it is sent even though its sender was killed.
+    K = open("hold:kill"),
+    Y = spawn(fun() -> K ! {Self, {command, <<"y">>}}, receive never -> ok end end),
+    receive after 10 -> ok end,
+    YMon = erlang:monitor(process, Y),
+    exit(Y, kill),
+    receive {'DOWN', YMon, process, Y, killed} -> ok end,
+    ctl(Ctl, <<"release:hold:kill">>),
+    true = erlang:port_command(K, <<"sync">>),
+    ctl(Ctl, <<"check:kill">>),
+    true = erlang:port_close(K),
+    ok.
+
+%% One sender's signals to a port stay in order behind its own queued ops, as OTP moves a
+%% signal behind its caller's tasks in the busy queue; the host sees each command before the
+%% close that follows it.
+busy_order(Ctl) ->
+    Self = self(),
+    %% The owner exits right after its `!`: the command, then the close its exit brings.
+    %% Until then the port stays open, and data the host delivers to it is taken and dropped.
+    O = spawn(fun() -> Q = open("hold:owner_exit"), Self ! {o_port, self()}, Q ! {self(), {command, <<"o">>}} end),
+    OMon = erlang:monitor(process, O),
+    receive {o_port, O} -> ok end,
+    receive {'DOWN', OMon, process, O, normal} -> ok end,
+    ctl(Ctl, <<"deliver:hold:owner_exit">>),
+    ctl(Ctl, <<"release:hold:owner_exit">>),
+    receive after 10 -> ok end,
+    ctl(Ctl, <<"check:hold:owner_exit">>),
+    %% `exit(Port, Reason)` after the sender's own command.
+    process_flag(trap_exit, true),
+    E = open("hold:exit"),
+    spawn(fun() -> E ! {Self, {command, <<"e">>}}, exit(E, boom) end),
+    receive after 10 -> ok end,
+    ctl(Ctl, <<"release:hold:exit">>),
+    receive {'EXIT', E, boom} -> ok end,
+    process_flag(trap_exit, false),
+    ctl(Ctl, <<"check:hold:exit">>),
+    %% Commands to two busy ports, then a close of the first: the close waits for the
+    %% first port's command, whichever port is released first.
+    A = open("hold:a"),
+    B = open("hold:b"),
+    spawn(fun() -> A ! {Self, {command, <<"a">>}}, B ! {Self, {command, <<"b">>}}, A ! {Self, close} end),
+    receive after 10 -> ok end,
+    ctl(Ctl, <<"release:hold:b">>),
+    receive after 10 -> ok end,
+    ctl(Ctl, <<"release:hold:a">>),
+    receive {A, closed} -> ok end,
+    ctl(Ctl, <<"check:hold:a">>),
+    true = erlang:port_close(B),
+    %% `port_close/1` runs after the caller's own queued command.
+    V = spawn(fun() ->
+        Q = open("hold:port_close"),
+        Self ! {v_port, self()},
+        Q ! {self(), {command, <<"v">>}},
+        true = erlang:port_close(Q),
+        Self ! {v_closed, self()}
+    end),
+    receive {v_port, V} -> ok end,
+    receive after 10 -> ok end,
+    ctl(Ctl, <<"release:hold:port_close">>),
+    receive {v_closed, V} -> ok end,
+    ctl(Ctl, <<"check:hold:port_close">>).
+
+%% Two `fair:` ports share the host's step budget. 40 senders queue on the first, then one on
+%% the second: the second is sent within a few steps, not after the first port's whole queue.
+busy_fair(Ctl) ->
+    Self = self(),
+    FA = open("fair:a"),
+    FB = open("fair:b"),
+    As = [spawn(fun() -> true = erlang:port_command(FA, <<I:16, 0:(?FRAME_BYTES * 8)>>), Self ! {sent, self()} end)
+          || I <- lists_seq(40)],
+    Bs = spawn(fun() -> true = erlang:port_command(FB, <<"b", 0:(?FRAME_BYTES * 8)>>), Self ! {sent, self()} end),
+    [receive {sent, P} -> ok end || P <- [Bs | As]],
+    ctl(Ctl, <<"check:fair">>),
+    true = erlang:port_close(FA),
+    true = erlang:port_close(FB).
 
 lists_seq(0) -> [];
 lists_seq(N) -> [N | lists_seq(N - 1)].

@@ -7,7 +7,7 @@ import { WASI } from 'node:wasi';
 
 const [abiPath, kind, file] = process.argv.slice(2);
 const {
-  MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_ERROR, HOST_REENTRANT, STEP_ERROR,
+  MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_ERROR, HOST_REENTRANT, HOST_BUSY, STEP_ERROR,
   HOST_ABI_VERSION, HOST_REASONS,
 } = await import(pathToFileURL(abiPath));
 const module = new WebAssembly.Module(readFileSync(file));
@@ -38,7 +38,19 @@ const randomCalls = [];
 const randomBytes = [];
 const events = [];
 const ports = new Map();
+const names = new Map();
 const many = [];
+// Busy ports: a `busy:` port takes BUSY_BUDGET bytes a step after its first command of the
+// step; a `hold:` port takes nothing until released (a host that breaks the progress
+// promise, to keep commands queued). `outstanding` holds the refused frames not taken yet.
+const BUSY_BUDGET = 65536;
+const stepBytes = new Map();
+const held = new Set();
+const outstanding = new Map();
+let fairUsed = 0;
+let busyReturns = 0;
+let moreWorkWhileQueued = 0;
+const frameKey = bytes => `${Buffer.from(bytes.subarray(0, 3)).toString('hex')}:${bytes.length}`;
 const view = (ptr, len) => new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0);
 
 function checkReentry() {
@@ -71,14 +83,37 @@ function checkReentry() {
       checkReentry();
       if (name === 'many') many.push(port);
       else ports.set(name, port);
+      names.set(port, name);
+      if (name.startsWith('hold:')) held.add(name);
       return HOST_OK;
     },
     port_command(port, ptr, len) {
-      events.push(['command', port, view(ptr, len).slice()]);
+      const bytes = view(ptr, len).slice();
+      const name = names.get(port) ?? '';
       checkReentry();
+      if (name.startsWith('busy:') || name.startsWith('hold:') || name.startsWith('fair:')) {
+        const used = stepBytes.get(port) ?? 0;
+        // `fair:` ports share one budget a step.
+        const refuse = name.startsWith('hold:') ? held.has(name)
+          : name.startsWith('fair:') ? fairUsed > 0 && fairUsed + len > BUSY_BUDGET
+          : used > 0 && used + len > BUSY_BUDGET;
+        if (!refuse && name.startsWith('fair:')) fairUsed += len;
+        const waiting = outstanding.get(port) ?? new Set();
+        outstanding.set(port, waiting);
+        if (refuse) {
+          events.push(['busy', port, bytes]);
+          waiting.add(frameKey(bytes));
+          ++busyReturns;
+          return HOST_BUSY;
+        }
+        stepBytes.set(port, used + len);
+        waiting.delete(frameKey(bytes));
+      }
+      events.push(['command', port, bytes]);
       return HOST_OK;
     },
     port_closed(port) {
+      outstanding.delete(port);
       events.push(['closed', port]);
       checkReentry();
     },
@@ -183,6 +218,50 @@ function handle(request) {
   } else if (op === 'exit:many') {
     assert.equal(many.length, 16);
     for (const port of many) assert.equal(wasm.beamrt_wasm_port_exit(port, HOST_REASONS.normal), HOST_OK);
+  } else if (op === 'busy:command' || op === 'busy:bang') {
+    const frames = commands(op).map(([, , payload]) => Buffer.from(payload));
+    assert.equal(frames.length, 2 * 128 + 1);
+    assert.equal(frames.at(-1).toString(), 'sync', 'the last command came after every queued one');
+    const seen = new Map();
+    for (const frame of frames.slice(0, -1)) {
+      const sender = frame.readUInt16BE(0);
+      const seq = frame[2];
+      assert.equal(frame.length, seq === 1 ? 3 + 32768 : 3);
+      assert.equal(seq, (seen.get(sender) ?? 0) + 1, `sender ${sender} in order`);
+      seen.set(sender, seq);
+    }
+    assert.equal(seen.size, 128);
+    assert([...seen.values()].every(seq => seq === 2));
+    assert(events.some(([kind, port]) => kind === 'busy' && port === ports.get(op)), `${op} was busy`);
+  } else if (op === 'check:hold:close') {
+    assert.equal(commands('hold:close').length, 0);
+    assert.equal(closes('hold:close').length, 1);
+  } else if (op === 'deliver:hold:owner_exit') {
+    // The owner is gone but the port is open: the delivery is accepted (and dropped).
+    assert.equal(closes('hold:owner_exit').length, 0);
+    deliver(ports.get('hold:owner_exit'), 'late');
+  } else if (op.startsWith('release:')) {
+    held.delete(op.slice('release:'.length));
+  } else if (op.startsWith('check:hold:') && op !== 'check:hold:close') {
+    const name = op.slice('check:'.length);
+    const sent = commands(name).map(([, , payload]) => Buffer.from(payload).toString());
+    assert.equal(sent.length, 1, `${name} got its command`);
+    assert.equal(closes(name).length, 1, `${name} closed`);
+    assert(events.indexOf(closes(name)[0]) > events.indexOf(commands(name)[0]), `${name} closed after the command`);
+  } else if (op === 'check:fair') {
+    const fair = events.filter(([kind, port]) => kind === 'command'
+      && (port === ports.get('fair:a') || port === ports.get('fair:b')));
+    assert.equal(fair.length, 41);
+    const second = fair.findIndex(([, port]) => port === ports.get('fair:b'));
+    assert(second >= 0 && second < 20, `fair:b sent after ${second} frames of fair:a`);
+  } else if (op === 'check:x') {
+    const sent = commands('hold:x').map(([, , payload]) => Buffer.from(payload).toString());
+    assert.deepEqual(sent, ['x']);
+    assert.equal(closes('hold:x').length, 1);
+    assert(events.indexOf(closes('hold:x')[0]) > events.indexOf(commands('hold:x')[0]), 'closed after the command');
+  } else if (op === 'check:kill') {
+    const sent = commands('hold:kill').map(([, , payload]) => Buffer.from(payload).toString());
+    assert.deepEqual(sent, ['y', 'sync']);
   } else if (op === 'done') {
     assert.equal(wasm.beamrt_wasm_port_exit(ctl, HOST_REASONS.normal), HOST_OK);
     return;
@@ -195,10 +274,16 @@ function handle(request) {
 for (let steps = 0; exitCode === undefined; ++steps) {
   assert(steps < 100000, 'the guest did not finish');
   clock += 1n;
+  stepBytes.clear();
+  fairUsed = 0;
   inStep = true;
   const result = wasm.beamrt_wasm_step(clock, 4000n);
   inStep = false;
   assert.notEqual(result, STEP_ERROR);
+  const queued = [...outstanding.values()].some(waiting => waiting.size > 0);
+  // A refused frame waits in the runtime's queue: the step must not report IDLE.
+  assert(!(queued && tag(result) === IDLE), 'idle while a refused frame waits');
+  if (queued && tag(result) === MORE_WORK) ++moreWorkWhileQueued;
   for (; seen < events.length; ++seen) {
     const [kind, port, payload] = events[seen];
     if (kind === 'command' && port === ports.get('ctl')) handle(payload);
@@ -220,10 +305,12 @@ for (let steps = 0; exitCode === undefined; ++steps) {
 assert.equal(exitCode, 0);
 assert.equal(wasm.beamrt_wasm_exit_code(), 0);
 for (const name of ['ctl', 'exit:0', 'exit:1']) assert.equal(closes(name).length, 0, name);
-assert.equal(events.filter(([kind]) => kind === 'closed').length, 4);
+assert.equal(events.filter(([kind]) => kind === 'closed').length, 16);
+assert(busyReturns > 0 && moreWorkWhileQueued > 0);
 assert.equal(wasm.beamrt_wasm_port_exit(ports.get('ctl'), 0), HOST_ERROR, 'after exit');
 assert.equal(wasm.beamrt_wasm_abi_version(), HOST_ABI_VERSION, 'the guard survived');
 assert(reentryChecks > 10);
 console.log(`ok reactor host ABI v${HOST_ABI_VERSION}: env before/after init and between steps, ` +
-  `5 refused opens, 4 guest closes, port_exit normal and eio, random_bytes and low_entropy ` +
+  `5 refused opens, 4 guest closes, port_exit normal and eio, random_bytes and low_entropy, ` +
+  `busy ports (${busyReturns} HOST_BUSY answers, ${moreWorkWhileQueued} MORE_WORK steps with frames queued) ` +
   `(${reentryChecks} reentry checks, initial memory ${initialBytes} bytes)`);

@@ -251,3 +251,31 @@ ends the node:
   ends immediately, with the same status.
 - **An OS stack overflow** of a scheduler thread hits the thread's guard page and ends the
   native program with `SIGSEGV`. Process stacks are checked by the runtime itself.
+
+## Busy ports on the Wasm reactor
+
+A reactor host port is busy when the host answers `HOST_BUSY` (`docs/wasm-host-contract.md`).
+beamrt then does what OTP does with the output of a busy port: it queues the command as the
+port's own, in order (`erts_port_output`, `erts/emulator/beam/io.c`, with
+`ERTS_PT_FLG_WAIT_BUSY`), and suspends the sender. `port_command/2,3` returns `true` once the
+command is sent, and raises `badarg` if the port ends first, as OTP replies to an aborted output
+task (`port_sig_output`, `io.c`). A queued command is sent even if its sender has ended since.
+Any other signal a process sends the port while one of its own ops is queued (`close`,
+`connect`, `exit/2`, its exit as the owner or a linked process) waits behind that op, as OTP
+moves a signal behind its caller's tasks in the busy queue (`check_sig_dep_move_to_busy_queue`,
+`erts/emulator/beam/erl_port_task.c`). With `nosuspend`, `port_command/3` returns `false` and
+`erlang:send/3` returns `nosuspend`, and nothing is queued.
+
+Only commands, `close`, `connect`, `exit/2` and a link's or owner's exit wait in the queue.
+`port_info/1,2`, `link/1`, `unlink/1` and `monitor/2` take effect at once. In OTP `port_info`
+is a port signal too, with `ERTS_PT_FLG_SIG_DEP`, so it waits behind its caller's queued
+commands there: a known difference.
+
+Two more differences concern a `Port ! {Owner, {command, Data}}` sender:
+- OTP suspends it at the send (`erl_send`, `bif.c`: `ERTS_PORT_OP_BUSY_SCHEDULED`). beamrt
+  suspends it at its next reduction check, because a compiled `send` returns to straight-line
+  code. That code runs on. Its later signals to the same port queue behind the first command,
+  so the port still sees them in order, and the queue holds at most the sends of that code. A
+  message to another destination can leave before the port took the command, which Erlang's
+  ordering, kept per pair of sender and receiver, allows.
+- Its `process_info(Pid, status)` is `runnable`, not `suspended`.

@@ -264,6 +264,12 @@ pub const BLOCK: u64 = u64::MAX - 1;
 pub const HOST_OK: i32 = 0;
 pub const HOST_ERROR: i32 = -1;
 pub const HOST_REENTRANT: i32 = -2;
+/// Returned by the [`HOST_PORT_COMMAND`] import: the host took none of the payload because
+/// its budget for this step is spent. The runtime queues the command and sends it again in
+/// a later step. A host never answers it to the first `port_command` of a step, so every
+/// step sends at least one command. Hosts that never return it, and runtimes that read it
+/// as a failure (`eio`), need no other agreement.
+pub const HOST_BUSY: i32 = 1;
 pub const STEP_ERROR: u64 = u64::MAX;
 
 pub const STRESS_GC: u32 = 1 << 0;
@@ -403,7 +409,8 @@ pub const HOST_SYSTEM_TIME_MS: &str = "system_time_ms";
 pub const HOST_WRITE: &str = "write";
 /// Reactor import `(port: i64, ptr: i32, len: i32) -> i32`. The port is a
 /// tagged term. Returning HOST_OK accepts the payload; the host may deliver
-/// a reply to that term after the current step returns.
+/// a reply to that term after the current step returns. [`HOST_BUSY`] takes none of it
+/// for now; any other value refuses it for good (`eio`).
 pub const HOST_PORT_COMMAND: &str = "port_command";
 /// Reactor import `(port: i64, name_ptr: i32, name_len: i32) -> i32`, called
 /// before a `{host, Name}` port exists. Zero admits it; any other value is a
