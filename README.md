@@ -219,7 +219,16 @@ this.
   tables to core's image and prunes symbols. Static-NIF C-ABI wrappers are always present,
   because core emits them.
 - **Object repacking.** The driver repacks the stack map, line table, literals and startup
-  tables into the object. The B2 `verify_object_tables` check (V1.7d) will cover this.
+  tables into the object. In a certified build, `verify_object_tables` (extracted, V1.7d-a)
+  decodes the serialized object bytes (after serialization, before they are written to disk)
+  and checks that the stack map and line table found at their symbols decode, in the form the
+  descriptor selects (`abi_names::desc_mode`, shared with the runtime), to the compiled
+  program's validated tables; a mismatch is a build error. Not yet covered: with a program
+  descriptor the runtime reaches these tables through its relocated pointers
+  (`ProgramDesc.stackmap_table` / `pcln_table`), not by symbol, so "the runtime reads the
+  checked bytes" closes only with the relocation check of V1.7d-b, which also checks the
+  literals, startup tables and `.text`. For an executable, the descriptor and its magic are
+  written by the driver's entry glue (`META-DRIVER`).
 - **Linking.** The linker (`TCB-LINK`) remains trusted.
 - **Module selection.** Module-level tree-shaking, which decides which modules form the
   program, is still done by the driver.

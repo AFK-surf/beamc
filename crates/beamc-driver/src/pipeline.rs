@@ -1860,6 +1860,19 @@ pub fn verified_outputs() -> u64 {
     VERIFIED_OUTPUTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Number of written objects whose tables `verify_object_tables` checked in this process
+/// (tests check that a certified build really runs the check).
+static CHECKED_OBJECTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn note_checked_object() {
+    CHECKED_OBJECTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many written objects `verify_object_tables` checked in this process so far.
+pub fn checked_objects() -> u64 {
+    CHECKED_OBJECTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static CERTIFIED_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the program is compiled

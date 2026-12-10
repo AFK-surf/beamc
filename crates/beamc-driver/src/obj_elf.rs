@@ -221,7 +221,7 @@ pub fn prune_executable_symbols(program: &mut CompiledProgram) {
 const DEFAULT_PAR_RELOC_THRESHOLD: usize = 16_384;
 const DEFAULT_PAR_RELOC_MIN_CHUNK: usize = 2_048;
 
-pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+pub(crate) fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     write_elf_with_par_config(
         p,
         DEFAULT_PAR_RELOC_THRESHOLD,

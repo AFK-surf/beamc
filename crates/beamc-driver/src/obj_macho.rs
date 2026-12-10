@@ -66,7 +66,7 @@ fn reloc_info(sym: u32, pcrel: bool, len_log2: u32, ext: bool, ty: u32) -> u32 {
 }
 
 /// Serialize a compiled program as a Mach-O arm64 relocatable object.
-pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+pub(crate) fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     if p.target != Target::MacOSAArch64 {
         return Err("Mach-O writer only supports macOS AArch64".into());
     }

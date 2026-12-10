@@ -110,8 +110,11 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                OpenBSD, macOS). Errors on: Wasm, the init:boot/1 entry,
                                BEAMC_LINEAR_CHECK (not run on this path yet). Not yet covered:
                                the optimizer still runs inside core until its certified bypass
-                               lands; the object writer and the linker are trusted (B2
-                               object-table check pending)
+                               lands; the serialized object's stack-map and line tables
+                               are checked against the compiled program's tables
+                               (verify_object_tables; for an executable the descriptor
+                               comes from the driver's entry glue); its other tables
+                               and the linker are trusted
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
