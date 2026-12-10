@@ -230,8 +230,10 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | cmpRR {n s a b} : ExecX86 n s ⟨0, true, [0x39], b, some (.reg a), []⟩
       (({ s with flags := x86SubFlags (s.r a.toNat) (s.r b.toNat) }).adv n)
   /-- `TEST r/m64, r64` (`REX.W 85 /r`; SDM vol. 2B, TEST): the flags of `a AND b` (SF, ZF from
-  the result, CF = OF = 0; PF left unknown, as for the other logical ops); no register is written.
-  The encoder's setup sites emit `test r, r` for `CmpRI r, 0`. -/
+  the result, CF = OF = 0; PF left unknown, as the model leaves it for every flag write); no
+  register is written. Only the 64-bit register form has a rule: the decoder also accepts `85 /r`
+  without `REX.W` and the memory forms, which have none and so are stuck. The encoder's setup
+  sites emit `test r, r` for `CmpRI r, 0`. -/
   | testRR {n s a b} : ExecX86 n s ⟨0, true, [0x85], b, some (.reg a), []⟩
       (({ s with flags := x86AluFlags .And (s.r a.toNat) (s.r b.toNat) }).adv n)
   | cmpRI {n s a v opcode bytes} : x86Imm opcode bytes = some v →
