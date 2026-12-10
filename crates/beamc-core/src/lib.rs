@@ -52,7 +52,12 @@ pub fn compile_program(
     while i < raw_modules.len() {
         let raw = raw_modules[i];
         let mut module = beam::decode_module(raw)?;
-        reflection.push(module_reflection::ModuleReflection::from_module(&mut module, raw));
+        // The only change reflection makes to the module (`stripReflection` in the proofs);
+        // `from_parts` reads it only.
+        let (attributes, compile) = beam::take_reflection_chunks(&mut module);
+        reflection.push(module_reflection::ModuleReflection::from_parts(
+            &module, attributes, compile, raw,
+        ));
         modules.push(module);
         i += 1;
     }

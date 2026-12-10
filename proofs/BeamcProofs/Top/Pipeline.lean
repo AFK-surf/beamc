@@ -4,8 +4,8 @@ The compiler, the source program and the native execution, as the top-level theo
 
 * `CompileSpec` is `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs:41`) written as
   the composition of the extracted stages it calls, up to instruction selection. The Rust
-  orchestration itself, `ModuleReflection`, `encode_program` and `module_reflection::attach` are
-  not extracted; the obligations name what is missing (`Top/Obligations.lean`).
+  orchestration itself, `ModuleReflection` (but not `beam::take_reflection_chunks`, its only
+  change to a module), `encode_program` and `module_reflection::attach` are not extracted; the obligations name what is missing (`Top/Obligations.lean`).
 * `SourceProgramOf` is the BEAM program the theorem is about: every decoded module projected
   by the reference front end (`LiftSourceNames.projectModules`, `FullBeam` semantics).
 * `NativeModel` is the trusted part: the event ABI of the runtime, the loader and the scheduler.
@@ -19,6 +19,7 @@ import BeamcProofs.Sim.SsaToMach.MachLowerStackMap
 import BeamcProofs.Sim.MachToIsa.X86EmitOp
 import BeamcProofs.Sim.MachToIsa.A64EmitOp
 import BeamcProofs.Frontend.DecodeValues
+import BeamcProofs.Frontend.StripReflection
 
 namespace BeamcProofs.Top
 
@@ -31,11 +32,18 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall InfiniteRun 
 
 /-! ## The compiler -/
 
-/-- `ModuleReflection::from_module` (`crates/beamc-core/src/module_reflection.rs:37`, not
-extracted) moves the `Attr` and `CInf` chunks out of the decoded module before lifting
-(`core::mem::take`). The rest of the module is unchanged. -/
+/-- What `compile_program` does to a decoded module before lifting: the extracted
+`beam::take_reflection_chunks` (`crates/beamc-core/src/beam/mod.rs`) moves the `Attr` and `CInf`
+chunks out for module reflection, which afterwards only reads the module
+(`ModuleReflection::from_parts(&module, ..)`). The rest of the module is unchanged
+(`take_reflection_chunks_strip`). -/
 def stripReflection (m : beamc_core.beam.BeamModule) : beamc_core.beam.BeamModule :=
   { m with attr_chunk := alloc.vec.Vec.new Std.U8, cinf_chunk := alloc.vec.Vec.new Std.U8 }
+
+/-- `META-REFLECT`, discharged: the extracted chunk removal leaves exactly `stripReflection`. -/
+theorem take_reflection_chunks_strip (m : beamc_core.beam.BeamModule) :
+    ∃ chunks, BeamcCore.Reflect.beam.take_reflection_chunks m = ok (chunks, stripReflection m) :=
+  ⟨_, BeamcProofs.Frontend.take_reflection_chunks_eq m⟩
 
 /-- The intermediate programs of one `compile_program` run. -/
 structure Stages where

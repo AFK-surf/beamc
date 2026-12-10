@@ -8,6 +8,7 @@
 #   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
 #   bash proofs/scripts/extract.sh --slice mach       # production register validation and Mach kernels
 #   bash proofs/scripts/extract.sh --slice verify     # post-encoding validator encode::verify (V1.7c)
+#   bash proofs/scripts/extract.sh --slice reflect    # beam::take_reflection_chunks, over the Beam slice's types
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -38,12 +39,12 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1 ;;
     --slice) shift; SLICES+=("$1") ;;
     --slice=*) SLICES+=("${1#--slice=}") ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "extract.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -392,6 +393,35 @@ extract_lift() {
   fi
 }
 
+# `beam::take_reflection_chunks` (what `compile_program` changes in a decoded module), in its
+# own slice so that the Beam slice and its many dependents stay as they are; `project-slice.py`
+# drops the Beam types it translates again and qualifies their uses.
+extract_reflect() {
+  local raw="$WORK/out-reflect" generated="$WORK/reflect" dst="$HERE/BeamcCore/Reflect"
+  local llbc="$WORK/reflect.llbc" log="$WORK/reflect.log"
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::beam::take_reflection_chunks --dest-file "$llbc") >"$log" 2>&1 ||
+    { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/Reflect -namespace BeamcCore.Reflect "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/Reflect" "$HERE/BeamcCore" "$generated" \
+    BeamcCore.Reflect || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # Extract one `--opaque`-bounded sub-slice of `crate::mach` into `$WORK/out-mach-<name>`.
 extract_mach_part() {
   local name="$1" starts="$2" opaques="$3"
@@ -603,6 +633,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = mach ]; then
     if extract_mach; then
       report mach proofs/BeamcCore/Mach
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = reflect ]; then
+    if extract_reflect; then
+      report reflect proofs/BeamcCore/Reflect
     else
       STATUS=1
     fi

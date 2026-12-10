@@ -1,0 +1,144 @@
+"""Link a generated slice against the canonical translations of the types it uses.
+
+Usage: project-slice.py <generated BeamcCore/<Dir>> <proofs/BeamcCore> <destination> <namespace>
+
+Used for `reflect` (`beam::take_reflection_chunks`) and `orch` (`compile_program_with`). Such
+a slice translates every type its functions (and, for `orch`, its opaque stage calls) mention. Those types
+already have one canonical translation in a stage slice; a second one would be a different Lean
+type. So every generated type declaration that a stage slice already declares is dropped (after
+checking it has the same shape), and every use of such a type is qualified with the namespace
+of its canonical declaration. What remains are the orchestration's own declarations: the two
+traits it is generic over and the function itself. The opaque stage calls stay unqualified:
+the slice's hand-written `FunsExternal.lean` defines them (as the stage slices' functions).
+"""
+
+from pathlib import Path
+import re
+import sys
+
+generated, core, destination = map(Path, sys.argv[1:4])
+NAMESPACE = sys.argv[4]
+SLICE_DIR = generated.name
+
+declaration = re.compile(
+    r"^(?:@\[[^\n]+\]\s*\n?)?(?:def|structure|inductive|abbrev)(?:[ \t]+|\n[ \t]+)([^\s:{(]+)",
+    re.M,
+)
+
+# (directory, files, namespace), in order of preference when a name is declared twice
+# (`CompileError` is translated by both the Beam and the Opt slices; every stage but decoding
+# uses Opt's, and `FunsExternal.lean` converts the decoder's).
+SOURCES = [
+    ("Opt", ("Types.lean", "StagesTypes.lean"), "BeamcCore.Opt"),
+    ("Mach", ("Types.lean",), "BeamcCore.Mach"),
+    ("Lift", ("Types.lean", "TypesExternal.lean"), "BeamcCore.Lift"),
+    ("Beam", ("Types.lean", "TypesExternal.lean"), "beamc_core"),
+    ("Encode", ("Types.lean",), "beamc_core"),
+    ("Abi", ("Types.lean",), "beamc_core"),
+]
+
+
+def chunks(text):
+    return [c for c in re.split(r"(?=^/--)", text, flags=re.M) if c.strip()]
+
+
+def shape(chunk, name):
+    """The declaration text, whitespace-normalized and with namespace qualifiers removed (the
+    stage slices' projections qualify the types they reuse from another slice)."""
+    m = re.search(r"^(?:structure|inductive|def|abbrev) " + re.escape(name) + r"\b", chunk, re.M)
+    body = chunk[m.start():] if m else chunk
+    body = re.sub(r"(?<![\w.])(?:beamc_core|BeamcCore\.\w+)\.", "", body)
+    return " ".join(body.split())
+
+
+IMPORTS = {
+    "Opt": "BeamcCore.Opt.Stages",
+    "Mach": "BeamcCore.Mach.Funs",
+    "Lift": "BeamcCore.Lift.Funs",
+    "Beam": "BeamcCore.Beam.Funs",
+    "Encode": "BeamcCore.Encode.Types",
+    "Abi": "BeamcCore.Abi.Funs",
+}
+
+canonical = {}  # name -> (namespace, shape)
+home = {}  # name -> directory of its canonical declaration
+for directory, files, namespace in SOURCES:
+    for filename in files:
+        path = core / directory / filename
+        if not path.exists():
+            continue
+        for chunk in chunks(path.read_text()):
+            for name in declaration.findall(chunk):
+                if name not in canonical:
+                    canonical[name] = (namespace, shape(chunk, name))
+                    home[name] = directory
+
+
+def split_file(path):
+    text = path.read_text()
+    header, body = text.split("\nnamespace " + NAMESPACE + "\n", 1)
+    if not body.endswith("end " + NAMESPACE + "\n"):
+        raise SystemExit(f"{path.name}: unexpected namespace boundary")
+    return header, body.removesuffix("end " + NAMESPACE + "\n")
+
+
+template = generated / "FunsExternal_Template.lean"
+externals = set(re.findall(r"^axiom\s+([^\s:{(]+)", template.read_text(), re.M)) if template.exists() else set()
+model = core / SLICE_DIR / "FunsExternal.lean"
+implemented = set(declaration.findall(model.read_text())) if model.exists() else set()
+if externals != implemented:
+    raise SystemExit(
+        f"{SLICE_DIR} externals: generated " + ", ".join(sorted(externals))
+        + " but FunsExternal.lean defines " + ", ".join(sorted(implemented))
+    )
+
+used = set()
+outputs = {}
+for filename in ("Types.lean", "Funs.lean"):
+    header, body = split_file(generated / filename)
+    kept = []
+    for chunk in chunks(body):
+        names = declaration.findall(chunk)
+        if filename == "Types.lean" and names and all(n in canonical for n in names):
+            for n in names:
+                ns, canon = canonical[n]
+                if canon != shape(chunk, n):
+                    raise SystemExit(f"{SLICE_DIR} type {n} differs from its canonical translation in {ns}")
+            continue
+        if any(n in canonical for n in names):
+            raise SystemExit(f"{SLICE_DIR} declaration group mixes canonical and fresh symbols: {names}")
+        # Do not qualify the declared names themselves nor the opaque stage calls.
+        protected = set(names) | externals
+        def repl(m, protected=protected):
+            name = m.group(0)
+            if name in protected:
+                return name
+            if name in canonical:
+                used.add(home[name])
+                return canonical[name][0] + "." + name
+            return name
+        chunk = re.sub(r"(?<![\w.«])[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*", repl, chunk)
+        kept.append("\n".join(line.rstrip() for line in chunk.rstrip().splitlines()))
+    if filename == "Funs.lean":
+        if model.exists():
+            header = header.replace(
+                f"public import BeamcCore.{SLICE_DIR}.Types\n",
+                f"public import BeamcCore.{SLICE_DIR}.Types\npublic import BeamcCore.{SLICE_DIR}.FunsExternal\n",
+            )
+    outputs[filename] = (header, kept)
+
+# The Types module imports the canonical slices whose types the slice uses; a slice with a
+# hand-written `FunsExternal.lean` imports what that model needs itself.
+types_header, types_kept = outputs["Types.lean"]
+outputs["Types.lean"] = (
+    types_header.replace(
+        "public import Aeneas\n",
+        "".join(f"public import {IMPORTS[d]}\n" for d in sorted(used)) or "public import Aeneas\n",
+    ),
+    types_kept,
+)
+for filename, (header, kept) in outputs.items():
+    (destination / filename).write_text(
+        header.rstrip() + "\n\nnamespace " + NAMESPACE + "\n\n"
+        + "\n\n".join(kept) + ("\n\n" if kept else "") + "end " + NAMESPACE + "\n"
+    )

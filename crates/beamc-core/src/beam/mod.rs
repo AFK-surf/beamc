@@ -1187,6 +1187,16 @@ fn to_vec(d: Option<&[u8]>) -> Vec<u8> {
     v
 }
 
+/// Take the `Attr` and `CInf` chunks out of a decoded module (`compile_program` keeps them for
+/// module reflection; nothing after decoding reads them from the module): the module afterwards
+/// has both chunks empty and is otherwise unchanged (`proofs/BeamcProofs/Frontend/StripReflection.lean`).
+#[allow(clippy::mem_replace_with_default)]
+pub fn take_reflection_chunks(module: &mut BeamModule) -> (Vec<u8>, Vec<u8>) {
+    let attr = core::mem::replace(&mut module.attr_chunk, Vec::new());
+    let cinf = core::mem::replace(&mut module.cinf_chunk, Vec::new());
+    (attr, cinf)
+}
+
 /// Decode an OTP 29 `.beam` IFF file into a validated `BeamModule`.
 pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     let chunks = split_chunks(bytes)?;
