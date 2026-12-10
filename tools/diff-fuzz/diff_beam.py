@@ -1214,6 +1214,8 @@ def main():
                 print("  NEW 3-WAY MISMATCH:", json.dumps({k: v for k, v in m.items() if k != "src"}))
             if gone:
                 print(f"  RECORDED BUT NOT REPRODUCED (fixed, skipped or changed): {gone}")
+                print(f"  a spec fix shrinks the list in the same PR: rerun with "
+                      f"--write-known {args.known}, keep the labels of the entries that remain")
             if coverage:
                 print(f"  COVERAGE CHANGED: executed {three_way_executed} (recorded {counts['executed']}), "
                       f"skipped {two_way_skipped_by_bridge} (recorded {counts['skipped']})")

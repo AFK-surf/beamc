@@ -192,8 +192,12 @@ def main():
         for r in new:
             print("NEW\t" + "\t".join(r), file=sys.stderr)
         if fixed:
-            print(f"FIXED (now agree with OTP; drop from the known list): {' '.join(fixed)}",
-                  file=sys.stderr)
+            # A spec fix that makes cases agree with OTP shrinks the known list in the same
+            # PR (the list only shrinks). Print the exact command that does it.
+            pattern = "|".join(fixed)
+            print(f"FIXED (now agree with OTP; drop from the known list): {' '.join(fixed)}\n"
+                  f"  remove them in this PR:  grep -vP '^({pattern})\\t' {a.known} > {a.known}.new "
+                  f"&& mv {a.known}.new {a.known}", file=sys.stderr)
         print(f"specfuzz: {len(rows)} spec disagreements, {len(new)} new or changed, "
               f"{len(fixed)} fixed", file=sys.stderr)
         status = 1 if new or fixed else 0
