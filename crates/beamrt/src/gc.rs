@@ -2086,7 +2086,11 @@ fn collect_inner(
         pterm::request_reap();
     }
 
-    if (needs_old_rescan || p.heap_free() < need) && retries < 2 {
+    // A pass that spilled sized its to-space from a stale estimate and leaves the young heap
+    // full, whatever its caller asked for: retry it even for `need == 0` (collections at call
+    // safepoints, at suspension and when idle), or the next allocation collects again at once
+    // and promotes the spilled survivors into a newly allocated old generation.
+    if (needs_old_rescan || p.heap_free() < need || spill_words > 0) && retries < 2 {
         // A promotion may leave an old-to-young edge. Fullsweep before exposing the
         // resulting heap to another minor collection, which does not scan old parents.
         // If pass 0 was already major, stay major; when `!major && !needs_old_rescan`,
@@ -2571,6 +2575,22 @@ mod mailbox_collection_tests {
             t = t.tail();
         }
         assert!(t.is_nil());
+    }
+
+    /// A collection asked for no words (as at a call safepoint) whose to-space, sized from a
+    /// stale estimate, spills its survivors still retries: it leaves every survivor in the
+    /// young heap with room to spare, and builds no old generation for them.
+    #[test]
+    fn a_need_zero_collection_that_spills_retries() {
+        let mut p = test_process();
+        let cells: Vec<Eterm> = (0..3_000).map(Eterm::small).collect();
+        let list = heap::make_list(&mut p, &cells);
+        p.roots.push(list);
+        collect(&mut p, 0, false);
+        assert!(p.heap.survivors.is_empty(), "the spilled survivors were repacked");
+        assert!(p.heap.old.is_none(), "no old generation was built");
+        assert!(p.heap_free() > 0);
+        assert_eq!(p.roots[0].proper_list_len(), Some(3_000));
     }
 
     /// When even the exact-size space cannot be allocated the process is killed with its
