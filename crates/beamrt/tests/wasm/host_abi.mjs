@@ -305,7 +305,11 @@ for (let steps = 0; exitCode === undefined; ++steps) {
 assert.equal(exitCode, 0);
 assert.equal(wasm.beamrt_wasm_exit_code(), 0);
 for (const name of ['ctl', 'exit:0', 'exit:1']) assert.equal(closes(name).length, 0, name);
-assert.equal(events.filter(([kind]) => kind === 'closed').length, 16);
+assert.equal(events.filter(([kind]) => kind === 'closed').length, 17);
+// The program exited after its last process's queued frames, and the close behind them.
+assert.deepEqual(commands('busy:last').map(([, , payload]) => payload[0]), [1, 2, 3, 4]);
+assert.equal(closes('busy:last').length, 1);
+assert(events.some(([kind, port]) => kind === 'busy' && port === ports.get('busy:last')), 'busy:last was busy');
 assert(busyReturns > 0 && moreWorkWhileQueued > 0);
 assert.equal(wasm.beamrt_wasm_port_exit(ports.get('ctl'), 0), HOST_ERROR, 'after exit');
 assert.equal(wasm.beamrt_wasm_abi_version(), HOST_ABI_VERSION, 'the guard survived');

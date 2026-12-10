@@ -122,7 +122,9 @@ wait, `step` reports `MORE_WORK`, not `IDLE`: call it again from a new macrotask
 lets the host drain its output first. Closing the port drops the queue; a waiting
 `port_command` raises `badarg`. An owner that exits with packets of its own queued leaves the
 port open until they are sent, then the port closes: what the host delivers to it meanwhile is
-accepted and dropped.
+accepted and dropped. When the last process ends normally, `step` keeps reporting `MORE_WORK`
+until the queued packets (and the closes behind them) are sent, and only then `EXITED`; a
+`halt` exits at once and drops them.
 
 - Return `HOST_BUSY` only when the step's own budget is spent, never to the first
   `port_command` of a step: then every step sends at least one packet, and senders cannot wait

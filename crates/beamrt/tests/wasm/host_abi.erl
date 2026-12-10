@@ -3,6 +3,9 @@
 -module(host_abi).
 -export([main/0, wasi/0, owner/1]).
 
+-define(SENDERS, 128).
+-define(FRAME_BYTES, 32768).
+
 main() ->
     env_seeded_before_init(),
     Ctl = erlang:open_port({host, "ctl"}, [binary]),
@@ -23,6 +26,17 @@ main() ->
     ctl_send(Ctl, <<"done">>),
     receive {'DOWN', Ref, port, Ctl, normal} -> ok end,
     [] = erlang:ports(),
+    last_frames().
+
+%% The last process ends with frames queued at a busy port: the program exits only after the
+%% host took all four and the close of the port its exit brings.
+last_frames() ->
+    P = open("busy:last"),
+    [F1, F2, F3, F4] = [<<I, 0:(?FRAME_BYTES * 8)>> || I <- [1, 2, 3, 4]],
+    P ! {self(), {command, F1}},
+    P ! {self(), {command, F2}},
+    P ! {self(), {command, F3}},
+    P ! {self(), {command, F4}},
     ok.
 
 %% WASI uses its own environ and random_get.
@@ -155,8 +169,6 @@ host_exits(Ctl) ->
 %% a step (never to its first command of a step). 128 senders each send a 32 KiB first
 %% frame and a short second one in the same step: every frame arrives, without `eio`, each
 %% sender's in order, and the host checks that no step was idle while a frame waited.
--define(SENDERS, 128).
--define(FRAME_BYTES, 32768).
 
 busy_senders(Ctl, How) ->
     Self = self(),
