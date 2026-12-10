@@ -14,7 +14,10 @@ which re-polls the runtime as the scheduler does. Processes are started at expor
 (`NativeModel.boot`); one spawned with a closure is not covered (`BOOT-CLOSURE`). Everything
 outside the process (other processes, message arrival, links, ETS) is the trusted oracle
 `Runtime` (TCB item `TCB-ORACLE`), and the native model's message events must agree with it
-(`NativeModel.Coherent`, an explicit premise).
+(`NativeModel.Coherent`, an explicit premise). The conclusion covers only builds in which the
+translation validators it relies on actually ran: a validator that is off by default (today
+`verify_encoded`, V1.7a: `--verify-encoded`) leaves the default build outside it
+(`SCOPE-VERIFY-*`, printed by `top-obligations.sh`).
 
 * **Compiler**: the hypothesis is that the production driver turned the raw module bytes into the
   loaded image `obj` (`Production.driver … = some obj`). The unextracted production functions

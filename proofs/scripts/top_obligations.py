@@ -12,7 +12,7 @@ Run through `proofs/scripts/top-obligations.sh`. Two parts:
 
 2. Layered count of open items (the scoreboard number). Lean fields are expanded where one field
    stands for many items; rows marked `non-mechanical` come from the explicit lists below
-   (agreed with the lead, 2026-12-10), not from Lean.
+   (agreed across the lines), not from Lean.
 """
 import re
 import sys
@@ -40,7 +40,7 @@ OPTIMIZER_ITEMS = (
 )
 
 
-# OPT-EXT (rule R8, lead / V5 2026-12-10): production optimizer pass theorems whose closed form covers
+# OPT-EXT (rule R8): production optimizer pass theorems whose closed form covers
 # only reference programs (no `FullSsa.Block.ext` row, no saved protected call). Weight = number of rows.
 # Paths are under proofs/BeamcProofs/; each row cites the line of the restricting statement or definition.
 #   [SA]  StateAgreement premise (ProgramSimulation FrameAgreement / ContinuationAgreement.plain)
@@ -85,13 +85,22 @@ DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
     "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
 ]
+# Scope: one row per translation validator the conclusion relies on that does not run in a default
+# build. The conclusion covers only builds in which it ran. A row is deleted when the
+# validator is on by default and covers the cache path; it goes on by default once its cost is
+# within budget (cold build <= 7 %) or the project owner decides so. Same class, to be added when they
+# land if off by default: Route B (an off-by-default validation beyond --strict-opt-verify's
+# keep-input fallback, which is inside the theorem) and V2 verify_selection.
+SCOPE_VERIFY = [
+    "SCOPE-VERIFY-ENCODED (B2): verify_encoded (V1.7a) is off by default (--verify-encoded / BEAMC_VERIFY_ENCODED=1; README R-CACHE-0); with it on, cache hits for encoded code are not used until V1.7b covers the cache path",
+]
 # Spec / production mismatches found by the lines (non-mechanical): the Lean semantics disagrees
 # with what production does; each closes by changing the spec or by an invariant every pass keeps.
 SPEC_MISMATCH = [
-    "I64-UNCHECKED (Front C spec + Front K optimizer facts; lead 05:06): I64 Add/Sub/Mul without an overflow exit (overflow: None) wrap in production Mach (mach.rs:3851) but CoreToFullSsa lowers them to checkedI64 raising badarith; only fold introduces them (facts::arith_proven_small) and nothing keeps 'no overflow' through licm (speculated) or dce/rewrite (deleted). Close by making the spec semantics agree (wrapping and pure) or by a no-overflow invariant every pass preserves",
+    "I64-UNCHECKED (Front C spec + Front K optimizer facts): I64 Add/Sub/Mul without an overflow exit (overflow: None) wrap in production Mach (mach.rs:3851) but CoreToFullSsa lowers them to checkedI64 raising badarith; only fold introduces them (facts::arith_proven_small) and nothing keeps 'no overflow' through licm (speculated) or dce/rewrite (deleted). Close by making the spec semantics agree (wrapping and pure) or by a no-overflow invariant every pass preserves",
 ]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
-# Weights (rule R8, lead 02:39): a field that merged several earlier items carries their number,
+# Weights (rule R8): a field that merged several earlier items carries their number,
 # so merging never lowers OPEN TOTAL; once its owner splits it into sub-tasks the weight becomes
 # that count (raised or lowered only by the owner's PR, with the reason). Fields not listed weigh 1.
 # lowHop (C2): one entry per open sub-task; a PR that discharges one deletes its line.
@@ -105,16 +114,16 @@ LOWHOP_OPEN = [
     "L6b literal_placement::sink unfolding (review of #940/#944): split `sink input = ok output` into its extracted plan/apply_moves case (has_large_pool = true, covered by apply_moves_stage) and the small-pool identity case (has_large_pool = false => plan empty => apply_moves identity); plus the model <-> extraction equation LowerRtPlacement.rebuildHeapChecks = extracted lower_rt.rebuild_heap_checks (removable by extraction)",
 ]
 WEIGHTS = {
-    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition after 06:30"),
-    "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6 (02:07), open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
-    "simulates": (9, "owner decomposition: V2 (03:05) G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec*, L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
+    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending"),
+    "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6, open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
+    "simulates": (9, "owner decomposition: V2 G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec*, L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
 }
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
 OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
 
 LARGE = {
     "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3, L5 discharged); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
-    "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (after 06:30)",
+    "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (pending)",
 }
 META_REMOVABLE = [
     ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90"),
@@ -122,7 +131,7 @@ META_REMOVABLE = [
     ("META-REFLECT", "stripReflection is ModuleReflection::from_module's effect on the module (take Attr / CInf)"),
     ("META-IMAGE", "an Image is a CompiledProgram as loaded: text with relocations applied, tables by address"),
 ]
-# ASSUMED-DRIVER (lead 04:17): assertions about driver code that is not extracted. Each has a
+# ASSUMED-DRIVER: assertions about driver code that is not extracted. Each has a
 # constructive argument and tests but no Lean proof; it is neither an open formal obligation nor
 # permanently trusted. Every entry says what would have to be extracted to prove it. Moving an
 # item here from OPEN TOTAL is not proof progress: reports give all three numbers.
@@ -293,6 +302,7 @@ def main(obligations_file):
          "non-mechanical, rows with file:line"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
+        ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
@@ -332,6 +342,9 @@ def main(obligations_file):
     print("  " + LIFT_BRIDGE)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
+        print("    " + p)
+    print("  SCOPE-VERIFY items:")
+    for p in SCOPE_VERIFY:
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
