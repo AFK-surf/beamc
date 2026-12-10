@@ -145,9 +145,9 @@ interface WasmExports {
  * WebAssembly.RuntimeError.
  */
 /**
- * The runtime ended the instance because one of its own invariants failed
- * (FATAL_INTERNAL_ERROR): a deterministic defect of the runtime, not of the guest or the
- * load. Retrying the same work fails the same way.
+ * The runtime ended the instance on an internal error (FATAL_INTERNAL_ERROR): one of its own
+ * checks failed, or the runtime panicked (then `requested` is 0). A defect of the runtime,
+ * not of the guest or the load: not something to retry as a matter of course.
  */
 export class RuntimeInternalError extends Error {
   readonly reason = 'internal' as const;
@@ -159,7 +159,7 @@ export class RuntimeInternalError extends Error {
     readonly memory: number,
     options?: { cause?: unknown },
   ) {
-    super(`the beamc runtime failed an internal check: ${requested} bytes needed, ${memory} bytes of linear memory`, options);
+    super(`the beamc runtime ended on an internal error (a failed check or a panic): ${requested} bytes needed, ${memory} bytes of linear memory`, options);
     this.name = 'RuntimeInternalError';
   }
 }
@@ -577,10 +577,15 @@ class ReactorCore<Env> implements Reactor<Env> {
         new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
         at += bytes.length;
       });
-      return wasm.beamrt_wasm_init_argv(desc, strings.length, ptr);
-    } finally {
+    } catch (error) {
       wasm.beamrt_wasm_free(ptr, size);
+      throw error;
     }
+    // If this throws, the instance is done: no export but beamrt_wasm_fatal may be called
+    // afterwards, so the buffer is not freed (the instance is dropped anyway).
+    const status = wasm.beamrt_wasm_init_argv(desc, strings.length, ptr);
+    wasm.beamrt_wasm_free(ptr, size);
+    return status;
   }
 
   get state(): ReactorState {

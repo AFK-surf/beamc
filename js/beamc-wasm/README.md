@@ -84,8 +84,9 @@ and `onFatal` runs. Failure is fail-stop: the instance is not resumed, and a new
 on. When the guest ran out of memory, a runtime that says so before it traps (the optional
 `beamrt_wasm_fatal` export, read after any export throws) makes the error a `GuestOutOfMemory`
 (`reason: 'enomem'`, with the bytes `requested` and the linear `memory` size); a runtime that
-failed one of its own checks (`FatalBlock` kind 2) makes it a `RuntimeInternalError`
-(`reason: 'internal'`), a deterministic runtime defect; any other trap stays a
+failed one of its own checks or panicked (`FatalBlock` kind 2) makes it a
+`RuntimeInternalError` (`reason: 'internal'`), a runtime defect; a trap without a valid
+fatal block (code outside the Rust runtime, a program linked before the export) stays a
 `WebAssembly.RuntimeError`. The same happens when the host cannot hand data over:
 `beamrt_wasm_alloc` returning 0 for a packet, an environment variable or `argv`, at the exact
 size after a larger reused buffer did not fit, means the instance's memory cannot take it, and
@@ -589,6 +590,41 @@ of acceptors. A request is `#{port, method, url, headers, body}`, where `body` i
 | Node | `http.createServer(toNodeListener(req => ingress.handle(req)))`: request bodies stream as the guest grants credit, responses as the socket drains. A handler that answers before reading the whole body still reaches the client: the rest is read and discarded. `CONNECT` and `TRACE` answer 405. The guest's URL is the Host header's origin with the target's path and query (`requestUrl`): a Host that is not host[:port], a target that is not origin-form or `http(s)://` absolute-form (`OPTIONS *` is not supported), a character outside visible ASCII, a `\` or `#`, or a `.` or `..` segment answer 400. |
 | Bun | `Bun.serve({ fetch: req => ingress.handle(req), maxRequestBodySize })`: Bun refuses request bodies over 128 MB unless `maxRequestBodySize` is raised. |
 
+### The request URL the guest sees
+
+On Bun and Workers the platform builds `request.url`; on Node, `node:http` gives only the raw
+request target, and `toNodeListener` builds the URL with `requestUrl` (rules in the Node row
+above, and `test/request-url.mjs`). It refuses dot segments (`.`, `..`, `%2e`) and `\` instead
+of normalizing them, because the platforms themselves disagree there, and a refusal is the
+conservative common ground. In what we observed with a local workerd 2026-12-07 (not
+Cloudflare's network), Bun builds the URL the WHATWG way (`/a/../admin` becomes `/admin`,
+`/a\b` becomes `/a/b`, the host is lower-cased), while workerd does not normalize an
+origin-form target (`/a/../admin` and `/a\b` stay as they came) and does not check the Host
+header (`EXAMPLE.com` stays upper-case, and a Host with `/` or `#` ends up in the URL).
+
+Measured once, locally, by sending the 72 request targets and Host headers of
+`test/request-url.mjs` raw to `Bun.serve` (Bun 1.4.4) and to a Worker (workerd 2026-12-07)
+that echo `request.url`. Bun and workerd give exactly the same answer on 34 of 72, or on 38
+if two different refusals (505 and 400, say) count as the same. All three of Bun, workerd and
+a candidate implementation (WHATWG `new URL` of Host and target, with our Host check,
+absolute-form handling and the check that the host is unchanged) agree on 29. Examples of
+each kind of difference:
+
+| Input | Bun | workerd | Node (`requestUrl`) |
+| --- | --- | --- | --- |
+| `/a/../admin` | `http://h:1/admin` | `http://h:1/a/../admin` | 400 |
+| `/\x` | `http://h:1//x` | `http://h:1/\x` | 400 |
+| Host `0x7f.1:8` | `http://127.0.0.1:8/x` | `http://0x7f.1:8/x` | `http://127.0.0.1:8/x` |
+| `/x?a='b'` | `http://h:1/x?a=%27b%27` | `http://h:1/x?a='b'` | `http://h:1/x?a=%27b%27` |
+| Host `h/admin#` | `/x` (not absolute) | `http://h/admin#/x` | 400 |
+| `http://user@other/x` | `http://h:1/x` | `http://h:1/x` | 400 |
+| `/a b` (a space or a tab) | 505 | 400 | 400 |
+| `*`, `ftp://other/x` | 400 | `http://h:1*`, `http://h:1/x` | 400 |
+
+An application that routes or authorizes on `request.url` should therefore normalize the path
+itself: with the local workerd we measured, it got an origin-form target unnormalized and the
+Host header unchecked in the URL. We have not measured Cloudflare's network.
+
 The recommended Workers deployment is a thin stateless Worker in front of a Durable Object:
 
 ```js
@@ -618,7 +654,7 @@ A failed VM aborts its object, whether it failed while starting or later, with a
 | Reason | When | Retry? |
 | --- | --- | --- |
 | `beamc: enomem: <requested> <memory>` | The guest ran out of memory (`GuestOutOfMemory`). | Yes: a fresh object starts empty. |
-| `beamc: internal: <requested> <memory>` | The runtime failed an internal check (`RuntimeInternalError`, `FatalBlock` kind 2): a deterministic runtime defect. | No: the same work fails the same way. |
+| `beamc: internal: <requested> <memory>` | The runtime failed an internal check or panicked (`RuntimeInternalError`, `FatalBlock` kind 2; `requested` is 0 for a panic): a runtime defect. | No: report it; a check that failed fails the same way again. |
 | `beamc: trap: <message>` | Any other failure: an unknown trap, a failed start. | Yes. |
 
 The ingress driver still answers every request in flight 503 with `retry-after`, whichever the

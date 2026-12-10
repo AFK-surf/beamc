@@ -131,6 +131,13 @@ native): binarytrees `96474a073583c8a7` / `922173dfcacd6598`, fannkuchredux
 `1f37a7eb10c7668d` / `b5fad82061b80bf2`, pidigits `d9c92977dc7f1773` /
 `3a6bce7629628361`, spectralnorm `e0db681965ff81bd` / `394bcd931041f5f8`.
 
+This table reports only the artifacts of code generation at `8848429`. #981 also lists one
+later run, at `e66ff08` on a heavily loaded machine (geometric mean 1.622x, noted there as
+not representative). The table does not show the performance of the current main. binarytrees was measured at N=17, while the script's
+large input for it is now 18 (the first row of `TASKS` in
+`scripts/bench-wasm-symmetric.py`, which has no option for N): reproducing that row needs
+N=17 set there.
+
 ### Programs above 1.43x
 
 - **nbody**: about 40% of the gap is the check that a term is a boxed float
