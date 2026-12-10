@@ -34,6 +34,29 @@ open BeamcProofs.Opt.Extracted
 
 variable {World : Type}
 
+/-- The ops `ENCODE` speaks about: those whose meaning is a straight-line machine-state effect
+modelled by `effOp`. Excluded, and accounted for elsewhere in `top-obligations.sh`:
+* control (`Label`, `Jmp`, `Jcc`): their production bytes come after branch relaxation and
+  pair fusion, and their meaning is a control transfer;
+* calls, runtime calls, frames, returns and traps (`CallFunc`, `CallRt`, `TailJmpFunc`,
+  `GrowStack`, `FrameEnter`, `FrameExit`, `Ret`, `Trap`, `CallInd`, `TailJmpInd`): their meaning
+  is part of the Mach event semantics `MachEv` (G1) in `BACKEND-COMPOSE`;
+* data ops `effOp` does not model yet (`DivRem`, `LeaSym`, `PrimDesc`, `LoadIdx`, `FloatNeg`,
+  `FloatCmp`): `effOp` is the identity on them (`effOp_of_not_effectOp`), so `ENCODE` over them
+  would hold vacuously (an empty byte span at a freely chosen `opAddr` meets it) and hide that
+  their bytes are not covered. All excluded ops are counted by `top-obligations.sh`. -/
+def EffectOp : beamc_core.mach.MachOp → Prop
+  | .MovRR .. | .MovRI .. | .Load .. | .Store .. | .Lea .. | .AluRR .. | .AluRI .. | .MulOvf ..
+  | .Shift .. | .Bswap .. | .RorRI .. | .FloatBin .. | .FloatSqrt .. | .IntToFloat ..
+  | .FloatToInt .. | .CmpRR .. | .CmpRI .. | .SetCC .. => True
+  | _ => False
+
+/-- `EffectOp` is exactly where `effOp` is not the identity's default case: every other op has
+the identity effect. -/
+theorem effOp_of_not_effectOp {op : beamc_core.mach.MachOp} (h : ¬ EffectOp op) : effOp op = id := by
+  funext m
+  cases op <;> first | rfl | exact absurd trivial h
+
 /-- The pieces of the SSA → Mach → bytes hop that can be stated today on the extracted
 `lower_rt` / `mach` outputs and the encoder's image. `block code pc op` says the bytes at `pc`
 implement the straight-line effect of `op` (`BlockX86` / `BlockA64` of `effOp op`); its
@@ -102,12 +125,12 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [W] Address in the image of op `k` of function `i`. -/
   opAddr : Nat → Nat → Nat
   /-- [G] `ENCODE` (B2 `verify_encoded` Lean soundness V1.9, opaque-instruction count to 0; the
-  per-op ISA lemmas of Front B V1.x): the bytes at the address of every straight-line op the
-  selector produced implement it. No fragment predicate: an op whose `block` lemma does not
-  exist yet keeps this open. Control, call and runtime ops are part of `MachEv` (G1) inside
-  `BACKEND-COMPOSE`. -/
+  per-op ISA lemmas of Front B V1.x): the bytes at the address of every effect op (`EffectOp`)
+  the selector produced implement it. No fragment predicate: an op whose `block` lemma does not
+  exist yet keeps this open. Control, call, runtime and frame ops are part of `MachEv` (G1)
+  inside `BACKEND-COMPOSE`; data ops without an `effOp` meaning are counted apart. -/
   encodedOps : ∀ i f k op, st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
-    Straight op → block img.text (opAddr i k) op
+    EffectOp op → block img.text (opAddr i k) op
   /-- [G] `REDS-SITE` (Front B / B2): every reduction-check site recorded in the image decodes as
   the check sequence at every native state reachable from a booted state, so the event semantics
   never blocks there. Consumed only through `BACKEND-COMPOSE` (its `progress` deliverable): the
