@@ -6,6 +6,9 @@ Lean 4.36 proofs about Aeneas-extracted models of `crates/beamc-core`.
 bash proofs/scripts/setup-aeneas.sh   # once: Aeneas/Charon + Aeneas .olean + Mathlib cache (idempotent)
 bash proofs/scripts/extract.sh        # regenerate proofs/BeamcCore/** (charon + aeneas, per slice)
 bash proofs/scripts/extract.sh --check
+# Aeneas outputs are cached by input digest in ~/.cache/beamc-aeneas-out (a few tens of MB per
+# full extraction, entries unused for 14 days dropped): after main moves, only slices whose
+# extracted Rust changed run Aeneas again. AENEAS_OUTPUT_CACHE= disables it; --check never uses it.
 cd proofs && lake build BeamcProofs.Abi   # one module (incremental, seconds when unchanged)
 cd proofs && lake build BeamcProofs     # default target: import closure of BeamcProofs.Top
 cd proofs && lake build BeamcProofsExtra   # every other module (station health check)

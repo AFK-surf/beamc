@@ -12,6 +12,9 @@
 #   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
+# Aeneas outputs are cached by input digest (`aeneas-normalize.sh`; ~/.cache/beamc-aeneas-out,
+# `AENEAS_OUTPUT_CACHE=` turns it off); `--check` never uses the cache.
+#
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
 # in seconds instead of translating the whole crate), translated by
 # `aeneas -backend lean -split-files` into `proofs/BeamcCore/<Slice>/{Types,Funs}.lean`.
@@ -40,13 +43,15 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1 ;;
     --slice) shift; SLICES+=("$1") ;;
     --slice=*) SLICES+=("${1#--slice=}") ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "extract.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
 done
 ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect orch)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
+# A check regenerates from scratch: it must not depend on a shared, mutable output cache.
+if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
 

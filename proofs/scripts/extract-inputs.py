@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Digests of the extraction inputs (`proofs/BeamcCore/extract-inputs.json`).
 
-An Aeneas run reads exactly one `.llbc` file (Charon's output) plus its own version and flags,
-so the digest of those three is the input of a generated model. The `.llbc` is normalized
-first: the embedded copies of the Rust source files and every source position are dropped, so
-moving lines or editing code outside the extracted call graph does not change the digest,
-while any change to an extracted item does.
+An Aeneas run reads exactly one `.llbc` file (Charon's output) plus its own binary and flags,
+and its Lean output is then post-processed by `aeneas-normalize.sh`. The digest covers all of
+it: the normalized `.llbc`, the Aeneas binary (sha256) and version, the flags except `-dest`,
+and the contents of `aeneas-normalize.sh` and of this file. The `.llbc` is normalized first:
+the embedded copies of the Rust source files are dropped, and every Charon source span
+(`{file_id, beg, end}`) keeps its file name but loses its line and column numbers (the generated
+Lean keeps `Source: '<file>'` and drops the line numbers likewise). Moving lines or editing code
+outside the extracted call graph does not change the digest; changing an extracted item, or
+moving it to another file, does.
 
-    extract-inputs.py digest <llbc> <aeneas version> -- <aeneas args...>
+    extract-inputs.py digest <llbc> <aeneas binary> -- <aeneas args...>
         print "<slice>/<llbc name> <digest>" ($EXTRACT_SLICE names the slice)
     extract-inputs.py update <manifest> <log> <slice...>
         replace the manifest rows of the given slices with the ones in <log>
@@ -17,26 +21,42 @@ while any change to an extracted item does.
 import hashlib
 import json
 import os
+import subprocess
 import sys
 
 
-def normalize(node):
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def normalize(node, files):
     if isinstance(node, dict):
-        if 'beg' in node and 'end' in node:
-            return None  # a source position
-        return {k: normalize(v) for k, v in node.items() if k not in ('span', 'spans')}
+        if set(node) == {'file_id', 'beg', 'end'}:  # a Charon RawSpan
+            return {'file': files.get(node['file_id'], node['file_id'])}
+        return {k: normalize(v, files) for k, v in node.items()}
     if isinstance(node, list):
-        return [normalize(v) for v in node]
+        return [normalize(v, files) for v in node]
     return node
 
 
-def digest(llbc, version, args):
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def digest(llbc, aeneas, args):
     with open(llbc, 'rb') as f:
         data = json.load(f)
-    data.get('translated', {}).pop('files', None)
+    translated = data.get('translated', {})
+    files = {f['id']: json.dumps(f['name'], sort_keys=True) for f in translated.pop('files', [])}
     h = hashlib.sha256()
-    h.update(json.dumps(normalize(data), sort_keys=True, separators=(',', ':')).encode())
-    h.update(b'\0aeneas ' + version.encode())
+    h.update(json.dumps(normalize(data, files), sort_keys=True, separators=(',', ':')).encode())
+    version = subprocess.run([aeneas, '-version'], capture_output=True, text=True).stdout.strip()
+    h.update(f'\0aeneas {version} {sha256_file(aeneas)}'.encode())
+    for script in ('aeneas-normalize.sh', 'extract-inputs.py'):
+        h.update(f'\0{script} {sha256_file(os.path.join(HERE, script))}'.encode())
     kept, skip = [], False
     for a in args:
         if skip:
@@ -63,10 +83,10 @@ def read_log(path):
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ''
     if cmd == 'digest':
-        llbc, version = sys.argv[2], sys.argv[3]
+        llbc, aeneas = sys.argv[2], sys.argv[3]
         args = sys.argv[sys.argv.index('--') + 1:]
         key = f"{os.environ.get('EXTRACT_SLICE', '?')}/{os.path.basename(llbc)[:-5]}"
-        print(key, digest(llbc, version, args))
+        print(key, digest(llbc, aeneas, args))
         return 0
     if cmd not in ('update', 'check') or len(sys.argv) < 4:
         sys.exit(__doc__)
