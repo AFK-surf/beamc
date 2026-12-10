@@ -18,7 +18,7 @@ import { ingressDriver, type IngressDriver, type IngressOptions } from '../net/i
 import type { TcpConnectOptions, TcpSocket, TcpTransport } from '../net/tcp.js';
 import { isIpLiteral } from '../net/validate.js';
 import type { WsConnection, WsTransport } from '../net/ws.js';
-import { createReactor, type HostDriver, type Reactor, type ReactorOptions } from '../reactor.js';
+import { createReactor, GuestOutOfMemory, RuntimeInternalError, type HostDriver, type Reactor, type ReactorOptions } from '../reactor.js';
 
 function requireModule(source: WasmSource): Promise<WebAssembly.Module> {
   if (!(source instanceof WebAssembly.Module)) {
@@ -103,6 +103,18 @@ export async function handleRequest<Env>(
   return new Response(readable, response);
 }
 
+/**
+ * The reason a failed VM gives ctx.abort(): `beamc: enomem: <requested> <memory>` when the
+ * guest ran out of memory, `beamc: internal: <requested> <memory>` when the runtime failed an
+ * internal check (a runtime defect: not worth retrying), `beamc: trap: <message>` for any
+ * other failure, a failed start included.
+ */
+export function abortReason(error: unknown): string {
+  if (error instanceof GuestOutOfMemory) return `beamc: enomem: ${error.requested} ${error.memory}`;
+  if (error instanceof RuntimeInternalError) return `beamc: internal: ${error.requested} ${error.memory}`;
+  return `beamc: trap: ${error instanceof Error ? error.message : String(error)}`;
+}
+
 interface Instance<Env> {
   reactor: Promise<Reactor<Env>>;
   ingress: IngressDriver;
@@ -131,15 +143,23 @@ export abstract class BeamDurableObject<Env = unknown> extends DurableObject<Env
     const options = this.beamOptions();
     const ingress = ingressDriver(options.ingress);
     const instance: Instance<Env> = { ingress, current: undefined, reactor: undefined! };
+    // One exit for a VM that failed, whether it failed to start or later: fail-stop, and the
+    // platform starts a fresh object. Callers see this reason in the error stub.fetch()
+    // rejects with (README, Durable Object): match its prefix. The user's onFatal cannot
+    // keep it from happening.
+    const fail = (error: unknown) => {
+      try {
+        options.onFatal?.(error);
+      } finally {
+        this.ctx.abort(abortReason(error));
+      }
+    };
     instance.reactor = createReactor<Env>(this.wasm, {
       adapter: workersAdapter(),
       ...options,
       env: this.env,
       drivers: driversFor(ingress, options),
-      onFatal: error => {
-        options.onFatal?.(error);
-        this.ctx.abort(error instanceof Error ? error.message : String(error));
-      },
+      onFatal: fail,
     }).then(reactor => {
       instance.current = reactor;
       reactor.exited.then(
@@ -148,9 +168,8 @@ export abstract class BeamDurableObject<Env = unknown> extends DurableObject<Env
       );
       return reactor;
     });
-    instance.reactor.catch(() => {
-      if (this.#instance === instance) this.#instance = undefined;
-    });
+    // A start that failed fails the same way (ctx.abort may throw: nothing waits on this).
+    instance.reactor.catch(fail).catch(() => undefined);
     return instance;
   }
 

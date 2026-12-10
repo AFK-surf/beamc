@@ -78,8 +78,20 @@ the guest in a new macrotask, so the caller can call `use` before guest code run
 Calls of `deliver`, `setenv` and `PortHandle.exit`/`deliver` made while a step runs (from a
 driver's `admit`, for example) are queued and run in order when the step returns: the runtime
 would reject them as reentrant. A trap, an import that threw or a rejected step puts the reactor
-in `failed`: every port is aborted, `exited` rejects and `onFatal` runs. In a Durable Object,
-call `ctx.abort()` there to get a fresh instance.
+in `failed`: every open port's `signal` aborts and its driver's `closed(handle, 'vm')` runs (a
+driver releases what the port held there, such as an unfinished upload), then `exited` rejects
+and `onFatal` runs. Failure is fail-stop: the instance is not resumed, and a new one is the way
+on. When the guest ran out of memory, a runtime that says so before it traps (the optional
+`beamrt_wasm_fatal` export, read after any export throws) makes the error a `GuestOutOfMemory`
+(`reason: 'enomem'`, with the bytes `requested` and the linear `memory` size); a runtime that
+failed one of its own checks (`FatalBlock` kind 2) makes it a `RuntimeInternalError`
+(`reason: 'internal'`), a deterministic runtime defect; any other trap stays a
+`WebAssembly.RuntimeError`. The same happens when the host cannot hand data over:
+`beamrt_wasm_alloc` returning 0 for a packet, an environment variable or `argv`, at the exact
+size after a larger reused buffer did not fit, means the instance's memory cannot take it, and
+the instance ends with `GuestOutOfMemory` (`requested`: the bytes to hand over). No packet is
+dropped quietly, and no single port fails in its place. In a Durable Object, call `ctx.abort()` there to get a fresh
+instance (`BeamDurableObject` does).
 
 Imports never throw into Wasm. Guest output on fds 1 and 2 is decoded as UTF-8 per fd,
 incrementally, and passed to `stdio(fd, text, end)` as it was written, after each step: chunks,
@@ -172,6 +184,12 @@ CREDIT to the host (`0F`, which drivers count in `HostCredit`) included, is the 
 `exit('normal')` ends the port like an ERTS `driver_exit`: the owner gets no exit signal and
 monitors get `DOWN`. Any other reason is a `driver_failure`: an owner that does not trap exits
 ends with that reason.
+
+`signal.reason` says why the port ended: `portEndOf(port.signal.reason)` gives `{ by: 'guest' }`
+(the guest closed it or its owner ended), `{ by: 'vm' }` (the VM exited, trapped or was
+disposed) or `{ by: 'host', reason }` (`exit` or `fail`). A driver that must answer
+differently, like the ingress driver's 503 when the VM ended and 502 when the handler did,
+decides in its abort listener from this value.
 
 ### Terminal frames
 
@@ -467,9 +485,12 @@ opens a port and sends ACCEPT: that port is a slot, and its term is the request'
 `handle()` gives the request to a free slot of its listener, or waits for one; more than
 `maxPending` (1024) waiting requests, or a wait over `acceptTimeoutMs` (30 s), answer 503. A
 guest handler that ends without a response answers 502, and a request head that does not fit
-one frame 431. `close(reason)` answers every waiting and later request with 503 at once: call
-it when the VM ends (`reactor.exited.then(close, close)`); `handleRequest` and
-`BeamDurableObject` do.
+one frame 431. When the VM ends (exit, trap or disposal), a request whose handler had not
+answered yet gets 503, and `close(reason)` answers every waiting and later request with 503 at
+once: call it when the VM ends (`reactor.exited.then(close, close)`; `handleRequest` and
+`BeamDurableObject` do, and on Node and Bun do it yourself). Every 503 has `retry-after`
+(1 s). A response whose head was sent can only be cut off: its body stream
+errors.
 
 | Direction | Frames |
 | --- | --- |
@@ -558,7 +579,42 @@ export default {
 The VM lives only in memory. When Cloudflare evicts the object, or `ctx.abort()` resets it
 after a failure, the VM and all its processes, ETS tables and timers are gone, and the next
 request starts a fresh one: keep state that must survive in Durable Object storage and
-restore it at start. String vars and secrets in `env` reach the guest as `os:getenv/1`
+restore it at start.
+
+A failed VM aborts its object, whether it failed while starting or later, with a fixed reason
+(`abortReason`):
+
+| Reason | When | Retry? |
+| --- | --- | --- |
+| `beamc: enomem: <requested> <memory>` | The guest ran out of memory (`GuestOutOfMemory`). | Yes: a fresh object starts empty. |
+| `beamc: internal: <requested> <memory>` | The runtime failed an internal check (`RuntimeInternalError`, `FatalBlock` kind 2): a deterministic runtime defect. | No: the same work fails the same way. |
+| `beamc: trap: <message>` | Any other failure: an unknown trap, a failed start. | Yes. |
+
+The ingress driver still answers every request in flight 503 with `retry-after`, whichever the
+reason: the requests themselves did nothing wrong. The `onFatal` option runs first, and its
+throwing does not keep the object from aborting. What the
+calling Worker then sees, measured with workerd 2026-11-29: every `stub.fetch()` in flight on
+that object, and every later one on the same stub, rejects with an `Error` whose `message` is
+that reason and that has `durableObjectReset: true` (and `remote: true` for the calls the
+object was serving); there is no `retryable` flag. A new stub reaches a fresh object. To answer
+503 there instead of an exception:
+
+```js
+export default {
+  async fetch(request, env) {
+    try {
+      return await env.APP.get(env.APP.idFromName('app')).fetch(request);
+    } catch (error) {
+      if (error?.durableObjectReset && String(error.message).startsWith('beamc: ')) {
+        return new Response('try again', { status: 503, headers: { 'retry-after': '1' } });
+      }
+      throw error;
+    }
+  },
+};
+```
+
+String vars and secrets in `env` reach the guest as `os:getenv/1`
 variables. With Wrangler,
 declare the class in `durable_objects.bindings` and a migration, as `examples/wasm-workers`
 does.

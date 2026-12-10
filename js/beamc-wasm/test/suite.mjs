@@ -2,7 +2,7 @@
 // and Bun, run-browser.mjs for Chromium/WebKit/Firefox, run-workerd.mjs for a Worker and a
 // Durable Object) passes the same guest module (test/erlang/js_host_suite.erl) and its
 // platform adapter. Only public package entry points are imported.
-import { createReactor, HOST_REASONS, stdioLines } from '@beamc/wasm';
+import { createReactor, GuestOutOfMemory, HOST_REASONS, stdioLines } from '@beamc/wasm';
 import {
   FrameReader, FrameWriter, errorFrame, finishPort, streamFromGuest,
 } from '@beamc/wasm/protocol';
@@ -281,6 +281,41 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       check(seen.finished === true && !finish.port.isOpen, 'finishPort during a step');
       check(errors.length === 0, `no error reports: ${errors.map(String)}`);
       await exitsWith(reactor, 0);
+    },
+
+    async 'a guest out of memory fails the instance with GuestOutOfMemory'() {
+      // The runtime records why (beamrt_wasm_fatal) before it traps; the suite links with a
+      // 96 MiB memory limit (BEAMC_WASM_MAX_MEMORY).
+      const reactor = await reactorFor('oom', { onFatal: () => undefined });
+      let rejection;
+      try {
+        await reactor.exited;
+      } catch (error) {
+        rejection = error;
+      }
+      check(rejection instanceof GuestOutOfMemory && rejection.reason === 'enomem', `exited rejected with ${rejection}`);
+      check(rejection.requested > 0 && rejection.memory > 48 << 20 && rejection.memory <= 96 << 20,
+        `requested ${rejection.requested}, memory ${rejection.memory}`);
+      check(rejection.cause instanceof WebAssembly.RuntimeError, 'the trap is the cause');
+      check(reactor.state === 'failed', `state ${reactor.state}`);
+    },
+
+    async 'bytes the instance has no memory for end it with GuestOutOfMemory'() {
+      // 97 MiB cannot be staged in a 96 MiB instance, at the doubled size or the exact one.
+      const ctl = ctlDriver();
+      const probe = { names: ['test:probe'], dataOps: [], open() {}, command() {} };
+      const reactor = await reactorFor('trap', { drivers: [ctl, probe], limits: { maxFrameBytes: 128 << 20 }, onFatal: () => undefined });
+      await ctl.expect('trap:armed');
+      check(reactor.deliver(ctl.port.id, new Uint8Array(97 << 20)) === false, 'the delivery failed');
+      let rejection;
+      try {
+        await reactor.exited;
+      } catch (error) {
+        rejection = error;
+      }
+      // beamrt_wasm_alloc answers 0 for both sizes: requested is the bytes to hand over.
+      check(rejection instanceof GuestOutOfMemory && rejection.requested === 97 << 20, `exited rejected with ${rejection}`);
+      check(reactor.state === 'failed' && ctl.port.signal.aborted, 'the instance ended and its ports with it');
     },
 
     async 'a trap fails the instance and aborts its ports'() {
@@ -1129,14 +1164,20 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
         const next = await driver.handle(new Request('http://app/hello'));
         const ms = Date.now() - started;
         vm.dispose();
-        return { first: first?.status, next: next.status, ms };
+        return {
+          first: first?.status, firstRetry: first?.headers.get('retry-after'), next: next.status,
+          nextRetry: next.headers.get('retry-after'), ms,
+        };
       };
       const early = await ended('ingress-exit-early');
-      check(early.next === 503 && early.ms < 2000, `exit before ACCEPT: ${JSON.stringify(early)}`);
+      check(early.next === 503 && early.nextRetry === '1' && early.ms < 2000, `exit before ACCEPT: ${JSON.stringify(early)}`);
+      // The request the VM ended under is unavailable (503, retry-after), not a handler failure.
       const halted = await ended('ingress', '/halt');
-      check(halted.first === 502 && halted.next === 503 && halted.ms < 2000, `exit after ACCEPT: ${JSON.stringify(halted)}`);
+      check(halted.first === 503 && halted.firstRetry === '1' && halted.next === 503 && halted.nextRetry === '1'
+        && halted.ms < 2000, `exit after ACCEPT: ${JSON.stringify(halted)}`);
       const trapped = await ended('ingress', '/trap');
-      check(trapped.first === 502 && trapped.next === 503 && trapped.ms < 2000, `trap: ${JSON.stringify(trapped)}`);
+      check(trapped.first === 503 && trapped.firstRetry === '1' && trapped.next === 503 && trapped.ms < 2000,
+        `trap: ${JSON.stringify(trapped)}`);
 
       // No acceptor on 'limited': three requests wait, the fourth is refused at once.
       const small = ingressDriver({ maxPending: 3, acceptTimeoutMs: 300 });
