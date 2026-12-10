@@ -484,8 +484,7 @@ private def divRem (rem raw : Bool) (process : Process World) : List FullVal →
     if raw then .malformed else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | _ => .malformed
 
-/-- Integer to binary64 conversion as in OTP 29.1.2 `fconv` and
-`erlang:float/1`. Small integers use the C conversion `(double) signed_val`
+/-- Integer to binary64 conversion as in OTP 29.1.2 `fconv`. Small integers use the C conversion `(double) signed_val`
 (`erts/emulator/beam/emu/float_instrs.tab`, `fconv`), which rounds to nearest,
 ties to even. Bignums use `big_to_double` (`erts/emulator/beam/big.c:2412`),
 which rounds the exact integer once to nearest, ties to even, and fails when
@@ -853,7 +852,10 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
       else .failed badarg process
     | none => .failed badarg process
   -- F-B: tuple and record group. `set_tuple_element` relies on
-  -- `beam_validator` for a tuple and an index in range.
+  -- `beam_validator` for a tuple and an index in range. OTP writes the element in
+  -- place; the compiler emits it only on a tuple it has just built and that nothing
+  -- else references yet, so a functional update is observably the same. The beamc
+  -- runtime (`beamrt` `OP_TUPLE_SET_ELEMENT`) copies the tuple, which agrees.
   | .tupleSet index, [.tuple values, value] =>
     if index < values.length then .values [.tuple (values.set index value)] process
     else .malformed
