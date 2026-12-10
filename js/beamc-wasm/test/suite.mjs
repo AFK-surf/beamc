@@ -263,6 +263,15 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
           // Inside beamrt_wasm_step: an immediate call would be rejected as reentrant.
           seen.state = reactor.state;
           reactor.setenv('QUEUED', 'yes');
+          // Invalid variables are refused at the call, during the step too: the caller gets
+          // the RangeError, and nothing is queued that could fail the VM later.
+          for (const [key, value] of [['BAD=NAME', 'x'], ['', 'x'], ['NUL', 'a\0b']]) {
+            try {
+              reactor.setenv(key, value);
+            } catch (error) {
+              if (error instanceof RangeError) seen.refused = (seen.refused ?? 0) + 1;
+            }
+          }
           seen.delivered = reactor.deliver(ctl.port.id, utf8.encode('queued'));
           // A terminal frame then the exit, both queued: the frame must not be dropped.
           seen.finished = finishPort(finish.port, Uint8Array.of(0x83));
@@ -277,6 +286,7 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       ctl.send('go');
       await ctl.expect('queue:ok');
       check(seen.state === 'running', `state during the step was ${seen.state}`);
+      check(seen.refused === 3, `${seen.refused} invalid variables were refused at the call`);
       check(seen.delivered === true, 'a queued delivery reports true');
       check(seen.finished === true && !finish.port.isOpen, 'finishPort during a step');
       check(errors.length === 0, `no error reports: ${errors.map(String)}`);
