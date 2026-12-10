@@ -74,6 +74,15 @@ Lake verifies declaration availability, elaboration, and the actual build.
 | `BeamcProofs/Sim/SsaToMach/GC.lean`, `GCBridge.lean` | **GC roots over `FullSsa`**: `LiveRootFull` (tagged values in `LiveAcross` at each stopped frame), `CoversFull`, `gc_preserves_full` (copying GC preserves every covered root); `checked_stack_maps_full` composes H1 (`labelled_entry_roots`), H3 (`map_safepoints_roots`) and the premises of "GC bridge premises" below. Replaces the reference-`Spec.Ssa` `LiveRoot` / `CheckedStackMaps` / `SafepointRel`. |
 | `BeamcProofs/Top.lean`, `Top/*.lean` | **The end-to-end statement** `compile_program_sound_x86_64` / `compile_program_sound_aarch64`: if the production driver turns the raw `.beam` bytes into the loaded image `obj` (`Production.driver … = some obj`), the native model is coherent with the runtime oracle (`NativeModel.Coherent`) and the source has defined behavior across every block and wake-up (`SafeFrom`), every execution of `obj.text` on the ISA + runtime event semantics refines the decoded BEAM program **under scheduler resumption** (`NativeRefines` against `resumeStep`): one process over its whole life; other processes and message arrival are the trusted `Runtime` oracle (`TCB-ORACLE`). Every hop is an instance of the resumable refinement interface (`Top/Resumable.lean`: `ResumableHop` for lift / optimizer stages / `lower_rt`, `NativeSimulation` for the backend), composed by `resumable_refines_safe`; the remaining instances are the named fields of `EndToEndObligations`. `Top/Witness.lean` checks the conclusion's clauses can hold together for a blocking source. `bash scripts/top-obligations.sh [--axioms]` prints the Lean census and the layered open-item count (`OPEN TOTAL`). |
 
+## Legacy `emit_ops` layout (not consumed by `Top`)
+
+The whole-function `emit_ops` layout (`X86EmitPass` / `A64EmitPass` and the modules listed in
+`legacy-emit-ops.txt`) proves a path production does not take: the driver calls the per-op
+`emit_op` (plus relaxation, pairing and outlining that `encode::verify` re-checks). `BeamcProofs.Top`
+consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` and `EncodedA64` /
+`a64_emit_op_block`. The legacy modules stay for differential fuzzing; do not extend them.
+`FragX86` / `FragA64` are frozen with them; new ops go into `EncodedX86` / `EncodedA64`.
+
 ## Rules
 
 No `sorry`, `admit`, `native_decide`, `bv_decide`, custom `axiom`, `implemented_by`, `#eval`

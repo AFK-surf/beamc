@@ -173,4 +173,44 @@ theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.Op
       · rw [ite_eq_right hlt]; simp [hw, he]
   | _ => exact False.elim (by first | exact hs | exact hf)
 
+/-! ## Ops consumed by `ENCODE`
+
+`FragA64` is frozen for the legacy whole-function `emit_ops` layout (kept for differential
+fuzzing). `EncodedA64` is the set of straight ops with a block lemma for the production per-op
+emitter `emit_op` (the shape `verify_encoded` re-emits); new ops are added here only. The
+`fuse_mov` side condition stays: a fused `MovRR` pair is one of B2's group rules. -/
+
+/-- Straight ops whose `emit_op` words implement them (`a64_emit_op_block`). -/
+def EncodedA64 : mach.MachOp → Prop
+  | .Label _ => True
+  | .MovRR d s => A64Tracked d.val ∧ A64Tracked s.val
+  | .MovRI d _ => A64Reg d.val
+  | .Load t b _ | .Store t b _ => A64Tracked t.val ∧ A64Base b.val
+  | .Lea d b _ => A64Base d.val ∧ A64Base b.val
+  | .AluRR _ d s | .MulOvf d s => A64Reg d.val ∧ A64Reg s.val
+  | .AluRI _ d _ => A64Reg d.val
+  | .Shift _ d _ | .Bswap d _ | .RorRI d _ => A64Reg d.val
+  | .CmpRR a b => A64Reg a.val ∧ A64Reg b.val
+  | .CmpRI a _ => A64Reg a.val
+  | .Jmp _ => True
+  | .FloatBin _ d a b => A64Fpr d.val ∧ A64Fpr a.val ∧ A64Fpr b.val
+  | .FloatSqrt d a => A64Fpr d.val ∧ A64Fpr a.val
+  | .IntToFloat d s => A64Fpr d.val ∧ A64Reg s.val
+  | .FloatToInt d s => A64Reg d.val ∧ A64Fpr s.val
+  | .SetCC c d => A64Reg d.val ∧ MachIntCond c
+  | .Jcc c _ => MachIntCond c
+  | _ => False
+
+/-- The extracted per-op emitter appends words that implement an encoded straight op. -/
+theorem a64_emit_op_block (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState)
+    (ops : Slice mach.MachOp) (i : Std.Usize) (pb : Std.U32) (op : mach.MachOp)
+    (hop : ops.val[i.val]? = some op) (hs : Straight op) (hf : EncodedA64 op)
+    (hnf : ∀ d s next, op = .MovRR d s → ops.val[i.val + 1]? = some next →
+      encode.aarch64.A64Emitter.fuse_mov e d s next = ok (false, e))
+    (h : e.buf.val.length + 20 ≤ U32.max) :
+    ∃ e' ws, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ BlockA64 ws (effOp op) (EffPre op) := by
+  obtain ⟨e', ws, run, bytes, _, block⟩ := emit_op_straight e st ops i pb op hop hs (by cases op <;> exact hf) hnf h
+  exact ⟨e', ws, run, bytes, block⟩
+
 end BeamcProofs.Sim

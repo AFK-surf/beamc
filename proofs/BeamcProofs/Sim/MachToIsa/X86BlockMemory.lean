@@ -9,7 +9,7 @@ open beamc_core BeamcProofs.X86
 
 theorem x86_write_keep {m s} (h : RegsRelX86 m s) (d : Std.U8) (v : BitVec 64)
     (hd : d.val < 16) : RegsRelX86 (m.set d.val v) (s.write (d.bv.setWidth 4) v) :=
-  ⟨x86_write_regs h d v hd, h.cmp, h.mem, h.overflow⟩
+  ⟨x86_write_regs h d v hd, h.cmp, h.mem, h.overflow, h.xflags⟩
 
 private theorem x86_addr_rel {m s} (h : RegsRelX86 m s) (b : Std.U8) (off : Std.I32)
     (hb : b.val < 16) : s.addr (b.bv.setWidth 4) off.bv = m.addr b.val off := by
@@ -31,7 +31,7 @@ theorem x86_store_block {bs r b off} (hr : r.val < 16) (hb : b.val < 16)
       ⟨0, true, [0x89], r.bv.setWidth 4, some (.mem (b.bv.setWidth 4) off.bv), []⟩) :
     BlockX86 bs (effOp (.Store r b off)) := by
   intro code s m hf h _
-  refine ⟨_, x86_run_one hf dec ExecX86.store64, rfl, h.tracked, h.cmp, ?_, h.overflow⟩
+  refine ⟨_, x86_run_one hf dec ExecX86.store64, rfl, h.tracked, h.cmp, ?_, h.overflow, h.xflags⟩
   simp only [effOp, MState.store64, X86St.adv, x86_addr_rel h b off hb, x86_reg4 r hr, h.regs _ hr, h.mem]
 
 theorem xmm_reg4 (r : Std.U8) (hr : X86Fpr r.val) :
@@ -48,7 +48,7 @@ theorem xmm_rel {m s} (h : RegsRelX86 m s) {r : Std.U8} (hr : X86Fpr r.val) :
 
 theorem xmm_write_keep {m s} (h : RegsRelX86 m s) (d : Std.U8) (v : BitVec 64)
     (hd : X86Fpr d.val) : RegsRelX86 (m.set d.val v) (s.writeXmm (d.bv.setWidth 4) v) := by
-  refine ⟨?_, h.cmp, h.mem, h.overflow⟩
+  refine ⟨?_, h.cmp, h.mem, h.overflow, h.xflags⟩
   intro r hr
   simp only [X86St.writeXmm, MState.set, xmm_reg4 d hd]
   by_cases hrd : r = d.val <;> simp [Function.update, hrd, h.tracked r hr]
@@ -69,7 +69,7 @@ theorem x86_store_sd_block {bs r b off} (hr : X86Fpr r.val) (hb : b.val < 16)
       ⟨0xF2, false, [0x0F, 0x11], r.bv.setWidth 4, some (.mem (b.bv.setWidth 4) off.bv), []⟩) :
     BlockX86 bs (effOp (.Store r b off)) := by
   intro code s m hf h _
-  refine ⟨_, x86_run_one hf dec ExecX86.storeSD, rfl, h.tracked, h.cmp, ?_, h.overflow⟩
+  refine ⟨_, x86_run_one hf dec ExecX86.storeSD, rfl, h.tracked, h.cmp, ?_, h.overflow, h.xflags⟩
   simp only [effOp, MState.store64, X86St.adv, x86_addr_rel h b off hb, xmm_rel h hr, h.mem]
 
 theorem x86_lea_block {bs d b off} (hd : d.val < 16) (hb : b.val < 16)
