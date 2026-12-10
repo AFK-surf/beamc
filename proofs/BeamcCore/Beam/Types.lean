@@ -22,7 +22,7 @@ set_option maxRecDepth 2048
 namespace beamc_core
 
 /-- [beamc_core::beam::etf::EtfNode]
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 20:0-61:1
+    Source: 'crates/beamc-core/src/beam/etf.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive beam.etf.EtfNode where
@@ -45,28 +45,28 @@ inductive beam.etf.EtfNode where
   beam.etf.EtfNode
 
 /-- [beamc_core::beam::etf::EtfTerm]
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 64:0-67:1
+    Source: 'crates/beamc-core/src/beam/etf.rs'
     Visibility: public -/
 structure beam.etf.EtfTerm where
   nodes : alloc.vec.Vec beam.etf.EtfNode
   root : Std.U32
 
 /-- [beamc_core::CompileError]
-    Source: 'crates/beamc-core/src/lib.rs', lines 29:0-32:1
+    Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
 structure CompileError where
   stage : Str
   message : String
 
 /-- [beamc_core::beam::etf::EtfReader]
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 73:0-77:1 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 structure beam.etf.EtfReader where
   data : Slice Std.U8
   pos : Std.Usize
   nodes : alloc.vec.Vec beam.etf.EtfNode
 
 /-- [beamc_core::beam::inflate::BitReader]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 39:0-44:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 structure beam.inflate.BitReader where
   data : Slice Std.U8
   pos : Std.Usize
@@ -74,13 +74,13 @@ structure beam.inflate.BitReader where
   bitcnt : Std.U32
 
 /-- [beamc_core::beam::inflate::Huffman]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 80:0-83:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 structure beam.inflate.Huffman where
   count : Array Std.U16 16#usize
   symbol : Array Std.U16 288#usize
 
 /-- [beamc_core::beam::BeamArg]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 122:0-155:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive beam.BeamArg where
@@ -101,21 +101,21 @@ inductive beam.BeamArg where
 | Char : Std.U32 → beam.BeamArg
 
 /-- [beamc_core::beam::BeamInstr]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 158:0-161:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.BeamInstr where
   opcode : Std.U16
   args : alloc.vec.Vec beam.BeamArg
 
 /-- [beamc_core::beam::LineEntry]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 116:0-119:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.LineEntry where
   file_idx : Std.U32
   line : Std.U32
 
 /-- [beamc_core::beam::NativeRecordDef]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 106:0-113:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.NativeRecordDef where
   name_atom : Std.U32
@@ -124,7 +124,7 @@ structure beam.NativeRecordDef where
   field_defaults : alloc.vec.Vec (Option beam.BeamArg)
 
 /-- [beamc_core::beam::FunEntry]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 95:0-102:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.FunEntry where
   fun_atom : Std.U32
@@ -135,7 +135,7 @@ structure beam.FunEntry where
   old_uniq : Std.U32
 
 /-- [beamc_core::beam::ImportEntry]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 87:0-91:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.ImportEntry where
   mod_atom : Std.U32
@@ -143,7 +143,7 @@ structure beam.ImportEntry where
   arity : Std.U32
 
 /-- [beamc_core::beam::ExportEntry]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 80:0-84:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.ExportEntry where
   fun_atom : Std.U32
@@ -151,7 +151,7 @@ structure beam.ExportEntry where
   label : Std.U32
 
 /-- [beamc_core::beam::BeamModule]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 42:0-77:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.BeamModule where
   «name» : String
@@ -178,7 +178,7 @@ structure beam.BeamModule where
   code_format : Std.U32
 
 /-- [beamc_core::beam::RawChunks]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 180:0-196:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 structure beam.RawChunks where
   atu8 : Option (Std.Usize × Std.Usize)
   atom : Option (Std.Usize × Std.Usize)
@@ -197,7 +197,7 @@ structure beam.RawChunks where
   type_ : Option (Std.Usize × Std.Usize)
 
 /-- [beamc_core::beam::reader::RawVal]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 122:0-129:1
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive beam.reader.RawVal where
@@ -206,14 +206,14 @@ inductive beam.reader.RawVal where
 | Big : alloc.vec.Vec Std.U8 → beam.reader.RawVal
 
 /-- [beamc_core::beam::reader::Reader]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 72:0-75:1
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 structure beam.reader.Reader where
   data : Slice Std.U8
   pos : Std.Usize
 
 /-- [beamc_core::beam::opcodes::OpInfo]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 27:0-33:1
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 structure beam.opcodes.OpInfo where
   «name» : Str

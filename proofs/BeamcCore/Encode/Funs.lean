@@ -26,52 +26,52 @@ noncomputable section
 namespace beamc_core
 
 /-- [beamc_core::encode::aarch64::XZR]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 39:0-39:23
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.XZR : Std.U8 := 31#u8
 
 /-- [beamc_core::encode::aarch64::SP]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 40:0-40:22
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.SP : Std.U8 := 31#u8
 
 /-- [beamc_core::encode::aarch64::IP0]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 41:0-41:23
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.IP0 : Std.U8 := 16#u8
 
 /-- [beamc_core::encode::aarch64::S0]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 42:0-42:22
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.S0 : Std.U8 := 17#u8
 
 /-- [beamc_core::encode::aarch64::S1]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 43:0-43:22
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.S1 : Std.U8 := 15#u8
 
 /-- [beamc_core::encode::aarch64::CTX]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 44:0-44:23
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.CTX : Std.U8 := 28#u8
 
 /-- [beamc_core::encode::aarch64::REDS]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 45:0-45:24
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.REDS : Std.U8 := 27#u8
 
 /-- [beamc_core::encode::aarch64::HEAP]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 46:0-46:24
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.HEAP : Std.U8 := 26#u8
 
 /-- [beamc_core::encode::aarch64::LR]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 47:0-47:22
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.LR : Std.U8 := 30#u8
 
 /-- [beamc_core::encode::aarch64::cond_code]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 54:0-71:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.cond_code (c : mach.Cond) : Result Std.U32 := do
   match c with
@@ -92,13 +92,13 @@ def encode.aarch64.cond_code (c : mach.Cond) : Result Std.U32 := do
   | mach.Cond.Ord => ok 7#u32
 
 /-- [beamc_core::encode::aarch64::r]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 73:0-75:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 def encode.aarch64.r (x : Std.U8) : Result Std.U32 := do
   let i ← lift (UScalar.cast .U32 x)
   ok (i &&& 31#u32)
 
 /-- [beamc_core::encode::aarch64::movz]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 79:0-81:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.movz
   (d : Std.U8) (imm16 : Std.U32) (hw : Std.U32) : Result Std.U32 := do
@@ -111,7 +111,7 @@ def encode.aarch64.movz
   ok (i4 ||| i5)
 
 /-- [beamc_core::encode::aarch64::movn]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 82:0-84:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.movn
   (d : Std.U8) (imm16 : Std.U32) (hw : Std.U32) : Result Std.U32 := do
@@ -124,7 +124,7 @@ def encode.aarch64.movn
   ok (i4 ||| i5)
 
 /-- [beamc_core::encode::aarch64::movk]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 85:0-87:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.movk
   (d : Std.U8) (imm16 : Std.U32) (hw : Std.U32) : Result Std.U32 := do
@@ -137,7 +137,7 @@ def encode.aarch64.movk
   ok (i4 ||| i5)
 
 /-- [beamc_core::encode::aarch64::addsub_imm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 89:0-97:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.addsub_imm
   (sub : Bool) (flags : Bool) (d : Std.U8) (n : Std.U8) (imm12 : Std.U32)
@@ -166,7 +166,7 @@ def encode.aarch64.addsub_imm
   ok (i7 ||| i8)
 
 /-- [beamc_core::encode::aarch64::addsub_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 99:0-107:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.addsub_reg
   (sub : Bool) (flags : Bool) (d : Std.U8) (n : Std.U8) (m : Std.U8)
@@ -196,7 +196,7 @@ def encode.aarch64.addsub_reg
   ok (i10 ||| i11)
 
 /-- [beamc_core::encode::aarch64::add_ext]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 109:0-111:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.add_ext
   (d : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -210,7 +210,7 @@ def encode.aarch64.add_ext
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::logic_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 113:0-115:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.logic_reg
   (opc : Std.U32) (d : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -226,7 +226,7 @@ def encode.aarch64.logic_reg
   ok (i7 ||| i8)
 
 /-- [beamc_core::encode::aarch64::logic_imm_enc]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 116:0-118:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.logic_imm_enc
   (opc : Std.U32) (d : Std.U8) (n : Std.U8) (bitmask : Std.U32) :
@@ -243,7 +243,7 @@ def encode.aarch64.logic_imm_enc
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::madd]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 119:0-121:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.madd
   (d : Std.U8) (n : Std.U8) (m : Std.U8) (a : Std.U8) : Result Std.U32 := do
@@ -260,7 +260,7 @@ def encode.aarch64.madd
   ok (i8 ||| i9)
 
 /-- [beamc_core::encode::aarch64::msub]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 122:0-124:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.msub
   (d : Std.U8) (n : Std.U8) (m : Std.U8) (a : Std.U8) : Result Std.U32 := do
@@ -277,7 +277,7 @@ def encode.aarch64.msub
   ok (i8 ||| i9)
 
 /-- [beamc_core::encode::aarch64::smulh]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 125:0-127:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.smulh
   (d : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -291,7 +291,7 @@ def encode.aarch64.smulh
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::sdiv]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 128:0-130:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.sdiv
   (d : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -305,7 +305,7 @@ def encode.aarch64.sdiv
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::ubfm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 131:0-133:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ubfm
   (d : Std.U8) (n : Std.U8) (immr : Std.U32) (imms : Std.U32) :
@@ -324,7 +324,7 @@ def encode.aarch64.ubfm
   ok (i8 ||| i9)
 
 /-- [beamc_core::encode::aarch64::sbfm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 134:0-136:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.sbfm
   (d : Std.U8) (n : Std.U8) (immr : Std.U32) (imms : Std.U32) :
@@ -343,7 +343,7 @@ def encode.aarch64.sbfm
   ok (i8 ||| i9)
 
 /-- [beamc_core::encode::aarch64::fmov_d_x]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 138:0-140:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fmov_d_x (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -353,7 +353,7 @@ def encode.aarch64.fmov_d_x (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::fmov_x_d]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 142:0-144:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fmov_x_d (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -363,7 +363,7 @@ def encode.aarch64.fmov_x_d (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::fmov_d_d]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 146:0-148:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fmov_d_d (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -373,7 +373,7 @@ def encode.aarch64.fmov_d_d (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::fneg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 150:0-152:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fneg (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -383,7 +383,7 @@ def encode.aarch64.fneg (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::ldr_d_uimm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 154:0-156:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldr_d_uimm
   (t : Std.U8) (n : Std.U8) (off : Std.U32) : Result Std.U32 := do
@@ -398,7 +398,7 @@ def encode.aarch64.ldr_d_uimm
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::str_d_uimm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 158:0-160:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.str_d_uimm
   (t : Std.U8) (n : Std.U8) (off : Std.U32) : Result Std.U32 := do
@@ -413,7 +413,7 @@ def encode.aarch64.str_d_uimm
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::ldur_d]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 162:0-164:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldur_d
   (t : Std.U8) (n : Std.U8) (off : Std.I32) : Result Std.U32 := do
@@ -428,7 +428,7 @@ def encode.aarch64.ldur_d
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::stur_d]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 166:0-168:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.stur_d
   (t : Std.U8) (n : Std.U8) (off : Std.I32) : Result Std.U32 := do
@@ -443,7 +443,7 @@ def encode.aarch64.stur_d
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::ldr_d_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 170:0-172:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldr_d_reg
   (t : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -457,7 +457,7 @@ def encode.aarch64.ldr_d_reg
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::str_d_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 174:0-176:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.str_d_reg
   (t : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -471,7 +471,7 @@ def encode.aarch64.str_d_reg
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::fp_dp2]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 178:0-186:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fp_dp2
   (op : mach.FloatBin) (d : Std.U8) (n : Std.U8) (m : Std.U8) :
@@ -495,7 +495,7 @@ def encode.aarch64.fp_dp2
   ok (i7 ||| i8)
 
 /-- [beamc_core::encode::aarch64::fsqrt]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 188:0-190:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fsqrt (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -505,7 +505,7 @@ def encode.aarch64.fsqrt (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::fcmp]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 192:0-194:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fcmp (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r m
@@ -516,7 +516,7 @@ def encode.aarch64.fcmp (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i4)
 
 /-- [beamc_core::encode::aarch64::fcvtzs]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 196:0-198:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.fcvtzs (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -526,7 +526,7 @@ def encode.aarch64.fcvtzs (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::scvtf]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 200:0-202:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.scvtf (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -536,7 +536,7 @@ def encode.aarch64.scvtf (d : Std.U8) (n : Std.U8) : Result Std.U32 := do
   ok (i2 ||| i3)
 
 /-- [beamc_core::encode::aarch64::cset]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 204:0-206:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.cset (d : Std.U8) (c : mach.Cond) : Result Std.U32 := do
   let i ← encode.aarch64.cond_code c
@@ -547,7 +547,7 @@ def encode.aarch64.cset (d : Std.U8) (c : mach.Cond) : Result Std.U32 := do
   ok (i3 ||| i4)
 
 /-- [beamc_core::encode::aarch64::b]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 207:0-209:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.b (off_words : Std.I32) : Result Std.U32 := do
   let i ← lift (IScalar.hcast .U32 off_words)
@@ -555,7 +555,7 @@ def encode.aarch64.b (off_words : Std.I32) : Result Std.U32 := do
   ok (335544320#u32 ||| i1)
 
 /-- [beamc_core::encode::aarch64::bl]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 210:0-212:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.bl (off_words : Std.I32) : Result Std.U32 := do
   let i ← lift (IScalar.hcast .U32 off_words)
@@ -563,7 +563,7 @@ def encode.aarch64.bl (off_words : Std.I32) : Result Std.U32 := do
   ok (2483027968#u32 ||| i1)
 
 /-- [beamc_core::encode::aarch64::b_cond]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 213:0-215:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.b_cond
   (c : mach.Cond) (off_words : Std.I32) : Result Std.U32 := do
@@ -575,23 +575,23 @@ def encode.aarch64.b_cond
   ok (i3 ||| i4)
 
 /-- [beamc_core::encode::aarch64::RET]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 216:0-216:33
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.RET : Std.U32 := 3596551104#u32
 
 /-- [beamc_core::encode::aarch64::BRK0]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 217:0-217:34
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def encode.aarch64.BRK0 : Std.U32 := 3558866944#u32
 
 /-- [beamc_core::encode::aarch64::NOP]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 218:0-218:33
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.aarch64.NOP : Std.U32 := 3573751839#u32
 
 /-- [beamc_core::encode::aarch64::ldr_uimm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 219:0-221:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldr_uimm
   (t : Std.U8) (n : Std.U8) (off : Std.U32) : Result Std.U32 := do
@@ -606,7 +606,7 @@ def encode.aarch64.ldr_uimm
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::str_uimm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 222:0-224:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.str_uimm
   (t : Std.U8) (n : Std.U8) (off : Std.U32) : Result Std.U32 := do
@@ -621,7 +621,7 @@ def encode.aarch64.str_uimm
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::ldur]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 225:0-227:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldur
   (t : Std.U8) (n : Std.U8) (off : Std.I32) : Result Std.U32 := do
@@ -636,7 +636,7 @@ def encode.aarch64.ldur
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::stur]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 228:0-230:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.stur
   (t : Std.U8) (n : Std.U8) (off : Std.I32) : Result Std.U32 := do
@@ -651,7 +651,7 @@ def encode.aarch64.stur
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::ldr_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 231:0-233:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldr_reg
   (t : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -665,7 +665,7 @@ def encode.aarch64.ldr_reg
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::ldr_reg_sized]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 235:0-243:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldr_reg_sized
   (t : Std.U8) (n : Std.U8) (m : Std.U8) (size : Std.U8) : Result Std.U32 := do
@@ -685,7 +685,7 @@ def encode.aarch64.ldr_reg_sized
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::rev]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 245:0-247:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.rev
   (d : Std.U8) (n : Std.U8) (wide : Bool) : Result Std.U32 := do
@@ -699,7 +699,7 @@ def encode.aarch64.rev
   ok (i3 ||| i4)
 
 /-- [beamc_core::encode::aarch64::ror_imm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 249:0-251:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ror_imm
   (d : Std.U8) (n : Std.U8) (amt : Std.U8) : Result Std.U32 := do
@@ -716,7 +716,7 @@ def encode.aarch64.ror_imm
   ok (i8 ||| i9)
 
 /-- [beamc_core::encode::aarch64::str_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 252:0-254:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.str_reg
   (t : Std.U8) (n : Std.U8) (m : Std.U8) : Result Std.U32 := do
@@ -730,7 +730,7 @@ def encode.aarch64.str_reg
   ok (i5 ||| i6)
 
 /-- [beamc_core::encode::aarch64::stp_pre]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 256:0-258:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.stp_pre
   (t1 : Std.U8) (t2 : Std.U8) (n : Std.U8) (off : Std.I32) :
@@ -751,7 +751,7 @@ def encode.aarch64.stp_pre
   ok (i10 ||| i11)
 
 /-- [beamc_core::encode::aarch64::stp_off]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 260:0-262:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.stp_off
   (t1 : Std.U8) (t2 : Std.U8) (n : Std.U8) (off : Std.I32) :
@@ -772,7 +772,7 @@ def encode.aarch64.stp_off
   ok (i10 ||| i11)
 
 /-- [beamc_core::encode::aarch64::ldp_post]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 264:0-266:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldp_post
   (t1 : Std.U8) (t2 : Std.U8) (n : Std.U8) (off : Std.I32) :
@@ -793,7 +793,7 @@ def encode.aarch64.ldp_post
   ok (i10 ||| i11)
 
 /-- [beamc_core::encode::aarch64::ldp_off]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 268:0-270:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.ldp_off
   (t1 : Std.U8) (t2 : Std.U8) (n : Std.U8) (off : Std.I32) :
@@ -814,7 +814,7 @@ def encode.aarch64.ldp_off
   ok (i10 ||| i11)
 
 /-- [beamc_core::encode::aarch64::adr]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 271:0-274:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.adr (d : Std.U8) (off : Std.I32) : Result Std.U32 := do
   let imm ← lift (IScalar.hcast .U32 off)
@@ -829,7 +829,7 @@ def encode.aarch64.adr (d : Std.U8) (off : Std.I32) : Result Std.U32 := do
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::adrp]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 275:0-278:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.adrp (d : Std.U8) (pages : Std.I32) : Result Std.U32 := do
   let imm ← lift (IScalar.hcast .U32 pages)
@@ -844,13 +844,13 @@ def encode.aarch64.adrp (d : Std.U8) (pages : Std.I32) : Result Std.U32 := do
   ok (i6 ||| i7)
 
 /-- [beamc_core::encode::aarch64::mov_reg]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 280:0-282:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.mov_reg (d : Std.U8) (m : Std.U8) : Result Std.U32 := do
   encode.aarch64.logic_reg 1#u32 d encode.aarch64.XZR m
 
 /-- [beamc_core::encode::aarch64::is_mask]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 284:0-286:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 def encode.aarch64.is_mask (y : Std.U64) : Result Bool := do
   if y != 0#u64
   then
@@ -860,7 +860,7 @@ def encode.aarch64.is_mask (y : Std.U64) : Result Bool := do
   else ok false
 
 /-- [beamc_core::encode::aarch64::is_shifted_mask]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 288:0-290:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 def encode.aarch64.is_shifted_mask (x : Std.U64) : Result Bool := do
   if x != 0#u64
   then
@@ -870,7 +870,7 @@ def encode.aarch64.is_shifted_mask (x : Std.U64) : Result Bool := do
   else ok false
 
 /-- [beamc_core::encode::aarch64::ctz]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 295:4-298:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop_body]
 def encode.aarch64.ctz_loop.body
   (n : Std.U32) (v : Std.U64) :
@@ -887,7 +887,7 @@ def encode.aarch64.ctz_loop.body
   else ok (done n)
 
 /-- [beamc_core::encode::aarch64::ctz]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 295:4-298:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop]
 def encode.aarch64.ctz_loop (n : Std.U32) (v : Std.U64) : Result Std.U32 := do
   loop
@@ -895,13 +895,13 @@ def encode.aarch64.ctz_loop (n : Std.U32) (v : Std.U64) : Result Std.U32 := do
     (n, v)
 
 /-- [beamc_core::encode::aarch64::ctz]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 292:0-300:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[reducible]
 def encode.aarch64.ctz (x : Std.U64) : Result Std.U32 := do
   encode.aarch64.ctz_loop 0#u32 x
 
 /-- [beamc_core::encode::aarch64::cto]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 305:4-308:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop_body]
 def encode.aarch64.cto_loop.body
   (n : Std.U32) (v : Std.U64) :
@@ -918,7 +918,7 @@ def encode.aarch64.cto_loop.body
   else ok (done n)
 
 /-- [beamc_core::encode::aarch64::cto]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 305:4-308:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop]
 def encode.aarch64.cto_loop (n : Std.U32) (v : Std.U64) : Result Std.U32 := do
   loop
@@ -926,13 +926,13 @@ def encode.aarch64.cto_loop (n : Std.U32) (v : Std.U64) : Result Std.U32 := do
     (n, v)
 
 /-- [beamc_core::encode::aarch64::cto]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 302:0-310:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[reducible]
 def encode.aarch64.cto (x : Std.U64) : Result Std.U32 := do
   encode.aarch64.cto_loop 0#u32 x
 
 /-- [beamc_core::encode::aarch64::clo]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 315:4-318:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop_body]
 def encode.aarch64.clo_loop.body
   (n : Std.U32) (v : Std.U64) :
@@ -949,7 +949,7 @@ def encode.aarch64.clo_loop.body
   else ok (done n)
 
 /-- [beamc_core::encode::aarch64::clo]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 315:4-318:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop]
 def encode.aarch64.clo_loop (n : Std.U32) (v : Std.U64) : Result Std.U32 := do
   loop
@@ -957,13 +957,13 @@ def encode.aarch64.clo_loop (n : Std.U32) (v : Std.U64) : Result Std.U32 := do
     (n, v)
 
 /-- [beamc_core::encode::aarch64::clo]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 312:0-320:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[reducible]
 def encode.aarch64.clo (x : Std.U64) : Result Std.U32 := do
   encode.aarch64.clo_loop 0#u32 x
 
 /-- [beamc_core::encode::aarch64::decode_bitmask]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 326:0-377:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.decode_bitmask
   (bm : Std.U32) : Result (Option Std.U64) := do
@@ -1050,7 +1050,7 @@ def encode.aarch64.decode_bitmask
       else ok (some v3)
 
 /-- [beamc_core::encode::aarch64::encode_bitmask]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 390:4-398:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.encode_bitmask_loop.body
@@ -1074,7 +1074,7 @@ def encode.aarch64.encode_bitmask_loop.body
   else ok (done size)
 
 /-- [beamc_core::encode::aarch64::encode_bitmask]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 390:4-398:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.encode_bitmask_loop
@@ -1085,7 +1085,7 @@ def encode.aarch64.encode_bitmask_loop
     (size, searching)
 
 /-- [beamc_core::encode::aarch64::encode_bitmask]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 384:0-434:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.encode_bitmask
   (imm : Std.U64) : Result (Option Std.U32) := do
@@ -1182,7 +1182,7 @@ def encode.aarch64.encode_bitmask
         else ok none
 
 /-- [beamc_core::encode::aarch64::last_hw_not]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 439:4-441:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop_body]
 def encode.aarch64.last_hw_not_loop.body
   (imm : Std.U64) (v : Std.U64) (hw : Std.U32) :
@@ -1200,7 +1200,7 @@ def encode.aarch64.last_hw_not_loop.body
   else ok (done hw)
 
 /-- [beamc_core::encode::aarch64::last_hw_not]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 439:4-441:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop]
 def encode.aarch64.last_hw_not_loop
   (imm : Std.U64) (v : Std.U64) (hw : Std.U32) : Result Std.U32 := do
@@ -1209,20 +1209,20 @@ def encode.aarch64.last_hw_not_loop
     hw
 
 /-- [beamc_core::encode::aarch64::last_hw_not]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 437:0-443:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[reducible]
 def encode.aarch64.last_hw_not
   (imm : Std.U64) (v : Std.U64) : Result Std.U32 := do
   encode.aarch64.last_hw_not_loop imm v 3#u32
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::new]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 451:4-453:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.new : Result encode.aarch64.A64Emitter := do
   ok { buf := (alloc.vec.Vec.new Std.U8) }
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::pos]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 455:4-457:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.pos
   (self : encode.aarch64.A64Emitter) : Result Std.U32 := do
@@ -1230,7 +1230,7 @@ def encode.aarch64.A64Emitter.pos
   ok (UScalar.cast .U32 i)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::w]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 461:8-464:9
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.A64Emitter.w_loop.body
@@ -1250,7 +1250,7 @@ def encode.aarch64.A64Emitter.w_loop.body
   else ok (done self)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::w]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 461:8-464:9
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.A64Emitter.w_loop
@@ -1262,7 +1262,7 @@ def encode.aarch64.A64Emitter.w_loop
     (self, i)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::w]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 459:4-465:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[reducible]
 def encode.aarch64.A64Emitter.w
@@ -1272,7 +1272,7 @@ def encode.aarch64.A64Emitter.w
   encode.aarch64.A64Emitter.w_loop self word 0#i32
 
 /-- [beamc_core::encode::read_u32]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 885:0-890:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 def encode.read_u32
   (buf : Slice Std.U8) (pos : Std.Usize) : Result Std.U32 := do
@@ -1295,7 +1295,7 @@ def encode.read_u32
   ok (i11 ||| i15)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::read]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 467:4-469:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.read
   (self : encode.aarch64.A64Emitter) (pos : Std.U32) : Result Std.U32 := do
@@ -1304,7 +1304,7 @@ def encode.aarch64.A64Emitter.read
   encode.read_u32 s i
 
 /-- [beamc_core::encode::patch_u32]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 879:4-882:5
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.patch_u32_loop.body
@@ -1324,7 +1324,7 @@ def encode.patch_u32_loop.body
   else ok (done buf)
 
 /-- [beamc_core::encode::patch_u32]: loop 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 879:4-882:5
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.patch_u32_loop
@@ -1336,7 +1336,7 @@ def encode.patch_u32_loop
     (buf, i)
 
 /-- [beamc_core::encode::patch_u32]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 877:0-883:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[reducible]
 def encode.patch_u32
@@ -1346,7 +1346,7 @@ def encode.patch_u32
   encode.patch_u32_loop buf pos v 0#usize
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::patch]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 471:4-473:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.patch
   (self : encode.aarch64.A64Emitter) (pos : Std.U32) (word : Std.U32) :
@@ -1359,7 +1359,7 @@ def encode.aarch64.A64Emitter.patch
   ok { buf := v }
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::mov_imm]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 479:8-488:9
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.A64Emitter.mov_imm_loop0.body
@@ -1382,7 +1382,7 @@ def encode.aarch64.A64Emitter.mov_imm_loop0.body
   else ok (done (zero_hw, ones_hw))
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::mov_imm]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 479:8-488:9
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.A64Emitter.mov_imm_loop0
@@ -1395,7 +1395,7 @@ def encode.aarch64.A64Emitter.mov_imm_loop0
     (zero_hw, ones_hw, h)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::mov_imm]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 503:12-518:13
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.A64Emitter.mov_imm_loop1.body
@@ -1445,7 +1445,7 @@ def encode.aarch64.A64Emitter.mov_imm_loop1.body
   else ok (done self)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::mov_imm]: loop 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 503:12-518:13
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.A64Emitter.mov_imm_loop1
@@ -1459,7 +1459,7 @@ def encode.aarch64.A64Emitter.mov_imm_loop1
     (self, first, hw)
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::mov_imm]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 475:4-520:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.mov_imm
   (self : encode.aarch64.A64Emitter) (d : Std.U8) (imm : Std.U64) :
@@ -1501,12 +1501,12 @@ def encode.aarch64.A64Emitter.mov_imm
         encode.aarch64.A64Emitter.w self i
 
 /-- [beamc_core::mach::FPR_BASE]
-    Source: 'crates/beamc-core/src/mach.rs', lines 596:0-596:28
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible] def mach.FPR_BASE : Std.U8 := 32#u8
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::load]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 523:4-541:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.load
   (self : encode.aarch64.A64Emitter) (t : Std.U8) (n : Std.U8) (off : Std.I32)
@@ -1666,7 +1666,7 @@ def encode.aarch64.A64Emitter.load
         encode.aarch64.A64Emitter.w self1 i2
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::store]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 544:4-562:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.store
   (self : encode.aarch64.A64Emitter) (t : Std.U8) (n : Std.U8) (off : Std.I32)
@@ -1826,7 +1826,7 @@ def encode.aarch64.A64Emitter.store
         encode.aarch64.A64Emitter.w self1 i2
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::lea]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 565:4-585:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.lea
   (self : encode.aarch64.A64Emitter) (d : Std.U8) (n : Std.U8) (off : Std.I32)
@@ -2194,7 +2194,7 @@ def encode.aarch64.A64Emitter.lea
           encode.aarch64.A64Emitter.w self1 i2
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::sp_adjust]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 588:4-595:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.sp_adjust
   (self : encode.aarch64.A64Emitter) (sub : Bool) (frame : Std.U32) :
@@ -2229,7 +2229,7 @@ def encode.aarch64.A64Emitter.sp_adjust
     else ok self1
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::alu_rr3]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 603:4-612:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.alu_rr3
   (self : encode.aarch64.A64Emitter) (op : mach.AluOp) (d : Std.U8)
@@ -2257,7 +2257,7 @@ def encode.aarch64.A64Emitter.alu_rr3
     encode.aarch64.A64Emitter.w self i
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::alu_rr]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 597:4-599:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.alu_rr
   (self : encode.aarch64.A64Emitter) (op : mach.AluOp) (d : Std.U8)
@@ -2267,7 +2267,7 @@ def encode.aarch64.A64Emitter.alu_rr
   encode.aarch64.A64Emitter.alu_rr3 self op d d m
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::alu_ri3]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 619:4-655:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.alu_ri3
   (self : encode.aarch64.A64Emitter) (op : mach.AluOp) (d : Std.U8)
@@ -2443,7 +2443,7 @@ def encode.aarch64.A64Emitter.alu_ri3
     encode.aarch64.A64Emitter.w self1 i2
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::alu_ri]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 614:4-616:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.alu_ri
   (self : encode.aarch64.A64Emitter) (op : mach.AluOp) (d : Std.U8)
@@ -2453,7 +2453,7 @@ def encode.aarch64.A64Emitter.alu_ri
   encode.aarch64.A64Emitter.alu_ri3 self op d d imm
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::cmp_ri]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 657:4-666:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.cmp_ri
   (self : encode.aarch64.A64Emitter) (a : Std.U8) (imm : Std.I32) :
@@ -2525,7 +2525,7 @@ def encode.aarch64.A64Emitter.cmp_ri
       encode.aarch64.A64Emitter.w self1 i2
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::shift3]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 673:4-680:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.shift3
   (self : encode.aarch64.A64Emitter) (op : mach.ShiftOp) (d : Std.U8)
@@ -2549,7 +2549,7 @@ def encode.aarch64.A64Emitter.shift3
     encode.aarch64.A64Emitter.w self i1
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::shift]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 668:4-670:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.shift
   (self : encode.aarch64.A64Emitter) (op : mach.ShiftOp) (d : Std.U8)
@@ -2559,7 +2559,7 @@ def encode.aarch64.A64Emitter.shift
   encode.aarch64.A64Emitter.shift3 self op d d amt
 
 /-- [beamc_core::encode::aarch64::{beamc_core::encode::aarch64::A64Emitter}::fuse_mov]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 688:4-719:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.A64Emitter.fuse_mov
   (self : encode.aarch64.A64Emitter) (d : Std.U8) (a : Std.U8)
@@ -2649,7 +2649,7 @@ def encode.aarch64.A64Emitter.fuse_mov
           | mach.MachOp.FloatCmp _ _ => ok (false, self)
 
 /-- [beamc_core::encode::aarch64::blr]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 736:0-738:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.blr (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -2657,7 +2657,7 @@ def encode.aarch64.blr (n : Std.U8) : Result Std.U32 := do
   ok (3594452992#u32 ||| i1)
 
 /-- [beamc_core::encode::aarch64::br]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 741:0-743:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.br (n : Std.U8) : Result Std.U32 := do
   let i ← encode.aarch64.r n
@@ -2665,22 +2665,22 @@ def encode.aarch64.br (n : Std.U8) : Result Std.U32 := do
   ok (3592355840#u32 ||| i1)
 
 /-- [beamc_core::encode::aarch64::FIX_B26]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 745:0-745:22 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[global_simps, irreducible] def encode.aarch64.FIX_B26 : Std.U8 := 0#u8
 
 /-- [beamc_core::encode::aarch64::FIX_B19]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 746:0-746:22 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[global_simps, irreducible] def encode.aarch64.FIX_B19 : Std.U8 := 1#u8
 
 /-- [beamc_core::mach::A64_CSR]
-    Source: 'crates/beamc-core/src/mach.rs', lines 493:0-493:58
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_CSR : Array Std.U8 7#usize :=
   Array.make 7#usize [ 19#u8, 20#u8, 21#u8, 22#u8, 23#u8, 24#u8, 25#u8 ]
 
 /-- [beamc_core::encode::aarch64::emit_frame_exit]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 794:12-800:13 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop_body]
 def encode.aarch64.emit_frame_exit_loop0.body
   (mask : Std.U8) (all_csrs : Array Std.U8 7#usize)
@@ -2708,7 +2708,7 @@ def encode.aarch64.emit_frame_exit_loop0.body
   else ok (done (csrs, n))
 
 /-- [beamc_core::encode::aarch64::emit_frame_exit]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 794:12-800:13 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop]
 def encode.aarch64.emit_frame_exit_loop0
   (mask : Std.U8) (all_csrs : Array Std.U8 7#usize)
@@ -2721,7 +2721,7 @@ def encode.aarch64.emit_frame_exit_loop0
     (csrs, n, ci)
 
 /-- [beamc_core::encode::aarch64::emit_frame_exit]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 803:12-812:13 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop_body]
 def encode.aarch64.emit_frame_exit_loop1.body
   (csrs : Array Std.U8 7#usize) (n : Std.Usize) (base : Std.I32)
@@ -2764,7 +2764,7 @@ def encode.aarch64.emit_frame_exit_loop1.body
   else ok (done (e, k))
 
 /-- [beamc_core::encode::aarch64::emit_frame_exit]: loop 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 803:12-812:13 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 @[rust_loop]
 def encode.aarch64.emit_frame_exit_loop1
   (e : encode.aarch64.A64Emitter) (csrs : Array Std.U8 7#usize) (n : Std.Usize)
@@ -2777,7 +2777,7 @@ def encode.aarch64.emit_frame_exit_loop1
     (e, k)
 
 /-- [beamc_core::encode::aarch64::emit_frame_exit]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 785:0-827:1 -/
+    Source: 'crates/beamc-core/src/encode/aarch64.rs' -/
 def encode.aarch64.emit_frame_exit
   (e : encode.aarch64.A64Emitter) (frame : Std.U32) (mask : Std.U8) :
   Result encode.aarch64.A64Emitter
@@ -2842,32 +2842,32 @@ def encode.aarch64.emit_frame_exit
   else ok e
 
 /-- [beamc_core::encode::CTX_OFF_SAVED_SP]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 859:0-859:39
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_SAVED_SP : Std.I32 := 88#i32
 
 /-- [beamc_core::encode::CTX_OFF_SAVED_PC]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 858:0-858:39
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_SAVED_PC : Std.I32 := 80#i32
 
 /-- [beamc_core::encode::CTX_OFF_REDS_LEFT]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 857:0-857:40
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_REDS_LEFT : Std.I32 := 32#i32
 
 /-- [beamc_core::encode::CTX_OFF_SCHED_OS_SP]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 856:0-856:42
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_SCHED_OS_SP : Std.I32 := 24#i32
 
 /-- [beamc_core::encode::CTX_OFF_HEAP_TOP]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 855:0-855:39
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_HEAP_TOP : Std.I32 := 0#i32
 
 /-- [beamc_core::encode::aarch64::emit_op]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 980:20-986:21
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.emit_op_loop0.body
@@ -2896,7 +2896,7 @@ def encode.aarch64.emit_op_loop0.body
   else ok (done (csrs, n))
 
 /-- [beamc_core::encode::aarch64::emit_op]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 980:20-986:21
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.emit_op_loop0
@@ -2910,7 +2910,7 @@ def encode.aarch64.emit_op_loop0
     (csrs, n, ci)
 
 /-- [beamc_core::encode::aarch64::emit_op]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 990:20-999:21
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.emit_op_loop1.body
@@ -2954,7 +2954,7 @@ def encode.aarch64.emit_op_loop1.body
   else ok (done (e, k))
 
 /-- [beamc_core::encode::aarch64::emit_op]: loop 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 990:20-999:21
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.emit_op_loop1
@@ -2967,7 +2967,7 @@ def encode.aarch64.emit_op_loop1
     (e, k)
 
 /-- [beamc_core::encode::aarch64::emit_op]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 831:0-1053:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.emit_op
   (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState)
@@ -3425,7 +3425,7 @@ def encode.aarch64.emit_op
     ok (1#usize, e1, st)
 
 /-- [beamc_core::encode::aarch64::emit_ops]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 1079:4-1082:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.emit_ops_loop0.body
@@ -3444,7 +3444,7 @@ def encode.aarch64.emit_ops_loop0.body
   else ok (done (e, st))
 
 /-- [beamc_core::encode::aarch64::emit_ops]: loop 0:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 1079:4-1082:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.emit_ops_loop0
@@ -3458,7 +3458,7 @@ def encode.aarch64.emit_ops_loop0
     (e, st, i)
 
 /-- [beamc_core::encode::aarch64::emit_ops]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 1084:4-1108:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.aarch64.emit_ops_loop1.body
@@ -3532,7 +3532,7 @@ def encode.aarch64.emit_ops_loop1.body
   else ok (done (e, st.sp_pcs, st.relocs, st.func_fixups, st.bad))
 
 /-- [beamc_core::encode::aarch64::emit_ops]: loop 1:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 1084:4-1108:5
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.aarch64.emit_ops_loop1
@@ -3547,7 +3547,7 @@ def encode.aarch64.emit_ops_loop1
     (e, st, k)
 
 /-- [beamc_core::encode::aarch64::emit_ops]:
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 1058:0-1115:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 def encode.aarch64.emit_ops
   (e : encode.aarch64.A64Emitter) (ops : Slice mach.MachOp)
@@ -3578,7 +3578,7 @@ def encode.aarch64.emit_ops
   ok ({ safepoint_pcs := v2, relocs := v3, func_fixups := v4, bad := b }, e2)
 
 /-- [beamc_core::encode::put_u16]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 826:0-829:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 def encode.put_u16
   (buf : alloc.vec.Vec Std.U8) (v : Std.U16) :
@@ -3592,7 +3592,7 @@ def encode.put_u16
   alloc.vec.Vec.push buf1 i3
 
 /-- [beamc_core::encode::put_u32]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 833:4-836:5
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.put_u32_loop.body
@@ -3612,7 +3612,7 @@ def encode.put_u32_loop.body
   else ok (done buf)
 
 /-- [beamc_core::encode::put_u32]: loop 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 833:4-836:5
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.put_u32_loop
@@ -3624,7 +3624,7 @@ def encode.put_u32_loop
     (buf, i)
 
 /-- [beamc_core::encode::put_u32]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 831:0-837:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[reducible]
 def encode.put_u32
@@ -3634,7 +3634,7 @@ def encode.put_u32
   encode.put_u32_loop buf v 0#i32
 
 /-- [beamc_core::encode::put_u64]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 841:4-844:5
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.put_u64_loop.body
@@ -3654,7 +3654,7 @@ def encode.put_u64_loop.body
   else ok (done buf)
 
 /-- [beamc_core::encode::put_u64]: loop 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 841:4-844:5
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.put_u64_loop
@@ -3666,7 +3666,7 @@ def encode.put_u64_loop
     (buf, i)
 
 /-- [beamc_core::encode::put_u64]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 839:0-845:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[reducible]
 def encode.put_u64
@@ -3676,74 +3676,74 @@ def encode.put_u64
   encode.put_u64_loop buf v 0#i32
 
 /-- [beamc_core::encode::X86_ARGS]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 861:0-861:49
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def encode.X86_ARGS : Array Std.U8 6#usize :=
   Array.make 6#usize [ 7#u8, 6#u8, 2#u8, 1#u8, 8#u8, 9#u8 ]
 
 /-- [beamc_core::encode::x86_64::RAX]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 39:0-39:22
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.RAX : Std.U8 := 0#u8
 
 /-- [beamc_core::encode::x86_64::RDX]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 41:0-41:22
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.RDX : Std.U8 := 2#u8
 
 /-- [beamc_core::encode::x86_64::RSP]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 43:0-43:22
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.RSP : Std.U8 := 4#u8
 
 /-- [beamc_core::encode::x86_64::RSI]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 45:0-45:22
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.RSI : Std.U8 := 6#u8
 
 /-- [beamc_core::encode::x86_64::RDI]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 46:0-46:22
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.RDI : Std.U8 := 7#u8
 
 /-- [beamc_core::encode::x86_64::R10]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 49:0-49:23
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.R10 : Std.U8 := 10#u8
 
 /-- [beamc_core::encode::x86_64::R11]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 50:0-50:23
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.R11 : Std.U8 := 11#u8
 
 /-- [beamc_core::encode::x86_64::R13]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 52:0-52:23
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.R13 : Std.U8 := 13#u8
 
 /-- [beamc_core::encode::x86_64::R14]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 53:0-53:23
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.R14 : Std.U8 := 14#u8
 
 /-- [beamc_core::encode::x86_64::R15]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 54:0-54:23
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.R15 : Std.U8 := 15#u8
 
 /-- [beamc_core::encode::x86_64::XMM_FS1]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 60:0-60:27
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[global_simps, irreducible] def encode.x86_64.XMM_FS1 : Std.U8 := 15#u8
 
 /-- [beamc_core::encode::x86_64::is_x]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 62:0-64:1 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.is_x (r : Std.U8) : Result Bool := do
   ok (r >= mach.FPR_BASE)
 
 /-- [beamc_core::encode::x86_64::cond_code]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 66:0-83:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.cond_code (c : mach.Cond) : Result Std.U8 := do
   match c with
@@ -3764,20 +3764,20 @@ def encode.x86_64.cond_code (c : mach.Cond) : Result Std.U8 := do
   | mach.Cond.Ord => ok 11#u8
 
 /-- [beamc_core::encode::x86_64::fits_i8]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 90:0-92:1 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.fits_i8 (v : Std.I64) : Result Bool := do
   if v >= (-128)#i64
   then ok (v <= 127#i64)
   else ok false
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::new]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 95:4-97:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.new : Result encode.x86_64.X86Emitter := do
   ok { buf := (alloc.vec.Vec.new Std.U8) }
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::b]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 99:4-101:5 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.X86Emitter.b
   (self : encode.x86_64.X86Emitter) (x : Std.U8) :
   Result encode.x86_64.X86Emitter
@@ -3786,7 +3786,7 @@ def encode.x86_64.X86Emitter.b
   ok { buf := v }
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::rex]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 103:4-112:5 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.X86Emitter.rex
   (self : encode.x86_64.X86Emitter) (w : Bool) (r : Std.U8) (x : Std.U8)
   (base : Std.U8) (force : Bool) :
@@ -3814,7 +3814,7 @@ def encode.x86_64.X86Emitter.rex
        else ok self
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::opcode]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 116:8-119:9 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 @[rust_loop_body]
 def encode.x86_64.X86Emitter.opcode_loop.body
   (op : Slice Std.U8) (self : encode.x86_64.X86Emitter) (i : Std.Usize) :
@@ -3831,7 +3831,7 @@ def encode.x86_64.X86Emitter.opcode_loop.body
   else ok (done self)
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::opcode]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 116:8-119:9 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 @[rust_loop]
 def encode.x86_64.X86Emitter.opcode_loop
   (self : encode.x86_64.X86Emitter) (op : Slice Std.U8) (i : Std.Usize) :
@@ -3842,7 +3842,7 @@ def encode.x86_64.X86Emitter.opcode_loop
     (self, i)
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::opcode]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 114:4-120:5 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 @[reducible]
 def encode.x86_64.X86Emitter.opcode
   (self : encode.x86_64.X86Emitter) (op : Slice Std.U8) :
@@ -3851,7 +3851,7 @@ def encode.x86_64.X86Emitter.opcode
   encode.x86_64.X86Emitter.opcode_loop self op 0#usize
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::op_rr]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 123:4-127:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.op_rr
   (self : encode.x86_64.X86Emitter) (w : Bool) (op : Slice Std.U8)
@@ -3868,7 +3868,7 @@ def encode.x86_64.X86Emitter.op_rr
   encode.x86_64.X86Emitter.b self2 i4
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::op_mem]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 130:4-154:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.op_mem
   (self : encode.x86_64.X86Emitter) (w : Bool) (op : Slice Std.U8)
@@ -3940,7 +3940,7 @@ def encode.x86_64.X86Emitter.op_mem
       ok { buf := v }
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::mov_rr]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 156:4-158:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.mov_rr
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (src : Std.U8) :
@@ -3950,7 +3950,7 @@ def encode.x86_64.X86Emitter.mov_rr
   encode.x86_64.X86Emitter.op_rr self true s src dst false
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::mov_ri]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 160:4-173:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.mov_ri
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (imm : Std.U64) :
@@ -3996,7 +3996,7 @@ def encode.x86_64.X86Emitter.mov_ri
       ok { buf := v }
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::load]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 175:4-177:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.load
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (base : Std.U8)
@@ -4007,7 +4007,7 @@ def encode.x86_64.X86Emitter.load
   encode.x86_64.X86Emitter.op_mem self true s dst base disp
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::store]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 179:4-181:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.store
   (self : encode.x86_64.X86Emitter) (src : Std.U8) (base : Std.U8)
@@ -4018,7 +4018,7 @@ def encode.x86_64.X86Emitter.store
   encode.x86_64.X86Emitter.op_mem self true s src base disp
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::lea]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 183:4-185:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.lea
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (base : Std.U8)
@@ -4029,7 +4029,7 @@ def encode.x86_64.X86Emitter.lea
   encode.x86_64.X86Emitter.op_mem self true s dst base disp
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::alu_rr]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 187:4-196:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.alu_rr
   (self : encode.x86_64.X86Emitter) (op : mach.AluOp) (dst : Std.U8)
@@ -4057,7 +4057,7 @@ def encode.x86_64.X86Emitter.alu_rr
     encode.x86_64.X86Emitter.op_rr self true s dst src false
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::alu_digit_ri]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 198:4-206:5 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.X86Emitter.alu_digit_ri
   (self : encode.x86_64.X86Emitter) (digit : Std.U8) (dst : Std.U8)
   (imm : Std.I32) :
@@ -4079,7 +4079,7 @@ def encode.x86_64.X86Emitter.alu_digit_ri
     ok { buf := v }
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::alu_ri]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 208:4-224:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.alu_ri
   (self : encode.x86_64.X86Emitter) (op : mach.AluOp) (dst : Std.U8)
@@ -4104,7 +4104,7 @@ def encode.x86_64.X86Emitter.alu_ri
   else encode.x86_64.X86Emitter.alu_digit_ri self digit dst imm
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::load_idx]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 227:4-245:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.load_idx
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (base : Std.U8)
@@ -4143,7 +4143,7 @@ def encode.x86_64.X86Emitter.load_idx
     encode.x86_64.X86Emitter.b self3 sib
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::bswap]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 248:4-251:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.bswap
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (wide : Bool) :
@@ -4156,7 +4156,7 @@ def encode.x86_64.X86Emitter.bswap
   encode.x86_64.X86Emitter.opcode self1 s
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::sse_rr]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 255:4-261:5 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.X86Emitter.sse_rr
   (self : encode.x86_64.X86Emitter) («prefix» : Std.U8) (w : Bool)
   (op : Std.U8) (reg : Std.U8) (rm : Std.U8) :
@@ -4174,7 +4174,7 @@ def encode.x86_64.X86Emitter.sse_rr
   encode.x86_64.X86Emitter.b self4 i4
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::movq_x_r]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 264:4-266:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.movq_x_r
   (self : encode.x86_64.X86Emitter) (x : Std.U8) (r : Std.U8) :
@@ -4183,7 +4183,7 @@ def encode.x86_64.X86Emitter.movq_x_r
   encode.x86_64.X86Emitter.sse_rr self 102#u8 true 110#u8 x r
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::movq_r_x]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 269:4-271:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.movq_r_x
   (self : encode.x86_64.X86Emitter) (r : Std.U8) (x : Std.U8) :
@@ -4192,7 +4192,7 @@ def encode.x86_64.X86Emitter.movq_r_x
   encode.x86_64.X86Emitter.sse_rr self 102#u8 true 126#u8 x r
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::float_sd]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 274:4-282:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.float_sd
   (self : encode.x86_64.X86Emitter) (op : mach.FloatBin) (xd : Std.U8)
@@ -4208,7 +4208,7 @@ def encode.x86_64.X86Emitter.float_sd
   encode.x86_64.X86Emitter.sse_rr self 242#u8 false code xd xs
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::sqrtsd]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 285:4-287:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.sqrtsd
   (self : encode.x86_64.X86Emitter) (xd : Std.U8) (xs : Std.U8) :
@@ -4217,7 +4217,7 @@ def encode.x86_64.X86Emitter.sqrtsd
   encode.x86_64.X86Emitter.sse_rr self 242#u8 false 81#u8 xd xs
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::cvtsi2sd]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 290:4-292:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.cvtsi2sd
   (self : encode.x86_64.X86Emitter) (x : Std.U8) (r : Std.U8) :
@@ -4226,7 +4226,7 @@ def encode.x86_64.X86Emitter.cvtsi2sd
   encode.x86_64.X86Emitter.sse_rr self 242#u8 true 42#u8 x r
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::ucomisd]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 295:4-297:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.ucomisd
   (self : encode.x86_64.X86Emitter) (xa : Std.U8) (xb : Std.U8) :
@@ -4235,7 +4235,7 @@ def encode.x86_64.X86Emitter.ucomisd
   encode.x86_64.X86Emitter.sse_rr self 102#u8 false 46#u8 xa xb
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::cvttsd2si]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 300:4-302:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.cvttsd2si
   (self : encode.x86_64.X86Emitter) (r : Std.U8) (x : Std.U8) :
@@ -4244,7 +4244,7 @@ def encode.x86_64.X86Emitter.cvttsd2si
   encode.x86_64.X86Emitter.sse_rr self 242#u8 true 44#u8 r x
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::movaps]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 305:4-310:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.movaps
   (self : encode.x86_64.X86Emitter) (xd : Std.U8) (xs : Std.U8) :
@@ -4261,7 +4261,7 @@ def encode.x86_64.X86Emitter.movaps
   encode.x86_64.X86Emitter.b self3 i4
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::movsd_load]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 313:4-316:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.movsd_load
   (self : encode.x86_64.X86Emitter) (x : Std.U8) (base : Std.U8)
@@ -4273,7 +4273,7 @@ def encode.x86_64.X86Emitter.movsd_load
   encode.x86_64.X86Emitter.op_mem self1 false s x base disp
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::movsd_store]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 319:4-322:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.movsd_store
   (self : encode.x86_64.X86Emitter) (x : Std.U8) (base : Std.U8)
@@ -4285,7 +4285,7 @@ def encode.x86_64.X86Emitter.movsd_store
   encode.x86_64.X86Emitter.op_mem self1 false s x base disp
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::xorpd]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 325:4-327:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.xorpd
   (self : encode.x86_64.X86Emitter) (xd : Std.U8) (xs : Std.U8) :
@@ -4294,7 +4294,7 @@ def encode.x86_64.X86Emitter.xorpd
   encode.x86_64.X86Emitter.sse_rr self 102#u8 false 87#u8 xd xs
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::pcmpeqd]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 330:4-332:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.pcmpeqd
   (self : encode.x86_64.X86Emitter) (xd : Std.U8) (xs : Std.U8) :
@@ -4303,7 +4303,7 @@ def encode.x86_64.X86Emitter.pcmpeqd
   encode.x86_64.X86Emitter.sse_rr self 102#u8 false 118#u8 xd xs
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::psllq_ri]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 335:4-338:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.psllq_ri
   (self : encode.x86_64.X86Emitter) (x : Std.U8) (amt : Std.U8) :
@@ -4313,7 +4313,7 @@ def encode.x86_64.X86Emitter.psllq_ri
   encode.x86_64.X86Emitter.b self1 amt
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::mov_any]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 341:4-351:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.mov_any
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (src : Std.U8) :
@@ -4342,7 +4342,7 @@ def encode.x86_64.X86Emitter.mov_any
       else encode.x86_64.X86Emitter.mov_rr self dst src
 
 /-- [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::FloatBin> for beamc_core::mach::FloatBin}::eq]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 133:29-133:38
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 def mach.FloatBin.Insts.CoreCmpPartialEqFloatBin.eq
   (self : mach.FloatBin) (other : mach.FloatBin) : Result Bool := do
@@ -4351,7 +4351,7 @@ def mach.FloatBin.Insts.CoreCmpPartialEqFloatBin.eq
   ok (self1 = other1)
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::float_bin]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 354:4-370:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.float_bin
   (self : encode.x86_64.X86Emitter) (op : mach.FloatBin) (dst : Std.U8)
@@ -4396,7 +4396,7 @@ def encode.x86_64.X86Emitter.float_bin
         encode.x86_64.X86Emitter.movaps self2 dst encode.x86_64.XMM_FS1
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::xorps]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 373:4-378:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.xorps
   (self : encode.x86_64.X86Emitter) (xd : Std.U8) (xs : Std.U8) :
@@ -4413,7 +4413,7 @@ def encode.x86_64.X86Emitter.xorps
   encode.x86_64.X86Emitter.b self3 i4
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::ror_ri]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 381:4-384:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.ror_ri
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) (amt : Std.U8) :
@@ -4425,7 +4425,7 @@ def encode.x86_64.X86Emitter.ror_ri
   encode.x86_64.X86Emitter.b self1 i
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::shift]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 386:4-394:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.shift
   (self : encode.x86_64.X86Emitter) (op : mach.ShiftOp) (dst : Std.U8)
@@ -4443,7 +4443,7 @@ def encode.x86_64.X86Emitter.shift
   encode.x86_64.X86Emitter.b self1 i
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::cmp_rr]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 397:4-399:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.cmp_rr
   (self : encode.x86_64.X86Emitter) (a : Std.U8) (b : Std.U8) :
@@ -4453,7 +4453,7 @@ def encode.x86_64.X86Emitter.cmp_rr
   encode.x86_64.X86Emitter.op_rr self true s b a false
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::cmp_ri]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 401:4-403:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.cmp_ri
   (self : encode.x86_64.X86Emitter) (a : Std.U8) (imm : Std.I32) :
@@ -4462,7 +4462,7 @@ def encode.x86_64.X86Emitter.cmp_ri
   encode.x86_64.X86Emitter.alu_digit_ri self 7#u8 a imm
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::setcc]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 405:4-414:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.setcc
   (self : encode.x86_64.X86Emitter) (c : mach.Cond) (dst : Std.U8) :
@@ -4483,7 +4483,7 @@ def encode.x86_64.X86Emitter.setcc
     encode.x86_64.X86Emitter.op_rr self1 true s1 dst dst false
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::push_reg]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 416:4-419:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.push_reg
   (self : encode.x86_64.X86Emitter) (r : Std.U8) :
@@ -4495,7 +4495,7 @@ def encode.x86_64.X86Emitter.push_reg
   encode.x86_64.X86Emitter.b self1 i1
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::pop_reg]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 421:4-424:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.pop_reg
   (self : encode.x86_64.X86Emitter) (r : Std.U8) :
@@ -4507,7 +4507,7 @@ def encode.x86_64.X86Emitter.pop_reg
   encode.x86_64.X86Emitter.b self1 i1
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::cqo]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 426:4-429:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.cqo
   (self : encode.x86_64.X86Emitter) : Result encode.x86_64.X86Emitter := do
@@ -4515,7 +4515,7 @@ def encode.x86_64.X86Emitter.cqo
   encode.x86_64.X86Emitter.b self1 153#u8
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::idiv]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 431:4-433:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.idiv
   (self : encode.x86_64.X86Emitter) (r : Std.U8) :
@@ -4525,14 +4525,14 @@ def encode.x86_64.X86Emitter.idiv
   encode.x86_64.X86Emitter.op_rr self true s 7#u8 r false
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::ret]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 435:4-437:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.ret
   (self : encode.x86_64.X86Emitter) : Result encode.x86_64.X86Emitter := do
   encode.x86_64.X86Emitter.b self 195#u8
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::ud2]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 439:4-442:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.ud2
   (self : encode.x86_64.X86Emitter) : Result encode.x86_64.X86Emitter := do
@@ -4540,7 +4540,7 @@ def encode.x86_64.X86Emitter.ud2
   encode.x86_64.X86Emitter.b self1 11#u8
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::jmp32]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 445:4-450:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.jmp32
   (self : encode.x86_64.X86Emitter) :
@@ -4552,7 +4552,7 @@ def encode.x86_64.X86Emitter.jmp32
   ok (p, { buf := v })
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::jcc32]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 452:4-458:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.jcc32
   (self : encode.x86_64.X86Emitter) (c : mach.Cond) :
@@ -4567,7 +4567,7 @@ def encode.x86_64.X86Emitter.jcc32
   ok (p, { buf := v })
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::call32]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 460:4-465:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.call32
   (self : encode.x86_64.X86Emitter) :
@@ -4579,7 +4579,7 @@ def encode.x86_64.X86Emitter.call32
   ok (p, { buf := v })
 
 /-- [beamc_core::encode::x86_64::{beamc_core::encode::x86_64::X86Emitter}::lea_rip]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 468:4-475:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.X86Emitter.lea_rip
   (self : encode.x86_64.X86Emitter) (dst : Std.U8) :
@@ -4596,14 +4596,14 @@ def encode.x86_64.X86Emitter.lea_rip
   ok (p, { buf := v })
 
 /-- [beamc_core::mach::X86_CSR]
-    Source: 'crates/beamc-core/src/mach.rs', lines 483:0-483:40
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_CSR : Array Std.U8 3#usize :=
   Array.make 3#usize [ 3#u8, 5#u8, 12#u8 ]
 
 /-- [beamc_core::encode::x86_64::emit_frame_exit]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 538:8-543:9 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 @[rust_loop_body]
 def encode.x86_64.emit_frame_exit_loop.body
   (mask : Std.U8) (csrs : Array Std.U8 3#usize) (e : encode.x86_64.X86Emitter)
@@ -4629,7 +4629,7 @@ def encode.x86_64.emit_frame_exit_loop.body
   else ok (done e)
 
 /-- [beamc_core::encode::x86_64::emit_frame_exit]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 538:8-543:9 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 @[rust_loop]
 def encode.x86_64.emit_frame_exit_loop
   (e : encode.x86_64.X86Emitter) (mask : Std.U8) (csrs : Array Std.U8 3#usize)
@@ -4641,7 +4641,7 @@ def encode.x86_64.emit_frame_exit_loop
     (e, k)
 
 /-- [beamc_core::encode::x86_64::emit_frame_exit]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 530:0-545:1 -/
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
 def encode.x86_64.emit_frame_exit
   (e : encode.x86_64.X86Emitter) (frame : Std.U32) (mask : Std.U8) :
   Result encode.x86_64.X86Emitter
@@ -4662,7 +4662,7 @@ def encode.x86_64.emit_frame_exit
   else ok e
 
 /-- [beamc_core::encode::x86_64::emit_op]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 655:12-658:13
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.x86_64.emit_op_loop0.body
@@ -4681,7 +4681,7 @@ def encode.x86_64.emit_op_loop0.body
   else ok (done e)
 
 /-- [beamc_core::encode::x86_64::emit_op]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 655:12-658:13
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.x86_64.emit_op_loop0
@@ -4693,7 +4693,7 @@ def encode.x86_64.emit_op_loop0
     (e, a)
 
 /-- [beamc_core::encode::x86_64::emit_op]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 668:12-671:13
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.x86_64.emit_op_loop1.body
@@ -4710,7 +4710,7 @@ def encode.x86_64.emit_op_loop1.body
   else ok (done e)
 
 /-- [beamc_core::encode::x86_64::emit_op]: loop 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 668:12-671:13
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.x86_64.emit_op_loop1
@@ -4722,7 +4722,7 @@ def encode.x86_64.emit_op_loop1
     (e, a)
 
 /-- [beamc_core::encode::x86_64::emit_op]: loop body 2:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 681:16-686:17
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.x86_64.emit_op_loop2.body
@@ -4745,7 +4745,7 @@ def encode.x86_64.emit_op_loop2.body
   else ok (done e)
 
 /-- [beamc_core::encode::x86_64::emit_op]: loop 2:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 681:16-686:17
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.x86_64.emit_op_loop2
@@ -4758,7 +4758,7 @@ def encode.x86_64.emit_op_loop2
     (e, k)
 
 /-- [beamc_core::encode::x86_64::emit_op]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 548:0-748:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.emit_op
   (e : encode.x86_64.X86Emitter) (st : encode.x86_64.OpsState)
@@ -5076,7 +5076,7 @@ def encode.x86_64.emit_op
     ok (1#usize, e1, st)
 
 /-- [beamc_core::encode::x86_64::emit_ops]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 774:4-777:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.x86_64.emit_ops_loop0.body
@@ -5095,7 +5095,7 @@ def encode.x86_64.emit_ops_loop0.body
   else ok (done (e, st))
 
 /-- [beamc_core::encode::x86_64::emit_ops]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 774:4-777:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.x86_64.emit_ops_loop0
@@ -5109,7 +5109,7 @@ def encode.x86_64.emit_ops_loop0
     (e, st, i)
 
 /-- [beamc_core::encode::x86_64::emit_ops]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 779:4-788:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.x86_64.emit_ops_loop1.body
@@ -5151,7 +5151,7 @@ def encode.x86_64.emit_ops_loop1.body
     ok (done (e, st.sp_pcs, st.relocs, st.func_fixups, st.sym_fixups, st.bad))
 
 /-- [beamc_core::encode::x86_64::emit_ops]: loop 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 779:4-788:5
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.x86_64.emit_ops_loop1
@@ -5166,7 +5166,7 @@ def encode.x86_64.emit_ops_loop1
     (e, st, k)
 
 /-- [beamc_core::encode::x86_64::emit_ops]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 753:0-796:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 def encode.x86_64.emit_ops
   (e : encode.x86_64.X86Emitter) (ops : Slice mach.MachOp)

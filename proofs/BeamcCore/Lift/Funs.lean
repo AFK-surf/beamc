@@ -28,7 +28,7 @@ namespace BeamcCore.Lift
 open beamc_core BeamcCore.Opt
 
 /-- Trait implementation: [core::str::traits::{impl core::cmp::PartialEq<str> for str}]
-    Source: '/rustc/library/core/src/str/traits.rs', lines 28:0-28:28
+    Source: '/rustc/library/core/src/str/traits.rs'
     Name pattern: [core::cmp::PartialEq<str, str>] -/
 @[reducible, rust_trait_impl "core::cmp::PartialEq<str, str>"]
 impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
@@ -37,7 +37,7 @@ impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
 }
 
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs', lines 28:12-28:74; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 231:0-231:37
+    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 231:0-231:37
     Name pattern: [core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>] -/
 @[reducible, rust_trait_impl
   "core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>"]
@@ -52,7 +52,7 @@ def TupleVUT.Insts.CoreCmpPartialEqTupleVUT {V : Type _} {U : Type _} {T :
 }
 
 /-- Trait implementation: [alloc::string::{impl core::clone::Clone for alloc::string::String}]
-    Source: '/rustc/library/alloc/src/string.rs', lines 2432:0-2432:21
+    Source: '/rustc/library/alloc/src/string.rs'
     Name pattern: [core::clone::Clone<alloc::string::String>] -/
 @[reducible, rust_trait_impl "core::clone::Clone<alloc::string::String>"]
 def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
@@ -60,7 +60,7 @@ def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
 }
 
 /-- [beamc_core::abi_names::WELL_KNOWN_ATOMS]
-    Source: 'crates/beamc-core/src/abi_names.rs', lines 14:8-15:44; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names.rs', lines 24:0-50:1 -/
+    Source: 'crates/beamc-core/src/abi_names.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names.rs', lines 24:0-50:1 -/
 @[global_simps, irreducible]
 def abi_names.WELL_KNOWN_ATOMS : Array abi_names.AtomName 25#usize :=
   Array.make 25#usize [
@@ -93,7 +93,7 @@ def abi_names.WELL_KNOWN_ATOMS : Array abi_names.AtomName 25#usize :=
     ]
 
 /-- [beamc_core::abi_names::is_closed_world_override]:
-    Source: 'crates/beamc-core/src/abi_names.rs', lines 114:0-121:1
+    Source: 'crates/beamc-core/src/abi_names.rs'
     Visibility: public -/
 def abi_names.is_closed_world_override
   (module : Str) (function : Str) (arity : Std.U32) : Result Bool := do
@@ -291,57 +291,57 @@ def abi_names.is_closed_world_override
             else ok false
 
 /-- [beamc_core::beam::opcodes::OP_RETURN]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 55:0-55:30
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_RETURN : Std.U16 := 19#u16
 
 /-- [beamc_core::beam::opcodes::OP_MOVE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 87:0-87:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_MOVE : Std.U16 := 64#u16
 
 /-- [beamc_core::beam::opcodes::OP_IF_END]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 93:0-93:30
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_IF_END : Std.U16 := 73#u16
 
 /-- [beamc_core::beam::opcodes::OP_PUT_MAP_EXACT]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 148:0-148:38
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_PUT_MAP_EXACT : Std.U16 := 155#u16
 
 /-- [beamc_core::beam::opcodes::OP_GET_HD]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 155:0-155:31
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_GET_HD : Std.U16 := 162#u16
 
 /-- [beamc_core::beam::opcodes::OP_BS_START_MATCH3]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 159:0-159:40
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_BS_START_MATCH3 : Std.U16 := 166#u16
 
 /-- [beamc_core::beam::opcodes::OP_BS_GET_POSITION]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 160:0-160:40
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_BS_GET_POSITION : Std.U16 := 167#u16
 
 /-- [beamc_core::beam::opcodes::OP_RECV_MARKER_RESERVE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 168:0-168:44
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_RECV_MARKER_RESERVE : Std.U16 := 175#u16
 
 /-- [beamc_core::beam::opcodes::OP_RECV_MARKER_USE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 169:0-169:40
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_RECV_MARKER_USE : Std.U16 := 176#u16
 
 /-- [beamc_core::ssa::atoms::cmp_bytes]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 15:4-22:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.cmp_bytes_loop.body
@@ -367,7 +367,7 @@ def ssa.atoms.cmp_bytes_loop.body
   else ok (done res)
 
 /-- [beamc_core::ssa::atoms::cmp_bytes]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 15:4-22:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.cmp_bytes_loop
@@ -380,7 +380,7 @@ def ssa.atoms.cmp_bytes_loop
     (i, res)
 
 /-- [beamc_core::ssa::atoms::cmp_bytes]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 11:0-32:1
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.cmp_bytes
   (a : Slice Std.U8) (b : Slice Std.U8) : Result Std.I32 := do
@@ -405,7 +405,7 @@ def ssa.atoms.cmp_bytes
       else ok 0#i32
 
 /-- [beamc_core::ssa::atoms::merge_names]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 65:4-82:5 -/
+    Source: 'crates/beamc-core/src/ssa/atoms.rs' -/
 @[rust_loop_body]
 def ssa.atoms.merge_names_loop.body
   (src : Slice Std.U32) (mid : Std.Usize) (hi : Std.Usize)
@@ -453,7 +453,7 @@ def ssa.atoms.merge_names_loop.body
   else ok (done dst)
 
 /-- [beamc_core::ssa::atoms::merge_names]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 65:4-82:5 -/
+    Source: 'crates/beamc-core/src/ssa/atoms.rs' -/
 @[rust_loop]
 def ssa.atoms.merge_names_loop
   (src : Slice Std.U32) (dst : Slice Std.U32) (mid : Std.Usize)
@@ -467,7 +467,7 @@ def ssa.atoms.merge_names_loop
     (dst, i, j, k)
 
 /-- [beamc_core::ssa::atoms::merge_names]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 61:0-83:1 -/
+    Source: 'crates/beamc-core/src/ssa/atoms.rs' -/
 @[reducible]
 def ssa.atoms.merge_names
   (src : Slice Std.U32) (dst : Slice Std.U32) (lo : Std.Usize)
@@ -477,7 +477,7 @@ def ssa.atoms.merge_names
   ssa.atoms.merge_names_loop src dst mid hi names lo mid lo
 
 /-- [beamc_core::ssa::atoms::sort_by_name]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 42:8-51:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.sort_by_name_loop0_loop0.body
@@ -505,7 +505,7 @@ def ssa.atoms.sort_by_name_loop0_loop0.body
   else ok (done buf)
 
 /-- [beamc_core::ssa::atoms::sort_by_name]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 42:8-51:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.sort_by_name_loop0_loop0
@@ -519,7 +519,7 @@ def ssa.atoms.sort_by_name_loop0_loop0
     (buf, lo)
 
 /-- [beamc_core::ssa::atoms::sort_by_name]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 53:8-56:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.sort_by_name_loop0_loop1.body
@@ -537,7 +537,7 @@ def ssa.atoms.sort_by_name_loop0_loop1.body
   else ok (done idx)
 
 /-- [beamc_core::ssa::atoms::sort_by_name]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 53:8-56:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.sort_by_name_loop0_loop1
@@ -550,7 +550,7 @@ def ssa.atoms.sort_by_name_loop0_loop1
     (idx, k)
 
 /-- [beamc_core::ssa::atoms::sort_by_name]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 40:4-58:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.sort_by_name_loop0.body
@@ -569,7 +569,7 @@ def ssa.atoms.sort_by_name_loop0.body
   else ok (done idx)
 
 /-- [beamc_core::ssa::atoms::sort_by_name]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 40:4-58:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.sort_by_name_loop0
@@ -583,7 +583,7 @@ def ssa.atoms.sort_by_name_loop0
     (idx, buf, width)
 
 /-- [beamc_core::ssa::atoms::sort_by_name]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 35:0-59:1
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.sort_by_name
   (idx : Slice Std.U32) (names : Slice String) : Result (Slice Std.U32) := do
@@ -594,7 +594,7 @@ def ssa.atoms.sort_by_name
   ssa.atoms.sort_by_name_loop0 idx names n buf 1#usize
 
 /-- [beamc_core::ssa::atoms::merge_pairs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 116:4-130:5 -/
+    Source: 'crates/beamc-core/src/ssa/atoms.rs' -/
 @[rust_loop_body]
 def ssa.atoms.merge_pairs_loop.body
   (src : Slice (Std.U64 × Std.U32)) (mid : Std.Usize) (hi : Std.Usize)
@@ -635,7 +635,7 @@ def ssa.atoms.merge_pairs_loop.body
   else ok (done dst)
 
 /-- [beamc_core::ssa::atoms::merge_pairs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 116:4-130:5 -/
+    Source: 'crates/beamc-core/src/ssa/atoms.rs' -/
 @[rust_loop]
 def ssa.atoms.merge_pairs_loop
   (src : Slice (Std.U64 × Std.U32)) (dst : Slice (Std.U64 × Std.U32))
@@ -649,7 +649,7 @@ def ssa.atoms.merge_pairs_loop
     (dst, i, j, k)
 
 /-- [beamc_core::ssa::atoms::merge_pairs]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 112:0-131:1 -/
+    Source: 'crates/beamc-core/src/ssa/atoms.rs' -/
 @[reducible]
 def ssa.atoms.merge_pairs
   (src : Slice (Std.U64 × Std.U32)) (dst : Slice (Std.U64 × Std.U32))
@@ -659,7 +659,7 @@ def ssa.atoms.merge_pairs
   ssa.atoms.merge_pairs_loop src dst mid hi lo mid lo
 
 /-- [beamc_core::ssa::atoms::sort_pairs]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 93:8-102:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.sort_pairs_loop0_loop0.body
@@ -687,7 +687,7 @@ def ssa.atoms.sort_pairs_loop0_loop0.body
   else ok (done buf)
 
 /-- [beamc_core::ssa::atoms::sort_pairs]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 93:8-102:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.sort_pairs_loop0_loop0
@@ -702,7 +702,7 @@ def ssa.atoms.sort_pairs_loop0_loop0
     (buf, lo)
 
 /-- [beamc_core::ssa::atoms::sort_pairs]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 104:8-107:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.sort_pairs_loop0_loop1.body
@@ -722,7 +722,7 @@ def ssa.atoms.sort_pairs_loop0_loop1.body
   else ok (done v)
 
 /-- [beamc_core::ssa::atoms::sort_pairs]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 104:8-107:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.sort_pairs_loop0_loop1
@@ -735,7 +735,7 @@ def ssa.atoms.sort_pairs_loop0_loop1
     (v, k)
 
 /-- [beamc_core::ssa::atoms::sort_pairs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 91:4-109:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.sort_pairs_loop0.body
@@ -753,7 +753,7 @@ def ssa.atoms.sort_pairs_loop0.body
   else ok (done v)
 
 /-- [beamc_core::ssa::atoms::sort_pairs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 91:4-109:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.sort_pairs_loop0
@@ -767,7 +767,7 @@ def ssa.atoms.sort_pairs_loop0
     (v, buf, width)
 
 /-- [beamc_core::ssa::atoms::sort_pairs]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 86:0-110:1
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.sort_pairs
   (v : Slice (Std.U64 × Std.U32)) : Result (Slice (Std.U64 × Std.U32)) := do
@@ -778,13 +778,13 @@ def ssa.atoms.sort_pairs
   ssa.atoms.sort_pairs_loop0 v n buf 1#usize
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::new]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 167:4-171:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.AtomCollector.new : Result ssa.atoms.AtomCollector := do
   ok { appearances := (alloc.vec.Vec.new String) }
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::add]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 174:4-177:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.AtomCollector.add
   (self : ssa.atoms.AtomCollector) («name» : Str) :
@@ -798,7 +798,7 @@ def ssa.atoms.AtomCollector.add
   ok (i2, { appearances := v })
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 183:8-186:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.AtomCollector.finish_loop0.body
@@ -815,7 +815,7 @@ def ssa.atoms.AtomCollector.finish_loop0.body
   else ok (done order)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 183:8-186:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.AtomCollector.finish_loop0
@@ -827,7 +827,7 @@ def ssa.atoms.AtomCollector.finish_loop0
     (order, i)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 192:8-205:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.AtomCollector.finish_loop1.body
@@ -892,7 +892,7 @@ def ssa.atoms.AtomCollector.finish_loop1.body
   else ok (done rep)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 192:8-205:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.AtomCollector.finish_loop1
@@ -906,7 +906,7 @@ def ssa.atoms.AtomCollector.finish_loop1
     (rep, k)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 210:8-218:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.AtomCollector.finish_loop2.body
@@ -953,7 +953,7 @@ def ssa.atoms.AtomCollector.finish_loop2.body
   else ok (done (ids, names))
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 210:8-218:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.AtomCollector.finish_loop2
@@ -968,7 +968,7 @@ def ssa.atoms.AtomCollector.finish_loop2
     (i, ids, names)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 221:8-227:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.AtomCollector.finish_loop3.body
@@ -1001,7 +1001,7 @@ def ssa.atoms.AtomCollector.finish_loop3.body
   else ok (done sorted)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 221:8-227:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.AtomCollector.finish_loop3
@@ -1016,7 +1016,7 @@ def ssa.atoms.AtomCollector.finish_loop3
     (k, sorted)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomCollector}::finish]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 179:4-233:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.AtomCollector.finish
   (self : ssa.atoms.AtomCollector) : Result ssa.atoms.AtomTable := do
@@ -1045,7 +1045,7 @@ def ssa.atoms.AtomCollector.finish
   ok { names, sorted := sorted1, appearance_ids := ids1 }
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomTable}::lookup]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 241:8-248:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.AtomTable.lookup_loop.body
@@ -1073,7 +1073,7 @@ def ssa.atoms.AtomTable.lookup_loop.body
   else ok (done lo)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomTable}::lookup]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 241:8-248:9
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.AtomTable.lookup_loop
@@ -1086,7 +1086,7 @@ def ssa.atoms.AtomTable.lookup_loop
     (lo, hi)
 
 /-- [beamc_core::ssa::atoms::{beamc_core::ssa::atoms::AtomTable}::lookup]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 237:4-256:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.AtomTable.lookup
   (self : ssa.atoms.AtomTable) («name» : Str) : Result (Option Std.U32) := do
@@ -1112,12 +1112,12 @@ def ssa.atoms.AtomTable.lookup
   else ok none
 
 /-- [beamc_core::ssa::bifs::BIF_COUNT]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 17:0-17:29 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 @[global_simps, irreducible] def ssa.bifs.BIF_COUNT : Std.Usize := 559#usize
 
 set_option maxRecDepth 8192 in
 /-- [beamc_core::ssa::bifs::BIF_ROWS]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 23:8-25:10; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/bifs.rs', lines 29:0-589:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/bifs.rs', lines 29:0-589:1 -/
 @[global_simps, irreducible]
 def ssa.bifs.BIF_ROWS : Array ssa.bifs.BifEntry 559#usize :=
   Array.make 559#usize [
@@ -3322,7 +3322,7 @@ def ssa.bifs.BIF_ROWS : Array ssa.bifs.BifEntry 559#usize :=
     ]
 
 /-- [beamc_core::ssa::bifs::compare_bif_row]:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 658:0-674:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 def ssa.bifs.compare_bif_row
   (entry : ssa.bifs.BifEntry) (module : Str) (function : Str) (arity : Std.U32)
   :
@@ -3350,7 +3350,7 @@ def ssa.bifs.compare_bif_row
         else ok 0#i32
 
 /-- [beamc_core::ssa::bifs::compare_bif]:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 676:0-678:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 def ssa.bifs.compare_bif
   (index : Std.Usize) (module : Str) (function : Str) (arity : Std.U32) :
   Result Std.I32
@@ -3359,7 +3359,7 @@ def ssa.bifs.compare_bif
   ssa.bifs.compare_bif_row be module function arity
 
 /-- [beamc_core::ssa::bifs::is_otp_bif]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 595:4-609:1
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.bifs.is_otp_bif_loop.body
@@ -3381,7 +3381,7 @@ def ssa.bifs.is_otp_bif_loop.body
          else ok (done true)
 
 /-- [beamc_core::ssa::bifs::is_otp_bif]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 595:4-609:1
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.bifs.is_otp_bif_loop
@@ -3393,19 +3393,19 @@ def ssa.bifs.is_otp_bif_loop
     (lo, hi)
 
 /-- [beamc_core::ssa::bifs::is_otp_bif]:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 592:0-609:1
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
     Visibility: public -/
 @[reducible]
 def ssa.bifs.is_otp_bif (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
   ssa.bifs.is_otp_bif_loop m f a 0#usize ssa.bifs.BIF_COUNT
 
 /-- [beamc_core::ssa::bifs::DIRECT_FAST_BIF_COUNT]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 617:0-617:40 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 @[global_simps, irreducible]
 def ssa.bifs.DIRECT_FAST_BIF_COUNT : Std.Usize := 14#usize
 
 /-- [beamc_core::ssa::bifs::DIRECT_FAST_BIFS]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 619:0-634:2 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 @[global_simps, irreducible]
 def ssa.bifs.DIRECT_FAST_BIFS : Array ssa.bifs.BifEntry 14#usize :=
   Array.make 14#usize [
@@ -3470,7 +3470,7 @@ def ssa.bifs.DIRECT_FAST_BIFS : Array ssa.bifs.BifEntry 14#usize :=
     ]
 
 /-- [beamc_core::ssa::bifs::compare_direct_fast_bif]:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 680:0-682:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 def ssa.bifs.compare_direct_fast_bif
   (index : Std.Usize) (module : Str) (function : Str) (arity : Std.U32) :
   Result Std.I32
@@ -3479,7 +3479,7 @@ def ssa.bifs.compare_direct_fast_bif
   ssa.bifs.compare_bif_row be module function arity
 
 /-- [beamc_core::ssa::bifs::is_direct_fast_bif]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 642:4-656:1
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.bifs.is_direct_fast_bif_loop.body
@@ -3501,7 +3501,7 @@ def ssa.bifs.is_direct_fast_bif_loop.body
          else ok (done true)
 
 /-- [beamc_core::ssa::bifs::is_direct_fast_bif]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 642:4-656:1
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.bifs.is_direct_fast_bif_loop
@@ -3513,7 +3513,7 @@ def ssa.bifs.is_direct_fast_bif_loop
     (lo, hi)
 
 /-- [beamc_core::ssa::bifs::is_direct_fast_bif]:
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 639:0-656:1
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
     Visibility: public -/
 @[reducible]
 def ssa.bifs.is_direct_fast_bif
@@ -3521,7 +3521,7 @@ def ssa.bifs.is_direct_fast_bif
   ssa.bifs.is_direct_fast_bif_loop m f a 0#usize ssa.bifs.DIRECT_FAST_BIF_COUNT
 
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 30:9-30:14
+    Source: 'crates/beamc-core/src/ssa/lift.rs'
     Visibility: public -/
 def ssa.lift.Eff.Insts.CoreCloneClone.clone
   (self : ssa.lift.Eff) : Result ssa.lift.Eff := do
@@ -3561,7 +3561,7 @@ def ssa.lift.Eff.Insts.CoreCloneClone.clone
     }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::Eff}::new]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 59:4-75:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.Eff.new : Result ssa.lift.Eff := do
   ok
     {
@@ -3581,34 +3581,34 @@ def ssa.lift.Eff.new : Result ssa.lift.Eff := do
     }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::Layout}::total]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 86:4-88:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.Layout.total (self : ssa.lift.Layout) : Result Std.U32 := do
   let i ← self.nx + self.ny
   i + self.nf
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::Layout}::words]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 89:4-91:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.Layout.words (self : ssa.lift.Layout) : Result Std.Usize := do
   let i ← ssa.lift.Layout.total self
   let i1 ← lift (UScalar.cast .Usize i)
   core.num.Usize.div_ceil i1 64#usize
 
 /-- [beamc_core::ssa::lift::TY_MAP]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 98:0-98:22 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible] def ssa.lift.TY_MAP : Std.U16 := 1#u16
 
 /-- [beamc_core::ssa::lift::TY_TUPLE]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 99:0-99:29 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_TUPLE : Result Std.U16 := 1#u16 <<< 1#i32
 
 /-- [beamc_core::ssa::lift::TY_LIST]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 100:0-100:28 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_LIST : Result Std.U16 := 1#u16 <<< 2#i32
 
 /-- [beamc_core::ssa::lift::TY_CONS]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 101:0-101:40 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_CONS : Result Std.U16 := do
   let i ← 1#u16 <<< 3#i32
@@ -3616,12 +3616,12 @@ def ssa.lift.TY_CONS : Result Std.U16 := do
   ok (i ||| i1)
 
 /-- [beamc_core::ssa::lift::TY_BITSTR]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 102:0-102:30 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_BITSTR : Result Std.U16 := 1#u16 <<< 4#i32
 
 /-- [beamc_core::ssa::lift::TY_BINARY]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 103:0-103:44 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_BINARY : Result Std.U16 := do
   let i ← 1#u16 <<< 5#i32
@@ -3629,12 +3629,12 @@ def ssa.lift.TY_BINARY : Result Std.U16 := do
   ok (i ||| i1)
 
 /-- [beamc_core::ssa::lift::TY_NUMBER]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 104:0-104:30 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_NUMBER : Result Std.U16 := 1#u16 <<< 6#i32
 
 /-- [beamc_core::ssa::lift::TY_INT]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 105:0-105:41 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_INT : Result Std.U16 := do
   let i ← 1#u16 <<< 7#i32
@@ -3642,7 +3642,7 @@ def ssa.lift.TY_INT : Result Std.U16 := do
   ok (i ||| i1)
 
 /-- [beamc_core::ssa::lift::TY_FLOAT]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 106:0-106:43 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_FLOAT : Result Std.U16 := do
   let i ← 1#u16 <<< 8#i32
@@ -3650,14 +3650,14 @@ def ssa.lift.TY_FLOAT : Result Std.U16 := do
   ok (i ||| i1)
 
 /-- [beamc_core::ssa::lift::TY_ATOM]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 107:0-107:28 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[global_simps, irreducible]
 def ssa.lift.TY_ATOM : Result Std.U16 := 1#u16 <<< 9#i32
 
 mutual
 
 /-- [beamc_core::ssa::lift::max_reg_in]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 137:12-140:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.max_reg_in_loop
   (items : alloc.vec.Vec beam.BeamArg) (mx : Std.U32) (my : Std.U32)
@@ -3677,7 +3677,7 @@ def ssa.lift.max_reg_in_loop
 partial_fixpoint
 
 /-- [beamc_core::ssa::lift::max_reg_in]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 109:0-144:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.max_reg_in
   (a : beam.BeamArg) (mx : Std.U32) (my : Std.U32) (mf : Std.U32) :
   Result (Std.U32 × Std.U32 × Std.U32)
@@ -3726,7 +3726,7 @@ partial_fixpoint
 end
 
 /-- [beamc_core::ssa::lift::uval]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 146:0-158:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.uval (a : beam.BeamArg) : Result Std.U64 := do
   match a with
   | beam.BeamArg.LiteralInt v =>
@@ -3749,7 +3749,7 @@ def ssa.lift.uval (a : beam.BeamArg) : Result Std.U64 := do
   | beam.BeamArg.Char _ => ok 0#u64
 
 /-- [beamc_core::ssa::lift::label_of]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 160:0-165:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.label_of (a : beam.BeamArg) : Result Std.U32 := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok 0#u32
@@ -3769,7 +3769,7 @@ def ssa.lift.label_of (a : beam.BeamArg) : Result Std.U32 := do
   | beam.BeamArg.Char _ => ok 0#u32
 
 /-- [beamc_core::ssa::lift::list_of]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 167:0-172:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.list_of (a : beam.BeamArg) : Result (Slice beam.BeamArg) := do
   match a with
   | beam.BeamArg.LiteralInt _ =>
@@ -3795,7 +3795,7 @@ def ssa.lift.list_of (a : beam.BeamArg) : Result (Slice beam.BeamArg) := do
   | beam.BeamArg.Char _ => ok (Array.to_slice (Std.Array.empty beam.BeamArg))
 
 /-- [beamc_core::ssa::lift::unsigned_overflow]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 174:0-181:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.unsigned_overflow (a : beam.BeamArg) : Result Bool := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok false
@@ -3830,7 +3830,7 @@ def ssa.lift.unsigned_overflow (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::ssa::lift::implicit_x]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 183:0-201:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.implicit_x (ins : beam.BeamInstr) : Result Std.U32 := do
   let b ← alloc.vec.Vec.is_empty ins.args
   let a0 ←
@@ -3875,7 +3875,7 @@ def ssa.lift.implicit_x (ins : beam.BeamInstr) : Result Std.U32 := do
   | _ => ok 0#u32
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 330:0-341:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.compact_and_mark_loops
   (blocks : alloc.vec.Vec ssa.SsaBlock) :
@@ -3896,12 +3896,12 @@ def ssa.verify.compact_and_mark_loops
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::NONE]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 19:0-19:31
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.program.NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::ssa::program::lerr_at]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 25:0-33:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lerr_at
   (msg : Str) (module : Str) (n : Std.U64) : Result CompileError := do
@@ -3914,7 +3914,7 @@ def ssa.program.lerr_at
   CompileError.new (toStr "ssa_lift") s5
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::err]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 752:4-754:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.err
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (msg : Str)
   («at» : Std.Usize) :
@@ -3925,7 +3925,7 @@ def ssa.lift.FnLift.err
   ssa.program.lerr_at msg s i
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uarg]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3886:4-3892:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.uarg
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -4009,7 +4009,7 @@ def ssa.lift.FnLift.uarg
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::global_atom]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2347:4-2357:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.global_atom
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -4080,7 +4080,7 @@ def ssa.lift.FnLift.global_atom
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::record_field_key]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3865:4-3883:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.record_field_key
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (key : beam.BeamArg)
   (size : Option Std.U32) (idx : Std.Usize) :
@@ -4114,7 +4114,7 @@ def ssa.lift.FnLift.record_field_key
         Std.U32 (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::bigint_node]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 159:4-162:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.bigint_node_loop0.body
@@ -4131,7 +4131,7 @@ def ssa.program.bigint_node_loop0.body
   else ok (done le)
 
 /-- [beamc_core::ssa::program::bigint_node]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 159:4-162:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.bigint_node_loop0
@@ -4143,7 +4143,7 @@ def ssa.program.bigint_node_loop0
     (le, i)
 
 /-- [beamc_core::ssa::program::bigint_node]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 167:8-172:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.bigint_node_loop1.body
@@ -4171,7 +4171,7 @@ def ssa.program.bigint_node_loop1.body
   else ok (done le)
 
 /-- [beamc_core::ssa::program::bigint_node]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 167:8-172:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.bigint_node_loop1
@@ -4183,7 +4183,7 @@ def ssa.program.bigint_node_loop1
     (le, carry, k)
 
 /-- [beamc_core::ssa::program::bigint_node]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 175:4-177:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.bigint_node_loop2.body
@@ -4201,7 +4201,7 @@ def ssa.program.bigint_node_loop2.body
   else ok (done len)
 
 /-- [beamc_core::ssa::program::bigint_node]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 175:4-177:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.bigint_node_loop2
@@ -4211,7 +4211,7 @@ def ssa.program.bigint_node_loop2
     len
 
 /-- [beamc_core::ssa::program::bigint_node]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 175:4-177:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.bigint_node_loop3.body
@@ -4229,7 +4229,7 @@ def ssa.program.bigint_node_loop3.body
   else ok (done len)
 
 /-- [beamc_core::ssa::program::bigint_node]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 175:4-177:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.bigint_node_loop3
@@ -4239,7 +4239,7 @@ def ssa.program.bigint_node_loop3
     len
 
 /-- [beamc_core::ssa::program::bigint_node]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 154:0-183:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.bigint_node (be : Slice Std.U8) : Result ssa.LitNode := do
   let b ← core.slice.Slice.is_empty be
@@ -4269,7 +4269,7 @@ def ssa.program.bigint_node (be : Slice Std.U8) : Result ssa.LitNode := do
     ok (ssa.LitNode.BigInt negative le2)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::emit]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1968:4-1972:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.emit
   (self : ssa.lift.FnLift) (ins : ssa.SsaInstr) : Result ssa.lift.FnLift := do
   match self.cur with
@@ -4284,7 +4284,7 @@ def ssa.lift.FnLift.emit
     ok { self with blocks := v1 }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::new_val]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1952:4-1955:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.new_val
   (self : ssa.lift.FnLift) (t : ssa.ValType) :
   Result (ssa.ValId × ssa.lift.FnLift)
@@ -4296,7 +4296,7 @@ def ssa.lift.FnLift.new_val
   ok (i2, { self with val_types := v })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::emit_constant]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2018:4-2022:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.emit_constant
   (self : ssa.lift.FnLift) (constant : ssa.lift.TermConstant) :
   Result (ssa.ValId × ssa.lift.FnLift)
@@ -4307,7 +4307,7 @@ def ssa.lift.FnLift.emit_constant
   ok (d, self2)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::const_atom_g]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2033:4-2035:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.const_atom_g
   (self : ssa.lift.FnLift) (g : Std.U32) :
   Result (ssa.ValId × ssa.lift.FnLift)
@@ -4315,14 +4315,14 @@ def ssa.lift.FnLift.const_atom_g
   ssa.lift.FnLift.emit_constant self (ssa.lift.TermConstant.Atom g)
 
 /-- [beamc_core::ssa::program::small_fits]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 127:0-129:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.small_fits (v : Std.I64) : Result Bool := do
   let o ← beamc_core.abi.encode_small v
   ok (core.option.Option.is_some o)
 
 /-- [beamc_core::ssa::program::int_node]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 142:8-145:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.int_node_loop.body
@@ -4340,7 +4340,7 @@ def ssa.program.int_node_loop.body
   else ok (done bytes)
 
 /-- [beamc_core::ssa::program::int_node]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 142:8-145:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.int_node_loop
@@ -4352,7 +4352,7 @@ def ssa.program.int_node_loop
     (mag, bytes)
 
 /-- [beamc_core::ssa::program::int_node]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 131:0-151:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.int_node (v : Std.I64) : Result ssa.LitNode := do
   let b ← ssa.program.small_fits v
@@ -4369,7 +4369,7 @@ def ssa.program.int_node (v : Std.I64) : Result ssa.LitNode := do
     ok (ssa.LitNode.BigInt (v < 0#i64) bytes)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::push_lit]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2003:4-2006:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.push_lit
   (self : ssa.lift.FnLift) (n : ssa.LitNode) :
   Result (Std.U32 × ssa.lift.FnLift)
@@ -4382,7 +4382,7 @@ def ssa.lift.FnLift.push_lit
   ok (i3, { self with new_lits := v })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::const_small]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2024:4-2031:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.const_small
   (self : ssa.lift.FnLift) (v : Std.I64) :
   Result (ssa.ValId × ssa.lift.FnLift)
@@ -4396,7 +4396,7 @@ def ssa.lift.FnLift.const_small
     ssa.lift.FnLift.emit_constant self1 (ssa.lift.TermConstant.Literal lit)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lit_root]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1999:4-2001:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lit_root
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (i : Std.U32) :
   Result Std.U32
@@ -4406,7 +4406,7 @@ def ssa.lift.FnLift.lit_root
     input.mc.lit_map i1
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::register_error]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1986:4-1997:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.register_error
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (error : ssa.lift.RegisterReadError) («at» : Std.Usize) :
@@ -4421,7 +4421,7 @@ def ssa.lift.FnLift.register_error
   ssa.lift.FnLift.err self input message «at»
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::reg_val::{impl core::ops::function::FnOnce<(beamc_core::ssa::lift::RegisterReadError,), beamc_core::CompileError> for beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::reg_val::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1983:45-1983:90 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def
   ssa.lift.FnLift.reg_val.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError.call_once
   (c : ssa.lift.FnLift.reg_val.closure)
@@ -4432,7 +4432,7 @@ def
   ssa.lift.FnLift.register_error fl li tupled_args i
 
 /-- Trait implementation: [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::reg_val::{impl core::ops::function::FnOnce<(beamc_core::ssa::lift::RegisterReadError,), beamc_core::CompileError> for beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::reg_val::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1983:45-1983:90 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def
   ssa.lift.FnLift.reg_val.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError
@@ -4443,7 +4443,7 @@ def
 }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::reg_val]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1982:4-1984:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.reg_val
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (r : Std.U32)
   («at» : Std.Usize) :
@@ -4456,7 +4456,7 @@ def ssa.lift.FnLift.reg_val
     r1 (self, input, «at»)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::rid]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 817:4-831:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.rid
   (self : ssa.lift.FnLift) (a : beam.BeamArg) : Result (Option Std.U32) := do
   match a with
@@ -4485,7 +4485,7 @@ def ssa.lift.FnLift.rid
   | beam.BeamArg.Char _ => ok none
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2038:4-2075:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.read
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -4583,7 +4583,7 @@ def ssa.lift.FnLift.read
     ok (r1, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_record_fields]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3857:8-3863:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.read_record_fields_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -4631,7 +4631,7 @@ def ssa.lift.FnLift.read_record_fields_loop.body
   else ok (done (core.result.Result.Ok keys, self, args))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_record_fields]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3857:8-3863:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.read_record_fields_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -4649,7 +4649,7 @@ def ssa.lift.FnLift.read_record_fields_loop
     (self, args, keys, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_record_fields]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3847:4-3863:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.read_record_fields
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
@@ -4663,7 +4663,7 @@ def ssa.lift.FnLift.read_record_fields
     Std.U32) 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::record_update_inplace]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3837:4-3845:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.record_update_inplace
   (input : ssa.lift.LiftInput) (hint : beam.BeamArg) : Result Bool := do
   match hint with
@@ -4693,7 +4693,7 @@ def ssa.lift.FnLift.record_update_inplace
   | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::write]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2112:4-2126:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.write
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   (v : ssa.ValId) («at» : Std.Usize) :
@@ -4713,7 +4713,7 @@ def ssa.lift.FnLift.write
     ok (core.result.Result.Ok (), { self with regs := v1 })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_update_record]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3820:4-3835:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_update_record
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -4768,7 +4768,7 @@ def ssa.lift.FnLift.lift_update_record
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lit]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2009:4-2016:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lit
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (i : Std.U32) :
   Result ssa.LitNode
@@ -4784,7 +4784,7 @@ def ssa.lift.FnLift.lit
       self.new_lits i3
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::record_ref]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2423:4-2457:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.record_ref
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -5038,7 +5038,7 @@ def ssa.lift.FnLift.record_ref
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::edge_args]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2155:4-2166:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.edge_args
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (b : Std.Usize)
   (x0 : Option ssa.ValId) («at» : Std.Usize) :
@@ -5059,7 +5059,7 @@ def ssa.lift.FnLift.edge_args
   | some args => ok (core.result.Result.Ok args)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_of_label]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1595:4-1608:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.block_of_label
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (lab : Std.U32)
   («at» : Std.Usize) :
@@ -5100,7 +5100,7 @@ def ssa.lift.FnLift.block_of_label
         ok (core.result.Result.Ok i6)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::target]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2168:4-2179:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.target
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (lab : Std.U32)
   («at» : Std.Usize) :
@@ -5136,7 +5136,7 @@ def ssa.lift.FnLift.target
       CompileError) residual
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::new_block]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1957:4-1966:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.new_block
   (self : ssa.lift.FnLift) : Result (Std.U32 × ssa.lift.FnLift) := do
   let i := alloc.vec.Vec.len self.blocks
@@ -5152,7 +5152,7 @@ def ssa.lift.FnLift.new_block
   ok (id, { self with blocks := v })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::trampoline]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2182:4-2192:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.trampoline
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (lab : Std.U32)
   («at» : Std.Usize) :
@@ -5177,7 +5177,7 @@ def ssa.lift.FnLift.trampoline
     ok (r1, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::emit_in]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1974:4-1976:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.emit_in
   (self : ssa.lift.FnLift) (b : Std.U32) (ins : ssa.SsaInstr) :
   Result ssa.lift.FnLift
@@ -5191,7 +5191,7 @@ def ssa.lift.FnLift.emit_in
   ok { self with blocks := v1 }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::exc_edge]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2195:4-2228:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.exc_edge
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) («at» : Std.Usize) :
   Result ((core.result.Result (Option ssa.BlockId) CompileError) ×
@@ -5269,7 +5269,7 @@ def ssa.lift.FnLift.exc_edge
         ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::fail_edge]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2230:4-2241:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.fail_edge
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -5307,7 +5307,7 @@ def ssa.lift.FnLift.fail_edge
   | beam.BeamArg.Char _ => ssa.lift.FnLift.exc_edge self input «at»
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prim1]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2128:4-2132:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.prim1
   (self : ssa.lift.FnLift) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
   (t : ssa.ValType) (fail1 : Option ssa.BlockId) :
@@ -5319,7 +5319,7 @@ def ssa.lift.FnLift.prim1
   ok (d, self2)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_put_record]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3791:4-3818:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_put_record
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -5439,7 +5439,7 @@ def ssa.lift.FnLift.lift_put_record
     ok (r1, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::write_element_dsts]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3784:8-3789:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.write_element_dsts_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -5472,7 +5472,7 @@ def ssa.lift.FnLift.write_element_dsts_loop.body
   else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::write_element_dsts]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3784:8-3789:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.write_element_dsts_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -5487,7 +5487,7 @@ def ssa.lift.FnLift.write_element_dsts_loop
     (self, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::write_element_dsts]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3776:4-3789:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.write_element_dsts
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
@@ -5498,7 +5498,7 @@ def ssa.lift.FnLift.write_element_dsts
     input.m input.mc input.lits entries dsts idx 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_record_keys]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3768:8-3774:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.read_record_keys_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -5535,7 +5535,7 @@ def ssa.lift.FnLift.read_record_keys_loop.body
   else ok (done (core.result.Result.Ok (), self, keys, dsts))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_record_keys]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3768:8-3774:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.read_record_keys_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -5552,7 +5552,7 @@ def ssa.lift.FnLift.read_record_keys_loop
     (self, keys, dsts, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_record_keys]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3759:4-3774:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.read_record_keys
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
@@ -5565,7 +5565,7 @@ def ssa.lift.FnLift.read_record_keys
     input.m input.mc input.lits entries keys dsts idx 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_get_record_elements]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3719:4-3738:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_get_record_elements
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -5617,7 +5617,7 @@ def ssa.lift.FnLift.lift_get_record_elements
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_map_keys]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3750:8-3756:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.read_map_keys_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -5654,7 +5654,7 @@ def ssa.lift.FnLift.read_map_keys_loop.body
   else ok (done (core.result.Result.Ok (), self, keys, dsts))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_map_keys]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3750:8-3756:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.read_map_keys_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -5670,7 +5670,7 @@ def ssa.lift.FnLift.read_map_keys_loop
     (self, keys, dsts, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_map_keys]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3741:4-3756:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.read_map_keys
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
@@ -5683,7 +5683,7 @@ def ssa.lift.FnLift.read_map_keys
     input.mc input.lits entries keys dsts idx 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_get_map_elements]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3699:4-3717:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_get_map_elements
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -5737,7 +5737,7 @@ def ssa.lift.FnLift.lift_get_map_elements
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_list]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2340:8-2345:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.read_list_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -5770,7 +5770,7 @@ def ssa.lift.FnLift.read_list_loop.body
   else ok (done (core.result.Result.Ok v, self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_list]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2340:8-2345:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.read_list_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -5786,7 +5786,7 @@ def ssa.lift.FnLift.read_list_loop
     (self, v, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_list]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2332:4-2345:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.read_list
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (l : Slice beam.BeamArg) («at» : Std.Usize) :
@@ -5799,7 +5799,7 @@ def ssa.lift.FnLift.read_list
     input.mc input.lits l «at» v 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_map_or_record]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3643:4-3680:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_map_or_record
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -6027,7 +6027,7 @@ def ssa.lift.FnLift.lift_map_or_record
   | _ => fail panic
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BsKind> for beamc_core::ssa::BsKind}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 562:29-562:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
   (self : ssa.BsKind) (other : ssa.BsKind) : Result Bool := do
@@ -6036,17 +6036,17 @@ def ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq
   ok (self1 = other1)
 
 /-- [beamc_core::ssa::BS_FLAG_NATIVE]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 581:0-581:37
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BS_FLAG_NATIVE : Std.U32 := 16#u32
 
 /-- [beamc_core::ssa::BS_FLAG_LITTLE]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 579:0-579:37
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BS_FLAG_LITTLE : Std.U32 := 2#u32
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lit_atom_name]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2375:4-2380:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lit_atom_name
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (node : Std.U32) :
   Result Str
@@ -6069,7 +6069,7 @@ def ssa.lift.FnLift.lit_atom_name
   | ssa.LitNode.NativeRecord _ _ _ _ => ok (toStr "")
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::literal_flag]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2414:4-2421:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.literal_flag
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (node : Std.U32) :
   Result Std.U32
@@ -6089,7 +6089,7 @@ def ssa.lift.FnLift.literal_flag
       else ok 0#u32
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::literal_cons]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2407:4-2412:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.literal_cons
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (node : Std.U32) :
   Result (Option (Std.U32 × Std.U32))
@@ -6109,7 +6109,7 @@ def ssa.lift.FnLift.literal_cons
   | ssa.LitNode.NativeRecord _ _ _ _ => ok none
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bs_flags]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2390:16-2399:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.bs_flags_loop.body
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -6135,7 +6135,7 @@ def ssa.lift.FnLift.bs_flags_loop.body
   else ok (done flags)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bs_flags]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2390:16-2399:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.bs_flags_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -6149,7 +6149,7 @@ def ssa.lift.FnLift.bs_flags_loop
     (flags, cur, guard)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bs_flags]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2383:4-2404:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.bs_flags
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg) :
   Result Std.U32
@@ -6175,7 +6175,7 @@ def ssa.lift.FnLift.bs_flags
   | beam.BeamArg.Char _ => ok 0#u32
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::atom_name]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1286:4-1291:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.atom_name
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg) :
   Result Str
@@ -6203,7 +6203,7 @@ def ssa.lift.FnLift.atom_name
   | beam.BeamArg.Char _ => ok (toStr "")
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_segment]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4187:4-4237:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bs_segment
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (l : Slice beam.BeamArg) (k : Std.Usize) (args : alloc.vec.Vec ssa.ValId)
@@ -7236,7 +7236,7 @@ def ssa.lift.FnLift.lift_bs_segment
                     ok (core.result.Result.Err ce, self, args)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_segments]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4180:8-4185:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_bs_segments_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -7270,7 +7270,7 @@ def ssa.lift.FnLift.lift_bs_segments_loop.body
   else ok (done (core.result.Result.Ok (segments, args), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_segments]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4180:8-4185:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_bs_segments_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -7288,7 +7288,7 @@ def ssa.lift.FnLift.lift_bs_segments_loop
     (self, segments, args, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_segments]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4171:4-4185:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bs_segments
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (entries : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -7303,7 +7303,7 @@ def ssa.lift.FnLift.lift_bs_segments
     ssa.ValId) 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_create]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4156:4-4168:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bs_create
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -7360,7 +7360,7 @@ def ssa.lift.FnLift.lift_bs_create
       ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::branch_on]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2244:4-2262:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.branch_on
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (cond : ssa.ValId)
   (fail_lab : Std.U32) («at» : Std.Usize) :
@@ -7383,7 +7383,7 @@ def ssa.lift.FnLift.branch_on
     ok (r1, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::test]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2264:4-2274:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.test
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (op : ssa.PrimOp)
   (args : alloc.vec.Vec ssa.ValId) (fail_lab : Std.U32) («at» : Std.Usize) :
@@ -7393,7 +7393,7 @@ def ssa.lift.FnLift.test
   ssa.lift.FnLift.branch_on self1 input c fail_lab «at»
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prim0]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2134:4-2136:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.prim0
   (self : ssa.lift.FnLift) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -7403,7 +7403,7 @@ def ssa.lift.FnLift.prim0
   ssa.lift.FnLift.emit self si
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bs_cmd_len]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1294:4-1312:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.bs_cmd_len
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -7447,7 +7447,7 @@ def ssa.lift.FnLift.bs_cmd_len
                 ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_match_command]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4066:4-4154:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bs_match_command
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (l : Slice beam.BeamArg) (k : Std.Usize) (ctx_v : ssa.ValId)
@@ -8040,7 +8040,7 @@ def ssa.lift.FnLift.lift_bs_match_command
     ok (r1, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_match]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4060:8-4064:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_bs_match_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String)
@@ -8107,7 +8107,7 @@ def ssa.lift.FnLift.lift_bs_match_loop.body
   else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_match]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4060:8-4064:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_bs_match_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -8134,7 +8134,7 @@ def ssa.lift.FnLift.lift_bs_match_loop
     (self, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_match]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4054:4-4064:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bs_match
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -8172,7 +8172,7 @@ def ssa.lift.FnLift.lift_bs_match
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bitstring]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3494:4-3641:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bitstring
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -9487,7 +9487,7 @@ def ssa.lift.FnLift.lift_bitstring
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::x_args::{impl core::ops::function::FnOnce<(beamc_core::ssa::lift::RegisterReadError,), beamc_core::CompileError> for beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::x_args::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2317:49-2317:94 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def
   ssa.lift.FnLift.x_args.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError.call_once
   (c : ssa.lift.FnLift.x_args.closure)
@@ -9498,7 +9498,7 @@ def
   ssa.lift.FnLift.register_error fl li tupled_args i
 
 /-- Trait implementation: [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::x_args::{impl core::ops::function::FnOnce<(beamc_core::ssa::lift::RegisterReadError,), beamc_core::CompileError> for beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::x_args::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2317:49-2317:94 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def
   ssa.lift.FnLift.x_args.closure.Insts.CoreOpsFunctionFnOnceTupleRegisterReadErrorCompileError
@@ -9509,7 +9509,7 @@ def
 }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::x_args]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2316:4-2318:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.x_args
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (n : Std.U32)
   («at» : Std.Usize) :
@@ -9522,7 +9522,7 @@ def ssa.lift.FnLift.x_args
     r (self, input, «at»)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::clobber_x]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2140:8-2143:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.clobber_x_loop.body
   (self : ssa.lift.FnLift) (r : Std.U32) :
@@ -9552,7 +9552,7 @@ def ssa.lift.FnLift.clobber_x_loop.body
       self.param_regs, self.regs, self.cur, self.hstack))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::clobber_x]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2140:8-2143:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.clobber_x_loop
   (self : ssa.lift.FnLift) (r : Std.U32) :
@@ -9570,7 +9570,7 @@ def ssa.lift.FnLift.clobber_x_loop
     (self, r)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::clobber_x]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2138:4-2144:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.clobber_x
   (self : ssa.lift.FnLift) : Result ssa.lift.FnLift := do
   let (v, i, fi, i1, i2, i3, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o,
@@ -9598,7 +9598,7 @@ def ssa.lift.FnLift.clobber_x
     }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::terminate]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1978:4-1980:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.terminate
   (self : ssa.lift.FnLift) (t : ssa.SsaTerm) : Result ssa.lift.FnLift := do
   let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self.blocks)
@@ -9607,7 +9607,7 @@ def ssa.lift.FnLift.terminate
   ok { self with blocks := v, cur := o }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_runtime]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3438:4-3492:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_runtime
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -9812,7 +9812,7 @@ def ssa.lift.FnLift.lift_runtime
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::read_f]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2078:4-2110:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.read_f
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -10091,7 +10091,7 @@ def ssa.lift.FnLift.read_f
       ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_float]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3372:4-3436:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_float
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -10595,7 +10595,7 @@ def ssa.lift.FnLift.lift_float
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::local_callee]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2359:4-2369:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.local_callee
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (lab : Std.U32)
   («at» : Std.Usize) :
@@ -10628,7 +10628,7 @@ def ssa.lift.FnLift.local_callee
       ok (core.result.Result.Ok i5)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_apply_or_make_fun]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3316:4-3370:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_apply_or_make_fun
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -10775,7 +10775,7 @@ def ssa.lift.FnLift.lift_apply_or_make_fun
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::tail_after]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2591:4-2603:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.tail_after
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize)
   (b : Std.Usize) :
@@ -10816,7 +10816,7 @@ def ssa.lift.FnLift.tail_after
   else ok 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_fun_call]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3276:4-3314:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_fun_call
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) (b : Std.Usize) :
@@ -10934,7 +10934,7 @@ def ssa.lift.FnLift.lift_fun_call
       ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_data]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3206:4-3274:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_data
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -11202,13 +11202,13 @@ def ssa.lift.FnLift.lift_data
   | _ => fail panic
 
 /-- [beamc_core::ssa::program::XA_TRY_CLAUSE]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 47:0-47:35
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.program.XA_TRY_CLAUSE : Std.Usize := 2#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1632:12-1635:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.apply_stack_loop0.body
   (i : Std.U32) (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
@@ -11235,7 +11235,7 @@ def ssa.lift.FnLift.apply_stack_loop0.body
   else ok (done (st, k))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1632:12-1635:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.apply_stack_loop0
   (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (i : Std.U32)
@@ -11247,7 +11247,7 @@ def ssa.lift.FnLift.apply_stack_loop0
     (st, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1624:12-1627:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.apply_stack_loop1.body
   (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (n : Std.Usize)
@@ -11266,7 +11266,7 @@ def ssa.lift.FnLift.apply_stack_loop1.body
   else ok (done out)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1624:12-1627:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.apply_stack_loop1
   (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (n : Std.Usize)
@@ -11278,7 +11278,7 @@ def ssa.lift.FnLift.apply_stack_loop1
     (out, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1632:12-1635:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.apply_stack_loop2.body
   (i : Std.U32) (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
@@ -11305,7 +11305,7 @@ def ssa.lift.FnLift.apply_stack_loop2.body
   else ok (done (st, k))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1632:12-1635:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.apply_stack_loop2
   (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (i : Std.U32)
@@ -11317,7 +11317,7 @@ def ssa.lift.FnLift.apply_stack_loop2
     (st, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_stack]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1612:4-1639:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.apply_stack
   (st : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (e : ssa.lift.Eff) :
   Result (Bool × (alloc.vec.Vec (Std.U32 × Std.U32 × Bool)))
@@ -11360,7 +11360,7 @@ def ssa.lift.FnLift.apply_stack
         else ok (true, out1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::eff]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1329:4-1331:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.eff
   (self : ssa.lift.FnLift) (idx : Std.Usize) : Result ssa.lift.Eff := do
   let i ← idx - self.fi.start
@@ -11368,7 +11368,7 @@ def ssa.lift.FnLift.eff
     self.effs i
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::apply_hstack]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2580:4-2588:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.apply_hstack
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -11388,7 +11388,7 @@ def ssa.lift.FnLift.apply_hstack
     ok (core.result.Result.Err ce, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::raise_error]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2276:4-2296:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.raise_error
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (reason : ssa.ValId)
   («at» : Std.Usize) :
@@ -11420,7 +11420,7 @@ def ssa.lift.FnLift.raise_error
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::raise_tagged]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2298:4-2314:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.raise_tagged
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (tag_atom : Std.U32)
   (a : beam.BeamArg) («at» : Std.Usize) :
@@ -11446,7 +11446,7 @@ def ssa.lift.FnLift.raise_tagged
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_exception]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3156:4-3204:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_exception
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -11658,7 +11658,7 @@ def ssa.lift.FnLift.lift_exception
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_select_comparison]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4026:4-4052:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_select_comparison
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (value : ssa.ValId)
   (key : beam.BeamArg) (target : beam.BeamArg) (idx : Std.Usize) :
@@ -11698,7 +11698,7 @@ def ssa.lift.FnLift.lift_select_comparison
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_select_fallback]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4019:8-4024:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_select_fallback_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -11730,7 +11730,7 @@ def ssa.lift.FnLift.lift_select_fallback_loop.body
   else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_select_fallback]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4019:8-4024:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_select_fallback_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -11745,7 +11745,7 @@ def ssa.lift.FnLift.lift_select_fallback_loop
     (self, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_select_fallback]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4011:4-4024:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.lift_select_fallback
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (value : ssa.ValId)
@@ -11756,7 +11756,7 @@ def ssa.lift.FnLift.lift_select_fallback
     input.m input.mc input.lits value entries idx 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::switch_key]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 4001:4-4008:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.switch_key
   (atom_map : Slice Std.U32) (arg : beam.BeamArg) :
   Result (Option ssa.SwitchKey)
@@ -11792,7 +11792,7 @@ def ssa.lift.FnLift.switch_key
   | beam.BeamArg.Char _ => ok none
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::switch_cases]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3989:8-3999:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.switch_cases_loop.body
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -11838,7 +11838,7 @@ def ssa.lift.FnLift.switch_cases_loop.body
   else ok (done (core.result.Result.Ok (cases, all_keys_ok)))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::switch_cases]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3989:8-3999:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.switch_cases_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -11854,7 +11854,7 @@ def ssa.lift.FnLift.switch_cases_loop
     (cases, all_keys_ok, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::switch_cases]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3980:4-3999:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.switch_cases
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (entries : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -11868,7 +11868,7 @@ def ssa.lift.FnLift.switch_cases
     input.mc input.lits entries idx cases true 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_select]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3954:4-3977:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_select
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -11944,7 +11944,7 @@ def ssa.lift.FnLift.lift_select
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_guard]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3017:4-3154:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_guard
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -13282,17 +13282,17 @@ def ssa.lift.FnLift.lift_guard
   | _ => fail panic
 
 /-- [beamc_core::ssa::program::XA_SEND]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 46:0-46:29
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.program.XA_SEND : Std.Usize := 1#usize
 
 /-- [beamc_core::ssa::program::XA_ERLANG]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 45:0-45:31
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.program.XA_ERLANG : Std.Usize := 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_receive]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2951:4-3015:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_receive
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -13469,7 +13469,7 @@ def ssa.lift.FnLift.lift_receive
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::init_y_nil]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3896:8-3901:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.init_y_nil_loop.body
   (n : Std.U32) (self : ssa.lift.FnLift) (y : Std.U32) :
@@ -13493,7 +13493,7 @@ def ssa.lift.FnLift.init_y_nil_loop.body
   else ok (done self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::init_y_nil]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3896:8-3901:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.init_y_nil_loop
   (self : ssa.lift.FnLift) (n : Std.U32) (y : Std.U32) :
@@ -13504,14 +13504,14 @@ def ssa.lift.FnLift.init_y_nil_loop
     (self, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::init_y_nil]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3894:4-3902:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.init_y_nil
   (self : ssa.lift.FnLift) (n : Std.U32) : Result ssa.lift.FnLift := do
   ssa.lift.FnLift.init_y_nil_loop self n 0#u32
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_init_yregs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3690:8-3697:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_init_yregs_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -13542,7 +13542,7 @@ def ssa.lift.FnLift.lift_init_yregs_loop.body
   else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_init_yregs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3690:8-3697:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_init_yregs_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -13556,7 +13556,7 @@ def ssa.lift.FnLift.lift_init_yregs_loop
     (self, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_init_yregs]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3682:4-3697:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_init_yregs
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (idx : Std.Usize) :
@@ -13568,7 +13568,7 @@ def ssa.lift.FnLift.lift_init_yregs
     input.mc input.lits idx l 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::heap_words]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2465:16-2473:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.heap_words_loop.body
   (items : alloc.vec.Vec (Std.U32 × Std.U32)) (w : Std.U32) (k : Std.Usize) :
@@ -13591,7 +13591,7 @@ def ssa.lift.FnLift.heap_words_loop.body
   else ok (done w)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::heap_words]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2465:16-2473:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.heap_words_loop
   (items : alloc.vec.Vec (Std.U32 × Std.U32)) (w : Std.U32) (k : Std.Usize) :
@@ -13602,7 +13602,7 @@ def ssa.lift.FnLift.heap_words_loop
     (w, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::heap_words]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2459:4-2478:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.heap_words (a : beam.BeamArg) : Result Std.U32 := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok 0#u32
@@ -13623,7 +13623,7 @@ def ssa.lift.FnLift.heap_words (a : beam.BeamArg) : Result Std.U32 := do
   | beam.BeamArg.Char _ => ok 0#u32
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::kill_y]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2148:8-2151:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.kill_y_loop.body
   (self : ssa.lift.FnLift) (y : Std.U32) :
@@ -13654,7 +13654,7 @@ def ssa.lift.FnLift.kill_y_loop.body
       self.param_regs, self.regs, self.cur, self.hstack))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::kill_y]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2148:8-2151:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.kill_y_loop
   (self : ssa.lift.FnLift) (y : Std.U32) :
@@ -13672,7 +13672,7 @@ def ssa.lift.FnLift.kill_y_loop
     (self, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::kill_y]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2146:4-2152:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.kill_y
   (self : ssa.lift.FnLift) : Result ssa.lift.FnLift := do
   let (v, i, fi, i1, i2, i3, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o,
@@ -13700,7 +13700,7 @@ def ssa.lift.FnLift.kill_y
     }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_stack]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2934:16-2943:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_stack_loop.body
   (i : Std.U32) (n : Std.U32) (ny : Std.U32)
@@ -13731,7 +13731,7 @@ def ssa.lift.FnLift.lift_stack_loop.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_stack]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2934:16-2943:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_stack_loop
   (i : Std.U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n : Std.U32)
@@ -13743,7 +13743,7 @@ def ssa.lift.FnLift.lift_stack_loop
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_stack]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2897:4-2949:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_stack
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -13849,7 +13849,7 @@ def ssa.lift.FnLift.lift_stack
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bif_mfa]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3904:4-3918:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.bif_mfa
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
   («at» : Std.Usize) :
@@ -13878,7 +13878,7 @@ def ssa.lift.FnLift.bif_mfa
     ok (core.result.Result.Ok (i3, i5))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bif]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 3920:4-3952:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bif
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (fail1 : beam.BeamArg)
   («bif» : beam.BeamArg) (args_a : Slice beam.BeamArg) (dst : beam.BeamArg)
@@ -13998,7 +13998,7 @@ def ssa.lift.FnLift.lift_bif
     ok (r1, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::import]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2371:4-2373:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.import
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg) :
   Result ssa.program.Callee
@@ -14009,7 +14009,7 @@ def ssa.lift.FnLift.import
     ssa.program.Callee) input.mc.imports i1
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::call_target]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2320:4-2330:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.call_target
   (self : ssa.lift.FnLift) (callee : ssa.program.Callee) :
   Result (ssa.lift.CallTarget × ssa.lift.FnLift)
@@ -14025,7 +14025,7 @@ def ssa.lift.FnLift.call_target
     ok (ssa.lift.CallTarget.Apply mod_val fun_val, self2)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_named_call]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2827:4-2895:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_named_call
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -14371,7 +14371,7 @@ def ssa.lift.FnLift.lift_named_call
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_nif_start]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2612:4-2646:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_nif_start
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -14429,7 +14429,7 @@ def ssa.lift.FnLift.lift_nif_start
       ok (core.result.Result.Ok (), self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_metadata]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2798:4-2825:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_metadata
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (a : Slice beam.BeamArg) (op : Std.U16) (idx : Std.Usize) :
@@ -14511,7 +14511,7 @@ def ssa.lift.FnLift.lift_metadata
   | _ => fail panic
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2650:4-2796:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_instr
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize)
   (b : Std.Usize) :
@@ -16238,7 +16238,7 @@ def ssa.lift.FnLift.lift_instr
     ok (core.result.Result.Err ce, self)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2545:8-2548:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_block_loop0.body
   (self : ssa.lift.FnLift) (r : Std.Usize) :
@@ -16266,7 +16266,7 @@ def ssa.lift.FnLift.lift_block_loop0.body
       self.blocks, self.val_types, self.ssa_of, self.param_regs, self.regs))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2545:8-2548:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_block_loop0
   (self : ssa.lift.FnLift) (r : Std.Usize) :
@@ -16283,7 +16283,7 @@ def ssa.lift.FnLift.lift_block_loop0
     (self, r)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2551:8-2554:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_block_loop1.body
   (v : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize)
@@ -16313,7 +16313,7 @@ def ssa.lift.FnLift.lift_block_loop1.body
   else ok (done v1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2551:8-2554:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_block_loop1
   (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -16326,7 +16326,7 @@ def ssa.lift.FnLift.lift_block_loop1
     (v1, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2561:8-2578:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_block_loop2.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -16445,7 +16445,7 @@ def ssa.lift.FnLift.lift_block_loop2.body
     else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2561:8-2578:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_block_loop2
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -16459,7 +16459,7 @@ def ssa.lift.FnLift.lift_block_loop2
     (self, i)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_block]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2543:4-2578:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_block
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (b : Std.Usize) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -16509,7 +16509,7 @@ def ssa.lift.FnLift.lift_block
     } input.atoms input.extra input.m input.mc input.lits b i5
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::get_bit]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1813:4-1816:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.get_bit
   (v : Slice Std.U64) (r : Std.U32) : Result Bool := do
   let i ← r / 64#u32
@@ -16525,7 +16525,7 @@ def ssa.lift.FnLift.get_bit
   else ok false
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::live_in]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1787:4-1790:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.live_in
   (self : ssa.lift.FnLift) (b : Std.Usize) : Result (Slice Std.U64) := do
   let w ← ssa.lift.Layout.words self.lay
@@ -16536,7 +16536,7 @@ def ssa.lift.FnLift.live_in
     self.live { start := i, «end» := i2 }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2490:8-2493:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_all_loop0.body
   (self : ssa.lift.FnLift) (params : alloc.vec.Vec ssa.ValId) (i : Std.U32) :
@@ -16565,7 +16565,7 @@ def ssa.lift.FnLift.lift_all_loop0.body
       self.param_regs, self.regs, self.cur, self.hstack, params))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2490:8-2493:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_all_loop0
   (self : ssa.lift.FnLift) (params : alloc.vec.Vec ssa.ValId) (i : Std.U32) :
@@ -16585,7 +16585,7 @@ def ssa.lift.FnLift.lift_all_loop0
     (self, params, i)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2505:16-2516:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_all_loop1_loop0.body
   (total : Std.U32) (b : Std.Usize) (self : ssa.lift.FnLift)
@@ -16616,7 +16616,7 @@ def ssa.lift.FnLift.lift_all_loop1_loop0.body
   else ok (done (self, pr, ps))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2505:16-2516:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_all_loop1_loop0
   (self : ssa.lift.FnLift) (total : Std.U32) (b : Std.Usize)
@@ -16630,7 +16630,7 @@ def ssa.lift.FnLift.lift_all_loop1_loop0
     (self, pr, ps, r)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2498:8-2521:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_all_loop1.body
   (nb : Std.Usize) (total : Std.U32) (v : alloc.vec.Vec ssa.LitNode)
@@ -16717,7 +16717,7 @@ def ssa.lift.FnLift.lift_all_loop1.body
       v12))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2498:8-2521:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_all_loop1
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -16747,7 +16747,7 @@ def ssa.lift.FnLift.lift_all_loop1
     (v, i, fi, l, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o, v12, b)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2534:8-2541:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.lift_all_loop2.body
   (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String)
@@ -16821,7 +16821,7 @@ def ssa.lift.FnLift.lift_all_loop2.body
   else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2534:8-2541:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.lift_all_loop2
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -16846,7 +16846,7 @@ def ssa.lift.FnLift.lift_all_loop2
     (self, b)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_all]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2482:4-2541:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_all
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -16976,7 +16976,7 @@ def ssa.lift.FnLift.lift_all
       })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::set_bit]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1800:4-1811:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.set_bit
   (v : Slice Std.U64) (r : Std.U32) (on : Bool) : Result (Slice Std.U64) := do
   let i ← r / 64#u32
@@ -16999,7 +16999,7 @@ def ssa.lift.FnLift.set_bit
       Slice.update v w i5
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::or_into]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1794:8-1797:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.or_into_loop.body
   (src : Slice Std.U64) (dst : Slice Std.U64) (k : Std.Usize) :
@@ -17017,7 +17017,7 @@ def ssa.lift.FnLift.or_into_loop.body
   else ok (done dst)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::or_into]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1794:8-1797:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.or_into_loop
   (dst : Slice Std.U64) (src : Slice Std.U64) (k : Std.Usize) :
@@ -17028,14 +17028,14 @@ def ssa.lift.FnLift.or_into_loop
     (dst, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::or_into]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1792:4-1798:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.or_into
   (dst : Slice Std.U64) (src : Slice Std.U64) : Result (Slice Std.U64) := do
   ssa.lift.FnLift.or_into_loop dst src 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1892:8-1895:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop0.body
   (e : ssa.lift.Eff) (before : Slice Std.U64) (k : Std.Usize) :
@@ -17054,7 +17054,7 @@ def ssa.lift.FnLift.remove_live_writes_loop0.body
   else ok (done (e.kills, e.kill_x, e.kill_y, e.trim, before))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1892:8-1895:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop0
   (e : ssa.lift.Eff) (before : Slice Std.U64) (k : Std.Usize) :
@@ -17067,7 +17067,7 @@ def ssa.lift.FnLift.remove_live_writes_loop0
     (before, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1897:8-1900:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop1.body
   (v : alloc.vec.Vec Std.U32) (before : Slice Std.U64) (k : Std.Usize) :
@@ -17084,7 +17084,7 @@ def ssa.lift.FnLift.remove_live_writes_loop1.body
   else ok (done before)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1897:8-1900:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop1
   (v : alloc.vec.Vec Std.U32) (before : Slice Std.U64) (k : Std.Usize) :
@@ -17096,7 +17096,7 @@ def ssa.lift.FnLift.remove_live_writes_loop1
     (before, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1903:12-1906:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop2.body
   (self : ssa.lift.FnLift) (before : Slice Std.U64) (r : Std.U32) :
@@ -17111,7 +17111,7 @@ def ssa.lift.FnLift.remove_live_writes_loop2.body
   else ok (done (self.lay.nx, self.lay.ny, before))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1903:12-1906:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop2
   (self : ssa.lift.FnLift) (before : Slice Std.U64) (r : Std.U32) :
@@ -17123,7 +17123,7 @@ def ssa.lift.FnLift.remove_live_writes_loop2
     (before, r)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop3.body
   (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (before : Slice Std.U64)
@@ -17157,7 +17157,7 @@ def ssa.lift.FnLift.remove_live_writes_loop3.body
   else ok (done (before, renamed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop3
   (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (before : Slice Std.U64)
@@ -17171,7 +17171,7 @@ def ssa.lift.FnLift.remove_live_writes_loop3
     (before, renamed, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop4.body
   (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (before : Slice Std.U64)
@@ -17205,7 +17205,7 @@ def ssa.lift.FnLift.remove_live_writes_loop4.body
   else ok (done (before, renamed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop4
   (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (before : Slice Std.U64)
@@ -17219,7 +17219,7 @@ def ssa.lift.FnLift.remove_live_writes_loop4
     (before, renamed, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop5.body
   (self : ssa.lift.FnLift) (i : Std.U32) (before : Slice Std.U64)
@@ -17253,7 +17253,7 @@ def ssa.lift.FnLift.remove_live_writes_loop5.body
   else ok (done (before, renamed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop5
   (self : ssa.lift.FnLift) (i : Std.U32) (before : Slice Std.U64)
@@ -17266,7 +17266,7 @@ def ssa.lift.FnLift.remove_live_writes_loop5
     (before, renamed, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.remove_live_writes_loop6.body
   (self : ssa.lift.FnLift) (i : Std.U32) (before : Slice Std.U64)
@@ -17300,7 +17300,7 @@ def ssa.lift.FnLift.remove_live_writes_loop6.body
   else ok (done (before, renamed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1912:12-1920:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.remove_live_writes_loop6
   (self : ssa.lift.FnLift) (i : Std.U32) (before : Slice Std.U64)
@@ -17313,7 +17313,7 @@ def ssa.lift.FnLift.remove_live_writes_loop6
     (before, renamed, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::remove_live_writes]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1888:4-1923:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.remove_live_writes
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (before : Slice Std.U64) :
   Result (Slice Std.U64)
@@ -17370,7 +17370,7 @@ def ssa.lift.FnLift.remove_live_writes
       else ok before2
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::add_label_live_in]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1879:4-1886:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.add_label_live_in
   (self : ssa.lift.FnLift) (label : Std.U32) (live : Slice Std.U64) :
   Result (Slice Std.U64)
@@ -17395,7 +17395,7 @@ def ssa.lift.FnLift.add_label_live_in
   else ok live
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_need]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1829:8-1832:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.handler_need_loop.body
   (src : Slice Std.U64) (out : Slice Std.U64) (k : Std.Usize) :
@@ -17413,7 +17413,7 @@ def ssa.lift.FnLift.handler_need_loop.body
   else ok (done out)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_need]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1829:8-1832:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.handler_need_loop
   (out : Slice Std.U64) (src : Slice Std.U64) (k : Std.Usize) :
@@ -17424,7 +17424,7 @@ def ssa.lift.FnLift.handler_need_loop
     (out, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_need]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1819:4-1837:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.handler_need
   (self : ssa.lift.FnLift) (lab : Std.U32) (is_catch : Bool)
   (out : Slice Std.U64) :
@@ -17465,7 +17465,7 @@ def ssa.lift.FnLift.handler_need
         else ok out1
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_handler_tops]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1769:8-1781:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.block_handler_tops_loop.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17531,7 +17531,7 @@ def ssa.lift.FnLift.block_handler_tops_loop.body
   else ok (done tops)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_handler_tops]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1769:8-1781:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.block_handler_tops_loop
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17554,7 +17554,7 @@ def ssa.lift.FnLift.block_handler_tops_loop
     (tops, st, i1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_handler_tops]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1762:4-1783:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.block_handler_tops
   (self : ssa.lift.FnLift) (b : Std.Usize) :
   Result (alloc.vec.Vec (Std.U32 × Bool))
@@ -17581,7 +17581,7 @@ def ssa.lift.FnLift.block_handler_tops
     self.param_regs self.regs self.cur self.hstack b tops st i1
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1858:12-1861:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.block_live_in_loop0_loop0.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17632,7 +17632,7 @@ def ssa.lift.FnLift.block_live_in_loop0_loop0.body
   else ok (done before)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1858:12-1861:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.block_live_in_loop0_loop0
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17655,7 +17655,7 @@ def ssa.lift.FnLift.block_live_in_loop0_loop0
     (before, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1870:12-1873:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.block_live_in_loop0_loop1.body
   (v : alloc.vec.Vec Std.U32) (before : alloc.vec.Vec Std.U64) (k : Std.Usize)
@@ -17676,7 +17676,7 @@ def ssa.lift.FnLift.block_live_in_loop0_loop1.body
   else ok (done before)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1870:12-1873:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.block_live_in_loop0_loop1
   (v : alloc.vec.Vec Std.U32) (before : alloc.vec.Vec Std.U64) (k : Std.Usize)
@@ -17689,7 +17689,7 @@ def ssa.lift.FnLift.block_live_in_loop0_loop1
     (before, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1848:8-1875:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.block_live_in_loop0.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17823,7 +17823,7 @@ def ssa.lift.FnLift.block_live_in_loop0.body
   else ok (done live)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1848:8-1875:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.block_live_in_loop0
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17846,7 +17846,7 @@ def ssa.lift.FnLift.block_live_in_loop0
     (live, i1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::block_live_in]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1839:4-1877:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.block_live_in
   (self : ssa.lift.FnLift) (b : Std.Usize) :
   Result (alloc.vec.Vec Std.U64)
@@ -17876,7 +17876,7 @@ def ssa.lift.FnLift.block_live_in
     self.regs self.cur self.hstack b w live1 tops i2
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1938:20-1944:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.liveness_loop0_loop0_loop0.body
   (w : Std.Usize) (b : Std.Usize) (li : alloc.vec.Vec Std.U64)
@@ -17908,7 +17908,7 @@ def ssa.lift.FnLift.liveness_loop0_loop0_loop0.body
   else ok (done (v, changed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1938:20-1944:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.liveness_loop0_loop0_loop0
   (v : alloc.vec.Vec Std.U64) (w : Std.Usize) (changed : Bool) (b : Std.Usize)
@@ -17921,7 +17921,7 @@ def ssa.lift.FnLift.liveness_loop0_loop0_loop0
     (v, changed, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1933:12-1946:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.liveness_loop0_loop0.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17974,7 +17974,7 @@ def ssa.lift.FnLift.liveness_loop0_loop0.body
   else ok (done (v12, changed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1933:12-1946:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.liveness_loop0_loop0
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -17996,7 +17996,7 @@ def ssa.lift.FnLift.liveness_loop0_loop0
     (v6, changed, b)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1930:8-1947:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.liveness_loop0.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -18021,7 +18021,7 @@ def ssa.lift.FnLift.liveness_loop0.body
   else ok (done v12)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1930:8-1947:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.liveness_loop0
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo)
@@ -18043,7 +18043,7 @@ def ssa.lift.FnLift.liveness_loop0
     (v6, changed)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::liveness]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1925:4-1948:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.liveness
   (self : ssa.lift.FnLift) : Result ssa.lift.FnLift := do
   let w ← ssa.lift.Layout.words self.lay
@@ -18058,7 +18058,7 @@ def ssa.lift.FnLift.liveness
   ok { self with live := v1 }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1641:4-1663:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.propagate
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (work : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -18094,7 +18094,7 @@ def ssa.lift.FnLift.propagate
     else ok (core.result.Result.Ok (), self, work)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1695:8-1701:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.propagate_edges_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -18137,7 +18137,7 @@ def ssa.lift.FnLift.propagate_edges_loop.body
   else ok (done (core.result.Result.Ok (), self, work))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_edges]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1695:8-1701:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.propagate_edges_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -18154,7 +18154,7 @@ def ssa.lift.FnLift.propagate_edges_loop
     (self, work, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_edges]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1686:4-1701:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.propagate_edges
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
@@ -18167,7 +18167,7 @@ def ssa.lift.FnLift.propagate_edges
     input.mc input.lits work edges st «at» 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_instruction]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1742:4-1759:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.handler_instruction
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (work : alloc.vec.Vec Std.U32)
@@ -18223,7 +18223,7 @@ def ssa.lift.FnLift.handler_instruction
     ok (core.result.Result.Err ce, self, work, st1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_reaches_block_end]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1730:8-1740:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.handler_reaches_block_end_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -18250,7 +18250,7 @@ def ssa.lift.FnLift.handler_reaches_block_end_loop.body
     | core.result.Result.Err _ => ok (done (r, self1, work1, st1))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_reaches_block_end]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1730:8-1740:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.handler_reaches_block_end_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -18268,7 +18268,7 @@ def ssa.lift.FnLift.handler_reaches_block_end_loop
     (self, work, st, i)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_reaches_block_end]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1722:4-1740:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.handler_reaches_block_end
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
@@ -18282,7 +18282,7 @@ def ssa.lift.FnLift.handler_reaches_block_end
     input.m input.mc input.lits work st i «end»
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_block]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1703:4-1720:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.handler_block
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   (work : alloc.vec.Vec Std.U32) (b : Std.Usize) :
@@ -18337,7 +18337,7 @@ def ssa.lift.FnLift.handler_block
       ok (r1, self1, work1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_analysis]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1678:8-1684:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.handler_analysis_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String)
@@ -18409,7 +18409,7 @@ def ssa.lift.FnLift.handler_analysis_loop.body
   else ok (done (core.result.Result.Ok (), self))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_analysis]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1678:8-1684:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.handler_analysis_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -18435,7 +18435,7 @@ def ssa.lift.FnLift.handler_analysis_loop
     (self, work, wi)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::handler_analysis]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1665:4-1684:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.handler_analysis
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -18496,7 +18496,7 @@ def ssa.lift.FnLift.handler_analysis
     ok (r1, self1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::merge_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1475:16-1480:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.merge_types_loop.body
   (incoming : Slice Std.U16) (old : alloc.vec.Vec Std.U16) (changed : Bool)
@@ -18520,7 +18520,7 @@ def ssa.lift.FnLift.merge_types_loop.body
   else ok (done (old, changed))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::merge_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1475:16-1480:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.merge_types_loop
   (incoming : Slice Std.U16) (old : alloc.vec.Vec Std.U16) (changed : Bool)
@@ -18533,7 +18533,7 @@ def ssa.lift.FnLift.merge_types_loop
     (old, changed, r)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::merge_types]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1465:4-1490:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.merge_types
   (entry : Option (alloc.vec.Vec Std.U16)) (incoming : Slice Std.U16)
   (work : alloc.vec.Vec Std.Usize) (block : Std.Usize) :
@@ -18553,7 +18553,7 @@ def ssa.lift.FnLift.merge_types
     else ok (some old1, work)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::move_source_type]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1454:4-1463:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.move_source_type
   (self : ssa.lift.FnLift) (ins : beam.BeamInstr) (types : Slice Std.U16) :
   Result Std.U16
@@ -18572,7 +18572,7 @@ def ssa.lift.FnLift.move_source_type
   else ok 0#u16
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::tested_type]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1438:4-1452:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.tested_type (opcode : Std.U16) : Result Std.U16 := do
   match opcode with
   | 156#uscalar => ok ssa.lift.TY_MAP
@@ -18588,7 +18588,7 @@ def ssa.lift.FnLift.tested_type (opcode : Std.U16) : Result Std.U16 := do
   | _ => ok 0#u16
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::tested_register]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1429:4-1436:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.tested_register
   (self : ssa.lift.FnLift) (ins : beam.BeamInstr) :
   Result (Option (Std.U32 × Std.U16))
@@ -18609,7 +18609,7 @@ def ssa.lift.FnLift.tested_register
         (Std.U32 × Std.U16) residual
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::move_destination]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1421:4-1427:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.move_destination
   (self : ssa.lift.FnLift) (ins : beam.BeamInstr) :
   Result (Option Std.U32)
@@ -18623,7 +18623,7 @@ def ssa.lift.FnLift.move_destination
   else ok none
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::forget_writes]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1375:8-1378:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.forget_writes_loop0.body
   (e : ssa.lift.Eff) (types : Slice Std.U16) (k : Std.Usize) :
@@ -18643,7 +18643,7 @@ def ssa.lift.FnLift.forget_writes_loop0.body
   else ok (done (e.defs, types))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::forget_writes]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1375:8-1378:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.forget_writes_loop0
   (e : ssa.lift.Eff) (types : Slice Std.U16) (k : Std.Usize) :
@@ -18654,7 +18654,7 @@ def ssa.lift.FnLift.forget_writes_loop0
     (types, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::forget_writes]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1380:8-1383:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.forget_writes_loop1.body
   (v : alloc.vec.Vec Std.U32) (types : Slice Std.U16) (k : Std.Usize) :
@@ -18672,7 +18672,7 @@ def ssa.lift.FnLift.forget_writes_loop1.body
   else ok (done types)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::forget_writes]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1380:8-1383:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.forget_writes_loop1
   (v : alloc.vec.Vec Std.U32) (types : Slice Std.U16) (k : Std.Usize) :
@@ -18683,14 +18683,14 @@ def ssa.lift.FnLift.forget_writes_loop1
     (types, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::forget_writes]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1373:4-1384:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.forget_writes
   (e : ssa.lift.Eff) (types : Slice Std.U16) : Result (Slice Std.U16) := do
   let (v, types1) ← ssa.lift.FnLift.forget_writes_loop0 e types 0#usize
   ssa.lift.FnLift.forget_writes_loop1 v types1 0#usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1395:12-1398:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.transfer_types_loop0.body
   (nx : Std.Usize) (types : Slice Std.U16) (x : Std.Usize) :
@@ -18704,7 +18704,7 @@ def ssa.lift.FnLift.transfer_types_loop0.body
   else ok (done types)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1395:12-1398:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.transfer_types_loop0
   (types : Slice Std.U16) (nx : Std.Usize) (x : Std.Usize) :
@@ -18716,7 +18716,7 @@ def ssa.lift.FnLift.transfer_types_loop0
     (types, x)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.transfer_types_loop1.body
   (b : Bool) (nx : Std.Usize) (ny : Std.Usize) (trim : Std.Usize)
@@ -18743,7 +18743,7 @@ def ssa.lift.FnLift.transfer_types_loop1.body
   else ok (done types)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.transfer_types_loop1
   (b : Bool) (types : Slice Std.U16) (nx : Std.Usize) (ny : Std.Usize)
@@ -18756,7 +18756,7 @@ def ssa.lift.FnLift.transfer_types_loop1
     (types, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.transfer_types_loop2.body
   (b : Bool) (nx : Std.Usize) (ny : Std.Usize) (trim : Std.Usize)
@@ -18783,7 +18783,7 @@ def ssa.lift.FnLift.transfer_types_loop2.body
   else ok (done types)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.transfer_types_loop2
   (b : Bool) (types : Slice Std.U16) (nx : Std.Usize) (ny : Std.Usize)
@@ -18796,7 +18796,7 @@ def ssa.lift.FnLift.transfer_types_loop2
     (types, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.transfer_types_loop3.body
   (b : Bool) (nx : Std.Usize) (ny : Std.Usize) (trim : Std.Usize)
@@ -18823,7 +18823,7 @@ def ssa.lift.FnLift.transfer_types_loop3.body
   else ok (done types)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.transfer_types_loop3
   (b : Bool) (types : Slice Std.U16) (nx : Std.Usize) (ny : Std.Usize)
@@ -18836,7 +18836,7 @@ def ssa.lift.FnLift.transfer_types_loop3
     (types, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.transfer_types_loop4.body
   (b : Bool) (nx : Std.Usize) (ny : Std.Usize) (trim : Std.Usize)
@@ -18863,7 +18863,7 @@ def ssa.lift.FnLift.transfer_types_loop4.body
   else ok (done types)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1403:12-1410:13 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.transfer_types_loop4
   (b : Bool) (types : Slice Std.U16) (nx : Std.Usize) (ny : Std.Usize)
@@ -18876,7 +18876,7 @@ def ssa.lift.FnLift.transfer_types_loop4
     (types, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::transfer_types]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1387:4-1419:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.transfer_types
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize)
   (e : ssa.lift.Eff) (types : Slice Std.U16) :
@@ -19028,7 +19028,7 @@ def ssa.lift.FnLift.transfer_types
           Slice.update types2 i i2
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_instruction_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1577:8-1593:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.propagate_instruction_types_loop.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (i1 : Std.U32) (i2 : Std.Usize)
@@ -19256,7 +19256,7 @@ def ssa.lift.FnLift.propagate_instruction_types_loop.body
         ok (done (r1, v4, types, entries, work))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_instruction_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1577:8-1593:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.propagate_instruction_types_loop
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (i1 : Std.U32) (i2 : Std.Usize)
@@ -19293,7 +19293,7 @@ def ssa.lift.FnLift.propagate_instruction_types_loop
     (entries, work, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_instruction_types]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1551:4-1593:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.propagate_instruction_types
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (i : Std.Usize)
   (unknown : Slice Std.U16) (types : Slice Std.U16)
@@ -19361,7 +19361,7 @@ def ssa.lift.FnLift.propagate_instruction_types
   ok (r, { self with effs := v }, types1, entries1, work1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1540:8-1549:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.propagate_types_loop.body
   (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule)
@@ -19429,7 +19429,7 @@ def ssa.lift.FnLift.propagate_types_loop.body
     else ok (done (core.result.Result.Ok (), self, entries, work))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1540:8-1549:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.propagate_types_loop
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -19448,7 +19448,7 @@ def ssa.lift.FnLift.propagate_types_loop
     (self, entries, work, types, i, fallthrough)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::propagate_types]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1529:4-1549:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.propagate_types
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (b : Std.Usize)
   (unknown : Slice Std.U16) (entries : Slice (Option (alloc.vec.Vec Std.U16)))
@@ -19467,7 +19467,7 @@ def ssa.lift.FnLift.propagate_types
     input.mc input.lits b unknown entries work types i true
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1497:8-1499:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.prune_guard_failures_loop0.body
   (self : ssa.lift.FnLift) (g : Std.Usize) :
@@ -19502,7 +19502,7 @@ def ssa.lift.FnLift.prune_guard_failures_loop0.body
       self.cur, self.hstack, g))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1497:8-1499:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.prune_guard_failures_loop0
   (self : ssa.lift.FnLift) (g : Std.Usize) :
@@ -19520,7 +19520,7 @@ def ssa.lift.FnLift.prune_guard_failures_loop0
     g
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1518:8-1525:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.prune_guard_failures_loop1_loop0.body
   (self : ssa.lift.FnLift) (i : Std.Usize) :
@@ -19554,7 +19554,7 @@ def ssa.lift.FnLift.prune_guard_failures_loop1_loop0.body
       self.cur, self.hstack))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1518:8-1525:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.prune_guard_failures_loop1_loop0
   (self : ssa.lift.FnLift) (i : Std.Usize) :
@@ -19573,7 +19573,7 @@ def ssa.lift.FnLift.prune_guard_failures_loop1_loop0
     (self, i)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1512:8-1527:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.prune_guard_failures_loop1.body
   (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String)
@@ -19673,7 +19673,7 @@ def ssa.lift.FnLift.prune_guard_failures_loop1.body
       }))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1512:8-1527:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.prune_guard_failures_loop1
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -19702,7 +19702,7 @@ def ssa.lift.FnLift.prune_guard_failures_loop1
     (self, entries, work, wi)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prune_guard_failures]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1495:4-1527:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.prune_guard_failures
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -19839,7 +19839,7 @@ def ssa.lift.FnLift.prune_guard_failures
         })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bif_operand_type]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1335:4-1371:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.bif_operand_type
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput)
   («import» : beam.BeamArg) (args : Slice beam.BeamArg) :
@@ -20079,7 +20079,7 @@ def ssa.lift.FnLift.bif_operand_type
       (Std.U32 × Std.U16) residual
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::bs_cmd_defines]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1314:4-1317:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.bs_cmd_defines
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg) :
   Result Bool
@@ -20095,7 +20095,7 @@ def ssa.lift.FnLift.bs_cmd_defines
     else Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "get_tail")
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uses_x_range]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 863:8-866:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.uses_x_range_loop.body
   (n : Std.U32) (e : ssa.lift.Eff) (i : Std.U32) :
@@ -20109,7 +20109,7 @@ def ssa.lift.FnLift.uses_x_range_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uses_x_range]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 863:8-866:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.uses_x_range_loop
   (e : ssa.lift.Eff) (n : Std.U32) (i : Std.U32) : Result ssa.lift.Eff := do
@@ -20118,14 +20118,14 @@ def ssa.lift.FnLift.uses_x_range_loop
     (e, i)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uses_x_range]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 861:4-867:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[reducible]
 def ssa.lift.FnLift.uses_x_range
   (e : ssa.lift.Eff) (n : Std.U32) : Result ssa.lift.Eff := do
   ssa.lift.FnLift.uses_x_range_loop e n 0#u32
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::fail_arg]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 853:4-859:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.fail_arg
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (a : beam.BeamArg) :
   Result ssa.lift.Eff
@@ -20152,7 +20152,7 @@ def ssa.lift.FnLift.fail_arg
   | beam.BeamArg.Char _ => ok e
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::def_arg]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 847:4-851:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.def_arg
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (a : beam.BeamArg) :
   Result ssa.lift.Eff
@@ -20164,7 +20164,7 @@ def ssa.lift.FnLift.def_arg
               ok { e with defs := v }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::use_arg]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 841:4-845:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.use_arg
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (a : beam.BeamArg) :
   Result ssa.lift.Eff
@@ -20176,7 +20176,7 @@ def ssa.lift.FnLift.use_arg
               ok { e with uses := v }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::y_num]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 833:4-839:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.y_num
   (self : ssa.lift.FnLift) (a : beam.BeamArg) : Result Std.U32 := do
   match a with
@@ -20197,7 +20197,7 @@ def ssa.lift.FnLift.y_num
   | beam.BeamArg.Char _ => ok ssa.program.NONE
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop0.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20216,7 +20216,7 @@ def ssa.lift.FnLift.effect_of_loop0.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop0
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20228,7 +20228,7 @@ def ssa.lift.FnLift.effect_of_loop0
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop1.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20247,7 +20247,7 @@ def ssa.lift.FnLift.effect_of_loop1.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop1
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20259,7 +20259,7 @@ def ssa.lift.FnLift.effect_of_loop1
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop2.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20278,7 +20278,7 @@ def ssa.lift.FnLift.effect_of_loop2.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop2
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20290,7 +20290,7 @@ def ssa.lift.FnLift.effect_of_loop2
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop3.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20309,7 +20309,7 @@ def ssa.lift.FnLift.effect_of_loop3.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop3
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20321,7 +20321,7 @@ def ssa.lift.FnLift.effect_of_loop3
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop4.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20340,7 +20340,7 @@ def ssa.lift.FnLift.effect_of_loop4.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop4
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20352,7 +20352,7 @@ def ssa.lift.FnLift.effect_of_loop4
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop5.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20371,7 +20371,7 @@ def ssa.lift.FnLift.effect_of_loop5.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 927:16-930:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop5
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20383,7 +20383,7 @@ def ssa.lift.FnLift.effect_of_loop5
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop6.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20400,7 +20400,7 @@ def ssa.lift.FnLift.effect_of_loop6.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop6
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20412,7 +20412,7 @@ def ssa.lift.FnLift.effect_of_loop6
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 7:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop7.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20429,7 +20429,7 @@ def ssa.lift.FnLift.effect_of_loop7.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 7:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop7
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20441,7 +20441,7 @@ def ssa.lift.FnLift.effect_of_loop7
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 8:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop8.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20458,7 +20458,7 @@ def ssa.lift.FnLift.effect_of_loop8.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 8:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop8
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20470,7 +20470,7 @@ def ssa.lift.FnLift.effect_of_loop8
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 9:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop9.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20487,7 +20487,7 @@ def ssa.lift.FnLift.effect_of_loop9.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 9:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop9
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20499,7 +20499,7 @@ def ssa.lift.FnLift.effect_of_loop9
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 10:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop10.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20516,7 +20516,7 @@ def ssa.lift.FnLift.effect_of_loop10.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 10:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop10
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20528,7 +20528,7 @@ def ssa.lift.FnLift.effect_of_loop10
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 11:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop11.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20545,7 +20545,7 @@ def ssa.lift.FnLift.effect_of_loop11.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 11:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop11
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20557,7 +20557,7 @@ def ssa.lift.FnLift.effect_of_loop11
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 12:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop12.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20574,7 +20574,7 @@ def ssa.lift.FnLift.effect_of_loop12.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 12:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop12
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20586,7 +20586,7 @@ def ssa.lift.FnLift.effect_of_loop12
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 13:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop13.body
   (self : ssa.lift.FnLift) (n : Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -20603,7 +20603,7 @@ def ssa.lift.FnLift.effect_of_loop13.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 13:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 938:20-941:21 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop13
   (self : ssa.lift.FnLift) (v : alloc.vec.Vec Std.U32) (n : Std.U32)
@@ -20615,7 +20615,7 @@ def ssa.lift.FnLift.effect_of_loop13
     (v, y)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 14:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 948:16-951:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop14.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -20632,7 +20632,7 @@ def ssa.lift.FnLift.effect_of_loop14.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 14:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 948:16-951:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop14
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -20644,7 +20644,7 @@ def ssa.lift.FnLift.effect_of_loop14
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 15:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop15.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20663,7 +20663,7 @@ def ssa.lift.FnLift.effect_of_loop15.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 15:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop15
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20675,7 +20675,7 @@ def ssa.lift.FnLift.effect_of_loop15
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 16:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop16.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20694,7 +20694,7 @@ def ssa.lift.FnLift.effect_of_loop16.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 16:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop16
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20706,7 +20706,7 @@ def ssa.lift.FnLift.effect_of_loop16
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 17:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop17.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20725,7 +20725,7 @@ def ssa.lift.FnLift.effect_of_loop17.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 17:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop17
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20737,7 +20737,7 @@ def ssa.lift.FnLift.effect_of_loop17
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 18:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop18.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20756,7 +20756,7 @@ def ssa.lift.FnLift.effect_of_loop18.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 18:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop18
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20768,7 +20768,7 @@ def ssa.lift.FnLift.effect_of_loop18
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 19:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop19.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20787,7 +20787,7 @@ def ssa.lift.FnLift.effect_of_loop19.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 19:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop19
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20799,7 +20799,7 @@ def ssa.lift.FnLift.effect_of_loop19
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 20:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop20.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20818,7 +20818,7 @@ def ssa.lift.FnLift.effect_of_loop20.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 20:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop20
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20830,7 +20830,7 @@ def ssa.lift.FnLift.effect_of_loop20
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 21:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop21.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20849,7 +20849,7 @@ def ssa.lift.FnLift.effect_of_loop21.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 21:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop21
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20861,7 +20861,7 @@ def ssa.lift.FnLift.effect_of_loop21
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 22:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop22.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20880,7 +20880,7 @@ def ssa.lift.FnLift.effect_of_loop22.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 22:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop22
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20892,7 +20892,7 @@ def ssa.lift.FnLift.effect_of_loop22
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 23:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop23.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20911,7 +20911,7 @@ def ssa.lift.FnLift.effect_of_loop23.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 23:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop23
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20923,7 +20923,7 @@ def ssa.lift.FnLift.effect_of_loop23
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 24:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop24.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20942,7 +20942,7 @@ def ssa.lift.FnLift.effect_of_loop24.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 24:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop24
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20954,7 +20954,7 @@ def ssa.lift.FnLift.effect_of_loop24
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 25:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop25.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20973,7 +20973,7 @@ def ssa.lift.FnLift.effect_of_loop25.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 25:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop25
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -20985,7 +20985,7 @@ def ssa.lift.FnLift.effect_of_loop25
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 26:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop26.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21004,7 +21004,7 @@ def ssa.lift.FnLift.effect_of_loop26.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 26:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop26
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21016,7 +21016,7 @@ def ssa.lift.FnLift.effect_of_loop26
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 27:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop27.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21035,7 +21035,7 @@ def ssa.lift.FnLift.effect_of_loop27.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 27:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop27
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21047,7 +21047,7 @@ def ssa.lift.FnLift.effect_of_loop27
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 28:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop28.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21066,7 +21066,7 @@ def ssa.lift.FnLift.effect_of_loop28.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 28:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop28
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21078,7 +21078,7 @@ def ssa.lift.FnLift.effect_of_loop28
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 29:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop29.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21097,7 +21097,7 @@ def ssa.lift.FnLift.effect_of_loop29.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 29:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop29
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21109,7 +21109,7 @@ def ssa.lift.FnLift.effect_of_loop29
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 30:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop30.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21128,7 +21128,7 @@ def ssa.lift.FnLift.effect_of_loop30.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 30:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop30
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21140,7 +21140,7 @@ def ssa.lift.FnLift.effect_of_loop30
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 31:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop31.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21159,7 +21159,7 @@ def ssa.lift.FnLift.effect_of_loop31.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 31:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop31
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21171,7 +21171,7 @@ def ssa.lift.FnLift.effect_of_loop31
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 32:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop32.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21190,7 +21190,7 @@ def ssa.lift.FnLift.effect_of_loop32.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 32:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop32
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21202,7 +21202,7 @@ def ssa.lift.FnLift.effect_of_loop32
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 33:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop33.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21221,7 +21221,7 @@ def ssa.lift.FnLift.effect_of_loop33.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 33:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop33
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21233,7 +21233,7 @@ def ssa.lift.FnLift.effect_of_loop33
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 34:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop34.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21252,7 +21252,7 @@ def ssa.lift.FnLift.effect_of_loop34.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 34:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop34
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21264,7 +21264,7 @@ def ssa.lift.FnLift.effect_of_loop34
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 35:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop35.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21283,7 +21283,7 @@ def ssa.lift.FnLift.effect_of_loop35.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 35:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop35
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21295,7 +21295,7 @@ def ssa.lift.FnLift.effect_of_loop35
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 36:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop36.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21314,7 +21314,7 @@ def ssa.lift.FnLift.effect_of_loop36.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 36:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop36
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21326,7 +21326,7 @@ def ssa.lift.FnLift.effect_of_loop36
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 37:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop37.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21345,7 +21345,7 @@ def ssa.lift.FnLift.effect_of_loop37.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 37:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop37
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21357,7 +21357,7 @@ def ssa.lift.FnLift.effect_of_loop37
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 38:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop38.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21376,7 +21376,7 @@ def ssa.lift.FnLift.effect_of_loop38.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 38:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop38
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21388,7 +21388,7 @@ def ssa.lift.FnLift.effect_of_loop38
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 39:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop39.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21407,7 +21407,7 @@ def ssa.lift.FnLift.effect_of_loop39.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 39:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop39
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21419,7 +21419,7 @@ def ssa.lift.FnLift.effect_of_loop39
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 40:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop40.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21438,7 +21438,7 @@ def ssa.lift.FnLift.effect_of_loop40.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 40:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop40
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21450,7 +21450,7 @@ def ssa.lift.FnLift.effect_of_loop40
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 41:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop41.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21469,7 +21469,7 @@ def ssa.lift.FnLift.effect_of_loop41.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 41:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop41
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21481,7 +21481,7 @@ def ssa.lift.FnLift.effect_of_loop41
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 42:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop42.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21500,7 +21500,7 @@ def ssa.lift.FnLift.effect_of_loop42.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 42:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop42
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21512,7 +21512,7 @@ def ssa.lift.FnLift.effect_of_loop42
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 43:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop43.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21531,7 +21531,7 @@ def ssa.lift.FnLift.effect_of_loop43.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 43:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop43
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21543,7 +21543,7 @@ def ssa.lift.FnLift.effect_of_loop43
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 44:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop44.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21562,7 +21562,7 @@ def ssa.lift.FnLift.effect_of_loop44.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 44:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop44
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21574,7 +21574,7 @@ def ssa.lift.FnLift.effect_of_loop44
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 45:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop45.body
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21593,7 +21593,7 @@ def ssa.lift.FnLift.effect_of_loop45.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 45:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1013:16-1016:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop45
   (self : ssa.lift.FnLift) (a : alloc.vec.Vec beam.BeamArg) (e : ssa.lift.Eff)
@@ -21605,7 +21605,7 @@ def ssa.lift.FnLift.effect_of_loop45
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 46:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1023:16-1026:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop46.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -21622,7 +21622,7 @@ def ssa.lift.FnLift.effect_of_loop46.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 46:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1023:16-1026:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop46
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -21634,7 +21634,7 @@ def ssa.lift.FnLift.effect_of_loop46
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 47:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1033:16-1036:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop47.body
   (l : Slice beam.BeamArg) (v : alloc.vec.Vec Std.U32) (k : Std.Usize) :
@@ -21652,7 +21652,7 @@ def ssa.lift.FnLift.effect_of_loop47.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 47:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1033:16-1036:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop47
   (v : alloc.vec.Vec Std.U32) (l : Slice beam.BeamArg) (k : Std.Usize) :
@@ -21663,7 +21663,7 @@ def ssa.lift.FnLift.effect_of_loop47
     (v, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 48:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1033:16-1036:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop48.body
   (l : Slice beam.BeamArg) (v : alloc.vec.Vec Std.U32) (k : Std.Usize) :
@@ -21681,7 +21681,7 @@ def ssa.lift.FnLift.effect_of_loop48.body
   else ok (done v)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 48:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1033:16-1036:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop48
   (v : alloc.vec.Vec Std.U32) (l : Slice beam.BeamArg) (k : Std.Usize) :
@@ -21692,7 +21692,7 @@ def ssa.lift.FnLift.effect_of_loop48
     (v, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 49:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1086:16-1089:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop49.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -21709,7 +21709,7 @@ def ssa.lift.FnLift.effect_of_loop49.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 49:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1086:16-1089:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop49
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -21721,7 +21721,7 @@ def ssa.lift.FnLift.effect_of_loop49
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 50:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1100:16-1103:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop50.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -21738,7 +21738,7 @@ def ssa.lift.FnLift.effect_of_loop50.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 50:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1100:16-1103:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop50
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -21750,7 +21750,7 @@ def ssa.lift.FnLift.effect_of_loop50
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 51:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1196:16-1284:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop51.body
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -21900,7 +21900,7 @@ def ssa.lift.FnLift.effect_of_loop51.body
   else ok (done (core.result.Result.Ok e))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 51:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1196:16-1284:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop51
   (self : ssa.lift.FnLift) (s : Slice String) (a : Array Std.U32 7#usize)
@@ -21926,7 +21926,7 @@ def ssa.lift.FnLift.effect_of_loop51
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 52:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1212:16-1216:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop52.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -21947,7 +21947,7 @@ def ssa.lift.FnLift.effect_of_loop52.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 52:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1212:16-1216:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop52
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -21959,7 +21959,7 @@ def ssa.lift.FnLift.effect_of_loop52
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 53:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1224:16-1227:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop53.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -21976,7 +21976,7 @@ def ssa.lift.FnLift.effect_of_loop53.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 53:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1224:16-1227:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop53
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -21988,7 +21988,7 @@ def ssa.lift.FnLift.effect_of_loop53
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 54:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1224:16-1227:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop54.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -22005,7 +22005,7 @@ def ssa.lift.FnLift.effect_of_loop54.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 54:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1224:16-1227:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop54
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -22017,7 +22017,7 @@ def ssa.lift.FnLift.effect_of_loop54
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 55:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1235:16-1239:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop55.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -22037,7 +22037,7 @@ def ssa.lift.FnLift.effect_of_loop55.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 55:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1235:16-1239:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop55
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -22049,7 +22049,7 @@ def ssa.lift.FnLift.effect_of_loop55
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 56:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1246:16-1249:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop56.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -22067,7 +22067,7 @@ def ssa.lift.FnLift.effect_of_loop56.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 56:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1246:16-1249:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop56
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -22079,7 +22079,7 @@ def ssa.lift.FnLift.effect_of_loop56
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 57:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1256:16-1259:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop57.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -22097,7 +22097,7 @@ def ssa.lift.FnLift.effect_of_loop57.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 57:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1256:16-1259:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop57
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -22109,7 +22109,7 @@ def ssa.lift.FnLift.effect_of_loop57
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop body 58:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1266:16-1269:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.effect_of_loop58.body
   (self : ssa.lift.FnLift) (l : Slice beam.BeamArg) (e : ssa.lift.Eff)
@@ -22127,7 +22127,7 @@ def ssa.lift.FnLift.effect_of_loop58.body
   else ok (done e)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]: loop 58:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1266:16-1269:17 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.effect_of_loop58
   (self : ssa.lift.FnLift) (e : ssa.lift.Eff) (l : Slice beam.BeamArg)
@@ -22139,7 +22139,7 @@ def ssa.lift.FnLift.effect_of_loop58
     (e, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::effect_of]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 869:4-1284:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.effect_of
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (idx : Std.Usize) :
   Result (core.result.Result ssa.lift.Eff CompileError)
@@ -23735,7 +23735,7 @@ def ssa.lift.FnLift.effect_of
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::compute_effects]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1321:8-1327:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.compute_effects_loop.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (i1 : Std.U32) (i2 : Std.Usize)
@@ -23799,7 +23799,7 @@ def ssa.lift.FnLift.compute_effects_loop.body
   else ok (done (core.result.Result.Ok (), v12))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::compute_effects]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1321:8-1327:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.compute_effects_loop
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (i1 : Std.U32) (i2 : Std.Usize)
@@ -23824,7 +23824,7 @@ def ssa.lift.FnLift.compute_effects_loop
     (v4, i7)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::compute_effects]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1319:4-1327:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.compute_effects
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -23839,7 +23839,7 @@ def ssa.lift.FnLift.compute_effects
   ok (r, { self with effs := v })
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::instruction_layout]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 797:8-800:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.instruction_layout_loop.body
   (ins : beam.BeamInstr) (mx : Std.U32) (my : Std.U32) (mf : Std.U32)
@@ -23859,7 +23859,7 @@ def ssa.lift.FnLift.instruction_layout_loop.body
   else ok (done (ins.opcode, ins.args, mx, my, mf))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::instruction_layout]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 797:8-800:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.instruction_layout_loop
   (ins : beam.BeamInstr) (mx : Std.U32) (my : Std.U32) (mf : Std.U32)
@@ -23873,7 +23873,7 @@ def ssa.lift.FnLift.instruction_layout_loop
     (mx, my, mf, k)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::instruction_layout]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 795:4-815:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.instruction_layout
   (ins : beam.BeamInstr) (mx : Std.U32) (my : Std.U32) (mf : Std.U32) :
   Result (Std.U32 × Std.U32 × Std.U32)
@@ -23930,7 +23930,7 @@ def ssa.lift.FnLift.instruction_layout
         else ok (mx2, my1, mf1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::compute_layout]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 783:8-786:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.compute_layout_loop.body
   (i : Std.Usize) (bm : beam.BeamModule) (mx : Std.U32) (my : Std.U32)
@@ -23949,7 +23949,7 @@ def ssa.lift.FnLift.compute_layout_loop.body
   else ok (done (mx, my, mf))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::compute_layout]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 783:8-786:9 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.compute_layout_loop
   (i : Std.Usize) (bm : beam.BeamModule) (mx : Std.U32) (my : Std.U32)
@@ -23962,7 +23962,7 @@ def ssa.lift.FnLift.compute_layout_loop
     (mx, my, mf, i1)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::compute_layout]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 778:4-793:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.compute_layout
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) :
   Result ssa.lift.FnLift
@@ -23985,7 +23985,7 @@ def ssa.lift.FnLift.compute_layout
   else ok { self with lay := { nx := i, ny := i1, nf := mf } }
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::split_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 760:8-776:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.FnLift.split_blocks_loop.body
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (i1 : Std.U32) (i2 : Std.Usize)
@@ -24082,7 +24082,7 @@ def ssa.lift.FnLift.split_blocks_loop.body
   else ok (done (core.result.Result.Ok (), v10, v11, v12))
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::split_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 760:8-776:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.FnLift.split_blocks_loop
   (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (i1 : Std.U32) (i2 : Std.Usize)
@@ -24108,7 +24108,7 @@ def ssa.lift.FnLift.split_blocks_loop
     (v1, v2, v3, i7)
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::split_blocks]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 758:4-776:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.split_blocks
   (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) :
   Result ((core.result.Result Unit CompileError) × ssa.lift.FnLift)
@@ -24123,7 +24123,7 @@ def ssa.lift.FnLift.split_blocks
   ok (r, { self with bstart := v, bend := v1, label_block := v2 })
 
 /-- [beamc_core::ssa::lift::lift_function]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 687:0-749:1
+    Source: 'crates/beamc-core/src/ssa/lift.rs'
     Visibility: public -/
 def ssa.lift.lift_function
   (prog : beam.BeamProgram) (ctx : ssa.program.ProgCtx)
@@ -24262,14 +24262,14 @@ def ssa.lift.lift_function
       CompileError) residual
 
 /-- [beamc_core::ssa::program::lerr]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 21:0-23:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lerr (msg : Str) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   CompileError.new (toStr "ssa_lift") s
 
 /-- [beamc_core::ssa::program::EXTRA_ATOMS]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 36:0-44:2 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[global_simps, irreducible]
 def ssa.program.EXTRA_ATOMS : Array abi_names.AtomName 7#usize :=
   Array.make 7#usize [
@@ -24283,12 +24283,12 @@ def ssa.program.EXTRA_ATOMS : Array abi_names.AtomName 7#usize :=
     ]
 
 /-- [beamc_core::ssa::program::mfa_packing_error]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 96:0-98:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.mfa_packing_error : Result CompileError := do
   ssa.program.lerr (toStr "atom table or arity exceeds packing limits")
 
 /-- [beamc_core::ssa::program::pack_mfa]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 100:0-105:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.pack_mfa
   (m : Std.U32) (f : Std.U32) (a : Std.U32) :
   Result (core.result.Result Std.U64 CompileError)
@@ -24301,7 +24301,7 @@ def ssa.program.pack_mfa
   | some key => ok (core.result.Result.Ok key)
 
 /-- [beamc_core::ssa::program::collect_etf_atoms]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 109:4-114:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.collect_etf_atoms_loop.body
   (t : beam.etf.EtfTerm) (c : ssa.atoms.AtomCollector) (i : Std.Usize) :
@@ -24336,7 +24336,7 @@ def ssa.program.collect_etf_atoms_loop.body
   else ok (done c)
 
 /-- [beamc_core::ssa::program::collect_etf_atoms]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 109:4-114:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.collect_etf_atoms_loop
   (t : beam.etf.EtfTerm) (c : ssa.atoms.AtomCollector) (i : Std.Usize) :
@@ -24347,7 +24347,7 @@ def ssa.program.collect_etf_atoms_loop
     (c, i)
 
 /-- [beamc_core::ssa::program::collect_etf_atoms]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 107:0-115:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.collect_etf_atoms
   (t : beam.etf.EtfTerm) (c : ssa.atoms.AtomCollector) :
@@ -24356,7 +24356,7 @@ def ssa.program.collect_etf_atoms
   ssa.program.collect_etf_atoms_loop t c 0#usize
 
 /-- [beamc_core::ssa::program::etf_atom_id]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 117:0-125:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.etf_atom_id
   (t : beam.etf.EtfTerm) (node : Std.U32) (atoms : ssa.atoms.AtomTable) :
   Result (core.result.Result Std.U32 CompileError)
@@ -24407,7 +24407,7 @@ def ssa.program.etf_atom_id
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::convert_node]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 211:12-214:13 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.convert_node_loop0.body
   (base : Std.U32) (el : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -24427,7 +24427,7 @@ def ssa.program.convert_node_loop0.body
   else ok (done v)
 
 /-- [beamc_core::ssa::program::convert_node]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 211:12-214:13 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.convert_node_loop0
   (base : Std.U32) (el : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec Std.U32)
@@ -24439,7 +24439,7 @@ def ssa.program.convert_node_loop0
     (v, k)
 
 /-- [beamc_core::ssa::program::convert_node]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 229:12-233:13 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.convert_node_loop1.body
   (base : Std.U32) (keys : alloc.vec.Vec Std.U32)
@@ -24466,7 +24466,7 @@ def ssa.program.convert_node_loop1.body
   else ok (done (ks, vs))
 
 /-- [beamc_core::ssa::program::convert_node]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 229:12-233:13 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.convert_node_loop1
   (base : Std.U32) (keys : alloc.vec.Vec Std.U32)
@@ -24480,7 +24480,7 @@ def ssa.program.convert_node_loop1
     (ks, vs, k)
 
 /-- [beamc_core::ssa::program::convert_node]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 193:8-272:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.convert_node_loop2.body
   (v : alloc.vec.Vec beam.etf.EtfNode) (i : Std.U32)
@@ -24538,7 +24538,7 @@ def ssa.program.convert_node_loop2.body
       ok (done r1)
 
 /-- [beamc_core::ssa::program::convert_node]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 193:8-272:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.convert_node_loop2
   (v : alloc.vec.Vec beam.etf.EtfNode) (i : Std.U32)
@@ -24554,7 +24554,7 @@ def ssa.program.convert_node_loop2
     (fa, vs, k)
 
 /-- [beamc_core::ssa::program::convert_node]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 187:0-272:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.convert_node
   (t : beam.etf.EtfTerm) (i : Std.Usize) (atoms : ssa.atoms.AtomTable)
   (base : Std.U32) :
@@ -24627,7 +24627,7 @@ def ssa.program.convert_node
       keys values fa vs 0#usize
 
 /-- [beamc_core::ssa::program::append_literal]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 281:4-287:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.append_literal_loop.body
   (t : beam.etf.EtfTerm) (atoms : ssa.atoms.AtomTable) (base : Std.U32)
@@ -24654,7 +24654,7 @@ def ssa.program.append_literal_loop.body
        ok (done (core.result.Result.Ok i2, pool))
 
 /-- [beamc_core::ssa::program::append_literal]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 281:4-287:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.append_literal_loop
   (t : beam.etf.EtfTerm) (atoms : ssa.atoms.AtomTable)
@@ -24668,7 +24668,7 @@ def ssa.program.append_literal_loop
     (pool, i)
 
 /-- [beamc_core::ssa::program::append_literal]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 274:0-287:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.append_literal
   (t : beam.etf.EtfTerm) (atoms : ssa.atoms.AtomTable)
   (pool : alloc.vec.Vec ssa.LitNode) :
@@ -24680,7 +24680,7 @@ def ssa.program.append_literal
   ssa.program.append_literal_loop t atoms pool base 0#usize
 
 /-- [beamc_core::ssa::program::scan_functions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 297:12-305:13 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.scan_functions_loop0_loop0.body
   (v : alloc.vec.Vec beam.BeamInstr) (j : Std.Usize) (start : Std.Usize) :
@@ -24711,7 +24711,7 @@ def ssa.program.scan_functions_loop0_loop0.body
   else ok (done start)
 
 /-- [beamc_core::ssa::program::scan_functions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 297:12-305:13 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.scan_functions_loop0_loop0
   (v : alloc.vec.Vec beam.BeamInstr) (j : Std.Usize) (start : Std.Usize) :
@@ -24723,7 +24723,7 @@ def ssa.program.scan_functions_loop0_loop0
     (j, start)
 
 /-- [beamc_core::ssa::program::scan_functions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 293:4-318:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.scan_functions_loop0.body
   (m : beam.BeamModule) (out : alloc.vec.Vec (Std.Usize × Std.Usize))
@@ -24758,7 +24758,7 @@ def ssa.program.scan_functions_loop0.body
   else ok (done (core.result.Result.Ok out))
 
 /-- [beamc_core::ssa::program::scan_functions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 293:4-318:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.scan_functions_loop0
   (m : beam.BeamModule) (out : alloc.vec.Vec (Std.Usize × Std.Usize))
@@ -24771,7 +24771,7 @@ def ssa.program.scan_functions_loop0
     (out, i)
 
 /-- [beamc_core::ssa::program::scan_functions]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 290:0-318:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.scan_functions
   (m : beam.BeamModule) :
@@ -24782,7 +24782,7 @@ def ssa.program.scan_functions
     Std.Usize)) 0#usize
 
 /-- [beamc_core::ssa::program::label_num]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 320:0-325:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.label_num (a : beam.BeamArg) : Result Std.U32 := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok 0#u32
@@ -24802,7 +24802,7 @@ def ssa.program.label_num (a : beam.BeamArg) : Result Std.U32 := do
   | beam.BeamArg.Char _ => ok 0#u32
 
 /-- [beamc_core::ssa::program::collect_module]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 330:4-333:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.collect_module_loop0.body
   (m : beam.BeamModule) (col : ssa.atoms.AtomCollector) (a : Std.Usize) :
@@ -24822,7 +24822,7 @@ def ssa.program.collect_module_loop0.body
   else ok (done (m.literals, col))
 
 /-- [beamc_core::ssa::program::collect_module]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 330:4-333:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.collect_module_loop0
   (m : beam.BeamModule) (col : ssa.atoms.AtomCollector) (a : Std.Usize) :
@@ -24833,7 +24833,7 @@ def ssa.program.collect_module_loop0
     (col, a)
 
 /-- [beamc_core::ssa::program::collect_module]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 336:4-343:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.collect_module_loop1.body
   (v : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (col : ssa.atoms.AtomCollector)
@@ -24866,7 +24866,7 @@ def ssa.program.collect_module_loop1.body
   else ok (done (core.result.Result.Ok lits, col))
 
 /-- [beamc_core::ssa::program::collect_module]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 336:4-343:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.collect_module_loop1
   (v : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (col : ssa.atoms.AtomCollector)
@@ -24880,7 +24880,7 @@ def ssa.program.collect_module_loop1
     (col, lits, l)
 
 /-- [beamc_core::ssa::program::collect_module]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 328:0-343:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.collect_module
   (m : beam.BeamModule) (col : ssa.atoms.AtomCollector) :
   Result ((core.result.Result (alloc.vec.Vec beam.etf.EtfTerm) CompileError) ×
@@ -24892,7 +24892,7 @@ def ssa.program.collect_module
   ssa.program.collect_module_loop1 v col1 lits 0#usize
 
 /-- [beamc_core::ssa::program::func_info_operands]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 355:0-377:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.func_info_operands
   (m : beam.BeamModule) (info_idx : Std.Usize) :
   Result (core.result.Result (Std.U32 × Std.U32) CompileError)
@@ -25068,7 +25068,7 @@ def ssa.program.func_info_operands
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::export_function]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1085:0-1095:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.export_function
   (m : beam.BeamModule) (label_func : Slice Std.U32) (label : Std.U32) :
   Result (core.result.Result Std.U32 CompileError)
@@ -25085,7 +25085,7 @@ def ssa.program.export_function
   else ok (core.result.Result.Ok fid)
 
 /-- [beamc_core::ssa::program::module_exports]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 470:4-485:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.module_exports_loop.body
   (m : beam.BeamModule) (mod_atom : Std.U32) (atom_map : Slice Std.U32)
@@ -25119,7 +25119,7 @@ def ssa.program.module_exports_loop.body
       ok (done (core.result.Result.Err ce, exports))
 
 /-- [beamc_core::ssa::program::module_exports]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 470:4-485:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.module_exports_loop
   (m : beam.BeamModule) (mod_atom : Std.U32) (atom_map : Slice Std.U32)
@@ -25134,7 +25134,7 @@ def ssa.program.module_exports_loop
     (exports, e)
 
 /-- [beamc_core::ssa::program::module_exports]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 462:0-485:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.module_exports
   (m : beam.BeamModule) (mod_atom : Std.U32) (atom_map : Slice Std.U32)
@@ -25146,7 +25146,7 @@ def ssa.program.module_exports
     0#usize
 
 /-- [beamc_core::ssa::program::check_function_end]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1073:0-1083:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.check_function_end
   (m : beam.BeamModule) («end» : Std.Usize) :
   Result (core.result.Result Unit CompileError)
@@ -25167,7 +25167,7 @@ def ssa.program.check_function_end
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::ssa::program::register_function]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 704:0-730:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.register_function
   (mi : Std.Usize) (m : beam.BeamModule) (mod_atom : Std.U32)
   (atom_map : Slice Std.U32) (label_func : Slice Std.U32)
@@ -25230,7 +25230,7 @@ def ssa.program.register_function
     ok (r1, label_func, tab)
 
 /-- [beamc_core::ssa::program::module_functions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 437:4-459:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.module_functions_loop.body
   (mi : Std.Usize) (s : String) (v : alloc.vec.Vec String)
@@ -25304,7 +25304,7 @@ def ssa.program.module_functions_loop.body
     | core.result.Result.Err ce => ok (done (core.result.Result.Err ce, tab1))
 
 /-- [beamc_core::ssa::program::module_functions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 437:4-459:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.module_functions_loop
   (mi : Std.Usize) (s : String) (v : alloc.vec.Vec String)
@@ -25331,7 +25331,7 @@ def ssa.program.module_functions_loop
     (tab, label_func, f)
 
 /-- [beamc_core::ssa::program::module_functions]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 426:0-460:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.module_functions
   (mi : Std.Usize) (m : beam.BeamModule) (mod_atom : Std.U32)
   (atom_map : Slice Std.U32) (tab : ssa.program.Tables) :
@@ -25358,7 +25358,7 @@ def ssa.program.module_functions
     ok (r1, tab)
 
 /-- [beamc_core::ssa::program::module_literals]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 414:4-423:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.module_literals_loop.body
   (decoded : Slice beam.etf.EtfTerm) (atoms : ssa.atoms.AtomTable)
@@ -25382,7 +25382,7 @@ def ssa.program.module_literals_loop.body
     | core.result.Result.Err ce => ok (done (core.result.Result.Err ce, pool1))
 
 /-- [beamc_core::ssa::program::module_literals]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 414:4-423:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.module_literals_loop
   (decoded : Slice beam.etf.EtfTerm) (atoms : ssa.atoms.AtomTable)
@@ -25397,7 +25397,7 @@ def ssa.program.module_literals_loop
     (pool, lit_map, l)
 
 /-- [beamc_core::ssa::program::module_literals]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 407:0-424:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.module_literals
   (decoded : Slice beam.etf.EtfTerm) (atoms : ssa.atoms.AtomTable)
   (pool : alloc.vec.Vec ssa.LitNode) :
@@ -25409,7 +25409,7 @@ def ssa.program.module_literals
   ssa.program.module_literals_loop decoded atoms pool lit_map 0#usize
 
 /-- [beamc_core::ssa::program::build_module]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 390:4-393:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.build_module_loop.body
   (v : alloc.vec.Vec String) (atoms : ssa.atoms.AtomTable)
@@ -25430,7 +25430,7 @@ def ssa.program.build_module_loop.body
   else ok (done (atoms, atom_map))
 
 /-- [beamc_core::ssa::program::build_module]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 390:4-393:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.build_module_loop
   (v : alloc.vec.Vec String) (atoms : ssa.atoms.AtomTable)
@@ -25443,7 +25443,7 @@ def ssa.program.build_module_loop
     (atom_map, a)
 
 /-- [beamc_core::ssa::program::build_module]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 380:0-405:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.build_module
   (mi : Std.Usize) (m : beam.BeamModule) (atoms : ssa.atoms.AtomTable)
   (atom_base : Std.Usize) (decoded : Slice beam.etf.EtfTerm)
@@ -25500,7 +25500,7 @@ def ssa.program.build_module
     ok (r1, { tab with literals := v })
 
 /-- [beamc_core::ssa::program::resolve_import]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1097:0-1131:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.resolve_import
   (m : beam.BeamModule) (mc : ssa.program.ModCtx)
   (exp_keys : Slice (Std.U64 × Std.U32))
@@ -25561,7 +25561,7 @@ def ssa.program.resolve_import
               ssa.program.Callee (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::resolve_imports]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 496:4-501:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.resolve_imports_loop.body
   (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
@@ -25624,7 +25624,7 @@ def ssa.program.resolve_imports_loop.body
   else ok (done (core.result.Result.Ok imports))
 
 /-- [beamc_core::ssa::program::resolve_imports]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 496:4-501:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.resolve_imports_loop
   (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
@@ -25649,7 +25649,7 @@ def ssa.program.resolve_imports_loop
     (imports, t)
 
 /-- [beamc_core::ssa::program::resolve_imports]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 488:0-501:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.resolve_imports
   (m : beam.BeamModule) (mc : ssa.program.ModCtx)
   (exp_keys : Slice (Std.U64 × Std.U32))
@@ -25665,7 +25665,7 @@ def ssa.program.resolve_imports
     deferred_modules imports 0#usize
 
 /-- [beamc_core::ssa::program::default_node]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 504:0-521:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.default_node
   (d : Option beam.BeamArg) (mc : ssa.program.ModCtx)
   (literals : alloc.vec.Vec ssa.LitNode) :
@@ -25748,7 +25748,7 @@ def ssa.program.default_node
       ok (core.result.Result.Err ce, literals)
 
 /-- [beamc_core::ssa::program::lower_record]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 531:4-543:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.lower_record_loop.body
   (i : Std.U32) (b : Bool) (v : alloc.vec.Vec Std.U32)
@@ -25815,7 +25815,7 @@ def ssa.program.lower_record_loop.body
       }, literals))
 
 /-- [beamc_core::ssa::program::lower_record]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 531:4-543:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.lower_record_loop
   (i : Std.U32) (b : Bool) (v : alloc.vec.Vec Std.U32)
@@ -25832,7 +25832,7 @@ def ssa.program.lower_record_loop
     (literals, field_atoms, field_defaults, k)
 
 /-- [beamc_core::ssa::program::lower_record]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 523:0-543:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.lower_record
   (r : beam.NativeRecordDef) (mc : ssa.program.ModCtx)
   (literals : alloc.vec.Vec ssa.LitNode) :
@@ -25847,7 +25847,7 @@ def ssa.program.lower_record
     r.field_defaults mc literals field_atoms field_defaults 0#usize
 
 /-- [beamc_core::ssa::program::lower_module_records]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 552:4-557:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.lower_module_records_loop.body
   (m : beam.BeamModule) (mc : ssa.program.ModCtx)
@@ -25878,7 +25878,7 @@ def ssa.program.lower_module_records_loop.body
   else ok (done (core.result.Result.Ok (), literals, out))
 
 /-- [beamc_core::ssa::program::lower_module_records]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 552:4-557:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.lower_module_records_loop
   (m : beam.BeamModule) (mc : ssa.program.ModCtx)
@@ -25893,7 +25893,7 @@ def ssa.program.lower_module_records_loop
     (literals, out, r)
 
 /-- [beamc_core::ssa::program::lower_module_records]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 545:0-557:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.lower_module_records
   (m : beam.BeamModule) (mc : ssa.program.ModCtx)
@@ -25905,7 +25905,7 @@ def ssa.program.lower_module_records
   ssa.program.lower_module_records_loop m mc literals out 0#usize
 
 /-- [beamc_core::ssa::program::on_load_func]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 584:0-594:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.on_load_func
   (m : beam.BeamModule) (mc : ssa.program.ModCtx)
   (fun_keys : Slice (Std.U64 × Std.U32)) :
@@ -25926,7 +25926,7 @@ def ssa.program.on_load_func
       ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::check_unique_modules]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1135:4-1146:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.check_unique_modules_loop.body
   (prog : beam.BeamProgram) (mod_keys : Slice (Std.U64 × Std.U32))
@@ -25955,7 +25955,7 @@ def ssa.program.check_unique_modules_loop.body
   else ok (done (core.result.Result.Ok ()))
 
 /-- [beamc_core::ssa::program::check_unique_modules]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1135:4-1146:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.check_unique_modules_loop
   (prog : beam.BeamProgram) (mod_keys : Slice (Std.U64 × Std.U32))
@@ -25967,7 +25967,7 @@ def ssa.program.check_unique_modules_loop
     k
 
 /-- [beamc_core::ssa::program::check_unique_modules]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1133:0-1146:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.check_unique_modules
   (prog : beam.BeamProgram) (mod_keys : Slice (Std.U64 × Std.U32)) :
@@ -25976,7 +25976,7 @@ def ssa.program.check_unique_modules
   ssa.program.check_unique_modules_loop prog mod_keys 1#usize
 
 /-- [beamc_core::ssa::program::resolve_module_tables_row]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1061:0-1071:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.resolve_module_tables_row
   (module : beam.BeamModule) (exp_keys : Slice (Std.U64 × Std.U32))
   (deferred_modules : Slice (Std.U64 × Std.U32)) (ctx : ssa.program.ModCtx)
@@ -26000,7 +26000,7 @@ def ssa.program.resolve_module_tables_row
     ok (r1, ctx, literals, records)
 
 /-- [beamc_core::ssa::program::resolve_module_tables]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1043:4-1058:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.resolve_module_tables_loop.body
   (prog : beam.BeamProgram) (exp_keys : Slice (Std.U64 × Std.U32))
@@ -26033,7 +26033,7 @@ def ssa.program.resolve_module_tables_loop.body
       ok (done (core.result.Result.Err ce, s, literals1))
 
 /-- [beamc_core::ssa::program::resolve_module_tables]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1043:4-1058:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.resolve_module_tables_loop
   (prog : beam.BeamProgram) (exp_keys : Slice (Std.U64 × Std.U32))
@@ -26050,7 +26050,7 @@ def ssa.program.resolve_module_tables_loop
     (mods, literals, records, mi)
 
 /-- [beamc_core::ssa::program::resolve_module_tables]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1034:0-1059:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.resolve_module_tables
   (prog : beam.BeamProgram) (exp_keys : Slice (Std.U64 × Std.U32))
@@ -26063,7 +26063,7 @@ def ssa.program.resolve_module_tables
     literals (alloc.vec.Vec.new ssa.SsaRecordDef) 0#usize
 
 /-- [beamc_core::ssa::program::build_module_tables]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1013:4-1031:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.build_module_tables_loop.body
   (v : alloc.vec.Vec beam.BeamModule) (atoms : ssa.atoms.AtomTable)
@@ -26098,7 +26098,7 @@ def ssa.program.build_module_tables_loop.body
     | core.result.Result.Err ce => ok (done (core.result.Result.Err ce, tab1))
 
 /-- [beamc_core::ssa::program::build_module_tables]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1013:4-1031:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.build_module_tables_loop
   (v : alloc.vec.Vec beam.BeamModule) (atoms : ssa.atoms.AtomTable)
@@ -26116,7 +26116,7 @@ def ssa.program.build_module_tables_loop
     (tab, mods, mod_keys, mi)
 
 /-- [beamc_core::ssa::program::build_module_tables]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 1002:0-1032:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.build_module_tables
   (prog : beam.BeamProgram) (atoms : ssa.atoms.AtomTable)
   (mod_atom_base : Slice Std.U32)
@@ -26132,7 +26132,7 @@ def ssa.program.build_module_tables
     tab nmods mods mod_keys 0#usize
 
 /-- [beamc_core::ssa::program::collect_input_modules]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 987:4-997:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.collect_input_modules_loop.body
   (v : alloc.vec.Vec beam.BeamModule) (nmods : Std.Usize)
@@ -26162,7 +26162,7 @@ def ssa.program.collect_input_modules_loop.body
     | core.result.Result.Err ce => ok (done (core.result.Result.Err ce, col1))
 
 /-- [beamc_core::ssa::program::collect_input_modules]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 987:4-997:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.collect_input_modules_loop
   (v : alloc.vec.Vec beam.BeamModule) (col : ssa.atoms.AtomCollector)
@@ -26179,7 +26179,7 @@ def ssa.program.collect_input_modules_loop
     (col, mod_atom_base, decoded, mi)
 
 /-- [beamc_core::ssa::program::collect_input_modules]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 979:0-998:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.collect_input_modules
   (prog : beam.BeamProgram) (col : ssa.atoms.AtomCollector) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
@@ -26194,7 +26194,7 @@ def ssa.program.collect_input_modules
     decoded 0#usize
 
 /-- [beamc_core::ssa::program::seed_extra_atom]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 975:0-977:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.seed_extra_atom
   (col : ssa.atoms.AtomCollector) (i : Std.Usize) :
   Result (Std.U32 × ssa.atoms.AtomCollector)
@@ -26203,7 +26203,7 @@ def ssa.program.seed_extra_atom
   ssa.atoms.AtomCollector.add col an.name
 
 /-- [beamc_core::ssa::program::seed_well_known_atom]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 971:0-973:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.seed_well_known_atom
   (col : ssa.atoms.AtomCollector) (i : Std.Usize) :
   Result ssa.atoms.AtomCollector
@@ -26213,7 +26213,7 @@ def ssa.program.seed_well_known_atom
   ok col1
 
 /-- [beamc_core::ssa::program::seed_atom_names]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 737:4-740:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.seed_atom_names_loop0.body
   (col : ssa.atoms.AtomCollector) (i : Std.Usize) :
@@ -26229,7 +26229,7 @@ def ssa.program.seed_atom_names_loop0.body
   else ok (done col)
 
 /-- [beamc_core::ssa::program::seed_atom_names]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 737:4-740:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.seed_atom_names_loop0
   (col : ssa.atoms.AtomCollector) (i : Std.Usize) :
@@ -26240,7 +26240,7 @@ def ssa.program.seed_atom_names_loop0
     (col, i)
 
 /-- [beamc_core::ssa::program::seed_atom_names]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 743:4-746:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.seed_atom_names_loop1.body
   (col : ssa.atoms.AtomCollector) (i : Std.Usize)
@@ -26259,7 +26259,7 @@ def ssa.program.seed_atom_names_loop1.body
   else ok (done (extra_app, col))
 
 /-- [beamc_core::ssa::program::seed_atom_names]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 743:4-746:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.seed_atom_names_loop1
   (col : ssa.atoms.AtomCollector) (i : Std.Usize)
@@ -26272,7 +26272,7 @@ def ssa.program.seed_atom_names_loop1
     (col, i, extra_app)
 
 /-- [beamc_core::ssa::program::seed_atom_names]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 735:0-748:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.seed_atom_names
   (col : ssa.atoms.AtomCollector) :
   Result ((Array Std.U32 7#usize) × ssa.atoms.AtomCollector)
@@ -26282,7 +26282,7 @@ def ssa.program.seed_atom_names
   ssa.program.seed_atom_names_loop1 col1 0#usize extra_app
 
 /-- [beamc_core::ssa::program::lift_prepare_with_on_load]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 642:4-645:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.lift_prepare_with_on_load_loop0.body
@@ -26304,7 +26304,7 @@ def ssa.program.lift_prepare_with_on_load_loop0.body
   else ok (done (atoms, extra))
 
 /-- [beamc_core::ssa::program::lift_prepare_with_on_load]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 642:4-645:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.lift_prepare_with_on_load_loop0
@@ -26318,7 +26318,7 @@ def ssa.program.lift_prepare_with_on_load_loop0
     (extra, i)
 
 /-- [beamc_core::ssa::program::lift_prepare_with_on_load]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 667:8-672:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.lift_prepare_with_on_load_loop1.body
@@ -26349,7 +26349,7 @@ def ssa.program.lift_prepare_with_on_load_loop1.body
   else ok (done deferred_modules)
 
 /-- [beamc_core::ssa::program::lift_prepare_with_on_load]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 667:8-672:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.lift_prepare_with_on_load_loop1
@@ -26365,7 +26365,7 @@ def ssa.program.lift_prepare_with_on_load_loop1
     (deferred_modules, mi)
 
 /-- [beamc_core::ssa::program::lift_prepare_with_on_load]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 630:0-690:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lift_prepare_with_on_load
   (prog : beam.BeamProgram) (defer_on_load : Bool) :
@@ -26496,7 +26496,7 @@ def ssa.program.lift_prepare_with_on_load
       ssa.program.LiftPlan (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::lift_prepare]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 626:0-628:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lift_prepare
   (prog : beam.BeamProgram) :
@@ -26505,7 +26505,7 @@ def ssa.program.lift_prepare
   ssa.program.lift_prepare_with_on_load prog false
 
 /-- [beamc_core::ssa::verify::verify_message]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 900:0-918:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.verify_message (e : Std.U8) : Result Str := do
   match e with
@@ -26529,7 +26529,7 @@ def ssa.verify.verify_message (e : Std.U8) : Result Str := do
   | _ => ok (toStr "CFG cycle without RedsCheck")
 
 /-- [beamc_core::ssa::verify::verr]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 24:0-30:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.verr
   (f : ssa.SsaFunction) (msg : Str) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
@@ -26541,7 +26541,7 @@ def ssa.verify.verr
   CompileError.new (toStr "ssa_verify") s3
 
 /-- [beamc_core::ssa::verify::verify_function]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1377:0-1384:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.verify_function
   (f : ssa.SsaFunction) : Result (core.result.Result Unit CompileError) := do
@@ -26554,7 +26554,7 @@ def ssa.verify.verify_function
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::lift_planned]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 695:0-702:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lift_planned
   (plan : ssa.program.LiftPlan) (f : Std.Usize) :
@@ -26583,7 +26583,7 @@ def ssa.program.lift_planned
       CompileError) residual
 
 /-- [beamc_core::ssa::program::collect_on_load]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 958:4-968:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.collect_on_load_loop.body
   (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
@@ -26612,7 +26612,7 @@ def ssa.program.collect_on_load_loop.body
     | core.result.Result.Err ce => ok (done (core.result.Result.Err ce))
 
 /-- [beamc_core::ssa::program::collect_on_load]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 958:4-968:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.collect_on_load_loop
   (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
@@ -26626,7 +26626,7 @@ def ssa.program.collect_on_load_loop
     (on_load, mi)
 
 /-- [beamc_core::ssa::program::collect_on_load]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 951:0-969:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.collect_on_load
   (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
@@ -26637,7 +26637,7 @@ def ssa.program.collect_on_load
     ssa.FuncId) 0#usize
 
 /-- [beamc_core::ssa::program::program_tables]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 852:0-871:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.program_tables
   (prog : beam.BeamProgram) (ctx : ssa.program.ProgCtx)
   (functions : alloc.vec.Vec ssa.SsaFunction)
@@ -26666,7 +26666,7 @@ def ssa.program.program_tables
       ssa.SsaProgram (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::lift_finish]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 774:0-795:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lift_finish
   (plan : ssa.program.LiftPlan) (functions : alloc.vec.Vec ssa.SsaFunction)
@@ -26694,7 +26694,7 @@ def ssa.program.lift_finish
       ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::append_nodes]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 875:4-878:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.append_nodes_loop.body
   (nodes : Slice ssa.LitNode) (pool : alloc.vec.Vec ssa.LitNode)
@@ -26713,7 +26713,7 @@ def ssa.program.append_nodes_loop.body
   else ok (done pool)
 
 /-- [beamc_core::ssa::program::append_nodes]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 875:4-878:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.append_nodes_loop
   (pool : alloc.vec.Vec ssa.LitNode) (nodes : Slice ssa.LitNode)
@@ -26725,7 +26725,7 @@ def ssa.program.append_nodes_loop
     (pool, i)
 
 /-- [beamc_core::ssa::program::append_nodes]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 873:0-879:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[reducible]
 def ssa.program.append_nodes
   (pool : alloc.vec.Vec ssa.LitNode) (nodes : Slice ssa.LitNode) :
@@ -26734,7 +26734,7 @@ def ssa.program.append_nodes
   ssa.program.append_nodes_loop pool nodes 0#usize
 
 /-- [beamc_core::ssa::program::append_lifted_function]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 937:0-949:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.append_lifted_function
   (prog : beam.BeamProgram) (ctx : ssa.program.ProgCtx)
   (literals : alloc.vec.Vec ssa.LitNode)
@@ -26768,7 +26768,7 @@ def ssa.program.append_lifted_function
     ok (r1, literals, functions)
 
 /-- [beamc_core::ssa::program::lift_program_functions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 924:4-934:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.lift_program_functions_loop.body
   (prog : beam.BeamProgram) («at» : ssa.atoms.AtomTable)
@@ -26796,7 +26796,7 @@ def ssa.program.lift_program_functions_loop.body
       ok (done (core.result.Result.Err ce, literals1))
 
 /-- [beamc_core::ssa::program::lift_program_functions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 924:4-934:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.lift_program_functions_loop
   (prog : beam.BeamProgram) («at» : ssa.atoms.AtomTable)
@@ -26814,7 +26814,7 @@ def ssa.program.lift_program_functions_loop
     (literals, functions, f)
 
 /-- [beamc_core::ssa::program::lift_program_functions]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 916:0-935:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.lift_program_functions
   (prog : beam.BeamProgram) (ctx : ssa.program.ProgCtx)
   (literals : alloc.vec.Vec ssa.LitNode) :
@@ -26827,7 +26827,7 @@ def ssa.program.lift_program_functions
     ctx.mods literals n functions 0#usize
 
 /-- [beamc_core::ssa::program::lift_program]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 901:0-914:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.lift_program
   (prog : beam.BeamProgram) :

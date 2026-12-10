@@ -21,14 +21,14 @@ set_option maxRecDepth 2048
 namespace BeamcCore.Opt
 
 /-- [beamc_core::CompileError]
-    Source: 'crates/beamc-core/src/lib.rs', lines 29:0-32:1
+    Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
 structure CompileError where
   stage : Str
   message : String
 
 /-- [beamc_core::witness::FuncFactsWitness]
-    Source: 'crates/beamc-core/src/witness.rs', lines 100:0-106:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.FuncFactsWitness where
   func : ssa.FuncId
@@ -36,20 +36,20 @@ structure witness.FuncFactsWitness where
   rets : alloc.vec.Vec witness.ValFact
 
 /-- [beamc_core::opt::facts::Worklist]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1709:0-1713:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 structure opt.facts.Worklist where
   queue : alloc.vec.Vec Std.U32
   head : Std.Usize
   in_queue : opt.util.BitSet
 
 /-- [beamc_core::opt::facts::Callers]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1733:0-1736:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 structure opt.facts.Callers where
   start : alloc.vec.Vec Std.U32
   list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::facts::FunctionCalls]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1228:0-1232:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 structure opt.facts.FunctionCalls where
   fi : Std.U32
@@ -57,7 +57,7 @@ structure opt.facts.FunctionCalls where
   made : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::facts::CallInfo]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1275:0-1279:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 structure opt.facts.CallInfo where
   calls : alloc.vec.Vec opt.facts.FunctionCalls
@@ -65,7 +65,7 @@ structure opt.facts.CallInfo where
   roots : opt.util.BitSet
 
 /-- [beamc_core::opt::facts::FunctionMarks]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1393:0-1397:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 structure opt.facts.FunctionMarks where
   fi : Std.U32
@@ -73,7 +73,7 @@ structure opt.facts.FunctionMarks where
   list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::facts::CheckRun]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1376:0-1389:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 structure opt.facts.CheckRun where
   facts : opt.facts.Facts
@@ -86,7 +86,7 @@ structure opt.facts.CheckRun where
   dirty : opt.util.BitSet
 
 /-- [beamc_core::opt::wf::DominanceIssue]
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 769:0-773:1 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
 @[discriminant isize]
 inductive opt.wf.DominanceIssue where
 | None : opt.wf.DominanceIssue
@@ -94,14 +94,14 @@ inductive opt.wf.DominanceIssue where
 | Terminator : opt.wf.DominanceIssue
 
 /-- [beamc_core::opt::wf::Ctx]
-    Source: 'crates/beamc-core/src/opt/wf.rs', lines 68:0-72:1 -/
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
 structure opt.wf.Ctx where
   p : ssa.SsaProgram
   f : ssa.SsaFunction
   fid : Std.U32
 
 /-- [beamc_core::opt::OptStats]
-    Source: 'crates/beamc-core/src/opt.rs', lines 66:0-88:1
+    Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
 structure opt.OptStats where
   facts_accepted : Std.U32
@@ -123,7 +123,7 @@ structure opt.OptStats where
   fell_back : Bool
 
 /-- [beamc_core::witness::ProgramWitness]
-    Source: 'crates/beamc-core/src/witness.rs', lines 8:0-19:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.ProgramWitness where
   type_hints : alloc.vec.Vec witness.FuncTypeWitness
@@ -135,7 +135,7 @@ structure witness.ProgramWitness where
   noescape_params : alloc.vec.Vec witness.NoEscapeParam
 
 /-- [beamc_core::opt::OptRun]
-    Source: 'crates/beamc-core/src/opt.rs', lines 166:0-180:1
+    Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
 structure opt.OptRun where
   p : ssa.SsaProgram

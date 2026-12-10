@@ -24,7 +24,7 @@ namespace BeamcCore.LowerRt
 open BeamcCore.Opt
 
 /-- [beamc_core::lower_rt::check_val]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2020:0-2022:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.check_val
   (f : ssa.SsaFunction) (v : ssa.ValId) : Result Bool := do
   let i ← lift (UScalar.cast .Usize v)
@@ -32,7 +32,7 @@ def lower_rt.check_val
   ok (i < i1)
 
 /-- [beamc_core::lower_rt::check_vals]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2027:4-2032:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.check_vals_loop.body
   (f : ssa.SsaFunction) (vs : Slice ssa.ValId) (ok1 : Bool) (i : Std.Usize) :
@@ -51,7 +51,7 @@ def lower_rt.check_vals_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::check_vals]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2027:4-2032:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.check_vals_loop
   (f : ssa.SsaFunction) (vs : Slice ssa.ValId) (ok1 : Bool) (i : Std.Usize) :
@@ -62,14 +62,14 @@ def lower_rt.check_vals_loop
     (ok1, i)
 
 /-- [beamc_core::lower_rt::check_vals]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2024:0-2034:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.check_vals
   (f : ssa.SsaFunction) (vs : Slice ssa.ValId) : Result Bool := do
   lower_rt.check_vals_loop f vs true 0#usize
 
 /-- [beamc_core::lower_rt::check_edge]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2036:0-2043:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.check_edge
   (f : ssa.SsaFunction) (target : ssa.BlockId) (nargs : Std.Usize) :
   Result Bool
@@ -86,7 +86,7 @@ def lower_rt.check_edge
     ok (i1 = nargs)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2054:4-2057:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.verify_block_shape_loop0.body
   (v : alloc.vec.Vec ssa.ValId) (def_count : Slice Std.U8) (p : Std.Usize) :
@@ -106,7 +106,7 @@ def lower_rt.verify_block_shape_loop0.body
   else ok (done def_count)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2054:4-2057:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.verify_block_shape_loop0
   (def_count : Slice Std.U8) (v : alloc.vec.Vec ssa.ValId) (p : Std.Usize) :
@@ -118,7 +118,7 @@ def lower_rt.verify_block_shape_loop0
     (def_count, p)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2070:12-2076:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.verify_block_shape_loop1_loop0.body
   (defs : alloc.vec.Vec ssa.ValId) (def_count : Slice Std.U8) (d : Std.Usize) :
@@ -143,7 +143,7 @@ def lower_rt.verify_block_shape_loop1_loop0.body
   else ok (done def_count)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2070:12-2076:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.verify_block_shape_loop1_loop0
   (def_count : Slice Std.U8) (defs : alloc.vec.Vec ssa.ValId) (d : Std.Usize) :
@@ -155,7 +155,7 @@ def lower_rt.verify_block_shape_loop1_loop0
     (def_count, d)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2060:4-2084:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.verify_block_shape_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -281,7 +281,7 @@ def lower_rt.verify_block_shape_loop1.body
   else ok (done (def_count, ok1))
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2060:4-2084:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.verify_block_shape_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -297,7 +297,7 @@ def lower_rt.verify_block_shape_loop1
     (def_count, k, ok1)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2120:12-2125:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.verify_block_shape_loop2.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -335,7 +335,7 @@ def lower_rt.verify_block_shape_loop2.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::verify_block_shape]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2120:12-2125:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.verify_block_shape_loop2
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -351,7 +351,7 @@ def lower_rt.verify_block_shape_loop2
     (ok1, c)
 
 /-- [beamc_core::lower_rt::verify_block_shape]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2045:0-2133:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.verify_block_shape
   (f : ssa.SsaFunction) (b : Std.Usize) (def_count : Slice Std.U8) :
   Result ((core.result.Result Unit CompileError) × (Slice Std.U8))
@@ -444,7 +444,7 @@ def lower_rt.verify_block_shape
       ok (core.result.Result.Err ce, def_count)
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2152:4-2157:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_function_shape_loop0_loop0.body
@@ -490,7 +490,7 @@ def lower_rt.verify_function_shape_loop0_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2152:4-2157:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_function_shape_loop0_loop0
@@ -506,7 +506,7 @@ def lower_rt.verify_function_shape_loop0_loop0
     (p, ok1)
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2162:4-2167:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_function_shape_loop0_loop1.body
@@ -527,7 +527,7 @@ def lower_rt.verify_function_shape_loop0_loop1.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2162:4-2167:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_function_shape_loop0_loop1
@@ -540,7 +540,7 @@ def lower_rt.verify_function_shape_loop0_loop1
     (ok1, v)
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2146:4-2172:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_function_shape_loop0.body
@@ -599,7 +599,7 @@ def lower_rt.verify_function_shape_loop0.body
       ok (done (core.result.Result.Err ce))
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2146:4-2172:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.verify_function_shape_loop0
@@ -616,7 +616,7 @@ def lower_rt.verify_function_shape_loop0
     (def_count, b)
 
 /-- [beamc_core::lower_rt::verify_function_shape]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2136:0-2172:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.verify_function_shape
   (f : ssa.SsaFunction) : Result (core.result.Result Unit CompileError) := do

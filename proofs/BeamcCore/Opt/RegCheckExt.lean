@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace BeamcCore.Opt
 
 /-- [beamc_core::opt::regcheck::loc_index]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 84:0-89:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.loc_index (l : witness.PhysLoc) : Result Std.U32 := do
   match l with
   | witness.PhysLoc.Reg r => ok (UScalar.cast .U32 r)
@@ -31,7 +31,7 @@ def opt.regcheck.loc_index (l : witness.PhysLoc) : Result Std.U32 := do
     64#u32 + i1
 
 /-- [beamc_core::opt::regcheck::check_assignment_mach]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 268:0-304:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.check_assignment_mach
   (val_types : Slice ssa.ValType) (w : witness.FuncRegAllocWitness)
   (target : Target) (k : Std.Usize) :
@@ -132,7 +132,7 @@ def opt.regcheck.check_assignment_mach
             else ok opt.regcheck.ASSIGN_OK
 
 /-- [beamc_core::opt::regcheck::check_assignments_mach]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 314:4-319:5
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.regcheck.check_assignments_mach_loop.body
@@ -152,7 +152,7 @@ def opt.regcheck.check_assignments_mach_loop.body
   else ok (done res)
 
 /-- [beamc_core::opt::regcheck::check_assignments_mach]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 314:4-319:5
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.regcheck.check_assignments_mach_loop
@@ -166,7 +166,7 @@ def opt.regcheck.check_assignments_mach_loop
     (res, k)
 
 /-- [beamc_core::opt::regcheck::check_assignments_mach]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 307:0-321:1
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[reducible]
 def opt.regcheck.check_assignments_mach
@@ -178,7 +178,7 @@ def opt.regcheck.check_assignments_mach
     opt.regcheck.ASSIGN_OK 0#usize
 
 /-- [beamc_core::opt::regcheck::build_loc_tables]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 334:4-341:5
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.regcheck.build_loc_tables_loop.body
@@ -215,7 +215,7 @@ def opt.regcheck.build_loc_tables_loop.body
   else ok (done (loc, is_spill))
 
 /-- [beamc_core::opt::regcheck::build_loc_tables]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 334:4-341:5
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.regcheck.build_loc_tables_loop
@@ -229,7 +229,7 @@ def opt.regcheck.build_loc_tables_loop
     (loc, is_spill, k)
 
 /-- [beamc_core::opt::regcheck::build_loc_tables]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 328:0-343:1
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 def opt.regcheck.build_loc_tables
   (nv : Std.Usize) (w : witness.FuncRegAllocWitness) :

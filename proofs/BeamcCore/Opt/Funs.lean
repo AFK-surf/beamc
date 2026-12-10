@@ -26,7 +26,7 @@ noncomputable section
 namespace BeamcCore.Opt
 
 /-- [core::option::{impl core::clone::Clone for core::option::Option<T>}::clone]:
-    Source: '/rustc/library/core/src/option.rs', lines 2278:4-2278:27
+    Source: '/rustc/library/core/src/option.rs'
     Name pattern: [core::option::{core::clone::Clone<core::option::Option<@T>>}::clone]
     Visibility: public -/
 @[rust_fun
@@ -41,7 +41,7 @@ def core.option.Option.Insts.CoreCloneClone.clone
               ok (some t)
 
 /-- Trait implementation: [core::option::{impl core::clone::Clone for core::option::Option<T>}]
-    Source: '/rustc/library/core/src/option.rs', lines 2271:0-2275:40
+    Source: '/rustc/library/core/src/option.rs'
     Name pattern: [core::clone::Clone<core::option::Option<@T>>] -/
 @[reducible, rust_trait_impl "core::clone::Clone<core::option::Option<@T>>"]
 def core.option.Option.Insts.CoreCloneClone {T : Type _} (cloneCloneInst :
@@ -50,7 +50,7 @@ def core.option.Option.Insts.CoreCloneClone {T : Type _} (cloneCloneInst :
 }
 
 /-- Trait implementation: [alloc::string::{impl core::cmp::PartialEq<str> for alloc::string::String}]
-    Source: '/rustc/library/alloc/src/string.rs', lines 2788:8-2788:37; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2813:0-2813:24
+    Source: '/rustc/library/alloc/src/string.rs'; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2813:0-2813:24
     Name pattern: [core::cmp::PartialEq<alloc::string::String, str>] -/
 @[reducible, rust_trait_impl
   "core::cmp::PartialEq<alloc::string::String, str>"]
@@ -61,42 +61,42 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq String
 }
 
 /-- [beamc_core::abi::TAG_SMALL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 13:0-13:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_SMALL : Std.U64 := 15#u64
 
 /-- [beamc_core::abi::SMALL_SHIFT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 14:0-14:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SMALL_SHIFT : Std.U32 := 4#u32
 
 /-- [beamc_core::abi::TAG_ATOM]
-    Source: 'crates/beamc-core/src/abi.rs', lines 19:0-19:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_ATOM : Std.U64 := 11#u64
 
 /-- [beamc_core::abi::TERM_NIL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 21:0-21:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TERM_NIL : Std.U64 := 27#u64
 
 /-- [beamc_core::abi::IMMED2_SHIFT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 23:0-23:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.IMMED2_SHIFT : Std.U32 := 6#u32
 
 /-- [beamc_core::abi::ATOM_FALSE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 46:0-46:30
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_FALSE : Std.U32 := 0#u32
 
 /-- [beamc_core::abi::ATOM_TRUE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 47:0-47:29
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_TRUE : Std.U32 := 1#u32
 
 /-- [beamc_core::abi::encode_small]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 73:0-81:1
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.encode_small (val : Std.I64) : Result (Option Std.U64) := do
   let i ← 1#i64 <<< 59#i32
@@ -114,7 +114,7 @@ def abi.encode_small (val : Std.I64) : Result (Option Std.U64) := do
       ok (some i3)
 
 /-- [beamc_core::abi::encode_atom]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 83:0-85:1
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.encode_atom (atom_id : Std.U32) : Result Std.U64 := do
   let i ← lift (UScalar.cast .U64 atom_id)
@@ -122,7 +122,7 @@ def abi.encode_atom (atom_id : Std.U32) : Result Std.U64 := do
   ok (i1 ||| abi.TAG_ATOM)
 
 /-- [beamc_core::lower_rt::val_type]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 99:0-101:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.val_type
   (f : ssa.SsaFunction) (v : ssa.ValId) : Result ssa.ValType := do
@@ -131,7 +131,7 @@ def lower_rt.val_type
     f.val_types i
 
 /-- [beamc_core::lower_rt::push_all]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 105:4-108:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.push_all_loop.body
   (vs : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
@@ -148,7 +148,7 @@ def lower_rt.push_all_loop.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::push_all]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 105:4-108:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.push_all_loop
   (out : alloc.vec.Vec ssa.ValId) (vs : Slice ssa.ValId) (i : Std.Usize) :
@@ -159,7 +159,7 @@ def lower_rt.push_all_loop
     (out, i)
 
 /-- [beamc_core::lower_rt::push_all]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 103:0-109:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.push_all
   (out : alloc.vec.Vec ssa.ValId) (vs : Slice ssa.ValId) :
@@ -168,7 +168,7 @@ def lower_rt.push_all
   lower_rt.push_all_loop out vs 0#usize
 
 /-- [beamc_core::lower_rt::instr_defs]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 112:0-149:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.instr_defs
   (i : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
@@ -215,7 +215,7 @@ def lower_rt.instr_defs
     lower_rt.push_all out s
 
 /-- [beamc_core::lower_rt::instr_uses]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 152:0-209:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.instr_uses
   (i : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
@@ -294,7 +294,7 @@ def lower_rt.instr_uses
     lower_rt.push_all out s
 
 /-- [beamc_core::lower_rt::instr_side_exit]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 213:0-228:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.instr_side_exit
   (i : ssa.SsaInstr) : Result (Option ssa.BlockId) := do
@@ -333,7 +333,7 @@ def lower_rt.instr_side_exit
   | ssa.SsaInstr.Prim _ _ _ fail1 => ok fail1
 
 /-- [beamc_core::lower_rt::term_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 257:12-260:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.term_uses_loop.body
@@ -355,7 +355,7 @@ def lower_rt.term_uses_loop.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::term_uses]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 257:12-260:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.term_uses_loop
@@ -368,7 +368,7 @@ def lower_rt.term_uses_loop
     (out, c)
 
 /-- [beamc_core::lower_rt::term_uses]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 230:0-277:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.term_uses
   (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.ValId) :
@@ -411,7 +411,7 @@ def lower_rt.term_uses
     lower_rt.push_all out s
 
 /-- [beamc_core::lower_rt::term_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 290:12-293:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.term_succs_loop.body
@@ -432,7 +432,7 @@ def lower_rt.term_succs_loop.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::term_succs]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 290:12-293:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.term_succs_loop
@@ -445,7 +445,7 @@ def lower_rt.term_succs_loop
     (out, c)
 
 /-- [beamc_core::lower_rt::term_succs]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 279:0-304:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.term_succs
   (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.BlockId) :
@@ -468,7 +468,7 @@ def lower_rt.term_succs
   | ssa.SsaTerm.TailCallBif _ _ _ => ok out
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::ValType> for beamc_core::ssa::ValType}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 57:29-57:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.ValType.Insts.CoreCmpPartialEqValType.eq
   (self : ssa.ValType) (other : ssa.ValType) : Result _root_.Bool := do
@@ -477,7 +477,7 @@ def ssa.ValType.Insts.CoreCmpPartialEqValType.eq
   ok (self1 = other1)
 
 /-- [beamc_core::lower_rt::arith_is_term]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 307:0-320:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.arith_is_term
   (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Result Bool := do
@@ -530,7 +530,7 @@ def lower_rt.arith_is_term
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::lower_rt::const_table]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 331:8-354:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.const_table_loop0_loop0.body
@@ -668,7 +668,7 @@ def lower_rt.const_table_loop0_loop0.body
   else ok (done t)
 
 /-- [beamc_core::lower_rt::const_table]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 331:8-354:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.const_table_loop0_loop0
@@ -685,7 +685,7 @@ def lower_rt.const_table_loop0_loop0
     (t, k)
 
 /-- [beamc_core::lower_rt::const_table]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 328:4-356:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.const_table_loop0.body
@@ -710,7 +710,7 @@ def lower_rt.const_table_loop0.body
   else ok (done t)
 
 /-- [beamc_core::lower_rt::const_table]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 328:4-356:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.const_table_loop0
@@ -727,7 +727,7 @@ def lower_rt.const_table_loop0
     (t, b)
 
 /-- [beamc_core::lower_rt::const_table]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 324:0-358:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.const_table
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec (Option Std.U64)) := do
@@ -739,7 +739,7 @@ def lower_rt.const_table
     f.param_types f.ret_types f.blocks f.val_types t 0#usize
 
 /-- [beamc_core::lower_rt::prim_is_call]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 434:0-457:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.prim_is_call (op : ssa.PrimOp) : Result Bool := do
   match op with
@@ -798,7 +798,7 @@ def lower_rt.prim_is_call (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.NifStart => ok true
 
 /-- [beamc_core::lower_rt::is_bs_op]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 747:0-763:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.is_bs_op (op : ssa.PrimOp) : Result Bool := do
   match op with
@@ -857,13 +857,13 @@ def lower_rt.is_bs_op (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::lower_rt::BS_WEB_NONE]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 707:0-707:38
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def lower_rt.BS_WEB_NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::lower_rt::{beamc_core::lower_rt::BsWebs}::of]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 731:4-738:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.BsWebs.of
   (self : lower_rt.BsWebs) (v : ssa.ValId) : Result Std.U32 := do
@@ -876,7 +876,7 @@ def lower_rt.BsWebs.of
   else ok lower_rt.BS_WEB_NONE
 
 /-- [beamc_core::lower_rt::bs_inline_class]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1273:0-1315:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_inline_class
   (webs : lower_rt.BsWebs) (i : ssa.SsaInstr) :
@@ -1572,7 +1572,7 @@ def lower_rt.bs_inline_class
       else ok none
 
 /-- [beamc_core::lower_rt::instr_forces_spill_w]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 603:0-621:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.instr_forces_spill_w
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (i : ssa.SsaInstr) :
@@ -1618,7 +1618,7 @@ def lower_rt.instr_forces_spill_w
     | ssa.SsaInstr.Prim _ op _ _ => lower_rt.prim_is_call op
 
 /-- [beamc_core::lower_rt::bs_set]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 678:0-681:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_set
   (bits : Slice Std.U64) (base : Std.Usize) (v : Std.U32) :
@@ -1634,7 +1634,7 @@ def lower_rt.bs_set
   Slice.update bits idx i5
 
 /-- [beamc_core::lower_rt::bs_clear]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 683:0-686:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_clear
   (bits : Slice Std.U64) (base : Std.Usize) (v : Std.U32) :
@@ -1651,7 +1651,7 @@ def lower_rt.bs_clear
   Slice.update bits idx i6
 
 /-- [beamc_core::lower_rt::bs_or_into]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 690:4-693:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_or_into_loop.body
   (dbase : Std.Usize) (src : Slice Std.U64) (sbase : Std.Usize)
@@ -1671,7 +1671,7 @@ def lower_rt.bs_or_into_loop.body
   else ok (done dst)
 
 /-- [beamc_core::lower_rt::bs_or_into]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 690:4-693:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_or_into_loop
   (dst : Slice Std.U64) (dbase : Std.Usize) (src : Slice Std.U64)
@@ -1684,7 +1684,7 @@ def lower_rt.bs_or_into_loop
     (dst, i)
 
 /-- [beamc_core::lower_rt::bs_or_into]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 688:0-694:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.bs_or_into
   (dst : Slice Std.U64) (dbase : Std.Usize) (src : Slice Std.U64)
@@ -1694,23 +1694,23 @@ def lower_rt.bs_or_into
   lower_rt.bs_or_into_loop dst dbase src sbase words 0#usize
 
 /-- [beamc_core::lower_rt::zeros]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 696:0-700:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.zeros (n : Std.Usize) : Result (alloc.vec.Vec Std.U64) := do
   alloc.vec.Vec.resize core.clone.CloneU64 (alloc.vec.Vec.new Std.U64) n 0#u64
 
 /-- [beamc_core::lower_rt::{beamc_core::lower_rt::BsWebs}::empty]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 724:4-729:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.BsWebs.empty : Result lower_rt.BsWebs := do
   ok { web := (alloc.vec.Vec.new Std.U32), count := 0#u32 }
 
 /-- [beamc_core::lower_rt::BSM_SKIP]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 744:0-744:28
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[global_simps, irreducible] def lower_rt.BSM_SKIP : Std.U32 := 6#u32
 
 /-- [beamc_core::lower_rt::pow2_log]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 774:4-776:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.pow2_log_loop.body
   (u : Std.U64) (k : Std.U32) : Result (ControlFlow Std.U32 Std.U32) := do
@@ -1724,7 +1724,7 @@ def lower_rt.pow2_log_loop.body
   else ok (done k)
 
 /-- [beamc_core::lower_rt::pow2_log]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 774:4-776:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.pow2_log_loop (u : Std.U64) (k : Std.U32) : Result Std.U32 := do
   loop
@@ -1732,7 +1732,7 @@ def lower_rt.pow2_log_loop (u : Std.U64) (k : Std.U32) : Result Std.U32 := do
     k
 
 /-- [beamc_core::lower_rt::pow2_log]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 772:0-782:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.pow2_log (u : Std.U64) : Result Std.U32 := do
   let k ← lower_rt.pow2_log_loop u 0#u32
   let i ← 1#u64 <<< k
@@ -1741,7 +1741,7 @@ def lower_rt.pow2_log (u : Std.U64) : Result Std.U32 := do
   else ok core.num.U32.MAX
 
 /-- [beamc_core::lower_rt::bs_const_bits]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 786:0-810:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_const_bits
   (consts : Slice (Option Std.U64)) (op : ssa.PrimOp) (args : Slice ssa.ValId)
@@ -1835,7 +1835,7 @@ def lower_rt.bs_const_bits
           else ok core.num.U64.MAX
 
 /-- [beamc_core::lower_rt::bs_match_code]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 813:0-827:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_match_code (op : ssa.PrimOp) : Result Std.U32 := do
   match op with
@@ -1904,7 +1904,7 @@ def lower_rt.bs_match_code (op : ssa.PrimOp) : Result Std.U32 := do
   | ssa.PrimOp.NifStart => ok core.num.U32.MAX
 
 /-- [beamc_core::lower_rt::bs_var_size_ok]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 875:0-888:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_var_size_ok
   (op : ssa.PrimOp) (args : Slice ssa.ValId) : Result Bool := do
@@ -2004,7 +2004,7 @@ def lower_rt.bs_var_size_ok
   else ok false
 
 /-- [beamc_core::lower_rt::bs_op_inline_ok]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 830:0-870:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.bs_op_inline_ok
   (consts : Slice (Option Std.U64)) (op : ssa.PrimOp) (args : Slice ssa.ValId)
   (dsts : Slice ssa.ValId) :
@@ -2160,7 +2160,7 @@ def lower_rt.bs_op_inline_ok
   | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::lower_rt::uf_find]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 893:4-898:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.uf_find_loop.body
   (parent : Slice Std.U32) (x : Std.U32) (guard : Std.Usize) :
@@ -2186,7 +2186,7 @@ def lower_rt.uf_find_loop.body
   else ok (done (x, parent))
 
 /-- [beamc_core::lower_rt::uf_find]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 893:4-898:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.uf_find_loop
   (parent : Slice Std.U32) (x : Std.U32) (guard : Std.Usize) :
@@ -2197,7 +2197,7 @@ def lower_rt.uf_find_loop
     (parent, x, guard)
 
 /-- [beamc_core::lower_rt::uf_find]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 890:0-900:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.uf_find
   (parent : Slice Std.U32) (v : Std.U32) :
@@ -2206,7 +2206,7 @@ def lower_rt.uf_find
   lower_rt.uf_find_loop parent v 0#usize
 
 /-- [beamc_core::lower_rt::uf_union]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 905:0-914:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.uf_union
   (parent : Slice Std.U32) (bad : Slice Bool) (a : Std.U32) (b : Std.U32) :
   Result ((Slice Std.U32) × (Slice Bool))
@@ -2230,7 +2230,7 @@ def lower_rt.uf_union
   else ok (parent2, bad)
 
 /-- [beamc_core::lower_rt::bs_mark_bad]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 919:4-926:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_mark_bad_loop.body
   (cand : Slice Bool) (vals : Slice ssa.ValId) (parent : Slice Std.U32)
@@ -2259,7 +2259,7 @@ def lower_rt.bs_mark_bad_loop.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::bs_mark_bad]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 919:4-926:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_mark_bad_loop
   (cand : Slice Bool) (parent : Slice Std.U32) (bad : Slice Bool)
@@ -2272,7 +2272,7 @@ def lower_rt.bs_mark_bad_loop
     (parent, bad, k)
 
 /-- [beamc_core::lower_rt::bs_mark_bad]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 917:0-927:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.bs_mark_bad
   (cand : Slice Bool) (parent : Slice Std.U32) (bad : Slice Bool)
@@ -2282,35 +2282,35 @@ def lower_rt.bs_mark_bad
   lower_rt.bs_mark_bad_loop cand parent bad vals 0#usize
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::ValId}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 53:16-53:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.ValId.Insts.CoreCloneClone.clone
   (self : ssa.ValId) : Result ssa.ValId := do
   ok self
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::ValId}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 53:16-53:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.ValId.Insts.CoreCloneClone : core.clone.Clone ssa.ValId := {
   clone := ssa.ValId.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::BlockId}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:16-50:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.BlockId.Insts.CoreCloneClone.clone
   (self : ssa.BlockId) : Result ssa.BlockId := do
   ok self
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::BlockId}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:16-50:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.BlockId.Insts.CoreCloneClone : core.clone.Clone ssa.BlockId := {
   clone := ssa.BlockId.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::lower_rt::collect_live_uses_at]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1771:0-1777:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.collect_live_uses_at
   (blk : ssa.SsaBlock) (k : Std.Usize) (vals : alloc.vec.Vec ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -2325,7 +2325,7 @@ def lower_rt.collect_live_uses_at
   else lower_rt.term_uses blk.term vals
 
 /-- [beamc_core::lower_rt::killed_at]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1767:0-1769:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.killed_at
   (def_block : Slice Std.U32) (def_pos : Slice Std.U32) (v : Std.Usize)
   (q : Std.U32) (pos : Std.U32) :
@@ -2338,11 +2338,11 @@ def lower_rt.killed_at
   else ok false
 
 /-- [beamc_core::lower_rt::NO_DEF]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1678:0-1678:29 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[global_simps, irreducible] def lower_rt.NO_DEF : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::lower_rt::record_live_def]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1680:0-1697:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.record_live_def
   (def_block : Slice Std.U32) (def_pos : Slice Std.U32) (nv : Std.Usize)
   (v : Std.Usize) (block : Std.U32) (instr : Option Std.U32) :
@@ -2363,7 +2363,7 @@ def lower_rt.record_live_def
       ok (true, def_block1, def_pos1)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1710:8-1713:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0_loop0.body
   (nv : Std.Usize) (b : Std.Usize) (blk : ssa.SsaBlock)
@@ -2388,7 +2388,7 @@ def lower_rt.sparse_live_ok_loop0_loop0.body
   else ok (done (def_block, def_pos, ok1, blk.instrs, blk.term))
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1710:8-1713:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0_loop0
   (def_block : Slice Std.U32) (def_pos : Slice Std.U32) (nv : Std.Usize)
@@ -2403,7 +2403,7 @@ def lower_rt.sparse_live_ok_loop0_loop0
     (def_block, def_pos, ok1, p)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1720:12-1725:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0_loop1_loop0.body
   (nv : Std.Usize) (b : Std.Usize) (vals : alloc.vec.Vec ssa.ValId)
@@ -2428,7 +2428,7 @@ def lower_rt.sparse_live_ok_loop0_loop1_loop0.body
   else ok (done (def_block, def_pos, ok1))
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1720:12-1725:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0_loop1_loop0
   (def_block : Slice Std.U32) (def_pos : Slice Std.U32) (nv : Std.Usize)
@@ -2443,7 +2443,7 @@ def lower_rt.sparse_live_ok_loop0_loop1_loop0
     (def_block, def_pos, ok1, d)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1729:12-1734:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0_loop1_loop1.body
   (nv : Std.Usize) (vals : alloc.vec.Vec ssa.ValId) (ok1 : Bool)
@@ -2465,7 +2465,7 @@ def lower_rt.sparse_live_ok_loop0_loop1_loop1.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1729:12-1734:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0_loop1_loop1
   (nv : Std.Usize) (ok1 : Bool) (vals : alloc.vec.Vec ssa.ValId)
@@ -2478,7 +2478,7 @@ def lower_rt.sparse_live_ok_loop0_loop1_loop1
     (ok1, d)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1716:8-1741:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0_loop1.body
   (nv : Std.Usize) (nb : Std.Usize) (b : Std.Usize)
@@ -2526,7 +2526,7 @@ def lower_rt.sparse_live_ok_loop0_loop1.body
   else ok (done (def_block, def_pos, ok1, vals))
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1716:8-1741:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0_loop1
   (def_block : Slice Std.U32) (def_pos : Slice Std.U32) (nv : Std.Usize)
@@ -2543,7 +2543,7 @@ def lower_rt.sparse_live_ok_loop0_loop1
     (def_block, def_pos, ok1, vals, k)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1745:8-1750:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0_loop2.body
   (nv : Std.Usize) (vals : alloc.vec.Vec ssa.ValId) (ok1 : Bool)
@@ -2565,7 +2565,7 @@ def lower_rt.sparse_live_ok_loop0_loop2.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1745:8-1750:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0_loop2
   (nv : Std.Usize) (ok1 : Bool) (vals : alloc.vec.Vec ssa.ValId)
@@ -2577,7 +2577,7 @@ def lower_rt.sparse_live_ok_loop0_loop2
     (ok1, u)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1754:8-1759:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0_loop3.body
   (nb : Std.Usize) (succs : alloc.vec.Vec ssa.BlockId) (ok1 : Bool)
@@ -2599,7 +2599,7 @@ def lower_rt.sparse_live_ok_loop0_loop3.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1754:8-1759:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0_loop3
   (nb : Std.Usize) (ok1 : Bool) (succs : alloc.vec.Vec ssa.BlockId)
@@ -2611,7 +2611,7 @@ def lower_rt.sparse_live_ok_loop0_loop3
     (ok1, s)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1707:4-1761:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.sparse_live_ok_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nv : Std.Usize) (nb : Std.Usize)
@@ -2642,7 +2642,7 @@ def lower_rt.sparse_live_ok_loop0.body
   else ok (done (ok1, def_block, def_pos))
 
 /-- [beamc_core::lower_rt::sparse_live_ok]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1707:4-1761:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.sparse_live_ok_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (def_block : Slice Std.U32)
@@ -2656,7 +2656,7 @@ def lower_rt.sparse_live_ok_loop0
     (def_block, def_pos, ok1, b)
 
 /-- [beamc_core::lower_rt::sparse_live_ok]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1702:0-1763:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.sparse_live_ok
   (f : ssa.SsaFunction) (def_block : Slice Std.U32) (def_pos : Slice Std.U32) :
   Result (Bool × (Slice Std.U32) × (Slice Std.U32))
@@ -2666,7 +2666,7 @@ def lower_rt.sparse_live_ok
   lower_rt.sparse_live_ok_loop0 f.blocks def_block def_pos nv nb true 0#usize
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1574:4-1577:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop0.body
   (words : Std.Usize) (sc : lower_rt.LiveScratch) (w : Std.Usize) :
@@ -2683,7 +2683,7 @@ def lower_rt.block_live_in_into_loop0.body
   else ok (done sc)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1574:4-1577:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop0
   (words : Std.Usize) (sc : lower_rt.LiveScratch) (w : Std.Usize) :
@@ -2694,7 +2694,7 @@ def lower_rt.block_live_in_into_loop0
     (sc, w)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1581:4-1584:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop1.body
   (live_in : Slice Std.U64) (words : Std.Usize) (v : alloc.vec.Vec ssa.BlockId)
@@ -2718,7 +2718,7 @@ def lower_rt.block_live_in_into_loop1.body
   else ok (done v1)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1581:4-1584:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop1
   (live_in : Slice Std.U64) (words : Std.Usize) (v : alloc.vec.Vec Std.U64)
@@ -2731,7 +2731,7 @@ def lower_rt.block_live_in_into_loop1
     (v, s)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1588:4-1591:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop2.body
   (v : alloc.vec.Vec ssa.ValId) (v1 : alloc.vec.Vec Std.U64) (u : Std.Usize) :
@@ -2751,7 +2751,7 @@ def lower_rt.block_live_in_into_loop2.body
   else ok (done v1)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1588:4-1591:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop2
   (v : alloc.vec.Vec Std.U64) (v1 : alloc.vec.Vec ssa.ValId) (u : Std.Usize) :
@@ -2762,7 +2762,7 @@ def lower_rt.block_live_in_into_loop2
     (v, u)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1599:8-1602:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop3_loop0.body
   (v : alloc.vec.Vec ssa.ValId) (v1 : alloc.vec.Vec Std.U64) (d : Std.Usize) :
@@ -2782,7 +2782,7 @@ def lower_rt.block_live_in_into_loop3_loop0.body
   else ok (done v1)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1599:8-1602:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop3_loop0
   (v : alloc.vec.Vec Std.U64) (v1 : alloc.vec.Vec ssa.ValId) (d : Std.Usize) :
@@ -2793,7 +2793,7 @@ def lower_rt.block_live_in_into_loop3_loop0
     (v, d)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1609:8-1612:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop3_loop1.body
   (v : alloc.vec.Vec ssa.ValId) (v1 : alloc.vec.Vec Std.U64) (j : Std.Usize) :
@@ -2813,7 +2813,7 @@ def lower_rt.block_live_in_into_loop3_loop1.body
   else ok (done v1)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1609:8-1612:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop3_loop1
   (v : alloc.vec.Vec Std.U64) (v1 : alloc.vec.Vec ssa.ValId) (j : Std.Usize) :
@@ -2824,7 +2824,7 @@ def lower_rt.block_live_in_into_loop3_loop1
     (v, j)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1593:4-1613:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop3.body
   (live_in : Slice Std.U64) (words : Std.Usize)
@@ -2862,7 +2862,7 @@ def lower_rt.block_live_in_into_loop3.body
   else ok (done (v1, v2))
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1593:4-1613:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop3
   (live_in : Slice Std.U64) (words : Std.Usize) (v : alloc.vec.Vec Std.U64)
@@ -2876,7 +2876,7 @@ def lower_rt.block_live_in_into_loop3
     (v, v1, k)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop body 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1616:4-1619:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.block_live_in_into_loop4.body
   (params : alloc.vec.Vec ssa.ValId) (v : alloc.vec.Vec Std.U64)
@@ -2898,7 +2898,7 @@ def lower_rt.block_live_in_into_loop4.body
   else ok (done v)
 
 /-- [beamc_core::lower_rt::block_live_in_into]: loop 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1616:4-1619:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.block_live_in_into_loop4
   (v : alloc.vec.Vec Std.U64) (params : alloc.vec.Vec ssa.ValId)
@@ -2910,7 +2910,7 @@ def lower_rt.block_live_in_into_loop4
     (v, p)
 
 /-- [beamc_core::lower_rt::block_live_in_into]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1571:0-1620:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.block_live_in_into
   (f : ssa.SsaFunction) (live_in : Slice Std.U64) (words : Std.Usize)
   (b : Std.Usize) (sc : lower_rt.LiveScratch) :
@@ -2936,7 +2936,7 @@ def lower_rt.block_live_in_into
   ok { cur := v8, succs := v1, vals := v7 }
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1643:12-1649:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_reference_loop0_loop0_loop0.body
@@ -2971,7 +2971,7 @@ def lower_rt.compute_liveness_reference_loop0_loop0_loop0.body
   else ok (done (live_in, sc, changed))
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1643:12-1649:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_reference_loop0_loop0_loop0
@@ -2987,7 +2987,7 @@ def lower_rt.compute_liveness_reference_loop0_loop0_loop0
     (live_in, changed, w)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1639:8-1650:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_reference_loop0_loop0.body
@@ -3024,7 +3024,7 @@ def lower_rt.compute_liveness_reference_loop0_loop0.body
   else ok (done (live_in, sc, changed))
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1639:8-1650:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_reference_loop0_loop0
@@ -3043,7 +3043,7 @@ def lower_rt.compute_liveness_reference_loop0_loop0
     (live_in, sc, changed, b)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1636:4-1651:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_reference_loop0.body
@@ -3065,7 +3065,7 @@ def lower_rt.compute_liveness_reference_loop0.body
   else ok (done live_in)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1636:4-1651:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_reference_loop0
@@ -3084,7 +3084,7 @@ def lower_rt.compute_liveness_reference_loop0
     (live_in, sc, changed)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop body 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1663:12-1669:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_reference_loop1_loop0_loop0.body
@@ -3111,7 +3111,7 @@ def lower_rt.compute_liveness_reference_loop1_loop0_loop0.body
   else ok (done v)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1663:12-1669:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_reference_loop1_loop0_loop0
@@ -3126,7 +3126,7 @@ def lower_rt.compute_liveness_reference_loop1_loop0_loop0
     (v, bits, bit)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1660:8-1671:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_reference_loop1_loop0.body
@@ -3149,7 +3149,7 @@ def lower_rt.compute_liveness_reference_loop1_loop0.body
   else ok (done v)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1660:8-1671:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_reference_loop1_loop0
@@ -3163,7 +3163,7 @@ def lower_rt.compute_liveness_reference_loop1_loop0
     (v, w)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1658:4-1674:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_reference_loop1.body
@@ -3185,7 +3185,7 @@ def lower_rt.compute_liveness_reference_loop1.body
   else ok (done (v, v1))
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1658:4-1674:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_reference_loop1
@@ -3199,7 +3199,7 @@ def lower_rt.compute_liveness_reference_loop1
     (v, v1, b)
 
 /-- [beamc_core::lower_rt::compute_liveness_reference]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1626:0-1676:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.compute_liveness_reference
   (f : ssa.SsaFunction) : Result lower_rt.Liveness := do
@@ -3228,7 +3228,7 @@ def lower_rt.compute_liveness_reference
   ok { start := v3, vals := v4 }
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1804:8-1807:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop0_loop0.body
@@ -3255,7 +3255,7 @@ def lower_rt.compute_liveness_loop0_loop0.body
   else ok (done pcount)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1804:8-1807:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop0_loop0
@@ -3269,7 +3269,7 @@ def lower_rt.compute_liveness_loop0_loop0
     (pcount, s)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1809:8-1814:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop0_loop1.body
@@ -3302,7 +3302,7 @@ def lower_rt.compute_liveness_loop0_loop1.body
   else ok (done pcount)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1809:8-1814:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop0_loop1
@@ -3316,7 +3316,7 @@ def lower_rt.compute_liveness_loop0_loop1
     (pcount, k)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1799:4-1816:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop0.body
@@ -3342,7 +3342,7 @@ def lower_rt.compute_liveness_loop0.body
   else ok (done (pcount, succs))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1799:4-1816:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop0
@@ -3357,7 +3357,7 @@ def lower_rt.compute_liveness_loop0
     (pcount, succs, b)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1818:4-1821:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop1.body
@@ -3380,7 +3380,7 @@ def lower_rt.compute_liveness_loop1.body
   else ok (done pcount)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1818:4-1821:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop1
@@ -3392,7 +3392,7 @@ def lower_rt.compute_liveness_loop1
     (pcount, c)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1825:4-1828:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop2.body
@@ -3415,7 +3415,7 @@ def lower_rt.compute_liveness_loop2.body
   else ok (done pfill)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1825:4-1828:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop2
@@ -3429,7 +3429,7 @@ def lower_rt.compute_liveness_loop2
     (c, pfill)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1841:8-1848:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop3_loop0.body
@@ -3470,7 +3470,7 @@ def lower_rt.compute_liveness_loop3_loop0.body
   else ok (done (pfill, pred, ppos))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1841:8-1848:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop3_loop0
@@ -3487,7 +3487,7 @@ def lower_rt.compute_liveness_loop3_loop0
     (pfill, pred, ppos, s)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 7:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1850:8-1858:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop3_loop1.body
@@ -3537,7 +3537,7 @@ def lower_rt.compute_liveness_loop3_loop1.body
   else ok (done (pfill, pred, ppos))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 7:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1850:8-1858:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop3_loop1
@@ -3553,7 +3553,7 @@ def lower_rt.compute_liveness_loop3_loop1
     (pfill, pred, ppos, k)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1835:4-1860:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop3.body
@@ -3585,7 +3585,7 @@ def lower_rt.compute_liveness_loop3.body
   else ok (done (pred, ppos))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1835:4-1860:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop3
@@ -3601,7 +3601,7 @@ def lower_rt.compute_liveness_loop3
     (succs, b, pfill, pred, ppos)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 10:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1873:12-1880:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop4_loop0_loop0.body
@@ -3639,7 +3639,7 @@ def lower_rt.compute_liveness_loop4_loop0_loop0.body
   else ok (done (seed_v, seed_b))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 10:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1873:12-1880:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop4_loop0_loop0
@@ -3656,7 +3656,7 @@ def lower_rt.compute_liveness_loop4_loop0_loop0
     (seed_v, seed_b, u)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 9:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1869:8-1882:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop4_loop0.body
@@ -3682,7 +3682,7 @@ def lower_rt.compute_liveness_loop4_loop0.body
   else ok (done (seed_v, seed_b, vals))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 9:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1869:8-1882:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop4_loop0
@@ -3700,7 +3700,7 @@ def lower_rt.compute_liveness_loop4_loop0
     (seed_v, seed_b, vals, k)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 8:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1866:4-1884:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop4.body
@@ -3725,7 +3725,7 @@ def lower_rt.compute_liveness_loop4.body
   else ok (done (seed_v, seed_b))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 8:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1866:4-1884:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop4
@@ -3741,7 +3741,7 @@ def lower_rt.compute_liveness_loop4
     (b, seed_v, seed_b, vals)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 11:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1888:4-1891:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop5.body
@@ -3768,7 +3768,7 @@ def lower_rt.compute_liveness_loop5.body
   else ok (done scount)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 11:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1888:4-1891:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop5
@@ -3782,7 +3782,7 @@ def lower_rt.compute_liveness_loop5
     (scount, i)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 12:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1893:4-1896:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop6.body
@@ -3805,7 +3805,7 @@ def lower_rt.compute_liveness_loop6.body
   else ok (done scount)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 12:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1893:4-1896:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop6
@@ -3817,7 +3817,7 @@ def lower_rt.compute_liveness_loop6
     (c, scount)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 13:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1900:4-1903:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop7.body
@@ -3840,7 +3840,7 @@ def lower_rt.compute_liveness_loop7.body
   else ok (done sfill)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 13:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1900:4-1903:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop7
@@ -3854,7 +3854,7 @@ def lower_rt.compute_liveness_loop7
     (c, sfill)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 14:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1907:4-1912:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop8.body
@@ -3892,7 +3892,7 @@ def lower_rt.compute_liveness_loop8.body
   else ok (done seeds)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 14:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1907:4-1912:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop8
@@ -3907,7 +3907,7 @@ def lower_rt.compute_liveness_loop8
     (i, sfill, seeds)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 16:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1924:8-1938:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop9_loop0.body
@@ -3971,7 +3971,7 @@ def lower_rt.compute_liveness_loop9_loop0.body
   else ok (done (mark, stack, pair_b, pair_v, sp))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 16:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1924:8-1938:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop9_loop0
@@ -3989,7 +3989,7 @@ def lower_rt.compute_liveness_loop9_loop0
     (mark, stack, pair_b, pair_v, sp, q)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 18:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1943:12-1957:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop9_loop1_loop0.body
@@ -4062,7 +4062,7 @@ def lower_rt.compute_liveness_loop9_loop1_loop0.body
   else ok (done (mark, stack, pair_b, pair_v, sp))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 18:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1943:12-1957:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop9_loop1_loop0
@@ -4082,7 +4082,7 @@ def lower_rt.compute_liveness_loop9_loop1_loop0
     (mark, stack, pair_b, pair_v, sp, e)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 17:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1939:8-1958:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop9_loop1.body
@@ -4115,7 +4115,7 @@ def lower_rt.compute_liveness_loop9_loop1.body
   else ok (done (mark, stack, pair_b, pair_v))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 17:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1939:8-1958:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop9_loop1
@@ -4135,7 +4135,7 @@ def lower_rt.compute_liveness_loop9_loop1
     (mark, stack, pair_b, pair_v, sp)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 15:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1920:4-1960:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop9.body
@@ -4169,7 +4169,7 @@ def lower_rt.compute_liveness_loop9.body
   else ok (done (pair_b, pair_v))
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 15:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1920:4-1960:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop9
@@ -4189,7 +4189,7 @@ def lower_rt.compute_liveness_loop9
     (mark, stack, pair_b, pair_v, v)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 19:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1965:4-1968:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop10.body
@@ -4216,7 +4216,7 @@ def lower_rt.compute_liveness_loop10.body
   else ok (done start)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 19:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1965:4-1968:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop10
@@ -4230,7 +4230,7 @@ def lower_rt.compute_liveness_loop10
     (i, start)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 20:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1970:4-1973:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop11.body
@@ -4253,7 +4253,7 @@ def lower_rt.compute_liveness_loop11.body
   else ok (done start)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 20:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1970:4-1973:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop11
@@ -4265,7 +4265,7 @@ def lower_rt.compute_liveness_loop11
     (c, start)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 21:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1977:4-1980:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop12.body
@@ -4288,7 +4288,7 @@ def lower_rt.compute_liveness_loop12.body
   else ok (done fill)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 21:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1977:4-1980:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop12
@@ -4302,7 +4302,7 @@ def lower_rt.compute_liveness_loop12
     (c, fill)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop body 22:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1984:4-1989:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.compute_liveness_loop13.body
@@ -4340,7 +4340,7 @@ def lower_rt.compute_liveness_loop13.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::compute_liveness]: loop 22:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1984:4-1989:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.compute_liveness_loop13
@@ -4355,7 +4355,7 @@ def lower_rt.compute_liveness_loop13
     (i, fill, out)
 
 /-- [beamc_core::lower_rt::compute_liveness]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1784:0-1991:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.compute_liveness
   (f : ssa.SsaFunction) : Result lower_rt.Liveness := do
@@ -4443,7 +4443,7 @@ def lower_rt.compute_liveness
   else lower_rt.compute_liveness_reference f
 
 /-- [beamc_core::lower_rt::edge_args_to]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1235:0-1262:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.edge_args_to
   (t : ssa.SsaTerm) (a : Std.Usize) : Result (alloc.vec.Vec ssa.ValId) := do
   match t with
@@ -4471,7 +4471,7 @@ def lower_rt.edge_args_to
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (alloc.vec.Vec.new ssa.ValId)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1407:4-1410:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.sort_dedup_vals_loop0.body
@@ -4489,7 +4489,7 @@ def lower_rt.sort_dedup_vals_loop0.body
   else ok (done cur)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1407:4-1410:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.sort_dedup_vals_loop0
@@ -4502,7 +4502,7 @@ def lower_rt.sort_dedup_vals_loop0
     (cur, i)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1420:12-1428:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.sort_dedup_vals_loop1_loop0_loop0.body
@@ -4585,7 +4585,7 @@ def lower_rt.sort_dedup_vals_loop1_loop0_loop0.body
     else ok (done next)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1420:12-1428:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.sort_dedup_vals_loop1_loop0_loop0
@@ -4599,7 +4599,7 @@ def lower_rt.sort_dedup_vals_loop1_loop0_loop0
     (next, a, b)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1415:8-1430:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.sort_dedup_vals_loop1_loop0.body
@@ -4625,7 +4625,7 @@ def lower_rt.sort_dedup_vals_loop1_loop0.body
   else ok (done next)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1415:8-1430:9
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.sort_dedup_vals_loop1_loop0
@@ -4639,7 +4639,7 @@ def lower_rt.sort_dedup_vals_loop1_loop0
     (next, lo)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1412:4-1433:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.sort_dedup_vals_loop1.body
@@ -4656,7 +4656,7 @@ def lower_rt.sort_dedup_vals_loop1.body
   else ok (done cur)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1412:4-1433:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.sort_dedup_vals_loop1
@@ -4668,7 +4668,7 @@ def lower_rt.sort_dedup_vals_loop1
     (cur, width)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1436:4-1441:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.sort_dedup_vals_loop2.body
@@ -4704,7 +4704,7 @@ def lower_rt.sort_dedup_vals_loop2.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1436:4-1441:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.sort_dedup_vals_loop2
@@ -4717,7 +4717,7 @@ def lower_rt.sort_dedup_vals_loop2
     (i, out)
 
 /-- [beamc_core::lower_rt::sort_dedup_vals]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1403:0-1443:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.sort_dedup_vals
   (vs : Slice ssa.ValId) : Result (alloc.vec.Vec ssa.ValId) := do
@@ -4729,7 +4729,7 @@ def lower_rt.sort_dedup_vals
   lower_rt.sort_dedup_vals_loop2 n cur2 0#usize out
 
 /-- [beamc_core::lower_rt::union_sorted]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1366:4-1378:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.union_sorted_loop.body
@@ -4862,7 +4862,7 @@ def lower_rt.union_sorted_loop.body
     else ok (done out)
 
 /-- [beamc_core::lower_rt::union_sorted]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1366:4-1378:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.union_sorted_loop
@@ -4875,7 +4875,7 @@ def lower_rt.union_sorted_loop
     (out, i, j)
 
 /-- [beamc_core::lower_rt::union_sorted]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1362:0-1380:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.union_sorted
   (a : Slice ssa.ValId) (b : Slice ssa.ValId) :
@@ -4888,7 +4888,7 @@ def lower_rt.union_sorted
   lower_rt.union_sorted_loop a b out 0#usize 0#usize
 
 /-- [beamc_core::lower_rt::merge_live_uses]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1503:0-1509:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.merge_live_uses
   (cur : alloc.vec.Vec ssa.ValId) (uses : Slice ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -4903,7 +4903,7 @@ def lower_rt.merge_live_uses
     lower_rt.union_sorted s s1
 
 /-- [beamc_core::lower_rt::push_list]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1496:4-1499:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.push_list_loop.body
   (l : Slice ssa.ValId) (vals : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
@@ -4920,7 +4920,7 @@ def lower_rt.push_list_loop.body
   else ok (done vals)
 
 /-- [beamc_core::lower_rt::push_list]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1496:4-1499:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.push_list_loop
   (vals : alloc.vec.Vec ssa.ValId) (l : Slice ssa.ValId) (i : Std.Usize) :
@@ -4931,7 +4931,7 @@ def lower_rt.push_list_loop
     (vals, i)
 
 /-- [beamc_core::lower_rt::push_list]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1494:0-1501:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.push_list
   («at» : alloc.vec.Vec Std.U32) (vals : alloc.vec.Vec ssa.ValId)
   (l : Slice ssa.ValId) :
@@ -4944,7 +4944,7 @@ def lower_rt.push_list
   ok (at1, vals1)
 
 /-- [beamc_core::lower_rt::{beamc_core::lower_rt::BlockLive}::empty]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1466:4-1476:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.BlockLive.empty : Result lower_rt.BlockLive := do
   ok
@@ -4959,7 +4959,7 @@ def lower_rt.BlockLive.empty : Result lower_rt.BlockLive := do
     }
 
 /-- [beamc_core::lower_rt::minus_sorted]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1387:4-1397:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.minus_sorted_loop.body
@@ -4997,7 +4997,7 @@ def lower_rt.minus_sorted_loop.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::minus_sorted]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1387:4-1397:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.minus_sorted_loop
@@ -5010,7 +5010,7 @@ def lower_rt.minus_sorted_loop
     (out, i, j)
 
 /-- [beamc_core::lower_rt::minus_sorted]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1383:0-1399:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.minus_sorted
   (a : Slice ssa.ValId) (b : Slice ssa.ValId) :
@@ -5021,7 +5021,7 @@ def lower_rt.minus_sorted
   lower_rt.minus_sorted_loop a b out 0#usize 0#usize
 
 /-- [beamc_core::lower_rt::{beamc_core::lower_rt::Liveness}::live_in]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1336:4-1338:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.Liveness.live_in
   (self : lower_rt.Liveness) (b : Std.Usize) : Result (Slice ssa.ValId) := do
@@ -5038,7 +5038,7 @@ def lower_rt.Liveness.live_in
     self.vals { start := i1, «end» := i4 }
 
 /-- [beamc_core::lower_rt::block_live_detail]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1523:4-1529:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.block_live_detail_loop0.body
@@ -5066,7 +5066,7 @@ def lower_rt.block_live_detail_loop0.body
   else ok (done cur)
 
 /-- [beamc_core::lower_rt::block_live_detail]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1523:4-1529:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.block_live_detail_loop0
@@ -5079,7 +5079,7 @@ def lower_rt.block_live_detail_loop0
     (cur, s)
 
 /-- [beamc_core::lower_rt::block_live_detail]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1535:4-1557:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.block_live_detail_loop1.body
@@ -5144,7 +5144,7 @@ def lower_rt.block_live_detail_loop1.body
   else ok (done (v1, v2, v3, v4, v5, v6))
 
 /-- [beamc_core::lower_rt::block_live_detail]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1535:4-1557:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.block_live_detail_loop1
@@ -5163,7 +5163,7 @@ def lower_rt.block_live_detail_loop1
     (v1, v2, v3, v4, v5, v6, cur, k)
 
 /-- [beamc_core::lower_rt::block_live_detail]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1511:0-1559:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.block_live_detail
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (b : Std.Usize) :
@@ -5201,7 +5201,7 @@ def lower_rt.block_live_detail
     }
 
 /-- [beamc_core::lower_rt::{beamc_core::lower_rt::BlockLive}::side]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1488:4-1491:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.BlockLive.side
   (self : lower_rt.BlockLive) (k : Std.Usize) : Result (Slice ssa.ValId) := do
@@ -5220,7 +5220,7 @@ def lower_rt.BlockLive.side
     self.side_vals { start := i3, «end» := i6 }
 
 /-- [beamc_core::lower_rt::{beamc_core::lower_rt::BlockLive}::after]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1483:4-1486:5
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.BlockLive.after
   (self : lower_rt.BlockLive) (k : Std.Usize) : Result (Slice ssa.ValId) := do
@@ -5239,7 +5239,7 @@ def lower_rt.BlockLive.after
     self.after_vals { start := i3, «end» := i6 }
 
 /-- [beamc_core::lower_rt::across_set]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2003:12-2006:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.across_set_loop.body
@@ -5257,7 +5257,7 @@ def lower_rt.across_set_loop.body
   else ok (done out)
 
 /-- [beamc_core::lower_rt::across_set]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 2003:12-2006:13
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.across_set_loop
@@ -5269,7 +5269,7 @@ def lower_rt.across_set_loop
     (out, i)
 
 /-- [beamc_core::lower_rt::across_set]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1994:0-2014:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.across_set
   (f : ssa.SsaFunction) (det : lower_rt.BlockLive) (b : Std.Usize)
@@ -5304,7 +5304,7 @@ def lower_rt.across_set
     lower_rt.union_sorted s2 side
 
 /-- [beamc_core::lower_rt::reject_start_overlap]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1191:4-1197:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.reject_start_overlap_loop.body
   (cand : Slice Bool) (r : Std.U32) (across : alloc.vec.Vec ssa.ValId)
@@ -5339,7 +5339,7 @@ def lower_rt.reject_start_overlap_loop.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::reject_start_overlap]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1191:4-1197:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.reject_start_overlap_loop
   (cand : Slice Bool) (parent : Slice Std.U32) (bad : Slice Bool) (r : Std.U32)
@@ -5352,7 +5352,7 @@ def lower_rt.reject_start_overlap_loop
     (parent, bad, a)
 
 /-- [beamc_core::lower_rt::reject_start_overlap]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1167:0-1198:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.reject_start_overlap
   (f : ssa.SsaFunction) (det : lower_rt.BlockLive) (b : Std.Usize)
   (k : Std.Usize) (cand : Slice Bool) (parent : Slice Std.U32)
@@ -5478,7 +5478,7 @@ def lower_rt.reject_start_overlap
     | ssa.PrimOp.NifStart => ok (parent, bad)
 
 /-- [beamc_core::lower_rt::has_bs_start]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1154:4-1165:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.has_bs_start_loop.body
   (instrs : Slice ssa.SsaInstr) (k : Std.Usize) :
@@ -5661,7 +5661,7 @@ def lower_rt.has_bs_start_loop.body
   else ok (done false)
 
 /-- [beamc_core::lower_rt::has_bs_start]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1154:4-1165:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.has_bs_start_loop
   (instrs : Slice ssa.SsaInstr) (k : Std.Usize) : Result Bool := do
@@ -5670,13 +5670,13 @@ def lower_rt.has_bs_start_loop
     k
 
 /-- [beamc_core::lower_rt::has_bs_start]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1152:0-1165:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.has_bs_start (instrs : Slice ssa.SsaInstr) : Result Bool := do
   lower_rt.has_bs_start_loop instrs 0#usize
 
 /-- [beamc_core::lower_rt::reject_block_overlaps]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1214:4-1217:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.reject_block_overlaps_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -5709,7 +5709,7 @@ def lower_rt.reject_block_overlaps_loop.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::reject_block_overlaps]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1214:4-1217:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.reject_block_overlaps_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -5727,7 +5727,7 @@ def lower_rt.reject_block_overlaps_loop
     (parent, bad, k)
 
 /-- [beamc_core::lower_rt::reject_block_overlaps]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1200:0-1218:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.reject_block_overlaps
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (b : Std.Usize)
   (cand : Slice Bool) (parent : Slice Std.U32) (bad : Slice Bool) :
@@ -5747,7 +5747,7 @@ def lower_rt.reject_block_overlaps
   else ok (parent, bad)
 
 /-- [beamc_core::lower_rt::reject_overlapping_webs]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1228:4-1231:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.reject_overlapping_webs_loop.body
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (cand : Slice Bool)
@@ -5765,7 +5765,7 @@ def lower_rt.reject_overlapping_webs_loop.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::reject_overlapping_webs]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1228:4-1231:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.reject_overlapping_webs_loop
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (cand : Slice Bool)
@@ -5778,7 +5778,7 @@ def lower_rt.reject_overlapping_webs_loop
     (parent, bad, b)
 
 /-- [beamc_core::lower_rt::reject_overlapping_webs]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1220:0-1232:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[reducible]
 def lower_rt.reject_overlapping_webs
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (cand : Slice Bool)
@@ -5788,7 +5788,7 @@ def lower_rt.reject_overlapping_webs
   lower_rt.reject_overlapping_webs_loop f lv cand parent bad 0#usize
 
 /-- [beamc_core::lower_rt::union_resumed_start]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 955:0-968:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.union_resumed_start
   (ins : ssa.SsaInstr) (cand : Slice Bool) (parent : Slice Std.U32)
   (bad : Slice Bool) :
@@ -5903,7 +5903,7 @@ def lower_rt.union_resumed_start
     | ssa.PrimOp.NifStart => ok (parent, bad)
 
 /-- [beamc_core::lower_rt::mark_bs_start]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 940:0-953:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.mark_bs_start
   (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (cand : Slice Bool) :
   Result (Bool × (Slice Bool))
@@ -6013,7 +6013,7 @@ def lower_rt.mark_bs_start
     | ssa.PrimOp.NifStart => ok (false, cand)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 981:8-984:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop0_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6050,7 +6050,7 @@ def lower_rt.bs_webs_impl_loop0_loop0.body
   else ok (done (cand, any))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 981:8-984:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop0_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6066,7 +6066,7 @@ def lower_rt.bs_webs_impl_loop0_loop0
     (cand, any, k)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 978:4-986:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6090,7 +6090,7 @@ def lower_rt.bs_webs_impl_loop0.body
   else ok (done (cand, any))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 978:4-986:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6106,7 +6106,7 @@ def lower_rt.bs_webs_impl_loop0
     (cand, any, b)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 995:8-1000:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop1_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6151,7 +6151,7 @@ def lower_rt.bs_webs_impl_loop1_loop0.body
   else ok (done cand)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 3:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 995:8-1000:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop1_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6167,7 +6167,7 @@ def lower_rt.bs_webs_impl_loop1_loop0
     (cand, p)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 992:4-1002:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6190,7 +6190,7 @@ def lower_rt.bs_webs_impl_loop1.body
   else ok (done cand)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 992:4-1002:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -6206,7 +6206,7 @@ def lower_rt.bs_webs_impl_loop1
     (cand, b)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 7:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1020:20-1026:21 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop2_loop0_loop0_loop0.body
   (args : alloc.vec.Vec ssa.ValId) (ps : alloc.vec.Vec ssa.ValId)
@@ -6254,7 +6254,7 @@ def lower_rt.bs_webs_impl_loop2_loop0_loop0_loop0.body
   else ok (done (cand, changed))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 7:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1020:20-1026:21 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop2_loop0_loop0_loop0
   (cand : alloc.vec.Vec Bool) (changed : Bool) (args : alloc.vec.Vec ssa.ValId)
@@ -6268,7 +6268,7 @@ def lower_rt.bs_webs_impl_loop2_loop0_loop0_loop0
     (cand, changed, p)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1014:12-1029:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop2_loop0_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (st : ssa.SsaTerm)
@@ -6304,7 +6304,7 @@ def lower_rt.bs_webs_impl_loop2_loop0_loop0.body
   else ok (done (cand, changed))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 6:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1014:12-1029:13 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop2_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6318,7 +6318,7 @@ def lower_rt.bs_webs_impl_loop2_loop0_loop0
     (cand, changed, a)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1009:8-1031:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop2_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6340,7 +6340,7 @@ def lower_rt.bs_webs_impl_loop2_loop0.body
   else ok (done (cand, changed))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 5:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1009:8-1031:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop2_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6353,7 +6353,7 @@ def lower_rt.bs_webs_impl_loop2_loop0
     (cand, changed, x)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1005:4-1032:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop2.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6374,7 +6374,7 @@ def lower_rt.bs_webs_impl_loop2.body
   else ok (done cand)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 4:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1005:4-1032:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop2
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6387,7 +6387,7 @@ def lower_rt.bs_webs_impl_loop2
     (cand, changed, rounds)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 8:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1035:4-1038:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop3.body
   (nv : Std.Usize) (parent : alloc.vec.Vec Std.U32) (v : Std.Usize) :
@@ -6403,7 +6403,7 @@ def lower_rt.bs_webs_impl_loop3.body
   else ok (done parent)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 8:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1035:4-1038:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop3
   (nv : Std.Usize) (parent : alloc.vec.Vec Std.U32) (v : Std.Usize) :
@@ -6414,7 +6414,7 @@ def lower_rt.bs_webs_impl_loop3
     (parent, v)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 10:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1046:8-1049:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop4_loop0.body
   (cand : alloc.vec.Vec Bool) (blk : ssa.SsaBlock)
@@ -6440,7 +6440,7 @@ def lower_rt.bs_webs_impl_loop4_loop0.body
   else ok (done (parent, bad, blk.term))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 10:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1046:8-1049:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop4_loop0
   (cand : alloc.vec.Vec Bool) (parent : alloc.vec.Vec Std.U32)
@@ -6453,7 +6453,7 @@ def lower_rt.bs_webs_impl_loop4_loop0
     (parent, bad, k)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 12:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1059:16-1070:17 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop4_loop1_loop0.body
   (cand : alloc.vec.Vec Bool) (args : alloc.vec.Vec ssa.ValId)
@@ -6512,7 +6512,7 @@ def lower_rt.bs_webs_impl_loop4_loop1_loop0.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 12:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1059:16-1070:17 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop4_loop1_loop0
   (cand : alloc.vec.Vec Bool) (parent : alloc.vec.Vec Std.U32)
@@ -6526,7 +6526,7 @@ def lower_rt.bs_webs_impl_loop4_loop1_loop0
     (parent, bad, p)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 11:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1053:8-1073:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop4_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6558,7 +6558,7 @@ def lower_rt.bs_webs_impl_loop4_loop1.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 11:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1053:8-1073:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop4_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6572,7 +6572,7 @@ def lower_rt.bs_webs_impl_loop4_loop1
     (parent, bad, a)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 9:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1043:4-1075:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop4.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6595,7 +6595,7 @@ def lower_rt.bs_webs_impl_loop4.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 9:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1043:4-1075:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop4
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (cand : alloc.vec.Vec Bool)
@@ -6608,7 +6608,7 @@ def lower_rt.bs_webs_impl_loop4
     (b, parent, bad)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 15:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1088:20-1098:21 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop5_loop0_loop0.body
   (consts : alloc.vec.Vec (Option Std.U64)) (cand : alloc.vec.Vec Bool)
@@ -6658,7 +6658,7 @@ def lower_rt.bs_webs_impl_loop5_loop0_loop0.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 15:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1088:20-1098:21 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop5_loop0_loop0
   (consts : alloc.vec.Vec (Option Std.U64)) (cand : alloc.vec.Vec Bool)
@@ -6673,7 +6673,7 @@ def lower_rt.bs_webs_impl_loop5_loop0_loop0
     (parent, bad, j)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 14:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1081:8-1109:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop5_loop0.body
   (consts : alloc.vec.Vec (Option Std.U64)) (cand : alloc.vec.Vec Bool)
@@ -7042,7 +7042,7 @@ def lower_rt.bs_webs_impl_loop5_loop0.body
   else ok (done (parent, bad, blk.term))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 14:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1081:8-1109:9 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop5_loop0
   (consts : alloc.vec.Vec (Option Std.U64)) (cand : alloc.vec.Vec Bool)
@@ -7056,7 +7056,7 @@ def lower_rt.bs_webs_impl_loop5_loop0
     (parent, bad, k)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 13:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1078:4-1120:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop5.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -7106,7 +7106,7 @@ def lower_rt.bs_webs_impl_loop5.body
   else ok (done (parent, bad))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 13:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1078:4-1120:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop5
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -7120,7 +7120,7 @@ def lower_rt.bs_webs_impl_loop5
     (b, parent, bad)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop body 16:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1136:4-1148:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.bs_webs_impl_loop6.body
   (nv : Std.Usize) (cand : alloc.vec.Vec Bool) (bad : alloc.vec.Vec Bool)
@@ -7182,7 +7182,7 @@ def lower_rt.bs_webs_impl_loop6.body
   else ok (done (web, count))
 
 /-- [beamc_core::lower_rt::bs_webs_impl]: loop 16:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1136:4-1148:5 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.bs_webs_impl_loop6
   (nv : Std.Usize) (cand : alloc.vec.Vec Bool) (parent : alloc.vec.Vec Std.U32)
@@ -7198,7 +7198,7 @@ def lower_rt.bs_webs_impl_loop6
     (parent, v, id_of_root, web, count)
 
 /-- [beamc_core::lower_rt::bs_webs_impl]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 970:0-1150:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.bs_webs_impl
   (f : ssa.SsaFunction) (cached : Option lower_rt.Liveness) :
   Result lower_rt.BsWebs
@@ -7257,13 +7257,13 @@ def lower_rt.bs_webs_impl
   else lower_rt.BsWebs.empty
 
 /-- [beamc_core::lower_rt::bs_webs]:
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 930:0-932:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_webs (f : ssa.SsaFunction) : Result lower_rt.BsWebs := do
   lower_rt.bs_webs_impl f none
 
 /-- [beamc_core::mach::is_i64]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11004:0-11006:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.is_i64 (t : ssa.ValType) : Result Bool := do
   match t with
   | ssa.ValType.Term => ok false
@@ -7273,7 +7273,7 @@ def mach.is_i64 (t : ssa.ValType) : Result Bool := do
   | ssa.ValType.RawHeapPtr => ok false
 
 /-- [beamc_core::mach::instr_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 10972:0-11001:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.instr_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (i : ssa.SsaInstr) :
   Result Bool
@@ -7399,7 +7399,7 @@ def mach.instr_nothrow
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::term_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11008:0-11017:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.term_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (t : ssa.SsaTerm) : Result Bool := do
   match t with
@@ -7419,7 +7419,7 @@ def mach.term_nothrow
   | ssa.SsaTerm.TailCallBif _ _ _ => ok false
 
 /-- [beamc_core::mach::block_nothrow]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11023:4-11028:5 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop_body]
 def mach.block_nothrow_loop.body
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (blk : ssa.SsaBlock)
@@ -7441,7 +7441,7 @@ def mach.block_nothrow_loop.body
   else ok (done (blk.term, ok1))
 
 /-- [beamc_core::mach::block_nothrow]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11023:4-11028:5 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop]
 def mach.block_nothrow_loop
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (blk : ssa.SsaBlock)
@@ -7453,7 +7453,7 @@ def mach.block_nothrow_loop
     (ok1, k)
 
 /-- [beamc_core::mach::block_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11020:0-11033:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.block_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (blk : ssa.SsaBlock)
   :
@@ -7466,7 +7466,7 @@ def mach.block_nothrow
   else ok false
 
 /-- [beamc_core::mach::function_nothrow]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11038:4-11043:5 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop_body]
 def mach.function_nothrow_loop.body
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (ok1 : Bool)
@@ -7488,7 +7488,7 @@ def mach.function_nothrow_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::function_nothrow]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11038:4-11043:5 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop]
 def mach.function_nothrow_loop
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) (ok1 : Bool)
@@ -7500,14 +7500,14 @@ def mach.function_nothrow_loop
     (ok1, b)
 
 /-- [beamc_core::mach::function_nothrow]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11035:0-11045:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[reducible]
 def mach.function_nothrow
   (nf : Std.Usize) (nt : Slice Bool) (f : ssa.SsaFunction) : Result Bool := do
   mach.function_nothrow_loop nf nt f true 0#usize
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11079:8-11085:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_in_loop0_loop0.body
@@ -7541,7 +7541,7 @@ def mach.compute_nothrow_in_loop0_loop0.body
   else ok (done (nt, changed))
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11079:8-11085:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_in_loop0_loop0
@@ -7555,7 +7555,7 @@ def mach.compute_nothrow_in_loop0_loop0
     (nt, changed, i)
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11076:4-11087:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_in_loop0.body
@@ -7576,7 +7576,7 @@ def mach.compute_nothrow_in_loop0.body
   else ok (done nt)
 
 /-- [beamc_core::mach::compute_nothrow_in]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11076:4-11087:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_in_loop0
@@ -7590,7 +7590,7 @@ def mach.compute_nothrow_in_loop0
     (nt, changed, rounds)
 
 /-- [beamc_core::mach::compute_nothrow_in]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11070:0-11089:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 def mach.compute_nothrow_in
   {T : Type _} (FuncTableInst : mach.FuncTable T) (fs : T) :
@@ -7602,7 +7602,7 @@ def mach.compute_nothrow_in
   mach.compute_nothrow_in_loop0 FuncTableInst fs n nt true 0#usize
 
 /-- [beamc_core::mach::instr_nothrow_local]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11141:0-11166:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.instr_nothrow_local
   (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Result Bool := do
   match i with
@@ -7722,7 +7722,7 @@ def mach.instr_nothrow_local
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::mach::block_summary]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11121:4-11131:5 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop_body]
 def mach.block_summary_loop.body
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
@@ -7964,7 +7964,7 @@ def mach.block_summary_loop.body
   else ok (done (blk.term, callees, «local»))
 
 /-- [beamc_core::mach::block_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11121:4-11131:5 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop]
 def mach.block_summary_loop
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
@@ -7977,7 +7977,7 @@ def mach.block_summary_loop
     (callees, «local», k)
 
 /-- [beamc_core::mach::block_summary]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11118:0-11138:1 -/
+    Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.block_summary
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
   :
@@ -8000,7 +8000,7 @@ def mach.block_summary
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (false, callees1)
 
 /-- [beamc_core::mach::nothrow_summary]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11107:4-11112:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.nothrow_summary_loop.body
@@ -8024,7 +8024,7 @@ def mach.nothrow_summary_loop.body
   else ok (done («local», callees))
 
 /-- [beamc_core::mach::nothrow_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11107:4-11112:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.nothrow_summary_loop
@@ -8038,7 +8038,7 @@ def mach.nothrow_summary_loop
     («local», callees, b)
 
 /-- [beamc_core::mach::nothrow_summary]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11103:0-11114:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 def mach.nothrow_summary
   (f : ssa.SsaFunction) : Result mach.NothrowSummary := do
@@ -8047,7 +8047,7 @@ def mach.nothrow_summary
   ok { «local», callees }
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11181:8-11187:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop0_loop0.body
@@ -8078,7 +8078,7 @@ def mach.compute_nothrow_from_summaries_loop0_loop0.body
   else ok (done deg)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11181:8-11187:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop0_loop0
@@ -8092,7 +8092,7 @@ def mach.compute_nothrow_from_summaries_loop0_loop0
     (deg, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11178:4-11189:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop0.body
@@ -8111,7 +8111,7 @@ def mach.compute_nothrow_from_summaries_loop0.body
   else ok (done deg)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11178:4-11189:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop0
@@ -8125,7 +8125,7 @@ def mach.compute_nothrow_from_summaries_loop0
     (deg, i)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11191:4-11194:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop1.body
@@ -8147,7 +8147,7 @@ def mach.compute_nothrow_from_summaries_loop1.body
   else ok (done deg)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11191:4-11194:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop1
@@ -8160,7 +8160,7 @@ def mach.compute_nothrow_from_summaries_loop1
     (deg, c)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11203:8-11210:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop2_loop0.body
@@ -8205,7 +8205,7 @@ def mach.compute_nothrow_from_summaries_loop2_loop0.body
   else ok (done (fill, callers))
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 4:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11203:8-11210:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop2_loop0
@@ -8221,7 +8221,7 @@ def mach.compute_nothrow_from_summaries_loop2_loop0
     (fill, callers, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11200:4-11212:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop2.body
@@ -8242,7 +8242,7 @@ def mach.compute_nothrow_from_summaries_loop2.body
   else ok (done callers)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11200:4-11212:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop2
@@ -8258,7 +8258,7 @@ def mach.compute_nothrow_from_summaries_loop2
     (i, fill, callers)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11222:8-11227:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop3_loop0.body
@@ -8280,7 +8280,7 @@ def mach.compute_nothrow_from_summaries_loop3_loop0.body
   else ok (done raises)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 6:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11222:8-11227:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop3_loop0
@@ -8294,7 +8294,7 @@ def mach.compute_nothrow_from_summaries_loop3_loop0
     (raises, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11218:4-11233:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop3.body
@@ -8326,7 +8326,7 @@ def mach.compute_nothrow_from_summaries_loop3.body
   else ok (done (nt, work))
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 5:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11218:4-11233:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop3
@@ -8340,7 +8340,7 @@ def mach.compute_nothrow_from_summaries_loop3
     (i, nt, work)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11239:8-11246:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop4_loop0.body
@@ -8379,7 +8379,7 @@ def mach.compute_nothrow_from_summaries_loop4_loop0.body
   else ok (done (nt, work))
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 8:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11239:8-11246:9
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop4_loop0
@@ -8395,7 +8395,7 @@ def mach.compute_nothrow_from_summaries_loop4_loop0
     (nt, work, k)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop body 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11236:4-11248:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_nothrow_from_summaries_loop4.body
@@ -8422,7 +8422,7 @@ def mach.compute_nothrow_from_summaries_loop4.body
   else ok (done nt)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]: loop 7:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11236:4-11248:5
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compute_nothrow_from_summaries_loop4
@@ -8437,7 +8437,7 @@ def mach.compute_nothrow_from_summaries_loop4
     (nt, work, «at»)
 
 /-- [beamc_core::mach::compute_nothrow_from_summaries]:
-    Source: 'crates/beamc-core/src/mach.rs', lines 11172:0-11250:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 def mach.compute_nothrow_from_summaries
   (sums : Slice mach.NothrowSummary) : Result (alloc.vec.Vec Bool) := do
@@ -8467,7 +8467,7 @@ def mach.compute_nothrow_from_summaries
   mach.compute_nothrow_from_summaries_loop4 deg2 callers1 nt1 work 0#usize
 
 /-- [beamc_core::opt::bsm::is_start]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 26:0-36:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.is_start (i : ssa.SsaInstr) : Result Bool := do
   match i with
   | ssa.SsaInstr.ConstSmall _ _ => ok false
@@ -8566,7 +8566,7 @@ def opt.bsm.is_start (i : ssa.SsaInstr) : Result Bool := do
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::bsm::mark_start_destination]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 38:0-49:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.mark_start_destination
   (instr : ssa.SsaInstr) (is_ctx : Slice Bool) : Result (Slice Bool) := do
   match instr with
@@ -8667,7 +8667,7 @@ def opt.bsm.mark_start_destination
     | ssa.PrimOp.NifStart => ok is_ctx
 
 /-- [beamc_core::opt::bsm::mark_term_parameter]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 51:0-56:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.mark_term_parameter
   (value_types : Slice ssa.ValType) (param : ssa.ValId) (is_ctx : Slice Bool) :
   Result (Slice Bool)
@@ -8680,7 +8680,7 @@ def opt.bsm.mark_term_parameter
   else ok is_ctx
 
 /-- [beamc_core::opt::bsm::seed_block_contexts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 61:4-64:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.seed_block_contexts_loop0.body
   (blk : ssa.SsaBlock) (is_ctx : Slice Bool) (k : Std.Usize) :
@@ -8699,7 +8699,7 @@ def opt.bsm.seed_block_contexts_loop0.body
   else ok (done (is_ctx, blk.params))
 
 /-- [beamc_core::opt::bsm::seed_block_contexts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 61:4-64:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.seed_block_contexts_loop0
   (is_ctx : Slice Bool) (blk : ssa.SsaBlock) (k : Std.Usize) :
@@ -8711,7 +8711,7 @@ def opt.bsm.seed_block_contexts_loop0
     (is_ctx, k)
 
 /-- [beamc_core::opt::bsm::seed_block_contexts]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 67:8-70:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.seed_block_contexts_loop1.body
   (v : alloc.vec.Vec ssa.ValType) (v1 : alloc.vec.Vec ssa.ValId)
@@ -8731,7 +8731,7 @@ def opt.bsm.seed_block_contexts_loop1.body
   else ok (done is_ctx)
 
 /-- [beamc_core::opt::bsm::seed_block_contexts]: loop 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 67:8-70:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.seed_block_contexts_loop1
   (v : alloc.vec.Vec ssa.ValType) (is_ctx : Slice Bool)
@@ -8744,7 +8744,7 @@ def opt.bsm.seed_block_contexts_loop1
     (is_ctx, p)
 
 /-- [beamc_core::opt::bsm::seed_block_contexts]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 58:0-72:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.seed_block_contexts
   (f : ssa.SsaFunction) (block : Std.Usize) (is_ctx : Slice Bool) :
   Result (Slice Bool)
@@ -8758,32 +8758,32 @@ def opt.bsm.seed_block_contexts
   else ok is_ctx1
 
 /-- [beamc_core::opt::ir::ARM_CASE0]
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 189:0-189:29
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.ir.ARM_CASE0 : Std.U32 := 4#u32
 
 /-- [beamc_core::opt::ir::ARM_DEFAULT]
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 188:0-188:31
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.ir.ARM_DEFAULT : Std.U32 := 3#u32
 
 /-- [beamc_core::opt::ir::ARM_ELSE]
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 187:0-187:28
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.ir.ARM_ELSE : Std.U32 := 2#u32
 
 /-- [beamc_core::opt::ir::ARM_THEN]
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 186:0-186:28
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.ir.ARM_THEN : Std.U32 := 1#u32
 
 /-- [beamc_core::opt::ir::ARM_JUMP]
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 185:0-185:28
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.ir.ARM_JUMP : Std.U32 := 0#u32
 
 /-- [beamc_core::opt::ir::arm_args]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 212:0-241:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.arm_args
   (t : ssa.SsaTerm) (arm : Std.U32) :
@@ -8827,7 +8827,7 @@ def opt.ir.arm_args
   | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::opt::rewrite::edge_arg]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 131:0-142:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.edge_arg
   (f : ssa.SsaFunction) (pred : Std.U32) (arm : Std.U32) (k : Std.Usize) :
@@ -8851,7 +8851,7 @@ def opt.rewrite.edge_arg
     else ok none
 
 /-- [beamc_core::opt::ir::term_arms]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 201:12-204:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.term_arms_loop.body
@@ -8874,7 +8874,7 @@ def opt.ir.term_arms_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::ir::term_arms]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 201:12-204:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.term_arms_loop
@@ -8887,7 +8887,7 @@ def opt.ir.term_arms_loop
     (out, k)
 
 /-- [beamc_core::opt::ir::term_arms]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 192:0-209:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.term_arms
   (t : ssa.SsaTerm) (out : alloc.vec.Vec (Std.U32 × ssa.BlockId)) :
@@ -8911,7 +8911,7 @@ def opt.ir.term_arms
   | ssa.SsaTerm.TailCallBif _ _ _ => ok out
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 108:4-111:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.in_edges_loop0.body
@@ -8929,7 +8929,7 @@ def opt.rewrite.in_edges_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 108:4-111:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.in_edges_loop0
@@ -8942,7 +8942,7 @@ def opt.rewrite.in_edges_loop0
     (e, b)
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 118:8-124:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.in_edges_loop1_loop0.body
@@ -8975,7 +8975,7 @@ def opt.rewrite.in_edges_loop1_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 118:8-124:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.in_edges_loop1_loop0
@@ -8988,7 +8988,7 @@ def opt.rewrite.in_edges_loop1_loop0
     (e, k)
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 114:4-126:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.in_edges_loop1.body
@@ -9015,7 +9015,7 @@ def opt.rewrite.in_edges_loop1.body
   else ok (done e)
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 114:4-126:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.in_edges_loop1
@@ -9029,7 +9029,7 @@ def opt.rewrite.in_edges_loop1
     (e, b, arms)
 
 /-- [beamc_core::opt::rewrite::in_edges]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 105:0-128:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.in_edges
   (f : ssa.SsaFunction) :
@@ -9042,7 +9042,7 @@ def opt.rewrite.in_edges
     ssa.BlockId))
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 81:4-84:5
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.bsm.ctx_values_loop0.body
@@ -9077,7 +9077,7 @@ def opt.bsm.ctx_values_loop0.body
   else ok (done (is_ctx, b))
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 81:4-84:5
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.bsm.ctx_values_loop0
@@ -9094,7 +9094,7 @@ def opt.bsm.ctx_values_loop0
     (is_ctx, b)
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 98:20-108:21
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.bsm.ctx_values_loop1_loop0_loop0_loop0.body
@@ -9148,7 +9148,7 @@ def opt.bsm.ctx_values_loop1_loop0_loop0_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop 4:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 98:20-108:21
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.bsm.ctx_values_loop1_loop0_loop0_loop0
@@ -9166,7 +9166,7 @@ def opt.bsm.ctx_values_loop1_loop0_loop0_loop0
     (ok1, e)
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 93:12-115:13
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.bsm.ctx_values_loop1_loop0_loop0.body
@@ -9216,7 +9216,7 @@ def opt.bsm.ctx_values_loop1_loop0_loop0.body
   else ok (done (is_ctx, changed))
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop 3:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 93:12-115:13
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.bsm.ctx_values_loop1_loop0_loop0
@@ -9234,7 +9234,7 @@ def opt.bsm.ctx_values_loop1_loop0_loop0
     (is_ctx, changed, p)
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 90:8-117:9
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.bsm.ctx_values_loop1_loop0.body
@@ -9261,7 +9261,7 @@ def opt.bsm.ctx_values_loop1_loop0.body
   else ok (done (is_ctx, b, changed))
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop 2:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 90:8-117:9
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.bsm.ctx_values_loop1_loop0
@@ -9279,7 +9279,7 @@ def opt.bsm.ctx_values_loop1_loop0
     (is_ctx, b, changed)
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 87:4-118:5
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.bsm.ctx_values_loop1.body
@@ -9301,7 +9301,7 @@ def opt.bsm.ctx_values_loop1.body
   else ok (done is_ctx)
 
 /-- [beamc_core::opt::bsm::ctx_values]: loop 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 87:4-118:5
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.bsm.ctx_values_loop1
@@ -9319,7 +9319,7 @@ def opt.bsm.ctx_values_loop1
     (is_ctx, b, changed)
 
 /-- [beamc_core::opt::bsm::ctx_values]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 76:0-120:1
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 def opt.bsm.ctx_values
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec Bool) := do
@@ -9334,14 +9334,14 @@ def opt.bsm.ctx_values
     f.param_types f.ret_types f.blocks f.val_types is_ctx1 b edges true
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::ValId> for beamc_core::ssa::ValId}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 53:29-53:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.ValId.Insts.CoreCmpPartialEqValId.eq
   (self : ssa.ValId) (other : ssa.ValId) : Result Bool := do
   ok (self = other)
 
 /-- [beamc_core::opt::ir::push_all]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 49:4-52:5 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 @[rust_loop_body]
 def opt.ir.push_all_loop.body
   (v : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -9358,7 +9358,7 @@ def opt.ir.push_all_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::ir::push_all]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 49:4-52:5 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 @[rust_loop]
 def opt.ir.push_all_loop
   (v : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -9369,7 +9369,7 @@ def opt.ir.push_all_loop
     (out, k)
 
 /-- [beamc_core::opt::ir::push_all]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 47:0-53:1 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 @[reducible]
 def opt.ir.push_all
   (v : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId) :
@@ -9378,7 +9378,7 @@ def opt.ir.push_all
   opt.ir.push_all_loop v out 0#usize
 
 /-- [beamc_core::opt::ir::term_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 124:12-127:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.term_uses_loop.body
@@ -9400,7 +9400,7 @@ def opt.ir.term_uses_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::ir::term_uses]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 124:12-127:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.term_uses_loop
@@ -9413,7 +9413,7 @@ def opt.ir.term_uses_loop
     (out, k)
 
 /-- [beamc_core::opt::ir::term_uses]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 112:0-143:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.term_uses
   (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.ValId) :
@@ -9456,7 +9456,7 @@ def opt.ir.term_uses
     opt.ir.push_all s out
 
 /-- [beamc_core::opt::ir::instr_uses]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 56:0-109:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_uses
   (i : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
@@ -9535,7 +9535,7 @@ def opt.ir.instr_uses
     opt.ir.push_all s out
 
 /-- [beamc_core::opt::bsm::reads_any]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 129:4-132:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.reads_any_loop0.body
   (blk : ssa.SsaBlock) (us : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -9554,7 +9554,7 @@ def opt.bsm.reads_any_loop0.body
   else ok (done (blk.term, us))
 
 /-- [beamc_core::opt::bsm::reads_any]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 129:4-132:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.reads_any_loop0
   (blk : ssa.SsaBlock) (us : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -9565,7 +9565,7 @@ def opt.bsm.reads_any_loop0
     (us, k)
 
 /-- [beamc_core::opt::bsm::reads_any]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 138:8-143:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.reads_any_loop1_loop0.body
   (vals : Slice ssa.ValId) (us : alloc.vec.Vec ssa.ValId) (i : Std.Usize)
@@ -9588,7 +9588,7 @@ def opt.bsm.reads_any_loop1_loop0.body
   else ok (done hit)
 
 /-- [beamc_core::opt::bsm::reads_any]: loop 2:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 138:8-143:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.reads_any_loop1_loop0
   (vals : Slice ssa.ValId) (us : alloc.vec.Vec ssa.ValId) (hit : Bool)
@@ -9600,7 +9600,7 @@ def opt.bsm.reads_any_loop1_loop0
     (hit, j)
 
 /-- [beamc_core::opt::bsm::reads_any]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 136:4-145:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.reads_any_loop1.body
   (vals : Slice ssa.ValId) (us : alloc.vec.Vec ssa.ValId) (hit : Bool)
@@ -9616,7 +9616,7 @@ def opt.bsm.reads_any_loop1.body
   else ok (done hit)
 
 /-- [beamc_core::opt::bsm::reads_any]: loop 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 136:4-145:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.reads_any_loop1
   (vals : Slice ssa.ValId) (us : alloc.vec.Vec ssa.ValId) (hit : Bool)
@@ -9628,7 +9628,7 @@ def opt.bsm.reads_any_loop1
     (hit, i)
 
 /-- [beamc_core::opt::bsm::reads_any]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 125:0-147:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.reads_any
   (f : ssa.SsaFunction) (b : Std.Usize) (vals : Slice ssa.ValId) :
   Result Bool
@@ -9642,7 +9642,7 @@ def opt.bsm.reads_any
   opt.bsm.reads_any_loop1 vals us1 false 0#usize
 
 /-- [beamc_core::opt::ir::term_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 279:4-282:5
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.term_succs_loop.body
@@ -9663,7 +9663,7 @@ def opt.ir.term_succs_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::ir::term_succs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 279:4-282:5
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.term_succs_loop
@@ -9676,7 +9676,7 @@ def opt.ir.term_succs_loop
     (out, k)
 
 /-- [beamc_core::opt::ir::term_succs]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 275:0-283:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.term_succs
   (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.BlockId) :
@@ -9686,7 +9686,7 @@ def opt.ir.term_succs
   opt.ir.term_succs_loop out arms 0#usize
 
 /-- [beamc_core::opt::ir::instr_side_exit]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 147:0-159:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_side_exit
   (i : ssa.SsaInstr) : Result (Option ssa.BlockId) := do
@@ -9725,7 +9725,7 @@ def opt.ir.instr_side_exit
   | ssa.SsaInstr.Prim _ _ _ fail1 => ok fail1
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Dedup}::push]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 70:4-75:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.Dedup.push
   (self : opt.cfg.Dedup) (v : alloc.vec.Vec Std.U32) (x : Std.U32) :
@@ -9747,7 +9747,7 @@ def opt.cfg.Dedup.push
   else ok (self, v)
 
 /-- [beamc_core::opt::cfg::push_term_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 157:12-163:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.push_term_succs_loop.body
   (cases : alloc.vec.Vec ssa.SwitchCase) (nb : Std.U32) (d : opt.cfg.Dedup)
@@ -9771,7 +9771,7 @@ def opt.cfg.push_term_succs_loop.body
   else ok (done (d, out))
 
 /-- [beamc_core::opt::cfg::push_term_succs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 157:12-163:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.push_term_succs_loop
   (cases : alloc.vec.Vec ssa.SwitchCase) (nb : Std.U32) (d : opt.cfg.Dedup)
@@ -9784,7 +9784,7 @@ def opt.cfg.push_term_succs_loop
     (d, out, k)
 
 /-- [beamc_core::opt::cfg::push_term_succs]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 138:0-170:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.push_term_succs
   (t : ssa.SsaTerm) (nb : Std.U32) (d : opt.cfg.Dedup)
   (out : alloc.vec.Vec Std.U32) :
@@ -9817,7 +9817,7 @@ def opt.cfg.push_term_succs
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (d, out)
 
 /-- [beamc_core::opt::cfg::push_block_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 125:4-132:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.push_block_succs_loop.body
   (nb : Std.U32) (blk : ssa.SsaBlock) (d : opt.cfg.Dedup)
@@ -9843,7 +9843,7 @@ def opt.cfg.push_block_succs_loop.body
   else ok (done (d, out, blk.term))
 
 /-- [beamc_core::opt::cfg::push_block_succs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 125:4-132:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.push_block_succs_loop
   (d : opt.cfg.Dedup) (out : alloc.vec.Vec Std.U32) (nb : Std.U32)
@@ -9856,7 +9856,7 @@ def opt.cfg.push_block_succs_loop
     (d, out, i)
 
 /-- [beamc_core::opt::cfg::push_block_succs]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 121:0-134:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.push_block_succs
   (f : ssa.SsaFunction) (b : Std.Usize) (d : opt.cfg.Dedup)
   (out : alloc.vec.Vec Std.U32) :
@@ -9871,12 +9871,12 @@ def opt.cfg.push_block_succs
   opt.cfg.push_term_succs st nb d1 out1
 
 /-- [beamc_core::opt::cfg::NONE]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 9:0-9:31
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.cfg.NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Dedup}::next_list]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 61:12-64:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.Dedup.next_list_loop.body
@@ -9896,7 +9896,7 @@ def opt.cfg.Dedup.next_list_loop.body
   else ok (done v)
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Dedup}::next_list]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 61:12-64:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.Dedup.next_list_loop
@@ -9908,7 +9908,7 @@ def opt.cfg.Dedup.next_list_loop
     (v, k)
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Dedup}::next_list]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 57:4-67:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.Dedup.next_list (self : opt.cfg.Dedup) : Result opt.cfg.Dedup := do
   let i ← self.stamp + 1#u32
@@ -9919,7 +9919,7 @@ def opt.cfg.Dedup.next_list (self : opt.cfg.Dedup) : Result opt.cfg.Dedup := do
   else ok { self with stamp := i }
 
 /-- [beamc_core::opt::cfg::block_succs_dedup]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 110:0-115:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.block_succs_dedup
   (f : ssa.SsaFunction) (b : Std.Usize) (d : opt.cfg.Dedup) :
@@ -9930,7 +9930,7 @@ def opt.cfg.block_succs_dedup
   ok (out, d2)
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Dedup}::new]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 50:4-54:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.Dedup.new («universe» : Std.Usize) : Result opt.cfg.Dedup := do
   let mark ←
@@ -9939,7 +9939,7 @@ def opt.cfg.Dedup.new («universe» : Std.Usize) : Result opt.cfg.Dedup := do
   ok { mark, stamp := 0#u32 }
 
 /-- [beamc_core::opt::cfg::push_unique]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 30:4-35:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.push_unique_loop.body
   (v : alloc.vec.Vec Std.U32) (x : Std.U32) (k : Std.Usize) (found : Bool) :
@@ -9958,7 +9958,7 @@ def opt.cfg.push_unique_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::cfg::push_unique]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 30:4-35:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.push_unique_loop
   (v : alloc.vec.Vec Std.U32) (x : Std.U32) (k : Std.Usize) (found : Bool) :
@@ -9969,7 +9969,7 @@ def opt.cfg.push_unique_loop
     (k, found)
 
 /-- [beamc_core::opt::cfg::push_unique]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 27:0-39:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.push_unique
   (v : alloc.vec.Vec Std.U32) (x : Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -9980,7 +9980,7 @@ def opt.cfg.push_unique
   else alloc.vec.Vec.push v x
 
 /-- [beamc_core::opt::cfg::block_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 91:4-98:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.block_succs_loop0.body
@@ -10007,7 +10007,7 @@ def opt.cfg.block_succs_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::cfg::block_succs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 91:4-98:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.block_succs_loop0
@@ -10020,7 +10020,7 @@ def opt.cfg.block_succs_loop0
     (out, i)
 
 /-- [beamc_core::opt::cfg::block_succs]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 100:4-105:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.block_succs_loop1.body
@@ -10043,7 +10043,7 @@ def opt.cfg.block_succs_loop1.body
   else ok (done out)
 
 /-- [beamc_core::opt::cfg::block_succs]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 100:4-105:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.block_succs_loop1
@@ -10056,7 +10056,7 @@ def opt.cfg.block_succs_loop1
     (out, k)
 
 /-- [beamc_core::opt::cfg::block_succs]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 80:0-107:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.block_succs
   (f : ssa.SsaFunction) (b : Std.Usize) : Result (alloc.vec.Vec Std.U32) := do
@@ -10082,7 +10082,7 @@ def opt.cfg.block_succs
     opt.cfg.block_succs_loop1 ts out nb 0#usize
 
 /-- [beamc_core::opt::bsm::fail_region_clean]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 168:8-180:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.fail_region_clean_loop0_loop0.body
   (stop : Std.Usize) (succ : alloc.vec.Vec Std.U32) (seen : alloc.vec.Vec Bool)
@@ -10135,7 +10135,7 @@ def opt.bsm.fail_region_clean_loop0_loop0.body
   else ok (done (seen, stack, top))
 
 /-- [beamc_core::opt::bsm::fail_region_clean]: loop 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 168:8-180:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.fail_region_clean_loop0_loop0
   (stop : Std.Usize) (seen : alloc.vec.Vec Bool)
@@ -10150,7 +10150,7 @@ def opt.bsm.fail_region_clean_loop0_loop0
     (seen, stack, top, s)
 
 /-- [beamc_core::opt::bsm::fail_region_clean]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 160:4-181:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.fail_region_clean_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -10206,7 +10206,7 @@ def opt.bsm.fail_region_clean_loop0.body
   else ok (done clean)
 
 /-- [beamc_core::opt::bsm::fail_region_clean]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 160:4-181:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.fail_region_clean_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -10223,7 +10223,7 @@ def opt.bsm.fail_region_clean_loop0
     (seen, stack, clean, top)
 
 /-- [beamc_core::opt::bsm::fail_region_clean]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 151:0-183:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.fail_region_clean
   (f : ssa.SsaFunction) (start : Std.Usize) (stop : Std.Usize)
   (vals : Slice ssa.ValId) :
@@ -10242,28 +10242,28 @@ def opt.bsm.fail_region_clean
     true 1#usize
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordRef}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 593:16-593:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.RecordRef.Insts.CoreCloneClone.clone
   (self : ssa.RecordRef) : Result ssa.RecordRef := do
   ok self
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordRef}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 593:16-593:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.RecordRef.Insts.CoreCloneClone : core.clone.Clone ssa.RecordRef := {
   clone := ssa.RecordRef.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::BsKind}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 562:16-562:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.BsKind.Insts.CoreCloneClone.clone
   (self : ssa.BsKind) : Result ssa.BsKind := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::BsSegment}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 583:16-583:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.BsSegment.Insts.CoreCloneClone.clone
   (self : ssa.BsSegment) : Result ssa.BsSegment := do
@@ -10274,49 +10274,49 @@ def ssa.BsSegment.Insts.CoreCloneClone.clone
   ok { kind := bk, unit := i, flags := i1, bytes := v }
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::BsSegment}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 583:16-583:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.BsSegment.Insts.CoreCloneClone : core.clone.Clone ssa.BsSegment := {
   clone := ssa.BsSegment.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::IntBitOp}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 545:16-545:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.IntBitOp.Insts.CoreCloneClone.clone
   (self : ssa.IntBitOp) : Result ssa.IntBitOp := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::InlineBif}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 500:16-500:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.InlineBif.Insts.CoreCloneClone.clone
   (self : ssa.InlineBif) : Result ssa.InlineBif := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::FloatOp}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 486:16-486:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.FloatOp.Insts.CoreCloneClone.clone
   (self : ssa.FloatOp) : Result ssa.FloatOp := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::TypeTest}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 465:16-465:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.TypeTest.Insts.CoreCloneClone.clone
   (self : ssa.TypeTest) : Result ssa.TypeTest := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::CmpOp}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 449:16-449:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.CmpOp.Insts.CoreCloneClone.clone
   (self : ssa.CmpOp) : Result ssa.CmpOp := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::PrimOp}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 601:16-601:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.PrimOp.Insts.CoreCloneClone.clone
   (self : ssa.PrimOp) : Result ssa.PrimOp := do
@@ -10450,14 +10450,14 @@ def ssa.PrimOp.Insts.CoreCloneClone.clone
   | ssa.PrimOp.NifStart => ok ssa.PrimOp.NifStart
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::FuncId}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 47:16-47:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.FuncId.Insts.CoreCloneClone.clone
   (self : ssa.FuncId) : Result ssa.FuncId := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SsaInstr}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 199:16-199:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SsaInstr.Insts.CoreCloneClone.clone
   (self : ssa.SsaInstr) : Result ssa.SsaInstr := do
@@ -10636,7 +10636,7 @@ def ssa.SsaInstr.Insts.CoreCloneClone.clone
     ok (ssa.SsaInstr.Prim v po v1 o)
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::ValId> for beamc_core::ssa::ValId}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 53:29-53:38 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 impl_def ssa.ValId.Insts.CoreCmpPartialEqValId : core.cmp.PartialEq ssa.ValId
   ssa.ValId := {
@@ -10646,7 +10646,7 @@ impl_def ssa.ValId.Insts.CoreCmpPartialEqValId : core.cmp.PartialEq ssa.ValId
 }
 
 /-- [beamc_core::opt::rewrite::resolve_subst]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 46:8-49:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.resolve_subst_loop0_loop0.body
@@ -10674,7 +10674,7 @@ def opt.rewrite.resolve_subst_loop0_loop0.body
   else ok (done cur)
 
 /-- [beamc_core::opt::rewrite::resolve_subst]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 46:8-49:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.resolve_subst_loop0_loop0
@@ -10687,7 +10687,7 @@ def opt.rewrite.resolve_subst_loop0_loop0
     (cur, steps)
 
 /-- [beamc_core::opt::rewrite::resolve_subst]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 43:4-52:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.resolve_subst_loop0.body
@@ -10704,7 +10704,7 @@ def opt.rewrite.resolve_subst_loop0.body
   else ok (done s)
 
 /-- [beamc_core::opt::rewrite::resolve_subst]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 43:4-52:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.resolve_subst_loop0
@@ -10716,7 +10716,7 @@ def opt.rewrite.resolve_subst_loop0
     (s, i)
 
 /-- [beamc_core::opt::rewrite::resolve_subst]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 40:0-53:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.resolve_subst
   (s : Slice ssa.ValId) : Result (Slice ssa.ValId) := do
@@ -10724,7 +10724,7 @@ def opt.rewrite.resolve_subst
   opt.rewrite.resolve_subst_loop0 s n 0#usize
 
 /-- [beamc_core::opt::ir::r]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 351:0-356:1 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 def opt.ir.r (v : ssa.ValId) (subst : Slice ssa.ValId) : Result ssa.ValId := do
   let i ← lift (UScalar.cast .Usize v)
   let i1 := Slice.len subst
@@ -10733,7 +10733,7 @@ def opt.ir.r (v : ssa.ValId) (subst : Slice ssa.ValId) : Result ssa.ValId := do
   else ok v
 
 /-- [beamc_core::opt::ir::r_all]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 360:4-363:5 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 @[rust_loop_body]
 def opt.ir.r_all_loop.body
   (subst : Slice ssa.ValId) (v : Slice ssa.ValId) (k : Std.Usize) :
@@ -10750,7 +10750,7 @@ def opt.ir.r_all_loop.body
   else ok (done v)
 
 /-- [beamc_core::opt::ir::r_all]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 360:4-363:5 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 @[rust_loop]
 def opt.ir.r_all_loop
   (v : Slice ssa.ValId) (subst : Slice ssa.ValId) (k : Std.Usize) :
@@ -10761,7 +10761,7 @@ def opt.ir.r_all_loop
     (v, k)
 
 /-- [beamc_core::opt::ir::r_all]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 358:0-364:1 -/
+    Source: 'crates/beamc-core/src/opt/ir.rs' -/
 @[reducible]
 def opt.ir.r_all
   (v : Slice ssa.ValId) (subst : Slice ssa.ValId) :
@@ -10770,7 +10770,7 @@ def opt.ir.r_all
   opt.ir.r_all_loop v subst 0#usize
 
 /-- [beamc_core::opt::ir::term_subst_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 434:12-437:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.term_subst_uses_loop.body
@@ -10794,7 +10794,7 @@ def opt.ir.term_subst_uses_loop.body
   else ok (done cases)
 
 /-- [beamc_core::opt::ir::term_subst_uses]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 434:12-437:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.term_subst_uses_loop
@@ -10807,7 +10807,7 @@ def opt.ir.term_subst_uses_loop
     (cases, k)
 
 /-- [beamc_core::opt::ir::term_subst_uses]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 422:0-453:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.term_subst_uses
   (t : ssa.SsaTerm) (subst : Slice ssa.ValId) : Result ssa.SsaTerm := do
@@ -10867,7 +10867,7 @@ def opt.ir.term_subst_uses
     ok (ssa.SsaTerm.TailCallBif i i1 args1)
 
 /-- [beamc_core::opt::ir::instr_subst_uses]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 367:0-420:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_subst_uses
   (i : ssa.SsaInstr) (subst : Slice ssa.ValId) : Result ssa.SsaInstr := do
@@ -10979,7 +10979,7 @@ def opt.ir.instr_subst_uses
     ok (ssa.SsaInstr.Prim v po args1 o)
 
 /-- [beamc_core::opt::rewrite::apply_subst]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 60:8-63:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.apply_subst_loop0_loop0.body
@@ -11008,7 +11008,7 @@ def opt.rewrite.apply_subst_loop0_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::apply_subst]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 60:8-63:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.apply_subst_loop0_loop0
@@ -11021,7 +11021,7 @@ def opt.rewrite.apply_subst_loop0_loop0
     (v, i)
 
 /-- [beamc_core::opt::rewrite::apply_subst]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 58:4-66:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.apply_subst_loop0.body
@@ -11047,7 +11047,7 @@ def opt.rewrite.apply_subst_loop0.body
       f.ret_types, f.blocks, f.val_types))
 
 /-- [beamc_core::opt::rewrite::apply_subst]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 58:4-66:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.apply_subst_loop0
@@ -11061,7 +11061,7 @@ def opt.rewrite.apply_subst_loop0
     (f, b)
 
 /-- [beamc_core::opt::rewrite::apply_subst]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 55:0-67:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.apply_subst
   (f : ssa.SsaFunction) (s : Slice ssa.ValId) :
@@ -11084,7 +11084,7 @@ def opt.rewrite.apply_subst
      }, s1)
 
 /-- [beamc_core::opt::rewrite::identity_subst]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 31:4-34:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.identity_subst_loop.body
@@ -11101,7 +11101,7 @@ def opt.rewrite.identity_subst_loop.body
   else ok (done s)
 
 /-- [beamc_core::opt::rewrite::identity_subst]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 31:4-34:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.identity_subst_loop
@@ -11113,7 +11113,7 @@ def opt.rewrite.identity_subst_loop
     (s, i)
 
 /-- [beamc_core::opt::rewrite::identity_subst]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 28:0-36:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.identity_subst
   (n : Std.Usize) : Result (alloc.vec.Vec ssa.ValId) := do
@@ -11121,7 +11121,7 @@ def opt.rewrite.identity_subst
   opt.rewrite.identity_subst_loop n s 0#usize
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::push_val]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1132:4-1134:5
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.Facts.push_val
   (self : opt.facts.Facts) (f : Std.Usize) (fact : witness.ValFact) :
@@ -11135,7 +11135,7 @@ def opt.facts.Facts.push_val
   ok { self with vals := v2 }
 
 /-- [beamc_core::opt::rewrite::new_val]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 14:0-25:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.new_val
   (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Std.Usize)
@@ -11149,7 +11149,7 @@ def opt.rewrite.new_val
   ok (i1, { f with val_types := v }, facts1)
 
 /-- [beamc_core::opt::ir::arm_args_mut]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 243:0-272:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.arm_args_mut
   (t : ssa.SsaTerm) (arm : Std.U32) :
@@ -11242,7 +11242,7 @@ def opt.ir.arm_args_mut
                                      ok (none, back)
 
 /-- [beamc_core::opt::bsm::contains_val]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 240:4-245:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.contains_val_loop.body
   (vals : Slice ssa.ValId) (target : ssa.ValId) (found : Bool) (i : Std.Usize)
@@ -11262,7 +11262,7 @@ def opt.bsm.contains_val_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::bsm::contains_val]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 240:4-245:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.contains_val_loop
   (vals : Slice ssa.ValId) (target : ssa.ValId) (found : Bool) (i : Std.Usize)
@@ -11274,14 +11274,14 @@ def opt.bsm.contains_val_loop
     (found, i)
 
 /-- [beamc_core::opt::bsm::contains_val]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 237:0-247:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[reducible]
 def opt.bsm.contains_val
   (vals : Slice ssa.ValId) (target : ssa.ValId) : Result Bool := do
   opt.bsm.contains_val_loop vals target false 0#usize
 
 /-- [beamc_core::opt::bsm::term_uses_val]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 255:0-259:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.term_uses_val
   (term : ssa.SsaTerm) (target : ssa.ValId) : Result Bool := do
   let us ← opt.ir.term_uses term (alloc.vec.Vec.new ssa.ValId)
@@ -11289,7 +11289,7 @@ def opt.bsm.term_uses_val
   opt.bsm.contains_val s target
 
 /-- [beamc_core::opt::bsm::instr_uses_val]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 249:0-253:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.instr_uses_val
   (instr : ssa.SsaInstr) (target : ssa.ValId) : Result Bool := do
   let us ← opt.ir.instr_uses instr (alloc.vec.Vec.new ssa.ValId)
@@ -11297,7 +11297,7 @@ def opt.bsm.instr_uses_val
   opt.bsm.contains_val s target
 
 /-- [beamc_core::opt::bsm::block_has_other_use]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 264:4-270:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.block_has_other_use_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (is_header : Bool) (si : Std.Usize)
@@ -11324,7 +11324,7 @@ def opt.bsm.block_has_other_use_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::bsm::block_has_other_use]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 264:4-270:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.block_has_other_use_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (is_header : Bool) (si : Std.Usize)
@@ -11337,7 +11337,7 @@ def opt.bsm.block_has_other_use_loop
     (found, k)
 
 /-- [beamc_core::opt::bsm::block_has_other_use]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 261:0-272:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.block_has_other_use
   (blk : ssa.SsaBlock) (is_header : Bool) (si : Std.Usize) (c : ssa.ValId) :
   Result Bool
@@ -11346,7 +11346,7 @@ def opt.bsm.block_has_other_use
   opt.bsm.block_has_other_use_loop blk.instrs is_header si c found 0#usize
 
 /-- [beamc_core::opt::bsm::sole_use_at_start]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 283:4-289:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.sole_use_at_start_loop.body
   (f : ssa.SsaFunction) (h : Std.Usize) (si : Std.Usize) (c : ssa.ValId)
@@ -11368,7 +11368,7 @@ def opt.bsm.sole_use_at_start_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::bsm::sole_use_at_start]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 283:4-289:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.sole_use_at_start_loop
   (f : ssa.SsaFunction) (h : Std.Usize) (si : Std.Usize) (c : ssa.ValId)
@@ -11380,7 +11380,7 @@ def opt.bsm.sole_use_at_start_loop
     (ok1, b)
 
 /-- [beamc_core::opt::bsm::sole_use_at_start]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 280:0-291:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[reducible]
 def opt.bsm.sole_use_at_start
   (f : ssa.SsaFunction) (h : Std.Usize) (si : Std.Usize) (c : ssa.ValId) :
@@ -11389,14 +11389,14 @@ def opt.bsm.sole_use_at_start
   opt.bsm.sole_use_at_start_loop f h si c true 0#usize
 
 /-- [beamc_core::opt::bsm::single_value]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 231:0-235:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.single_value
   (value : ssa.ValId) : Result (alloc.vec.Vec ssa.ValId) := do
   let values := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
   alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone values 1#usize value
 
 /-- [beamc_core::opt::bsm::last_parameter]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 224:4-227:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.last_parameter_loop.body
   (params : Slice ssa.ValId) (value : ssa.ValId) (index : Std.Usize)
@@ -11416,7 +11416,7 @@ def opt.bsm.last_parameter_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::bsm::last_parameter]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 224:4-227:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.last_parameter_loop
   (params : Slice ssa.ValId) (value : ssa.ValId) (index : Std.Usize)
@@ -11429,14 +11429,14 @@ def opt.bsm.last_parameter_loop
     (index, found)
 
 /-- [beamc_core::opt::bsm::last_parameter]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 221:0-229:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[reducible]
 def opt.bsm.last_parameter
   (params : Slice ssa.ValId) (value : ssa.ValId) : Result Std.Usize := do
   opt.bsm.last_parameter_loop params value 0#usize core.num.Usize.MAX
 
 /-- [beamc_core::opt::bsm::can_precede_start]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 217:0-219:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.can_precede_start (instr : ssa.SsaInstr) : Result Bool := do
   match instr with
   | ssa.SsaInstr.ConstSmall _ _ => ok false
@@ -11473,7 +11473,7 @@ def opt.bsm.can_precede_start (instr : ssa.SsaInstr) : Result Bool := do
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::bsm::header_start]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 202:4-209:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.header_start_loop.body
   (instrs : Slice ssa.SsaInstr) (k : Std.Usize) (found : Std.Usize)
@@ -11500,7 +11500,7 @@ def opt.bsm.header_start_loop.body
   else ok (done (found, prefix_ok))
 
 /-- [beamc_core::opt::bsm::header_start]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 202:4-209:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.header_start_loop
   (instrs : Slice ssa.SsaInstr) (k : Std.Usize) (found : Std.Usize)
@@ -11513,7 +11513,7 @@ def opt.bsm.header_start_loop
     (k, found, prefix_ok)
 
 /-- [beamc_core::opt::bsm::header_start]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 198:0-215:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.header_start
   (instrs : Slice ssa.SsaInstr) : Result (Option Std.Usize) := do
   let (found, prefix_ok) ←
@@ -11525,7 +11525,7 @@ def opt.bsm.header_start
   else ok none
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 331:4-350:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.hoist_one_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -11598,7 +11598,7 @@ def opt.bsm.hoist_one_loop0.body
   else ok (done (feasible, has_ctx_edge))
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 331:4-350:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.hoist_one_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -11615,7 +11615,7 @@ def opt.bsm.hoist_one_loop0
     (e, feasible, has_ctx_edge)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 355:8-362:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.hoist_one_loop1_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (h : Std.Usize) (b : Std.Usize)
@@ -11646,7 +11646,7 @@ def opt.bsm.hoist_one_loop1_loop0.body
   else ok (done feasible)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop 2:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 355:8-362:9 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.hoist_one_loop1_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (h : Std.Usize) (feasible : Bool)
@@ -11659,7 +11659,7 @@ def opt.bsm.hoist_one_loop1_loop0
     (feasible, q)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 353:4-364:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.hoist_one_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (h : Std.Usize) (feasible : Bool)
@@ -11675,7 +11675,7 @@ def opt.bsm.hoist_one_loop1.body
   else ok (done feasible)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop 1:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 353:4-364:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.hoist_one_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (h : Std.Usize) (feasible : Bool)
@@ -11687,7 +11687,7 @@ def opt.bsm.hoist_one_loop1
     (feasible, b)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 370:4-389:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.hoist_one_loop2.body
   (fi : Std.Usize) (i : Std.U32) (pidx : Std.Usize)
@@ -11783,7 +11783,7 @@ def opt.bsm.hoist_one_loop2.body
   else ok (done (fi1, i1, i2, i3, cc, v, v1, v2, v3, fx))
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop 3:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 370:4-389:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.hoist_one_loop2
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -11804,7 +11804,7 @@ def opt.bsm.hoist_one_loop2
     (fi, i, i1, i2, cc, v, v1, v2, v3, fx, e)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 397:4-402:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop_body]
 def opt.bsm.hoist_one_loop3.body
   (si : Std.Usize) (old : alloc.vec.Vec ssa.SsaInstr)
@@ -11830,7 +11830,7 @@ def opt.bsm.hoist_one_loop3.body
   else ok (done ni)
 
 /-- [beamc_core::opt::bsm::hoist_one]: loop 4:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 397:4-402:5 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 @[rust_loop]
 def opt.bsm.hoist_one_loop3
   (si : Std.Usize) (old : alloc.vec.Vec ssa.SsaInstr)
@@ -11842,7 +11842,7 @@ def opt.bsm.hoist_one_loop3
     (ni, k)
 
 /-- [beamc_core::opt::bsm::hoist_one]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 294:0-408:1 -/
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
 def opt.bsm.hoist_one
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize) (h : Std.Usize)
   :
@@ -12021,7 +12021,7 @@ def opt.bsm.hoist_one
             else ok (false, f, fx)
 
 /-- [beamc_core::opt::bsm::hoist_starts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 189:4-194:5
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.bsm.hoist_starts_loop.body
@@ -12047,7 +12047,7 @@ def opt.bsm.hoist_starts_loop.body
       f.ret_types, f.blocks, f.val_types, fx, n))
 
 /-- [beamc_core::opt::bsm::hoist_starts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 189:4-194:5
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.bsm.hoist_starts_loop
@@ -12063,7 +12063,7 @@ def opt.bsm.hoist_starts_loop
     (f, fx, n, h)
 
 /-- [beamc_core::opt::bsm::hoist_starts]:
-    Source: 'crates/beamc-core/src/opt/bsm.rs', lines 186:0-196:1
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
     Visibility: public -/
 def opt.bsm.hoist_starts
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize) :
@@ -12085,7 +12085,7 @@ def opt.bsm.hoist_starts
     }, fx1)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 61:8-66:9
+    Source: 'crates/beamc-core/src/opt/callgraph.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.is_nif_stub_loop0_loop0.body
@@ -12195,7 +12195,7 @@ def opt.callgraph.is_nif_stub_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop 1:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 61:8-66:9
+    Source: 'crates/beamc-core/src/opt/callgraph.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.is_nif_stub_loop0_loop0
@@ -12209,7 +12209,7 @@ def opt.callgraph.is_nif_stub_loop0_loop0
     (found, i)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 59:4-68:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.callgraph.is_nif_stub_loop0.body
@@ -12226,7 +12226,7 @@ def opt.callgraph.is_nif_stub_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]: loop 0:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 59:4-68:5
+    Source: 'crates/beamc-core/src/opt/callgraph.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.callgraph.is_nif_stub_loop0
@@ -12236,14 +12236,14 @@ def opt.callgraph.is_nif_stub_loop0
     (found, b)
 
 /-- [beamc_core::opt::callgraph::is_nif_stub]:
-    Source: 'crates/beamc-core/src/opt/callgraph.rs', lines 56:0-70:1
+    Source: 'crates/beamc-core/src/opt/callgraph.rs'
     Visibility: public -/
 @[reducible]
 def opt.callgraph.is_nif_stub (f : ssa.SsaFunction) : Result Bool := do
   opt.callgraph.is_nif_stub_loop0 f false 0#usize
 
 /-- [beamc_core::opt::cfg::all_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 178:4-181:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.all_succs_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -12276,7 +12276,7 @@ def opt.cfg.all_succs_loop.body
   else ok (done succs)
 
 /-- [beamc_core::opt::cfg::all_succs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 178:4-181:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.all_succs_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -12293,7 +12293,7 @@ def opt.cfg.all_succs_loop
     (succs, d, b)
 
 /-- [beamc_core::opt::cfg::all_succs]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 173:0-183:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.all_succs
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec (alloc.vec.Vec Std.U32)) := do
   let n := alloc.vec.Vec.len f.blocks
@@ -12303,7 +12303,7 @@ def opt.cfg.all_succs
     f.param_types f.ret_types f.blocks f.val_types n succs d 0#usize
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::top_mut]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 121:4-123:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.Stack.top_mut
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -12319,7 +12319,7 @@ def opt.util.Stack.top_mut
   ok (t, back)
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::take]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 116:4-119:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.Stack.take
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -12332,7 +12332,7 @@ def opt.util.Stack.take
   ok (t, { self with len := i })
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::is_empty]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 111:4-113:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.Stack.is_empty
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -12342,7 +12342,7 @@ def opt.util.Stack.is_empty
   ok (self.len = 0#usize)
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::push]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 102:4-109:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.Stack.push
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -12363,7 +12363,7 @@ def opt.util.Stack.push
   ok { items := v, len := i1 }
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::new]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 95:4-100:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.Stack.new
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T) :
@@ -12372,7 +12372,7 @@ def opt.util.Stack.new
   ok { items := (alloc.vec.Vec.new T), len := 0#usize }
 
 /-- [beamc_core::opt::cfg::intersect]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 442:8-444:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.intersect_loop0_loop0.body
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (y : Std.U32)
@@ -12391,7 +12391,7 @@ def opt.cfg.intersect_loop0_loop0.body
   else ok (done x)
 
 /-- [beamc_core::opt::cfg::intersect]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 442:8-444:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.intersect_loop0_loop0
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
@@ -12403,7 +12403,7 @@ def opt.cfg.intersect_loop0_loop0
     x
 
 /-- [beamc_core::opt::cfg::intersect]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 445:8-447:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.intersect_loop0_loop1.body
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
@@ -12422,7 +12422,7 @@ def opt.cfg.intersect_loop0_loop1.body
   else ok (done y)
 
 /-- [beamc_core::opt::cfg::intersect]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 445:8-447:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.intersect_loop0_loop1
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
@@ -12434,7 +12434,7 @@ def opt.cfg.intersect_loop0_loop1
     y
 
 /-- [beamc_core::opt::cfg::intersect]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 441:4-448:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.intersect_loop0.body
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
@@ -12449,7 +12449,7 @@ def opt.cfg.intersect_loop0.body
   else ok (done x)
 
 /-- [beamc_core::opt::cfg::intersect]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 441:4-448:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.intersect_loop0
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
@@ -12461,7 +12461,7 @@ def opt.cfg.intersect_loop0
     (x, y)
 
 /-- [beamc_core::opt::cfg::intersect]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 438:0-450:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[reducible]
 def opt.cfg.intersect
   (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (a : Std.U32)
@@ -12471,7 +12471,7 @@ def opt.cfg.intersect
   opt.cfg.intersect_loop0 idom rpo_index a b
 
 /-- [beamc_core::opt::cfg::reverse_in_place]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 220:4-223:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.reverse_in_place_loop.body
   (m : Std.Usize) (v : Slice Std.U32) (i : Std.Usize) :
@@ -12488,7 +12488,7 @@ def opt.cfg.reverse_in_place_loop.body
   else ok (done v)
 
 /-- [beamc_core::opt::cfg::reverse_in_place]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 220:4-223:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.reverse_in_place_loop
   (v : Slice Std.U32) (m : Std.Usize) (i : Std.Usize) :
@@ -12499,13 +12499,13 @@ def opt.cfg.reverse_in_place_loop
     (v, i)
 
 /-- [beamc_core::opt::cfg::reverse_in_place]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 217:0-224:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.reverse_in_place (v : Slice Std.U32) : Result (Slice Std.U32) := do
   let m := Slice.len v
   opt.cfg.reverse_in_place_loop v m 0#usize
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::insert]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 27:4-36:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.BitSet.insert
   (self : opt.util.BitSet) (i : Std.Usize) :
@@ -12532,7 +12532,7 @@ def opt.util.BitSet.insert
   ok (i4 = 0#u64, { words := v1 })
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::new]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 11:4-15:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.BitSet.new (n : Std.Usize) : Result opt.util.BitSet := do
   let i ← core.num.Usize.div_ceil n 64#usize
@@ -12542,7 +12542,7 @@ def opt.util.BitSet.new (n : Std.Usize) : Result opt.util.BitSet := do
   ok { words }
 
 /-- [beamc_core::opt::cfg::post_order]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 198:8-211:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.post_order_loop.body
   (succs : Slice (alloc.vec.Vec Std.U32)) (post : alloc.vec.Vec Std.U32)
@@ -12587,7 +12587,7 @@ def opt.cfg.post_order_loop.body
       ok (cont (post1, visited, st2))
 
 /-- [beamc_core::opt::cfg::post_order]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 198:8-211:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.post_order_loop
   (succs : Slice (alloc.vec.Vec Std.U32)) (post : alloc.vec.Vec Std.U32)
@@ -12600,7 +12600,7 @@ def opt.cfg.post_order_loop
     (post, visited, st)
 
 /-- [beamc_core::opt::cfg::post_order]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 190:0-214:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.post_order
   (succs : Slice (alloc.vec.Vec Std.U32)) :
   Result (alloc.vec.Vec Std.U32)
@@ -12618,7 +12618,7 @@ def opt.cfg.post_order
   else ok post
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 302:8-305:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop0_loop0.body
@@ -12646,7 +12646,7 @@ def opt.cfg.build_graph_loop0_loop0.body
   else ok (done indeg)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 302:8-305:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop0_loop0
@@ -12660,7 +12660,7 @@ def opt.cfg.build_graph_loop0_loop0
     (indeg, k)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 300:4-307:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop0.body
@@ -12677,7 +12677,7 @@ def opt.cfg.build_graph_loop0.body
   else ok (done indeg)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 300:4-307:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop0
@@ -12690,7 +12690,7 @@ def opt.cfg.build_graph_loop0
     (indeg, b)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 310:4-313:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop1.body
@@ -12712,7 +12712,7 @@ def opt.cfg.build_graph_loop1.body
   else ok (done preds)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 310:4-313:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop1
@@ -12725,7 +12725,7 @@ def opt.cfg.build_graph_loop1
     (b, preds)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 317:8-321:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop2_loop0.body
@@ -12754,7 +12754,7 @@ def opt.cfg.build_graph_loop2_loop0.body
   else ok (done preds)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 317:8-321:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop2_loop0
@@ -12768,7 +12768,7 @@ def opt.cfg.build_graph_loop2_loop0
     (preds, k)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 315:4-323:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop2.body
@@ -12785,7 +12785,7 @@ def opt.cfg.build_graph_loop2.body
   else ok (done preds)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 315:4-323:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop2
@@ -12798,7 +12798,7 @@ def opt.cfg.build_graph_loop2
     (b, preds)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 329:4-332:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop3.body
@@ -12823,7 +12823,7 @@ def opt.cfg.build_graph_loop3.body
   else ok (done rpo_index)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 5:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 329:4-332:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop3
@@ -12836,7 +12836,7 @@ def opt.cfg.build_graph_loop3
     (rpo_index, i)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 346:16-356:17
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop4_loop0_loop0.body
@@ -12872,7 +12872,7 @@ def opt.cfg.build_graph_loop4_loop0_loop0.body
   else ok (done new_idom)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 8:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 346:16-356:17
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop4_loop0_loop0
@@ -12887,7 +12887,7 @@ def opt.cfg.build_graph_loop4_loop0_loop0
     (new_idom, p)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 342:12-362:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop4_loop0.body
@@ -12924,7 +12924,7 @@ def opt.cfg.build_graph_loop4_loop0.body
   else ok (done (idom, changed))
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 7:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 342:12-362:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop4_loop0
@@ -12939,7 +12939,7 @@ def opt.cfg.build_graph_loop4_loop0
     (idom, changed, r)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 339:8-363:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop4.body
@@ -12957,7 +12957,7 @@ def opt.cfg.build_graph_loop4.body
   else ok (done idom)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 6:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 339:8-363:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop4
@@ -12972,7 +12972,7 @@ def opt.cfg.build_graph_loop4
     (idom, changed)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop5.body
@@ -13007,7 +13007,7 @@ def opt.cfg.build_graph_loop5.body
   else ok (done kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 9:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop5
@@ -13021,7 +13021,7 @@ def opt.cfg.build_graph_loop5
     (i, kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop6.body
@@ -13044,7 +13044,7 @@ def opt.cfg.build_graph_loop6.body
   else ok (done kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 10:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop6
@@ -13056,7 +13056,7 @@ def opt.cfg.build_graph_loop6
     (b, kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop7.body
@@ -13079,7 +13079,7 @@ def opt.cfg.build_graph_loop7.body
   else ok (done indeg)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 11:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop7
@@ -13092,7 +13092,7 @@ def opt.cfg.build_graph_loop7
     (indeg, b)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop8.body
@@ -13137,7 +13137,7 @@ def opt.cfg.build_graph_loop8.body
   else ok (done kids)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 12:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop8
@@ -13151,7 +13151,7 @@ def opt.cfg.build_graph_loop8
     (indeg, i, kids)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop9.body
@@ -13208,7 +13208,7 @@ def opt.cfg.build_graph_loop9.body
       ok (cont (dom_pre, dom_last1, counter, st2))
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 13:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop9
@@ -13223,7 +13223,7 @@ def opt.cfg.build_graph_loop9
     (dom_pre, dom_last, counter, st)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 14:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop10.body
@@ -13258,7 +13258,7 @@ def opt.cfg.build_graph_loop10.body
   else ok (done kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 14:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop10
@@ -13272,7 +13272,7 @@ def opt.cfg.build_graph_loop10
     (i, kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 15:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop11.body
@@ -13295,7 +13295,7 @@ def opt.cfg.build_graph_loop11.body
   else ok (done kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 15:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop11
@@ -13307,7 +13307,7 @@ def opt.cfg.build_graph_loop11
     (b, kid_start)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 16:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop12.body
@@ -13330,7 +13330,7 @@ def opt.cfg.build_graph_loop12.body
   else ok (done indeg)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 16:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop12
@@ -13343,7 +13343,7 @@ def opt.cfg.build_graph_loop12
     (indeg, b)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 17:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop13.body
@@ -13388,7 +13388,7 @@ def opt.cfg.build_graph_loop13.body
   else ok (done kids)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 17:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop13
@@ -13402,7 +13402,7 @@ def opt.cfg.build_graph_loop13
     (indeg, i, kids)
 
 /-- [beamc_core::opt::cfg::build_graph]: loop body 18:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_graph_loop14.body
@@ -13459,7 +13459,7 @@ def opt.cfg.build_graph_loop14.body
       ok (cont (dom_pre, dom_last1, counter, st2))
 
 /-- [beamc_core::opt::cfg::build_graph]: loop 18:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_graph_loop14
@@ -13475,7 +13475,7 @@ def opt.cfg.build_graph_loop14
     (dom_pre, dom_last, counter, st)
 
 /-- [beamc_core::opt::cfg::build_graph]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 294:0-436:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.build_graph
   (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) : Result opt.cfg.Cfg := do
@@ -13614,14 +13614,14 @@ def opt.cfg.build_graph
         }
 
 /-- [beamc_core::opt::cfg::build]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 185:0-187:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.build (f : ssa.SsaFunction) : Result opt.cfg.Cfg := do
   let v ← opt.cfg.all_succs f
   opt.cfg.build_graph v
 
 /-- [beamc_core::opt::cfg::rpo]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 228:0-232:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.rpo (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
   let v ← opt.cfg.all_succs f
@@ -13632,7 +13632,7 @@ def opt.cfg.rpo (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
   ok (deref_mut_back s2)
 
 /-- [beamc_core::opt::cfg::has_retreating_edge]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 248:8-264:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.has_retreating_edge_loop.body
@@ -13698,7 +13698,7 @@ def opt.cfg.has_retreating_edge_loop.body
       ok (cont (found, state1, st2))
 
 /-- [beamc_core::opt::cfg::has_retreating_edge]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 248:8-264:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.has_retreating_edge_loop
@@ -13712,7 +13712,7 @@ def opt.cfg.has_retreating_edge_loop
     (found, state, st)
 
 /-- [beamc_core::opt::cfg::has_retreating_edge]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 237:0-267:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.has_retreating_edge (f : ssa.SsaFunction) : Result Bool := do
   let succs ← opt.cfg.all_succs f
@@ -13732,7 +13732,7 @@ def opt.cfg.has_retreating_edge (f : ssa.SsaFunction) : Result Bool := do
   else ok false
 
 /-- [beamc_core::opt::cfg::reachable_set]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 281:12-287:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.reachable_set_loop0_loop0.body
@@ -13760,7 +13760,7 @@ def opt.cfg.reachable_set_loop0_loop0.body
   else ok (done (seen, st))
 
 /-- [beamc_core::opt::cfg::reachable_set]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 281:12-287:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.reachable_set_loop0_loop0
@@ -13774,7 +13774,7 @@ def opt.cfg.reachable_set_loop0_loop0
     (seen, st, k)
 
 /-- [beamc_core::opt::cfg::reachable_set]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 278:8-288:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.reachable_set_loop0.body
@@ -13794,7 +13794,7 @@ def opt.cfg.reachable_set_loop0.body
     ok (cont (seen1, st2))
 
 /-- [beamc_core::opt::cfg::reachable_set]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 278:8-288:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.reachable_set_loop0
@@ -13807,7 +13807,7 @@ def opt.cfg.reachable_set_loop0
     (seen, st)
 
 /-- [beamc_core::opt::cfg::reachable_set]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 270:0-291:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.reachable_set (f : ssa.SsaFunction) : Result opt.util.BitSet := do
   let succs ← opt.cfg.all_succs f
@@ -13822,7 +13822,7 @@ def opt.cfg.reachable_set (f : ssa.SsaFunction) : Result opt.util.BitSet := do
   else ok seen
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Cfg}::reachable]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 453:4-455:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.Cfg.reachable
   (self : opt.cfg.Cfg) (b : Std.Usize) : Result Bool := do
@@ -13836,7 +13836,7 @@ def opt.cfg.Cfg.reachable
   else ok false
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Cfg}::dominates]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 458:4-464:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.Cfg.dominates
   (self : opt.cfg.Cfg) (a : Std.Usize) (b : Std.Usize) : Result Bool := do
@@ -13863,7 +13863,7 @@ def opt.cfg.Cfg.dominates
   else ok false
 
 /-- [beamc_core::opt::cfg::push_term_segs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 511:12-517:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.push_term_segs_loop.body
   (cases : alloc.vec.Vec ssa.SwitchCase) (nb : Std.U32)
@@ -13892,7 +13892,7 @@ def opt.cfg.push_term_segs_loop.body
   else ok (done (d, out))
 
 /-- [beamc_core::opt::cfg::push_term_segs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 511:12-517:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.push_term_segs_loop
   (cases : alloc.vec.Vec ssa.SwitchCase) (nb : Std.U32)
@@ -13906,7 +13906,7 @@ def opt.cfg.push_term_segs_loop
     (d, out, k)
 
 /-- [beamc_core::opt::cfg::push_term_segs]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 492:0-524:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.push_term_segs
   (t : ssa.SsaTerm) (nb : Std.U32) (seg_start : Slice Std.U32)
   (d : opt.cfg.Dedup) (out : alloc.vec.Vec Std.U32) :
@@ -13953,7 +13953,7 @@ def opt.cfg.push_term_segs
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (d, out)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 610:4-623:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop0.body
   (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -13996,7 +13996,7 @@ def opt.cfg.dom_intervals_loop0.body
       ok (cont (post1, visited, st2))
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 610:4-623:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop0
   (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14010,7 +14010,7 @@ def opt.cfg.dom_intervals_loop0
     (post, visited, st)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 628:4-631:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop1.body
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
@@ -14036,7 +14036,7 @@ def opt.cfg.dom_intervals_loop1.body
   else ok (done rpo_index)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 628:4-631:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop1
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
@@ -14049,7 +14049,7 @@ def opt.cfg.dom_intervals_loop1
     (rpo_index, i)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 639:12-642:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop2_loop0.body
   (sstart : Slice Std.U32) (slist : Slice Std.U32) (x : Std.Usize)
@@ -14075,7 +14075,7 @@ def opt.cfg.dom_intervals_loop2_loop0.body
   else ok (done pstart)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 639:12-642:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop2_loop0
   (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14088,7 +14088,7 @@ def opt.cfg.dom_intervals_loop2_loop0
     (pstart, k)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 636:4-645:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop2.body
   (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14114,7 +14114,7 @@ def opt.cfg.dom_intervals_loop2.body
   else ok (done pstart)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 636:4-645:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop2
   (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14128,7 +14128,7 @@ def opt.cfg.dom_intervals_loop2
     (pstart, x)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 647:4-650:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop3.body
   (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize) :
@@ -14150,7 +14150,7 @@ def opt.cfg.dom_intervals_loop3.body
   else ok (done pstart)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 647:4-650:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop3
   (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize) :
@@ -14161,7 +14161,7 @@ def opt.cfg.dom_intervals_loop3
     (pstart, x)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 659:12-664:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop4_loop0.body
   (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14201,7 +14201,7 @@ def opt.cfg.dom_intervals_loop4_loop0.body
   else ok (done (fill, plist))
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 6:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 659:12-664:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop4_loop0
   (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14216,7 +14216,7 @@ def opt.cfg.dom_intervals_loop4_loop0
     (fill, plist, k)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 656:4-667:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop4.body
   (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14244,7 +14244,7 @@ def opt.cfg.dom_intervals_loop4.body
   else ok (done (fill, plist))
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 5:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 656:4-667:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop4
   (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
@@ -14259,7 +14259,7 @@ def opt.cfg.dom_intervals_loop4
     (x, fill, plist)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 679:12-689:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop5_loop0_loop0.body
   (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
@@ -14296,7 +14296,7 @@ def opt.cfg.dom_intervals_loop5_loop0_loop0.body
   else ok (done new_idom)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 9:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 679:12-689:13 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop5_loop0_loop0
   (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
@@ -14310,7 +14310,7 @@ def opt.cfg.dom_intervals_loop5_loop0_loop0
     (new_idom, k)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 675:8-695:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop5_loop0.body
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
@@ -14353,7 +14353,7 @@ def opt.cfg.dom_intervals_loop5_loop0.body
   else ok (done (idom, changed))
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 8:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 675:8-695:9 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop5_loop0
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
@@ -14368,7 +14368,7 @@ def opt.cfg.dom_intervals_loop5_loop0
     (idom, changed, r)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 672:4-696:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop5.body
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
@@ -14387,7 +14387,7 @@ def opt.cfg.dom_intervals_loop5.body
   else ok (done idom)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 7:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 672:4-696:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop5
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
@@ -14402,7 +14402,7 @@ def opt.cfg.dom_intervals_loop5
     (idom, changed)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 701:4-707:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop6.body
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (idom : alloc.vec.Vec Std.U32)
@@ -14438,7 +14438,7 @@ def opt.cfg.dom_intervals_loop6.body
   else ok (done kid_start)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 10:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 701:4-707:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop6
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (i : Std.Usize)
@@ -14451,7 +14451,7 @@ def opt.cfg.dom_intervals_loop6
     (i, kid_start)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 709:4-713:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop7.body
   (n : Std.Usize) (x : Std.Usize) (fill : alloc.vec.Vec Std.U32)
@@ -14481,7 +14481,7 @@ def opt.cfg.dom_intervals_loop7.body
   else ok (done (fill, kid_start))
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 11:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 709:4-713:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop7
   (n : Std.Usize) (x : Std.Usize) (fill : alloc.vec.Vec Std.U32)
@@ -14494,7 +14494,7 @@ def opt.cfg.dom_intervals_loop7
     (x, fill, kid_start)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 717:4-725:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop8.body
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (idom : alloc.vec.Vec Std.U32)
@@ -14540,7 +14540,7 @@ def opt.cfg.dom_intervals_loop8.body
   else ok (done kids)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 12:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 717:4-725:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop8
   (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (i : Std.Usize)
@@ -14554,7 +14554,7 @@ def opt.cfg.dom_intervals_loop8
     (i, fill, kids)
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 731:4-746:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.dom_intervals_loop9.body
   (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
@@ -14610,7 +14610,7 @@ def opt.cfg.dom_intervals_loop9.body
       ok (cont (dom_pre, dom_last1, counter, st22))
 
 /-- [beamc_core::opt::cfg::dom_intervals]: loop 13:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 731:4-746:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.dom_intervals_loop9
   (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
@@ -14625,7 +14625,7 @@ def opt.cfg.dom_intervals_loop9
     (dom_pre, dom_last, counter, st2)
 
 /-- [beamc_core::opt::cfg::dom_intervals]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 596:0-748:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.dom_intervals
   (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
@@ -14704,7 +14704,7 @@ def opt.cfg.dom_intervals
     opt.cfg.dom_intervals_loop9 dom_pre1 dom_pre kid_start2 kids1 counter st2
 
 /-- [beamc_core::opt::cfg::build_seg]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 532:4-535:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_seg_loop0.body
@@ -14724,7 +14724,7 @@ def opt.cfg.build_seg_loop0.body
   else ok (done ninstr)
 
 /-- [beamc_core::opt::cfg::build_seg]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 532:4-535:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_seg_loop0
@@ -14737,7 +14737,7 @@ def opt.cfg.build_seg_loop0
     (ninstr, b)
 
 /-- [beamc_core::opt::cfg::build_seg]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 545:8-549:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_seg_loop1_loop0.body
@@ -14762,7 +14762,7 @@ def opt.cfg.build_seg_loop1_loop0.body
   else ok (done (iseg, cur))
 
 /-- [beamc_core::opt::cfg::build_seg]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 545:8-549:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_seg_loop1_loop0
@@ -14776,7 +14776,7 @@ def opt.cfg.build_seg_loop1_loop0
     (iseg, cur, i)
 
 /-- [beamc_core::opt::cfg::build_seg]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 539:4-552:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_seg_loop1.body
@@ -14803,7 +14803,7 @@ def opt.cfg.build_seg_loop1.body
   else ok (done (seg_start, ibase, iseg, total))
 
 /-- [beamc_core::opt::cfg::build_seg]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 539:4-552:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_seg_loop1
@@ -14819,7 +14819,7 @@ def opt.cfg.build_seg_loop1
     (seg_start, ibase, b, iseg, total)
 
 /-- [beamc_core::opt::cfg::build_seg]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 566:8-577:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_seg_loop2_loop0.body
@@ -14874,7 +14874,7 @@ def opt.cfg.build_seg_loop2_loop0.body
   else ok (done (sstart, slist, d, blk.term))
 
 /-- [beamc_core::opt::cfg::build_seg]: loop 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 566:8-577:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_seg_loop2_loop0
@@ -14891,7 +14891,7 @@ def opt.cfg.build_seg_loop2_loop0
     (sstart, slist, d, i)
 
 /-- [beamc_core::opt::cfg::build_seg]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 561:4-580:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.build_seg_loop2.body
@@ -14923,7 +14923,7 @@ def opt.cfg.build_seg_loop2.body
   else ok (done (sstart, slist))
 
 /-- [beamc_core::opt::cfg::build_seg]: loop 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 561:4-580:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.build_seg_loop2
@@ -14940,7 +14940,7 @@ def opt.cfg.build_seg_loop2
     (b, sstart, slist, d)
 
 /-- [beamc_core::opt::cfg::build_seg]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 526:0-591:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.build_seg (f : ssa.SsaFunction) : Result opt.cfg.SegCfg := do
   let n := alloc.vec.Vec.len f.blocks
@@ -14979,7 +14979,7 @@ def opt.cfg.build_seg (f : ssa.SsaFunction) : Result opt.cfg.SegCfg := do
     }
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::last_seg]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 767:4-774:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.SegCfg.last_seg
   (self : opt.cfg.SegCfg) (block : Std.U32) : Result Std.U32 := do
   let b ← lift (UScalar.cast .Usize block)
@@ -14994,7 +14994,7 @@ def opt.cfg.SegCfg.last_seg
   else self.total - 1#u32
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::point_seg]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 752:4-765:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.SegCfg.point_seg
   (self : opt.cfg.SegCfg) (block : Std.U32) (idx : Std.U32) :
@@ -15023,7 +15023,7 @@ def opt.cfg.SegCfg.point_seg
     else opt.cfg.SegCfg.last_seg self block
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::dominates]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 783:4-789:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.SegCfg.dominates
   (self : opt.cfg.SegCfg) (a : Std.Usize) (b : Std.Usize) : Result Bool := do
   let i ←
@@ -15047,7 +15047,7 @@ def opt.cfg.SegCfg.dominates
       else ok false
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::available]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 792:4-813:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.SegCfg.available
   (self : opt.cfg.SegCfg) (f : ssa.SsaFunction) («def» : opt.cfg.DefSite)
@@ -15102,14 +15102,14 @@ def opt.cfg.SegCfg.available
   | opt.cfg.DefSite.Multi => ok false
 
 /-- [beamc_core::opt::cfg::{impl core::clone::Clone for beamc_core::opt::cfg::DefSite}::clone]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:16-817:21
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.DefSite.Insts.CoreCloneClone.clone
   (self : opt.cfg.DefSite) : Result opt.cfg.DefSite := do
   ok self
 
 /-- Trait implementation: [beamc_core::opt::cfg::{impl core::clone::Clone for beamc_core::opt::cfg::DefSite}]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:16-817:21 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[reducible]
 def opt.cfg.DefSite.Insts.CoreCloneClone : core.clone.Clone opt.cfg.DefSite
   := {
@@ -15117,7 +15117,7 @@ def opt.cfg.DefSite.Insts.CoreCloneClone : core.clone.Clone opt.cfg.DefSite
 }
 
 /-- [beamc_core::opt::cfg::{impl core::cmp::PartialEq<beamc_core::opt::cfg::DefSite> for beamc_core::opt::cfg::DefSite}::eq]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:29-817:38
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite.eq
   (self : opt.cfg.DefSite) (other : opt.cfg.DefSite) : Result Bool := do
@@ -15151,7 +15151,7 @@ def opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite.eq
   else ok false
 
 /-- [beamc_core::opt::ir::instr_defs]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 8:0-45:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_defs
   (i : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
@@ -15198,7 +15198,7 @@ def opt.ir.instr_defs
     opt.ir.push_all s out
 
 /-- [beamc_core::opt::cfg::set_def]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 874:0-884:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 def opt.cfg.set_def
   (d : alloc.vec.Vec opt.cfg.DefSite) (v : ssa.ValId) (s : opt.cfg.DefSite) :
   Result (alloc.vec.Vec opt.cfg.DefSite)
@@ -15234,7 +15234,7 @@ def opt.cfg.set_def
       ok (index_mut_back opt.cfg.DefSite.Multi)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 840:8-850:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0_loop0.body
@@ -15257,7 +15257,7 @@ def opt.cfg.def_sites_loop0_loop0.body
   else ok (done (d, blk.instrs))
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 840:8-850:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0_loop0
@@ -15270,7 +15270,7 @@ def opt.cfg.def_sites_loop0_loop0
     (d, p)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 856:12-866:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0_loop1_loop0.body
@@ -15293,7 +15293,7 @@ def opt.cfg.def_sites_loop0_loop1_loop0.body
   else ok (done d)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 856:12-866:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0_loop1_loop0
@@ -15306,7 +15306,7 @@ def opt.cfg.def_sites_loop0_loop1_loop0
     (d, k)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 852:8-868:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0_loop1.body
@@ -15332,7 +15332,7 @@ def opt.cfg.def_sites_loop0_loop1.body
   else ok (done (d, defs))
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 852:8-868:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0_loop1
@@ -15346,7 +15346,7 @@ def opt.cfg.def_sites_loop0_loop1
     (d, defs, i)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 837:4-870:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0.body
@@ -15368,7 +15368,7 @@ def opt.cfg.def_sites_loop0.body
   else ok (done d)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 837:4-870:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0
@@ -15381,7 +15381,7 @@ def opt.cfg.def_sites_loop0
     (d, b, defs)
 
 /-- [beamc_core::opt::cfg::def_sites]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 832:0-872:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.def_sites
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec opt.cfg.DefSite) := do
@@ -15392,7 +15392,7 @@ def opt.cfg.def_sites
   opt.cfg.def_sites_loop0 f.blocks d 0#usize (alloc.vec.Vec.new ssa.ValId)
 
 /-- [beamc_core::opt::cfg::bump]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 911:4-917:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop_body]
 def opt.cfg.bump_loop.body
   (uses : Slice ssa.ValId) (c : Slice Std.U32) (k : Std.Usize) :
@@ -15417,7 +15417,7 @@ def opt.cfg.bump_loop.body
   else ok (done c)
 
 /-- [beamc_core::opt::cfg::bump]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 911:4-917:5 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[rust_loop]
 def opt.cfg.bump_loop
   (c : Slice Std.U32) (uses : Slice ssa.ValId) (k : Std.Usize) :
@@ -15428,14 +15428,14 @@ def opt.cfg.bump_loop
     (c, k)
 
 /-- [beamc_core::opt::cfg::bump]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 909:0-918:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
 @[reducible]
 def opt.cfg.bump
   (c : Slice Std.U32) (uses : Slice ssa.ValId) : Result (Slice Std.U32) := do
   opt.cfg.bump_loop c uses 0#usize
 
 /-- [beamc_core::opt::cfg::use_counts]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 895:8-900:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.use_counts_loop0_loop0.body
@@ -15463,7 +15463,7 @@ def opt.cfg.use_counts_loop0_loop0.body
   else ok (done (c, uses, blk.term))
 
 /-- [beamc_core::opt::cfg::use_counts]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 895:8-900:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.use_counts_loop0_loop0
@@ -15477,7 +15477,7 @@ def opt.cfg.use_counts_loop0_loop0
     (c, uses, i)
 
 /-- [beamc_core::opt::cfg::use_counts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 892:4-905:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.use_counts_loop0.body
@@ -15505,7 +15505,7 @@ def opt.cfg.use_counts_loop0.body
   else ok (done c)
 
 /-- [beamc_core::opt::cfg::use_counts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 892:4-905:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.use_counts_loop0
@@ -15518,7 +15518,7 @@ def opt.cfg.use_counts_loop0
     (c, uses, b)
 
 /-- [beamc_core::opt::cfg::use_counts]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 887:0-907:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.use_counts
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
@@ -15529,7 +15529,7 @@ def opt.cfg.use_counts
   opt.cfg.use_counts_loop0 f.blocks c (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::contains]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 17:4-24:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.BitSet.contains
   (self : opt.util.BitSet) (i : Std.Usize) : Result Bool := do
@@ -15547,7 +15547,7 @@ def opt.util.BitSet.contains
     ok (i5 = 1#u64)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 941:8-947:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop0_loop0.body
@@ -15602,7 +15602,7 @@ def opt.cfg.natural_loops_loop0_loop0.body
   else ok (done is_header)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 941:8-947:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop0_loop0
@@ -15619,7 +15619,7 @@ def opt.cfg.natural_loops_loop0_loop0
     (is_header, p)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 951:12-957:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop0_loop1.body
@@ -15687,7 +15687,7 @@ def opt.cfg.natural_loops_loop0_loop1.body
   else ok (done (st, body))
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 951:12-957:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop0_loop1
@@ -15705,7 +15705,7 @@ def opt.cfg.natural_loops_loop0_loop1
     (st, p, body)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 962:16-968:17
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop0_loop2_loop0.body
@@ -15756,7 +15756,7 @@ def opt.cfg.natural_loops_loop0_loop2_loop0.body
   else ok (done (st, body))
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 4:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 962:16-968:17
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop0_loop2_loop0
@@ -15774,7 +15774,7 @@ def opt.cfg.natural_loops_loop0_loop2_loop0
     (st, body, q)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 959:12-969:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop0_loop2.body
@@ -15798,7 +15798,7 @@ def opt.cfg.natural_loops_loop0_loop2.body
     ok (cont (st2, body1))
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 959:12-969:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop0_loop2
@@ -15815,7 +15815,7 @@ def opt.cfg.natural_loops_loop0_loop2
     (st, body)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 935:4-974:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop0.body
@@ -15856,7 +15856,7 @@ def opt.cfg.natural_loops_loop0.body
   else ok (done (headers, bodies))
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 935:4-974:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop0
@@ -15871,7 +15871,7 @@ def opt.cfg.natural_loops_loop0
     (headers, bodies, st, r)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 980:8-985:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop1_loop0.body
@@ -15901,7 +15901,7 @@ def opt.cfg.natural_loops_loop1_loop0.body
   else ok (done depth)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 6:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 980:8-985:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop1_loop0
@@ -15915,7 +15915,7 @@ def opt.cfg.natural_loops_loop1_loop0
     (depth, b)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 978:4-987:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.natural_loops_loop1.body
@@ -15933,7 +15933,7 @@ def opt.cfg.natural_loops_loop1.body
   else ok (done depth)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop 5:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 978:4-987:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.natural_loops_loop1
@@ -15946,7 +15946,7 @@ def opt.cfg.natural_loops_loop1
     (depth, k)
 
 /-- [beamc_core::opt::cfg::natural_loops]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 929:0-993:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 def opt.cfg.natural_loops
   (f : ssa.SsaFunction) (cfg : opt.cfg.Cfg) : Result opt.cfg.Loops := do
@@ -15962,14 +15962,14 @@ def opt.cfg.natural_loops
   ok { headers, bodies, depth := depth1 }
 
 /-- [beamc_core::opt::dualabi::singleton]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 26:0-30:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.singleton
   (value : ssa.ValId) : Result (alloc.vec.Vec ssa.ValId) := do
   let result := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
   alloc.vec.Vec.push result value
 
 /-- [beamc_core::opt::dualabi::same_val_type]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 32:0-41:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.same_val_type
   (left : ssa.ValType) (right : ssa.ValType) : Result Bool := do
   match left with
@@ -16010,7 +16010,7 @@ def opt.dualabi.same_val_type
     | ssa.ValType.RawHeapPtr => ok true
 
 /-- [beamc_core::opt::dualabi::param_change]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 43:0-51:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.param_change
   (old : ssa.ValType) (new : ssa.ValType) : Result (Bool × Bool) := do
   let b ← opt.dualabi.same_val_type old new
@@ -16035,7 +16035,7 @@ def opt.dualabi.param_change
     else ok (false, false)
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::CallConv> for beamc_core::ssa::CallConv}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 170:29-170:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq
   (self : ssa.CallConv) (other : ssa.CallConv) : Result Bool := do
@@ -16044,7 +16044,7 @@ def ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::CallConv> for beamc_core::ssa::CallConv}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 170:29-170:38 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 impl_def ssa.CallConv.Insts.CoreCmpPartialEqCallConv : core.cmp.PartialEq
   ssa.CallConv ssa.CallConv := {
@@ -16054,7 +16054,7 @@ impl_def ssa.CallConv.Insts.CoreCmpPartialEqCallConv : core.cmp.PartialEq
 }
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::clear_bit]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 38:4-43:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.BitSet.clear_bit
   (self : opt.util.BitSet) (i : Std.Usize) : Result opt.util.BitSet := do
@@ -16074,7 +16074,7 @@ def opt.util.BitSet.clear_bit
   else ok self
 
 /-- [beamc_core::opt::unbox::{impl core::cmp::PartialEq<beamc_core::opt::unbox::FKind> for beamc_core::opt::unbox::FKind}::eq]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 938:29-938:38
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.FKind.Insts.CoreCmpPartialEqFKind.eq
   (self : opt.unbox.FKind) (other : opt.unbox.FKind) : Result Bool := do
@@ -16102,7 +16102,7 @@ def opt.unbox.FKind.Insts.CoreCmpPartialEqFKind.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::opt::unbox::{impl core::cmp::PartialEq<beamc_core::opt::unbox::FKind> for beamc_core::opt::unbox::FKind}]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 938:29-938:38 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[reducible]
 impl_def opt.unbox.FKind.Insts.CoreCmpPartialEqFKind : core.cmp.PartialEq
   opt.unbox.FKind opt.unbox.FKind := {
@@ -16112,14 +16112,14 @@ impl_def opt.unbox.FKind.Insts.CoreCmpPartialEqFKind : core.cmp.PartialEq
 }
 
 /-- [beamc_core::opt::unbox::{impl core::clone::Clone for beamc_core::opt::unbox::FKind}::clone]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 938:16-938:21
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.FKind.Insts.CoreCloneClone.clone
   (self : opt.unbox.FKind) : Result opt.unbox.FKind := do
   ok self
 
 /-- Trait implementation: [beamc_core::opt::unbox::{impl core::clone::Clone for beamc_core::opt::unbox::FKind}]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 938:16-938:21 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[reducible]
 def opt.unbox.FKind.Insts.CoreCloneClone : core.clone.Clone opt.unbox.FKind
   := {
@@ -16127,7 +16127,7 @@ def opt.unbox.FKind.Insts.CoreCloneClone : core.clone.Clone opt.unbox.FKind
 }
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 956:4-993:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.float_kinds_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
@@ -16316,7 +16316,7 @@ def opt.unbox.float_kinds_loop0.body
   else ok (done kind)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 956:4-993:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.float_kinds_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
@@ -16332,7 +16332,7 @@ def opt.unbox.float_kinds_loop0
     (kind, v2)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 997:4-1002:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.float_kinds_loop1.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.FKind) (v : Std.Usize)
@@ -16359,7 +16359,7 @@ def opt.unbox.float_kinds_loop1.body
   else ok (done (v, cf))
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 997:4-1002:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.float_kinds_loop1
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.FKind) (v : Std.Usize)
@@ -16371,7 +16371,7 @@ def opt.unbox.float_kinds_loop1
     (v, cf)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1016:16-1026:17 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.float_kinds_loop2_loop0_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -16416,7 +16416,7 @@ def opt.unbox.float_kinds_loop2_loop0_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop 4:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1016:16-1026:17 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.float_kinds_loop2_loop0_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -16432,7 +16432,7 @@ def opt.unbox.float_kinds_loop2_loop0_loop0
     (ok1, e)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1007:8-1033:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.float_kinds_loop2_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -16489,7 +16489,7 @@ def opt.unbox.float_kinds_loop2_loop0.body
   else ok (done (v4, cf, changed))
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop 3:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1007:8-1033:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.float_kinds_loop2_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -16508,7 +16508,7 @@ def opt.unbox.float_kinds_loop2_loop0
     (v4, cf, changed)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1004:4-1034:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.float_kinds_loop2.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -16530,7 +16530,7 @@ def opt.unbox.float_kinds_loop2.body
   else ok (done cf)
 
 /-- [beamc_core::opt::unbox::float_kinds]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1004:4-1034:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.float_kinds_loop2
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -16549,7 +16549,7 @@ def opt.unbox.float_kinds_loop2
     (v4, cf, changed)
 
 /-- [beamc_core::opt::unbox::float_kinds]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 948:0-1036:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.float_kinds
   (f : ssa.SsaFunction) (lits : Slice ssa.LitNode) :
   Result ((alloc.vec.Vec opt.unbox.FKind) × opt.util.BitSet)
@@ -16573,7 +16573,7 @@ def opt.unbox.float_kinds
   ok (kind1, cf2)
 
 /-- [beamc_core::opt::unbox::float_certain]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1040:0-1042:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.float_certain
   (f : ssa.SsaFunction) (lits : Slice ssa.LitNode) :
@@ -16583,7 +16583,7 @@ def opt.unbox.float_certain
   ok bs
 
 /-- [beamc_core::opt::facts::int_range]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 134:0-139:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.int_range
   (a : witness.ValFact) : Result (Option (Std.I64 × Std.I64)) := do
@@ -16597,7 +16597,7 @@ def opt.facts.int_range
   | witness.ValFact.Float => ok none
 
 /-- [beamc_core::opt::dualabi::return_float]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 130:0-135:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.return_float
   (term : ssa.SsaTerm) (cf : opt.util.BitSet) (k : Std.Usize) :
   Result (Option Bool)
@@ -16625,7 +16625,7 @@ def opt.dualabi.return_float
   | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::opt::dualabi::returns_float]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 143:4-149:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.returns_float_loop.body
   (f : ssa.SsaFunction) (cf : opt.util.BitSet) (k : Std.Usize) (ok1 : Bool)
@@ -16648,7 +16648,7 @@ def opt.dualabi.returns_float_loop.body
   else ok (done (ok1, any))
 
 /-- [beamc_core::opt::dualabi::returns_float]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 143:4-149:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.returns_float_loop
   (f : ssa.SsaFunction) (cf : opt.util.BitSet) (k : Std.Usize) (ok1 : Bool)
@@ -16661,7 +16661,7 @@ def opt.dualabi.returns_float_loop
     (ok1, any, b)
 
 /-- [beamc_core::opt::dualabi::returns_float]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 139:0-151:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.returns_float
   (f : ssa.SsaFunction) (cf : opt.util.BitSet) (k : Std.Usize) :
   Result Bool
@@ -16672,7 +16672,7 @@ def opt.dualabi.returns_float
   else ok false
 
 /-- [beamc_core::opt::dualabi::valid]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 71:4-77:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.valid_loop0.body
   (v : alloc.vec.Vec ssa.ValType) (v1 : alloc.vec.Vec ssa.ValType) (any : Bool)
@@ -16694,7 +16694,7 @@ def opt.dualabi.valid_loop0.body
   else ok (done (any, ok1))
 
 /-- [beamc_core::opt::dualabi::valid]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 71:4-77:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.valid_loop0
   (v : alloc.vec.Vec ssa.ValType) (v1 : alloc.vec.Vec ssa.ValType) (any : Bool)
@@ -16706,7 +16706,7 @@ def opt.dualabi.valid_loop0
     (any, ok1, k)
 
 /-- [beamc_core::opt::dualabi::valid]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 81:4-109:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.valid_loop1.body
   (v : alloc.vec.Vec ssa.LitNode) (v1 : alloc.vec.Vec ssa.ValType)
@@ -16965,7 +16965,7 @@ def opt.dualabi.valid_loop1.body
   else ok (done (any, ok1, spec_ret))
 
 /-- [beamc_core::opt::dualabi::valid]: loop 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 81:4-109:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.valid_loop1
   (v : alloc.vec.Vec ssa.LitNode) (fx : opt.facts.Facts)
@@ -16983,7 +16983,7 @@ def opt.dualabi.valid_loop1
     (fx, any, ok1, k, spec_ret, cf)
 
 /-- [beamc_core::opt::dualabi::valid]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 114:8-125:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.valid_loop2.body
   (v : alloc.vec.Vec ssa.SsaBlock) (ok1 : Bool) (b : Std.Usize) :
@@ -17015,7 +17015,7 @@ def opt.dualabi.valid_loop2.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::dualabi::valid]: loop 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 114:8-125:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.valid_loop2
   (v : alloc.vec.Vec ssa.SsaBlock) (ok1 : Bool) (b : Std.Usize) :
@@ -17026,7 +17026,7 @@ def opt.dualabi.valid_loop2
     (ok1, b)
 
 /-- [beamc_core::opt::dualabi::valid]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 53:0-128:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.valid
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (w : witness.FuncTypeWitness) :
   Result Bool
@@ -17082,7 +17082,7 @@ def opt.dualabi.valid
   else ok false
 
 /-- [beamc_core::opt::dualabi::all_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 156:4-159:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.all_blocks_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (e : opt.util.BitSet) (b : Std.Usize) :
@@ -17097,7 +17097,7 @@ def opt.dualabi.all_blocks_loop.body
   else ok (done e)
 
 /-- [beamc_core::opt::dualabi::all_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 156:4-159:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.all_blocks_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (e : opt.util.BitSet) (b : Std.Usize) :
@@ -17108,14 +17108,14 @@ def opt.dualabi.all_blocks_loop
     (e, b)
 
 /-- [beamc_core::opt::dualabi::all_blocks]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 153:0-161:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.all_blocks (f : ssa.SsaFunction) : Result opt.util.BitSet := do
   let i := alloc.vec.Vec.len f.blocks
   let e ← opt.util.BitSet.new i
   opt.dualabi.all_blocks_loop f.blocks e 0#usize
 
 /-- [beamc_core::opt::dualabi::box_fact]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 163:0-169:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.box_fact (x : witness.ValFact) : Result witness.ValFact := do
   let o ← opt.facts.int_range x
   let b := core.option.Option.is_some o
@@ -17124,21 +17124,21 @@ def opt.dualabi.box_fact (x : witness.ValFact) : Result witness.ValFact := do
   else ok witness.ValFact.Any
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::ValType}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 57:16-57:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.ValType.Insts.CoreCloneClone.clone
   (self : ssa.ValType) : Result ssa.ValType := do
   ok self
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::ValType}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 57:16-57:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.ValType.Insts.CoreCloneClone : core.clone.Clone ssa.ValType := {
   clone := ssa.ValType.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::witness::{impl core::cmp::PartialEq<beamc_core::witness::ValFact> for beamc_core::witness::ValFact}::eq]:
-    Source: 'crates/beamc-core/src/witness.rs', lines 79:29-79:38
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 def witness.ValFact.Insts.CoreCmpPartialEqValFact.eq
   (self : witness.ValFact) (other : witness.ValFact) : Result Bool := do
@@ -17187,7 +17187,7 @@ def witness.ValFact.Insts.CoreCmpPartialEqValFact.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::witness::{impl core::cmp::PartialEq<beamc_core::witness::ValFact> for beamc_core::witness::ValFact}]
-    Source: 'crates/beamc-core/src/witness.rs', lines 79:29-79:38 -/
+    Source: 'crates/beamc-core/src/witness.rs' -/
 @[reducible]
 impl_def witness.ValFact.Insts.CoreCmpPartialEqValFact : core.cmp.PartialEq
   witness.ValFact witness.ValFact := {
@@ -17197,14 +17197,14 @@ impl_def witness.ValFact.Insts.CoreCmpPartialEqValFact : core.cmp.PartialEq
 }
 
 /-- [beamc_core::witness::{impl core::clone::Clone for beamc_core::witness::ValFact}::clone]:
-    Source: 'crates/beamc-core/src/witness.rs', lines 79:16-79:21
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 def witness.ValFact.Insts.CoreCloneClone.clone
   (self : witness.ValFact) : Result witness.ValFact := do
   ok self
 
 /-- Trait implementation: [beamc_core::witness::{impl core::clone::Clone for beamc_core::witness::ValFact}]
-    Source: 'crates/beamc-core/src/witness.rs', lines 79:16-79:21 -/
+    Source: 'crates/beamc-core/src/witness.rs' -/
 @[reducible]
 def witness.ValFact.Insts.CoreCloneClone : core.clone.Clone witness.ValFact
   := {
@@ -17212,14 +17212,14 @@ def witness.ValFact.Insts.CoreCloneClone : core.clone.Clone witness.ValFact
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SwitchKey}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 436:16-436:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SwitchKey.Insts.CoreCloneClone.clone
   (self : ssa.SwitchKey) : Result ssa.SwitchKey := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SwitchCase}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 442:16-442:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SwitchCase.Insts.CoreCloneClone.clone
   (self : ssa.SwitchCase) : Result ssa.SwitchCase := do
@@ -17229,21 +17229,21 @@ def ssa.SwitchCase.Insts.CoreCloneClone.clone
   ok { key := sk, target := bi, args := v }
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SwitchCase}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 442:16-442:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.SwitchCase.Insts.CoreCloneClone : core.clone.Clone ssa.SwitchCase := {
   clone := ssa.SwitchCase.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SwitchKind}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 428:16-428:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SwitchKind.Insts.CoreCloneClone.clone
   (self : ssa.SwitchKind) : Result ssa.SwitchKind := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SsaTerm}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 376:16-376:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SsaTerm.Insts.CoreCloneClone.clone
   (self : ssa.SsaTerm) : Result ssa.SsaTerm := do
@@ -17295,14 +17295,14 @@ def ssa.SsaTerm.Insts.CoreCloneClone.clone
     ok (ssa.SsaTerm.TailCallBif i i1 v)
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SsaInstr}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 199:16-199:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.SsaInstr.Insts.CoreCloneClone : core.clone.Clone ssa.SsaInstr := {
   clone := ssa.SsaInstr.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SsaBlock}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 191:16-191:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SsaBlock.Insts.CoreCloneClone.clone
   (self : ssa.SsaBlock) : Result ssa.SsaBlock := do
@@ -17314,21 +17314,21 @@ def ssa.SsaBlock.Insts.CoreCloneClone.clone
   ok { id := bi, params := v, instrs := v1, term := st }
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SsaBlock}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 191:16-191:21 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 def ssa.SsaBlock.Insts.CoreCloneClone : core.clone.Clone ssa.SsaBlock := {
   clone := ssa.SsaBlock.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::CallConv}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 170:16-170:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.CallConv.Insts.CoreCloneClone.clone
   (self : ssa.CallConv) : Result ssa.CallConv := do
   ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SsaFunction}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 178:16-178:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.SsaFunction.Insts.CoreCloneClone.clone
   (self : ssa.SsaFunction) : Result ssa.SsaFunction := do
@@ -17359,7 +17359,7 @@ def ssa.SsaFunction.Insts.CoreCloneClone.clone
     }
 
 /-- [beamc_core::opt::rewrite::add_unreachable_block]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 476:0-485:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.add_unreachable_block
   (f : ssa.SsaFunction) : Result (ssa.BlockId × ssa.SsaFunction) := do
@@ -17376,7 +17376,7 @@ def opt.rewrite.add_unreachable_block
   ok (i1, { f with blocks := v })
 
 /-- [beamc_core::opt::ir::term_remap_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 341:12-344:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.term_remap_blocks_loop.body
@@ -17403,7 +17403,7 @@ def opt.ir.term_remap_blocks_loop.body
   else ok (done cases)
 
 /-- [beamc_core::opt::ir::term_remap_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 341:12-344:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.term_remap_blocks_loop
@@ -17416,7 +17416,7 @@ def opt.ir.term_remap_blocks_loop
     (cases, k)
 
 /-- [beamc_core::opt::ir::term_remap_blocks]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 332:0-349:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.term_remap_blocks
   (t : ssa.SsaTerm) (map : Slice Std.U32) : Result ssa.SsaTerm := do
@@ -17445,7 +17445,7 @@ def opt.ir.term_remap_blocks
   | ssa.SsaTerm.TailCallBif _ _ _ => ok t
 
 /-- [beamc_core::opt::ir::set_side_exit]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 161:0-179:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.set_side_exit
   (i : ssa.SsaInstr) (nb : ssa.BlockId) : Result ssa.SsaInstr := do
@@ -17520,7 +17520,7 @@ def opt.ir.set_side_exit
     else ok i
 
 /-- [beamc_core::opt::ir::instr_remap_blocks]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 326:0-330:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_remap_blocks
   (i : ssa.SsaInstr) (map : Slice Std.U32) : Result ssa.SsaInstr := do
@@ -17533,7 +17533,7 @@ def opt.ir.instr_remap_blocks
     opt.ir.set_side_exit i i2
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 445:4-448:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.prepend_entry_loop0.body
@@ -17557,7 +17557,7 @@ def opt.rewrite.prepend_entry_loop0.body
   else ok (done map)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 445:4-448:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.prepend_entry_loop0
@@ -17570,7 +17570,7 @@ def opt.rewrite.prepend_entry_loop0
     (map, b)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 453:8-456:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.prepend_entry_loop1_loop0.body
@@ -17592,7 +17592,7 @@ def opt.rewrite.prepend_entry_loop1_loop0.body
   else ok (done (blk.id, blk.params, blk.instrs, blk.term))
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 453:8-456:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.prepend_entry_loop1_loop0
@@ -17605,7 +17605,7 @@ def opt.rewrite.prepend_entry_loop1_loop0
     (blk, i)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 450:4-459:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.prepend_entry_loop1.body
@@ -17630,7 +17630,7 @@ def opt.rewrite.prepend_entry_loop1.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 450:4-459:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.prepend_entry_loop1
@@ -17643,7 +17643,7 @@ def opt.rewrite.prepend_entry_loop1
     (v, b)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 435:0-473:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.prepend_entry
   (f : ssa.SsaFunction) (params : alloc.vec.Vec ssa.ValId)
@@ -17671,14 +17671,14 @@ def opt.rewrite.prepend_entry
   ok (moved, { f with blocks := v2 })
 
 /-- [beamc_core::opt::facts::is_bool_atom]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 41:0-43:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.is_bool_atom (id : Std.U32) : Result Bool := do
   if id = abi.ATOM_TRUE
   then ok true
   else ok (id = abi.ATOM_FALSE)
 
 /-- [beamc_core::opt::facts::leq]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 46:0-60:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.leq
   (a : witness.ValFact) (b : witness.ValFact) : Result Bool := do
@@ -17743,7 +17743,7 @@ def opt.facts.leq
     | witness.ValFact.Float => ok true
 
 /-- [beamc_core::opt::facts::meet]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 514:0-536:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.meet
   (a : witness.ValFact) (b : witness.ValFact) : Result witness.ValFact := do
@@ -17798,14 +17798,14 @@ def opt.facts.meet
       | witness.ValFact.Float => ok a
 
 /-- [beamc_core::opt::fold::meet]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 22:0-24:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.meet
   (a : witness.ValFact) (b : witness.ValFact) : Result witness.ValFact := do
   opt.facts.meet a b
 
 /-- [beamc_core::opt::facts::get]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 503:0-510:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.get
   (vals : Slice witness.ValFact) (v : ssa.ValId) : Result witness.ValFact := do
   let i ← lift (UScalar.cast .Usize v)
@@ -17815,7 +17815,7 @@ def opt.facts.get
   else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::val]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1127:4-1129:5
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.Facts.val
   (self : opt.facts.Facts) (f : Std.Usize) (v : ssa.ValId) :
@@ -17828,7 +17828,7 @@ def opt.facts.Facts.val
   opt.facts.get s v
 
 /-- [beamc_core::opt::facts::FIX_MAX]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 27:0-27:42
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.facts.FIX_MAX : Result Std.I64 := do
@@ -17836,14 +17836,14 @@ def opt.facts.FIX_MAX : Result Std.I64 := do
   i - 1#i64
 
 /-- [beamc_core::opt::facts::FIX_MIN]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 26:0-26:39
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.facts.FIX_MIN : Result Std.I64 := do let i ← 1#i64 <<< 59#i32
                                              -. i
 
 /-- [beamc_core::opt::facts::FIX_RANGE]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 29:0-32:2
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.facts.FIX_RANGE : Result witness.ValFact := do
@@ -17852,7 +17852,7 @@ def opt.facts.FIX_RANGE : Result witness.ValFact := do
   ok (witness.ValFact.SmallInt i i1)
 
 /-- [beamc_core::opt::dualabi::float_unbox]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 854:0-861:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.float_unbox
   (dst : ssa.ValId) (src : ssa.ValId) : Result ssa.SsaInstr := do
   let v ← opt.dualabi.singleton dst
@@ -17860,7 +17860,7 @@ def opt.dualabi.float_unbox
   ok (ssa.SsaInstr.Prim v ssa.PrimOp.FloatUnbox v1 none)
 
 /-- [beamc_core::opt::dualabi::float_box]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 845:0-852:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.float_box
   (dst : ssa.ValId) (src : ssa.ValId) : Result ssa.SsaInstr := do
   let v ← opt.dualabi.singleton dst
@@ -17868,7 +17868,7 @@ def opt.dualabi.float_box
   ok (ssa.SsaInstr.Prim v ssa.PrimOp.FloatBox v1 none)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 330:4-338:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop0.body
   (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -17935,7 +17935,7 @@ def opt.dualabi.specialize_loop0.body
   else ok (done need_generic)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 330:4-338:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop0
   (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -17951,7 +17951,7 @@ def opt.dualabi.specialize_loop0
     (need_generic, k)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 350:4-353:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop1.body
   (orig_rets : alloc.vec.Vec witness.ValFact) (k : Std.Usize)
@@ -17974,7 +17974,7 @@ def opt.dualabi.specialize_loop1.body
   else ok (done wr)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 350:4-353:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop1
   (orig_rets : alloc.vec.Vec witness.ValFact) (k : Std.Usize)
@@ -17986,7 +17986,7 @@ def opt.dualabi.specialize_loop1
     (k, wr)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 361:8-405:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop2.body
   (fi : Std.Usize) (sp : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18208,7 +18208,7 @@ def opt.dualabi.specialize_loop2.body
   else ok (done (v1, fx, q, instrs, jargs))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 361:8-405:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop2
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -18226,7 +18226,7 @@ def opt.dualabi.specialize_loop2
     (v, fx, k, q, instrs, jargs)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 416:16-458:17 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop3_loop0.body
   (sr : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18433,7 +18433,7 @@ def opt.dualabi.specialize_loop3_loop0.body
   else ok (done (v1, fx, unreach, nv))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 4:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 416:16-458:17 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop3_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts)
@@ -18451,7 +18451,7 @@ def opt.dualabi.specialize_loop3_loop0
     (v, fx, unreach, nv, j)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 411:8-462:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop3.body
   (sr : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18518,7 +18518,7 @@ def opt.dualabi.specialize_loop3.body
   else ok (done (v1, fx))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 3:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 411:8-462:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop3
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts)
@@ -18533,7 +18533,7 @@ def opt.dualabi.specialize_loop3
     (v, fx, unreach, b)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 483:4-488:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop4.body
   (v : alloc.vec.Vec ssa.ValType) (orig_vals : alloc.vec.Vec witness.ValFact)
@@ -18568,7 +18568,7 @@ def opt.dualabi.specialize_loop4.body
   else ok (done (vt, vf, wp))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 5:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 483:4-488:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop4
   (v : alloc.vec.Vec ssa.ValType) (orig_vals : alloc.vec.Vec witness.ValFact)
@@ -18584,7 +18584,7 @@ def opt.dualabi.specialize_loop4
     (k, vt, vf, wp)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 492:4-512:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop5.body
   (sp : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18676,7 +18676,7 @@ def opt.dualabi.specialize_loop5.body
   else ok (done (vt, vf, instrs, cargs))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 6:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 492:4-512:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop5
   (sp : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18694,7 +18694,7 @@ def opt.dualabi.specialize_loop5
     (k, vt, vf, instrs, cargs)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 517:4-559:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop6.body
   (sp : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18836,7 +18836,7 @@ def opt.dualabi.specialize_loop6.body
   else ok (done (vt, vf, instrs, cargs, chain))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 7:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 517:4-559:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop6
   (sp : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -18855,7 +18855,7 @@ def opt.dualabi.specialize_loop6
     (k, vt, vf, instrs, cargs, chain)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 562:4-567:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop7.body
   (sr : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType) (k : Std.Usize)
@@ -18878,7 +18878,7 @@ def opt.dualabi.specialize_loop7.body
   else ok (done spec_ret)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 8:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 562:4-567:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop7
   (sr : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType) (k : Std.Usize)
@@ -18891,7 +18891,7 @@ def opt.dualabi.specialize_loop7
     (k, spec_ret)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 573:8-594:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop8.body
   (sr : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -19023,7 +19023,7 @@ def opt.dualabi.specialize_loop8.body
   else ok (done (vt, vf, rs, outs, boxes))
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 9:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 573:8-594:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop8
   (sr : Slice ssa.ValType) (v : alloc.vec.Vec ssa.ValType)
@@ -19042,7 +19042,7 @@ def opt.dualabi.specialize_loop8
     (k, vt, vf, rs, outs, boxes)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 602:8-605:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop9.body
   (boxes : alloc.vec.Vec ssa.SsaInstr) (instrs : alloc.vec.Vec ssa.SsaInstr)
@@ -19063,7 +19063,7 @@ def opt.dualabi.specialize_loop9.body
   else ok (done instrs)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 10:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 602:8-605:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop9
   (instrs : alloc.vec.Vec ssa.SsaInstr) (boxes : alloc.vec.Vec ssa.SsaInstr)
@@ -19075,7 +19075,7 @@ def opt.dualabi.specialize_loop9
     (instrs, q)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 642:8-648:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop10.body
   (chain : alloc.vec.Vec ssa.SsaBlock) (v : alloc.vec.Vec ssa.ValId)
@@ -19106,7 +19106,7 @@ def opt.dualabi.specialize_loop10.body
   else ok (done wrapper_blocks)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 11:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 642:8-648:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop10
   (chain : alloc.vec.Vec ssa.SsaBlock) (v : alloc.vec.Vec ssa.ValId)
@@ -19120,7 +19120,7 @@ def opt.dualabi.specialize_loop10
     (wrapper_blocks, c)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 642:8-648:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.specialize_loop11.body
   (chain : alloc.vec.Vec ssa.SsaBlock) (v : alloc.vec.Vec ssa.ValId)
@@ -19151,7 +19151,7 @@ def opt.dualabi.specialize_loop11.body
   else ok (done wrapper_blocks)
 
 /-- [beamc_core::opt::dualabi::specialize]: loop 12:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 642:8-648:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.specialize_loop11
   (chain : alloc.vec.Vec ssa.SsaBlock) (v : alloc.vec.Vec ssa.ValId)
@@ -19165,7 +19165,7 @@ def opt.dualabi.specialize_loop11
     (wrapper_blocks, c)
 
 /-- [beamc_core::opt::dualabi::specialize]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 316:0-672:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.specialize
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (fi : Std.Usize)
   (sp : Slice ssa.ValType) (sr : Slice ssa.ValType) :
@@ -19512,7 +19512,7 @@ def opt.dualabi.specialize
         { fx2 with vals := v18, rets := v14, exec := v19 })
 
 /-- [beamc_core::opt::dualabi::apply_witness]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 204:0-223:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.apply_witness
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (fi : Std.Usize)
   (w : witness.FuncTypeWitness) :
@@ -19550,7 +19550,7 @@ def opt.dualabi.apply_witness
      }, p1, fx1)
 
 /-- [beamc_core::opt::dualabi::dual_abi]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 193:4-200:5
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.dualabi.dual_abi_loop.body
@@ -19590,7 +19590,7 @@ def opt.dualabi.dual_abi_loop.body
   else ok (done (out, p, fx, done1))
 
 /-- [beamc_core::opt::dualabi::dual_abi]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 193:4-200:5
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.dualabi.dual_abi_loop
@@ -19606,7 +19606,7 @@ def opt.dualabi.dual_abi_loop
     (p, fx, done1, out, k)
 
 /-- [beamc_core::opt::dualabi::dual_abi]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 185:0-202:1
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[reducible]
 def opt.dualabi.dual_abi
@@ -19619,7 +19619,7 @@ def opt.dualabi.dual_abi
     0#usize
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::ValType> for beamc_core::ssa::ValType}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 57:29-57:38 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 impl_def ssa.ValType.Insts.CoreCmpPartialEqValType : core.cmp.PartialEq
   ssa.ValType ssa.ValType := {
@@ -19629,7 +19629,7 @@ impl_def ssa.ValType.Insts.CoreCmpPartialEqValType : core.cmp.PartialEq
 }
 
 /-- [beamc_core::opt::dualabi::args_proven]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 916:4-931:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.args_proven_loop.body
   (fx : opt.facts.Facts) (gi : Std.Usize) (args : Slice ssa.ValId)
@@ -19716,7 +19716,7 @@ def opt.dualabi.args_proven_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::dualabi::args_proven]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 916:4-931:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.args_proven_loop
   (fx : opt.facts.Facts) (gi : Std.Usize) (args : Slice ssa.ValId)
@@ -19730,7 +19730,7 @@ def opt.dualabi.args_proven_loop
     (ok1, k)
 
 /-- [beamc_core::opt::dualabi::args_proven]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 906:0-933:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[reducible]
 def opt.dualabi.args_proven
   (fx : opt.facts.Facts) (gi : Std.Usize) (args : Slice ssa.ValId)
@@ -19740,7 +19740,7 @@ def opt.dualabi.args_proven
   opt.dualabi.args_proven_loop fx gi args sp orig_pt fbox true 0#usize
 
 /-- [beamc_core::opt::dualabi::float_box_destination]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 863:0-872:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.float_box_destination
   (instr : ssa.SsaInstr) : Result (Option ssa.ValId) := do
   match instr with
@@ -19840,7 +19840,7 @@ def opt.dualabi.float_box_destination
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::opt::dualabi::float_boxed]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 879:4-884:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.float_boxed_loop0.body
   (sp : Slice ssa.ValType) (any : Bool) (k : Std.Usize) :
@@ -19865,7 +19865,7 @@ def opt.dualabi.float_boxed_loop0.body
   else ok (done any)
 
 /-- [beamc_core::opt::dualabi::float_boxed]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 879:4-884:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.float_boxed_loop0
   (sp : Slice ssa.ValType) (any : Bool) (k : Std.Usize) : Result Bool := do
@@ -19874,7 +19874,7 @@ def opt.dualabi.float_boxed_loop0
     (any, k)
 
 /-- [beamc_core::opt::dualabi::float_boxed]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 892:8-900:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.float_boxed_loop1_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize) (out : alloc.vec.Vec Bool)
@@ -19910,7 +19910,7 @@ def opt.dualabi.float_boxed_loop1_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::dualabi::float_boxed]: loop 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 892:8-900:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.float_boxed_loop1_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (out : alloc.vec.Vec Bool) (b : Std.Usize)
@@ -19922,7 +19922,7 @@ def opt.dualabi.float_boxed_loop1_loop0
     (out, i)
 
 /-- [beamc_core::opt::dualabi::float_boxed]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 890:4-902:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.float_boxed_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (out : alloc.vec.Vec Bool) (b : Std.Usize) :
@@ -19937,7 +19937,7 @@ def opt.dualabi.float_boxed_loop1.body
   else ok (done out)
 
 /-- [beamc_core::opt::dualabi::float_boxed]: loop 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 890:4-902:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.float_boxed_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (out : alloc.vec.Vec Bool) (b : Std.Usize) :
@@ -19948,7 +19948,7 @@ def opt.dualabi.float_boxed_loop1
     (out, b)
 
 /-- [beamc_core::opt::dualabi::float_boxed]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 875:0-904:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.float_boxed
   (f : ssa.SsaFunction) (sp : Slice ssa.ValType) :
   Result (alloc.vec.Vec Bool)
@@ -19964,7 +19964,7 @@ def opt.dualabi.float_boxed
   else ok (alloc.vec.Vec.new Bool)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 709:20-736:21 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.redirect_calls_loop0_loop0_loop0.body
   (gi : Std.Usize) (sp : Slice ssa.ValType)
@@ -20115,7 +20115,7 @@ def opt.dualabi.redirect_calls_loop0_loop0_loop0.body
   else ok (done (v, fx, out, nargs))
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 709:20-736:21 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.redirect_calls_loop0_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -20132,7 +20132,7 @@ def opt.dualabi.redirect_calls_loop0_loop0_loop0
     (v, fx, out, nargs, k)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 740:20-766:21 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.redirect_calls_loop0_loop0_loop1.body
   (gi : Std.Usize) (sr : Slice ssa.ValType)
@@ -20282,7 +20282,7 @@ def opt.dualabi.redirect_calls_loop0_loop0_loop1.body
   else ok (done (v, fx, ndsts, boxes))
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop 3:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 740:20-766:21 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.redirect_calls_loop0_loop0_loop1
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -20299,7 +20299,7 @@ def opt.dualabi.redirect_calls_loop0_loop0_loop1
     (v, fx, k, ndsts, boxes)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 774:20-777:21 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.redirect_calls_loop0_loop0_loop2.body
   (boxes : alloc.vec.Vec ssa.SsaInstr) (out : alloc.vec.Vec ssa.SsaInstr)
@@ -20320,7 +20320,7 @@ def opt.dualabi.redirect_calls_loop0_loop0_loop2.body
   else ok (done out)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop 4:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 774:20-777:21 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.redirect_calls_loop0_loop0_loop2
   (out : alloc.vec.Vec ssa.SsaInstr) (boxes : alloc.vec.Vec ssa.SsaInstr)
@@ -20333,7 +20333,7 @@ def opt.dualabi.redirect_calls_loop0_loop0_loop2
     (out, q)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 689:8-785:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.redirect_calls_loop0_loop0.body
   (gi : Std.Usize) (fi : Std.Usize) (wid : Std.Usize) (sp : Slice ssa.ValType)
@@ -20561,7 +20561,7 @@ def opt.dualabi.redirect_calls_loop0_loop0.body
   else ok (done (v, fx, unreach, out))
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 689:8-785:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.redirect_calls_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -20580,7 +20580,7 @@ def opt.dualabi.redirect_calls_loop0_loop0
     (v, fx, unreach, out, i)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 805:16-831:17 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.redirect_calls_loop0_loop1.body
   (gi : Std.Usize) (sp : Slice ssa.ValType)
@@ -20755,7 +20755,7 @@ def opt.dualabi.redirect_calls_loop0_loop1.body
   else ok (done (v, fx, nargs))
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop 5:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 805:16-831:17 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.redirect_calls_loop0_loop1
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -20771,7 +20771,7 @@ def opt.dualabi.redirect_calls_loop0_loop1
     (v, fx, nargs, k)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 685:4-839:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.redirect_calls_loop0.body
   (gi : Std.Usize) (fi : Std.Usize) (wid : Std.Usize) (sp : Slice ssa.ValType)
@@ -20900,7 +20900,7 @@ def opt.dualabi.redirect_calls_loop0.body
   else ok (done (v, fx, unreach))
 
 /-- [beamc_core::opt::dualabi::redirect_calls]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 685:4-839:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.redirect_calls_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -20917,7 +20917,7 @@ def opt.dualabi.redirect_calls_loop0
     (v, fx, unreach, b)
 
 /-- [beamc_core::opt::dualabi::redirect_calls]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 674:0-843:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.redirect_calls
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (gi : Std.Usize)
   (spec : opt.dualabi.Spec) :
@@ -20952,7 +20952,7 @@ def opt.dualabi.redirect_calls
   else ok ({ p with functions := v }, fx1)
 
 /-- [beamc_core::opt::dualabi::record_caller]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 272:0-280:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.record_caller
   (list : alloc.vec.Vec Std.U32) (index : Slice Std.Usize)
   (callee : ssa.FuncId) :
@@ -20975,7 +20975,7 @@ def opt.dualabi.record_caller
   else ok list
 
 /-- [beamc_core::opt::dualabi::record_tail_caller]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 282:0-286:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.record_tail_caller
   (list : alloc.vec.Vec Std.U32) (index : Slice Std.Usize) (term : ssa.SsaTerm)
   :
@@ -20995,7 +20995,7 @@ def opt.dualabi.record_tail_caller
   | ssa.SsaTerm.TailCallBif _ _ _ => ok list
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 301:12-306:13 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.wrapper_callers_loop0_loop0_loop0.body
   (idx : Slice Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -21052,7 +21052,7 @@ def opt.dualabi.wrapper_callers_loop0_loop0_loop0.body
   else ok (done list)
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]: loop 2:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 301:12-306:13 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.wrapper_callers_loop0_loop0_loop0
   (idx : Slice Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
@@ -21065,7 +21065,7 @@ def opt.dualabi.wrapper_callers_loop0_loop0_loop0
     (list, i)
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 299:8-309:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.wrapper_callers_loop0_loop0.body
   (idx : Slice Std.Usize) (g : ssa.SsaFunction) (list : alloc.vec.Vec Std.U32)
@@ -21087,7 +21087,7 @@ def opt.dualabi.wrapper_callers_loop0_loop0.body
   else ok (done list)
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]: loop 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 299:8-309:9 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.wrapper_callers_loop0_loop0
   (idx : Slice Std.Usize) (g : ssa.SsaFunction) (list : alloc.vec.Vec Std.U32)
@@ -21100,7 +21100,7 @@ def opt.dualabi.wrapper_callers_loop0_loop0
     (list, b)
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 295:4-312:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.wrapper_callers_loop0.body
   (v : alloc.vec.Vec ssa.SsaFunction) (idx : Slice Std.Usize) (nf : Std.Usize)
@@ -21122,7 +21122,7 @@ def opt.dualabi.wrapper_callers_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 295:4-312:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.wrapper_callers_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (idx : Slice Std.Usize) (nf : Std.Usize)
@@ -21135,7 +21135,7 @@ def opt.dualabi.wrapper_callers_loop0
     (out, gi)
 
 /-- [beamc_core::opt::dualabi::wrapper_callers]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 291:0-314:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.wrapper_callers
   (p : ssa.SsaProgram) (idx : Slice Std.Usize) :
   Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -21145,7 +21145,7 @@ def opt.dualabi.wrapper_callers
   opt.dualabi.wrapper_callers_loop0 p.functions idx nf out 0#usize
 
 /-- [beamc_core::opt::dualabi::spec_by_wrapper]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 262:4-268:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop_body]
 def opt.dualabi.spec_by_wrapper_loop.body
   (nf : Std.Usize) (specs : Slice opt.dualabi.Spec)
@@ -21171,7 +21171,7 @@ def opt.dualabi.spec_by_wrapper_loop.body
   else ok (done idx)
 
 /-- [beamc_core::opt::dualabi::spec_by_wrapper]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 262:4-268:5 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 @[rust_loop]
 def opt.dualabi.spec_by_wrapper_loop
   (nf : Std.Usize) (specs : Slice opt.dualabi.Spec)
@@ -21183,7 +21183,7 @@ def opt.dualabi.spec_by_wrapper_loop
     (idx, s)
 
 /-- [beamc_core::opt::dualabi::spec_by_wrapper]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 258:0-270:1 -/
+    Source: 'crates/beamc-core/src/opt/dualabi.rs' -/
 def opt.dualabi.spec_by_wrapper
   (nf : Std.Usize) (specs : Slice opt.dualabi.Spec) :
   Result (alloc.vec.Vec Std.Usize)
@@ -21194,7 +21194,7 @@ def opt.dualabi.spec_by_wrapper
   opt.dualabi.spec_by_wrapper_loop nf specs idx 0#usize
 
 /-- [beamc_core::opt::dualabi::redirect_all]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 245:8-251:9
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.dualabi.redirect_all_loop0_loop0.body
@@ -21225,7 +21225,7 @@ def opt.dualabi.redirect_all_loop0_loop0.body
   else ok (done (p, fx))
 
 /-- [beamc_core::opt::dualabi::redirect_all]: loop 1:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 245:8-251:9
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.dualabi.redirect_all_loop0_loop0
@@ -21240,7 +21240,7 @@ def opt.dualabi.redirect_all_loop0_loop0
     (p, fx, s)
 
 /-- [beamc_core::opt::dualabi::redirect_all]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 237:4-253:5
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.dualabi.redirect_all_loop0.body
@@ -21280,7 +21280,7 @@ def opt.dualabi.redirect_all_loop0.body
   else ok (done (p, fx))
 
 /-- [beamc_core::opt::dualabi::redirect_all]: loop 0:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 237:4-253:5
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.dualabi.redirect_all_loop0
@@ -21296,7 +21296,7 @@ def opt.dualabi.redirect_all_loop0
     (p, fx, gi)
 
 /-- [beamc_core::opt::dualabi::redirect_all]:
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 232:0-254:1
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 def opt.dualabi.redirect_all
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (specs : Slice opt.dualabi.Spec)
@@ -21311,7 +21311,7 @@ def opt.dualabi.redirect_all
   opt.dualabi.redirect_all_loop0 p fx specs idx callers nf 0#usize
 
 /-- [beamc_core::opt::escape::{impl core::default::Default for beamc_core::opt::escape::EscapeStats}::default]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 20:29-20:36
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.EscapeStats.Insts.CoreDefaultDefault.default
   : Result opt.escape.EscapeStats := do
@@ -21324,7 +21324,7 @@ def opt.escape.EscapeStats.Insts.CoreDefaultDefault.default
     }
 
 /-- [beamc_core::opt::escape::claim_holds]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 31:4-36:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.claim_holds_loop.body
   (claims : Slice witness.NoEscapeParam) (live : Slice Bool) (f : Std.U32)
@@ -21352,7 +21352,7 @@ def opt.escape.claim_holds_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::escape::claim_holds]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 31:4-36:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.claim_holds_loop
   (claims : Slice witness.NoEscapeParam) (live : Slice Bool) (f : Std.U32)
@@ -21365,7 +21365,7 @@ def opt.escape.claim_holds_loop
     (found, c)
 
 /-- [beamc_core::opt::escape::claim_holds]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 28:0-38:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.claim_holds
   (claims : Slice witness.NoEscapeParam) (live : Slice Bool) (f : Std.U32)
@@ -21375,7 +21375,7 @@ def opt.escape.claim_holds
   opt.escape.claim_holds_loop claims live f k false 0#usize
 
 /-- [beamc_core::opt::escape::build_claim_index]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 65:4-67:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.build_claim_index_loop0.body
@@ -21392,7 +21392,7 @@ def opt.escape.build_claim_index_loop0.body
   else ok (done idx)
 
 /-- [beamc_core::opt::escape::build_claim_index]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 65:4-67:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.build_claim_index_loop0
@@ -21404,7 +21404,7 @@ def opt.escape.build_claim_index_loop0
     idx
 
 /-- [beamc_core::opt::escape::build_claim_index]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 69:4-75:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.build_claim_index_loop1.body
@@ -21435,7 +21435,7 @@ def opt.escape.build_claim_index_loop1.body
   else ok (done idx)
 
 /-- [beamc_core::opt::escape::build_claim_index]: loop 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 69:4-75:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.build_claim_index_loop1
@@ -21449,7 +21449,7 @@ def opt.escape.build_claim_index_loop1
     (idx, c)
 
 /-- [beamc_core::opt::escape::build_claim_index]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 63:0-77:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.build_claim_index
   (claims : Slice witness.NoEscapeParam) (nf : Std.Usize) :
@@ -21461,7 +21461,7 @@ def opt.escape.build_claim_index
   opt.escape.build_claim_index_loop1 claims nf idx 0#usize
 
 /-- [beamc_core::opt::escape::full_claim_index]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 52:4-58:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.full_claim_index_loop.body
@@ -21482,7 +21482,7 @@ def opt.escape.full_claim_index_loop.body
   else ok (done n)
 
 /-- [beamc_core::opt::escape::full_claim_index]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 52:4-58:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.full_claim_index_loop
@@ -21494,7 +21494,7 @@ def opt.escape.full_claim_index_loop
     (n, c)
 
 /-- [beamc_core::opt::escape::full_claim_index]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 49:0-60:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.full_claim_index
   (claims : Slice witness.NoEscapeParam) (nf : Std.Usize) :
@@ -21504,7 +21504,7 @@ def opt.escape.full_claim_index
   opt.escape.build_claim_index claims n
 
 /-- [beamc_core::opt::escape::claim_holds_idx]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 87:4-93:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.claim_holds_idx_loop.body
   (live : Slice Bool) (k : Std.U32)
@@ -21533,7 +21533,7 @@ def opt.escape.claim_holds_idx_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::escape::claim_holds_idx]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 87:4-93:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.claim_holds_idx_loop
   (live : Slice Bool) (k : Std.U32)
@@ -21547,7 +21547,7 @@ def opt.escape.claim_holds_idx_loop
     (j, found)
 
 /-- [beamc_core::opt::escape::claim_holds_idx]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 79:0-95:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.claim_holds_idx
   (idx : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32)))
   (live : Slice Bool) (f : Std.U32) (k : Std.U32) :
@@ -21564,7 +21564,7 @@ def opt.escape.claim_holds_idx
     opt.escape.claim_holds_idx_loop live k bucket 0#usize false
 
 /-- [beamc_core::opt::escape::direct_args_read_only]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 108:4-118:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.direct_args_read_only_loop.body
   (args : Slice ssa.ValId) (v : ssa.ValId) (callee : Std.U32)
@@ -21599,7 +21599,7 @@ def opt.escape.direct_args_read_only_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::escape::direct_args_read_only]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 108:4-118:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.direct_args_read_only_loop
   (args : Slice ssa.ValId) (v : ssa.ValId) (callee : Std.U32)
@@ -21614,7 +21614,7 @@ def opt.escape.direct_args_read_only_loop
     (ok1, k)
 
 /-- [beamc_core::opt::escape::direct_args_read_only]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 97:0-120:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.direct_args_read_only
   (args : Slice ssa.ValId) (v : ssa.ValId) (callee : Std.U32)
@@ -21627,7 +21627,7 @@ def opt.escape.direct_args_read_only
     true 0#usize
 
 /-- [beamc_core::opt::escape::has]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 204:4-209:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.has_loop.body
   (v : Slice ssa.ValId) (x : ssa.ValId) (k : Std.Usize) (f : Bool) :
@@ -21646,7 +21646,7 @@ def opt.escape.has_loop.body
   else ok (done f)
 
 /-- [beamc_core::opt::escape::has]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 204:4-209:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.has_loop
   (v : Slice ssa.ValId) (x : ssa.ValId) (k : Std.Usize) (f : Bool) :
@@ -21657,13 +21657,13 @@ def opt.escape.has_loop
     (k, f)
 
 /-- [beamc_core::opt::escape::has]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 201:0-211:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.has (v : Slice ssa.ValId) (x : ssa.ValId) : Result Bool := do
   opt.escape.has_loop v x 0#usize false
 
 /-- [beamc_core::opt::escape::read_only_instr]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 122:0-142:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.read_only_instr
   (ins : ssa.SsaInstr) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
   (idx : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32))) (indexed : Bool)
@@ -21877,7 +21877,7 @@ def opt.escape.read_only_instr
     ok (¬ b, uses2)
 
 /-- [beamc_core::opt::escape::read_only_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 155:4-160:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.read_only_block_loop.body
   (blk : ssa.SsaBlock) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
@@ -21900,7 +21900,7 @@ def opt.escape.read_only_block_loop.body
   else ok (done (blk.term, uses, ok1))
 
 /-- [beamc_core::opt::escape::read_only_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 155:4-160:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.read_only_block_loop
   (blk : ssa.SsaBlock) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
@@ -21915,7 +21915,7 @@ def opt.escape.read_only_block_loop
     (uses, ok1, i)
 
 /-- [beamc_core::opt::escape::read_only_block]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 144:0-164:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.read_only_block
   (blk : ssa.SsaBlock) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
   (idx : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32))) (indexed : Bool)
@@ -21933,7 +21933,7 @@ def opt.escape.read_only_block
   ok (ok1 && (¬ b), uses3)
 
 /-- [beamc_core::opt::escape::read_only_uses_with]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 177:4-182:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.read_only_uses_with_loop.body
   (f : ssa.SsaFunction) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
@@ -21955,7 +21955,7 @@ def opt.escape.read_only_uses_with_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::escape::read_only_uses_with]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 177:4-182:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.read_only_uses_with_loop
   (f : ssa.SsaFunction) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
@@ -21970,7 +21970,7 @@ def opt.escape.read_only_uses_with_loop
     (ok1, uses, b)
 
 /-- [beamc_core::opt::escape::read_only_uses_with]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 166:0-184:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.read_only_uses_with
   (f : ssa.SsaFunction) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
@@ -21982,7 +21982,7 @@ def opt.escape.read_only_uses_with
     (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::escape::read_only_uses]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 187:0-189:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.read_only_uses
   (f : ssa.SsaFunction) (v : ssa.ValId) (claims : Slice witness.NoEscapeParam)
@@ -21993,7 +21993,7 @@ def opt.escape.read_only_uses
     (Std.U32 × Std.U32))) false live
 
 /-- [beamc_core::opt::escape::read_only_uses_idx]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 192:0-199:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.read_only_uses_idx
   (f : ssa.SsaFunction) (v : ssa.ValId)
@@ -22005,7 +22005,7 @@ def opt.escape.read_only_uses_idx
   opt.escape.read_only_uses_with f v s idx true live
 
 /-- [beamc_core::opt::escape::prune_live_claim]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 442:0-466:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.prune_live_claim
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
   (idx : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32)))
@@ -22051,7 +22051,7 @@ def opt.escape.prune_live_claim
   else ok (false, live)
 
 /-- [beamc_core::opt::escape::prune_live_round]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 476:4-479:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.prune_live_round_loop.body
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22071,7 +22071,7 @@ def opt.escape.prune_live_round_loop.body
   else ok (done (changed, live))
 
 /-- [beamc_core::opt::escape::prune_live_round]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 476:4-479:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.prune_live_round_loop
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22085,7 +22085,7 @@ def opt.escape.prune_live_round_loop
     (live, changed, c)
 
 /-- [beamc_core::opt::escape::prune_live_round]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 468:0-481:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.prune_live_round
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22096,7 +22096,7 @@ def opt.escape.prune_live_round
   opt.escape.prune_live_round_loop p claims idx live false 0#usize
 
 /-- [beamc_core::opt::escape::close_live_claims]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 492:4-494:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.close_live_claims_loop.body
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22111,7 +22111,7 @@ def opt.escape.close_live_claims_loop.body
   else ok (done live)
 
 /-- [beamc_core::opt::escape::close_live_claims]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 492:4-494:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.close_live_claims_loop
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22125,7 +22125,7 @@ def opt.escape.close_live_claims_loop
     (live, changed)
 
 /-- [beamc_core::opt::escape::close_live_claims]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 485:0-496:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.close_live_claims
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22136,7 +22136,7 @@ def opt.escape.close_live_claims
   opt.escape.close_live_claims_loop p claims idx live true
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::enqueue_live_claim]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 417:4-429:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.NoescapeRun.enqueue_live_claim
   (self : opt.escape.NoescapeRun) (claim : Std.U32) :
   Result opt.escape.NoescapeRun
@@ -22177,7 +22177,7 @@ def opt.escape.NoescapeRun.enqueue_live_claim
   else ok self
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::recheck_caller]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 410:8-414:9 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.NoescapeRun.recheck_caller_loop.body
   (caller : Std.Usize) (self : opt.escape.NoescapeRun) (k : Std.Usize) :
@@ -22203,7 +22203,7 @@ def opt.escape.NoescapeRun.recheck_caller_loop.body
       self.head, self.tail, self.dirty))
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::recheck_caller]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 410:8-414:9 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.NoescapeRun.recheck_caller_loop
   (self : opt.escape.NoescapeRun) (caller : Std.Usize) (k : Std.Usize) :
@@ -22218,7 +22218,7 @@ def opt.escape.NoescapeRun.recheck_caller_loop
     (self, k)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::recheck_caller]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 402:4-415:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.NoescapeRun.recheck_caller
   (self : opt.escape.NoescapeRun) (caller : Std.Usize) :
   Result opt.escape.NoescapeRun
@@ -22253,7 +22253,7 @@ def opt.escape.NoescapeRun.recheck_caller
       }
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::recheck_callers]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 395:8-399:9 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.NoescapeRun.recheck_callers_loop.body
   (fi : Std.Usize) (self : opt.escape.NoescapeRun) (j : Std.Usize) :
@@ -22279,7 +22279,7 @@ def opt.escape.NoescapeRun.recheck_callers_loop.body
       self.head, self.tail, self.dirty))
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::recheck_callers]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 395:8-399:9 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.NoescapeRun.recheck_callers_loop
   (self : opt.escape.NoescapeRun) (fi : Std.Usize) (j : Std.Usize) :
@@ -22294,7 +22294,7 @@ def opt.escape.NoescapeRun.recheck_callers_loop
     (self, j)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::recheck_callers]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 390:4-400:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.NoescapeRun.recheck_callers
   (self : opt.escape.NoescapeRun) (fi : Std.Usize) :
   Result opt.escape.NoescapeRun
@@ -22318,7 +22318,7 @@ def opt.escape.NoescapeRun.recheck_callers
       }
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::step]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 357:4-388:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.NoescapeRun.step
   (self : opt.escape.NoescapeRun) (p : ssa.SsaProgram)
@@ -22429,7 +22429,7 @@ def opt.escape.NoescapeRun.step
       ok (true, { self with queued := v, head := i1 })
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::finish]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 434:8-436:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.NoescapeRun.finish_loop.body
@@ -22444,7 +22444,7 @@ def opt.escape.NoescapeRun.finish_loop.body
   else ok (done self)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::finish]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 434:8-436:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.NoescapeRun.finish_loop
@@ -22458,7 +22458,7 @@ def opt.escape.NoescapeRun.finish_loop
     (self, more)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::finish]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 432:4-438:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.NoescapeRun.finish
   (self : opt.escape.NoescapeRun) (p : ssa.SsaProgram)
@@ -22469,7 +22469,7 @@ def opt.escape.NoescapeRun.finish
   opt.escape.close_live_claims p claims self1.idx self1.live
 
 /-- [beamc_core::opt::escape::add_callers]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 522:4-531:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.add_callers_loop.body
   (callees : Slice Std.U32) (caller : Std.Usize)
@@ -22514,7 +22514,7 @@ def opt.escape.add_callers_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::escape::add_callers]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 522:4-531:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.add_callers_loop
   (out : Slice (alloc.vec.Vec Std.U32)) (callees : Slice Std.U32)
@@ -22526,7 +22526,7 @@ def opt.escape.add_callers_loop
     (out, k)
 
 /-- [beamc_core::opt::escape::add_callers]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 520:0-532:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.add_callers
   (out : Slice (alloc.vec.Vec Std.U32)) (callees : Slice Std.U32)
@@ -22536,7 +22536,7 @@ def opt.escape.add_callers
   opt.escape.add_callers_loop out callees caller 0#usize
 
 /-- [beamc_core::opt::escape::add_call_target]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 274:0-279:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.add_call_target
   (ins : ssa.SsaInstr) (list : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -22576,7 +22576,7 @@ def opt.escape.add_call_target
   | ssa.SsaInstr.Prim _ _ _ _ => ok list
 
 /-- [beamc_core::opt::escape::block_call_targets]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 267:4-270:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.block_call_targets_loop.body
   (blk : ssa.SsaBlock) (list : alloc.vec.Vec Std.U32) (i : Std.Usize) :
@@ -22595,7 +22595,7 @@ def opt.escape.block_call_targets_loop.body
   else ok (done list)
 
 /-- [beamc_core::opt::escape::block_call_targets]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 267:4-270:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.block_call_targets_loop
   (blk : ssa.SsaBlock) (list : alloc.vec.Vec Std.U32) (i : Std.Usize) :
@@ -22606,7 +22606,7 @@ def opt.escape.block_call_targets_loop
     (list, i)
 
 /-- [beamc_core::opt::escape::block_call_targets]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 265:0-272:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.block_call_targets
   (blk : ssa.SsaBlock) (list : alloc.vec.Vec Std.U32) :
@@ -22615,7 +22615,7 @@ def opt.escape.block_call_targets
   opt.escape.block_call_targets_loop blk list 0#usize
 
 /-- [beamc_core::opt::escape::call_targets]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 255:4-258:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.call_targets_loop.body
@@ -22635,7 +22635,7 @@ def opt.escape.call_targets_loop.body
   else ok (done list)
 
 /-- [beamc_core::opt::escape::call_targets]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 255:4-258:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.call_targets_loop
@@ -22647,7 +22647,7 @@ def opt.escape.call_targets_loop
     (list, b)
 
 /-- [beamc_core::opt::escape::call_targets]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 251:0-263:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.call_targets
   (p : ssa.SsaProgram) (fi : Std.Usize) : Result opt.escape.CallTargets := do
@@ -22660,7 +22660,7 @@ def opt.escape.call_targets
   ok { fi := i, list }
 
 /-- [beamc_core::opt::escape::callers_from_targets]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 504:4-506:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.callers_from_targets_loop0.body
   (nf : Std.Usize) (out : alloc.vec.Vec (alloc.vec.Vec Std.U32)) :
@@ -22675,7 +22675,7 @@ def opt.escape.callers_from_targets_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::escape::callers_from_targets]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 504:4-506:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.callers_from_targets_loop0
   (nf : Std.Usize) (out : alloc.vec.Vec (alloc.vec.Vec Std.U32)) :
@@ -22686,7 +22686,7 @@ def opt.escape.callers_from_targets_loop0
     out
 
 /-- [beamc_core::opt::escape::callers_from_targets]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 508:4-516:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.callers_from_targets_loop1.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -22751,7 +22751,7 @@ def opt.escape.callers_from_targets_loop1.body
   else ok (done out)
 
 /-- [beamc_core::opt::escape::callers_from_targets]: loop 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 508:4-516:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.callers_from_targets_loop1
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -22768,7 +22768,7 @@ def opt.escape.callers_from_targets_loop1
     (out, gi)
 
 /-- [beamc_core::opt::escape::callers_from_targets]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 501:0-518:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.callers_from_targets
   (p : ssa.SsaProgram) (calls : alloc.vec.Vec opt.escape.CallTargets) :
   Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -22781,7 +22781,7 @@ def opt.escape.callers_from_targets
     p.literals p.on_load p.records calls nf out 0#usize
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::with_calls]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 298:8-306:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.NoescapeRun.with_calls_loop0.body
@@ -22824,7 +22824,7 @@ def opt.escape.NoescapeRun.with_calls_loop0.body
   else ok (done (p, live))
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::with_calls]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 298:8-306:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.NoescapeRun.with_calls_loop0
@@ -22838,7 +22838,7 @@ def opt.escape.NoescapeRun.with_calls_loop0
     (live, c)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::with_calls]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 322:8-326:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.NoescapeRun.with_calls_loop1.body
@@ -22861,7 +22861,7 @@ def opt.escape.NoescapeRun.with_calls_loop1.body
   else ok (done (work, tail))
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::with_calls]: loop 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 322:8-326:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.NoescapeRun.with_calls_loop1
@@ -22875,7 +22875,7 @@ def opt.escape.NoescapeRun.with_calls_loop1
     (c, work, tail)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::with_calls]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 295:4-339:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.NoescapeRun.with_calls
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam)
@@ -22912,7 +22912,7 @@ def opt.escape.NoescapeRun.with_calls
     }
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::new]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 286:8-289:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.NoescapeRun.new_loop.body
@@ -22942,7 +22942,7 @@ def opt.escape.NoescapeRun.new_loop.body
   else ok (done calls)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::new]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 286:8-289:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.NoescapeRun.new_loop
@@ -22959,7 +22959,7 @@ def opt.escape.NoescapeRun.new_loop
     (calls, fi)
 
 /-- [beamc_core::opt::escape::{beamc_core::opt::escape::NoescapeRun}::new]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 282:4-291:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.NoescapeRun.new
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam) :
@@ -22973,7 +22973,7 @@ def opt.escape.NoescapeRun.new
   opt.escape.NoescapeRun.with_calls p claims calls1
 
 /-- [beamc_core::opt::escape::verify_noescape]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 214:0-216:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.verify_noescape
   (p : ssa.SsaProgram) (claims : Slice witness.NoEscapeParam) :
@@ -22983,7 +22983,7 @@ def opt.escape.verify_noescape
   opt.escape.NoescapeRun.finish nr p claims
 
 /-- [beamc_core::opt::escape::count_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 536:4-541:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.count_uses_loop.body
   (uses : Slice ssa.ValId) (v : ssa.ValId) (n : Std.U32) (k : Std.Usize) :
@@ -23002,7 +23002,7 @@ def opt.escape.count_uses_loop.body
   else ok (done n)
 
 /-- [beamc_core::opt::escape::count_uses]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 536:4-541:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.count_uses_loop
   (uses : Slice ssa.ValId) (v : ssa.ValId) (n : Std.U32) (k : Std.Usize) :
@@ -23013,14 +23013,14 @@ def opt.escape.count_uses_loop
     (n, k)
 
 /-- [beamc_core::opt::escape::count_uses]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 534:0-543:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.count_uses
   (uses : Slice ssa.ValId) (v : ssa.ValId) (n : Std.U32) : Result Std.U32 := do
   opt.escape.count_uses_loop uses v n 0#usize
 
 /-- [beamc_core::opt::escape::block_use_count]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 547:4-552:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.block_use_count_loop.body
   (blk : ssa.SsaBlock) (v : ssa.ValId) (n : Std.U32)
@@ -23044,7 +23044,7 @@ def opt.escape.block_use_count_loop.body
   else ok (done (blk.term, n, uses))
 
 /-- [beamc_core::opt::escape::block_use_count]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 547:4-552:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.block_use_count_loop
   (blk : ssa.SsaBlock) (v : ssa.ValId) (n : Std.U32)
@@ -23057,7 +23057,7 @@ def opt.escape.block_use_count_loop
     (n, uses, i)
 
 /-- [beamc_core::opt::escape::block_use_count]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 545:0-556:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.block_use_count
   (blk : ssa.SsaBlock) (v : ssa.ValId) (n : Std.U32)
   (uses : alloc.vec.Vec ssa.ValId) :
@@ -23072,7 +23072,7 @@ def opt.escape.block_use_count
   ok (i, uses3)
 
 /-- [beamc_core::opt::escape::use_count]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 562:4-565:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.use_count_loop.body
   (f : ssa.SsaFunction) (v : ssa.ValId) (n : Std.U32)
@@ -23092,7 +23092,7 @@ def opt.escape.use_count_loop.body
   else ok (done n)
 
 /-- [beamc_core::opt::escape::use_count]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 562:4-565:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.use_count_loop
   (f : ssa.SsaFunction) (v : ssa.ValId) (n : Std.U32)
@@ -23104,14 +23104,14 @@ def opt.escape.use_count_loop
     (n, uses, b)
 
 /-- [beamc_core::opt::escape::use_count]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 558:0-567:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.use_count
   (f : ssa.SsaFunction) (v : ssa.ValId) : Result Std.U32 := do
   opt.escape.use_count_loop f v 0#u32 (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::escape::is_immediate]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 569:0-582:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.is_immediate
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (fx : opt.facts.Facts)
   (fi : Std.Usize) (v : ssa.ValId) :
@@ -23272,7 +23272,7 @@ def opt.escape.is_immediate
     | opt.cfg.DefSite.Multi => ok false
 
 /-- [beamc_core::opt::escape::send_result]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 584:0-589:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.send_result
   (ins : ssa.SsaInstr) (msg : ssa.ValId) (previous : Option ssa.ValId) :
   Result (Option ssa.ValId)
@@ -23316,7 +23316,7 @@ def opt.escape.send_result
   | ssa.SsaInstr.Prim _ _ _ _ => ok previous
 
 /-- [beamc_core::opt::escape::block_send_result]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 593:4-596:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.block_send_result_loop.body
   (blk : ssa.SsaBlock) (msg : ssa.ValId) (result : Option ssa.ValId)
@@ -23335,7 +23335,7 @@ def opt.escape.block_send_result_loop.body
   else ok (done result)
 
 /-- [beamc_core::opt::escape::block_send_result]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 593:4-596:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.block_send_result_loop
   (blk : ssa.SsaBlock) (msg : ssa.ValId) (result : Option ssa.ValId)
@@ -23348,7 +23348,7 @@ def opt.escape.block_send_result_loop
     (result, i)
 
 /-- [beamc_core::opt::escape::block_send_result]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 591:0-598:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.block_send_result
   (blk : ssa.SsaBlock) (msg : ssa.ValId) (result : Option ssa.ValId) :
@@ -23357,7 +23357,7 @@ def opt.escape.block_send_result
   opt.escape.block_send_result_loop blk msg result 0#usize
 
 /-- [beamc_core::opt::escape::unused_send_result]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 604:4-607:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.unused_send_result_loop.body
   (f : ssa.SsaFunction) (msg : ssa.ValId) (result : Option ssa.ValId)
@@ -23381,7 +23381,7 @@ def opt.escape.unused_send_result_loop.body
       f.ret_types, f.blocks, f.val_types, result))
 
 /-- [beamc_core::opt::escape::unused_send_result]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 604:4-607:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.unused_send_result_loop
   (f : ssa.SsaFunction) (msg : ssa.ValId) (result : Option ssa.ValId)
@@ -23397,7 +23397,7 @@ def opt.escape.unused_send_result_loop
     (result, b)
 
 /-- [beamc_core::opt::escape::unused_send_result]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 601:0-612:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.unused_send_result
   (f : ssa.SsaFunction) (msg : ssa.ValId) : Result Bool := do
   let (fi, i, i1, i2, cc, v, v1, v2, v3, result) ←
@@ -23421,7 +23421,7 @@ def opt.escape.unused_send_result
     ok (i3 = 0#u32)
 
 /-- [beamc_core::opt::escape::add_tree_child]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 614:0-625:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.add_tree_child
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (fx : opt.facts.Facts)
   (fi : Std.Usize) (child : ssa.ValId) (work : alloc.vec.Vec ssa.ValId) :
@@ -23433,7 +23433,7 @@ def opt.escape.add_tree_child
   else alloc.vec.Vec.push work child
 
 /-- [beamc_core::opt::escape::add_tree_children]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 641:12-644:13 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.add_tree_children_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -23469,7 +23469,7 @@ def opt.escape.add_tree_children_loop.body
   else ok (done work)
 
 /-- [beamc_core::opt::escape::add_tree_children]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 641:12-644:13 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.add_tree_children_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -23486,7 +23486,7 @@ def opt.escape.add_tree_children_loop
     (work, k)
 
 /-- [beamc_core::opt::escape::add_tree_children]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 627:0-654:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.add_tree_children
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (fx : opt.facts.Facts)
   (fi : Std.Usize) (v : ssa.ValId) (work : alloc.vec.Vec ssa.ValId) :
@@ -23553,7 +23553,7 @@ def opt.escape.add_tree_children
   | opt.cfg.DefSite.Multi => ok (false, work)
 
 /-- [beamc_core::opt::escape::unique_tree]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 662:4-670:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.unique_tree_loop.body
@@ -23586,7 +23586,7 @@ def opt.escape.unique_tree_loop.body
   else ok (done (f, work, cur, ok1))
 
 /-- [beamc_core::opt::escape::unique_tree]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 662:4-670:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.unique_tree_loop
@@ -23601,7 +23601,7 @@ def opt.escape.unique_tree_loop
     (work, cur, ok1)
 
 /-- [beamc_core::opt::escape::unique_tree]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 657:0-672:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.unique_tree
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (fx : opt.facts.Facts)
@@ -23620,7 +23620,7 @@ def opt.escape.unique_tree
   else ok false
 
 /-- [beamc_core::opt::escape::heap_tuple]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 674:0-693:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.heap_tuple
   (f : ssa.SsaFunction) (site : opt.cfg.DefSite)
   (forbidden_elem : Option ssa.ValId) :
@@ -23687,7 +23687,7 @@ def opt.escape.heap_tuple
   | opt.cfg.DefSite.Multi => ok none
 
 /-- [beamc_core::opt::escape::reuse_use_allowed]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 695:0-714:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.reuse_use_allowed
   (ins : ssa.SsaInstr) (dead_src : ssa.ValId) (b : Std.Usize) (i : Std.Usize)
   (rb : Std.U32) (ri : Std.U32) (uses : alloc.vec.Vec ssa.ValId) :
@@ -23744,7 +23744,7 @@ def opt.escape.reuse_use_allowed
   else ok (true, uses2)
 
 /-- [beamc_core::opt::escape::reuse_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 726:4-731:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.reuse_block_loop.body
   (blk : ssa.SsaBlock) (dead_src : ssa.ValId) (b : Std.Usize) (rb : Std.U32)
@@ -23766,7 +23766,7 @@ def opt.escape.reuse_block_loop.body
   else ok (done (blk.term, uses, ok1))
 
 /-- [beamc_core::opt::escape::reuse_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 726:4-731:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.reuse_block_loop
   (blk : ssa.SsaBlock) (dead_src : ssa.ValId) (b : Std.Usize) (rb : Std.U32)
@@ -23780,7 +23780,7 @@ def opt.escape.reuse_block_loop
     (uses, ok1, i)
 
 /-- [beamc_core::opt::escape::reuse_block]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 716:0-735:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.reuse_block
   (blk : ssa.SsaBlock) (dead_src : ssa.ValId) (b : Std.Usize) (rb : Std.U32)
   (ri : Std.U32) (uses : alloc.vec.Vec ssa.ValId) :
@@ -23796,7 +23796,7 @@ def opt.escape.reuse_block
   ok (ok1 && (¬ b1), uses3)
 
 /-- [beamc_core::opt::escape::reuse_reads]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 742:4-747:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.reuse_reads_loop.body
   (f : ssa.SsaFunction) (dead_src : ssa.ValId) (rb : Std.U32) (ri : Std.U32)
@@ -23815,7 +23815,7 @@ def opt.escape.reuse_reads_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::escape::reuse_reads]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 742:4-747:5 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.reuse_reads_loop
   (f : ssa.SsaFunction) (dead_src : ssa.ValId) (rb : Std.U32) (ri : Std.U32)
@@ -23828,7 +23828,7 @@ def opt.escape.reuse_reads_loop
     (ok1, uses, b)
 
 /-- [beamc_core::opt::escape::reuse_reads]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 737:0-749:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[reducible]
 def opt.escape.reuse_reads
   (f : ssa.SsaFunction) (dead_src : ssa.ValId) (rb : Std.U32) (ri : Std.U32) :
@@ -23838,7 +23838,7 @@ def opt.escape.reuse_reads
     ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::escape::reuse_ok]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 752:0-766:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.reuse_ok
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (val : ssa.ValId)
@@ -23884,7 +23884,7 @@ def opt.escape.reuse_ok
                 else opt.escape.reuse_reads f dead_src rb ri
 
 /-- [beamc_core::opt::escape::sends_message]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 779:0-784:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.sends_message
   (ins : ssa.SsaInstr) (val : ssa.ValId) : Result Bool := do
   match ins with
@@ -23928,7 +23928,7 @@ def opt.escape.sends_message
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::escape::last_send_in_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 788:4-795:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.last_send_in_block_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (val : ssa.ValId) (i : Std.Usize) :
@@ -23947,7 +23947,7 @@ def opt.escape.last_send_in_block_loop.body
   else ok (done none)
 
 /-- [beamc_core::opt::escape::last_send_in_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 788:4-795:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.last_send_in_block_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (val : ssa.ValId) (i : Std.Usize) :
@@ -23958,14 +23958,14 @@ def opt.escape.last_send_in_block_loop
     i
 
 /-- [beamc_core::opt::escape::last_send_in_block]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 786:0-795:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.last_send_in_block
   (blk : ssa.SsaBlock) (val : ssa.ValId) : Result (Option Std.Usize) := do
   let i := alloc.vec.Vec.len blk.instrs
   opt.escape.last_send_in_block_loop blk.instrs val i
 
 /-- [beamc_core::opt::escape::last_send]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 799:4-806:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop_body]
 def opt.escape.last_send_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (val : ssa.ValId) (b : Std.Usize) :
@@ -23984,7 +23984,7 @@ def opt.escape.last_send_loop.body
   else ok (done none)
 
 /-- [beamc_core::opt::escape::last_send]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 799:4-806:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 @[rust_loop]
 def opt.escape.last_send_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (val : ssa.ValId) (b : Std.Usize) :
@@ -23995,7 +23995,7 @@ def opt.escape.last_send_loop
     b
 
 /-- [beamc_core::opt::escape::last_send]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 797:0-806:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.last_send
   (f : ssa.SsaFunction) (val : ssa.ValId) :
   Result (Option (Std.Usize × Std.Usize))
@@ -24004,7 +24004,7 @@ def opt.escape.last_send
   opt.escape.last_send_loop f.blocks val b
 
 /-- [beamc_core::opt::escape::apply_with_live]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 819:4-870:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.apply_with_live_loop.body
@@ -24244,7 +24244,7 @@ def opt.escape.apply_with_live_loop.body
   else ok (done (v, st))
 
 /-- [beamc_core::opt::escape::apply_with_live]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 819:4-870:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.apply_with_live_loop
@@ -24260,7 +24260,7 @@ def opt.escape.apply_with_live_loop
     (v, st, h)
 
 /-- [beamc_core::opt::escape::apply_with_live]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 809:0-872:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.apply_with_live
   (p : ssa.SsaProgram) (fx : opt.facts.Facts)
@@ -24276,7 +24276,7 @@ def opt.escape.apply_with_live
   ok (st1, { p with functions := v })
 
 /-- [beamc_core::opt::escape::apply]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 769:0-777:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.apply
   (p : ssa.SsaProgram) (fx : opt.facts.Facts)
@@ -24289,7 +24289,7 @@ def opt.escape.apply
   opt.escape.apply_with_live p fx hints claims s
 
 /-- [beamc_core::opt::escape::invalid_escape_flag]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 890:0-913:1 -/
+    Source: 'crates/beamc-core/src/opt/escape.rs' -/
 def opt.escape.invalid_escape_flag
   (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (defs : Slice opt.cfg.DefSite)
   (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -24344,7 +24344,7 @@ def opt.escape.invalid_escape_flag
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::escape::sanitize_function_flags]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 930:8-940:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.sanitize_function_flags_loop0_loop0.body
@@ -24437,7 +24437,7 @@ def opt.escape.sanitize_function_flags_loop0_loop0.body
   else ok (done (v3, cleared))
 
 /-- [beamc_core::opt::escape::sanitize_function_flags]: loop 1:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 930:8-940:9
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.sanitize_function_flags_loop0_loop0
@@ -24457,7 +24457,7 @@ def opt.escape.sanitize_function_flags_loop0_loop0
     (v2, cleared, i3)
 
 /-- [beamc_core::opt::escape::sanitize_function_flags]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 928:4-942:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.sanitize_function_flags_loop0.body
@@ -24484,7 +24484,7 @@ def opt.escape.sanitize_function_flags_loop0.body
       f.ret_types, f.blocks, f.val_types, cleared))
 
 /-- [beamc_core::opt::escape::sanitize_function_flags]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 928:4-942:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.sanitize_function_flags_loop0
@@ -24502,7 +24502,7 @@ def opt.escape.sanitize_function_flags_loop0
     (f, cleared, b)
 
 /-- [beamc_core::opt::escape::sanitize_function_flags]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 918:0-944:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.sanitize_function_flags
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -24528,7 +24528,7 @@ def opt.escape.sanitize_function_flags
     })
 
 /-- [beamc_core::opt::escape::sanitize_flags]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 883:4-886:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.escape.sanitize_flags_loop.body
@@ -24553,7 +24553,7 @@ def opt.escape.sanitize_flags_loop.body
   else ok (done (v, cleared))
 
 /-- [beamc_core::opt::escape::sanitize_flags]: loop 0:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 883:4-886:5
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.escape.sanitize_flags_loop
@@ -24569,7 +24569,7 @@ def opt.escape.sanitize_flags_loop
     (v, cleared, fi)
 
 /-- [beamc_core::opt::escape::sanitize_flags]:
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 878:0-888:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 def opt.escape.sanitize_flags
   (p : ssa.SsaProgram) (fx : opt.facts.Facts)
@@ -24584,7 +24584,7 @@ def opt.escape.sanitize_flags
   ok (cleared, { p with functions := v })
 
 /-- [beamc_core::opt::facts::well_formed]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 34:0-39:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.well_formed (a : witness.ValFact) : Result Bool := do
   match a with
@@ -24605,7 +24605,7 @@ def opt.facts.well_formed (a : witness.ValFact) : Result Bool := do
   | witness.ValFact.Float => ok true
 
 /-- [beamc_core::opt::facts::join]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 63:0-86:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.join
   (a : witness.ValFact) (b : witness.ValFact) : Result witness.ValFact := do
@@ -24657,7 +24657,7 @@ def opt.facts.join
       | witness.ValFact.Float => ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::threshold_above]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 125:4-130:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.threshold_above_loop.body
   (x : Std.I64) (t : Slice Std.I64) (best : Std.I64) (k : Std.Usize) :
@@ -24678,7 +24678,7 @@ def opt.facts.threshold_above_loop.body
   else ok (done best)
 
 /-- [beamc_core::opt::facts::threshold_above]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 125:4-130:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.threshold_above_loop
   (x : Std.I64) (t : Slice Std.I64) (best : Std.I64) (k : Std.Usize) :
@@ -24689,14 +24689,14 @@ def opt.facts.threshold_above_loop
     (best, k)
 
 /-- [beamc_core::opt::facts::threshold_above]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 122:0-132:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.threshold_above
   (x : Std.I64) (t : Slice Std.I64) : Result Std.I64 := do
   let best ← opt.facts.FIX_MAX
   opt.facts.threshold_above_loop x t best 0#usize
 
 /-- [beamc_core::opt::facts::threshold_below]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 113:4-118:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.threshold_below_loop.body
   (x : Std.I64) (t : Slice Std.I64) (best : Std.I64) (k : Std.Usize) :
@@ -24717,7 +24717,7 @@ def opt.facts.threshold_below_loop.body
   else ok (done best)
 
 /-- [beamc_core::opt::facts::threshold_below]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 113:4-118:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.threshold_below_loop
   (x : Std.I64) (t : Slice Std.I64) (best : Std.I64) (k : Std.Usize) :
@@ -24728,14 +24728,14 @@ def opt.facts.threshold_below_loop
     (best, k)
 
 /-- [beamc_core::opt::facts::threshold_below]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 110:0-120:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.threshold_below
   (x : Std.I64) (t : Slice Std.I64) : Result Std.I64 := do
   let best ← opt.facts.FIX_MIN
   opt.facts.threshold_below_loop x t best 0#usize
 
 /-- [beamc_core::opt::facts::widen]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 90:0-108:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.widen
   (old : witness.ValFact) (new : witness.ValFact) (thresholds : Slice Std.I64)
@@ -24770,7 +24770,7 @@ def opt.facts.widen
   | witness.ValFact.Float => ok j
 
 /-- [beamc_core::opt::facts::singleton_int]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 141:0-152:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.singleton_int
   (a : witness.ValFact) : Result (Option Std.I64) := do
@@ -24786,7 +24786,7 @@ def opt.facts.singleton_int
   | witness.ValFact.Float => ok none
 
 /-- [beamc_core::opt::facts::small]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 155:0-161:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.small
   (lo : Std.I64) (hi : Std.I64) : Result (Option witness.ValFact) := do
   let i ← opt.facts.FIX_MIN
@@ -24802,7 +24802,7 @@ def opt.facts.small
   else ok none
 
 /-- [beamc_core::opt::facts::arith_interval]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 188:16-196:17
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.arith_interval_loop.body
@@ -24823,7 +24823,7 @@ def opt.facts.arith_interval_loop.body
   else ok (done (lo, hi))
 
 /-- [beamc_core::opt::facts::arith_interval]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 188:16-196:17
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.arith_interval_loop
@@ -24835,7 +24835,7 @@ def opt.facts.arith_interval_loop
     (lo, hi, k)
 
 /-- [beamc_core::opt::facts::arith_interval]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 165:0-202:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.arith_interval
   (op : Std.U8) (a : (Std.I64 × Std.I64)) (b : (Std.I64 × Std.I64)) :
@@ -24891,7 +24891,7 @@ def opt.facts.arith_interval
               ok (some (lo, hi))
 
 /-- [beamc_core::opt::facts::arith_proven_small]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 206:0-214:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.arith_proven_small
   (op : Std.U8) (l : witness.ValFact) (r : witness.ValFact) :
@@ -24912,7 +24912,7 @@ def opt.facts.arith_proven_small
                   opt.facts.small lo hi
 
 /-- [beamc_core::opt::facts::arith_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 216:0-241:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.arith_fact
   (op : Std.U8) (l : witness.ValFact) (r : witness.ValFact)
   (checked_term : Bool) :
@@ -24952,7 +24952,7 @@ def opt.facts.arith_fact
   | some f => ok f
 
 /-- [beamc_core::opt::facts::div_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 243:0-267:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.div_fact
   (l : witness.ValFact) (r : witness.ValFact) : Result witness.ValFact := do
   let o ← opt.facts.int_range l
@@ -25031,7 +25031,7 @@ def opt.facts.div_fact
         else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::rem_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 269:0-297:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.rem_fact
   (l : witness.ValFact) (r : witness.ValFact) : Result witness.ValFact := do
   let o ← opt.facts.int_range l
@@ -25069,7 +25069,7 @@ def opt.facts.rem_fact
       else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::bool_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 299:0-307:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.bool_fact (v : Std.U8) : Result witness.ValFact := do
   if v = 1#u8
   then ok (witness.ValFact.Atom abi.ATOM_TRUE)
@@ -25079,7 +25079,7 @@ def opt.facts.bool_fact (v : Std.U8) : Result witness.ValFact := do
     else ok witness.ValFact.Boolean
 
 /-- [beamc_core::opt::facts::mask_above]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 311:4-313:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.mask_above_loop.body
   (hi : Std.I64) (m : Std.I64) : Result (ControlFlow Std.I64 Std.I64) := do
@@ -25090,7 +25090,7 @@ def opt.facts.mask_above_loop.body
   else ok (done m)
 
 /-- [beamc_core::opt::facts::mask_above]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 311:4-313:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.mask_above_loop
   (hi : Std.I64) (m : Std.I64) : Result Std.I64 := do
@@ -25099,13 +25099,13 @@ def opt.facts.mask_above_loop
     m
 
 /-- [beamc_core::opt::facts::mask_above]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 309:0-315:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[reducible]
 def opt.facts.mask_above (hi : Std.I64) : Result Std.I64 := do
   opt.facts.mask_above_loop hi 0#i64
 
 /-- [beamc_core::opt::facts::bit_binary_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 319:0-371:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.bit_binary_fact
   (op : Std.U8) (l : witness.ValFact) (r : witness.ValFact) :
@@ -25235,7 +25235,7 @@ def opt.facts.bit_binary_fact
           else opt.facts.FIX_RANGE
 
 /-- [beamc_core::opt::facts::bnot_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 374:0-382:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.bnot_fact (x : witness.ValFact) : Result witness.ValFact := do
   let o ← opt.facts.int_range x
@@ -25250,7 +25250,7 @@ def opt.facts.bnot_fact (x : witness.ValFact) : Result witness.ValFact := do
     ok (witness.ValFact.SmallInt i1 i3)
 
 /-- [beamc_core::opt::facts::shift_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 386:0-434:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.shift_fact
   (x : witness.ValFact) (k : witness.ValFact) (is_left : Bool) :
@@ -25336,7 +25336,7 @@ def opt.facts.shift_fact
       else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::decide_lt]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 437:0-450:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.decide_lt
   (l : witness.ValFact) (r : witness.ValFact) : Result Std.U8 := do
@@ -25357,7 +25357,7 @@ def opt.facts.decide_lt
            else ok 2#u8
 
 /-- [beamc_core::opt::facts::decide_eq]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 452:0-494:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.decide_eq
   (l : witness.ValFact) (r : witness.ValFact) : Result Std.U8 := do
@@ -25436,7 +25436,7 @@ def opt.facts.decide_eq
   | witness.ValFact.Float => ok 2#u8
 
 /-- [beamc_core::opt::facts::is_term]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 498:0-501:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.is_term (f : ssa.SsaFunction) (v : ssa.ValId) : Result Bool := do
   let i ← lift (UScalar.cast .Usize v)
   let i1 := alloc.vec.Vec.len f.val_types
@@ -25454,7 +25454,7 @@ def opt.facts.is_term (f : ssa.SsaFunction) (v : ssa.ValId) : Result Bool := do
   else ok false
 
 /-- [beamc_core::opt::facts::lit_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 539:0-556:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.lit_fact
   (lits : Slice ssa.LitNode) (lit : Std.U32) : Result witness.ValFact := do
@@ -25485,7 +25485,7 @@ def opt.facts.lit_fact
     | ssa.LitNode.NativeRecord _ _ _ _ => ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::negate]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 558:0-566:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.negate (d : Std.U8) : Result Std.U8 := do
   if d = 1#u8
   then ok 0#u8
@@ -25494,7 +25494,7 @@ def opt.facts.negate (d : Std.U8) : Result Std.U8 := do
        else ok 2#u8
 
 /-- [beamc_core::opt::facts::type_test_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 568:0-594:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.type_test_fact
   (t : ssa.TypeTest) (x : witness.ValFact) : Result Std.U8 := do
   match x with
@@ -25619,12 +25619,12 @@ def opt.facts.type_test_fact
     | ssa.TypeTest.AnyNativeRecord => ok 2#u8
 
 /-- [beamc_core::ssa::BS_FLAG_SIGNED]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 580:0-580:37
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BS_FLAG_SIGNED : Std.U32 := 4#u32
 
 /-- [beamc_core::opt::facts::bs_int_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 684:0-718:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.bs_int_fact
   (unit : Std.U32) (flags : Std.U32) (args : Slice ssa.ValId)
   (vals : Slice witness.ValFact) :
@@ -25698,7 +25698,7 @@ def opt.facts.bs_int_fact
               else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::prim_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 596:0-680:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.prim_fact
   (op : ssa.PrimOp) (args : Slice ssa.ValId) (vals : Slice witness.ValFact) :
   Result witness.ValFact
@@ -25937,7 +25937,7 @@ def opt.facts.prim_fact
   | ssa.PrimOp.NifStart => ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::transfer]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 770:12-777:13
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.transfer_loop0.body
@@ -25970,7 +25970,7 @@ def opt.facts.transfer_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::facts::transfer]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 770:12-777:13
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.transfer_loop0
@@ -25984,7 +25984,7 @@ def opt.facts.transfer_loop0
     (out, k)
 
 /-- [beamc_core::opt::facts::transfer]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 781:12-788:13
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.transfer_loop1.body
@@ -26011,7 +26011,7 @@ def opt.facts.transfer_loop1.body
   else ok (done out)
 
 /-- [beamc_core::opt::facts::transfer]: loop 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 781:12-788:13
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.transfer_loop1
@@ -26025,7 +26025,7 @@ def opt.facts.transfer_loop1
     (out, k)
 
 /-- [beamc_core::opt::facts::transfer]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 722:0-809:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.transfer
   (f : ssa.SsaFunction) (lits : Slice ssa.LitNode) (i : ssa.SsaInstr)
@@ -26147,14 +26147,14 @@ def opt.facts.transfer
     opt.facts.transfer_loop1 dsts op args vals out 0#usize
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::EdgeRefine}::new]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 822:4-824:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.EdgeRefine.new : Result opt.facts.EdgeRefine := do
   let a := Array.repeat 3#usize core.num.U32.MAX
   let a1 := Array.repeat 3#usize witness.ValFact.Any
   ok { feasible := true, n := 0#usize, vals := a, facts := a1 }
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::EdgeRefine}::add]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 826:4-832:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.EdgeRefine.add
   (self : opt.facts.EdgeRefine) (v : ssa.ValId) (f : witness.ValFact) :
   Result opt.facts.EdgeRefine
@@ -26168,7 +26168,7 @@ def opt.facts.EdgeRefine.add
   else ok self
 
 /-- [beamc_core::opt::facts::cond_relation]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 849:0-892:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.cond_relation
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (cond : ssa.ValId)
   (on_then : Bool) :
@@ -26378,7 +26378,7 @@ def opt.facts.cond_relation
     | opt.cfg.DefSite.Multi => ok opt.facts.Rel.None
 
 /-- [beamc_core::opt::facts::refine_edge]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 895:0-995:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.refine_edge
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
@@ -26708,7 +26708,7 @@ def opt.facts.refine_edge
   else ok r1
 
 /-- [beamc_core::opt::facts::key_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 997:0-1005:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.key_fact (k : ssa.SwitchKey) : Result witness.ValFact := do
   match k with
   | ssa.SwitchKey.Small v =>
@@ -26719,7 +26719,7 @@ def opt.facts.key_fact (k : ssa.SwitchKey) : Result witness.ValFact := do
   | ssa.SwitchKey.Atom a => ok (witness.ValFact.Atom a)
 
 /-- [beamc_core::opt::facts::refine_arm]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1016:16-1038:17
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.refine_arm_loop.body
@@ -26786,7 +26786,7 @@ def opt.facts.refine_arm_loop.body
   else ok (done r)
 
 /-- [beamc_core::opt::facts::refine_arm]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1016:16-1038:17
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.refine_arm_loop
@@ -26799,7 +26799,7 @@ def opt.facts.refine_arm_loop
     (vf, r, k)
 
 /-- [beamc_core::opt::facts::refine_arm]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1008:0-1068:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.refine_arm
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
@@ -26877,7 +26877,7 @@ def opt.facts.refine_arm
   | ssa.SsaTerm.TailCallBif _ _ _ => opt.facts.EdgeRefine.new
 
 /-- [beamc_core::opt::facts::edge_arg_fact]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1075:4-1081:5
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.edge_arg_fact_loop.body
@@ -26903,7 +26903,7 @@ def opt.facts.edge_arg_fact_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::facts::edge_arg_fact]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1075:4-1081:5
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.edge_arg_fact_loop
@@ -26917,7 +26917,7 @@ def opt.facts.edge_arg_fact_loop
     (k, out, found)
 
 /-- [beamc_core::opt::facts::edge_arg_fact]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1071:0-1083:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.edge_arg_fact
   (r : opt.facts.EdgeRefine) (vals : Slice witness.ValFact) (arg : ssa.ValId) :
@@ -26927,7 +26927,7 @@ def opt.facts.edge_arg_fact
   opt.facts.edge_arg_fact_loop r arg 0#usize out false
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::reset_exec_one]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1149:8-1152:9
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.Facts.reset_exec_one_loop0.body
@@ -26943,7 +26943,7 @@ def opt.facts.Facts.reset_exec_one_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::reset_exec_one]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1149:8-1152:9
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.Facts.reset_exec_one_loop0
@@ -26955,7 +26955,7 @@ def opt.facts.Facts.reset_exec_one_loop0
     (e, b)
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::reset_exec_one]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1153:8-1155:9
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.facts.Facts.reset_exec_one_loop1.body
@@ -26973,7 +26973,7 @@ def opt.facts.Facts.reset_exec_one_loop1.body
   else ok (done (self.vals, self.rets, self.exec, self.accepted))
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::reset_exec_one]: loop 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1153:8-1155:9
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.facts.Facts.reset_exec_one_loop1
@@ -26987,7 +26987,7 @@ def opt.facts.Facts.reset_exec_one_loop1
     self
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::reset_exec_one]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1145:4-1157:5
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 def opt.facts.Facts.reset_exec_one
   (self : opt.facts.Facts) (p : ssa.SsaProgram) (i : Std.Usize) :
@@ -27007,7 +27007,7 @@ def opt.facts.Facts.reset_exec_one
   ok { vals := v, rets := v1, exec := v3, accepted := bs }
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::mark]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1685:12-1690:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.Marks.mark_loop.body
   (v : alloc.vec.Vec Std.U32) (f : Std.Usize) (seen : Bool) (k : Std.Usize) :
@@ -27027,7 +27027,7 @@ def opt.facts.Marks.mark_loop.body
   else ok (done seen)
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::mark]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1685:12-1690:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.Marks.mark_loop
   (v : alloc.vec.Vec Std.U32) (f : Std.Usize) (seen : Bool) (k : Std.Usize) :
@@ -27038,7 +27038,7 @@ def opt.facts.Marks.mark_loop
     (seen, k)
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Marks}::mark]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1677:4-1695:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.Marks.mark
   (self : opt.facts.Marks) (f : Std.Usize) : Result opt.facts.Marks := do
   if self.dense
@@ -27060,7 +27060,7 @@ def opt.facts.Marks.mark
       ok { self with list := v }
 
 /-- [beamc_core::opt::facts::params_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1970:4-1975:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.params_ok_loop.body
   (callee : Std.Usize) (args : Slice ssa.ValId) (vals : Slice witness.ValFact)
@@ -27089,7 +27089,7 @@ def opt.facts.params_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::facts::params_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1970:4-1975:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.params_ok_loop
   (callee : Std.Usize) (args : Slice ssa.ValId) (vals : Slice witness.ValFact)
@@ -27103,7 +27103,7 @@ def opt.facts.params_ok_loop
     (ok1, k)
 
 /-- [beamc_core::opt::facts::params_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1956:0-1977:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.params_ok
   (p : ssa.SsaProgram) (callee : Std.Usize) (args : Slice ssa.ValId)
   (vals : Slice witness.ValFact) (facts : opt.facts.Facts) :
@@ -27124,7 +27124,7 @@ def opt.facts.params_ok
     opt.facts.params_ok_loop callee args vals facts sb.params (i = i1) 0#usize
 
 /-- [beamc_core::opt::facts::edge_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1992:4-2001:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.edge_ok_loop.body
   (args : Slice ssa.ValId) (r : Option opt.facts.EdgeRefine)
@@ -27160,7 +27160,7 @@ def opt.facts.edge_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::facts::edge_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1992:4-2001:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.edge_ok_loop
   (args : Slice ssa.ValId) (r : Option opt.facts.EdgeRefine)
@@ -27173,7 +27173,7 @@ def opt.facts.edge_ok_loop
     (ok1, k)
 
 /-- [beamc_core::opt::facts::edge_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1979:0-2003:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.edge_ok
   (f : ssa.SsaFunction) (target : Std.Usize) (args : Slice ssa.ValId)
   (r : Option opt.facts.EdgeRefine) (vals : Slice witness.ValFact) :
@@ -27191,7 +27191,7 @@ def opt.facts.edge_ok
     opt.facts.edge_ok_loop args r vals sb.params (i1 = i2) 0#usize
 
 /-- [beamc_core::opt::facts::accepted_callee]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2254:0-2256:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.accepted_callee
   (p : ssa.SsaProgram) (facts : opt.facts.Facts) (c : Std.Usize) :
   Result Bool
@@ -27202,7 +27202,7 @@ def opt.facts.accepted_callee
   else ok false
 
 /-- [beamc_core::opt::facts::instr_calls_accepted]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2259:0-2264:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.instr_calls_accepted
   (p : ssa.SsaProgram) (facts : opt.facts.Facts) (ins : ssa.SsaInstr) :
   Result Bool
@@ -27244,7 +27244,7 @@ def opt.facts.instr_calls_accepted
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::facts::block_calls_accepted]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2270:4-2275:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.block_calls_accepted_loop.body
   (p : ssa.SsaProgram) (blk : ssa.SsaBlock) (facts : opt.facts.Facts)
@@ -27266,7 +27266,7 @@ def opt.facts.block_calls_accepted_loop.body
   else ok (done (blk.term, found))
 
 /-- [beamc_core::opt::facts::block_calls_accepted]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2270:4-2275:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.block_calls_accepted_loop
   (p : ssa.SsaProgram) (blk : ssa.SsaBlock) (facts : opt.facts.Facts)
@@ -27279,7 +27279,7 @@ def opt.facts.block_calls_accepted_loop
     (found, i)
 
 /-- [beamc_core::opt::facts::block_calls_accepted]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2267:0-2282:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.block_calls_accepted
   (p : ssa.SsaProgram) (blk : ssa.SsaBlock) (facts : opt.facts.Facts) :
   Result Bool
@@ -27304,7 +27304,7 @@ def opt.facts.block_calls_accepted
   | ssa.SsaTerm.TailCallBif _ _ _ => ok found
 
 /-- [beamc_core::opt::facts::any_accepted_callee]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2231:4-2236:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.any_accepted_callee_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27340,7 +27340,7 @@ def opt.facts.any_accepted_callee_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::facts::any_accepted_callee]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2231:4-2236:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.any_accepted_callee_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27356,7 +27356,7 @@ def opt.facts.any_accepted_callee_loop
     (found, b)
 
 /-- [beamc_core::opt::facts::any_accepted_callee]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2227:0-2238:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.any_accepted_callee
   (p : ssa.SsaProgram) (fi : Std.Usize) (facts : opt.facts.Facts) :
   Result Bool
@@ -27369,7 +27369,7 @@ def opt.facts.any_accepted_callee
     p.literals p.on_load p.records fi facts n false 0#usize
 
 /-- [beamc_core::opt::facts::all_any]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2244:4-2249:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.all_any_loop.body
   (rets : Slice witness.ValFact) (ok1 : Bool) (k : Std.Usize) :
@@ -27396,7 +27396,7 @@ def opt.facts.all_any_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::facts::all_any]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2244:4-2249:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.all_any_loop
   (rets : Slice witness.ValFact) (ok1 : Bool) (k : Std.Usize) :
@@ -27407,13 +27407,13 @@ def opt.facts.all_any_loop
     (ok1, k)
 
 /-- [beamc_core::opt::facts::all_any]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2241:0-2251:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[reducible]
 def opt.facts.all_any (rets : Slice witness.ValFact) : Result Bool := do
   opt.facts.all_any_loop rets true 0#usize
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2183:12-2189:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.check_term_facts_loop0.body
   (fi : Std.Usize) (vs : alloc.vec.Vec ssa.ValId)
@@ -27453,7 +27453,7 @@ def opt.facts.check_term_facts_loop0.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2183:12-2189:13 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.check_term_facts_loop0
   (fi : Std.Usize) (vs : alloc.vec.Vec ssa.ValId)
@@ -27467,7 +27467,7 @@ def opt.facts.check_term_facts_loop0
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2208:16-2219:17 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.check_term_facts_loop1.body
   (fi : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -27506,7 +27506,7 @@ def opt.facts.check_term_facts_loop1.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_term_facts]: loop 1:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2208:16-2219:17 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.check_term_facts_loop1
   (fi : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -27519,7 +27519,7 @@ def opt.facts.check_term_facts_loop1
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_term_facts]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2171:0-2225:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.check_term_facts
   (p : ssa.SsaProgram) (fi : Std.Usize) (t : ssa.SsaTerm)
   (facts : opt.facts.Facts) (bad : opt.facts.Marks) :
@@ -27588,7 +27588,7 @@ def opt.facts.check_term_facts
          ok (true, bad1)
 
 /-- [beamc_core::opt::facts::no_args_edge_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2073:0-2076:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.no_args_edge_ok
   (f : ssa.SsaFunction) (target : Std.Usize) (rf : opt.facts.EdgeRefine)
   (vals : Slice witness.ValFact) :
@@ -27598,7 +27598,7 @@ def opt.facts.no_args_edge_ok
   opt.facts.edge_ok f target s (some rf) vals
 
 /-- [beamc_core::opt::facts::arm_edge_ok]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2041:0-2070:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.arm_edge_ok
   (f : ssa.SsaFunction) (t : ssa.SsaTerm) (arm : Std.U32) (target : Std.Usize)
   (rf : opt.facts.EdgeRefine) (vals : Slice witness.ValFact) :
@@ -27654,7 +27654,7 @@ def opt.facts.arm_edge_ok
   | ssa.SsaTerm.TailCallBif _ _ _ => opt.facts.no_args_edge_ok f target rf vals
 
 /-- [beamc_core::opt::facts::check_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2158:4-2166:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.check_edges_loop.body
   (f : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.SsaTerm)
@@ -27687,7 +27687,7 @@ def opt.facts.check_edges_loop.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_edges]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2158:4-2166:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.check_edges_loop
   (f : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.SsaTerm)
@@ -27702,7 +27702,7 @@ def opt.facts.check_edges_loop
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_edges]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2146:0-2168:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.check_edges
   (f : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.SsaTerm)
   (defs : Slice opt.cfg.DefSite) (vals : Slice witness.ValFact)
@@ -27713,7 +27713,7 @@ def opt.facts.check_edges
   opt.facts.check_edges_loop f fi t defs vals bad false arms 0#usize
 
 /-- [beamc_core::opt::facts::check_instr_facts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2124:4-2131:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.check_instr_facts_loop.body
   (fi : Std.Usize) (bs : opt.util.BitSet)
@@ -27754,7 +27754,7 @@ def opt.facts.check_instr_facts_loop.body
   else ok (done (bad, marked))
 
 /-- [beamc_core::opt::facts::check_instr_facts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2124:4-2131:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.check_instr_facts_loop
   (fi : Std.Usize) (bs : opt.util.BitSet) (bad : opt.facts.Marks)
@@ -27769,7 +27769,7 @@ def opt.facts.check_instr_facts_loop
     (bad, marked, k)
 
 /-- [beamc_core::opt::facts::check_instr_facts]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2109:0-2143:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.check_instr_facts
   (p : ssa.SsaProgram) (fi : Std.Usize) (ins : ssa.SsaInstr)
   (facts : opt.facts.Facts) (bad : opt.facts.Marks) :
@@ -27841,7 +27841,7 @@ def opt.facts.check_instr_facts
   | ssa.SsaInstr.Prim _ _ _ _ => ok (marked, bad1)
 
 /-- [beamc_core::opt::facts::check_block_facts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2091:4-2096:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.check_block_facts_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27879,7 +27879,7 @@ def opt.facts.check_block_facts_loop.body
   else ok (done (blk.term, bad, marked))
 
 /-- [beamc_core::opt::facts::check_block_facts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2091:4-2096:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.check_block_facts_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27898,7 +27898,7 @@ def opt.facts.check_block_facts_loop
     (bad, marked, i)
 
 /-- [beamc_core::opt::facts::check_block_facts]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2079:0-2105:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.check_block_facts
   (p : ssa.SsaProgram) (fi : Std.Usize) (blk : ssa.SsaBlock)
   (defs : Slice opt.cfg.DefSite) (facts : opt.facts.Facts)
@@ -27933,7 +27933,7 @@ def opt.facts.check_block_facts
   else ok (marked1, bad3)
 
 /-- [beamc_core::opt::facts::check_block_at]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2031:0-2037:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.check_block_at
   (p : ssa.SsaProgram) (fi : Std.Usize) (b : Std.Usize)
   (defs : Slice opt.cfg.DefSite) (facts : opt.facts.Facts)
@@ -27956,7 +27956,7 @@ def opt.facts.check_block_at
   else ok (false, bad)
 
 /-- [beamc_core::opt::facts::check_function]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2021:4-2026:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop_body]
 def opt.facts.check_function_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -27991,7 +27991,7 @@ def opt.facts.check_function_loop.body
   else ok (done (marked, bad))
 
 /-- [beamc_core::opt::facts::check_function]: loop 0:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2021:4-2026:5 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[rust_loop]
 def opt.facts.check_function_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
@@ -28011,7 +28011,7 @@ def opt.facts.check_function_loop
     (bad, marked, b)
 
 /-- [beamc_core::opt::facts::check_function]:
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 2007:0-2028:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 def opt.facts.check_function
   (p : ssa.SsaProgram) (fi : Std.Usize) (defs : Slice opt.cfg.DefSite)
   (facts : opt.facts.Facts) (bad : opt.facts.Marks) :
@@ -28034,7 +28034,7 @@ def opt.facts.check_function
   else ok (false, bad)
 
 /-- [beamc_core::opt::fold::edge_fact]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 87:0-94:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.edge_fact
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
   (vals : Slice witness.ValFact) (pred : Std.U32) (arm : Std.U32)
@@ -28052,7 +28052,7 @@ def opt.fold.edge_fact
   else ok none
 
 /-- [beamc_core::opt::fold::rederive]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 46:16-60:17
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0_loop0_loop0.body
@@ -28142,7 +28142,7 @@ def opt.fold.rederive_loop0_loop0_loop0.body
   else ok (done (fx, acc))
 
 /-- [beamc_core::opt::fold::rederive]: loop 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 46:16-60:17
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0_loop0_loop0
@@ -28165,7 +28165,7 @@ def opt.fold.rederive_loop0_loop0_loop0
     (fx, acc, e)
 
 /-- [beamc_core::opt::fold::rederive]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 42:12-66:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0_loop0.body
@@ -28221,7 +28221,7 @@ def opt.fold.rederive_loop0_loop0.body
   else ok (done (fx, blk.instrs))
 
 /-- [beamc_core::opt::fold::rederive]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 42:12-66:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0_loop0
@@ -28244,7 +28244,7 @@ def opt.fold.rederive_loop0_loop0
     (fx, k)
 
 /-- [beamc_core::opt::fold::rederive]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 75:12-79:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0_loop1_loop0.body
@@ -28288,7 +28288,7 @@ def opt.fold.rederive_loop0_loop1_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::fold::rederive]: loop 4:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 75:12-79:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0_loop1_loop0
@@ -28302,7 +28302,7 @@ def opt.fold.rederive_loop0_loop1_loop0
     (v, k)
 
 /-- [beamc_core::opt::fold::rederive]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 69:8-81:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0_loop1.body
@@ -28354,7 +28354,7 @@ def opt.fold.rederive_loop0_loop1.body
   else ok (done (fx, out, ds))
 
 /-- [beamc_core::opt::fold::rederive]: loop 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 69:8-81:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0_loop1
@@ -28374,7 +28374,7 @@ def opt.fold.rederive_loop0_loop1
     (fx, out, ds, i3)
 
 /-- [beamc_core::opt::fold::rederive]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 75:12-79:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0_loop2_loop0.body
@@ -28418,7 +28418,7 @@ def opt.fold.rederive_loop0_loop2_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::fold::rederive]: loop 6:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 75:12-79:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0_loop2_loop0
@@ -28432,7 +28432,7 @@ def opt.fold.rederive_loop0_loop2_loop0
     (v, k)
 
 /-- [beamc_core::opt::fold::rederive]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 69:8-81:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0_loop2.body
@@ -28484,7 +28484,7 @@ def opt.fold.rederive_loop0_loop2.body
   else ok (done (fx, out, ds))
 
 /-- [beamc_core::opt::fold::rederive]: loop 5:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 69:8-81:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0_loop2
@@ -28503,7 +28503,7 @@ def opt.fold.rederive_loop0_loop2
     (fx, out, ds, i3)
 
 /-- [beamc_core::opt::fold::rederive]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 37:4-83:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.rederive_loop0.body
@@ -28548,7 +28548,7 @@ def opt.fold.rederive_loop0.body
   else ok (done fx)
 
 /-- [beamc_core::opt::fold::rederive]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 37:4-83:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.rederive_loop0
@@ -28566,7 +28566,7 @@ def opt.fold.rederive_loop0
     (fx, out, ds, r)
 
 /-- [beamc_core::opt::fold::rederive]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 29:0-84:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.rederive
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -28582,7 +28582,7 @@ def opt.fold.rederive
     witness.ValFact) (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::fold::ty]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 96:0-98:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.ty
   (f : ssa.SsaFunction) (v : ssa.ValId) : Result ssa.ValType := do
   let i ← lift (UScalar.cast .Usize v)
@@ -28590,7 +28590,7 @@ def opt.fold.ty
     f.val_types i
 
 /-- [beamc_core::opt::fold::is_int]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 100:0-102:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.is_int
   (fx : opt.facts.Facts) (fi : Std.Usize) (v : ssa.ValId) : Result Bool := do
   let vf ← opt.facts.Facts.val fx fi v
@@ -28598,7 +28598,7 @@ def opt.fold.is_int
   ok (core.option.Option.is_some o)
 
 /-- [beamc_core::opt::fold::arith_op]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 104:0-110:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.arith_op (i : ssa.SsaInstr) : Result Std.U8 := do
   match i with
   | ssa.SsaInstr.ConstSmall _ _ => ok 2#u8
@@ -28635,7 +28635,7 @@ def opt.fold.arith_op (i : ssa.SsaInstr) : Result Std.U8 := do
   | ssa.SsaInstr.Prim _ _ _ _ => ok 2#u8
 
 /-- [beamc_core::opt::fold::materialize_constant]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 353:0-407:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.materialize_constant
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
   (ins : ssa.SsaInstr) :
@@ -28804,7 +28804,7 @@ def opt.fold.materialize_constant
   else ok none
 
 /-- [beamc_core::opt::fold::without_overflow]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 318:0-350:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.without_overflow
   (fi : Std.Usize) (fx : opt.facts.Facts) (ins : ssa.SsaInstr) :
   Result (Option ssa.SsaInstr)
@@ -28877,7 +28877,7 @@ def opt.fold.without_overflow
   | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::fold::fold_instr]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 308:0-316:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.fold_instr
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
   (ins : ssa.SsaInstr) :
@@ -28893,7 +28893,7 @@ def opt.fold.fold_instr
     | some _ => ok o1
 
 /-- [beamc_core::opt::fold::arm_arguments]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 244:0-249:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.arm_arguments
   (t : ssa.SsaTerm) (arm : Std.U32) : Result (alloc.vec.Vec ssa.ValId) := do
   let o ← opt.ir.arm_args t arm
@@ -28902,7 +28902,7 @@ def opt.fold.arm_arguments
   | some args => alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
 
 /-- [beamc_core::opt::fold::prune_term]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 261:4-268:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.prune_term_loop0.body
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
@@ -28928,7 +28928,7 @@ def opt.fold.prune_term_loop0.body
   else ok (done (feas, nfeas))
 
 /-- [beamc_core::opt::fold::prune_term]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 261:4-268:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.prune_term_loop0
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
@@ -28943,7 +28943,7 @@ def opt.fold.prune_term_loop0
     (feas, nfeas, k)
 
 /-- [beamc_core::opt::fold::prune_term]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 277:8-279:9 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.prune_term_loop1.body
   (feas : alloc.vec.Vec Bool) (k : Std.Usize) :
@@ -28957,7 +28957,7 @@ def opt.fold.prune_term_loop1.body
        ok (cont k1)
 
 /-- [beamc_core::opt::fold::prune_term]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 277:8-279:9 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.prune_term_loop1
   (feas : alloc.vec.Vec Bool) (k : Std.Usize) : Result Std.Usize := do
@@ -28966,7 +28966,7 @@ def opt.fold.prune_term_loop1
     k
 
 /-- [beamc_core::opt::fold::prune_term]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 291:16-296:17 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.prune_term_loop2_loop0.body
   (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (feas : alloc.vec.Vec Bool)
@@ -28997,7 +28997,7 @@ def opt.fold.prune_term_loop2_loop0.body
   else ok (done keep)
 
 /-- [beamc_core::opt::fold::prune_term]: loop 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 291:16-296:17 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.prune_term_loop2_loop0
   (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (feas : alloc.vec.Vec Bool)
@@ -29010,7 +29010,7 @@ def opt.fold.prune_term_loop2_loop0
     (q, keep)
 
 /-- [beamc_core::opt::fold::prune_term]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 288:12-301:13 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.prune_term_loop2.body
   (cases : alloc.vec.Vec ssa.SwitchCase)
@@ -29038,7 +29038,7 @@ def opt.fold.prune_term_loop2.body
   else ok (done nc)
 
 /-- [beamc_core::opt::fold::prune_term]: loop 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 288:12-301:13 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.prune_term_loop2
   (cases : alloc.vec.Vec ssa.SwitchCase)
@@ -29051,7 +29051,7 @@ def opt.fold.prune_term_loop2
     (nc, c)
 
 /-- [beamc_core::opt::fold::prune_term]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 252:0-306:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.prune_term
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
   (vals : Slice witness.ValFact) (t : ssa.SsaTerm) :
@@ -29102,7 +29102,7 @@ def opt.fold.prune_term
           | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::opt::fold::atom_is]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 149:0-154:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.atom_is
   (atoms : Slice String) (id : Std.U32) («name» : Str) : Result Bool := do
   let i ← lift (UScalar.cast .Usize id)
@@ -29113,7 +29113,7 @@ def opt.fold.atom_is
   | some atom => alloc.string.String.Insts.CoreCmpPartialEqStr.eq atom «name»
 
 /-- [beamc_core::opt::fold::erlang_unary_bif]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 178:0-196:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.erlang_unary_bif
   (atoms : Slice String) (atom : Std.U32) : Result (Option ssa.InlineBif) := do
   let b ← opt.fold.atom_is atoms atom (toStr "bnot")
@@ -29146,7 +29146,7 @@ def opt.fold.erlang_unary_bif
               else ok none
 
 /-- [beamc_core::opt::fold::erlang_binary_bif]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 156:0-176:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.erlang_binary_bif
   (atoms : Slice String) (atom : Std.U32) : Result (Option ssa.InlineBif) := do
   let b ← opt.fold.atom_is atoms atom (toStr "element")
@@ -29183,7 +29183,7 @@ def opt.fold.erlang_binary_bif
                 else ok none
 
 /-- [beamc_core::opt::fold::inline_bif_of]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 199:0-211:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.inline_bif_of
   (atoms : Slice String) (mod_atom : Std.U32) (fun_atom : Std.U32)
@@ -29211,7 +29211,7 @@ def opt.fold.inline_bif_of
     else ok none
 
 /-- [beamc_core::opt::fold::inline_bif]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 215:0-242:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.inline_bif
   (atoms : Slice String) (ins : ssa.SsaInstr) :
   Result (Option ssa.SsaInstr)
@@ -29261,7 +29261,7 @@ def opt.fold.inline_bif
   | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::fold::fold_function]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 127:12-138:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.fold_function_loop0_loop0.body
@@ -29334,7 +29334,7 @@ def opt.fold.fold_function_loop0_loop0.body
   else ok (done v4)
 
 /-- [beamc_core::opt::fold::fold_function]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 127:12-138:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.fold_function_loop0_loop0
@@ -29351,7 +29351,7 @@ def opt.fold.fold_function_loop0_loop0
     (v1, i)
 
 /-- [beamc_core::opt::fold::fold_function]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 127:12-138:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.fold_function_loop0_loop1.body
@@ -29420,7 +29420,7 @@ def opt.fold.fold_function_loop0_loop1.body
   else ok (done v1)
 
 /-- [beamc_core::opt::fold::fold_function]: loop 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 127:12-138:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.fold_function_loop0_loop1
@@ -29435,7 +29435,7 @@ def opt.fold.fold_function_loop0_loop1
     (v1, i)
 
 /-- [beamc_core::opt::fold::fold_function]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 119:4-146:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.fold_function_loop0.body
@@ -29551,7 +29551,7 @@ def opt.fold.fold_function_loop0.body
   else ok (done (v1, fx))
 
 /-- [beamc_core::opt::fold::fold_function]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 119:4-146:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.fold_function_loop0
@@ -29566,7 +29566,7 @@ def opt.fold.fold_function_loop0
     (v1, b)
 
 /-- [beamc_core::opt::fold::fold_function]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 114:0-147:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.fold_function
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -29585,7 +29585,7 @@ def opt.fold.fold_function
   ok ({ p with functions := v }, fx2)
 
 /-- [beamc_core::opt::fold::{impl core::clone::Clone for beamc_core::opt::fold::Origin}::clone]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 410:16-410:21
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.Origin.Insts.CoreCloneClone.clone
   (self : opt.fold.Origin) : Result opt.fold.Origin := do
@@ -29618,7 +29618,7 @@ def opt.fold.Origin.Insts.CoreCloneClone.clone
     ok (opt.fold.Origin.FloatLit i)
 
 /-- Trait implementation: [beamc_core::opt::fold::{impl core::clone::Clone for beamc_core::opt::fold::Origin}]
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 410:16-410:21 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[reducible]
 def opt.fold.Origin.Insts.CoreCloneClone : core.clone.Clone opt.fold.Origin
   := {
@@ -29626,7 +29626,7 @@ def opt.fold.Origin.Insts.CoreCloneClone : core.clone.Clone opt.fold.Origin
 }
 
 /-- [beamc_core::opt::fold::origin]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 426:0-433:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.origin
   (o : Slice opt.fold.Origin) (v : ssa.ValId) : Result opt.fold.Origin := do
   let i ← lift (UScalar.cast .Usize v)
@@ -29638,7 +29638,7 @@ def opt.fold.origin
   else ok opt.fold.Origin.Unknown
 
 /-- [beamc_core::opt::fold::set_origin]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 435:0-441:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.set_origin
   (o : alloc.vec.Vec opt.fold.Origin) (v : ssa.ValId) (x : opt.fold.Origin) :
   Result (alloc.vec.Vec opt.fold.Origin)
@@ -29659,7 +29659,7 @@ def opt.fold.set_origin
   ok (index_mut_back x)
 
 /-- [beamc_core::opt::fold::subst1]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 446:4-449:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.subst1_loop.body
   (s : Slice ssa.ValId) (cur : ssa.ValId) (steps : Std.Usize) :
@@ -29688,7 +29688,7 @@ def opt.fold.subst1_loop.body
   else ok (done cur)
 
 /-- [beamc_core::opt::fold::subst1]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 446:4-449:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.subst1_loop
   (s : Slice ssa.ValId) (cur : ssa.ValId) (steps : Std.Usize) :
@@ -29699,14 +29699,14 @@ def opt.fold.subst1_loop
     (cur, steps)
 
 /-- [beamc_core::opt::fold::subst1]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 443:0-451:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.subst1
   (s : Slice ssa.ValId) (v : ssa.ValId) : Result ssa.ValId := do
   let i ← opt.fold.subst1_loop s v 0#usize
   ok i
 
 /-- [beamc_core::opt::fold::int_operand]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 455:0-473:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.int_operand
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
   (o : alloc.vec.Vec opt.fold.Origin) (out : alloc.vec.Vec ssa.SsaInstr)
@@ -29734,7 +29734,7 @@ def opt.fold.int_operand
   | opt.fold.Origin.FloatLit _ => ok (none, f, fx, o, out)
 
 /-- [beamc_core::opt::fold::arith_origin_available]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 480:0-485:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.arith_origin_available
   (origin : opt.fold.Origin) : Result Bool := do
   match origin with
@@ -29749,7 +29749,7 @@ def opt.fold.arith_origin_available
   | opt.fold.Origin.FloatLit _ => ok true
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::CmpOp> for beamc_core::ssa::CmpOp}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 449:29-449:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.CmpOp.Insts.CoreCmpPartialEqCmpOp.eq
   (self : ssa.CmpOp) (other : ssa.CmpOp) : Result Bool := do
@@ -29758,7 +29758,7 @@ def ssa.CmpOp.Insts.CoreCmpPartialEqCmpOp.eq
   ok (self1 = other1)
 
 /-- [beamc_core::opt::fold::subst_set]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 758:8-761:9 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.subst_set_loop.body
   (i : Std.Usize) (s : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -29774,7 +29774,7 @@ def opt.fold.subst_set_loop.body
   else ok (done s)
 
 /-- [beamc_core::opt::fold::subst_set]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 758:8-761:9 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.subst_set_loop
   (s : alloc.vec.Vec ssa.ValId) (i : Std.Usize) (k : Std.Usize) :
@@ -29785,7 +29785,7 @@ def opt.fold.subst_set_loop
     (s, k)
 
 /-- [beamc_core::opt::fold::subst_set]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 754:0-764:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.subst_set
   (s : alloc.vec.Vec ssa.ValId) («from» : ssa.ValId) («to» : ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -29807,7 +29807,7 @@ def opt.fold.subst_set
     ok (index_mut_back «to»)
 
 /-- [beamc_core::opt::fold::peephole_instr]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 488:0-720:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.peephole_instr
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
   (lits : Slice ssa.LitNode) (ins : ssa.SsaInstr)
@@ -30806,7 +30806,7 @@ def opt.fold.peephole_instr
   else ok (f1, fx1, { subst, origins := o }, out1)
 
 /-- [beamc_core::opt::fold::peephole]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 738:8-741:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.peephole_loop0_loop0.body
@@ -30834,7 +30834,7 @@ def opt.fold.peephole_loop0_loop0.body
   else ok (done (fx, f, state, out))
 
 /-- [beamc_core::opt::fold::peephole]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 738:8-741:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.peephole_loop0_loop0
@@ -30851,7 +30851,7 @@ def opt.fold.peephole_loop0_loop0
     (fx, f, state, out, i)
 
 /-- [beamc_core::opt::fold::peephole]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 733:4-745:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.peephole_loop0.body
@@ -30915,7 +30915,7 @@ def opt.fold.peephole_loop0.body
   else ok (done (fx, fi1, i, i1, i2, cc, v, v1, v2, v3, subst))
 
 /-- [beamc_core::opt::fold::peephole]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 733:4-745:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.peephole_loop0
@@ -30937,7 +30937,7 @@ def opt.fold.peephole_loop0
     (fx, fi1, i, i1, i2, cc, v, v1, v2, v3, subst, origins, r)
 
 /-- [beamc_core::opt::fold::peephole]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 747:4-750:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.peephole_loop1.body
@@ -30956,7 +30956,7 @@ def opt.fold.peephole_loop1.body
   else ok (done v1)
 
 /-- [beamc_core::opt::fold::peephole]: loop 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 747:4-750:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.peephole_loop1
@@ -30969,7 +30969,7 @@ def opt.fold.peephole_loop1
     (v1, k)
 
 /-- [beamc_core::opt::fold::peephole]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 724:0-752:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.peephole
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -31012,7 +31012,7 @@ def opt.fold.peephole
   ok ({ p with functions := v6 }, fx1)
 
 /-- [beamc_core::opt::fold::repair_local_values]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 774:4-781:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.repair_local_values_loop.body
   (values : Slice ssa.ValId) (replacement : witness.ValFact)
@@ -31038,7 +31038,7 @@ def opt.fold.repair_local_values_loop.body
   else ok (done (fixed, known, cv))
 
 /-- [beamc_core::opt::fold::repair_local_values]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 774:4-781:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.repair_local_values_loop
   (known : opt.util.BitSet) (cv : Slice witness.ValFact)
@@ -31052,7 +31052,7 @@ def opt.fold.repair_local_values_loop
     (known, cv, fixed, i)
 
 /-- [beamc_core::opt::fold::repair_local_values]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 766:0-783:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[reducible]
 def opt.fold.repair_local_values
   (known : opt.util.BitSet) (cv : Slice witness.ValFact)
@@ -31062,7 +31062,7 @@ def opt.fold.repair_local_values
   opt.fold.repair_local_values_loop known cv values replacement false 0#usize
 
 /-- [beamc_core::opt::fold::repair_local_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 794:4-799:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.repair_local_block_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (known : opt.util.BitSet)
@@ -31089,7 +31089,7 @@ def opt.fold.repair_local_block_loop.body
   else ok (done (fixed, known, cv, defs))
 
 /-- [beamc_core::opt::fold::repair_local_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 794:4-799:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.repair_local_block_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (known : opt.util.BitSet)
@@ -31104,7 +31104,7 @@ def opt.fold.repair_local_block_loop
     (known, cv, defs, fixed, i)
 
 /-- [beamc_core::opt::fold::repair_local_block]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 786:0-801:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.repair_local_block
   (blk : ssa.SsaBlock) (known : opt.util.BitSet) (cv : Slice witness.ValFact)
   (defs : alloc.vec.Vec ssa.ValId) :
@@ -31117,7 +31117,7 @@ def opt.fold.repair_local_block
   opt.fold.repair_local_block_loop blk.instrs known1 cv1 defs fixed 0#usize
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1026:8-1033:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop0_loop0.body
@@ -31150,7 +31150,7 @@ def opt.fold.local_inductive_loop0_loop0.body
   else ok (done (ex, st, blk.term))
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1026:8-1033:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop0_loop0
@@ -31164,7 +31164,7 @@ def opt.fold.local_inductive_loop0_loop0
     (ex, st, i)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1037:8-1043:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop0_loop1.body
@@ -31214,7 +31214,7 @@ def opt.fold.local_inductive_loop0_loop1.body
   else ok (done (ex, st1))
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1037:8-1043:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop0_loop1
@@ -31233,7 +31233,7 @@ def opt.fold.local_inductive_loop0_loop1
     (ex, st, k)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1022:4-1044:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop0.body
@@ -31265,7 +31265,7 @@ def opt.fold.local_inductive_loop0.body
     ok (cont (ex2, st4))
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1022:4-1044:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop0
@@ -31283,7 +31283,7 @@ def opt.fold.local_inductive_loop0
     (ex, st)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1059:16-1065:17
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop1_loop0_loop0.body
@@ -31315,7 +31315,7 @@ def opt.fold.local_inductive_loop1_loop0_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 5:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1059:16-1065:17
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop1_loop0_loop0
@@ -31330,7 +31330,7 @@ def opt.fold.local_inductive_loop1_loop0_loop0
     (ok1, q)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1053:12-1067:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop1_loop0.body
@@ -31377,7 +31377,7 @@ def opt.fold.local_inductive_loop1_loop0.body
   else ok (done (ok1, out, ds, blk.term))
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 4:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1053:12-1067:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop1_loop0
@@ -31397,7 +31397,7 @@ def opt.fold.local_inductive_loop1_loop0
     (ok1, out, ds, i3)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1078:24-1083:25
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop1_loop1_loop0.body
@@ -31434,7 +31434,7 @@ def opt.fold.local_inductive_loop1_loop1_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 7:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1078:24-1083:25
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop1_loop1_loop0
@@ -31450,7 +31450,7 @@ def opt.fold.local_inductive_loop1_loop1_loop0
     (ok1, q)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1071:12-1087:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop1_loop1.body
@@ -31503,7 +31503,7 @@ def opt.fold.local_inductive_loop1_loop1.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 6:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1071:12-1087:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop1_loop1
@@ -31521,7 +31521,7 @@ def opt.fold.local_inductive_loop1_loop1
     (ok1, k)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1049:4-1090:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_inductive_loop1.body
@@ -31559,7 +31559,7 @@ def opt.fold.local_inductive_loop1.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::fold::local_inductive]: loop 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1049:4-1090:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_inductive_loop1
@@ -31579,7 +31579,7 @@ def opt.fold.local_inductive_loop1
     (ok1, out, ds, b)
 
 /-- [beamc_core::opt::fold::local_inductive]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1009:0-1092:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.local_inductive
   (f : ssa.SsaFunction) (lits : Slice ssa.LitNode)
@@ -31601,7 +31601,7 @@ def opt.fold.local_inductive
     0#usize
 
 /-- [beamc_core::opt::fold::local_thresholds]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 989:8-1000:9 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.local_thresholds_loop0_loop0.body
   (i : Std.I64) (i1 : Std.I64) (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -31669,7 +31669,7 @@ def opt.fold.local_thresholds_loop0_loop0.body
   else ok (done t)
 
 /-- [beamc_core::opt::fold::local_thresholds]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 989:8-1000:9 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.local_thresholds_loop0_loop0
   (i : Std.I64) (i1 : Std.I64) (v : alloc.vec.Vec ssa.SsaBlock)
@@ -31681,7 +31681,7 @@ def opt.fold.local_thresholds_loop0_loop0
     (t, i2)
 
 /-- [beamc_core::opt::fold::local_thresholds]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 987:4-1002:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.local_thresholds_loop0.body
   (i : Std.I64) (i1 : Std.I64) (f : ssa.SsaFunction)
@@ -31698,7 +31698,7 @@ def opt.fold.local_thresholds_loop0.body
   else ok (done t)
 
 /-- [beamc_core::opt::fold::local_thresholds]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 987:4-1002:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.local_thresholds_loop0
   (i : Std.I64) (i1 : Std.I64) (f : ssa.SsaFunction)
@@ -31710,7 +31710,7 @@ def opt.fold.local_thresholds_loop0
     (t, b)
 
 /-- [beamc_core::opt::fold::local_thresholds]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 979:0-1004:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.local_thresholds
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.I64) := do
   let i ← opt.facts.FIX_MIN
@@ -31723,7 +31723,7 @@ def opt.fold.local_thresholds
   opt.fold.local_thresholds_loop0 i i1 f t4 0#usize
 
 /-- [beamc_core::opt::fold::upd]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 953:0-977:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 def opt.fold.upd
   (cv : Slice witness.ValFact) (known : opt.util.BitSet)
   (counts : Slice Std.U32) (v : ssa.ValId) (x : witness.ValFact)
@@ -31758,7 +31758,7 @@ def opt.fold.upd
       ok (b2, cv1, known1, counts1)
 
 /-- [beamc_core::opt::fold::all_known]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 944:4-949:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop_body]
 def opt.fold.all_known_loop.body
   (known : opt.util.BitSet) (vs : Slice ssa.ValId) (ok1 : Bool) (k : Std.Usize)
@@ -31779,7 +31779,7 @@ def opt.fold.all_known_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::fold::all_known]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 944:4-949:5 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[rust_loop]
 def opt.fold.all_known_loop
   (known : opt.util.BitSet) (vs : Slice ssa.ValId) (ok1 : Bool) (k : Std.Usize)
@@ -31791,14 +31791,14 @@ def opt.fold.all_known_loop
     (ok1, k)
 
 /-- [beamc_core::opt::fold::all_known]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 941:0-951:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[reducible]
 def opt.fold.all_known
   (known : opt.util.BitSet) (vs : Slice ssa.ValId) : Result Bool := do
   opt.fold.all_known_loop known vs true 0#usize
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 825:4-830:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop0.body
@@ -31830,7 +31830,7 @@ def opt.fold.local_fixpoint_loop0.body
   else ok (done (cv, known))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 825:4-830:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop0
@@ -31845,7 +31845,7 @@ def opt.fold.local_fixpoint_loop0
     (cv, known, k)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 864:28-869:29
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0_loop0.body
@@ -31889,7 +31889,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0_loop0.body
   else ok (done (cv, known, counts, changed))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 5:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 864:28-869:29
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0_loop0
@@ -31907,7 +31907,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0_loop0
     (cv, known, counts, changed, q)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 849:20-872:21
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0.body
@@ -31986,7 +31986,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0.body
   else ok (done (fx, cv, known, counts, exec, out, ds, us, changed, blk.term))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 4:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 849:20-872:21
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0
@@ -32011,7 +32011,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop0
     (cv, known, counts, exec, out, ds, us, changed, i3)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 894:36-900:37
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1_loop0.body
@@ -32060,7 +32060,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1_loop0.body
   else ok (done (cv, known, counts, changed))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 7:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 894:36-900:37
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1_loop0
@@ -32079,7 +32079,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1_loop0
     (cv, known, counts, changed, q)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 883:24-904:25
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1.body
@@ -32150,7 +32150,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1.body
   else ok (done (cv, known, counts, exec, changed))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 6:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 883:24-904:25
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1
@@ -32172,7 +32172,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0_loop1
     (cv, known, counts, exec, changed, ak)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 844:12-908:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop0_loop0.body
@@ -32256,7 +32256,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0.body
       g.dom_last, cv, known, counts, exec, out, ds, us, changed))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 3:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 844:12-908:13
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop0_loop0
@@ -32285,7 +32285,7 @@ def opt.fold.local_fixpoint_loop1_loop0_loop0
     (fx, cv, known, counts, exec, out, ds, us, changed, r)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 840:8-909:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop0.body
@@ -32333,7 +32333,7 @@ def opt.fold.local_fixpoint_loop1_loop0.body
   else ok (done (fx, g, cv, known, counts, exec, out, ds, us))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 2:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 840:8-909:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop0
@@ -32360,7 +32360,7 @@ def opt.fold.local_fixpoint_loop1_loop0
     (fx, g, cv, known, counts, exec, out, ds, us, changed, iter)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 913:8-918:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1_loop1.body
@@ -32391,7 +32391,7 @@ def opt.fold.local_fixpoint_loop1_loop1.body
   else ok (done (cv, known, ds, fixed))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 8:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 913:8-918:9
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1_loop1
@@ -32409,7 +32409,7 @@ def opt.fold.local_fixpoint_loop1_loop1
     (cv, known, ds, fixed, b)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 837:4-921:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop1.body
@@ -32448,7 +32448,7 @@ def opt.fold.local_fixpoint_loop1.body
   else ok (done (fx, cv, known))
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 837:4-921:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop1
@@ -32473,7 +32473,7 @@ def opt.fold.local_fixpoint_loop1
     (fx, g, cv, known, counts, exec, out, ds, us, repair_round, outer)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 924:4-929:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop2.body
@@ -32499,7 +32499,7 @@ def opt.fold.local_fixpoint_loop2.body
   else ok (done cv)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 9:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 924:4-929:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop2
@@ -32512,7 +32512,7 @@ def opt.fold.local_fixpoint_loop2
     (cv, v)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 934:4-937:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.local_fixpoint_loop3.body
@@ -32546,7 +32546,7 @@ def opt.fold.local_fixpoint_loop3.body
   else ok (done v)
 
 /-- [beamc_core::opt::fold::local_fixpoint]: loop 10:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 934:4-937:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.local_fixpoint_loop3
@@ -32559,7 +32559,7 @@ def opt.fold.local_fixpoint_loop3
     (v, v1)
 
 /-- [beamc_core::opt::fold::local_fixpoint]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 808:0-939:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.local_fixpoint
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -32605,7 +32605,7 @@ def opt.fold.local_fixpoint
     else ok (false, fx1)
 
 /-- [beamc_core::opt::fold::canon_cmps]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1109:16-1125:17
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.canon_cmps_loop0_loop0.body
@@ -32762,7 +32762,7 @@ def opt.fold.canon_cmps_loop0_loop0.body
   else ok (done (v, hit))
 
 /-- [beamc_core::opt::fold::canon_cmps]: loop 1:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1109:16-1125:17
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.canon_cmps_loop0_loop0
@@ -32775,7 +32775,7 @@ def opt.fold.canon_cmps_loop0_loop0
     (v, i1, hit)
 
 /-- [beamc_core::opt::fold::canon_cmps]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1103:4-1154:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.fold.canon_cmps_loop0.body
@@ -33000,7 +33000,7 @@ def opt.fold.canon_cmps_loop0.body
   else ok (done (fx, v, n))
 
 /-- [beamc_core::opt::fold::canon_cmps]: loop 0:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1103:4-1154:5
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.fold.canon_cmps_loop0
@@ -33015,7 +33015,7 @@ def opt.fold.canon_cmps_loop0
     (fx, v, n, b)
 
 /-- [beamc_core::opt::fold::canon_cmps]:
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 1097:0-1156:1
+    Source: 'crates/beamc-core/src/opt/fold.rs'
     Visibility: public -/
 def opt.fold.canon_cmps
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -33035,7 +33035,7 @@ def opt.fold.canon_cmps
   ok (n, { p with functions := v1 }, fx1)
 
 /-- [beamc_core::opt::gvn::{impl core::cmp::PartialEq<beamc_core::opt::gvn::Key> for beamc_core::opt::gvn::Key}::eq]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 11:29-11:38
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 def opt.gvn.Key.Insts.CoreCmpPartialEqKey.eq
   (self : opt.gvn.Key) (other : opt.gvn.Key) : Result Bool := do
@@ -33052,7 +33052,7 @@ def opt.gvn.Key.Insts.CoreCmpPartialEqKey.eq
   else ok false
 
 /-- [beamc_core::opt::gvn::ty_code]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 20:0-28:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 def opt.gvn.ty_code (t : ssa.ValType) : Result Std.U8 := do
   match t with
   | ssa.ValType.Term => ok 0#u8
@@ -33062,14 +33062,14 @@ def opt.gvn.ty_code (t : ssa.ValType) : Result Std.U8 := do
   | ssa.ValType.RawHeapPtr => ok 4#u8
 
 /-- [beamc_core::opt::gvn::tc]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 30:0-32:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 def opt.gvn.tc (tys : Slice ssa.ValType) (v : ssa.ValId) : Result Std.U8 := do
   let i ← lift (UScalar.cast .Usize v)
   let vt ← Slice.index_usize tys i
   opt.gvn.ty_code vt
 
 /-- [beamc_core::opt::gvn::ordered]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 34:0-40:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 def opt.gvn.ordered
   (x : ssa.ValId) (y : ssa.ValId) : Result (Std.U64 × Std.U64) := do
   if x <= y
@@ -33083,7 +33083,7 @@ def opt.gvn.ordered
     ok (i, i1)
 
 /-- [beamc_core::opt::gvn::key_of]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 43:0-213:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 def opt.gvn.key_of
   (tys : Slice ssa.ValType) (i : ssa.SsaInstr) :
   Result (Option (opt.gvn.Key × ssa.ValId))
@@ -33176,7 +33176,7 @@ def opt.gvn.key_of
   | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::gvn::hash]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 219:4-224:5 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 @[rust_loop_body]
 def opt.gvn.hash_loop.body
   (parts : Array Std.U64 5#usize) (h : Std.U64) (i : Std.Usize) :
@@ -33194,7 +33194,7 @@ def opt.gvn.hash_loop.body
   else ok (done h)
 
 /-- [beamc_core::opt::gvn::hash]: loop 0:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 219:4-224:5 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 @[rust_loop]
 def opt.gvn.hash_loop
   (h : Std.U64) (parts : Array Std.U64 5#usize) (i : Std.Usize) :
@@ -33205,7 +33205,7 @@ def opt.gvn.hash_loop
     (h, i)
 
 /-- [beamc_core::opt::gvn::hash]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 215:0-226:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 def opt.gvn.hash (k : opt.gvn.Key) : Result Std.U64 := do
   let i ← lift (UScalar.cast .U64 k.op)
   let i1 ← lift (UScalar.cast .U64 k.ty)
@@ -33213,7 +33213,7 @@ def opt.gvn.hash (k : opt.gvn.Key) : Result Std.U64 := do
     (Array.make 5#usize [ i, i1, k.a, k.b, k.c ]) 0#usize
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 243:4-246:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop0.body
@@ -33238,7 +33238,7 @@ def opt.gvn.gvn_loop0.body
       f.ret_types, f.blocks, f.val_types, total))
 
 /-- [beamc_core::opt::gvn::gvn]: loop 0:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 243:4-246:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop0
@@ -33252,7 +33252,7 @@ def opt.gvn.gvn_loop0
     (total, b)
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 247:4-249:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop1.body
@@ -33267,7 +33267,7 @@ def opt.gvn.gvn_loop1.body
   else ok (done cap)
 
 /-- [beamc_core::opt::gvn::gvn]: loop 1:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 247:4-249:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop1
@@ -33277,7 +33277,7 @@ def opt.gvn.gvn_loop1
     cap
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 274:16-299:17
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop2_loop0_loop0.body
@@ -33337,7 +33337,7 @@ def opt.gvn.gvn_loop2_loop0_loop0.body
   else ok (done (slot, found))
 
 /-- [beamc_core::opt::gvn::gvn]: loop 4:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 274:16-299:17
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop2_loop0_loop0
@@ -33357,7 +33357,7 @@ def opt.gvn.gvn_loop2_loop0_loop0
     (slot, found, probing)
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 267:8-321:9
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop2_loop0.body
@@ -33465,7 +33465,7 @@ def opt.gvn.gvn_loop2_loop0.body
   else ok (done (v3, table, entries, subst, removed, gone))
 
 /-- [beamc_core::opt::gvn::gvn]: loop 3:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 267:8-321:9
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop2_loop0
@@ -33488,7 +33488,7 @@ def opt.gvn.gvn_loop2_loop0
     (v2, table, entries, subst, removed, gone, i3)
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 263:4-323:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop2.body
@@ -33524,7 +33524,7 @@ def opt.gvn.gvn_loop2.body
   else ok (done (v3, subst, removed, gone))
 
 /-- [beamc_core::opt::gvn::gvn]: loop 2:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 263:4-323:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop2
@@ -33546,7 +33546,7 @@ def opt.gvn.gvn_loop2
     (v2, table, entries, subst, removed, gone, r)
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 331:12-336:13
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop3_loop0.body
@@ -33581,7 +33581,7 @@ def opt.gvn.gvn_loop3_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::gvn::gvn]: loop 6:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 331:12-336:13
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop3_loop0
@@ -33595,7 +33595,7 @@ def opt.gvn.gvn_loop3_loop0
     (old, out, i)
 
 /-- [beamc_core::opt::gvn::gvn]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 325:4-340:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.gvn.gvn_loop3.body
@@ -33633,7 +33633,7 @@ def opt.gvn.gvn_loop3.body
   else ok (done v)
 
 /-- [beamc_core::opt::gvn::gvn]: loop 5:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 325:4-340:5
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.gvn.gvn_loop3
@@ -33646,7 +33646,7 @@ def opt.gvn.gvn_loop3
     (v, bb)
 
 /-- [beamc_core::opt::gvn::gvn]:
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 235:0-343:1
+    Source: 'crates/beamc-core/src/opt/gvn.rs'
     Visibility: public -/
 def opt.gvn.gvn
   (p : ssa.SsaProgram) (fi : Std.Usize) :
@@ -33691,26 +33691,26 @@ def opt.gvn.gvn
   ok (removed, { p with functions := v6 })
 
 /-- [beamc_core::opt::inline::INLINE_MAX_CALLEE_INSTRS]
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 20:0-20:47
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.inline.INLINE_MAX_CALLEE_INSTRS : Std.Usize := 96#usize
 
 /-- [beamc_core::opt::inline::INLINE_MAX_CALLER_INSTRS]
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 21:0-21:49
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.inline.INLINE_MAX_CALLER_INSTRS : Std.Usize := 4096#usize
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::FuncId> for beamc_core::ssa::FuncId}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 47:29-47:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq
   (self : ssa.FuncId) (other : ssa.FuncId) : Result Bool := do
   ok (self = other)
 
 /-- [beamc_core::opt::ir::instr_count]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 561:4-564:5
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.instr_count_loop.body
@@ -33731,7 +33731,7 @@ def opt.ir.instr_count_loop.body
   else ok (done n)
 
 /-- [beamc_core::opt::ir::instr_count]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 561:4-564:5
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.instr_count_loop
@@ -33743,14 +33743,14 @@ def opt.ir.instr_count_loop
     (n, b)
 
 /-- [beamc_core::opt::ir::instr_count]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 558:0-566:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[reducible]
 def opt.ir.instr_count (f : ssa.SsaFunction) : Result Std.Usize := do
   opt.ir.instr_count_loop f 0#usize 0#usize
 
 /-- [beamc_core::opt::inline::resolve]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 41:4-44:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.resolve_loop0.body
@@ -33774,7 +33774,7 @@ def opt.inline.resolve_loop0.body
   else ok (done sizes)
 
 /-- [beamc_core::opt::inline::resolve]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 41:4-44:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.resolve_loop0
@@ -33787,7 +33787,7 @@ def opt.inline.resolve_loop0
     (sizes, fi)
 
 /-- [beamc_core::opt::inline::resolve]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 77:24-82:25
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.resolve_loop1_loop0.body
@@ -33817,7 +33817,7 @@ def opt.inline.resolve_loop1_loop0.body
   else ok (done dup)
 
 /-- [beamc_core::opt::inline::resolve]: loop 2:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 77:24-82:25
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.resolve_loop1_loop0
@@ -33831,7 +33831,7 @@ def opt.inline.resolve_loop1_loop0
     (dup, q)
 
 /-- [beamc_core::opt::inline::resolve]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 49:4-96:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.resolve_loop1.body
@@ -34065,7 +34065,7 @@ def opt.inline.resolve_loop1.body
   else ok (done out)
 
 /-- [beamc_core::opt::inline::resolve]: loop 1:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 49:4-96:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.resolve_loop1
@@ -34082,7 +34082,7 @@ def opt.inline.resolve_loop1
     (seen_by_caller, out, k)
 
 /-- [beamc_core::opt::inline::resolve]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 35:0-98:1
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 def opt.inline.resolve
   (p : ssa.SsaProgram) (plans : Slice witness.InlineSitePlan)
@@ -34102,7 +34102,7 @@ def opt.inline.resolve
     (alloc.vec.Vec.new opt.inline.InlineKey) 0#usize
 
 /-- [beamc_core::opt::inline::matches_call]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 100:0-110:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.matches_call
   (instr : ssa.SsaInstr) (target : ssa.FuncId) (first_dst : ssa.ValId) :
   Result Bool
@@ -34157,7 +34157,7 @@ def opt.inline.matches_call
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::inline::last_matching_instr]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 115:4-119:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[rust_loop_body]
 def opt.inline.last_matching_instr_loop.body
   (instrs : Slice ssa.SsaInstr) (callee : ssa.FuncId) (first_dst : ssa.ValId)
@@ -34177,7 +34177,7 @@ def opt.inline.last_matching_instr_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::inline::last_matching_instr]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 115:4-119:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[rust_loop]
 def opt.inline.last_matching_instr_loop
   (instrs : Slice ssa.SsaInstr) (callee : ssa.FuncId) (first_dst : ssa.ValId)
@@ -34190,7 +34190,7 @@ def opt.inline.last_matching_instr_loop
     (found, i)
 
 /-- [beamc_core::opt::inline::last_matching_instr]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 112:0-121:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[reducible]
 def opt.inline.last_matching_instr
   (instrs : Slice ssa.SsaInstr) (callee : ssa.FuncId) (first_dst : ssa.ValId) :
@@ -34200,7 +34200,7 @@ def opt.inline.last_matching_instr
     core.num.Usize.MAX 0#usize
 
 /-- [beamc_core::opt::inline::update_call_site]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 123:0-133:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.update_call_site
   (previous : Option (Std.Usize × Std.Usize)) (block : Std.Usize)
   (found : Std.Usize) :
@@ -34211,7 +34211,7 @@ def opt.inline.update_call_site
   else ok (some (block, found))
 
 /-- [beamc_core::opt::inline::find_call]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 139:4-143:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[rust_loop_body]
 def opt.inline.find_call_loop.body
   (vi : ssa.ValId) (fi : ssa.FuncId) (f : ssa.SsaFunction)
@@ -34233,7 +34233,7 @@ def opt.inline.find_call_loop.body
   else ok (done site)
 
 /-- [beamc_core::opt::inline::find_call]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 139:4-143:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[rust_loop]
 def opt.inline.find_call_loop
   (vi : ssa.ValId) (fi : ssa.FuncId) (f : ssa.SsaFunction)
@@ -34245,7 +34245,7 @@ def opt.inline.find_call_loop
     (site, b)
 
 /-- [beamc_core::opt::inline::find_call]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 135:0-145:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.find_call
   (p : ssa.SsaProgram) (key : opt.inline.InlineKey) :
   Result (Option (Std.Usize × Std.Usize))
@@ -34258,7 +34258,7 @@ def opt.inline.find_call
   opt.inline.find_call_loop key.dst0 key.callee f none 0#usize
 
 /-- [beamc_core::opt::inline::bif_may_load_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 147:0-157:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.bif_may_load_nif
   (atoms : Slice String) (module : Std.U32) (function : Std.U32)
   (arity : Std.Usize) :
@@ -34307,7 +34307,7 @@ def opt.inline.bif_may_load_nif
       else ok false
 
 /-- [beamc_core::opt::inline::instr_loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 159:0-167:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.instr_loads_nif
   (instr : ssa.SsaInstr) (atoms : Slice String) : Result Bool := do
   match instr with
@@ -34347,7 +34347,7 @@ def opt.inline.instr_loads_nif
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::inline::term_loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 169:0-177:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.term_loads_nif
   (term : ssa.SsaTerm) (atoms : Slice String) : Result Bool := do
   match term with
@@ -34365,7 +34365,7 @@ def opt.inline.term_loads_nif
     opt.inline.bif_may_load_nif atoms mod_atom fun_atom i
 
 /-- [beamc_core::opt::inline::block_loads_nif]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 182:4-185:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[rust_loop_body]
 def opt.inline.block_loads_nif_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (atoms : Slice String) (found : Bool)
@@ -34387,7 +34387,7 @@ def opt.inline.block_loads_nif_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::inline::block_loads_nif]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 182:4-185:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 @[rust_loop]
 def opt.inline.block_loads_nif_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (atoms : Slice String) (found : Bool)
@@ -34400,14 +34400,14 @@ def opt.inline.block_loads_nif_loop
     (found, i)
 
 /-- [beamc_core::opt::inline::block_loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 179:0-187:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.block_loads_nif
   (block : ssa.SsaBlock) (atoms : Slice String) : Result Bool := do
   let found ← opt.inline.term_loads_nif block.term atoms
   opt.inline.block_loads_nif_loop block.instrs atoms found 0#usize
 
 /-- [beamc_core::opt::inline::loads_nif]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 193:4-196:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.loads_nif_loop.body
@@ -34429,7 +34429,7 @@ def opt.inline.loads_nif_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::inline::loads_nif]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 193:4-196:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.loads_nif_loop
@@ -34441,7 +34441,7 @@ def opt.inline.loads_nif_loop
     (found, b)
 
 /-- [beamc_core::opt::inline::loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 190:0-198:1
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[reducible]
 def opt.inline.loads_nif
@@ -34449,14 +34449,14 @@ def opt.inline.loads_nif
   opt.inline.loads_nif_loop f atoms false 0#usize
 
 /-- [beamc_core::opt::inline::single_result]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 200:0-204:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs' -/
 def opt.inline.single_result
   (dst : ssa.ValId) : Result (alloc.vec.Vec ssa.ValId) := do
   let dsts := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
   alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone dsts 1#usize dst
 
 /-- [beamc_core::opt::ir::instr_subst_defs]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 456:0-493:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_subst_defs
   (i : ssa.SsaInstr) (map : Slice ssa.ValId) : Result ssa.SsaInstr := do
@@ -34554,7 +34554,7 @@ def opt.ir.instr_subst_defs
     ok (ssa.SsaInstr.Prim dsts1 po v o)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 236:4-246:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop0.body
@@ -34584,7 +34584,7 @@ def opt.inline.inline_site_loop0.body
   else ok (done (v1, fx, vmap))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 236:4-246:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop0
@@ -34600,7 +34600,7 @@ def opt.inline.inline_site_loop0
     (v, fx, vmap, v2)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 255:8-260:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop1_loop0.body
@@ -34621,7 +34621,7 @@ def opt.inline.inline_site_loop1_loop0.body
   else ok (done entry_has_preds)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 2:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 255:8-260:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop1_loop0
@@ -34634,7 +34634,7 @@ def opt.inline.inline_site_loop1_loop0
     (entry_has_preds, t)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 251:4-262:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop1.body
@@ -34655,7 +34655,7 @@ def opt.inline.inline_site_loop1.body
   else ok (done entry_has_preds)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 1:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 251:4-262:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop1
@@ -34668,7 +34668,7 @@ def opt.inline.inline_site_loop1
     (entry_has_preds, q0)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop2.body
@@ -34690,7 +34690,7 @@ def opt.inline.inline_site_loop2.body
   else ok (done tail)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 3:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop2
@@ -34703,7 +34703,7 @@ def opt.inline.inline_site_loop2
     (tail, k)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop3.body
@@ -34723,7 +34723,7 @@ def opt.inline.inline_site_loop3.body
   else ok (done bmap)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 4:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop3
@@ -34736,7 +34736,7 @@ def opt.inline.inline_site_loop3
     (bmap, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop4_loop0.body
@@ -34764,7 +34764,7 @@ def opt.inline.inline_site_loop4_loop0.body
   else ok (done params)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 6:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop4_loop0
@@ -34778,7 +34778,7 @@ def opt.inline.inline_site_loop4_loop0
     (params, pi)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop4_loop1.body
@@ -34846,7 +34846,7 @@ def opt.inline.inline_site_loop4_loop1.body
   else ok (done instrs)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 7:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop4_loop1
@@ -34861,7 +34861,7 @@ def opt.inline.inline_site_loop4_loop1
     (instrs, ii)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop4.body
@@ -34932,7 +34932,7 @@ def opt.inline.inline_site_loop4.body
   else ok (done v1)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 5:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop4
@@ -34947,7 +34947,7 @@ def opt.inline.inline_site_loop4
     (v1, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop5_loop0.body
@@ -34991,7 +34991,7 @@ def opt.inline.inline_site_loop5_loop0.body
   else ok (done (v, fx, ds))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 9:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop5_loop0
@@ -35007,7 +35007,7 @@ def opt.inline.inline_site_loop5_loop0
     (v, fx, ds, r)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop5.body
@@ -35154,7 +35154,7 @@ def opt.inline.inline_site_loop5.body
   else ok (done (v1, fx))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 8:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop5
@@ -35169,7 +35169,7 @@ def opt.inline.inline_site_loop5
     (v, fx, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 267:8-270:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop6.body
@@ -35197,7 +35197,7 @@ def opt.inline.inline_site_loop6.body
   else ok (done vmap)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 10:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 267:8-270:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop6
@@ -35210,7 +35210,7 @@ def opt.inline.inline_site_loop6
     (vmap, k)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop7.body
@@ -35232,7 +35232,7 @@ def opt.inline.inline_site_loop7.body
   else ok (done tail)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 11:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop7
@@ -35245,7 +35245,7 @@ def opt.inline.inline_site_loop7
     (tail, k)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop8.body
@@ -35265,7 +35265,7 @@ def opt.inline.inline_site_loop8.body
   else ok (done bmap)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 12:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop8
@@ -35278,7 +35278,7 @@ def opt.inline.inline_site_loop8
     (bmap, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 14:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop9_loop0.body
@@ -35306,7 +35306,7 @@ def opt.inline.inline_site_loop9_loop0.body
   else ok (done params)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 14:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop9_loop0
@@ -35320,7 +35320,7 @@ def opt.inline.inline_site_loop9_loop0
     (params, pi)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 15:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop9_loop1.body
@@ -35388,7 +35388,7 @@ def opt.inline.inline_site_loop9_loop1.body
   else ok (done instrs)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 15:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop9_loop1
@@ -35403,7 +35403,7 @@ def opt.inline.inline_site_loop9_loop1
     (instrs, ii)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop9.body
@@ -35474,7 +35474,7 @@ def opt.inline.inline_site_loop9.body
   else ok (done v1)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 13:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop9
@@ -35489,7 +35489,7 @@ def opt.inline.inline_site_loop9
     (v1, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 17:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop10_loop0.body
@@ -35533,7 +35533,7 @@ def opt.inline.inline_site_loop10_loop0.body
   else ok (done (v, fx, ds))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 17:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop10_loop0
@@ -35549,7 +35549,7 @@ def opt.inline.inline_site_loop10_loop0
     (v, fx, ds, r)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 16:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop10.body
@@ -35696,7 +35696,7 @@ def opt.inline.inline_site_loop10.body
   else ok (done (v1, fx))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 16:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop10
@@ -35711,7 +35711,7 @@ def opt.inline.inline_site_loop10
     (v, fx, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 18:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 236:4-246:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop11.body
@@ -35741,7 +35741,7 @@ def opt.inline.inline_site_loop11.body
   else ok (done (v1, fx, vmap))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 18:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 236:4-246:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop11
@@ -35757,7 +35757,7 @@ def opt.inline.inline_site_loop11
     (v, fx, vmap, v2)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 20:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 255:8-260:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop12_loop0.body
@@ -35778,7 +35778,7 @@ def opt.inline.inline_site_loop12_loop0.body
   else ok (done entry_has_preds)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 20:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 255:8-260:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop12_loop0
@@ -35791,7 +35791,7 @@ def opt.inline.inline_site_loop12_loop0
     (entry_has_preds, t)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 19:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 251:4-262:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop12.body
@@ -35812,7 +35812,7 @@ def opt.inline.inline_site_loop12.body
   else ok (done entry_has_preds)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 19:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 251:4-262:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop12
@@ -35825,7 +35825,7 @@ def opt.inline.inline_site_loop12
     (entry_has_preds, q0)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 21:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop13.body
@@ -35847,7 +35847,7 @@ def opt.inline.inline_site_loop13.body
   else ok (done tail)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 21:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop13
@@ -35860,7 +35860,7 @@ def opt.inline.inline_site_loop13
     (tail, k)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 22:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop14.body
@@ -35880,7 +35880,7 @@ def opt.inline.inline_site_loop14.body
   else ok (done bmap)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 22:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop14
@@ -35893,7 +35893,7 @@ def opt.inline.inline_site_loop14
     (bmap, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 24:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop15_loop0.body
@@ -35921,7 +35921,7 @@ def opt.inline.inline_site_loop15_loop0.body
   else ok (done params)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 24:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop15_loop0
@@ -35935,7 +35935,7 @@ def opt.inline.inline_site_loop15_loop0
     (params, pi)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 25:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop15_loop1.body
@@ -36003,7 +36003,7 @@ def opt.inline.inline_site_loop15_loop1.body
   else ok (done instrs)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 25:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop15_loop1
@@ -36018,7 +36018,7 @@ def opt.inline.inline_site_loop15_loop1
     (instrs, ii)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 23:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop15.body
@@ -36089,7 +36089,7 @@ def opt.inline.inline_site_loop15.body
   else ok (done v1)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 23:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop15
@@ -36104,7 +36104,7 @@ def opt.inline.inline_site_loop15
     (v1, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 27:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop16_loop0.body
@@ -36148,7 +36148,7 @@ def opt.inline.inline_site_loop16_loop0.body
   else ok (done (v, fx, ds))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 27:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop16_loop0
@@ -36164,7 +36164,7 @@ def opt.inline.inline_site_loop16_loop0
     (v, fx, ds, r)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 26:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop16.body
@@ -36311,7 +36311,7 @@ def opt.inline.inline_site_loop16.body
   else ok (done (v1, fx))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 26:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop16
@@ -36326,7 +36326,7 @@ def opt.inline.inline_site_loop16
     (v, fx, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 28:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 267:8-270:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop17.body
@@ -36354,7 +36354,7 @@ def opt.inline.inline_site_loop17.body
   else ok (done vmap)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 28:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 267:8-270:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop17
@@ -36367,7 +36367,7 @@ def opt.inline.inline_site_loop17
     (vmap, k)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 29:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop18.body
@@ -36389,7 +36389,7 @@ def opt.inline.inline_site_loop18.body
   else ok (done tail)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 29:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 280:4-283:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop18
@@ -36402,7 +36402,7 @@ def opt.inline.inline_site_loop18
     (tail, k)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 30:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop19.body
@@ -36422,7 +36422,7 @@ def opt.inline.inline_site_loop19.body
   else ok (done bmap)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 30:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 302:4-305:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop19
@@ -36435,7 +36435,7 @@ def opt.inline.inline_site_loop19
     (bmap, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 32:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop20_loop0.body
@@ -36463,7 +36463,7 @@ def opt.inline.inline_site_loop20_loop0.body
   else ok (done params)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 32:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 315:8-318:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop20_loop0
@@ -36477,7 +36477,7 @@ def opt.inline.inline_site_loop20_loop0
     (params, pi)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 33:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop20_loop1.body
@@ -36545,7 +36545,7 @@ def opt.inline.inline_site_loop20_loop1.body
   else ok (done instrs)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 33:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 322:8-335:9
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop20_loop1
@@ -36560,7 +36560,7 @@ def opt.inline.inline_site_loop20_loop1
     (instrs, ii)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 31:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop20.body
@@ -36631,7 +36631,7 @@ def opt.inline.inline_site_loop20.body
   else ok (done v1)
 
 /-- [beamc_core::opt::inline::inline_site]: loop 31:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 307:4-353:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop20
@@ -36646,7 +36646,7 @@ def opt.inline.inline_site_loop20
     (v1, q)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 35:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop21_loop0.body
@@ -36690,7 +36690,7 @@ def opt.inline.inline_site_loop21_loop0.body
   else ok (done (v, fx, ds))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 35:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 364:16-368:17
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop21_loop0
@@ -36706,7 +36706,7 @@ def opt.inline.inline_site_loop21_loop0
     (v, fx, ds, r)
 
 /-- [beamc_core::opt::inline::inline_site]: loop body 34:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.inline_site_loop21.body
@@ -36853,7 +36853,7 @@ def opt.inline.inline_site_loop21.body
   else ok (done (v1, fx))
 
 /-- [beamc_core::opt::inline::inline_site]: loop 34:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 356:4-391:5
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.inline.inline_site_loop21
@@ -36868,7 +36868,7 @@ def opt.inline.inline_site_loop21
     (v, fx, q)
 
 /-- [beamc_core::opt::inline::inline_site]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 208:0-393:1
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 def opt.inline.inline_site
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (key : opt.inline.InlineKey) :
@@ -37225,14 +37225,14 @@ def opt.inline.inline_site
         | ssa.SsaInstr.Prim _ _ _ _ => ok (false, p, fx)
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:29-50:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq
   (self : ssa.BlockId) (other : ssa.BlockId) : Result Bool := do
   ok (self = other)
 
 /-- [beamc_core::opt::ir::term_retarget]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 303:12-308:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.ir.term_retarget_loop.body
@@ -37262,7 +37262,7 @@ def opt.ir.term_retarget_loop.body
   else ok (done cases)
 
 /-- [beamc_core::opt::ir::term_retarget]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 303:12-308:13
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.ir.term_retarget_loop
@@ -37276,7 +37276,7 @@ def opt.ir.term_retarget_loop
     (cases, k)
 
 /-- [beamc_core::opt::ir::term_retarget]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 286:0-315:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.term_retarget
   (t : ssa.SsaTerm) («from» : ssa.BlockId) («to» : ssa.BlockId) :
@@ -37312,7 +37312,7 @@ def opt.ir.term_retarget
   | ssa.SsaTerm.TailCallBif _ _ _ => ok t
 
 /-- [beamc_core::opt::ir::instr_retarget]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 317:0-323:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.instr_retarget
   (i : ssa.SsaInstr) («from» : ssa.BlockId) («to» : ssa.BlockId) :
@@ -37328,7 +37328,7 @@ def opt.ir.instr_retarget
     else ok i
 
 /-- [beamc_core::opt::ir::is_pure_prim]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 497:0-511:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.is_pure_prim (op : ssa.PrimOp) : Result Bool := do
   match op with
@@ -37387,7 +37387,7 @@ def opt.ir.is_pure_prim (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::ir::is_pure]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 515:0-534:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.is_pure (i : ssa.SsaInstr) : Result Bool := do
   match i with
@@ -37428,7 +37428,7 @@ def opt.ir.is_pure (i : ssa.SsaInstr) : Result Bool := do
     | some _ => ok false
 
 /-- [beamc_core::opt::ir::is_call_like_w]:
-    Source: 'crates/beamc-core/src/opt/ir.rs', lines 549:0-551:1
+    Source: 'crates/beamc-core/src/opt/ir.rs'
     Visibility: public -/
 def opt.ir.is_call_like_w
   (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (i : ssa.SsaInstr) :
@@ -37437,7 +37437,7 @@ def opt.ir.is_call_like_w
   lower_rt.instr_forces_spill_w f webs i
 
 /-- [beamc_core::opt::licm::speculatable]:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 16:0-49:1 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 def opt.licm.speculatable
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts)
   (i : ssa.SsaInstr) :
@@ -37532,7 +37532,7 @@ def opt.licm.speculatable
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::licm::only_jump_to]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 56:4-61:5 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 @[rust_loop_body]
 def opt.licm.only_jump_to_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (header : Std.Usize) (side_exit : Bool)
@@ -37558,7 +37558,7 @@ def opt.licm.only_jump_to_loop.body
   else ok (done side_exit)
 
 /-- [beamc_core::opt::licm::only_jump_to]: loop 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 56:4-61:5 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 @[rust_loop]
 def opt.licm.only_jump_to_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (header : Std.Usize) (side_exit : Bool)
@@ -37571,7 +37571,7 @@ def opt.licm.only_jump_to_loop
     (side_exit, i)
 
 /-- [beamc_core::opt::licm::only_jump_to]:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 51:0-63:1 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 def opt.licm.only_jump_to
   (block : ssa.SsaBlock) (header : Std.Usize) : Result Bool := do
   let jump_only ←
@@ -37598,7 +37598,7 @@ def opt.licm.only_jump_to
   else ok false
 
 /-- [beamc_core::opt::licm::preheader]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 76:4-82:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop0.body
@@ -37632,7 +37632,7 @@ def opt.licm.preheader_loop0.body
   else ok (done outside)
 
 /-- [beamc_core::opt::licm::preheader]: loop 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 76:4-82:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop0
@@ -37645,7 +37645,7 @@ def opt.licm.preheader_loop0
     (outside, k)
 
 /-- [beamc_core::opt::licm::preheader]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop1.body
@@ -37681,7 +37681,7 @@ def opt.licm.preheader_loop1.body
   else ok (done (v, fx, np))
 
 /-- [beamc_core::opt::licm::preheader]: loop 1:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop1
@@ -37697,7 +37697,7 @@ def opt.licm.preheader_loop1
     (v, fx, k, np)
 
 /-- [beamc_core::opt::licm::preheader]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop2_loop0.body
@@ -37728,7 +37728,7 @@ def opt.licm.preheader_loop2_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::licm::preheader]: loop 3:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop2_loop0
@@ -37741,7 +37741,7 @@ def opt.licm.preheader_loop2_loop0
     (v, i)
 
 /-- [beamc_core::opt::licm::preheader]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop2.body
@@ -37770,7 +37770,7 @@ def opt.licm.preheader_loop2.body
   else ok (done v)
 
 /-- [beamc_core::opt::licm::preheader]: loop 2:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop2
@@ -37783,7 +37783,7 @@ def opt.licm.preheader_loop2
     (k, v)
 
 /-- [beamc_core::opt::licm::preheader]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop3.body
@@ -37819,7 +37819,7 @@ def opt.licm.preheader_loop3.body
   else ok (done (v, fx, np))
 
 /-- [beamc_core::opt::licm::preheader]: loop 4:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop3
@@ -37835,7 +37835,7 @@ def opt.licm.preheader_loop3
     (v, fx, k, np)
 
 /-- [beamc_core::opt::licm::preheader]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop4_loop0.body
@@ -37866,7 +37866,7 @@ def opt.licm.preheader_loop4_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::licm::preheader]: loop 6:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop4_loop0
@@ -37879,7 +37879,7 @@ def opt.licm.preheader_loop4_loop0
     (v, i)
 
 /-- [beamc_core::opt::licm::preheader]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.preheader_loop4.body
@@ -37908,7 +37908,7 @@ def opt.licm.preheader_loop4.body
   else ok (done v)
 
 /-- [beamc_core::opt::licm::preheader]: loop 5:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.preheader_loop4
@@ -37921,7 +37921,7 @@ def opt.licm.preheader_loop4
     (k, v)
 
 /-- [beamc_core::opt::licm::preheader]:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 66:0-139:1
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 def opt.licm.preheader
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) (h : Std.Usize)
@@ -38022,7 +38022,7 @@ def opt.licm.preheader
         ok (some ph, { p with functions := v4 }, fx1)
 
 /-- [beamc_core::opt::util::{impl core::clone::Clone for beamc_core::opt::util::BitSet}::clone]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 5:16-5:21
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.BitSet.Insts.CoreCloneClone.clone
   (self : opt.util.BitSet) : Result opt.util.BitSet := do
@@ -38030,7 +38030,7 @@ def opt.util.BitSet.Insts.CoreCloneClone.clone
   ok { words := v }
 
 /-- [beamc_core::opt::licm::defined_in_loop]:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 260:0-267:1 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 def opt.licm.defined_in_loop
   (definition : opt.cfg.DefSite) (body : opt.util.BitSet) : Result Bool := do
   match definition with
@@ -38044,7 +38044,7 @@ def opt.licm.defined_in_loop
   | opt.cfg.DefSite.Multi => ok true
 
 /-- [beamc_core::opt::licm::operands_invariant]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 274:4-280:5 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 @[rust_loop_body]
 def opt.licm.operands_invariant_loop.body
   (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
@@ -38075,7 +38075,7 @@ def opt.licm.operands_invariant_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::licm::operands_invariant]: loop 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 274:4-280:5 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 @[rust_loop]
 def opt.licm.operands_invariant_loop
   (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
@@ -38089,7 +38089,7 @@ def opt.licm.operands_invariant_loop
     (ok1, k)
 
 /-- [beamc_core::opt::licm::operands_invariant]:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 269:0-282:1 -/
+    Source: 'crates/beamc-core/src/opt/licm.rs' -/
 def opt.licm.operands_invariant
   (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (moved : opt.util.BitSet) (i : ssa.SsaInstr) :
@@ -38099,7 +38099,7 @@ def opt.licm.operands_invariant
   opt.licm.operands_invariant_loop defs body moved uses true 0#usize
 
 /-- [beamc_core::opt::licm::licm]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 166:8-171:9
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop0.body
@@ -38122,7 +38122,7 @@ def opt.licm.licm_loop0_loop0.body
   else ok (done (loops.headers, loops.bodies, loops.depth, li))
 
 /-- [beamc_core::opt::licm::licm]: loop 1:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 166:8-171:9
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop0
@@ -38135,7 +38135,7 @@ def opt.licm.licm_loop0_loop0
     (li, k)
 
 /-- [beamc_core::opt::licm::licm]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 192:28-195:29
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop1_loop0_loop0.body
@@ -38155,7 +38155,7 @@ def opt.licm.licm_loop0_loop1_loop0_loop0.body
   else ok (done moved)
 
 /-- [beamc_core::opt::licm::licm]: loop 4:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 192:28-195:29
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop1_loop0_loop0
@@ -38168,7 +38168,7 @@ def opt.licm.licm_loop0_loop1_loop0_loop0
     (moved, q)
 
 /-- [beamc_core::opt::licm::licm]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 184:20-199:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop1_loop0.body
@@ -38221,7 +38221,7 @@ def opt.licm.licm_loop0_loop1_loop0.body
   else ok (done (moved, candidates))
 
 /-- [beamc_core::opt::licm::licm]: loop 3:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 184:20-199:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop1_loop0
@@ -38240,7 +38240,7 @@ def opt.licm.licm_loop0_loop1_loop0
     (moved, candidates, i)
 
 /-- [beamc_core::opt::licm::licm]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 179:12-202:13
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop1.body
@@ -38282,7 +38282,7 @@ def opt.licm.licm_loop0_loop1.body
       g.dom_last, candidates))
 
 /-- [beamc_core::opt::licm::licm]: loop 2:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 179:12-202:13
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop1
@@ -38304,7 +38304,7 @@ def opt.licm.licm_loop0_loop1
     (moved, candidates, r)
 
 /-- [beamc_core::opt::licm::licm]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 209:20-216:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop2.body
@@ -38336,7 +38336,7 @@ def opt.licm.licm_loop0_loop2.body
   else ok (done (f, taken))
 
 /-- [beamc_core::opt::licm::licm]: loop 5:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 209:20-216:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop2
@@ -38350,7 +38350,7 @@ def opt.licm.licm_loop0_loop2
     (f, taken, c)
 
 /-- [beamc_core::opt::licm::licm]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 228:32-235:33
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop3_loop0_loop0.body
@@ -38379,7 +38379,7 @@ def opt.licm.licm_loop0_loop3_loop0_loop0.body
   else ok (done is_c)
 
 /-- [beamc_core::opt::licm::licm]: loop 8:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 228:32-235:33
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop3_loop0_loop0
@@ -38393,7 +38393,7 @@ def opt.licm.licm_loop0_loop3_loop0_loop0
     (is_c, q)
 
 /-- [beamc_core::opt::licm::licm]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 225:28-240:29
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop3_loop0.body
@@ -38425,7 +38425,7 @@ def opt.licm.licm_loop0_loop3_loop0.body
   else ok (done keep)
 
 /-- [beamc_core::opt::licm::licm]: loop 7:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 225:28-240:29
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop3_loop0
@@ -38440,7 +38440,7 @@ def opt.licm.licm_loop0_loop3_loop0
     (old, keep, i)
 
 /-- [beamc_core::opt::licm::licm]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 219:20-244:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop3.body
@@ -38480,7 +38480,7 @@ def opt.licm.licm_loop0_loop3.body
       f.ret_types, f.blocks, f.val_types))
 
 /-- [beamc_core::opt::licm::licm]: loop 6:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 219:20-244:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop3
@@ -38495,7 +38495,7 @@ def opt.licm.licm_loop0_loop3
     (f, b)
 
 /-- [beamc_core::opt::licm::licm]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 246:20-251:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0_loop4.body
@@ -38523,7 +38523,7 @@ def opt.licm.licm_loop0_loop4.body
   else ok (done (v, taken))
 
 /-- [beamc_core::opt::licm::licm]: loop 9:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 246:20-251:21
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0_loop4
@@ -38536,7 +38536,7 @@ def opt.licm.licm_loop0_loop4
     (v, taken, q)
 
 /-- [beamc_core::opt::licm::licm]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 156:4-256:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.licm.licm_loop0.body
@@ -38655,7 +38655,7 @@ def opt.licm.licm_loop0.body
   else ok (done (hoisted, p, fx))
 
 /-- [beamc_core::opt::licm::licm]: loop 0:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 156:4-256:5
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.licm.licm_loop0
@@ -38673,7 +38673,7 @@ def opt.licm.licm_loop0
     (p, fx, g, v, v1, v2, hoisted, dirty, hk)
 
 /-- [beamc_core::opt::licm::licm]:
-    Source: 'crates/beamc-core/src/opt/licm.rs', lines 142:0-258:1
+    Source: 'crates/beamc-core/src/opt/licm.rs'
     Visibility: public -/
 def opt.licm.licm
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -38694,7 +38694,7 @@ def opt.licm.licm
   else ok (0#u32, p, fx)
 
 /-- [beamc_core::opt::regcheck::X86_64_GPR]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 31:0-31:65
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.regcheck.X86_64_GPR : Array Std.U8 10#usize :=
@@ -38703,7 +38703,7 @@ def opt.regcheck.X86_64_GPR : Array Std.U8 10#usize :=
     ]
 
 /-- [beamc_core::opt::regcheck::X86_64_FPR]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 33:0-33:90
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.regcheck.X86_64_FPR : Array Std.U8 14#usize :=
@@ -38713,7 +38713,7 @@ def opt.regcheck.X86_64_FPR : Array Std.U8 14#usize :=
     ]
 
 /-- [beamc_core::opt::regcheck::AARCH64_GPR]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 36:0-36:113
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.regcheck.AARCH64_GPR : Array Std.U8 22#usize :=
@@ -38723,7 +38723,7 @@ def opt.regcheck.AARCH64_GPR : Array Std.U8 22#usize :=
     ]
 
 /-- [beamc_core::opt::regcheck::AARCH64_FPR]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 39:0-41:2
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.regcheck.AARCH64_FPR : Array Std.U8 22#usize :=
@@ -38734,7 +38734,7 @@ def opt.regcheck.AARCH64_FPR : Array Std.U8 22#usize :=
     ]
 
 /-- [beamc_core::opt::regcheck::value_in_fpr]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 45:0-50:1
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 def opt.regcheck.value_in_fpr (t : ssa.ValType) : Result Bool := do
   match t with
@@ -38745,7 +38745,7 @@ def opt.regcheck.value_in_fpr (t : ssa.ValType) : Result Bool := do
   | ssa.ValType.RawHeapPtr => ok false
 
 /-- [beamc_core::opt::regcheck::allocatable]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 52:0-59:1
+    Source: 'crates/beamc-core/src/opt/regcheck.rs'
     Visibility: public -/
 def opt.regcheck.allocatable
   (target : Target) (fp : Bool) : Result (Slice Std.U8) := do
@@ -38764,7 +38764,7 @@ def opt.regcheck.allocatable
     else ok (Array.to_slice opt.regcheck.AARCH64_GPR)
 
 /-- [beamc_core::opt::regcheck::in_set]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 64:4-69:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.in_set_loop.body
   (s : Slice Std.U8) (r : Std.U8) (k : Std.Usize) (f : Bool) :
@@ -38782,7 +38782,7 @@ def opt.regcheck.in_set_loop.body
   else ok (done f)
 
 /-- [beamc_core::opt::regcheck::in_set]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 64:4-69:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.in_set_loop
   (s : Slice Std.U8) (r : Std.U8) (k : Std.Usize) (f : Bool) :
@@ -38793,18 +38793,18 @@ def opt.regcheck.in_set_loop
     (k, f)
 
 /-- [beamc_core::opt::regcheck::in_set]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 61:0-71:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.in_set (s : Slice Std.U8) (r : Std.U8) : Result Bool := do
   opt.regcheck.in_set_loop s r 0#usize false
 
 /-- [beamc_core::opt::regcheck::LOC_NONE]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 81:0-81:31 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible]
 def opt.regcheck.LOC_NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::is_subset]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 67:8-73:9
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.util.BitSet.is_subset_loop.body
@@ -38835,7 +38835,7 @@ def opt.util.BitSet.is_subset_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::is_subset]: loop 0:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 67:8-73:9
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.util.BitSet.is_subset_loop
@@ -38848,7 +38848,7 @@ def opt.util.BitSet.is_subset_loop
     (ok1, w)
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::is_subset]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 64:4-75:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 @[reducible]
 def opt.util.BitSet.is_subset
@@ -38856,7 +38856,7 @@ def opt.util.BitSet.is_subset
   opt.util.BitSet.is_subset_loop self other true 0#usize
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::union_with]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 52:8-59:9
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.util.BitSet.union_with_loop.body
@@ -38888,7 +38888,7 @@ def opt.util.BitSet.union_with_loop.body
   else ok (done (v1, changed))
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::union_with]: loop 0:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 52:8-59:9
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.util.BitSet.union_with_loop
@@ -38902,7 +38902,7 @@ def opt.util.BitSet.union_with_loop
     (v, changed, i)
 
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::union_with]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 46:4-61:5
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 def opt.util.BitSet.union_with
   (self : opt.util.BitSet) (other : opt.util.BitSet) :
@@ -38921,7 +38921,7 @@ def opt.util.BitSet.union_with
   ok (changed, { words := v1 })
 
 /-- [beamc_core::opt::regcheck::insert_all]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 209:4-212:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.insert_all_loop.body
   (v : Slice ssa.ValId) (s : opt.util.BitSet) (k : Std.Usize) :
@@ -38938,7 +38938,7 @@ def opt.regcheck.insert_all_loop.body
   else ok (done s)
 
 /-- [beamc_core::opt::regcheck::insert_all]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 209:4-212:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.insert_all_loop
   (s : opt.util.BitSet) (v : Slice ssa.ValId) (k : Std.Usize) :
@@ -38949,14 +38949,14 @@ def opt.regcheck.insert_all_loop
     (s, k)
 
 /-- [beamc_core::opt::regcheck::insert_all]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 207:0-213:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.insert_all
   (s : opt.util.BitSet) (v : Slice ssa.ValId) : Result opt.util.BitSet := do
   opt.regcheck.insert_all_loop s v 0#usize
 
 /-- [beamc_core::opt::regcheck::live_out]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 169:4-172:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.live_out_loop.body
   (live_in : Slice opt.util.BitSet) (succ : alloc.vec.Vec ssa.BlockId)
@@ -38977,7 +38977,7 @@ def opt.regcheck.live_out_loop.body
   else ok (done s)
 
 /-- [beamc_core::opt::regcheck::live_out]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 169:4-172:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.live_out_loop
   (live_in : Slice opt.util.BitSet) (s : opt.util.BitSet)
@@ -38989,7 +38989,7 @@ def opt.regcheck.live_out_loop
     (s, k)
 
 /-- [beamc_core::opt::regcheck::live_out]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 164:0-174:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.live_out
   (f : ssa.SsaFunction) (b : Std.Usize) (live_in : Slice opt.util.BitSet) :
   Result opt.util.BitSet
@@ -39003,7 +39003,7 @@ def opt.regcheck.live_out
   opt.regcheck.live_out_loop live_in s succ 0#usize
 
 /-- [beamc_core::opt::regcheck::block_live_in]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 188:8-191:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.block_live_in_loop0_loop0.body
   (ds : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet) (k : Std.Usize) :
@@ -39022,7 +39022,7 @@ def opt.regcheck.block_live_in_loop0_loop0.body
   else ok (done live)
 
 /-- [beamc_core::opt::regcheck::block_live_in]: loop 1:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 188:8-191:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.block_live_in_loop0_loop0
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -39034,7 +39034,7 @@ def opt.regcheck.block_live_in_loop0_loop0
     (live, k)
 
 /-- [beamc_core::opt::regcheck::block_live_in]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 183:4-198:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.block_live_in_loop0.body
   (live_in : Slice opt.util.BitSet) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -39066,7 +39066,7 @@ def opt.regcheck.block_live_in_loop0.body
   else ok (done live)
 
 /-- [beamc_core::opt::regcheck::block_live_in]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 183:4-198:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.block_live_in_loop0
   (live_in : Slice opt.util.BitSet) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -39079,7 +39079,7 @@ def opt.regcheck.block_live_in_loop0
     (live, i)
 
 /-- [beamc_core::opt::regcheck::block_live_in]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 200:4-203:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.block_live_in_loop1.body
   (v : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet) (p : Std.Usize) :
@@ -39097,7 +39097,7 @@ def opt.regcheck.block_live_in_loop1.body
   else ok (done live)
 
 /-- [beamc_core::opt::regcheck::block_live_in]: loop 2:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 200:4-203:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.block_live_in_loop1
   (v : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet) (p : Std.Usize) :
@@ -39108,7 +39108,7 @@ def opt.regcheck.block_live_in_loop1
     (live, p)
 
 /-- [beamc_core::opt::regcheck::block_live_in]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 176:0-205:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.block_live_in
   (f : ssa.SsaFunction) (b : Std.Usize) (live_in : Slice opt.util.BitSet) :
   Result opt.util.BitSet
@@ -39125,7 +39125,7 @@ def opt.regcheck.block_live_in
   opt.regcheck.block_live_in_loop1 blk.params live2 0#usize
 
 /-- [beamc_core::opt::regcheck::block_is_postfix]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 136:0-139:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.block_is_postfix
   (f : ssa.SsaFunction) (b : Std.Usize) (live_in : Slice opt.util.BitSet) :
   Result Bool
@@ -39135,7 +39135,7 @@ def opt.regcheck.block_is_postfix
   opt.util.BitSet.is_subset li bs
 
 /-- [beamc_core::opt::regcheck::liveness_is_postfix]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 126:4-131:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.liveness_is_postfix_loop.body
   (f : ssa.SsaFunction) (live_in : Slice opt.util.BitSet) (rpo : Slice Std.U32)
@@ -39156,7 +39156,7 @@ def opt.regcheck.liveness_is_postfix_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::regcheck::liveness_is_postfix]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 126:4-131:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.liveness_is_postfix_loop
   (f : ssa.SsaFunction) (live_in : Slice opt.util.BitSet) (rpo : Slice Std.U32)
@@ -39169,7 +39169,7 @@ def opt.regcheck.liveness_is_postfix_loop
     (ok1, r)
 
 /-- [beamc_core::opt::regcheck::liveness_is_postfix]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 123:0-133:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.liveness_is_postfix
   (f : ssa.SsaFunction) (live_in : Slice opt.util.BitSet) (rpo : Slice Std.U32)
@@ -39179,7 +39179,7 @@ def opt.regcheck.liveness_is_postfix
   opt.regcheck.liveness_is_postfix_loop f live_in rpo true 0#usize
 
 /-- [beamc_core::opt::regcheck::def_block]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 142:0-147:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.def_block (d : opt.cfg.DefSite) : Result Std.Usize := do
   match d with
   | opt.cfg.DefSite.Undef => ok core.num.Usize.MAX
@@ -39188,7 +39188,7 @@ def opt.regcheck.def_block (d : opt.cfg.DefSite) : Result Std.Usize := do
   | opt.cfg.DefSite.Multi => ok core.num.Usize.MAX
 
 /-- [beamc_core::opt::regcheck::missing_location]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 154:4-160:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.missing_location_loop.body
   (nv : Std.Usize) (defs : Slice opt.cfg.DefSite) (rpo_index : Slice Std.U32)
@@ -39221,7 +39221,7 @@ def opt.regcheck.missing_location_loop.body
   else ok (done missing)
 
 /-- [beamc_core::opt::regcheck::missing_location]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 154:4-160:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.missing_location_loop
   (nv : Std.Usize) (defs : Slice opt.cfg.DefSite) (rpo_index : Slice Std.U32)
@@ -39234,7 +39234,7 @@ def opt.regcheck.missing_location_loop
     (missing, v)
 
 /-- [beamc_core::opt::regcheck::missing_location]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 151:0-162:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.missing_location
   (nv : Std.Usize) (defs : Slice opt.cfg.DefSite) (rpo_index : Slice Std.U32)
@@ -39244,27 +39244,27 @@ def opt.regcheck.missing_location
   opt.regcheck.missing_location_loop nv defs rpo_index loc false 0#usize
 
 /-- [beamc_core::opt::regcheck::ASSIGN_OK]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 215:0-215:24 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.ASSIGN_OK : Std.U8 := 0#u8
 
 /-- [beamc_core::opt::regcheck::ASSIGN_UNSORTED]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 216:0-216:30 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.ASSIGN_UNSORTED : Std.U8 := 1#u8
 
 /-- [beamc_core::opt::regcheck::ASSIGN_UNKNOWN]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 217:0-217:29 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.ASSIGN_UNKNOWN : Std.U8 := 2#u8
 
 /-- [beamc_core::opt::regcheck::ASSIGN_BAD_REG]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 218:0-218:29 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.ASSIGN_BAD_REG : Std.U8 := 3#u8
 
 /-- [beamc_core::opt::regcheck::ASSIGN_BAD_SLOT]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 219:0-219:30 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.ASSIGN_BAD_SLOT : Std.U8 := 4#u8
 
 /-- [beamc_core::opt::regcheck::check_assignment]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 222:0-247:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.check_assignment
   (val_types : Slice ssa.ValType) (w : witness.FuncRegAllocWitness)
   (target : Target) (k : Std.Usize) :
@@ -39343,7 +39343,7 @@ def opt.regcheck.check_assignment
             else ok opt.regcheck.ASSIGN_OK
 
 /-- [beamc_core::opt::regcheck::check_assignments]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 255:4-260:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_assignments_loop.body
   (val_types : Slice ssa.ValType) (w : witness.FuncRegAllocWitness)
@@ -39362,7 +39362,7 @@ def opt.regcheck.check_assignments_loop.body
   else ok (done res)
 
 /-- [beamc_core::opt::regcheck::check_assignments]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 255:4-260:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_assignments_loop
   (val_types : Slice ssa.ValType) (w : witness.FuncRegAllocWitness)
@@ -39375,7 +39375,7 @@ def opt.regcheck.check_assignments_loop
     (res, k)
 
 /-- [beamc_core::opt::regcheck::check_assignments]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 252:0-262:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.check_assignments
   (val_types : Slice ssa.ValType) (w : witness.FuncRegAllocWitness)
@@ -39386,53 +39386,53 @@ def opt.regcheck.check_assignments
     0#usize
 
 /-- [beamc_core::opt::regcheck::INTERF_OK]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 409:0-409:24 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_OK : Std.U8 := 0#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_LIVE_OUT]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 410:0-410:30 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_LIVE_OUT : Std.U8 := 1#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_TERM]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 411:0-411:26 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_TERM : Std.U8 := 2#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_DEF_LIVE]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 412:0-412:30 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_DEF_LIVE : Std.U8 := 3#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_DEF_SIDE]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 413:0-413:30 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_DEF_SIDE : Std.U8 := 4#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_DEF_DEF]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 414:0-414:29 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_DEF_DEF : Std.U8 := 5#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_CALL]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 415:0-415:26 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_CALL : Std.U8 := 6#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_OPERAND]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 416:0-416:29 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_OPERAND : Std.U8 := 7#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_SIDE]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 417:0-417:26 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible] def opt.regcheck.INTERF_SIDE : Std.U8 := 8#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_PARAM_LIVE]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 418:0-418:32 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible]
 def opt.regcheck.INTERF_PARAM_LIVE : Std.U8 := 9#u8
 
 /-- [beamc_core::opt::regcheck::INTERF_PARAM_PARAM]
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 419:0-419:34 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[global_simps, irreducible]
 def opt.regcheck.INTERF_PARAM_PARAM : Std.U8 := 10#u8
 
 /-- [beamc_core::opt::regcheck::add_live]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 670:4-680:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.add_live_loop.body
   (vs : Slice ssa.ValId) (loc : Slice Std.U32) (live : opt.util.BitSet)
@@ -39479,7 +39479,7 @@ def opt.regcheck.add_live_loop.body
   else ok (done (ok1, live, occ))
 
 /-- [beamc_core::opt::regcheck::add_live]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 670:4-680:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.add_live_loop
   (live : opt.util.BitSet) (vs : Slice ssa.ValId) (loc : Slice Std.U32)
@@ -39492,7 +39492,7 @@ def opt.regcheck.add_live_loop
     (live, occ, ok1, k)
 
 /-- [beamc_core::opt::regcheck::add_live]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 667:0-682:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.add_live
   (live : opt.util.BitSet) (vs : Slice ssa.ValId) (loc : Slice Std.U32)
@@ -39502,7 +39502,7 @@ def opt.regcheck.add_live
   opt.regcheck.add_live_loop live vs loc occ true 0#usize
 
 /-- [beamc_core::opt::regcheck::occupy_all]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 654:4-663:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.occupy_all_loop.body
   (live : opt.util.BitSet) (loc : Slice Std.U32) (occ : Slice Std.U32)
@@ -39542,7 +39542,7 @@ def opt.regcheck.occupy_all_loop.body
   else ok (done (ok1, occ))
 
 /-- [beamc_core::opt::regcheck::occupy_all]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 654:4-663:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.occupy_all_loop
   (live : opt.util.BitSet) (loc : Slice Std.U32) (occ : Slice Std.U32)
@@ -39555,7 +39555,7 @@ def opt.regcheck.occupy_all_loop
     (occ, ok1, x)
 
 /-- [beamc_core::opt::regcheck::occupy_all]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 651:0-665:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.occupy_all
   (live : opt.util.BitSet) (loc : Slice Std.U32) (occ : Slice Std.U32) :
@@ -39564,7 +39564,7 @@ def opt.regcheck.occupy_all
   opt.regcheck.occupy_all_loop live loc occ true 0#usize
 
 /-- [beamc_core::opt::regcheck::check_params]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 627:12-632:13 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_params_loop0_loop0.body
   (params : Slice ssa.ValId) (loc : Slice Std.U32) (pl : Std.U32) (e : Std.U8)
@@ -39589,7 +39589,7 @@ def opt.regcheck.check_params_loop0_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::regcheck::check_params]: loop 1:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 627:12-632:13 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_params_loop0_loop0
   (params : Slice ssa.ValId) (loc : Slice Std.U32) (e : Std.U8) (pl : Std.U32)
@@ -39602,7 +39602,7 @@ def opt.regcheck.check_params_loop0_loop0
     (e, pj)
 
 /-- [beamc_core::opt::regcheck::check_params]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 618:4-635:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_params_loop0.body
   (params : Slice ssa.ValId) (loc : Slice Std.U32) (occ : Slice Std.U32)
@@ -39640,7 +39640,7 @@ def opt.regcheck.check_params_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::regcheck::check_params]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 618:4-635:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_params_loop0
   (params : Slice ssa.ValId) (loc : Slice Std.U32) (occ : Slice Std.U32)
@@ -39653,7 +39653,7 @@ def opt.regcheck.check_params_loop0
     (e, pi)
 
 /-- [beamc_core::opt::regcheck::check_params]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 615:0-637:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.check_params
   (params : Slice ssa.ValId) (loc : Slice Std.U32) (occ : Slice Std.U32) :
@@ -39662,7 +39662,7 @@ def opt.regcheck.check_params
   opt.regcheck.check_params_loop0 params loc occ opt.regcheck.INTERF_OK 0#usize
 
 /-- [beamc_core::opt::regcheck::collides]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 642:4-647:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.collides_loop.body
   (s : opt.util.BitSet) (dv : Std.Usize) (dl : Std.U32) (loc : Slice Std.U32)
@@ -39690,7 +39690,7 @@ def opt.regcheck.collides_loop.body
   else ok (done c)
 
 /-- [beamc_core::opt::regcheck::collides]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 642:4-647:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.collides_loop
   (s : opt.util.BitSet) (dv : Std.Usize) (dl : Std.U32) (loc : Slice Std.U32)
@@ -39702,7 +39702,7 @@ def opt.regcheck.collides_loop
     (x, c)
 
 /-- [beamc_core::opt::regcheck::collides]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 639:0-649:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.collides
   (s : opt.util.BitSet) (dv : Std.Usize) (dl : Std.U32) (loc : Slice Std.U32) :
@@ -39711,7 +39711,7 @@ def opt.regcheck.collides
   opt.regcheck.collides_loop s dv dl loc 0#usize false
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 554:12-559:13 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop0_loop0.body
   (loc : Slice Std.U32) (ds : alloc.vec.Vec ssa.ValId) (dl : Std.U32)
@@ -39738,7 +39738,7 @@ def opt.regcheck.check_instr_loop0_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 1:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 554:12-559:13 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop0_loop0
   (loc : Slice Std.U32) (e : Std.U8) (ds : alloc.vec.Vec ssa.ValId)
@@ -39751,7 +39751,7 @@ def opt.regcheck.check_instr_loop0_loop0
     (e, e2)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 540:4-562:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop0.body
   (loc : Slice Std.U32) (live_in : Slice opt.util.BitSet) (occ : Slice Std.U32)
@@ -39806,7 +39806,7 @@ def opt.regcheck.check_instr_loop0.body
   else ok (done e)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 540:4-562:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop0
   (loc : Slice Std.U32) (live_in : Slice opt.util.BitSet) (occ : Slice Std.U32)
@@ -39820,7 +39820,7 @@ def opt.regcheck.check_instr_loop0
     (e, d)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 570:8-573:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop1.body
   (ds : alloc.vec.Vec ssa.ValId) (d : Std.Usize) (across : opt.util.BitSet) :
@@ -39839,7 +39839,7 @@ def opt.regcheck.check_instr_loop1.body
   else ok (done across)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 2:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 570:8-573:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop1
   (ds : alloc.vec.Vec ssa.ValId) (d : Std.Usize) (across : opt.util.BitSet) :
@@ -39850,7 +39850,7 @@ def opt.regcheck.check_instr_loop1
     (d, across)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 575:8-580:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop2.body
   (is_spill : Slice Bool) (nv : Std.Usize) (across : opt.util.BitSet)
@@ -39877,7 +39877,7 @@ def opt.regcheck.check_instr_loop2.body
   else ok (done e)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 3:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 575:8-580:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop2
   (is_spill : Slice Bool) (nv : Std.Usize) (e : Std.U8)
@@ -39890,7 +39890,7 @@ def opt.regcheck.check_instr_loop2
     (e, x)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 583:4-592:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop3.body
   (loc : Slice Std.U32) (ds : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
@@ -39930,7 +39930,7 @@ def opt.regcheck.check_instr_loop3.body
   else ok (done (live, occ))
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 4:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 583:4-592:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop3
   (loc : Slice Std.U32) (live : opt.util.BitSet) (occ : Slice Std.U32)
@@ -39943,7 +39943,7 @@ def opt.regcheck.check_instr_loop3
     (live, occ, d)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 601:8-606:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop4.body
   (live_in : Slice opt.util.BitSet) (nv : Std.Usize) (t : ssa.BlockId)
@@ -39967,7 +39967,7 @@ def opt.regcheck.check_instr_loop4.body
   else ok (done extra)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 5:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 601:8-606:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop4
   (live_in : Slice opt.util.BitSet) (nv : Std.Usize) (t : ssa.BlockId)
@@ -39980,7 +39980,7 @@ def opt.regcheck.check_instr_loop4
     (t, extra, x)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 583:4-592:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop5.body
   (loc : Slice Std.U32) (ds : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
@@ -40020,7 +40020,7 @@ def opt.regcheck.check_instr_loop5.body
   else ok (done (live, occ))
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 6:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 583:4-592:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop5
   (loc : Slice Std.U32) (live : opt.util.BitSet) (occ : Slice Std.U32)
@@ -40033,7 +40033,7 @@ def opt.regcheck.check_instr_loop5
     (live, occ, d)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 601:8-606:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instr_loop6.body
   (live_in : Slice opt.util.BitSet) (nv : Std.Usize) (t : ssa.BlockId)
@@ -40057,7 +40057,7 @@ def opt.regcheck.check_instr_loop6.body
   else ok (done extra)
 
 /-- [beamc_core::opt::regcheck::check_instr]: loop 7:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 601:8-606:9 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instr_loop6
   (live_in : Slice opt.util.BitSet) (nv : Std.Usize) (t : ssa.BlockId)
@@ -40070,7 +40070,7 @@ def opt.regcheck.check_instr_loop6
     (t, extra, x)
 
 /-- [beamc_core::opt::regcheck::check_instr]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 523:0-612:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.check_instr
   (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (loc : Slice Std.U32)
   (is_spill : Slice Bool) (live_in : Slice opt.util.BitSet) (call : Bool)
@@ -40158,7 +40158,7 @@ def opt.regcheck.check_instr
         else ok (e1, live4, occ4)
 
 /-- [beamc_core::opt::regcheck::check_instrs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 510:4-515:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_instrs_loop.body
   (f : ssa.SsaFunction) (instrs : Slice ssa.SsaInstr) (loc : Slice Std.U32)
@@ -40182,7 +40182,7 @@ def opt.regcheck.check_instrs_loop.body
   else ok (done (e, live, occ))
 
 /-- [beamc_core::opt::regcheck::check_instrs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 510:4-515:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_instrs_loop
   (f : ssa.SsaFunction) (instrs : Slice ssa.SsaInstr) (loc : Slice Std.U32)
@@ -40197,7 +40197,7 @@ def opt.regcheck.check_instrs_loop
     (live, occ, e, i)
 
 /-- [beamc_core::opt::regcheck::check_instrs]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 498:0-517:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.check_instrs
   (f : ssa.SsaFunction) (instrs : Slice ssa.SsaInstr) (loc : Slice Std.U32)
   (is_spill : Slice Bool) (live_in : Slice opt.util.BitSet)
@@ -40209,7 +40209,7 @@ def opt.regcheck.check_instrs
     opt.regcheck.INTERF_OK i
 
 /-- [beamc_core::opt::regcheck::check_block]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 464:0-494:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 def opt.regcheck.check_block
   (f : ssa.SsaFunction) (blk : ssa.SsaBlock) (b : Std.Usize)
   (nlocs : Std.Usize) (loc : Slice Std.U32) (is_spill : Slice Bool)
@@ -40264,7 +40264,7 @@ def opt.regcheck.check_block
   else ok e2
 
 /-- [beamc_core::opt::regcheck::check_interference]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 451:4-457:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop_body]
 def opt.regcheck.check_interference_loop.body
   (nlocs : Std.Usize) (loc : Slice Std.U32) (is_spill : Slice Bool)
@@ -40295,7 +40295,7 @@ def opt.regcheck.check_interference_loop.body
   else ok (done e)
 
 /-- [beamc_core::opt::regcheck::check_interference]: loop 0:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 451:4-457:5 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[rust_loop]
 def opt.regcheck.check_interference_loop
   (f : ssa.SsaFunction) (nlocs : Std.Usize) (loc : Slice Std.U32)
@@ -40310,7 +40310,7 @@ def opt.regcheck.check_interference_loop
     (f, e, r)
 
 /-- [beamc_core::opt::regcheck::check_interference]:
-    Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 440:0-459:1 -/
+    Source: 'crates/beamc-core/src/opt/regcheck.rs' -/
 @[reducible]
 def opt.regcheck.check_interference
   (f : ssa.SsaFunction) (nlocs : Std.Usize) (loc : Slice Std.U32)
@@ -40322,7 +40322,7 @@ def opt.regcheck.check_interference
     opt.regcheck.INTERF_OK 0#usize
 
 /-- [beamc_core::opt::rewrite::removable_with_types]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 74:0-102:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.removable_with_types
   (val_types : Slice ssa.ValType) (i : ssa.SsaInstr) : Result Bool := do
   let b ← opt.ir.is_pure i
@@ -40412,7 +40412,7 @@ def opt.rewrite.removable_with_types
     | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::rewrite::mark]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 144:0-148:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.mark
   (live : opt.util.BitSet) (st : opt.util.Stack Std.U32) (v : ssa.ValId) :
   Result (opt.util.BitSet × (opt.util.Stack Std.U32))
@@ -40425,7 +40425,7 @@ def opt.rewrite.mark
   else ok (live1, st)
 
 /-- [beamc_core::opt::rewrite::mark_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 153:4-156:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.mark_uses_loop.body
   (values : Slice ssa.ValId) (live : opt.util.BitSet)
@@ -40443,7 +40443,7 @@ def opt.rewrite.mark_uses_loop.body
   else ok (done (live, stack))
 
 /-- [beamc_core::opt::rewrite::mark_uses]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 153:4-156:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.mark_uses_loop
   (values : Slice ssa.ValId) (live : opt.util.BitSet)
@@ -40456,7 +40456,7 @@ def opt.rewrite.mark_uses_loop
     (live, stack, k)
 
 /-- [beamc_core::opt::rewrite::mark_uses]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 151:0-157:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.mark_uses
   (values : Slice ssa.ValId) (live : opt.util.BitSet)
@@ -40466,7 +40466,7 @@ def opt.rewrite.mark_uses
   opt.rewrite.mark_uses_loop values live stack 0#usize
 
 /-- [beamc_core::opt::rewrite::mark_instr_uses]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 160:0-169:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.mark_instr_uses
   (instr : ssa.SsaInstr) (uses : alloc.vec.Vec ssa.ValId)
   (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32) :
@@ -40481,7 +40481,7 @@ def opt.rewrite.mark_instr_uses
   ok (uses2, live1, stack1)
 
 /-- [beamc_core::opt::rewrite::mark_effect_roots]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 179:4-185:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.mark_effect_roots_loop.body
   (val_types : Slice ssa.ValType) (instrs : Slice ssa.SsaInstr)
@@ -40505,7 +40505,7 @@ def opt.rewrite.mark_effect_roots_loop.body
   else ok (done (uses, live, stack))
 
 /-- [beamc_core::opt::rewrite::mark_effect_roots]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 179:4-185:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.mark_effect_roots_loop
   (val_types : Slice ssa.ValType) (instrs : Slice ssa.SsaInstr)
@@ -40520,7 +40520,7 @@ def opt.rewrite.mark_effect_roots_loop
     (uses, live, stack, i)
 
 /-- [beamc_core::opt::rewrite::mark_effect_roots]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 171:0-186:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.mark_effect_roots
   (val_types : Slice ssa.ValType) (instrs : Slice ssa.SsaInstr)
@@ -40532,7 +40532,7 @@ def opt.rewrite.mark_effect_roots
   opt.rewrite.mark_effect_roots_loop val_types instrs uses live stack 0#usize
 
 /-- [beamc_core::opt::rewrite::mark_term_roots]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 188:0-204:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.mark_term_roots
   (term : ssa.SsaTerm) (uses : alloc.vec.Vec ssa.ValId)
   (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32) :
@@ -40598,7 +40598,7 @@ def opt.rewrite.mark_term_roots
     ok (uses2, live1, stack1)
 
 /-- [beamc_core::opt::rewrite::mark_incoming_args]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 214:4-220:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.mark_incoming_args_loop.body
   (f : ssa.SsaFunction) (incoming : Slice (Std.U32 × Std.U32))
@@ -40623,7 +40623,7 @@ def opt.rewrite.mark_incoming_args_loop.body
   else ok (done (live, stack))
 
 /-- [beamc_core::opt::rewrite::mark_incoming_args]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 214:4-220:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.mark_incoming_args_loop
   (f : ssa.SsaFunction) (incoming : Slice (Std.U32 × Std.U32))
@@ -40637,7 +40637,7 @@ def opt.rewrite.mark_incoming_args_loop
     (live, stack, k)
 
 /-- [beamc_core::opt::rewrite::mark_incoming_args]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 206:0-221:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.mark_incoming_args
   (f : ssa.SsaFunction) (incoming : Slice (Std.U32 × Std.U32))
@@ -40648,7 +40648,7 @@ def opt.rewrite.mark_incoming_args
   opt.rewrite.mark_incoming_args_loop f incoming param live stack 0#usize
 
 /-- [beamc_core::opt::rewrite::filter]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 364:4-369:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.filter_loop.body
   (v : Slice ssa.ValId) (keep : Slice Bool) (out : alloc.vec.Vec ssa.ValId)
@@ -40675,7 +40675,7 @@ def opt.rewrite.filter_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::rewrite::filter]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 364:4-369:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.filter_loop
   (v : Slice ssa.ValId) (keep : Slice Bool) (out : alloc.vec.Vec ssa.ValId)
@@ -40687,7 +40687,7 @@ def opt.rewrite.filter_loop
     (out, k)
 
 /-- [beamc_core::opt::rewrite::filter]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 361:0-371:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.filter
   (v : Slice ssa.ValId) (keep : Slice Bool) :
@@ -40696,7 +40696,7 @@ def opt.rewrite.filter
   opt.rewrite.filter_loop v keep (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::rewrite::filter_edge_args]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 373:0-378:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.filter_edge_args
   (t : ssa.SsaTerm) (arm : Std.U32) (keep : Slice Bool) :
   Result ssa.SsaTerm
@@ -40710,7 +40710,7 @@ def opt.rewrite.filter_edge_args
     ok (arm_args_mut_back (some n))
 
 /-- [beamc_core::opt::rewrite::dce_keeps]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 316:4-321:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.dce_keeps_loop.body
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId) (keep : Bool)
@@ -40733,7 +40733,7 @@ def opt.rewrite.dce_keeps_loop.body
   else ok (done keep)
 
 /-- [beamc_core::opt::rewrite::dce_keeps]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 316:4-321:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.dce_keeps_loop
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId) (keep : Bool)
@@ -40745,7 +40745,7 @@ def opt.rewrite.dce_keeps_loop
     (keep, k)
 
 /-- [beamc_core::opt::rewrite::dce_keeps]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 308:0-323:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.dce_keeps
   (val_types : Slice ssa.ValType) (ins : ssa.SsaInstr) (live : opt.util.BitSet)
   (ds : alloc.vec.Vec ssa.ValId) :
@@ -40762,7 +40762,7 @@ def opt.rewrite.dce_keeps
   else ok (true, ds)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 338:4-345:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.dce_instrs_loop0.body
   (val_types : Slice ssa.ValType) (instrs : alloc.vec.Vec ssa.SsaInstr)
@@ -40787,7 +40787,7 @@ def opt.rewrite.dce_instrs_loop0.body
   else ok (done (ds, dead, n_dead))
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 338:4-345:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.dce_instrs_loop0
   (val_types : Slice ssa.ValType) (instrs : alloc.vec.Vec ssa.SsaInstr)
@@ -40802,7 +40802,7 @@ def opt.rewrite.dce_instrs_loop0
     (ds, dead, n_dead, i)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 351:8-356:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.dce_instrs_loop1.body
   (dead : alloc.vec.Vec Bool) (n_ins : Std.Usize) (i : Std.Usize)
@@ -40831,7 +40831,7 @@ def opt.rewrite.dce_instrs_loop1.body
   else ok (done kept)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 351:8-356:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.dce_instrs_loop1
   (dead : alloc.vec.Vec Bool) (n_ins : Std.Usize) (i : Std.Usize)
@@ -40844,7 +40844,7 @@ def opt.rewrite.dce_instrs_loop1
     (i, old, kept)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 327:0-359:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.dce_instrs
   (val_types : Slice ssa.ValType) (instrs : alloc.vec.Vec ssa.SsaInstr)
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId)
@@ -40867,7 +40867,7 @@ def opt.rewrite.dce_instrs
   else ok (instrs, ds1, dead2)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 232:4-237:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop0.body
@@ -40894,7 +40894,7 @@ def opt.rewrite.dce_loop0.body
   else ok (done (live, st, uses))
 
 /-- [beamc_core::opt::rewrite::dce]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 232:4-237:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop0
@@ -40910,7 +40910,7 @@ def opt.rewrite.dce_loop0
     (live, st, uses, b)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 240:4-243:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop1.body
@@ -40934,7 +40934,7 @@ def opt.rewrite.dce_loop1.body
   else ok (done (live, st))
 
 /-- [beamc_core::opt::rewrite::dce]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 240:4-243:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop1
@@ -40947,7 +40947,7 @@ def opt.rewrite.dce_loop1
     (live, st, p)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 244:4-262:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop2.body
@@ -41012,7 +41012,7 @@ def opt.rewrite.dce_loop2.body
     else ok (cont (live, st1, uses))
 
 /-- [beamc_core::opt::rewrite::dce]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 244:4-262:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop2
@@ -41031,7 +41031,7 @@ def opt.rewrite.dce_loop2
     (live, st, uses)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 266:4-269:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop3.body
@@ -41056,7 +41056,7 @@ def opt.rewrite.dce_loop3.body
   else ok (done v1)
 
 /-- [beamc_core::opt::rewrite::dce]: loop 3:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 266:4-269:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop3
@@ -41071,7 +41071,7 @@ def opt.rewrite.dce_loop3
     (v, b, ds, dead)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 276:8-281:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4_loop0.body
@@ -41098,7 +41098,7 @@ def opt.rewrite.dce_loop4_loop0.body
   else ok (done any_dead)
 
 /-- [beamc_core::opt::rewrite::dce]: loop 5:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 276:8-281:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4_loop0
@@ -41112,7 +41112,7 @@ def opt.rewrite.dce_loop4_loop0
     (any_dead, k)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 288:12-295:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4_loop1.body
@@ -41139,7 +41139,7 @@ def opt.rewrite.dce_loop4_loop1.body
   else ok (done (keep_mask, np))
 
 /-- [beamc_core::opt::rewrite::dce]: loop 6:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 288:12-295:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4_loop1
@@ -41153,7 +41153,7 @@ def opt.rewrite.dce_loop4_loop1
     (keep_mask, k, np)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 299:12-302:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4_loop2.body
@@ -41180,7 +41180,7 @@ def opt.rewrite.dce_loop4_loop2.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::dce]: loop 7:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 299:12-302:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4_loop2
@@ -41193,7 +41193,7 @@ def opt.rewrite.dce_loop4_loop2
     (v, e)
 
 /-- [beamc_core::opt::rewrite::dce]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 273:4-305:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4.body
@@ -41234,7 +41234,7 @@ def opt.rewrite.dce_loop4.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::dce]: loop 4:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 273:4-305:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4
@@ -41249,7 +41249,7 @@ def opt.rewrite.dce_loop4
     (v, b, keep_mask)
 
 /-- [beamc_core::opt::rewrite::dce]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 224:0-306:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.dce (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   let n := alloc.vec.Vec.len f.val_types
@@ -41272,7 +41272,7 @@ def opt.rewrite.dce (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   ok { f with blocks := v1 }
 
 /-- [beamc_core::opt::rewrite::empty_block]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 381:0-388:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.empty_block : Result ssa.SsaBlock := do
   ok
     {
@@ -41283,7 +41283,7 @@ def opt.rewrite.empty_block : Result ssa.SsaBlock := do
     }
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 399:4-405:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remove_unreachable_loop0.body
@@ -41311,7 +41311,7 @@ def opt.rewrite.remove_unreachable_loop0.body
   else ok (done (map, next))
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 399:4-405:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remove_unreachable_loop0
@@ -41325,7 +41325,7 @@ def opt.rewrite.remove_unreachable_loop0
     (map, next, b)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 419:12-422:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remove_unreachable_loop1_loop0.body
@@ -41348,7 +41348,7 @@ def opt.rewrite.remove_unreachable_loop1_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 419:12-422:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remove_unreachable_loop1_loop0
@@ -41361,7 +41361,7 @@ def opt.rewrite.remove_unreachable_loop1_loop0
     (v, i)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 414:4-427:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remove_unreachable_loop1.body
@@ -41398,7 +41398,7 @@ def opt.rewrite.remove_unreachable_loop1.body
   else ok (done nb)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 414:4-427:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remove_unreachable_loop1
@@ -41413,7 +41413,7 @@ def opt.rewrite.remove_unreachable_loop1
     (b, old, nb)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 391:0-429:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.remove_unreachable
   (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
@@ -41435,7 +41435,7 @@ def opt.rewrite.remove_unreachable
     ok { f with blocks := nb1 }
 
 /-- [beamc_core::opt::rewrite::pred_counts]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 548:8-555:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.pred_counts_loop0_loop0.body
   (nb : Std.Usize) (blk : ssa.SsaBlock) (c : alloc.vec.Vec Std.U32)
@@ -41470,7 +41470,7 @@ def opt.rewrite.pred_counts_loop0_loop0.body
   else ok (done (c, blk.term))
 
 /-- [beamc_core::opt::rewrite::pred_counts]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 548:8-555:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.pred_counts_loop0_loop0
   (nb : Std.Usize) (c : alloc.vec.Vec Std.U32) (blk : ssa.SsaBlock)
@@ -41482,7 +41482,7 @@ def opt.rewrite.pred_counts_loop0_loop0
     (c, i)
 
 /-- [beamc_core::opt::rewrite::pred_counts]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 559:8-564:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.pred_counts_loop0_loop1.body
   (nb : Std.Usize) (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId))
@@ -41513,7 +41513,7 @@ def opt.rewrite.pred_counts_loop0_loop1.body
   else ok (done c)
 
 /-- [beamc_core::opt::rewrite::pred_counts]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 559:8-564:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.pred_counts_loop0_loop1
   (nb : Std.Usize) (c : alloc.vec.Vec Std.U32)
@@ -41525,7 +41525,7 @@ def opt.rewrite.pred_counts_loop0_loop1
     (c, k)
 
 /-- [beamc_core::opt::rewrite::pred_counts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 545:4-566:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.pred_counts_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (c : alloc.vec.Vec Std.U32)
@@ -41549,7 +41549,7 @@ def opt.rewrite.pred_counts_loop0.body
   else ok (done c)
 
 /-- [beamc_core::opt::rewrite::pred_counts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 545:4-566:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.pred_counts_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (c : alloc.vec.Vec Std.U32)
@@ -41562,7 +41562,7 @@ def opt.rewrite.pred_counts_loop0
     (c, arms, x)
 
 /-- [beamc_core::opt::rewrite::pred_counts]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 539:0-568:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.pred_counts
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
   let nb := alloc.vec.Vec.len f.blocks
@@ -41573,7 +41573,7 @@ def opt.rewrite.pred_counts
     ssa.BlockId)) 0#usize
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 512:20-515:21
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.merge_blocks_loop0_loop0_loop0.body
@@ -41601,7 +41601,7 @@ def opt.rewrite.merge_blocks_loop0_loop0_loop0.body
   else ok (done subst)
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 512:20-515:21
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.merge_blocks_loop0_loop0_loop0
@@ -41615,7 +41615,7 @@ def opt.rewrite.merge_blocks_loop0_loop0_loop0
     (subst, k)
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 518:20-521:21
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.merge_blocks_loop0_loop0_loop1.body
@@ -41641,7 +41641,7 @@ def opt.rewrite.merge_blocks_loop0_loop0_loop1.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop 3:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 518:20-521:21
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.merge_blocks_loop0_loop0_loop1
@@ -41655,7 +41655,7 @@ def opt.rewrite.merge_blocks_loop0_loop0_loop1
     (v, i)
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 503:8-529:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.merge_blocks_loop0_loop0.body
@@ -41743,7 +41743,7 @@ def opt.rewrite.merge_blocks_loop0_loop0.body
   else ok (done (v, merged, subst))
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 503:8-529:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.merge_blocks_loop0_loop0
@@ -41760,7 +41760,7 @@ def opt.rewrite.merge_blocks_loop0_loop0
     (v, merged, subst, again, guard)
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 500:4-531:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.merge_blocks_loop0.body
@@ -41781,7 +41781,7 @@ def opt.rewrite.merge_blocks_loop0.body
   else ok (done (v, merged, subst))
 
 /-- [beamc_core::opt::rewrite::merge_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 500:4-531:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.merge_blocks_loop0
@@ -41796,7 +41796,7 @@ def opt.rewrite.merge_blocks_loop0
     (v, merged, subst, a)
 
 /-- [beamc_core::opt::rewrite::merge_blocks]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 491:0-536:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.merge_blocks
   (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
@@ -41814,7 +41814,7 @@ def opt.rewrite.merge_blocks
   else ok (merged, { f with blocks := v })
 
 /-- [beamc_core::opt::spec::red_index]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2248:4-2251:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.red_index_loop.body
   (red : Slice Std.Usize) (i : Std.Usize) (k : Std.Usize) (found : Bool) :
@@ -41831,7 +41831,7 @@ def opt.spec.red_index_loop.body
   else ok (done k)
 
 /-- [beamc_core::opt::spec::red_index]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2248:4-2251:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.red_index_loop
   (red : Slice Std.Usize) (i : Std.Usize) (k : Std.Usize) (found : Bool) :
@@ -41842,14 +41842,14 @@ def opt.spec.red_index_loop
     (k, found)
 
 /-- [beamc_core::opt::spec::red_index]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2245:0-2253:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.red_index
   (red : Slice Std.Usize) (i : Std.Usize) : Result Std.Usize := do
   let k := Slice.len red
   opt.spec.red_index_loop red i k false
 
 /-- [beamc_core::opt::spec::push_val]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1900:0-1904:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.push_val
   (f : ssa.SsaFunction) (ty : ssa.ValType) :
   Result (ssa.ValId × ssa.SsaFunction)
@@ -41860,7 +41860,7 @@ def opt.spec.push_val
   ok (i1, { f with val_types := v })
 
 /-- [beamc_core::opt::spec::tree_sum]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2007:8-2012:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.tree_sum_loop0_loop0.body
   (ovf : Option ssa.BlockId) (level : alloc.vec.Vec ssa.ValId)
@@ -41888,7 +41888,7 @@ def opt.spec.tree_sum_loop0_loop0.body
   else ok (done (f, out, next, k))
 
 /-- [beamc_core::opt::spec::tree_sum]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2007:8-2012:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.tree_sum_loop0_loop0
   (f : ssa.SsaFunction) (out : alloc.vec.Vec ssa.SsaInstr)
@@ -41903,7 +41903,7 @@ def opt.spec.tree_sum_loop0_loop0
     (f, out, next, k)
 
 /-- [beamc_core::opt::spec::tree_sum]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2004:4-2017:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.tree_sum_loop0.body
   (ovf : Option ssa.BlockId) (f : ssa.SsaFunction)
@@ -41933,7 +41933,7 @@ def opt.spec.tree_sum_loop0.body
   else ok (done (f, out, level))
 
 /-- [beamc_core::opt::spec::tree_sum]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2004:4-2017:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.tree_sum_loop0
   (f : ssa.SsaFunction) (out : alloc.vec.Vec ssa.SsaInstr)
@@ -41946,7 +41946,7 @@ def opt.spec.tree_sum_loop0
     (f, out, level)
 
 /-- [beamc_core::opt::spec::tree_sum]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2002:0-2019:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.tree_sum
   (f : ssa.SsaFunction) (out : alloc.vec.Vec ssa.SsaInstr)
   (xs : Slice ssa.ValId) (ovf : Option ssa.BlockId) :
@@ -41960,7 +41960,7 @@ def opt.spec.tree_sum
   ok (vi, f1, out1)
 
 /-- [beamc_core::opt::spec::is_red_site]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1992:4-1997:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.is_red_site_loop.body
   (red : Slice Std.Usize) (i : Std.Usize) (k : Std.Usize) (found : Bool) :
@@ -41978,7 +41978,7 @@ def opt.spec.is_red_site_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::spec::is_red_site]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1992:4-1997:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.is_red_site_loop
   (red : Slice Std.Usize) (i : Std.Usize) (k : Std.Usize) (found : Bool) :
@@ -41989,14 +41989,14 @@ def opt.spec.is_red_site_loop
     (k, found)
 
 /-- [beamc_core::opt::spec::is_red_site]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1989:0-1999:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.is_red_site
   (red : Slice Std.Usize) (i : Std.Usize) : Result Bool := do
   opt.spec.is_red_site_loop red i 0#usize false
 
 /-- [beamc_core::opt::spec::count_in]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1952:4-1957:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.count_in_loop.body
   (v : ssa.ValId) (xs : Slice ssa.ValId) (n : Std.Usize) (k : Std.Usize) :
@@ -42015,7 +42015,7 @@ def opt.spec.count_in_loop.body
   else ok (done n)
 
 /-- [beamc_core::opt::spec::count_in]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1952:4-1957:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.count_in_loop
   (v : ssa.ValId) (xs : Slice ssa.ValId) (n : Std.Usize) (k : Std.Usize) :
@@ -42026,14 +42026,14 @@ def opt.spec.count_in_loop
     (n, k)
 
 /-- [beamc_core::opt::spec::count_in]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1949:0-1959:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.count_in
   (v : ssa.ValId) (xs : Slice ssa.ValId) : Result Std.Usize := do
   opt.spec.count_in_loop v xs 0#usize 0#usize
 
 /-- [beamc_core::opt::spec::is_reduction_add]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1961:0-1966:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.is_reduction_add
   (instr : ssa.SsaInstr) (input : ssa.ValId) (result : ssa.ValId) :
   Result Bool
@@ -42080,7 +42080,7 @@ def opt.spec.is_reduction_add
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::spec::reduction_of]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1973:4-1980:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.reduction_of_loop.body
   (bb : ssa.SsaBlock) (a : ssa.ValId) (a2 : ssa.ValId) (site : Std.Usize)
@@ -42110,7 +42110,7 @@ def opt.spec.reduction_of_loop.body
   else ok (done (site, a_uses, a2_uses))
 
 /-- [beamc_core::opt::spec::reduction_of]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1973:4-1980:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.reduction_of_loop
   (bb : ssa.SsaBlock) (a : ssa.ValId) (a2 : ssa.ValId) (site : Std.Usize)
@@ -42123,7 +42123,7 @@ def opt.spec.reduction_of_loop
     (site, a_uses, a2_uses, i)
 
 /-- [beamc_core::opt::spec::reduction_of]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1968:0-1986:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.reduction_of
   (bb : ssa.SsaBlock) (jargs : Slice ssa.ValId) (a : ssa.ValId)
   (a2 : ssa.ValId) :
@@ -42151,7 +42151,7 @@ def opt.spec.reduction_of
           else ok site
 
 /-- [beamc_core::opt::spec::reductions]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1940:4-1945:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.reductions_loop.body
   (j : Std.Usize) (hp : alloc.vec.Vec ssa.ValId) (bi : ssa.BlockId)
@@ -42190,7 +42190,7 @@ def opt.spec.reductions_loop.body
   else ok (done red)
 
 /-- [beamc_core::opt::spec::reductions]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1940:4-1945:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.reductions_loop
   (j : Std.Usize) (hp : alloc.vec.Vec ssa.ValId) (bi : ssa.BlockId)
@@ -42205,7 +42205,7 @@ def opt.spec.reductions_loop
     (red, r)
 
 /-- [beamc_core::opt::spec::reductions]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1930:0-1947:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.reductions
   (f : ssa.SsaFunction) (h : Std.Usize) (b : Std.Usize) (j : Std.Usize) :
   Result (alloc.vec.Vec Std.Usize)
@@ -42265,7 +42265,7 @@ def opt.spec.reductions
     0#usize
 
 /-- [beamc_core::opt::spec::fresh_like]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1906:0-1909:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.fresh_like
   (f : ssa.SsaFunction) (v : ssa.ValId) :
   Result (ssa.ValId × ssa.SsaFunction)
@@ -42277,7 +42277,7 @@ def opt.spec.fresh_like
   opt.spec.push_val f ty
 
 /-- [beamc_core::opt::spec::clone_with_fresh_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1918:4-1922:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.clone_with_fresh_defs_loop.body
   (defs : alloc.vec.Vec ssa.ValId) (f : ssa.SsaFunction)
@@ -42299,7 +42299,7 @@ def opt.spec.clone_with_fresh_defs_loop.body
   else ok (done (f, map))
 
 /-- [beamc_core::opt::spec::clone_with_fresh_defs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1918:4-1922:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.clone_with_fresh_defs_loop
   (f : ssa.SsaFunction) (map : Slice ssa.ValId)
@@ -42312,7 +42312,7 @@ def opt.spec.clone_with_fresh_defs_loop
     (f, map, k)
 
 /-- [beamc_core::opt::spec::clone_with_fresh_defs]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1912:0-1925:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.clone_with_fresh_defs
   (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (map : Slice ssa.ValId) :
   Result (ssa.SsaInstr × ssa.SsaFunction × (Slice ssa.ValId))
@@ -42325,7 +42325,7 @@ def opt.spec.clone_with_fresh_defs
   ok (c2, f1, map1)
 
 /-- [beamc_core::opt::spec::map_val]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1417:0-1424:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.map_val
   (map : Slice ssa.ValId) (v : ssa.ValId) : Result ssa.ValId := do
   let i ← lift (UScalar.cast .Usize v)
@@ -42335,19 +42335,19 @@ def opt.spec.map_val
   else ok v
 
 /-- [beamc_core::opt::spec::UNROLL_K]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1384:0-1384:28
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[global_simps, irreducible] def opt.spec.UNROLL_K : Std.I64 := 4#i64
 
 /-- [beamc_core::opt::spec::singleton]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 65:0-69:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.singleton
   (value : ssa.ValId) : Result (alloc.vec.Vec ssa.ValId) := do
   let values := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
   alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone values 1#usize value
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2038:4-2042:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop0.body
   (hp : alloc.vec.Vec ssa.ValId) (f : ssa.SsaFunction)
@@ -42368,7 +42368,7 @@ def opt.spec.unroll_one_loop0.body
   else ok (done (f, p4))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2038:4-2042:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop0
   (f : ssa.SsaFunction) (hp : alloc.vec.Vec ssa.ValId)
@@ -42380,7 +42380,7 @@ def opt.spec.unroll_one_loop0
     (f, p4, q)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2046:4-2049:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop1.body
   (hp : alloc.vec.Vec ssa.ValId) (p4 : alloc.vec.Vec ssa.ValId) (q : Std.Usize)
@@ -42407,7 +42407,7 @@ def opt.spec.unroll_one_loop1.body
   else ok (done hmap)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2046:4-2049:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop1
   (hp : alloc.vec.Vec ssa.ValId) (p4 : alloc.vec.Vec ssa.ValId) (q : Std.Usize)
@@ -42419,7 +42419,7 @@ def opt.spec.unroll_one_loop1
     (q, hmap)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2055:4-2071:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop2.body
   (hinstrs : alloc.vec.Vec ssa.SsaInstr) (nh : Std.Usize) (f : ssa.SsaFunction)
@@ -42553,7 +42553,7 @@ def opt.spec.unroll_one_loop2.body
   else ok (done (f, q, hmap, h4i, cmp_ty))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2055:4-2071:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop2
   (f : ssa.SsaFunction) (q : Std.Usize) (hmap : alloc.vec.Vec ssa.ValId)
@@ -42568,7 +42568,7 @@ def opt.spec.unroll_one_loop2
     (f, q, hmap, h4i, cmp_ty)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2075:4-2080:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop3.body
   (i : Std.I64) (f : ssa.SsaFunction) (h4i : alloc.vec.Vec ssa.SsaInstr)
@@ -42588,7 +42588,7 @@ def opt.spec.unroll_one_loop3.body
   else ok (done (f, h4i, steps))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2075:4-2080:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop3
   (f : ssa.SsaFunction) (i : Std.I64) (h4i : alloc.vec.Vec ssa.SsaInstr)
@@ -42602,7 +42602,7 @@ def opt.spec.unroll_one_loop3
     (f, h4i, steps, it)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2114:4-2117:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop4.body
   (body_instrs : alloc.vec.Vec ssa.SsaInstr) (uses : alloc.vec.Vec ssa.ValId)
@@ -42622,7 +42622,7 @@ def opt.spec.unroll_one_loop4.body
   else ok (done uses)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2114:4-2117:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop4
   (body_instrs : alloc.vec.Vec ssa.SsaInstr) (uses : alloc.vec.Vec ssa.ValId)
@@ -42634,7 +42634,7 @@ def opt.spec.unroll_one_loop4
     (uses, i0)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2123:8-2126:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop5_loop0.body
   (hp : alloc.vec.Vec ssa.ValId) (cur : alloc.vec.Vec ssa.ValId)
@@ -42661,7 +42661,7 @@ def opt.spec.unroll_one_loop5_loop0.body
   else ok (done map)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 6:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2123:8-2126:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop5_loop0
   (hp : alloc.vec.Vec ssa.ValId) (q : Std.Usize)
@@ -42673,7 +42673,7 @@ def opt.spec.unroll_one_loop5_loop0
     (q, map)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2128:8-2160:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop5_loop1.body
   (i : Std.Usize) (i1 : Std.Usize) (body_instrs : alloc.vec.Vec ssa.SsaInstr)
@@ -42988,7 +42988,7 @@ def opt.spec.unroll_one_loop5_loop1.body
   else ok (done (f, map, addends, red_ovf, instrs, last_step))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 7:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2128:8-2160:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop5_loop1
   (f : ssa.SsaFunction) (i : Std.Usize) (i1 : Std.Usize)
@@ -43011,7 +43011,7 @@ def opt.spec.unroll_one_loop5_loop1
     (f, map, addends, red_ovf, instrs, last_step, i2)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2163:8-2166:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop5_loop2.body
   (jargs : alloc.vec.Vec ssa.ValId) (map : alloc.vec.Vec ssa.ValId)
@@ -43033,7 +43033,7 @@ def opt.spec.unroll_one_loop5_loop2.body
   else ok (done next)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 8:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2163:8-2166:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop5_loop2
   (jargs : alloc.vec.Vec ssa.ValId) (q : Std.Usize)
@@ -43046,7 +43046,7 @@ def opt.spec.unroll_one_loop5_loop2
     (q, next)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2169:8-2174:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop5_loop3.body
   (hp : alloc.vec.Vec ssa.ValId) (red : alloc.vec.Vec Std.Usize)
@@ -43078,7 +43078,7 @@ def opt.spec.unroll_one_loop5_loop3.body
   else ok (done (q, next))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 9:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2169:8-2174:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop5_loop3
   (hp : alloc.vec.Vec ssa.ValId) (red : alloc.vec.Vec Std.Usize)
@@ -43092,7 +43092,7 @@ def opt.spec.unroll_one_loop5_loop3
     (q, next)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2121:4-2177:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop5.body
   (i : Std.Usize) (i1 : Std.Usize) (hp : alloc.vec.Vec ssa.ValId)
@@ -43131,7 +43131,7 @@ def opt.spec.unroll_one_loop5.body
   else ok (done (f, cur, addends, red_ovf, instrs, last_step))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2121:4-2177:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop5
   (f : ssa.SsaFunction) (i : Std.Usize) (i1 : Std.Usize)
@@ -43157,7 +43157,7 @@ def opt.spec.unroll_one_loop5
     (f, q, map, cur, addends, red_ovf, instrs, last_step, iu)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2179:4-2188:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop6.body
   (hp : alloc.vec.Vec ssa.ValId) (red : alloc.vec.Vec Std.Usize)
@@ -43210,7 +43210,7 @@ def opt.spec.unroll_one_loop6.body
   else ok (done (f, cur, instrs))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 10:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2179:4-2188:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop6
   (f : ssa.SsaFunction) (hp : alloc.vec.Vec ssa.ValId)
@@ -43228,7 +43228,7 @@ def opt.spec.unroll_one_loop6
     (f, q, cur, instrs)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2226:8-2230:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop7.body
   (v : alloc.vec.Vec ssa.SsaInstr) (f : ssa.SsaFunction)
@@ -43253,7 +43253,7 @@ def opt.spec.unroll_one_loop7.body
   else ok (done (f, dm, di))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 11:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2226:8-2230:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop7
   (f : ssa.SsaFunction) (dm : alloc.vec.Vec ssa.ValId)
@@ -43267,7 +43267,7 @@ def opt.spec.unroll_one_loop7
     (f, dm, di, i)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop8.body
   (i : Std.Usize) (h : Std.Usize) (h4 : Std.Usize)
@@ -43297,7 +43297,7 @@ def opt.spec.unroll_one_loop8.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 12:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop8
   (v : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) (h : Std.Usize)
@@ -43309,7 +43309,7 @@ def opt.spec.unroll_one_loop8
     (v, b)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop9.body
   (i : Std.Usize) (h : Std.Usize) (h4 : Std.Usize)
@@ -43339,7 +43339,7 @@ def opt.spec.unroll_one_loop9.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 13:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop9
   (v : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) (h : Std.Usize)
@@ -43351,7 +43351,7 @@ def opt.spec.unroll_one_loop9
     (v, b)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 14:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2226:8-2230:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop10.body
   (v : alloc.vec.Vec ssa.SsaInstr) (f : ssa.SsaFunction)
@@ -43376,7 +43376,7 @@ def opt.spec.unroll_one_loop10.body
   else ok (done (f, dm, di))
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 14:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2226:8-2230:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop10
   (f : ssa.SsaFunction) (dm : alloc.vec.Vec ssa.ValId)
@@ -43390,7 +43390,7 @@ def opt.spec.unroll_one_loop10
     (f, dm, di, i)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 15:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop11.body
   (i : Std.Usize) (h : Std.Usize) (h4 : Std.Usize)
@@ -43420,7 +43420,7 @@ def opt.spec.unroll_one_loop11.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 15:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop11
   (v : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) (h : Std.Usize)
@@ -43432,7 +43432,7 @@ def opt.spec.unroll_one_loop11
     (v, b)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop body 16:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.unroll_one_loop12.body
   (i : Std.Usize) (h : Std.Usize) (h4 : Std.Usize)
@@ -43462,7 +43462,7 @@ def opt.spec.unroll_one_loop12.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::unroll_one]: loop 16:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2237:4-2242:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.unroll_one_loop12
   (v : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) (h : Std.Usize)
@@ -43474,7 +43474,7 @@ def opt.spec.unroll_one_loop12
     (v, b)
 
 /-- [beamc_core::opt::spec::unroll_one]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2021:0-2243:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.unroll_one
   (f : ssa.SsaFunction) (c : opt.spec.Counted) : Result ssa.SsaFunction := do
   let n0 := alloc.vec.Vec.len f.val_types
@@ -43766,7 +43766,7 @@ def opt.spec.unroll_one
       ok { f6 with blocks := v3 }
 
 /-- [beamc_core::opt::spec::i64_const]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1387:0-1399:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.i64_const
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (v : ssa.ValId) :
   Result (Option Std.I64)
@@ -43834,7 +43834,7 @@ def opt.spec.i64_const
       | opt.cfg.DefSite.Multi => ok none
 
 /-- [beamc_core::opt::spec::counter_step]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1880:0-1898:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.counter_step
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (instr : ssa.SsaInstr)
   (next : ssa.ValId) (counter : ssa.ValId) :
@@ -43898,7 +43898,7 @@ def opt.spec.counter_step
   | ssa.SsaInstr.Prim _ _ _ _ => ok (false, none)
 
 /-- [beamc_core::opt::spec::def_block]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 95:0-104:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.def_block
   (defs : Slice opt.cfg.DefSite) (v : ssa.ValId) : Result Std.Usize := do
   let i ← lift (UScalar.cast .Usize v)
@@ -43914,7 +43914,7 @@ def opt.spec.def_block
     | opt.cfg.DefSite.Multi => ok core.num.Usize.MAX
 
 /-- [beamc_core::opt::spec::loop_val_outside]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1434:4-1439:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.loop_val_outside_loop.body
   (allowed : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) (ok1 : Bool) :
@@ -43933,7 +43933,7 @@ def opt.spec.loop_val_outside_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::spec::loop_val_outside]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1434:4-1439:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.loop_val_outside_loop
   (allowed : Slice ssa.ValId) (v : ssa.ValId) (k : Std.Usize) (ok1 : Bool) :
@@ -43944,7 +43944,7 @@ def opt.spec.loop_val_outside_loop
     (k, ok1)
 
 /-- [beamc_core::opt::spec::loop_val_outside]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1427:0-1441:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.loop_val_outside
   (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (allowed : Slice ssa.ValId) (v : ssa.ValId) :
@@ -43962,7 +43962,7 @@ def opt.spec.loop_val_outside
     else ok false
 
 /-- [beamc_core::opt::spec::deopt_reads_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1448:4-1451:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.deopt_reads_ok_loop0.body
   (blk : ssa.SsaBlock) (uses : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
@@ -43981,7 +43981,7 @@ def opt.spec.deopt_reads_ok_loop0.body
   else ok (done (blk.params, blk.term, uses))
 
 /-- [beamc_core::opt::spec::deopt_reads_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1448:4-1451:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.deopt_reads_ok_loop0
   (blk : ssa.SsaBlock) (uses : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
@@ -43993,7 +43993,7 @@ def opt.spec.deopt_reads_ok_loop0
     (uses, i)
 
 /-- [beamc_core::opt::spec::deopt_reads_ok]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1455:4-1460:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.deopt_reads_ok_loop1.body
   (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
@@ -44016,7 +44016,7 @@ def opt.spec.deopt_reads_ok_loop1.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::spec::deopt_reads_ok]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1455:4-1460:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.deopt_reads_ok_loop1
   (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
@@ -44030,7 +44030,7 @@ def opt.spec.deopt_reads_ok_loop1
     (ok1, k)
 
 /-- [beamc_core::opt::spec::deopt_reads_ok]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1444:0-1462:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.deopt_reads_ok
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (allowed : Slice ssa.ValId) (d : Std.Usize) :
@@ -44046,7 +44046,7 @@ def opt.spec.deopt_reads_ok
   opt.spec.deopt_reads_ok_loop1 defs body allowed uses1 ok1 0#usize
 
 /-- [beamc_core::opt::spec::unroll_instr_ok]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1402:0-1415:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.unroll_instr_ok
   (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Result Bool := do
   match i with
@@ -44156,7 +44156,7 @@ def opt.spec.unroll_instr_ok
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1752:4-1758:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop0.body
   (v : alloc.vec.Vec ssa.SsaInstr) (ni : Std.Usize) (q : Std.Usize)
@@ -44207,7 +44207,7 @@ def opt.spec.counted_loop_loop0.body
   else ok (done hdr_ok)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1752:4-1758:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop0
   (v : alloc.vec.Vec ssa.SsaInstr) (ni : Std.Usize) (q : Std.Usize)
@@ -44219,7 +44219,7 @@ def opt.spec.counted_loop_loop0
     (q, hdr_ok)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1784:4-1789:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (body : opt.util.BitSet) (nbody : Std.I32)
@@ -44238,7 +44238,7 @@ def opt.spec.counted_loop_loop1.body
   else ok (done nbody)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1784:4-1789:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (body : opt.util.BitSet) (nbody : Std.I32)
@@ -44250,7 +44250,7 @@ def opt.spec.counted_loop_loop1
     (nbody, q)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1803:4-1808:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop2.body
   (v : alloc.vec.Vec ssa.ValId) (n : ssa.ValId) (q : Std.Usize) (j : Std.Usize)
@@ -44271,7 +44271,7 @@ def opt.spec.counted_loop_loop2.body
   else ok (done j)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1803:4-1808:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop2
   (v : alloc.vec.Vec ssa.ValId) (q : Std.Usize) (n : ssa.ValId) (j : Std.Usize)
@@ -44283,7 +44283,7 @@ def opt.spec.counted_loop_loop2
     (q, j)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1829:4-1851:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop3.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -44365,7 +44365,7 @@ def opt.spec.counted_loop_loop3.body
   else ok (done (d, step, step_amount, subtract, ok1))
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1829:4-1851:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop3
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -44385,7 +44385,7 @@ def opt.spec.counted_loop_loop3
     (d, step, step_amount, subtract, ok1, i4)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1865:4-1868:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop4.body
   (v : alloc.vec.Vec ssa.SsaInstr) (ni : Std.Usize) (q : Std.Usize)
@@ -44404,7 +44404,7 @@ def opt.spec.counted_loop_loop4.body
   else ok (done allowed)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1865:4-1868:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop4
   (v : alloc.vec.Vec ssa.SsaInstr) (ni : Std.Usize) (q : Std.Usize)
@@ -44416,7 +44416,7 @@ def opt.spec.counted_loop_loop4
     (q, allowed)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1803:4-1808:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop5.body
   (v : alloc.vec.Vec ssa.ValId) (n : ssa.ValId) (q : Std.Usize) (j : Std.Usize)
@@ -44437,7 +44437,7 @@ def opt.spec.counted_loop_loop5.body
   else ok (done j)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1803:4-1808:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop5
   (v : alloc.vec.Vec ssa.ValId) (q : Std.Usize) (n : ssa.ValId) (j : Std.Usize)
@@ -44449,7 +44449,7 @@ def opt.spec.counted_loop_loop5
     (q, j)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1829:4-1851:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop6.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -44531,7 +44531,7 @@ def opt.spec.counted_loop_loop6.body
   else ok (done (d, step, step_amount, subtract, ok1))
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 6:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1829:4-1851:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop6
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -44551,7 +44551,7 @@ def opt.spec.counted_loop_loop6
     (d, step, step_amount, subtract, ok1, i4)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1865:4-1868:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.counted_loop_loop7.body
   (v : alloc.vec.Vec ssa.SsaInstr) (ni : Std.Usize) (q : Std.Usize)
@@ -44570,7 +44570,7 @@ def opt.spec.counted_loop_loop7.body
   else ok (done allowed)
 
 /-- [beamc_core::opt::spec::counted_loop]: loop 7:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1865:4-1868:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.counted_loop_loop7
   (v : alloc.vec.Vec ssa.SsaInstr) (ni : Std.Usize) (q : Std.Usize)
@@ -44582,7 +44582,7 @@ def opt.spec.counted_loop_loop7
     (q, allowed)
 
 /-- [beamc_core::opt::spec::counted_loop]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1735:0-1876:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.counted_loop
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (h : Std.Usize) :
@@ -45024,7 +45024,7 @@ def opt.spec.counted_loop
     | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::spec::i64_const_any]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1720:0-1732:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.i64_const_any
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (v : ssa.ValId) :
   Result (Option Std.I64)
@@ -45083,7 +45083,7 @@ def opt.spec.i64_const_any
     | opt.cfg.DefSite.Multi => ok none
 
 /-- [beamc_core::opt::spec::bs_body_step]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1697:0-1717:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.bs_body_step
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (instr : ssa.SsaInstr)
   (ctx : ssa.ValId) :
@@ -45587,7 +45587,7 @@ def opt.spec.bs_body_step
       else ok none
 
 /-- [beamc_core::opt::spec::reads_position]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1564:0-1570:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.reads_position
   (instr : ssa.SsaInstr) (ctx : ssa.ValId) (position : ssa.ValId) :
   Result Bool
@@ -45700,7 +45700,7 @@ def opt.spec.reads_position
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::spec::rewinds_to_header_read]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1592:16-1595:17 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.rewinds_to_header_read_loop.body
   (header : Slice ssa.SsaInstr) (ctx : ssa.ValId) (position : ssa.ValId)
@@ -45717,7 +45717,7 @@ def opt.spec.rewinds_to_header_read_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::spec::rewinds_to_header_read]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1592:16-1595:17 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.rewinds_to_header_read_loop
   (header : Slice ssa.SsaInstr) (ctx : ssa.ValId) (position : ssa.ValId)
@@ -45730,7 +45730,7 @@ def opt.spec.rewinds_to_header_read_loop
     (found, i)
 
 /-- [beamc_core::opt::spec::rewinds_to_header_read]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1585:0-1600:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.rewinds_to_header_read
   (instr : ssa.SsaInstr) (header : Slice ssa.SsaInstr) (ctx : ssa.ValId) :
   Result Bool
@@ -45840,7 +45840,7 @@ def opt.spec.rewinds_to_header_read
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::spec::deopt_rewinds]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1578:4-1581:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.deopt_rewinds_loop.body
   (c : ssa.ValId) (hb : ssa.SsaBlock) (db : ssa.SsaBlock) (found : Bool)
@@ -45860,7 +45860,7 @@ def opt.spec.deopt_rewinds_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::spec::deopt_rewinds]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1578:4-1581:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.deopt_rewinds_loop
   (c : ssa.ValId) (hb : ssa.SsaBlock) (db : ssa.SsaBlock) (found : Bool)
@@ -45872,7 +45872,7 @@ def opt.spec.deopt_rewinds_loop
     (found, i)
 
 /-- [beamc_core::opt::spec::deopt_rewinds]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1573:0-1583:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.deopt_rewinds
   (f : ssa.SsaFunction) (h : Std.Usize) (d : Std.Usize) (c : ssa.ValId) :
   Result Bool
@@ -45886,7 +45886,7 @@ def opt.spec.deopt_rewinds
   opt.spec.deopt_rewinds_loop c hb db false 0#usize
 
 /-- [beamc_core::opt::spec::header_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1557:4-1560:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.header_defs_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId)
@@ -45906,7 +45906,7 @@ def opt.spec.header_defs_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::spec::header_defs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1557:4-1560:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.header_defs_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId)
@@ -45918,7 +45918,7 @@ def opt.spec.header_defs_loop
     (out, q)
 
 /-- [beamc_core::opt::spec::header_defs]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1553:0-1562:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.header_defs
   (f : ssa.SsaFunction) (h : Std.Usize) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -45930,7 +45930,7 @@ def opt.spec.header_defs
   opt.spec.header_defs_loop hb.instrs out 1#usize
 
 /-- [beamc_core::opt::spec::last_index]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1545:4-1548:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.last_index_loop.body
   (values : Slice ssa.ValId) (value : ssa.ValId) (index : Std.Usize)
@@ -45950,7 +45950,7 @@ def opt.spec.last_index_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::spec::last_index]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1545:4-1548:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.last_index_loop
   (values : Slice ssa.ValId) (value : ssa.ValId) (index : Std.Usize)
@@ -45963,14 +45963,14 @@ def opt.spec.last_index_loop
     (index, found)
 
 /-- [beamc_core::opt::spec::last_index]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1542:0-1550:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.last_index
   (values : Slice ssa.ValId) (value : ssa.ValId) : Result Std.Usize := do
   opt.spec.last_index_loop values value 0#usize core.num.Usize.MAX
 
 /-- [beamc_core::opt::spec::count_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1533:4-1538:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.count_blocks_loop.body
   (body : opt.util.BitSet) (n : Std.Usize) (c : Std.Usize) (q : Std.Usize) :
@@ -45987,7 +45987,7 @@ def opt.spec.count_blocks_loop.body
   else ok (done c)
 
 /-- [beamc_core::opt::spec::count_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1533:4-1538:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.count_blocks_loop
   (body : opt.util.BitSet) (n : Std.Usize) (c : Std.Usize) (q : Std.Usize) :
@@ -45998,14 +45998,14 @@ def opt.spec.count_blocks_loop
     (c, q)
 
 /-- [beamc_core::opt::spec::count_blocks]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1530:0-1540:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.count_blocks
   (body : opt.util.BitSet) (n : Std.Usize) : Result Std.Usize := do
   opt.spec.count_blocks_loop body n 0#usize 0#usize
 
 /-- [beamc_core::opt::spec::allowed_header_instr]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1522:0-1528:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.allowed_header_instr
   (instr : ssa.SsaInstr) (bs_ok : Bool) : Result Bool := do
   match instr with
@@ -46100,7 +46100,7 @@ def opt.spec.allowed_header_instr
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::spec::allowed_header_body]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1515:4-1518:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.allowed_header_body_loop.body
   (instrs : Slice ssa.SsaInstr) (bs_ok : Bool) (ok1 : Bool) (i : Std.Usize) :
@@ -46116,7 +46116,7 @@ def opt.spec.allowed_header_body_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::spec::allowed_header_body]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1515:4-1518:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.allowed_header_body_loop
   (instrs : Slice ssa.SsaInstr) (bs_ok : Bool) (ok1 : Bool) (i : Std.Usize) :
@@ -46128,14 +46128,14 @@ def opt.spec.allowed_header_body_loop
     (ok1, i)
 
 /-- [beamc_core::opt::spec::allowed_header_body]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1512:0-1520:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.allowed_header_body
   (instrs : Slice ssa.SsaInstr) (bs_ok : Bool) : Result Bool := do
   opt.spec.allowed_header_body_loop instrs bs_ok true 1#usize
 
 /-- [beamc_core::opt::spec::header_reduction_cost]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1505:0-1510:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.header_reduction_cost
   (instr : ssa.SsaInstr) : Result Std.U32 := do
   match instr with
@@ -46173,7 +46173,7 @@ def opt.spec.header_reduction_cost
   | ssa.SsaInstr.Prim _ _ _ _ => ok 0#u32
 
 /-- [beamc_core::opt::spec::header_ok]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1491:0-1503:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.header_ok
   (f : ssa.SsaFunction) (h : Std.Usize) (bs_ok : Bool) :
   Result (Option Std.U32)
@@ -46202,7 +46202,7 @@ def opt.spec.header_ok
     else ok none
 
 /-- [beamc_core::opt::spec::bs_loop]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1653:4-1672:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.bs_loop_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -46268,7 +46268,7 @@ def opt.spec.bs_loop_loop.body
   else ok (done (d, step, ok1))
 
 /-- [beamc_core::opt::spec::bs_loop]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1653:4-1672:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.bs_loop_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -46286,7 +46286,7 @@ def opt.spec.bs_loop_loop
     (d, step, ok1, i3)
 
 /-- [beamc_core::opt::spec::bs_loop]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1609:0-1695:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.bs_loop
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (h : Std.Usize) :
@@ -46561,7 +46561,7 @@ def opt.spec.bs_loop
       | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::opt::spec::unroll_counted]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2266:4-2276:5
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.spec.unroll_counted_loop0.body
@@ -46601,7 +46601,7 @@ def opt.spec.unroll_counted_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::spec::unroll_counted]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2266:4-2276:5
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.spec.unroll_counted_loop0
@@ -46616,7 +46616,7 @@ def opt.spec.unroll_counted_loop0
     (found, k)
 
 /-- [beamc_core::opt::spec::unroll_counted]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2278:4-2281:5
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.spec.unroll_counted_loop1.body
@@ -46636,7 +46636,7 @@ def opt.spec.unroll_counted_loop1.body
   else ok (done f)
 
 /-- [beamc_core::opt::spec::unroll_counted]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2278:4-2281:5
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.spec.unroll_counted_loop1
@@ -46649,7 +46649,7 @@ def opt.spec.unroll_counted_loop1
     (f, k)
 
 /-- [beamc_core::opt::spec::unroll_counted]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 2260:0-2283:1
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 def opt.spec.unroll_counted
   (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
@@ -46665,7 +46665,7 @@ def opt.spec.unroll_counted
   ok (i1, f1)
 
 /-- [beamc_core::opt::rewrite::wants_copy]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 674:0-687:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.wants_copy
   (cd : opt.rewrite.ConstDefs) (depth : Slice Std.U32) (b : Std.Usize)
   (calls_before : Bool) (v : ssa.ValId) :
@@ -46691,7 +46691,7 @@ def opt.rewrite.wants_copy
            else ok calls_before
 
 /-- [beamc_core::opt::rewrite::copy_consts]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 837:20-840:21 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.copy_consts_loop0_loop0.body
   (subst : alloc.vec.Vec ssa.ValId) (z : Std.Usize) :
@@ -46711,7 +46711,7 @@ def opt.rewrite.copy_consts_loop0_loop0.body
   else ok (done subst)
 
 /-- [beamc_core::opt::rewrite::copy_consts]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 837:20-840:21 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.copy_consts_loop0_loop0
   (subst : alloc.vec.Vec ssa.ValId) (z : Std.Usize) :
@@ -46722,7 +46722,7 @@ def opt.rewrite.copy_consts_loop0_loop0
     (subst, z)
 
 /-- [beamc_core::opt::rewrite::copy_consts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 820:4-847:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.copy_consts_loop0.body
   (cd : opt.rewrite.ConstDefs) (depth : Slice Std.U32) (b : Std.Usize)
@@ -46843,7 +46843,7 @@ def opt.rewrite.copy_consts_loop0.body
   else ok (done (made, f, out, subst))
 
 /-- [beamc_core::opt::rewrite::copy_consts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 820:4-847:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.copy_consts_loop0
   (f : ssa.SsaFunction) (cd : opt.rewrite.ConstDefs) (depth : Slice Std.U32)
@@ -46859,7 +46859,7 @@ def opt.rewrite.copy_consts_loop0
     (f, out, subst, made, u)
 
 /-- [beamc_core::opt::rewrite::copy_consts]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 808:0-849:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.copy_consts
   (f : ssa.SsaFunction) (cd : opt.rewrite.ConstDefs) (depth : Slice Std.U32)
@@ -46872,7 +46872,7 @@ def opt.rewrite.copy_consts
     0#usize
 
 /-- [beamc_core::opt::rewrite::append_instrs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 799:4-802:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.append_instrs_loop.body
   (src : Slice ssa.SsaInstr) (dst : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize)
@@ -46891,7 +46891,7 @@ def opt.rewrite.append_instrs_loop.body
   else ok (done dst)
 
 /-- [beamc_core::opt::rewrite::append_instrs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 799:4-802:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.append_instrs_loop
   (dst : alloc.vec.Vec ssa.SsaInstr) (src : Slice ssa.SsaInstr) (k : Std.Usize)
@@ -46903,7 +46903,7 @@ def opt.rewrite.append_instrs_loop
     (dst, k)
 
 /-- [beamc_core::opt::rewrite::append_instrs]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 797:0-803:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.append_instrs
   (dst : alloc.vec.Vec ssa.SsaInstr) (src : Slice ssa.SsaInstr) :
@@ -46912,7 +46912,7 @@ def opt.rewrite.append_instrs
   opt.rewrite.append_instrs_loop dst src 0#usize
 
 /-- [beamc_core::opt::rewrite::filter_out]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 788:4-793:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.filter_out_loop.body
   (xs : Slice ssa.ValId) (v : ssa.ValId) (out : alloc.vec.Vec ssa.ValId)
@@ -46935,7 +46935,7 @@ def opt.rewrite.filter_out_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::rewrite::filter_out]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 788:4-793:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.filter_out_loop
   (xs : Slice ssa.ValId) (v : ssa.ValId) (out : alloc.vec.Vec ssa.ValId)
@@ -46947,7 +46947,7 @@ def opt.rewrite.filter_out_loop
     (out, k)
 
 /-- [beamc_core::opt::rewrite::filter_out]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 785:0-795:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.filter_out
   (xs : Slice ssa.ValId) (v : ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -46957,7 +46957,7 @@ def opt.rewrite.filter_out
   opt.rewrite.filter_out_loop xs v out 0#usize
 
 /-- [beamc_core::opt::rewrite::folded_rhs]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 764:0-783:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.folded_rhs
   (f : ssa.SsaFunction) (cd : opt.rewrite.ConstDefs) (ins : ssa.SsaInstr) :
   Result ssa.ValId
@@ -47233,7 +47233,7 @@ def opt.rewrite.folded_rhs
   | ssa.SsaInstr.Prim _ _ _ _ => ok core.num.U32.MAX
 
 /-- [beamc_core::opt::rewrite::remat_tail_position]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 750:0-761:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.remat_tail_position
   (term : ssa.SsaTerm) (instrs : Slice ssa.SsaInstr) : Result Std.Usize := do
   match term with
@@ -47269,7 +47269,7 @@ def opt.rewrite.remat_tail_position
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (Slice.len instrs)
 
 /-- [beamc_core::opt::rewrite::remat_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 701:4-721:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.remat_block_loop0.body
   (cd : opt.rewrite.ConstDefs) (webs : lower_rt.BsWebs) (depth : Slice Std.U32)
@@ -47315,7 +47315,7 @@ def opt.rewrite.remat_block_loop0.body
   else ok (done (f, out, made, calls_before))
 
 /-- [beamc_core::opt::rewrite::remat_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 701:4-721:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.remat_block_loop0
   (f : ssa.SsaFunction) (cd : opt.rewrite.ConstDefs) (webs : lower_rt.BsWebs)
@@ -47331,7 +47331,7 @@ def opt.rewrite.remat_block_loop0
     (f, out, made, calls_before, k)
 
 /-- [beamc_core::opt::rewrite::remat_block]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 733:8-739:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.remat_block_loop1.body
   (out : alloc.vec.Vec ssa.SsaInstr) (tail : alloc.vec.Vec ssa.SsaInstr)
@@ -47357,7 +47357,7 @@ def opt.rewrite.remat_block_loop1.body
   else ok (done merged)
 
 /-- [beamc_core::opt::rewrite::remat_block]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 733:8-739:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.remat_block_loop1
   (out : alloc.vec.Vec ssa.SsaInstr) (tail : alloc.vec.Vec ssa.SsaInstr)
@@ -47370,7 +47370,7 @@ def opt.rewrite.remat_block_loop1
     (merged, q)
 
 /-- [beamc_core::opt::rewrite::remat_block]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 689:0-748:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.remat_block
   (f : ssa.SsaFunction) (cd : opt.rewrite.ConstDefs) (webs : lower_rt.BsWebs)
   (depth : Slice Std.U32) (b : Std.Usize) :
@@ -47435,7 +47435,7 @@ def opt.rewrite.remat_block
     ok (made1, { f2 with blocks := v1 })
 
 /-- [beamc_core::opt::rewrite::is_remat_const]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 613:0-618:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.is_remat_const (i : ssa.SsaInstr) : Result Bool := do
   match i with
   | ssa.SsaInstr.ConstSmall _ _ => ok true
@@ -47472,7 +47472,7 @@ def opt.rewrite.is_remat_const (i : ssa.SsaInstr) : Result Bool := do
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::rewrite::const_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 659:4-668:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.const_defs_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -47526,7 +47526,7 @@ def opt.rewrite.const_defs_loop.body
   else ok (done (block, instr))
 
 /-- [beamc_core::opt::rewrite::const_defs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 659:4-668:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.const_defs_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -47541,7 +47541,7 @@ def opt.rewrite.const_defs_loop
     (block, instr, v1)
 
 /-- [beamc_core::opt::rewrite::const_defs]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 651:0-670:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.const_defs
   (f : ssa.SsaFunction) : Result opt.rewrite.ConstDefs := do
   let n := alloc.vec.Vec.len f.val_types
@@ -47558,7 +47558,7 @@ def opt.rewrite.const_defs
   ok { block := block1, instr := instr1 }
 
 /-- [beamc_core::opt::rewrite::remat_consts]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 635:4-640:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remat_consts_loop.body
@@ -47590,7 +47590,7 @@ def opt.rewrite.remat_consts_loop.body
       f.ret_types, f.blocks, f.val_types, made))
 
 /-- [beamc_core::opt::rewrite::remat_consts]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 635:4-640:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remat_consts_loop
@@ -47607,7 +47607,7 @@ def opt.rewrite.remat_consts_loop
     (f, loops, made, b)
 
 /-- [beamc_core::opt::rewrite::remat_consts]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 626:0-642:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.remat_consts
   (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
@@ -47631,7 +47631,7 @@ def opt.rewrite.remat_consts
     })
 
 /-- [beamc_core::opt::rewrite::forward_single_pred_params]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 593:20-596:21
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.forward_single_pred_params_loop0_loop0.body
@@ -47663,7 +47663,7 @@ def opt.rewrite.forward_single_pred_params_loop0_loop0.body
   else ok (done subst)
 
 /-- [beamc_core::opt::rewrite::forward_single_pred_params]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 593:20-596:21
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.forward_single_pred_params_loop0_loop0
@@ -47678,7 +47678,7 @@ def opt.rewrite.forward_single_pred_params_loop0_loop0
     (subst, k)
 
 /-- [beamc_core::opt::rewrite::forward_single_pred_params]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 585:4-603:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.forward_single_pred_params_loop0.body
@@ -47753,7 +47753,7 @@ def opt.rewrite.forward_single_pred_params_loop0.body
   else ok (done (v, subst, n))
 
 /-- [beamc_core::opt::rewrite::forward_single_pred_params]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 585:4-603:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.forward_single_pred_params_loop0
@@ -47770,7 +47770,7 @@ def opt.rewrite.forward_single_pred_params_loop0
     (v, subst, n, b)
 
 /-- [beamc_core::opt::rewrite::forward_single_pred_params]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 578:0-611:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.forward_single_pred_params
   (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
@@ -47796,7 +47796,7 @@ def opt.rewrite.forward_single_pred_params
   ok (i3, f3)
 
 /-- [beamc_core::opt::rewrite::uses_val]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 914:4-919:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.uses_val_loop.body
   (xs : Slice ssa.ValId) (v : ssa.ValId) (i : Std.Usize) (hit : Bool) :
@@ -47815,7 +47815,7 @@ def opt.rewrite.uses_val_loop.body
   else ok (done hit)
 
 /-- [beamc_core::opt::rewrite::uses_val]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 914:4-919:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.uses_val_loop
   (xs : Slice ssa.ValId) (v : ssa.ValId) (i : Std.Usize) (hit : Bool) :
@@ -47826,14 +47826,14 @@ def opt.rewrite.uses_val_loop
     (i, hit)
 
 /-- [beamc_core::opt::rewrite::uses_val]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 911:0-921:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.uses_val
   (xs : Slice ssa.ValId) (v : ssa.ValId) : Result Bool := do
   opt.rewrite.uses_val_loop xs v 0#usize false
 
 /-- [beamc_core::opt::rewrite::any_shared]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 970:4-975:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.any_shared_loop.body
   (a : Slice ssa.ValId) (b : Slice ssa.ValId) (i : Std.Usize) (hit : Bool) :
@@ -47852,7 +47852,7 @@ def opt.rewrite.any_shared_loop.body
   else ok (done hit)
 
 /-- [beamc_core::opt::rewrite::any_shared]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 970:4-975:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.any_shared_loop
   (a : Slice ssa.ValId) (b : Slice ssa.ValId) (i : Std.Usize) (hit : Bool) :
@@ -47863,14 +47863,14 @@ def opt.rewrite.any_shared_loop
     (i, hit)
 
 /-- [beamc_core::opt::rewrite::any_shared]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 967:0-977:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.any_shared
   (a : Slice ssa.ValId) (b : Slice ssa.ValId) : Result Bool := do
   opt.rewrite.any_shared_loop a b 0#usize false
 
 /-- [beamc_core::opt::rewrite::is_const_val]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 923:0-946:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.is_const_val
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (v : ssa.ValId) :
   Result Bool
@@ -47937,7 +47937,7 @@ def opt.rewrite.is_const_val
     | opt.cfg.DefSite.Multi => ok false
 
 /-- [beamc_core::opt::rewrite::nonconst_exclusive]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 952:4-957:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
 def opt.rewrite.nonconst_exclusive_loop.body
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (a : Slice ssa.ValId)
@@ -47963,7 +47963,7 @@ def opt.rewrite.nonconst_exclusive_loop.body
   else ok (done n)
 
 /-- [beamc_core::opt::rewrite::nonconst_exclusive]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 952:4-957:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop]
 def opt.rewrite.nonconst_exclusive_loop
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (a : Slice ssa.ValId)
@@ -47975,7 +47975,7 @@ def opt.rewrite.nonconst_exclusive_loop
     (n, i)
 
 /-- [beamc_core::opt::rewrite::nonconst_exclusive]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 948:0-959:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[reducible]
 def opt.rewrite.nonconst_exclusive
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (a : Slice ssa.ValId)
@@ -47985,7 +47985,7 @@ def opt.rewrite.nonconst_exclusive
   opt.rewrite.nonconst_exclusive_loop f defs a b 0#usize 0#usize
 
 /-- [beamc_core::opt::rewrite::same_arithmetic_exit]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 903:0-909:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.same_arithmetic_exit
   (first : Option ssa.BlockId) (second : Option ssa.BlockId) :
   Result Bool
@@ -48000,7 +48000,7 @@ def opt.rewrite.same_arithmetic_exit
     | some b => ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq a b
 
 /-- [beamc_core::opt::rewrite::is_pure_arith_side_eq]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 872:0-901:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.is_pure_arith_side_eq
   (f : ssa.SsaFunction) (i : ssa.SsaInstr) :
   Result (Option (ssa.ValId × (alloc.vec.Vec ssa.ValId) × (Option
@@ -48095,7 +48095,7 @@ def opt.rewrite.is_pure_arith_side_eq
   | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::rewrite::schedule_coalesce_adjacent_arith]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 987:12-1016:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.schedule_coalesce_adjacent_arith_loop0_loop0.body
@@ -48234,7 +48234,7 @@ def opt.rewrite.schedule_coalesce_adjacent_arith_loop0_loop0.body
   else ok (done (v3, swaps))
 
 /-- [beamc_core::opt::rewrite::schedule_coalesce_adjacent_arith]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 987:12-1016:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.schedule_coalesce_adjacent_arith_loop0_loop0
@@ -48252,7 +48252,7 @@ def opt.rewrite.schedule_coalesce_adjacent_arith_loop0_loop0
     (v2, swaps, k)
 
 /-- [beamc_core::opt::rewrite::schedule_coalesce_adjacent_arith]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 983:4-1019:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.schedule_coalesce_adjacent_arith_loop0.body
@@ -48286,7 +48286,7 @@ def opt.rewrite.schedule_coalesce_adjacent_arith_loop0.body
       f.ret_types, f.blocks, f.val_types, swaps))
 
 /-- [beamc_core::opt::rewrite::schedule_coalesce_adjacent_arith]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 983:4-1019:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.schedule_coalesce_adjacent_arith_loop0
@@ -48303,7 +48303,7 @@ def opt.rewrite.schedule_coalesce_adjacent_arith_loop0
     (f, swaps, b)
 
 /-- [beamc_core::opt::rewrite::schedule_coalesce_adjacent_arith]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 979:0-1021:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.schedule_coalesce_adjacent_arith
   (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
@@ -48324,7 +48324,7 @@ def opt.rewrite.schedule_coalesce_adjacent_arith
     })
 
 /-- [beamc_core::opt::rewrite::cleanup]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 853:0-860:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.cleanup (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   let f1 ← opt.rewrite.remove_unreachable f
@@ -48336,17 +48336,17 @@ def opt.rewrite.cleanup (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   ok f6
 
 /-- [beamc_core::opt::sink::NO_BLOCK]
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 23:0-23:31 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[global_simps, irreducible]
 def opt.sink.NO_BLOCK : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::opt::sink::MANY]
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 24:0-24:31 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[global_simps, irreducible]
 def opt.sink.MANY : Result Std.U32 := core.num.U32.MAX - 1#u32
 
 /-- [beamc_core::opt::sink::in_degrees]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 34:8-41:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.in_degrees_loop0_loop0.body
   (blk : ssa.SsaBlock) (d : alloc.vec.Vec Std.U32) (k : Std.Usize) :
@@ -48381,7 +48381,7 @@ def opt.sink.in_degrees_loop0_loop0.body
   else ok (done (d, blk.term))
 
 /-- [beamc_core::opt::sink::in_degrees]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 34:8-41:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.in_degrees_loop0_loop0
   (d : alloc.vec.Vec Std.U32) (blk : ssa.SsaBlock) (k : Std.Usize) :
@@ -48392,7 +48392,7 @@ def opt.sink.in_degrees_loop0_loop0
     (d, k)
 
 /-- [beamc_core::opt::sink::in_degrees]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 45:8-50:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.in_degrees_loop0_loop1.body
   (ts : alloc.vec.Vec ssa.BlockId) (d : alloc.vec.Vec Std.U32) (s : Std.Usize)
@@ -48424,7 +48424,7 @@ def opt.sink.in_degrees_loop0_loop1.body
   else ok (done d)
 
 /-- [beamc_core::opt::sink::in_degrees]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 45:8-50:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.in_degrees_loop0_loop1
   (d : alloc.vec.Vec Std.U32) (ts : alloc.vec.Vec ssa.BlockId) (s : Std.Usize)
@@ -48436,7 +48436,7 @@ def opt.sink.in_degrees_loop0_loop1
     (d, s)
 
 /-- [beamc_core::opt::sink::in_degrees]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 31:4-52:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.in_degrees_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (d : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -48458,7 +48458,7 @@ def opt.sink.in_degrees_loop0.body
   else ok (done d)
 
 /-- [beamc_core::opt::sink::in_degrees]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 31:4-52:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.in_degrees_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (d : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -48470,7 +48470,7 @@ def opt.sink.in_degrees_loop0
     (d, b)
 
 /-- [beamc_core::opt::sink::in_degrees]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 27:0-54:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.in_degrees
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
   let i := alloc.vec.Vec.len f.blocks
@@ -48480,7 +48480,7 @@ def opt.sink.in_degrees
   opt.sink.in_degrees_loop0 f.blocks d 0#usize
 
 /-- [beamc_core::opt::sink::note_use]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 56:0-65:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.note_use
   (site : Slice Std.U32) (v : ssa.ValId) (b : Std.U32) :
   Result (Slice Std.U32)
@@ -48500,7 +48500,7 @@ def opt.sink.note_use
   else ok site
 
 /-- [beamc_core::opt::sink::use_blocks]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 80:12-83:13 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.use_blocks_loop0_loop0_loop0.body
   (us : alloc.vec.Vec ssa.ValId) (b : Std.Usize) (site : alloc.vec.Vec Std.U32)
@@ -48523,7 +48523,7 @@ def opt.sink.use_blocks_loop0_loop0_loop0.body
   else ok (done site)
 
 /-- [beamc_core::opt::sink::use_blocks]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 80:12-83:13 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.use_blocks_loop0_loop0_loop0
   (site : alloc.vec.Vec Std.U32) (us : alloc.vec.Vec ssa.ValId) (b : Std.Usize)
@@ -48536,7 +48536,7 @@ def opt.sink.use_blocks_loop0_loop0_loop0
     (site, j)
 
 /-- [beamc_core::opt::sink::use_blocks]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 76:8-85:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.use_blocks_loop0_loop0.body
   (b : Std.Usize) (blk : ssa.SsaBlock) (site : alloc.vec.Vec Std.U32)
@@ -48560,7 +48560,7 @@ def opt.sink.use_blocks_loop0_loop0.body
   else ok (done (site, us, blk.term))
 
 /-- [beamc_core::opt::sink::use_blocks]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 76:8-85:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.use_blocks_loop0_loop0
   (site : alloc.vec.Vec Std.U32) (us : alloc.vec.Vec ssa.ValId) (b : Std.Usize)
@@ -48573,7 +48573,7 @@ def opt.sink.use_blocks_loop0_loop0
     (site, us, k)
 
 /-- [beamc_core::opt::sink::use_blocks]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 89:8-92:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.use_blocks_loop0_loop1.body
   (us : alloc.vec.Vec ssa.ValId) (b : Std.Usize) (site : alloc.vec.Vec Std.U32)
@@ -48596,7 +48596,7 @@ def opt.sink.use_blocks_loop0_loop1.body
   else ok (done site)
 
 /-- [beamc_core::opt::sink::use_blocks]: loop 3:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 89:8-92:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.use_blocks_loop0_loop1
   (site : alloc.vec.Vec Std.U32) (us : alloc.vec.Vec ssa.ValId) (b : Std.Usize)
@@ -48608,7 +48608,7 @@ def opt.sink.use_blocks_loop0_loop1
     (site, j)
 
 /-- [beamc_core::opt::sink::use_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 73:4-94:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.use_blocks_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (site : alloc.vec.Vec Std.U32)
@@ -48633,7 +48633,7 @@ def opt.sink.use_blocks_loop0.body
   else ok (done site)
 
 /-- [beamc_core::opt::sink::use_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 73:4-94:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.use_blocks_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (site : alloc.vec.Vec Std.U32)
@@ -48645,7 +48645,7 @@ def opt.sink.use_blocks_loop0
     (site, us, b)
 
 /-- [beamc_core::opt::sink::use_blocks]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 68:0-96:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.use_blocks
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
   let i := alloc.vec.Vec.len f.val_types
@@ -48655,7 +48655,7 @@ def opt.sink.use_blocks
   opt.sink.use_blocks_loop0 f.blocks site (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::sink::only_pred_is]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 107:4-112:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.only_pred_is_loop.body
   (t : Std.Usize) (ts : alloc.vec.Vec ssa.BlockId) (found : Bool)
@@ -48677,7 +48677,7 @@ def opt.sink.only_pred_is_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::sink::only_pred_is]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 107:4-112:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.only_pred_is_loop
   (t : Std.Usize) (ts : alloc.vec.Vec ssa.BlockId) (found : Bool)
@@ -48689,7 +48689,7 @@ def opt.sink.only_pred_is_loop
     (found, s)
 
 /-- [beamc_core::opt::sink::only_pred_is]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 99:0-114:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.only_pred_is
   (f : ssa.SsaFunction) (indeg : Slice Std.U32) (b : Std.Usize) (t : Std.Usize)
   :
@@ -48712,7 +48712,7 @@ def opt.sink.only_pred_is
         opt.sink.only_pred_is_loop t ts false 0#usize
 
 /-- [beamc_core::opt::sink::keeps_position]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 130:0-144:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.keeps_position (instr : ssa.SsaInstr) : Result Bool := do
   let (instr1, b) ←
     match instr with
@@ -48810,7 +48810,7 @@ def opt.sink.keeps_position (instr : ssa.SsaInstr) : Result Bool := do
   else opt.ir.is_pure instr1
 
 /-- [beamc_core::opt::sink::rest_keeps_positions]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 121:4-126:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.rest_keeps_positions_loop.body
   (instrs : Slice ssa.SsaInstr) (ok1 : Bool) (k : Std.Usize) :
@@ -48829,7 +48829,7 @@ def opt.sink.rest_keeps_positions_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::sink::rest_keeps_positions]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 121:4-126:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.rest_keeps_positions_loop
   (instrs : Slice ssa.SsaInstr) (ok1 : Bool) (k : Std.Usize) :
@@ -48840,14 +48840,14 @@ def opt.sink.rest_keeps_positions_loop
     (ok1, k)
 
 /-- [beamc_core::opt::sink::rest_keeps_positions]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 118:0-128:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[reducible]
 def opt.sink.rest_keeps_positions
   (instrs : Slice ssa.SsaInstr) («from» : Std.Usize) : Result Bool := do
   opt.sink.rest_keeps_positions_loop instrs true «from»
 
 /-- [beamc_core::opt::sink::sinkable_dst]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 146:0-163:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.sinkable_dst
   (instr : ssa.SsaInstr) : Result (Option ssa.ValId) := do
   match instr with
@@ -48958,7 +48958,7 @@ def opt.sink.sinkable_dst
     | some _ => ok none
 
 /-- [beamc_core::opt::sink::sink_target]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 165:0-188:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.sink_target
   (f : ssa.SsaFunction) (indeg : Slice Std.U32) (site : Slice Std.U32)
   (b : Std.Usize) (instrs : Slice ssa.SsaInstr) (k : Std.Usize) :
@@ -49095,7 +49095,7 @@ def opt.sink.sink_target
       else ok core.num.Usize.MAX
 
 /-- [beamc_core::opt::sink::sink_once]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 198:4-201:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.sink_once_loop0.body
   (nb : Std.Usize) (moved_to : alloc.vec.Vec (alloc.vec.Vec ssa.SsaInstr))
@@ -49112,7 +49112,7 @@ def opt.sink.sink_once_loop0.body
   else ok (done moved_to)
 
 /-- [beamc_core::opt::sink::sink_once]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 198:4-201:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.sink_once_loop0
   (nb : Std.Usize) (moved_to : alloc.vec.Vec (alloc.vec.Vec ssa.SsaInstr))
@@ -49124,7 +49124,7 @@ def opt.sink.sink_once_loop0
     (moved_to, b)
 
 /-- [beamc_core::opt::sink::sink_once]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 208:8-217:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.sink_once_loop1_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -49186,7 +49186,7 @@ def opt.sink.sink_once_loop1_loop0.body
   else ok (done (moved_to, n, keep))
 
 /-- [beamc_core::opt::sink::sink_once]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 208:8-217:9 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.sink_once_loop1_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -49206,7 +49206,7 @@ def opt.sink.sink_once_loop1_loop0
     (moved_to, n, keep, k)
 
 /-- [beamc_core::opt::sink::sink_once]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 204:4-220:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.sink_once_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -49242,7 +49242,7 @@ def opt.sink.sink_once_loop1.body
   else ok (done (v3, moved_to, n))
 
 /-- [beamc_core::opt::sink::sink_once]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 204:4-220:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.sink_once_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -49261,7 +49261,7 @@ def opt.sink.sink_once_loop1
     (v2, moved_to, b, n)
 
 /-- [beamc_core::opt::sink::sink_once]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 227:12-230:13 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.sink_once_loop2_loop0.body
   (old : alloc.vec.Vec ssa.SsaInstr) (ni : alloc.vec.Vec ssa.SsaInstr)
@@ -49282,7 +49282,7 @@ def opt.sink.sink_once_loop2_loop0.body
   else ok (done ni)
 
 /-- [beamc_core::opt::sink::sink_once]: loop 4:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 227:12-230:13 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.sink_once_loop2_loop0
   (ni : alloc.vec.Vec ssa.SsaInstr) (old : alloc.vec.Vec ssa.SsaInstr)
@@ -49294,7 +49294,7 @@ def opt.sink.sink_once_loop2_loop0
     (ni, k)
 
 /-- [beamc_core::opt::sink::sink_once]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 222:4-234:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop_body]
 def opt.sink.sink_once_loop2.body
   (nb : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
@@ -49333,7 +49333,7 @@ def opt.sink.sink_once_loop2.body
   else ok (done v)
 
 /-- [beamc_core::opt::sink::sink_once]: loop 3:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 222:4-234:5 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 @[rust_loop]
 def opt.sink.sink_once_loop2
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -49346,7 +49346,7 @@ def opt.sink.sink_once_loop2
     (v, moved_to, b)
 
 /-- [beamc_core::opt::sink::sink_once]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 192:0-236:1 -/
+    Source: 'crates/beamc-core/src/opt/sink.rs' -/
 def opt.sink.sink_once
   (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
   let indeg ← opt.sink.in_degrees f
@@ -49362,7 +49362,7 @@ def opt.sink.sink_once
   ok (n, { f with blocks := v1 })
 
 /-- [beamc_core::opt::sink::sink_boxes]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 243:4-248:5
+    Source: 'crates/beamc-core/src/opt/sink.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sink.sink_boxes_loop.body
@@ -49383,7 +49383,7 @@ def opt.sink.sink_boxes_loop.body
   else ok (done (total, f))
 
 /-- [beamc_core::opt::sink::sink_boxes]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 243:4-248:5
+    Source: 'crates/beamc-core/src/opt/sink.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sink.sink_boxes_loop
@@ -49396,7 +49396,7 @@ def opt.sink.sink_boxes_loop
     (f, total, rounds, go)
 
 /-- [beamc_core::opt::sink::sink_boxes]:
-    Source: 'crates/beamc-core/src/opt/sink.rs', lines 239:0-250:1
+    Source: 'crates/beamc-core/src/opt/sink.rs'
     Visibility: public -/
 @[reducible]
 def opt.sink.sink_boxes
@@ -49404,27 +49404,27 @@ def opt.sink.sink_boxes
   opt.sink.sink_boxes_loop f 0#u32 0#usize true
 
 /-- [beamc_core::opt::spec::SPEC_MAX_REGION_INSTRS]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 34:0-34:46
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def opt.spec.SPEC_MAX_REGION_INSTRS : Std.Usize := 512#usize
 
 /-- [beamc_core::opt::spec::{impl core::clone::Clone for beamc_core::opt::spec::Kind}::clone]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 36:16-36:21
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 def opt.spec.Kind.Insts.CoreCloneClone.clone
   (self : opt.spec.Kind) : Result opt.spec.Kind := do
   ok self
 
 /-- Trait implementation: [beamc_core::opt::spec::{impl core::clone::Clone for beamc_core::opt::spec::Kind}]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 36:16-36:21 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.Kind.Insts.CoreCloneClone : core.clone.Clone opt.spec.Kind := {
   clone := opt.spec.Kind.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::IntBitOp> for beamc_core::ssa::IntBitOp}::eq]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 545:29-545:38
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.IntBitOp.Insts.CoreCmpPartialEqIntBitOp.eq
   (self : ssa.IntBitOp) (other : ssa.IntBitOp) : Result Bool := do
@@ -49458,7 +49458,7 @@ def ssa.IntBitOp.Insts.CoreCmpPartialEqIntBitOp.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::IntBitOp> for beamc_core::ssa::IntBitOp}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 545:29-545:38 -/
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
 impl_def ssa.IntBitOp.Insts.CoreCmpPartialEqIntBitOp : core.cmp.PartialEq
   ssa.IntBitOp ssa.IntBitOp := {
@@ -49468,7 +49468,7 @@ impl_def ssa.IntBitOp.Insts.CoreCmpPartialEqIntBitOp : core.cmp.PartialEq
 }
 
 /-- [beamc_core::opt::spec::{impl core::cmp::PartialEq<beamc_core::opt::spec::Kind> for beamc_core::opt::spec::Kind}::eq]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 36:29-36:38
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 def opt.spec.Kind.Insts.CoreCmpPartialEqKind.eq
   (self : opt.spec.Kind) (other : opt.spec.Kind) : Result Bool := do
@@ -49557,7 +49557,7 @@ def opt.spec.Kind.Insts.CoreCmpPartialEqKind.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::opt::spec::{impl core::cmp::PartialEq<beamc_core::opt::spec::Kind> for beamc_core::opt::spec::Kind}]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 36:29-36:38 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 impl_def opt.spec.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
   opt.spec.Kind opt.spec.Kind := {
@@ -49567,7 +49567,7 @@ impl_def opt.spec.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
 }
 
 /-- [beamc_core::opt::spec::is_int_bit_bif]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 50:0-63:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.is_int_bit_bif (op : ssa.PrimOp) : Result Bool := do
   match op with
   | ssa.PrimOp.TypeTest _ => ok false
@@ -49642,7 +49642,7 @@ def opt.spec.is_int_bit_bif (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::spec::pair]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 71:0-76:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.pair
   (first : ssa.ValId) (second : ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -49652,7 +49652,7 @@ def opt.spec.pair
   alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone values1 2#usize second
 
 /-- [beamc_core::opt::spec::replayable]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 78:0-93:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.replayable (i : ssa.SsaInstr) : Result Bool := do
   match i with
   | ssa.SsaInstr.ConstSmall _ _ => ok true
@@ -49697,7 +49697,7 @@ def opt.spec.replayable (i : ssa.SsaInstr) : Result Bool := do
     else ok false
 
 /-- [beamc_core::opt::spec::reach_from]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 114:8-120:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.reach_from_loop0_loop0.body
   (g : opt.cfg.Cfg) (x : Std.Usize) (r : opt.util.BitSet)
@@ -49732,7 +49732,7 @@ def opt.spec.reach_from_loop0_loop0.body
       g.dom_last, r, st))
 
 /-- [beamc_core::opt::spec::reach_from]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 114:8-120:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.reach_from_loop0_loop0
   (g : opt.cfg.Cfg) (r : opt.util.BitSet) (st : opt.util.Stack Std.U32)
@@ -49747,7 +49747,7 @@ def opt.spec.reach_from_loop0_loop0
     (r, st, k)
 
 /-- [beamc_core::opt::spec::reach_from]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 111:4-121:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.reach_from_loop0.body
   (g : opt.cfg.Cfg) (r : opt.util.BitSet) (st : opt.util.Stack Std.U32) :
@@ -49774,7 +49774,7 @@ def opt.spec.reach_from_loop0.body
        }, r1, st2))
 
 /-- [beamc_core::opt::spec::reach_from]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 111:4-121:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.reach_from_loop0
   (g : opt.cfg.Cfg) (r : opt.util.BitSet) (st : opt.util.Stack Std.U32) :
@@ -49785,7 +49785,7 @@ def opt.spec.reach_from_loop0
     (g, r, st)
 
 /-- [beamc_core::opt::spec::reach_from]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 106:0-123:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.reach_from
   (g : opt.cfg.Cfg) (h : Std.Usize) (n : Std.Usize) :
   Result opt.util.BitSet
@@ -49798,7 +49798,7 @@ def opt.spec.reach_from
   opt.spec.reach_from_loop0 g r1 st1
 
 /-- [beamc_core::opt::spec::arith_kind]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 125:0-163:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.arith_kind
   (i : ssa.SsaInstr) (tys : Slice ssa.ValType) (fx : opt.facts.Facts)
   (fi : Std.Usize) :
@@ -50081,7 +50081,7 @@ def opt.spec.arith_kind
     | ssa.PrimOp.NifStart => ok opt.spec.Kind.No
 
 /-- [beamc_core::opt::spec::append]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1129:4-1132:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.append_loop.body
   (src : Slice ssa.ValId) (dst : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
@@ -50098,7 +50098,7 @@ def opt.spec.append_loop.body
   else ok (done dst)
 
 /-- [beamc_core::opt::spec::append]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1129:4-1132:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.append_loop
   (dst : alloc.vec.Vec ssa.ValId) (src : Slice ssa.ValId) (k : Std.Usize) :
@@ -50109,7 +50109,7 @@ def opt.spec.append_loop
     (dst, k)
 
 /-- [beamc_core::opt::spec::append]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1127:0-1133:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.append
   (dst : alloc.vec.Vec ssa.ValId) (src : Slice ssa.ValId) :
@@ -50118,7 +50118,7 @@ def opt.spec.append
   opt.spec.append_loop dst src 0#usize
 
 /-- [beamc_core::opt::spec::build_resume]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1250:4-1256:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.build_resume_loop0.body
   (region : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
@@ -50145,7 +50145,7 @@ def opt.spec.build_resume_loop0.body
   else ok (done (map, next))
 
 /-- [beamc_core::opt::spec::build_resume]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1250:4-1256:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.build_resume_loop0
   (region : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
@@ -50158,7 +50158,7 @@ def opt.spec.build_resume_loop0
     (map, next, b)
 
 /-- [beamc_core::opt::spec::build_resume]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1262:4-1267:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.build_resume_loop1.body
   (fi : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -50196,7 +50196,7 @@ def opt.spec.build_resume_loop1.body
   else ok (done (val_types, vals, fresh))
 
 /-- [beamc_core::opt::spec::build_resume]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1262:4-1267:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.build_resume_loop1
   (fi : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -50214,7 +50214,7 @@ def opt.spec.build_resume_loop1
     (val_types, vals, fresh, q)
 
 /-- [beamc_core::opt::spec::build_resume]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1272:4-1275:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.build_resume_loop2.body
   (val_types : alloc.vec.Vec ssa.ValType) (params : alloc.vec.Vec ssa.ValId)
@@ -50238,7 +50238,7 @@ def opt.spec.build_resume_loop2.body
   else ok (done ptypes)
 
 /-- [beamc_core::opt::spec::build_resume]: loop 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1272:4-1275:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.build_resume_loop2
   (val_types : alloc.vec.Vec ssa.ValType) (q : Std.Usize)
@@ -50251,7 +50251,7 @@ def opt.spec.build_resume_loop2
     (q, ptypes)
 
 /-- [beamc_core::opt::spec::build_resume]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1282:4-1295:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.build_resume_loop3.body
   (ctx_params : Slice Std.Usize) (fresh : alloc.vec.Vec ssa.ValId)
@@ -50289,7 +50289,7 @@ def opt.spec.build_resume_loop3.body
   else ok (done (val_types, vals, entry, jargs))
 
 /-- [beamc_core::opt::spec::build_resume]: loop 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1282:4-1295:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.build_resume_loop3
   (ctx_params : Slice Std.Usize) (val_types : alloc.vec.Vec ssa.ValType)
@@ -50306,7 +50306,7 @@ def opt.spec.build_resume_loop3
     (val_types, vals, q, entry, jargs)
 
 /-- [beamc_core::opt::spec::build_resume]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1309:12-1312:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.build_resume_loop4_loop0.body
   (map : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -50328,7 +50328,7 @@ def opt.spec.build_resume_loop4_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::build_resume]: loop 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1309:12-1312:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.build_resume_loop4_loop0
   (map : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -50340,7 +50340,7 @@ def opt.spec.build_resume_loop4_loop0
     (v, i)
 
 /-- [beamc_core::opt::spec::build_resume]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1304:4-1317:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.build_resume_loop4.body
   (region : opt.util.BitSet) (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -50374,7 +50374,7 @@ def opt.spec.build_resume_loop4.body
   else ok (done blocks)
 
 /-- [beamc_core::opt::spec::build_resume]: loop 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1304:4-1317:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.build_resume_loop4
   (region : opt.util.BitSet) (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -50388,7 +50388,7 @@ def opt.spec.build_resume_loop4
     (b, blocks)
 
 /-- [beamc_core::opt::spec::build_resume]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1234:0-1344:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.build_resume
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) (h : Std.Usize)
   (region : opt.util.BitSet) (outer : Slice ssa.ValId)
@@ -50489,7 +50489,7 @@ def opt.spec.build_resume
   ok (gid, { p with functions := v4 }, fx1)
 
 /-- [beamc_core::opt::spec::mark_outer]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1209:4-1215:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.mark_outer_loop.body
   (defs : Slice opt.cfg.DefSite) (region : opt.util.BitSet)
@@ -50518,7 +50518,7 @@ def opt.spec.mark_outer_loop.body
   else ok (done outer)
 
 /-- [beamc_core::opt::spec::mark_outer]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1209:4-1215:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.mark_outer_loop
   (defs : Slice opt.cfg.DefSite) (region : opt.util.BitSet)
@@ -50531,7 +50531,7 @@ def opt.spec.mark_outer_loop
     (outer, k)
 
 /-- [beamc_core::opt::spec::mark_outer]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1207:0-1216:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.mark_outer
   (defs : Slice opt.cfg.DefSite) (region : opt.util.BitSet)
@@ -50541,7 +50541,7 @@ def opt.spec.mark_outer
   opt.spec.mark_outer_loop defs region outer uses 0#usize
 
 /-- [beamc_core::opt::spec::mark_block_outer]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1222:4-1227:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.mark_block_outer_loop.body
   (block : ssa.SsaBlock) (defs : Slice opt.cfg.DefSite)
@@ -50566,7 +50566,7 @@ def opt.spec.mark_block_outer_loop.body
   else ok (done (block.term, outer, uses))
 
 /-- [beamc_core::opt::spec::mark_block_outer]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1222:4-1227:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.mark_block_outer_loop
   (block : ssa.SsaBlock) (defs : Slice opt.cfg.DefSite)
@@ -50580,7 +50580,7 @@ def opt.spec.mark_block_outer_loop
     (outer, uses, i)
 
 /-- [beamc_core::opt::spec::mark_block_outer]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1218:0-1231:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.mark_block_outer
   (block : ssa.SsaBlock) (defs : Slice opt.cfg.DefSite)
   (region : opt.util.BitSet) (outer : opt.util.BitSet)
@@ -50597,7 +50597,7 @@ def opt.spec.mark_block_outer
   ok (outer2, uses3)
 
 /-- [beamc_core::opt::spec::is_box_or_const]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1199:0-1205:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.is_box_or_const
   (instr : ssa.SsaInstr) (types : Slice ssa.ValType) : Result Bool := do
   match instr with
@@ -50638,7 +50638,7 @@ def opt.spec.is_box_or_const
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::spec::free_input]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1192:0-1197:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.free_input
   (f : ssa.SsaFunction) («def» : opt.cfg.DefSite) : Result Bool := do
   match «def» with
@@ -50658,7 +50658,7 @@ def opt.spec.free_input
   | opt.cfg.DefSite.Multi => ok false
 
 /-- [beamc_core::opt::spec::mark_input]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1182:0-1190:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.mark_input
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (checked : opt.util.BitSet) (v : ssa.ValId) :
@@ -50693,7 +50693,7 @@ def opt.spec.mark_input
           ok checked1
 
 /-- [beamc_core::opt::spec::ok_operand]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1173:0-1180:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.ok_operand
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (s : opt.util.BitSet) (v : ssa.ValId) :
@@ -50718,7 +50718,7 @@ def opt.spec.ok_operand
     else ok false
 
 /-- [beamc_core::opt::spec::bit_un_proven]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1154:0-1170:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.bit_un_proven
   (fx : opt.facts.Facts) (fi : Std.Usize) (bop : ssa.IntBitOp) (x : ssa.ValId)
   :
@@ -50749,7 +50749,7 @@ def opt.spec.bit_un_proven
     ok (core.option.Option.is_some o)
 
 /-- [beamc_core::opt::spec::bit_bin_proven]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1150:0-1152:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.bit_bin_proven
   (fx : opt.facts.Facts) (fi : Std.Usize) (l : ssa.ValId) (r : ssa.ValId) :
   Result Bool
@@ -50765,7 +50765,7 @@ def opt.spec.bit_bin_proven
   else ok false
 
 /-- [beamc_core::opt::spec::proven]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1143:0-1148:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.proven
   (fx : opt.facts.Facts) (fi : Std.Usize) (op : Std.U8) (l : ssa.ValId)
   (r : ssa.ValId) :
@@ -50785,7 +50785,7 @@ def opt.spec.proven
       ok (core.option.Option.is_some o2)
 
 /-- [beamc_core::opt::spec::int_or_any]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1135:0-1141:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.int_or_any (f : witness.ValFact) : Result witness.ValFact := do
   let o ← opt.facts.int_range f
   let b := core.option.Option.is_some o
@@ -50794,7 +50794,7 @@ def opt.spec.int_or_any (f : witness.ValFact) : Result witness.ValFact := do
   else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::spec::edge_arg_is]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1034:0-1039:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.edge_arg_is
   (f : ssa.SsaFunction) (pred : Std.U32) (arm : Std.U32) (index : Std.Usize)
   (value : ssa.ValId) :
@@ -50806,7 +50806,7 @@ def opt.spec.edge_arg_is
   | some arg => ssa.ValId.Insts.CoreCmpPartialEqValId.eq arg value
 
 /-- [beamc_core::opt::spec::param_receives]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1107:4-1111:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.param_receives_loop.body
   (f : ssa.SsaFunction) (edges : Slice (Std.U32 × Std.U32))
@@ -50825,7 +50825,7 @@ def opt.spec.param_receives_loop.body
   else ok (done seen)
 
 /-- [beamc_core::opt::spec::param_receives]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1107:4-1111:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.param_receives_loop
   (f : ssa.SsaFunction) (edges : Slice (Std.U32 × Std.U32))
@@ -50838,7 +50838,7 @@ def opt.spec.param_receives_loop
     (seen, e)
 
 /-- [beamc_core::opt::spec::param_receives]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1104:0-1113:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.param_receives
   (f : ssa.SsaFunction) (edges : Slice (Std.U32 × Std.U32))
@@ -50848,7 +50848,7 @@ def opt.spec.param_receives
   opt.spec.param_receives_loop f edges index value false 0#usize
 
 /-- [beamc_core::opt::spec::kind_uses_value]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1090:0-1102:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.kind_uses_value
   (f : ssa.SsaFunction) (kind : opt.spec.Kind) («def» : opt.cfg.DefSite)
   (edges : Slice (alloc.vec.Vec (Std.U32 × Std.U32))) (value : ssa.ValId) :
@@ -50883,7 +50883,7 @@ def opt.spec.kind_uses_value
   | opt.spec.Kind.Fix => ok false
 
 /-- [beamc_core::opt::spec::used_by_spec]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1118:4-1123:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.used_by_spec_loop.body
   (kind : Slice opt.spec.Kind) (s : opt.util.BitSet)
@@ -50910,7 +50910,7 @@ def opt.spec.used_by_spec_loop.body
   else ok (done used)
 
 /-- [beamc_core::opt::spec::used_by_spec]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1118:4-1123:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.used_by_spec_loop
   (kind : Slice opt.spec.Kind) (s : opt.util.BitSet)
@@ -50925,7 +50925,7 @@ def opt.spec.used_by_spec_loop
     (used, x)
 
 /-- [beamc_core::opt::spec::used_by_spec]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1115:0-1125:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.used_by_spec
   (kind : Slice opt.spec.Kind) (s : opt.util.BitSet)
@@ -50937,7 +50937,7 @@ def opt.spec.used_by_spec
   opt.spec.used_by_spec_loop kind s defs edges f v false 0#usize
 
 /-- [beamc_core::opt::spec::self_carried]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1046:4-1051:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.self_carried_loop.body
   (f : ssa.SsaFunction) (body : opt.util.BitSet) (idx : Std.Usize)
@@ -50967,7 +50967,7 @@ def opt.spec.self_carried_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::spec::self_carried]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1046:4-1051:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.self_carried_loop
   (f : ssa.SsaFunction) (body : opt.util.BitSet) (idx : Std.Usize)
@@ -50980,7 +50980,7 @@ def opt.spec.self_carried_loop
     (ok1, e)
 
 /-- [beamc_core::opt::spec::self_carried]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1042:0-1053:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.self_carried
   (f : ssa.SsaFunction) (edges : Slice (alloc.vec.Vec (Std.U32 × Std.U32)))
   (body : opt.util.BitSet) (h : Std.Usize) (idx : Std.Usize) (c : ssa.ValId) :
@@ -50990,7 +50990,7 @@ def opt.spec.self_carried
   opt.spec.self_carried_loop f body idx c es true 0#usize
 
 /-- [beamc_core::opt::spec::can_restore_context]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1016:0-1032:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.can_restore_context
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
   (edges : Slice (alloc.vec.Vec (Std.U32 × Std.U32))) (body : opt.util.BitSet)
@@ -51020,7 +51020,7 @@ def opt.spec.can_restore_context
     else ok true
 
 /-- [beamc_core::opt::spec::bs_mutated_ctx]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 953:0-969:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.bs_mutated_ctx
   (i : ssa.SsaInstr) : Result (Option ssa.ValId) := do
   match i with
@@ -51131,7 +51131,7 @@ def opt.spec.bs_mutated_ctx
     | some _ => ok none
 
 /-- [beamc_core::opt::spec::restorable_ctxs]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 990:20-995:21 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.restorable_ctxs_loop0_loop0_loop0.body
   (out : alloc.vec.Vec ssa.ValId) (c : ssa.ValId) (seen : Bool) (k : Std.Usize)
@@ -51153,7 +51153,7 @@ def opt.spec.restorable_ctxs_loop0_loop0_loop0.body
   else ok (done seen)
 
 /-- [beamc_core::opt::spec::restorable_ctxs]: loop 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 990:20-995:21 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.restorable_ctxs_loop0_loop0_loop0
   (out : alloc.vec.Vec ssa.ValId) (c : ssa.ValId) (seen : Bool) (k : Std.Usize)
@@ -51166,7 +51166,7 @@ def opt.spec.restorable_ctxs_loop0_loop0_loop0
     (seen, k)
 
 /-- [beamc_core::opt::spec::restorable_ctxs]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 986:12-1005:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.restorable_ctxs_loop0_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -51222,7 +51222,7 @@ def opt.spec.restorable_ctxs_loop0_loop0.body
   else ok (done (out, ok1))
 
 /-- [beamc_core::opt::spec::restorable_ctxs]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 986:12-1005:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.restorable_ctxs_loop0_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -51240,7 +51240,7 @@ def opt.spec.restorable_ctxs_loop0_loop0
     (out, ok1, i3)
 
 /-- [beamc_core::opt::spec::restorable_ctxs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 983:4-1008:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.restorable_ctxs_loop0.body
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
@@ -51267,7 +51267,7 @@ def opt.spec.restorable_ctxs_loop0.body
   else ok (done (out, ok1))
 
 /-- [beamc_core::opt::spec::restorable_ctxs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 983:4-1008:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.restorable_ctxs_loop0
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
@@ -51282,7 +51282,7 @@ def opt.spec.restorable_ctxs_loop0
     (out, ok1, b)
 
 /-- [beamc_core::opt::spec::restorable_ctxs]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 973:0-1014:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.restorable_ctxs
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
   (edges : Slice (alloc.vec.Vec (Std.U32 × Std.U32))) (body : opt.util.BitSet)
@@ -51297,7 +51297,7 @@ def opt.spec.restorable_ctxs
   else ok none
 
 /-- [beamc_core::opt::spec::bs_readonly]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 938:0-950:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.bs_readonly (i : ssa.SsaInstr) : Result Bool := do
   match i with
   | ssa.SsaInstr.ConstSmall _ _ => ok false
@@ -51391,7 +51391,7 @@ def opt.spec.bs_readonly (i : ssa.SsaInstr) : Result Bool := do
     | some _ => ok false
 
 /-- [beamc_core::opt::spec::preserves_position]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 929:0-935:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.preserves_position (instr : ssa.SsaInstr) : Result Bool := do
   match instr with
   | ssa.SsaInstr.ConstSmall _ _ => opt.ir.is_pure instr
@@ -51432,7 +51432,7 @@ def opt.spec.preserves_position (instr : ssa.SsaInstr) : Result Bool := do
     else opt.ir.is_pure instr
 
 /-- [beamc_core::opt::spec::position_result]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 921:0-927:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.position_result
   (instr : ssa.SsaInstr) (ctx : ssa.ValId) : Result ssa.ValId := do
   match instr with
@@ -51541,7 +51541,7 @@ def opt.spec.position_result
     | ssa.PrimOp.NifStart => ok core.num.U32.MAX
 
 /-- [beamc_core::opt::spec::header_position_read]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 910:4-917:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.header_position_read_loop.body
   (f : ssa.SsaFunction) (h : Std.Usize) (c : ssa.ValId) (found : ssa.ValId)
@@ -51570,7 +51570,7 @@ def opt.spec.header_position_read_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::spec::header_position_read]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 910:4-917:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.header_position_read_loop
   (f : ssa.SsaFunction) (h : Std.Usize) (c : ssa.ValId) (found : ssa.ValId)
@@ -51583,7 +51583,7 @@ def opt.spec.header_position_read_loop
     (found, clean, k)
 
 /-- [beamc_core::opt::spec::header_position_read]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 906:0-919:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.header_position_read
   (f : ssa.SsaFunction) (h : Std.Usize) (c : ssa.ValId) :
@@ -51592,7 +51592,7 @@ def opt.spec.header_position_read
   opt.spec.header_position_read_loop f h c core.num.U32.MAX true 0#usize
 
 /-- [beamc_core::opt::spec::insert_position_read]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 876:4-892:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.insert_position_read_loop.body
   (c : ssa.ValId) (pos : ssa.ValId) (old : alloc.vec.Vec ssa.SsaInstr)
@@ -51661,7 +51661,7 @@ def opt.spec.insert_position_read_loop.body
   else ok (done (ni, lead))
 
 /-- [beamc_core::opt::spec::insert_position_read]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 876:4-892:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.insert_position_read_loop
   (c : ssa.ValId) (pos : ssa.ValId) (old : alloc.vec.Vec ssa.SsaInstr)
@@ -51674,7 +51674,7 @@ def opt.spec.insert_position_read_loop
     (ni, k, lead)
 
 /-- [beamc_core::opt::spec::insert_position_read]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 871:0-902:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.insert_position_read
   (f : ssa.SsaFunction) (h : Std.Usize) (c : ssa.ValId) (pos : ssa.ValId) :
   Result ssa.SsaFunction
@@ -51705,7 +51705,7 @@ def opt.spec.insert_position_read
   ok { f with blocks := v2 }
 
 /-- [beamc_core::opt::spec::comparison_operands]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 746:0-752:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.comparison_operands
   (instr : ssa.SsaInstr) : Result (ssa.ValId × ssa.ValId) := do
   match instr with
@@ -51809,7 +51809,7 @@ def opt.spec.comparison_operands
     | ssa.PrimOp.NifStart => ok (core.num.U32.MAX, core.num.U32.MAX)
 
 /-- [beamc_core::opt::spec::mark_comparison_inputs]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 798:0-811:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.mark_comparison_inputs
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
   (speculated : opt.util.BitSet) (checked : opt.util.BitSet)
@@ -51833,7 +51833,7 @@ def opt.spec.mark_comparison_inputs
   else ok checked
 
 /-- [beamc_core::opt::spec::rewrite_spec_cmp]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 754:0-796:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.rewrite_spec_cmp
   (instr : ssa.SsaInstr) (shadow : Slice ssa.ValId) :
   Result (Option ssa.SsaInstr)
@@ -52017,7 +52017,7 @@ def opt.spec.rewrite_spec_cmp
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 854:20-859:21 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.used_as_prim_operand_loop0_loop0_loop0.body
   (v : ssa.ValId) (args : alloc.vec.Vec ssa.ValId) (hit : Bool) (k : Std.Usize)
@@ -52039,7 +52039,7 @@ def opt.spec.used_as_prim_operand_loop0_loop0_loop0.body
   else ok (done hit)
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]: loop 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 854:20-859:21 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.used_as_prim_operand_loop0_loop0_loop0
   (v : ssa.ValId) (hit : Bool) (args : alloc.vec.Vec ssa.ValId) (k : Std.Usize)
@@ -52052,7 +52052,7 @@ def opt.spec.used_as_prim_operand_loop0_loop0_loop0
     (hit, k)
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 848:8-863:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.used_as_prim_operand_loop0_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (v1 : ssa.ValId) (b : Std.Usize)
@@ -52208,7 +52208,7 @@ def opt.spec.used_as_prim_operand_loop0_loop0.body
   else ok (done hit)
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 848:8-863:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.used_as_prim_operand_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (v1 : ssa.ValId) (hit : Bool)
@@ -52221,7 +52221,7 @@ def opt.spec.used_as_prim_operand_loop0_loop0
     (hit, i)
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 846:4-865:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.used_as_prim_operand_loop0.body
   (f : ssa.SsaFunction) (v : ssa.ValId) (hit : Bool) (b : Std.Usize) :
@@ -52237,7 +52237,7 @@ def opt.spec.used_as_prim_operand_loop0.body
   else ok (done hit)
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 846:4-865:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.used_as_prim_operand_loop0
   (f : ssa.SsaFunction) (v : ssa.ValId) (hit : Bool) (b : Std.Usize) :
@@ -52248,14 +52248,14 @@ def opt.spec.used_as_prim_operand_loop0
     (hit, b)
 
 /-- [beamc_core::opt::spec::used_as_prim_operand]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 843:0-867:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.used_as_prim_operand
   (f : ssa.SsaFunction) (v : ssa.ValId) : Result Bool := do
   opt.spec.used_as_prim_operand_loop0 f v false 0#usize
 
 /-- [beamc_core::opt::spec::mark_param_kind]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 834:0-839:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.mark_param_kind
   (f : ssa.SsaFunction) (param : ssa.ValId) (kind : Slice opt.spec.Kind) :
   Result (Slice opt.spec.Kind)
@@ -52274,7 +52274,7 @@ def opt.spec.mark_param_kind
   else ok kind
 
 /-- [beamc_core::opt::spec::arith_operand_in_body]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1068:12-1083:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.arith_operand_in_body_loop0_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
@@ -52331,7 +52331,7 @@ def opt.spec.arith_operand_in_body_loop0_loop0.body
   else ok (done hit)
 
 /-- [beamc_core::opt::spec::arith_operand_in_body]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1068:12-1083:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.arith_operand_in_body_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
@@ -52345,7 +52345,7 @@ def opt.spec.arith_operand_in_body_loop0_loop0
     (hit, i)
 
 /-- [beamc_core::opt::spec::arith_operand_in_body]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1065:4-1086:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.arith_operand_in_body_loop0.body
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -52368,7 +52368,7 @@ def opt.spec.arith_operand_in_body_loop0.body
   else ok (done hit)
 
 /-- [beamc_core::opt::spec::arith_operand_in_body]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1065:4-1086:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.arith_operand_in_body_loop0
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -52381,7 +52381,7 @@ def opt.spec.arith_operand_in_body_loop0
     (hit, b)
 
 /-- [beamc_core::opt::spec::arith_operand_in_body]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1056:0-1088:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[reducible]
 def opt.spec.arith_operand_in_body
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -52391,7 +52391,7 @@ def opt.spec.arith_operand_in_body
   opt.spec.arith_operand_in_body_loop0 f fx fi body v false 0#usize
 
 /-- [beamc_core::opt::spec::classify_spec_instr]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 813:0-832:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.classify_spec_instr
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
   (body : opt.util.BitSet) (instr : ssa.SsaInstr) (kinds : Slice opt.spec.Kind)
@@ -52436,7 +52436,7 @@ def opt.spec.classify_spec_instr
   else ok kinds
 
 /-- [beamc_core::opt::spec::classify_spec_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 735:4-738:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.classify_spec_block_loop0.body
   (f : ssa.SsaFunction) (block : ssa.SsaBlock) (kinds : Slice opt.spec.Kind)
@@ -52456,7 +52456,7 @@ def opt.spec.classify_spec_block_loop0.body
   else ok (done (block.instrs, kinds))
 
 /-- [beamc_core::opt::spec::classify_spec_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 735:4-738:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.classify_spec_block_loop0
   (f : ssa.SsaFunction) (block : ssa.SsaBlock) (kinds : Slice opt.spec.Kind)
@@ -52469,7 +52469,7 @@ def opt.spec.classify_spec_block_loop0
     (kinds, i)
 
 /-- [beamc_core::opt::spec::classify_spec_block]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 740:4-743:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.classify_spec_block_loop1.body
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -52490,7 +52490,7 @@ def opt.spec.classify_spec_block_loop1.body
   else ok (done kinds)
 
 /-- [beamc_core::opt::spec::classify_spec_block]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 740:4-743:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.classify_spec_block_loop1
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -52504,7 +52504,7 @@ def opt.spec.classify_spec_block_loop1
     (kinds, i)
 
 /-- [beamc_core::opt::spec::classify_spec_block]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 731:0-744:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.classify_spec_block
   (f : ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
   (body : opt.util.BitSet) (block : ssa.SsaBlock) (kinds : Slice opt.spec.Kind)
@@ -52515,7 +52515,7 @@ def opt.spec.classify_spec_block
   opt.spec.classify_spec_block_loop1 f fi fx body v kinds1 0#usize
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 195:8-200:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop0.body
   (h : Std.Usize) (loops : opt.cfg.Loops) (li : Std.Usize) (q : Std.Usize) :
@@ -52537,7 +52537,7 @@ def opt.spec.spec_one_loop0.body
   else ok (done (loops.bodies, li))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 195:8-200:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop0
   (h : Std.Usize) (loops : opt.cfg.Loops) (li : Std.Usize) (q : Std.Usize) :
@@ -52548,7 +52548,7 @@ def opt.spec.spec_one_loop0
     (li, q)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 214:16-220:17 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop1_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize) (all_replayable : Bool)
@@ -52584,7 +52584,7 @@ def opt.spec.spec_one_loop1_loop0.body
   else ok (done all_replayable)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 2:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 214:16-220:17 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop1_loop0
   (all_replayable : Bool) (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -52597,7 +52597,7 @@ def opt.spec.spec_one_loop1_loop0
     (all_replayable, i)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 211:8-223:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop1.body
   (body : opt.util.BitSet) (f : ssa.SsaFunction) (all_replayable : Bool)
@@ -52622,7 +52622,7 @@ def opt.spec.spec_one_loop1.body
   else ok (done all_replayable)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 1:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 211:8-223:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop1
   (body : opt.util.BitSet) (all_replayable : Bool) (f : ssa.SsaFunction)
@@ -52635,7 +52635,7 @@ def opt.spec.spec_one_loop1
     (all_replayable, b)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 239:4-247:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop2.body
   (h : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -52672,7 +52672,7 @@ def opt.spec.spec_one_loop2.body
   else ok (done (instrs_in_region, nested))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 3:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 239:4-247:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop2
   (h : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -52686,7 +52686,7 @@ def opt.spec.spec_one_loop2
     (b, instrs_in_region, nested)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 264:4-269:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop3.body
   (fi : Std.Usize) (fx : opt.facts.Facts) (body : opt.util.BitSet)
@@ -52729,7 +52729,7 @@ def opt.spec.spec_one_loop3.body
   else ok (done kind)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 4:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 264:4-269:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop3
   (fi : Std.Usize) (fx : opt.facts.Facts) (body : opt.util.BitSet)
@@ -52746,7 +52746,7 @@ def opt.spec.spec_one_loop3
     (b, kind)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 272:4-277:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop4.body
   (nv : Std.Usize) (kind : alloc.vec.Vec opt.spec.Kind) (s : opt.util.BitSet)
@@ -52773,7 +52773,7 @@ def opt.spec.spec_one_loop4.body
   else ok (done (s, v))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 5:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 272:4-277:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop4
   (nv : Std.Usize) (kind : alloc.vec.Vec opt.spec.Kind) (s : opt.util.BitSet)
@@ -52785,7 +52785,7 @@ def opt.spec.spec_one_loop4
     (s, v)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 297:24-307:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop5_loop0_loop0.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -52842,7 +52842,7 @@ def opt.spec.spec_one_loop5_loop0_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 8:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 297:24-307:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop5_loop0_loop0
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -52859,7 +52859,7 @@ def opt.spec.spec_one_loop5_loop0_loop0
     (ok1, e)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 282:8-318:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop5_loop0.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53028,7 +53028,7 @@ def opt.spec.spec_one_loop5_loop0.body
   else ok (done (s, v4, changed))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 7:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 282:8-318:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop5_loop0
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53046,7 +53046,7 @@ def opt.spec.spec_one_loop5_loop0
     (s, v4, changed)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 279:4-319:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop5.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53067,7 +53067,7 @@ def opt.spec.spec_one_loop5.body
   else ok (done s)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 6:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 279:4-319:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop5
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53085,7 +53085,7 @@ def opt.spec.spec_one_loop5
     (s, v4, changed)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 324:4-329:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop6.body
   (s : opt.util.BitSet) (hp : alloc.vec.Vec ssa.ValId) (has_param : Bool)
@@ -53108,7 +53108,7 @@ def opt.spec.spec_one_loop6.body
   else ok (done has_param)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 9:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 324:4-329:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop6
   (s : opt.util.BitSet) (has_param : Bool) (hp : alloc.vec.Vec ssa.ValId)
@@ -53120,7 +53120,7 @@ def opt.spec.spec_one_loop6
     (has_param, q)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 332:4-354:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop7.body
   (fi : Std.Usize) (fx : opt.facts.Facts) (nv : Std.Usize)
@@ -53165,7 +53165,7 @@ def opt.spec.spec_one_loop7.body
   else ok (done has_unproven)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 10:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 332:4-354:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop7
   (fi : Std.Usize) (fx : opt.facts.Facts) (nv : Std.Usize)
@@ -53179,7 +53179,7 @@ def opt.spec.spec_one_loop7
     (v, has_unproven)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 377:24-382:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop8_loop0.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53232,7 +53232,7 @@ def opt.spec.spec_one_loop8_loop0.body
   else ok (done checked)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 12:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 377:24-382:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop8_loop0
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53249,7 +53249,7 @@ def opt.spec.spec_one_loop8_loop0
     (checked, e)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 363:4-389:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop8.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53387,7 +53387,7 @@ def opt.spec.spec_one_loop8.body
   else ok (done checked)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 11:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 363:4-389:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop8
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53405,7 +53405,7 @@ def opt.spec.spec_one_loop8
     (v4, checked)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 14:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 394:12-397:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop9_loop0.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53444,7 +53444,7 @@ def opt.spec.spec_one_loop9_loop0.body
   else ok (done checked)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 14:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 394:12-397:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop9_loop0
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53461,7 +53461,7 @@ def opt.spec.spec_one_loop9_loop0
     (checked, i3)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 391:4-400:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop9.body
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53487,7 +53487,7 @@ def opt.spec.spec_one_loop9.body
   else ok (done checked)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 13:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 391:4-400:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop9
   (body : opt.util.BitSet) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
@@ -53504,7 +53504,7 @@ def opt.spec.spec_one_loop9
     (b, checked)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 15:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 405:4-410:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop10.body
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize) (region : opt.util.BitSet)
@@ -53531,7 +53531,7 @@ def opt.spec.spec_one_loop10.body
   else ok (done outer)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 15:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 405:4-410:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop10
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize) (region : opt.util.BitSet)
@@ -53545,7 +53545,7 @@ def opt.spec.spec_one_loop10
     (b, outer, uses)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 16:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 413:4-418:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop11.body
   (nv : Std.Usize) (outer : opt.util.BitSet) (v : Std.Usize)
@@ -53568,7 +53568,7 @@ def opt.spec.spec_one_loop11.body
   else ok (done outer_list)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 16:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 413:4-418:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop11
   (nv : Std.Usize) (v : Std.Usize) (outer : opt.util.BitSet)
@@ -53581,7 +53581,7 @@ def opt.spec.spec_one_loop11
     (v, outer_list)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 18:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 437:8-442:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop12_loop0.body
   (restore : alloc.vec.Vec ssa.ValId) (q : Std.Usize) (pv : ssa.ValId)
@@ -53604,7 +53604,7 @@ def opt.spec.spec_one_loop12_loop0.body
   else ok (done ctx_idx)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 18:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 437:8-442:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop12_loop0
   (restore : alloc.vec.Vec ssa.ValId) (q : Std.Usize)
@@ -53617,7 +53617,7 @@ def opt.spec.spec_one_loop12_loop0
     (ctx_idx, r)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 17:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 434:4-444:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop12.body
   (h : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
@@ -53642,7 +53642,7 @@ def opt.spec.spec_one_loop12.body
   else ok (done ctx_idx)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 17:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 434:4-444:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop12
   (h : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
@@ -53656,7 +53656,7 @@ def opt.spec.spec_one_loop12
     (q, ctx_idx)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 19:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 451:4-462:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop13.body
   (fi : Std.Usize) (nv : Std.Usize) (kind : alloc.vec.Vec opt.spec.Kind)
@@ -53746,7 +53746,7 @@ def opt.spec.spec_one_loop13.body
   else ok (done (fx, f, shadow))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 19:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 451:4-462:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop13
   (fi : Std.Usize) (fx : opt.facts.Facts) (nv : Std.Usize)
@@ -53760,7 +53760,7 @@ def opt.spec.spec_one_loop13
     (fx, v, f, shadow)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 20:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 470:8-480:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop14.body
   (fi : Std.Usize) (s : opt.util.BitSet) (hp : alloc.vec.Vec ssa.ValId)
@@ -53801,7 +53801,7 @@ def opt.spec.spec_one_loop14.body
   else ok (done (fx, q, f, di, dargs))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 20:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 470:8-480:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop14
   (fi : Std.Usize) (fx : opt.facts.Facts) (s : opt.util.BitSet)
@@ -53817,7 +53817,7 @@ def opt.spec.spec_one_loop14
     (fx, q, f, di, dargs)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 21:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 500:4-526:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop15.body
   (fi : Std.Usize) (body : opt.util.BitSet) (ph : Std.Usize)
@@ -54005,7 +54005,7 @@ def opt.spec.spec_one_loop15.body
   else ok (done (fx, fi1, i, i1, i2, cc, v1, v2, v3, v4, shadow, pairs))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 21:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 500:4-526:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop15
   (fi : Std.Usize) (fx : opt.facts.Facts) (body : opt.util.BitSet)
@@ -54029,7 +54029,7 @@ def opt.spec.spec_one_loop15
     (fx, v, fi1, i, i1, i2, cc, v1, v2, v3, v4, shadow, pairs)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 24:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 541:24-549:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop16_loop0_loop0.body
   (s : opt.util.BitSet) (shadow : alloc.vec.Vec ssa.ValId)
@@ -54074,7 +54074,7 @@ def opt.spec.spec_one_loop16_loop0_loop0.body
   else ok (done args)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 24:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 541:24-549:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop16_loop0_loop0
   (s : opt.util.BitSet) (shadow : alloc.vec.Vec ssa.ValId)
@@ -54088,7 +54088,7 @@ def opt.spec.spec_one_loop16_loop0_loop0
     (args, x)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 23:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 535:12-553:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop16_loop0.body
   (body : opt.util.BitSet) (b : Std.Usize) (s : opt.util.BitSet)
@@ -54136,7 +54136,7 @@ def opt.spec.spec_one_loop16_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 23:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 535:12-553:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop16_loop0
   (body : opt.util.BitSet) (b : Std.Usize) (s : opt.util.BitSet)
@@ -54150,7 +54150,7 @@ def opt.spec.spec_one_loop16_loop0
     (v, ak)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 26:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 541:24-549:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop16_loop1_loop0.body
   (s : opt.util.BitSet) (shadow : alloc.vec.Vec ssa.ValId)
@@ -54195,7 +54195,7 @@ def opt.spec.spec_one_loop16_loop1_loop0.body
   else ok (done args)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 26:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 541:24-549:25 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop16_loop1_loop0
   (s : opt.util.BitSet) (shadow : alloc.vec.Vec ssa.ValId)
@@ -54209,7 +54209,7 @@ def opt.spec.spec_one_loop16_loop1_loop0
     (args, x)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 25:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 535:12-553:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop16_loop1.body
   (body : opt.util.BitSet) (b : Std.Usize) (s : opt.util.BitSet)
@@ -54257,7 +54257,7 @@ def opt.spec.spec_one_loop16_loop1.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 25:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 535:12-553:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop16_loop1
   (body : opt.util.BitSet) (b : Std.Usize) (s : opt.util.BitSet)
@@ -54271,7 +54271,7 @@ def opt.spec.spec_one_loop16_loop1
     (v, ak)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 22:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 530:4-556:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop16.body
   (body : opt.util.BitSet) (ph : Std.Usize) (n : Std.Usize)
@@ -54310,7 +54310,7 @@ def opt.spec.spec_one_loop16.body
   else ok (done v)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 22:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 530:4-556:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop16
   (body : opt.util.BitSet) (ph : Std.Usize) (n : Std.Usize) (b : Std.Usize)
@@ -54323,7 +54323,7 @@ def opt.spec.spec_one_loop16
     (b, v)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 27:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 559:4-562:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop17.body
   (pairs : alloc.vec.Vec (ssa.ValId × ssa.ValId))
@@ -54347,7 +54347,7 @@ def opt.spec.spec_one_loop17.body
   else ok (done in_subst)
 
 /-- [beamc_core::opt::spec::spec_one]: loop 27:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 559:4-562:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop17
   (pairs : alloc.vec.Vec (ssa.ValId × ssa.ValId))
@@ -54359,7 +54359,7 @@ def opt.spec.spec_one_loop17
     (in_subst, pk)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 29:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 572:12-581:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop18_loop0.body
   (s : opt.util.BitSet) (shadow : alloc.vec.Vec ssa.ValId)
@@ -54395,7 +54395,7 @@ def opt.spec.spec_one_loop18_loop0.body
   else ok (done (q, out, np))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 29:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 572:12-581:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop18_loop0
   (s : opt.util.BitSet) (q : Std.Usize) (shadow : alloc.vec.Vec ssa.ValId)
@@ -54410,7 +54410,7 @@ def opt.spec.spec_one_loop18_loop0
     (q, out, np)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 30:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 584:12-675:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop18_loop1.body
   (fi : Std.Usize) (kind : alloc.vec.Vec opt.spec.Kind) (s : opt.util.BitSet)
@@ -54609,7 +54609,7 @@ def opt.spec.spec_one_loop18_loop1.body
   else ok (done (fx, f, out))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 30:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 584:12-675:13 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop18_loop1
   (fi : Std.Usize) (fx : opt.facts.Facts) (kind : alloc.vec.Vec opt.spec.Kind)
@@ -54625,7 +54625,7 @@ def opt.spec.spec_one_loop18_loop1
     (fx, f, out, i)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 28:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 565:4-680:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop18.body
   (fi : Std.Usize) (body : opt.util.BitSet) (n : Std.Usize)
@@ -54703,7 +54703,7 @@ def opt.spec.spec_one_loop18.body
   else ok (done (fx, fi1, i, i1, i2, cc, v, v1, v2, v3))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 28:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 565:4-680:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop18
   (fi : Std.Usize) (fx : opt.facts.Facts) (body : opt.util.BitSet)
@@ -54725,7 +54725,7 @@ def opt.spec.spec_one_loop18
     (fx, b, q, fi1, i, i1, i2, cc, v, v1, v2, v3)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 31:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 683:4-700:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop19.body
   (fi : Std.Usize) (h : Std.Usize) (restore : alloc.vec.Vec ssa.ValId)
@@ -54807,7 +54807,7 @@ def opt.spec.spec_one_loop19.body
   else ok (done (fx, fi1, i, i1, i2, cc, v, v1, v2, v3))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 31:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 683:4-700:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop19
   (fi : Std.Usize) (fx : opt.facts.Facts) (h : Std.Usize)
@@ -54827,7 +54827,7 @@ def opt.spec.spec_one_loop19
     (fx, q, fi1, i, i1, i2, cc, v, v1, v2, v3)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 33:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 706:8-725:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop20_loop0.body
   (fi : Std.Usize) (d_blk : Std.U32) (pf_blk : Std.U32) (k : Std.Usize)
@@ -54922,7 +54922,7 @@ def opt.spec.spec_one_loop20_loop0.body
   else ok (done (fx, fi1, i, i1, i2, cc, v, v1, v2, v3))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 33:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 706:8-725:9 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop20_loop0
   (fi : Std.Usize) (fx : opt.facts.Facts) (fi1 : ssa.FuncId) (i : Std.U32)
@@ -54941,7 +54941,7 @@ def opt.spec.spec_one_loop20_loop0
     (fx, fi1, i, i1, i2, cc, v, v1, v2, v3, bi)
 
 /-- [beamc_core::opt::spec::spec_one]: loop body 32:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 703:4-727:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop_body]
 def opt.spec.spec_one_loop20.body
   (fi : Std.Usize) (ctx_idx : alloc.vec.Vec Std.Usize) (d_blk : Std.U32)
@@ -54971,7 +54971,7 @@ def opt.spec.spec_one_loop20.body
   else ok (done (fx, fi1, i, i1, i2, cc, v, v1, v2, v3))
 
 /-- [beamc_core::opt::spec::spec_one]: loop 32:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 703:4-727:5 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[rust_loop]
 def opt.spec.spec_one_loop20
   (fi : Std.Usize) (fx : opt.facts.Facts) (q : Std.Usize)
@@ -54991,7 +54991,7 @@ def opt.spec.spec_one_loop20
     (fx, q, fi1, i, i1, i2, cc, v, v1, v2, v3)
 
 /-- [beamc_core::opt::spec::spec_one]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 184:0-729:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 def opt.spec.spec_one
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) (h : Std.Usize)
   :
@@ -55215,7 +55215,7 @@ def opt.spec.spec_one
       else ok (none, p, fx)
 
 /-- [beamc_core::opt::spec::spec_loops]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 174:4-179:5
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.spec.spec_loops_loop.body
@@ -55242,7 +55242,7 @@ def opt.spec.spec_loops_loop.body
   else ok (done (created, p, fx))
 
 /-- [beamc_core::opt::spec::spec_loops]: loop 0:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 174:4-179:5
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.spec.spec_loops_loop
@@ -55256,7 +55256,7 @@ def opt.spec.spec_loops_loop
     (p, fx, created, k)
 
 /-- [beamc_core::opt::spec::spec_loops]:
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 166:0-181:1
+    Source: 'crates/beamc-core/src/opt/spec.rs'
     Visibility: public -/
 def opt.spec.spec_loops
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -55279,11 +55279,11 @@ def opt.spec.spec_loops
       opt.spec.spec_loops_loop p fi fx (alloc.vec.Vec.new Std.Usize) l0 0#usize
 
 /-- [beamc_core::opt::specret::NONE]
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 38:0-38:27 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[global_simps, irreducible] def opt.specret.NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::opt::specret::self_call]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 40:0-50:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.self_call
   (i : ssa.SsaInstr) (me : ssa.FuncId) : Result Bool := do
   match i with
@@ -55329,7 +55329,7 @@ def opt.specret.self_call
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::specret::replayable]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 52:0-66:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.replayable (i : ssa.SsaInstr) : Result Bool := do
   match i with
   | ssa.SsaInstr.ConstSmall _ _ => ok true
@@ -55370,7 +55370,7 @@ def opt.specret.replayable (i : ssa.SsaInstr) : Result Bool := do
     else ok false
 
 /-- [beamc_core::opt::specret::is_term_arith]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 68:0-87:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.is_term_arith
   (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Result Bool := do
   match i with
@@ -55432,7 +55432,7 @@ def opt.specret.is_term_arith
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::specret::candidate_term]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 89:0-99:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.candidate_term (term : ssa.SsaTerm) : Result Bool := do
   match term with
   | ssa.SsaTerm.Return values =>
@@ -55449,7 +55449,7 @@ def opt.specret.candidate_term (term : ssa.SsaTerm) : Result Bool := do
   | ssa.SsaTerm.TailCallBif _ _ _ => ok false
 
 /-- [beamc_core::opt::specret::scan_candidate_block]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 105:4-116:5 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop_body]
 def opt.specret.scan_candidate_block_loop.body
   (f : ssa.SsaFunction) (block : ssa.SsaBlock) (valid : Bool) (calls : Std.U32)
@@ -55481,7 +55481,7 @@ def opt.specret.scan_candidate_block_loop.body
   else ok (done (block.term, valid, calls, arith))
 
 /-- [beamc_core::opt::specret::scan_candidate_block]: loop 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 105:4-116:5 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop]
 def opt.specret.scan_candidate_block_loop
   (f : ssa.SsaFunction) (block : ssa.SsaBlock) (valid : Bool) (calls : Std.U32)
@@ -55495,7 +55495,7 @@ def opt.specret.scan_candidate_block_loop
     (valid, calls, arith, i)
 
 /-- [beamc_core::opt::specret::scan_candidate_block]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 101:0-118:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.scan_candidate_block
   (f : ssa.SsaFunction) (block : ssa.SsaBlock) (valid : Bool) (calls : Std.U32)
   (arith : Std.U32) :
@@ -55507,7 +55507,7 @@ def opt.specret.scan_candidate_block
   ok (valid1 && b, calls1, arith1)
 
 /-- [beamc_core::opt::specret::candidate]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 135:4-138:5
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.specret.candidate_loop.body
@@ -55543,7 +55543,7 @@ def opt.specret.candidate_loop.body
   else ok (done (ok1, calls, arith))
 
 /-- [beamc_core::opt::specret::candidate]: loop 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 135:4-138:5
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.specret.candidate_loop
@@ -55560,7 +55560,7 @@ def opt.specret.candidate_loop
     (ok1, calls, arith, b)
 
 /-- [beamc_core::opt::specret::candidate]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 122:0-140:1
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 def opt.specret.candidate
   (p : ssa.SsaProgram) (wi : Std.Usize) : Result Bool := do
@@ -55599,7 +55599,7 @@ def opt.specret.candidate
           else ok false
 
 /-- [beamc_core::opt::specret::shadow_of]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 142:0-149:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.shadow_of
   (sh : Slice ssa.ValId) (v : ssa.ValId) : Result ssa.ValId := do
   let i ← lift (UScalar.cast .Usize v)
@@ -55609,7 +55609,7 @@ def opt.specret.shadow_of
   else ok opt.specret.NONE
 
 /-- [beamc_core::opt::specret::set_shadow]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 151:0-157:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.set_shadow
   (sh : alloc.vec.Vec ssa.ValId) (v : ssa.ValId) (s : ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -55630,7 +55630,7 @@ def opt.specret.set_shadow
   ok (index_mut_back s)
 
 /-- [beamc_core::opt::specret::int_or_any]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 159:0-165:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.int_or_any (f : witness.ValFact) : Result witness.ValFact := do
   let o ← opt.facts.int_range f
   let b := core.option.Option.is_some o
@@ -55639,14 +55639,14 @@ def opt.specret.int_or_any (f : witness.ValFact) : Result witness.ValFact := do
   else ok witness.ValFact.Any
 
 /-- [beamc_core::opt::specret::singleton]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 167:0-171:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.singleton
   {T : Type _} (value : T) : Result (alloc.vec.Vec T) := do
   let values := alloc.vec.Vec.with_capacity T 1#usize
   alloc.vec.Vec.push values value
 
 /-- [beamc_core::opt::specret::pair]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 174:0-179:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.pair
   {T : Type _} (first : T) (second : T) : Result (alloc.vec.Vec T) := do
   let values := alloc.vec.Vec.with_capacity T 2#usize
@@ -55654,7 +55654,7 @@ def opt.specret.pair
   alloc.vec.Vec.push values1 second
 
 /-- [beamc_core::opt::specret::rewrite_chain]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 202:8-279:9 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop_body]
 def opt.specret.rewrite_chain_loop0_loop0.body
   (si : Std.Usize) (w : ssa.FuncId) (sent : ssa.BlockId) (me : ssa.FuncId)
@@ -58059,7 +58059,7 @@ def opt.specret.rewrite_chain_loop0_loop0.body
   else ok (done (v, fx, sh, out, k, split))
 
 /-- [beamc_core::opt::specret::rewrite_chain]: loop 1:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 202:8-279:9 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop]
 def opt.specret.rewrite_chain_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (si : Std.Usize)
@@ -58078,7 +58078,7 @@ def opt.specret.rewrite_chain_loop0_loop0
     (v, fx, sh, out, k, split)
 
 /-- [beamc_core::opt::specret::rewrite_chain]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 293:16-296:17 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop_body]
 def opt.specret.rewrite_chain_loop0_loop1.body
   (old : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize)
@@ -58099,7 +58099,7 @@ def opt.specret.rewrite_chain_loop0_loop1.body
   else ok (done rest)
 
 /-- [beamc_core::opt::specret::rewrite_chain]: loop 2:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 293:16-296:17 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop]
 def opt.specret.rewrite_chain_loop0_loop1
   (old : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize)
@@ -58112,7 +58112,7 @@ def opt.specret.rewrite_chain_loop0_loop1
     (k, rest)
 
 /-- [beamc_core::opt::specret::rewrite_chain]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 197:4-345:5 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop_body]
 def opt.specret.rewrite_chain_loop0.body
   (si : Std.Usize) (w : ssa.FuncId) (sent : ssa.BlockId) (zero : ssa.ValId)
@@ -58251,7 +58251,7 @@ def opt.specret.rewrite_chain_loop0.body
   else ok (done (v, fx, sh))
 
 /-- [beamc_core::opt::specret::rewrite_chain]: loop 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 197:4-345:5 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 @[rust_loop]
 def opt.specret.rewrite_chain_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (si : Std.Usize)
@@ -58267,7 +58267,7 @@ def opt.specret.rewrite_chain_loop0
     (v, fx, sh, cur, go)
 
 /-- [beamc_core::opt::specret::rewrite_chain]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 183:0-346:1 -/
+    Source: 'crates/beamc-core/src/opt/specret.rs' -/
 def opt.specret.rewrite_chain
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (si : Std.Usize) (w : ssa.FuncId)
   (start : Std.Usize) (sent : ssa.BlockId) (zero : ssa.ValId) (one : ssa.ValId)
@@ -58283,7 +58283,7 @@ def opt.specret.rewrite_chain
   ok ({ p with functions := v }, fx1, sh1)
 
 /-- [beamc_core::opt::specret::spec_return]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 386:8-391:9
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.specret.spec_return_loop0.body
@@ -58340,7 +58340,7 @@ def opt.specret.spec_return_loop0.body
   else ok (done ni)
 
 /-- [beamc_core::opt::specret::spec_return]: loop 0:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 386:8-391:9
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.specret.spec_return_loop0
@@ -58353,7 +58353,7 @@ def opt.specret.spec_return_loop0
     (ni, k)
 
 /-- [beamc_core::opt::specret::spec_return]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 395:8-404:9
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.specret.spec_return_loop1.body
@@ -58414,7 +58414,7 @@ def opt.specret.spec_return_loop1.body
   else ok (done ni)
 
 /-- [beamc_core::opt::specret::spec_return]: loop 1:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 395:8-404:9
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.specret.spec_return_loop1
@@ -58427,7 +58427,7 @@ def opt.specret.spec_return_loop1
     (ni, k)
 
 /-- [beamc_core::opt::specret::spec_return]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 420:4-423:5
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.specret.spec_return_loop2.body
@@ -58452,7 +58452,7 @@ def opt.specret.spec_return_loop2.body
   else ok (done (p, fx, w))
 
 /-- [beamc_core::opt::specret::spec_return]: loop 2:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 420:4-423:5
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.specret.spec_return_loop2
@@ -58468,7 +58468,7 @@ def opt.specret.spec_return_loop2
     (p, fx, sh, q)
 
 /-- [beamc_core::opt::specret::spec_return]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 430:4-435:5
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.specret.spec_return_loop3.body
@@ -58501,7 +58501,7 @@ def opt.specret.spec_return_loop3.body
   else ok (done (v1, fx, qs))
 
 /-- [beamc_core::opt::specret::spec_return]: loop 3:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 430:4-435:5
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.specret.spec_return_loop3
@@ -58517,7 +58517,7 @@ def opt.specret.spec_return_loop3
     (v, fx, qs, k)
 
 /-- [beamc_core::opt::specret::spec_return]:
-    Source: 'crates/beamc-core/src/opt/specret.rs', lines 350:0-488:1
+    Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 def opt.specret.spec_return
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (wi : Std.Usize) :
@@ -58723,7 +58723,7 @@ def opt.specret.spec_return
   else ok (none, p, fx)
 
 /-- [beamc_core::opt::sroa::tuple_elems]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 64:0-76:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.tuple_elems
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (v : ssa.ValId) :
   Result (Option (alloc.vec.Vec ssa.ValId))
@@ -58785,7 +58785,7 @@ def opt.sroa.tuple_elems
     | opt.cfg.DefSite.Multi => ok none
 
 /-- [beamc_core::opt::sroa::returns_tuple]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 57:0-62:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.returns_tuple
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (v : ssa.ValId)
   (arity : Std.U32) :
@@ -58800,7 +58800,7 @@ def opt.sroa.returns_tuple
     ok (i = i1)
 
 /-- [beamc_core::opt::sroa::return_value]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 44:0-55:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.return_value
   (term : ssa.SsaTerm) : Result (Bool × (Option ssa.ValId)) := do
   match term with
@@ -58824,7 +58824,7 @@ def opt.sroa.return_value
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (false, none)
 
 /-- [beamc_core::opt::sroa::returns_fresh_tuple]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 31:4-40:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.returns_fresh_tuple_loop.body
@@ -58868,7 +58868,7 @@ def opt.sroa.returns_fresh_tuple_loop.body
   else ok (done (ok1, saw_return))
 
 /-- [beamc_core::opt::sroa::returns_fresh_tuple]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 31:4-40:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.returns_fresh_tuple_loop
@@ -58886,7 +58886,7 @@ def opt.sroa.returns_fresh_tuple_loop
     (ok1, saw_return, b)
 
 /-- [beamc_core::opt::sroa::returns_fresh_tuple]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 19:0-42:1
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 def opt.sroa.returns_fresh_tuple
   (f : ssa.SsaFunction) (arity : Std.U32) : Result Bool := do
@@ -58923,7 +58923,7 @@ def opt.sroa.returns_fresh_tuple
           else ok false
 
 /-- [beamc_core::opt::sroa::contains]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 121:4-126:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.contains_loop.body
   (v : Slice ssa.ValId) (x : ssa.ValId) (k : Std.Usize) (found : Bool) :
@@ -58942,7 +58942,7 @@ def opt.sroa.contains_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::sroa::contains]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 121:4-126:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.contains_loop
   (v : Slice ssa.ValId) (x : ssa.ValId) (k : Std.Usize) (found : Bool) :
@@ -58953,13 +58953,13 @@ def opt.sroa.contains_loop
     (k, found)
 
 /-- [beamc_core::opt::sroa::contains]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 118:0-128:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[reducible]
 def opt.sroa.contains (v : Slice ssa.ValId) (x : ssa.ValId) : Result Bool := do
   opt.sroa.contains_loop v x 0#usize false
 
 /-- [beamc_core::opt::sroa::allows_tuple_get]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 107:0-116:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.allows_tuple_get
   (instr : ssa.SsaInstr) (t : ssa.ValId) (arity : Std.U32)
   (uses : alloc.vec.Vec ssa.ValId) :
@@ -59192,7 +59192,7 @@ def opt.sroa.allows_tuple_get
     ok (¬ b, uses2)
 
 /-- [beamc_core::opt::sroa::block_allows_tuple_gets]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 98:4-101:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.block_allows_tuple_gets_loop.body
   (block : ssa.SsaBlock) (t : ssa.ValId) (arity : Std.U32)
@@ -59212,7 +59212,7 @@ def opt.sroa.block_allows_tuple_gets_loop.body
   else ok (done (block.term, uses, ok1))
 
 /-- [beamc_core::opt::sroa::block_allows_tuple_gets]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 98:4-101:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.block_allows_tuple_gets_loop
   (block : ssa.SsaBlock) (t : ssa.ValId) (arity : Std.U32)
@@ -59225,7 +59225,7 @@ def opt.sroa.block_allows_tuple_gets_loop
     (uses, ok1, i)
 
 /-- [beamc_core::opt::sroa::block_allows_tuple_gets]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 90:0-105:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.block_allows_tuple_gets
   (block : ssa.SsaBlock) (t : ssa.ValId) (arity : Std.U32)
   (uses : alloc.vec.Vec ssa.ValId) :
@@ -59241,7 +59241,7 @@ def opt.sroa.block_allows_tuple_gets
   ok (ok1 && (¬ b), uses3)
 
 /-- [beamc_core::opt::sroa::only_tuple_gets]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 83:4-86:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.only_tuple_gets_loop.body
@@ -59261,7 +59261,7 @@ def opt.sroa.only_tuple_gets_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::sroa::only_tuple_gets]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 83:4-86:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.only_tuple_gets_loop
@@ -59275,7 +59275,7 @@ def opt.sroa.only_tuple_gets_loop
     (ok1, uses, b)
 
 /-- [beamc_core::opt::sroa::only_tuple_gets]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 79:0-88:1
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[reducible]
 def opt.sroa.only_tuple_gets
@@ -59284,7 +59284,7 @@ def opt.sroa.only_tuple_gets
     0#usize
 
 /-- [beamc_core::opt::sroa::record_caller]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 130:0-141:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.record_caller
   (callers : Slice (alloc.vec.Vec Std.U32)) (instr : ssa.SsaInstr)
   (caller : Std.U32) :
@@ -59346,7 +59346,7 @@ def opt.sroa.record_caller
   | ssa.SsaInstr.Prim _ _ _ _ => ok callers
 
 /-- [beamc_core::opt::sroa::record_block_callers]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 145:4-148:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.record_block_callers_loop.body
   (block : ssa.SsaBlock) (caller : Std.U32)
@@ -59366,7 +59366,7 @@ def opt.sroa.record_block_callers_loop.body
   else ok (done callers)
 
 /-- [beamc_core::opt::sroa::record_block_callers]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 145:4-148:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.record_block_callers_loop
   (callers : Slice (alloc.vec.Vec Std.U32)) (block : ssa.SsaBlock)
@@ -59379,7 +59379,7 @@ def opt.sroa.record_block_callers_loop
     (callers, i)
 
 /-- [beamc_core::opt::sroa::record_block_callers]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 143:0-149:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[reducible]
 def opt.sroa.record_block_callers
   (callers : Slice (alloc.vec.Vec Std.U32)) (block : ssa.SsaBlock)
@@ -59389,7 +59389,7 @@ def opt.sroa.record_block_callers
   opt.sroa.record_block_callers_loop callers block caller 0#usize
 
 /-- [beamc_core::opt::sroa::direct_result]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 362:0-371:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.direct_result
   (instr : ssa.SsaInstr) (fi : Std.Usize) : Result (Option ssa.ValId) := do
   match instr with
@@ -59439,7 +59439,7 @@ def opt.sroa.direct_result
   | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::sroa::record_site]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 380:0-395:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.record_site
   (sites : alloc.vec.Vec (Std.Usize × Std.Usize × ssa.ValId))
   (g : ssa.SsaFunction) (b : Std.Usize) (i : Std.Usize) (fi : Std.Usize)
@@ -59462,7 +59462,7 @@ def opt.sroa.record_site
     else ok sites
 
 /-- [beamc_core::opt::sroa::is_result]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 373:0-378:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.is_result
   (instr : ssa.SsaInstr) (fi : Std.Usize) (t : ssa.ValId) : Result Bool := do
   let o ← opt.sroa.direct_result instr fi
@@ -59471,7 +59471,7 @@ def opt.sroa.is_result
   | some dst => ssa.ValId.Insts.CoreCmpPartialEqValId.eq dst t
 
 /-- [beamc_core::opt::sroa::find_site]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 351:8-356:9 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.find_site_loop0_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (fi : Std.Usize) (t : ssa.ValId)
@@ -59503,7 +59503,7 @@ def opt.sroa.find_site_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::sroa::find_site]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 351:8-356:9 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.find_site_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (fi : Std.Usize) (t : ssa.ValId)
@@ -59516,7 +59516,7 @@ def opt.sroa.find_site_loop0_loop0
     (found, i)
 
 /-- [beamc_core::opt::sroa::find_site]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 349:4-358:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.find_site_loop0.body
   (g : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.ValId)
@@ -59533,7 +59533,7 @@ def opt.sroa.find_site_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::sroa::find_site]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 349:4-358:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.find_site_loop0
   (g : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.ValId)
@@ -59545,7 +59545,7 @@ def opt.sroa.find_site_loop0
     (found, b)
 
 /-- [beamc_core::opt::sroa::find_site]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 346:0-360:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[reducible]
 def opt.sroa.find_site
   (g : ssa.SsaFunction) (fi : Std.Usize) (t : ssa.ValId) :
@@ -59554,7 +59554,7 @@ def opt.sroa.find_site
   opt.sroa.find_site_loop0 g fi t none 0#usize
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 413:12-416:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.rewrite_calls_loop0_loop0.body
   (fi : Std.Usize) (arity : Std.U32) (fi1 : ssa.FuncId) (i : Std.U32)
@@ -59590,7 +59590,7 @@ def opt.sroa.rewrite_calls_loop0_loop0.body
   else ok (done sites)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 413:12-416:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.rewrite_calls_loop0_loop0
   (fi : Std.Usize) (arity : Std.U32)
@@ -59607,7 +59607,7 @@ def opt.sroa.rewrite_calls_loop0_loop0
     (sites, i3)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 411:8-418:9 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.rewrite_calls_loop0.body
   (fi : Std.Usize) (arity : Std.U32) (g : ssa.SsaFunction)
@@ -59628,7 +59628,7 @@ def opt.sroa.rewrite_calls_loop0.body
   else ok (done sites)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 411:8-418:9 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.rewrite_calls_loop0
   (fi : Std.Usize) (arity : Std.U32)
@@ -59642,7 +59642,7 @@ def opt.sroa.rewrite_calls_loop0
     (sites, b)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 428:12-438:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.rewrite_calls_loop1_loop0.body
   (gi : Std.Usize) (wid : Std.Usize) (arity : Std.U32)
@@ -59672,7 +59672,7 @@ def opt.sroa.rewrite_calls_loop1_loop0.body
   else ok (done (v, fx, es))
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop 3:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 428:12-438:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.rewrite_calls_loop1_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -59687,7 +59687,7 @@ def opt.sroa.rewrite_calls_loop1_loop0
     (v, fx, es, q)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 451:16-463:17 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.rewrite_calls_loop1_loop1_loop0.body
   (t : ssa.ValId) (es : alloc.vec.Vec ssa.ValId)
@@ -59766,7 +59766,7 @@ def opt.sroa.rewrite_calls_loop1_loop1_loop0.body
   else ok (done (subst, out))
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop 5:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 451:16-463:17 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.rewrite_calls_loop1_loop1_loop0
   (t : ssa.ValId) (es : alloc.vec.Vec ssa.ValId)
@@ -59780,7 +59780,7 @@ def opt.sroa.rewrite_calls_loop1_loop1_loop0
     (subst, out, ii)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 447:12-466:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.rewrite_calls_loop1_loop1.body
   (t : ssa.ValId) (es : alloc.vec.Vec ssa.ValId)
@@ -59812,7 +59812,7 @@ def opt.sroa.rewrite_calls_loop1_loop1.body
   else ok (done (v, subst))
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop 4:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 447:12-466:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.rewrite_calls_loop1_loop1
   (t : ssa.ValId) (es : alloc.vec.Vec ssa.ValId)
@@ -59826,7 +59826,7 @@ def opt.sroa.rewrite_calls_loop1_loop1
     (v, subst, bb)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 421:4-471:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.rewrite_calls_loop1.body
   (gi : Std.Usize) (fi : Std.Usize) (wid : Std.Usize) (arity : Std.U32)
@@ -59919,7 +59919,7 @@ def opt.sroa.rewrite_calls_loop1.body
   else ok (done (v, fx, n))
 
 /-- [beamc_core::opt::sroa::rewrite_calls]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 421:4-471:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.rewrite_calls_loop1
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (gi : Std.Usize)
@@ -59934,7 +59934,7 @@ def opt.sroa.rewrite_calls_loop1
     (v, fx, n, s)
 
 /-- [beamc_core::opt::sroa::rewrite_calls]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 398:0-473:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.rewrite_calls
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (gi : Std.Usize) (fi : Std.Usize)
   (wid : Std.Usize) (arity : Std.U32) :
@@ -59952,7 +59952,7 @@ def opt.sroa.rewrite_calls
   ok (n, { p with functions := v }, fx1)
 
 /-- [beamc_core::opt::sroa::all_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 338:4-341:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.all_blocks_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (e : opt.util.BitSet) (b : Std.Usize) :
@@ -59967,7 +59967,7 @@ def opt.sroa.all_blocks_loop.body
   else ok (done e)
 
 /-- [beamc_core::opt::sroa::all_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 338:4-341:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.all_blocks_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (e : opt.util.BitSet) (b : Std.Usize) :
@@ -59978,14 +59978,14 @@ def opt.sroa.all_blocks_loop
     (e, b)
 
 /-- [beamc_core::opt::sroa::all_blocks]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 335:0-343:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.all_blocks (f : ssa.SsaFunction) : Result opt.util.BitSet := do
   let i := alloc.vec.Vec.len f.blocks
   let e ← opt.util.BitSet.new i
   opt.sroa.all_blocks_loop f.blocks e 0#usize
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 215:4-218:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop0.body
   (arity : Std.U32) (rts : alloc.vec.Vec ssa.ValType) (q : Std.U32) :
@@ -60000,7 +60000,7 @@ def opt.sroa.apply_one_loop0.body
   else ok (done rts)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 215:4-218:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop0
   (arity : Std.U32) (rts : alloc.vec.Vec ssa.ValType) (q : Std.U32) :
@@ -60011,7 +60011,7 @@ def opt.sroa.apply_one_loop0
     (rts, q)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 229:16-236:17 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop1_loop0.body
   (fx : opt.facts.Facts) (fi : Std.Usize) (es : alloc.vec.Vec ssa.ValId)
@@ -60041,7 +60041,7 @@ def opt.sroa.apply_one_loop1_loop0.body
   else ok (done ret_facts)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 229:16-236:17 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop1_loop0
   (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -60055,7 +60055,7 @@ def opt.sroa.apply_one_loop1_loop0
     (ret_facts, e)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 224:4-241:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop1.body
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -60124,7 +60124,7 @@ def opt.sroa.apply_one_loop1.body
   else ok (done (v1, ret_facts))
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 224:4-241:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop1
   (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -60139,7 +60139,7 @@ def opt.sroa.apply_one_loop1
     (v1, ret_facts, b)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 244:4-250:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop2.body
   (arity : Std.U32) (ret_facts : alloc.vec.Vec (Option witness.ValFact))
@@ -60165,7 +60165,7 @@ def opt.sroa.apply_one_loop2.body
   else ok (done wrets)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 3:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 244:4-250:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop2
   (arity : Std.U32) (q : Std.U32)
@@ -60179,7 +60179,7 @@ def opt.sroa.apply_one_loop2
     (q, wrets)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 264:4-269:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop3.body
   (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -60217,7 +60217,7 @@ def opt.sroa.apply_one_loop3.body
   else ok (done (vt, vf, np))
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 4:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 264:4-269:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop3
   (v : alloc.vec.Vec (alloc.vec.Vec witness.ValFact))
@@ -60235,7 +60235,7 @@ def opt.sroa.apply_one_loop3
     (q, vt, vf, np)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 272:4-277:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop4.body
   (arity : Std.U32) (wrets : alloc.vec.Vec witness.ValFact) (q : Std.U32)
@@ -60261,7 +60261,7 @@ def opt.sroa.apply_one_loop4.body
   else ok (done (vt, vf, es))
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 5:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 272:4-277:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop4
   (arity : Std.U32) (q : Std.U32) (wrets : alloc.vec.Vec witness.ValFact)
@@ -60276,7 +60276,7 @@ def opt.sroa.apply_one_loop4
     (q, vt, vf, es)
 
 /-- [beamc_core::opt::sroa::apply_one]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 321:4-327:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.apply_one_loop5.body
   (fi : Std.Usize) (arity : Std.U32) (wid : Std.Usize)
@@ -60303,7 +60303,7 @@ def opt.sroa.apply_one_loop5.body
   else ok (done (p, fx, n))
 
 /-- [beamc_core::opt::sroa::apply_one]: loop 6:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 321:4-327:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.apply_one_loop5
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -60317,7 +60317,7 @@ def opt.sroa.apply_one_loop5
     (p, fx, n, cj)
 
 /-- [beamc_core::opt::sroa::apply_one]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 201:0-333:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.apply_one
   (p : ssa.SsaProgram) (fx : opt.facts.Facts) (fi : Std.Usize)
   (arity : Std.U32) (callers_of : Slice (alloc.vec.Vec Std.U32)) :
@@ -60457,7 +60457,7 @@ def opt.sroa.apply_one
   else ok (n, p1, fx1)
 
 /-- [beamc_core::opt::sroa::sroa]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 173:8-176:9
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_loop0_loop0.body
@@ -60481,7 +60481,7 @@ def opt.sroa.sroa_loop0_loop0.body
   else ok (done callers_of)
 
 /-- [beamc_core::opt::sroa::sroa]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 173:8-176:9
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_loop0_loop0
@@ -60495,7 +60495,7 @@ def opt.sroa.sroa_loop0_loop0
     (callers_of, b)
 
 /-- [beamc_core::opt::sroa::sroa]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 170:4-178:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_loop0.body
@@ -60515,7 +60515,7 @@ def opt.sroa.sroa_loop0.body
   else ok (done callers_of)
 
 /-- [beamc_core::opt::sroa::sroa]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 170:4-178:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_loop0
@@ -60529,7 +60529,7 @@ def opt.sroa.sroa_loop0
     (callers_of, gi0)
 
 /-- [beamc_core::opt::sroa::sroa]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 181:4-196:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_loop1.body
@@ -60579,7 +60579,7 @@ def opt.sroa.sroa_loop1.body
   else ok (done (rewritten, p, fx, done1, wrappers))
 
 /-- [beamc_core::opt::sroa::sroa]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 181:4-196:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_loop1
@@ -60598,7 +60598,7 @@ def opt.sroa.sroa_loop1
     (p, fx, done1, wrappers, rewritten, k)
 
 /-- [beamc_core::opt::sroa::sroa]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 156:0-198:1
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 def opt.sroa.sroa
   (p : ssa.SsaProgram) (fx : opt.facts.Facts)
@@ -60616,7 +60616,7 @@ def opt.sroa.sroa
   opt.sroa.sroa_loop1 p fx plans done1 wrappers callers_of1 0#u32 0#usize
 
 /-- [beamc_core::opt::sroa::splice]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 609:12-612:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.splice_loop0_loop0.body
   (el : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId) (y : Std.Usize) :
@@ -60633,7 +60633,7 @@ def opt.sroa.splice_loop0_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::sroa::splice]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 609:12-612:13 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.splice_loop0_loop0
   (el : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId) (y : Std.Usize) :
@@ -60644,7 +60644,7 @@ def opt.sroa.splice_loop0_loop0
     (out, y)
 
 /-- [beamc_core::opt::sroa::splice]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 606:4-617:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop_body]
 def opt.sroa.splice_loop0.body
   (args : Slice ssa.ValId) (k : Std.Usize) (el : Slice ssa.ValId)
@@ -60668,7 +60668,7 @@ def opt.sroa.splice_loop0.body
   else ok (done out)
 
 /-- [beamc_core::opt::sroa::splice]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 606:4-617:5 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 @[rust_loop]
 def opt.sroa.splice_loop0
   (args : Slice ssa.ValId) (k : Std.Usize) (el : Slice ssa.ValId)
@@ -60680,7 +60680,7 @@ def opt.sroa.splice_loop0
     (out, x)
 
 /-- [beamc_core::opt::sroa::splice]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 603:0-619:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.splice
   (args : Slice ssa.ValId) (k : Std.Usize) (el : Slice ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -60692,7 +60692,7 @@ def opt.sroa.splice
   opt.sroa.splice_loop0 args k el out 0#usize
 
 /-- [beamc_core::opt::sroa::splice_arm_args]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 631:0-635:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.splice_arm_args
   (term : ssa.SsaTerm) (arm : Std.U32) (k : Std.Usize)
   (elems : Slice ssa.ValId) :
@@ -60707,7 +60707,7 @@ def opt.sroa.splice_arm_args
     ok (arm_args_mut_back (some args1))
 
 /-- [beamc_core::opt::sroa::splice_edge]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 621:0-629:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.splice_edge
   (f : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite) (pred : Std.Usize)
   (arm : Std.U32) (k : Std.Usize) :
@@ -60732,7 +60732,7 @@ def opt.sroa.splice_edge
     ok { f with blocks := v }
 
 /-- [beamc_core::opt::sroa::edges_into]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 598:0-601:1 -/
+    Source: 'crates/beamc-core/src/opt/sroa.rs' -/
 def opt.sroa.edges_into
   (f : ssa.SsaFunction) (b : Std.Usize) :
   Result (alloc.vec.Vec (Std.U32 × Std.U32))
@@ -60744,7 +60744,7 @@ def opt.sroa.edges_into
   alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32)) v
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 499:16-515:17
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop0_loop0_loop0.body
@@ -60818,7 +60818,7 @@ def opt.sroa.sroa_phis_loop0_loop0_loop0_loop0.body
   else ok (done (arity, ok1))
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 3:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 499:16-515:17
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop0_loop0_loop0
@@ -60836,7 +60836,7 @@ def opt.sroa.sroa_phis_loop0_loop0_loop0_loop0
     (arity, ok1, e)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 494:12-524:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop0_loop0.body
@@ -60910,7 +60910,7 @@ def opt.sroa.sroa_phis_loop0_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 2:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 494:12-524:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop0_loop0
@@ -60928,7 +60928,7 @@ def opt.sroa.sroa_phis_loop0_loop0_loop0
     (found, k)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 491:8-526:9
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop0.body
@@ -60957,7 +60957,7 @@ def opt.sroa.sroa_phis_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 1:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 491:8-526:9
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop0
@@ -60972,7 +60972,7 @@ def opt.sroa.sroa_phis_loop0_loop0
     (found, b)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 531:12-540:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop1.body
@@ -60996,7 +60996,7 @@ def opt.sroa.sroa_phis_loop0_loop1.body
   else ok (done (v, fx, np))
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 4:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 531:12-540:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop1
@@ -61011,7 +61011,7 @@ def opt.sroa.sroa_phis_loop0_loop1
     (v, fx, np, q)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 550:20-553:21
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop2_loop0.body
@@ -61032,7 +61032,7 @@ def opt.sroa.sroa_phis_loop0_loop2_loop0.body
   else ok (done ps)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 6:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 550:20-553:21
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop2_loop0
@@ -61045,7 +61045,7 @@ def opt.sroa.sroa_phis_loop0_loop2_loop0
     (ps, y)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 547:12-558:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop2.body
@@ -61073,7 +61073,7 @@ def opt.sroa.sroa_phis_loop0_loop2.body
   else ok (done ps)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 5:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 547:12-558:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop2
@@ -61087,7 +61087,7 @@ def opt.sroa.sroa_phis_loop0_loop2
     (ps, x)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 563:12-566:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop3.body
@@ -61110,7 +61110,7 @@ def opt.sroa.sroa_phis_loop0_loop3.body
   else ok (done f)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 7:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 563:12-566:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop3
@@ -61123,7 +61123,7 @@ def opt.sroa.sroa_phis_loop0_loop3
     (f, e)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 574:16-586:17
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop4_loop0.body
@@ -61203,7 +61203,7 @@ def opt.sroa.sroa_phis_loop0_loop4_loop0.body
   else ok (done (subst, out))
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 9:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 574:16-586:17
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop4_loop0
@@ -61218,7 +61218,7 @@ def opt.sroa.sroa_phis_loop0_loop4_loop0
     (subst, out, i)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 570:12-589:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0_loop4.body
@@ -61251,7 +61251,7 @@ def opt.sroa.sroa_phis_loop0_loop4.body
   else ok (done (v, subst))
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 8:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 570:12-589:13
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0_loop4
@@ -61266,7 +61266,7 @@ def opt.sroa.sroa_phis_loop0_loop4
     (v, subst, bb)
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 483:4-594:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.sroa.sroa_phis_loop0.body
@@ -61338,7 +61338,7 @@ def opt.sroa.sroa_phis_loop0.body
   else ok (done (n, p, fx))
 
 /-- [beamc_core::opt::sroa::sroa_phis]: loop 0:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 483:4-594:5
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.sroa.sroa_phis_loop0
@@ -61352,7 +61352,7 @@ def opt.sroa.sroa_phis_loop0
     (p, fx, n, guard, progress)
 
 /-- [beamc_core::opt::sroa::sroa_phis]:
-    Source: 'crates/beamc-core/src/opt/sroa.rs', lines 479:0-596:1
+    Source: 'crates/beamc-core/src/opt/sroa.rs'
     Visibility: public -/
 @[reducible]
 def opt.sroa.sroa_phis
@@ -61362,7 +61362,7 @@ def opt.sroa.sroa_phis
   opt.sroa.sroa_phis_loop0 p fi fx 0#u32 0#i32 true
 
 /-- [beamc_core::opt::tco::is_self_tail]:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 11:0-16:1 -/
+    Source: 'crates/beamc-core/src/opt/tco.rs' -/
 def opt.tco.is_self_tail
   (term : ssa.SsaTerm) (me : ssa.FuncId) : Result Bool := do
   match term with
@@ -61379,7 +61379,7 @@ def opt.tco.is_self_tail
   | ssa.SsaTerm.TailCallBif _ _ _ => ok false
 
 /-- [beamc_core::ssa::verify::instr_edge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 33:0-49:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.instr_edge
   (ins : ssa.SsaInstr) : Result (Option ssa.BlockId) := do
@@ -61418,7 +61418,7 @@ def ssa.verify.instr_edge
   | ssa.SsaInstr.Prim _ _ _ fail1 => ok fail1
 
 /-- [beamc_core::opt::tco::entry_charge_decision]:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 18:0-24:1 -/
+    Source: 'crates/beamc-core/src/opt/tco.rs' -/
 def opt.tco.entry_charge_decision
   (instr : ssa.SsaInstr) : Result (Option Bool) := do
   match instr with
@@ -61619,7 +61619,7 @@ def opt.tco.entry_charge_decision
     else ok none
 
 /-- [beamc_core::opt::tco::entry_charges_all_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 28:4-35:1 -/
+    Source: 'crates/beamc-core/src/opt/tco.rs' -/
 @[rust_loop_body]
 def opt.tco.entry_charges_all_edges_loop.body
   (instrs : Slice ssa.SsaInstr) (i : Std.Usize) :
@@ -61637,7 +61637,7 @@ def opt.tco.entry_charges_all_edges_loop.body
   else ok (done false)
 
 /-- [beamc_core::opt::tco::entry_charges_all_edges]: loop 0:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 28:4-35:1 -/
+    Source: 'crates/beamc-core/src/opt/tco.rs' -/
 @[rust_loop]
 def opt.tco.entry_charges_all_edges_loop
   (instrs : Slice ssa.SsaInstr) (i : Std.Usize) : Result Bool := do
@@ -61646,14 +61646,14 @@ def opt.tco.entry_charges_all_edges_loop
     i
 
 /-- [beamc_core::opt::tco::entry_charges_all_edges]:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 26:0-35:1 -/
+    Source: 'crates/beamc-core/src/opt/tco.rs' -/
 @[reducible]
 def opt.tco.entry_charges_all_edges
   (instrs : Slice ssa.SsaInstr) : Result Bool := do
   opt.tco.entry_charges_all_edges_loop instrs 0#usize
 
 /-- [beamc_core::opt::tco::rewrite_tail]:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 37:0-52:1 -/
+    Source: 'crates/beamc-core/src/opt/tco.rs' -/
 def opt.tco.rewrite_tail
   (block : ssa.SsaBlock) (me : ssa.FuncId) (header : Std.U32)
   (entry_has_reds : Bool) :
@@ -61685,7 +61685,7 @@ def opt.tco.rewrite_tail
   | ssa.SsaTerm.TailCallBif _ _ _ => ok (0#u32, block)
 
 /-- [beamc_core::opt::tco::tco]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 61:4-64:5
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.tco.tco_loop0.body
@@ -61708,7 +61708,7 @@ def opt.tco.tco_loop0.body
   else ok (done has)
 
 /-- [beamc_core::opt::tco::tco]: loop 0:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 61:4-64:5
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.tco.tco_loop0
@@ -61721,7 +61721,7 @@ def opt.tco.tco_loop0
     (has, b)
 
 /-- [beamc_core::opt::tco::tco]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 71:4-76:5
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.tco.tco_loop1.body
@@ -61757,7 +61757,7 @@ def opt.tco.tco_loop1.body
   else ok (done (v, fx, np))
 
 /-- [beamc_core::opt::tco::tco]: loop 1:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 71:4-76:5
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.tco.tco_loop1
@@ -61773,7 +61773,7 @@ def opt.tco.tco_loop1
     (v, fx, np, k)
 
 /-- [beamc_core::opt::tco::tco]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 82:4-85:5
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.tco.tco_loop2.body
@@ -61800,7 +61800,7 @@ def opt.tco.tco_loop2.body
       f.ret_types, f.blocks, f.val_types, n))
 
 /-- [beamc_core::opt::tco::tco]: loop 2:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 82:4-85:5
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.tco.tco_loop2
@@ -61816,7 +61816,7 @@ def opt.tco.tco_loop2
     (b, f, n)
 
 /-- [beamc_core::opt::tco::tco]:
-    Source: 'crates/beamc-core/src/opt/tco.rs', lines 54:0-87:1
+    Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 def opt.tco.tco
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -61874,21 +61874,21 @@ def opt.tco.tco
     else ok (0#u32, p, fx)
 
 /-- [beamc_core::opt::unbox::{impl core::clone::Clone for beamc_core::opt::unbox::Kind}::clone]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 33:16-33:21
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.Kind.Insts.CoreCloneClone.clone
   (self : opt.unbox.Kind) : Result opt.unbox.Kind := do
   ok self
 
 /-- Trait implementation: [beamc_core::opt::unbox::{impl core::clone::Clone for beamc_core::opt::unbox::Kind}]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 33:16-33:21 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[reducible]
 def opt.unbox.Kind.Insts.CoreCloneClone : core.clone.Clone opt.unbox.Kind := {
   clone := opt.unbox.Kind.Insts.CoreCloneClone.clone
 }
 
 /-- [beamc_core::opt::unbox::{impl core::cmp::PartialEq<beamc_core::opt::unbox::Kind> for beamc_core::opt::unbox::Kind}::eq]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 33:29-33:38
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq
   (self : opt.unbox.Kind) (other : opt.unbox.Kind) : Result Bool := do
@@ -61977,7 +61977,7 @@ def opt.unbox.Kind.Insts.CoreCmpPartialEqKind.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::opt::unbox::{impl core::cmp::PartialEq<beamc_core::opt::unbox::Kind> for beamc_core::opt::unbox::Kind}]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 33:29-33:38 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[reducible]
 impl_def opt.unbox.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
   opt.unbox.Kind opt.unbox.Kind := {
@@ -61987,14 +61987,14 @@ impl_def opt.unbox.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
 }
 
 /-- [beamc_core::opt::unbox::singleton]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 45:0-49:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.singleton
   (value : ssa.ValId) : Result (alloc.vec.Vec ssa.ValId) := do
   let values := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
   alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone values 1#usize value
 
 /-- [beamc_core::opt::unbox::pair]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 51:0-56:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.pair
   (first : ssa.ValId) (second : ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -62004,7 +62004,7 @@ def opt.unbox.pair
   alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone values1 2#usize second
 
 /-- [beamc_core::opt::unbox::int_fact]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 58:0-60:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.int_fact
   (fx : opt.facts.Facts) (fi : Std.Usize) (v : ssa.ValId) : Result Bool := do
   let vf ← opt.facts.Facts.val fx fi v
@@ -62012,7 +62012,7 @@ def opt.unbox.int_fact
   ok (core.option.Option.is_some o)
 
 /-- [beamc_core::opt::unbox::remap_args]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 927:4-934:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.remap_args_loop.body
   (mask : Slice Bool) (args : Slice ssa.ValId) (shadow : Slice ssa.ValId)
@@ -62045,7 +62045,7 @@ def opt.unbox.remap_args_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::unbox::remap_args]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 927:4-934:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.remap_args_loop
   (mask : Slice Bool) (args : Slice ssa.ValId) (shadow : Slice ssa.ValId)
@@ -62057,7 +62057,7 @@ def opt.unbox.remap_args_loop
     (out, k)
 
 /-- [beamc_core::opt::unbox::remap_args]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 924:0-936:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.remap_args
   (mask : Slice Bool) (args : Slice ssa.ValId) (shadow : Slice ssa.ValId) :
   Result (alloc.vec.Vec ssa.ValId)
@@ -62067,7 +62067,7 @@ def opt.unbox.remap_args
   opt.unbox.remap_args_loop mask args shadow out 0#usize
 
 /-- [beamc_core::opt::unbox::remap_terminator]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 915:4-921:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.remap_terminator_loop.body
   (masks : Slice (alloc.vec.Vec Bool)) (shadow : Slice ssa.ValId)
@@ -62098,7 +62098,7 @@ def opt.unbox.remap_terminator_loop.body
   else ok (done term)
 
 /-- [beamc_core::opt::unbox::remap_terminator]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 915:4-921:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.remap_terminator_loop
   (term : ssa.SsaTerm) (masks : Slice (alloc.vec.Vec Bool))
@@ -62112,7 +62112,7 @@ def opt.unbox.remap_terminator_loop
     (term, i)
 
 /-- [beamc_core::opt::unbox::remap_terminator]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 911:0-922:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.remap_terminator
   (term : ssa.SsaTerm) (masks : Slice (alloc.vec.Vec Bool))
   (shadow : Slice ssa.ValId) :
@@ -62123,7 +62123,7 @@ def opt.unbox.remap_terminator
   opt.unbox.remap_terminator_loop term masks shadow arms 0#usize
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1051:4-1056:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop0.body
@@ -62153,7 +62153,7 @@ def opt.unbox.unbox_floats_loop0.body
   else ok (done interesting)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1051:4-1056:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop0
@@ -62167,7 +62167,7 @@ def opt.unbox.unbox_floats_loop0
     (interesting, v)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1064:4-1072:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop1.body
@@ -62232,7 +62232,7 @@ def opt.unbox.unbox_floats_loop1.body
   else ok (done (v, fx, shadow))
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1064:4-1072:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop1
@@ -62248,7 +62248,7 @@ def opt.unbox.unbox_floats_loop1
     (v, fx, v1, shadow)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1083:8-1098:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop2_loop0.body
@@ -62306,7 +62306,7 @@ def opt.unbox.unbox_floats_loop2_loop0.body
   else ok (done (n, out, newp))
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 3:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1083:8-1098:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop2_loop0
@@ -62322,7 +62322,7 @@ def opt.unbox.unbox_floats_loop2_loop0
     (n, out, newp, q)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1101:8-1117:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop2_loop1.body
@@ -62376,7 +62376,7 @@ def opt.unbox.unbox_floats_loop2_loop1.body
   else ok (done out)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 4:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1101:8-1117:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop2_loop1
@@ -62392,7 +62392,7 @@ def opt.unbox.unbox_floats_loop2_loop1
     (out, i)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1077:4-1120:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop2.body
@@ -62438,7 +62438,7 @@ def opt.unbox.unbox_floats_loop2.body
   else ok (done (v, n))
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1077:4-1120:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop2
@@ -62454,7 +62454,7 @@ def opt.unbox.unbox_floats_loop2
     (v, n, b)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1123:4-1128:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop3.body
@@ -62478,7 +62478,7 @@ def opt.unbox.unbox_floats_loop3.body
   else ok (done masks)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 5:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1123:4-1128:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop3
@@ -62491,7 +62491,7 @@ def opt.unbox.unbox_floats_loop3
     (b, masks)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1130:4-1140:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop4.body
@@ -62546,7 +62546,7 @@ def opt.unbox.unbox_floats_loop4.body
   else ok (done masks)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 6:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1130:4-1140:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop4
@@ -62561,7 +62561,7 @@ def opt.unbox.unbox_floats_loop4
     (v, masks)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1142:4-1145:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_floats_loop5.body
@@ -62585,7 +62585,7 @@ def opt.unbox.unbox_floats_loop5.body
   else ok (done v)
 
 /-- [beamc_core::opt::unbox::unbox_floats]: loop 7:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1142:4-1145:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_floats_loop5
@@ -62599,7 +62599,7 @@ def opt.unbox.unbox_floats_loop5
     (v, b)
 
 /-- [beamc_core::opt::unbox::unbox_floats]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 1045:0-1147:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.unbox_floats
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -62636,7 +62636,7 @@ def opt.unbox.unbox_floats
   else ok (0#u32, p, fx)
 
 /-- [beamc_core::opt::unbox::edge_len]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 907:0-909:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.edge_len
   (_edges : Slice (alloc.vec.Vec (Std.U32 × Std.U32))) (f : ssa.SsaFunction)
   (b : Std.Usize) :
@@ -62648,7 +62648,7 @@ def opt.unbox.edge_len
   ok (alloc.vec.Vec.len sb.params)
 
 /-- [beamc_core::opt::unbox::arith]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 890:0-905:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.arith
   (fx : opt.facts.Facts) (fi : Std.Usize) (op : Std.U8) (l : ssa.ValId)
   (r : ssa.ValId) :
@@ -62679,7 +62679,7 @@ def opt.unbox.arith
       else ok opt.unbox.Kind.No
 
 /-- [beamc_core::opt::unbox::is_leaf_fix_instr]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 495:0-509:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.is_leaf_fix_instr (ins : ssa.SsaInstr) : Result Bool := do
   match ins with
   | ssa.SsaInstr.ConstSmall _ _ => ok false
@@ -62797,7 +62797,7 @@ def opt.unbox.is_leaf_fix_instr (ins : ssa.SsaInstr) : Result Bool := do
     | ssa.PrimOp.NifStart => ok false
 
 /-- [beamc_core::opt::unbox::classify_bit_prim]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 445:4-493:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.classify_bit_prim_loop.body
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -63027,7 +63027,7 @@ def opt.unbox.classify_bit_prim_loop.body
     | ssa.PrimOp.NifStart => ok (done opt.unbox.Kind.No)
 
 /-- [beamc_core::opt::unbox::classify_bit_prim]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 445:4-493:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.classify_bit_prim_loop
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
@@ -63039,7 +63039,7 @@ def opt.unbox.classify_bit_prim_loop
     k
 
 /-- [beamc_core::opt::unbox::classify_bit_prim]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 433:0-493:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.classify_bit_prim
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
   (op : ssa.PrimOp) (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
@@ -63051,7 +63051,7 @@ def opt.unbox.classify_bit_prim
   else opt.unbox.classify_bit_prim_loop f fx fi op args 0#usize
 
 /-- [beamc_core::opt::unbox::classify_int_value]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 511:0-552:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.classify_int_value
   (f : ssa.SsaFunction) (fx : opt.facts.Facts) (fi : Std.Usize)
   (value : Std.Usize) (defs : Slice opt.cfg.DefSite) (g : opt.cfg.Cfg)
@@ -63179,7 +63179,7 @@ def opt.unbox.classify_int_value
     | opt.cfg.DefSite.Multi => ok opt.unbox.Kind.No
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 565:8-568:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop0.body
   (fi : Std.Usize) (fx : opt.facts.Facts) (nv0 : Std.Usize)
@@ -63204,7 +63204,7 @@ def opt.unbox.unbox_ints_loop0.body
   else ok (done kind)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 565:8-568:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop0
   (fi : Std.Usize) (fx : opt.facts.Facts) (nv0 : Std.Usize)
@@ -63220,7 +63220,7 @@ def opt.unbox.unbox_ints_loop0
     (kind, v)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 573:4-578:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop1.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63247,7 +63247,7 @@ def opt.unbox.unbox_ints_loop1.body
   else ok (done (cu, v))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 573:4-578:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop1
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63259,7 +63259,7 @@ def opt.unbox.unbox_ints_loop1
     (cu, v)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 598:24-613:25 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop2_loop0_loop0.body
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (cu : opt.util.BitSet)
@@ -63293,7 +63293,7 @@ def opt.unbox.unbox_ints_loop2_loop0_loop0.body
   else ok (done ok1)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 4:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 598:24-613:25 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop2_loop0_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (cu : opt.util.BitSet)
@@ -63307,7 +63307,7 @@ def opt.unbox.unbox_ints_loop2_loop0_loop0
     (ok1, e)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 583:8-624:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop2_loop0.body
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (nv0 : Std.Usize)
@@ -63415,7 +63415,7 @@ def opt.unbox.unbox_ints_loop2_loop0.body
   else ok (done (cu, v1, changed))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 3:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 583:8-624:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop2_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (nv0 : Std.Usize)
@@ -63431,7 +63431,7 @@ def opt.unbox.unbox_ints_loop2_loop0
     (cu, v1, changed)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 580:4-625:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop2.body
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (nv0 : Std.Usize)
@@ -63450,7 +63450,7 @@ def opt.unbox.unbox_ints_loop2.body
   else ok (done cu)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 580:4-625:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop2
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (nv0 : Std.Usize)
@@ -63466,7 +63466,7 @@ def opt.unbox.unbox_ints_loop2
     (cu, v1, changed)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 629:4-639:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop3.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63502,7 +63502,7 @@ def opt.unbox.unbox_ints_loop3.body
   else ok (done interesting)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 5:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 629:4-639:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop3
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63515,7 +63515,7 @@ def opt.unbox.unbox_ints_loop3
     (v, interesting)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 670:24-683:25 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop4_loop0.body
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize)
@@ -63558,7 +63558,7 @@ def opt.unbox.unbox_ints_loop4_loop0.body
   else ok (done (used_fix, any_fix))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 7:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 670:24-683:25 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop4_loop0
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize)
@@ -63573,7 +63573,7 @@ def opt.unbox.unbox_ints_loop4_loop0
     (used_fix, any_fix, e)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 647:4-690:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop4.body
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (nv0 : Std.Usize)
@@ -63713,7 +63713,7 @@ def opt.unbox.unbox_ints_loop4.body
   else ok (done (used_fix, any_fix))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 6:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 647:4-690:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop4
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (nv0 : Std.Usize)
@@ -63729,7 +63729,7 @@ def opt.unbox.unbox_ints_loop4
     (v1, used_fix, any_fix)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 692:4-697:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop5.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63761,7 +63761,7 @@ def opt.unbox.unbox_ints_loop5.body
   else ok (done cu)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 8:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 692:4-697:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop5
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63773,7 +63773,7 @@ def opt.unbox.unbox_ints_loop5
     (cu, v)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 702:4-713:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop6.body
   (fi : Std.Usize) (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -63884,7 +63884,7 @@ def opt.unbox.unbox_ints_loop6.body
   else ok (done (v, fx, shadow))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 9:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 702:4-713:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop6
   (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
@@ -63899,7 +63899,7 @@ def opt.unbox.unbox_ints_loop6
     (v, fx, v1, shadow)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 738:8-758:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop7_loop0.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -64016,7 +64016,7 @@ def opt.unbox.unbox_ints_loop7_loop0.body
   else ok (done (n, out, newp))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 11:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 738:8-758:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop7_loop0
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -64032,7 +64032,7 @@ def opt.unbox.unbox_ints_loop7_loop0
     (n, out, newp, q)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 761:8-856:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop7_loop1.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -64179,7 +64179,7 @@ def opt.unbox.unbox_ints_loop7_loop1.body
   else ok (done (n, out))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 12:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 761:8-856:9 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop7_loop1
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -64194,7 +64194,7 @@ def opt.unbox.unbox_ints_loop7_loop1
     (n, out, i1)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 731:4-859:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop7.body
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -64240,7 +64240,7 @@ def opt.unbox.unbox_ints_loop7.body
   else ok (done (v, n))
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 10:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 731:4-859:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop7
   (nv0 : Std.Usize) (kind : alloc.vec.Vec opt.unbox.Kind)
@@ -64255,7 +64255,7 @@ def opt.unbox.unbox_ints_loop7
     (v, n, b)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 863:4-868:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop8.body
   (edges : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32)))
@@ -64292,7 +64292,7 @@ def opt.unbox.unbox_ints_loop8.body
   else ok (done masks)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 13:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 863:4-868:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop8
   (edges : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32)))
@@ -64309,7 +64309,7 @@ def opt.unbox.unbox_ints_loop8
     (b, masks)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 14:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 870:4-881:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop9.body
   (nv0 : Std.Usize) (defs : alloc.vec.Vec opt.cfg.DefSite)
@@ -64367,7 +64367,7 @@ def opt.unbox.unbox_ints_loop9.body
   else ok (done masks)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 14:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 870:4-881:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop9
   (nv0 : Std.Usize) (defs : alloc.vec.Vec opt.cfg.DefSite)
@@ -64381,7 +64381,7 @@ def opt.unbox.unbox_ints_loop9
     (v, masks)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop body 15:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 883:4-886:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop_body]
 def opt.unbox.unbox_ints_loop10.body
   (shadow : alloc.vec.Vec ssa.ValId) (nb : Std.Usize)
@@ -64404,7 +64404,7 @@ def opt.unbox.unbox_ints_loop10.body
   else ok (done v)
 
 /-- [beamc_core::opt::unbox::unbox_ints]: loop 15:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 883:4-886:5 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[rust_loop]
 def opt.unbox.unbox_ints_loop10
   (shadow : alloc.vec.Vec ssa.ValId) (v : alloc.vec.Vec ssa.SsaBlock)
@@ -64417,7 +64417,7 @@ def opt.unbox.unbox_ints_loop10
     (v, b)
 
 /-- [beamc_core::opt::unbox::unbox_ints]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 555:0-888:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.unbox_ints
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
   Result (Std.U32 × ssa.SsaProgram × opt.facts.Facts)
@@ -64483,7 +64483,7 @@ def opt.unbox.unbox_ints
   else ok (0#u32, p, fx)
 
 /-- [beamc_core::opt::unbox::certain_float]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 73:0-75:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.certain_float
   (cf : opt.util.BitSet) (fx : opt.facts.Facts) (fi : Std.Usize)
   (v : ssa.ValId) :
@@ -64498,7 +64498,7 @@ def opt.unbox.certain_float
     witness.ValFact.Insts.CoreCmpPartialEqValFact.eq vf witness.ValFact.Float
 
 /-- [beamc_core::opt::unbox::trunc_operand]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 405:0-431:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.trunc_operand
   (i : ssa.SsaInstr) (cf : opt.util.BitSet) (fx : opt.facts.Facts)
   (fi : Std.Usize) :
@@ -64630,7 +64630,7 @@ def opt.unbox.trunc_operand
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::opt::unbox::unbox_trunc]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 363:8-368:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_trunc_loop0_loop0.body
@@ -64663,7 +64663,7 @@ def opt.unbox.unbox_trunc_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::unbox::unbox_trunc]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 363:8-368:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_trunc_loop0_loop0
@@ -64677,7 +64677,7 @@ def opt.unbox.unbox_trunc_loop0_loop0
     (found, k)
 
 /-- [beamc_core::opt::unbox::unbox_trunc]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 373:12-394:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_trunc_loop0_loop1.body
@@ -64728,7 +64728,7 @@ def opt.unbox.unbox_trunc_loop0_loop1.body
   else ok (done (v, fx, n, out))
 
 /-- [beamc_core::opt::unbox::unbox_trunc]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 373:12-394:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_trunc_loop0_loop1
@@ -64744,7 +64744,7 @@ def opt.unbox.unbox_trunc_loop0_loop1
     (v, fx, n, out, i)
 
 /-- [beamc_core::opt::unbox::unbox_trunc]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 360:4-398:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_trunc_loop0.body
@@ -64790,7 +64790,7 @@ def opt.unbox.unbox_trunc_loop0.body
   else ok (done (v, fx, n))
 
 /-- [beamc_core::opt::unbox::unbox_trunc]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 360:4-398:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_trunc_loop0
@@ -64804,7 +64804,7 @@ def opt.unbox.unbox_trunc_loop0
     (v, fx, n, b)
 
 /-- [beamc_core::opt::unbox::unbox_trunc]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 355:0-400:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.unbox_trunc
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -64821,7 +64821,7 @@ def opt.unbox.unbox_trunc
   ok (n, { p with functions := v }, fx1)
 
 /-- [beamc_core::opt::unbox::sqrt_operand]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 324:0-347:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.sqrt_operand
   (i : ssa.SsaInstr) (cf : opt.util.BitSet) (fx : opt.facts.Facts)
   (fi : Std.Usize) :
@@ -64964,7 +64964,7 @@ def opt.unbox.sqrt_operand
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 276:8-281:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_sqrt_loop0_loop0.body
@@ -64997,7 +64997,7 @@ def opt.unbox.unbox_sqrt_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 276:8-281:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_sqrt_loop0_loop0
@@ -65011,7 +65011,7 @@ def opt.unbox.unbox_sqrt_loop0_loop0
     (found, k)
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 286:12-315:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_sqrt_loop0_loop1.body
@@ -65068,7 +65068,7 @@ def opt.unbox.unbox_sqrt_loop0_loop1.body
   else ok (done (v, fx, n, out))
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 286:12-315:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_sqrt_loop0_loop1
@@ -65084,7 +65084,7 @@ def opt.unbox.unbox_sqrt_loop0_loop1
     (v, fx, n, out, i)
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 273:4-319:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_sqrt_loop0.body
@@ -65130,7 +65130,7 @@ def opt.unbox.unbox_sqrt_loop0.body
   else ok (done (v, fx, n))
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 273:4-319:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_sqrt_loop0
@@ -65144,7 +65144,7 @@ def opt.unbox.unbox_sqrt_loop0
     (v, fx, n, b)
 
 /-- [beamc_core::opt::unbox::unbox_sqrt]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 268:0-321:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.unbox_sqrt
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -65161,7 +65161,7 @@ def opt.unbox.unbox_sqrt
   ok (n, { p with functions := v }, fx1)
 
 /-- [beamc_core::opt::unbox::is_erlang_float]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 255:0-260:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.is_erlang_float
   (atoms : Slice String) (module : Std.U32) (function : Std.U32) :
   Result Bool
@@ -65189,7 +65189,7 @@ def opt.unbox.is_erlang_float
       else ok false
 
 /-- [beamc_core::opt::unbox::float_conv_operand]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 233:0-253:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.float_conv_operand
   (atoms : Slice String) (i : ssa.SsaInstr) (fx : opt.facts.Facts)
   (fi : Std.Usize) :
@@ -65252,7 +65252,7 @@ def opt.unbox.float_conv_operand
   | ssa.SsaInstr.Prim _ _ _ _ => ok none
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 193:8-198:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_float_conv_loop0_loop0.body
@@ -65287,7 +65287,7 @@ def opt.unbox.unbox_float_conv_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 193:8-198:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_float_conv_loop0_loop0
@@ -65302,7 +65302,7 @@ def opt.unbox.unbox_float_conv_loop0_loop0
     (found, k)
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 203:12-224:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_float_conv_loop0_loop1.body
@@ -65355,7 +65355,7 @@ def opt.unbox.unbox_float_conv_loop0_loop1.body
   else ok (done (v1, fx, n, out))
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 203:12-224:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_float_conv_loop0_loop1
@@ -65372,7 +65372,7 @@ def opt.unbox.unbox_float_conv_loop0_loop1
     (v1, fx, n, out, i)
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 190:4-228:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_float_conv_loop0.body
@@ -65419,7 +65419,7 @@ def opt.unbox.unbox_float_conv_loop0.body
   else ok (done (v1, fx, n))
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 190:4-228:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_float_conv_loop0
@@ -65434,7 +65434,7 @@ def opt.unbox.unbox_float_conv_loop0
     (v1, fx, n, b)
 
 /-- [beamc_core::opt::unbox::unbox_float_conv]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 186:0-230:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.unbox_float_conv
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -65450,7 +65450,7 @@ def opt.unbox.unbox_float_conv
   ok (n, { p with functions := v }, fx1)
 
 /-- [beamc_core::opt::unbox::is_box_kind]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 138:0-148:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.is_box_kind
   (kind : Slice opt.unbox.FKind) (v : ssa.ValId) : Result Bool := do
   let k ← lift (UScalar.cast .Usize v)
@@ -65466,7 +65466,7 @@ def opt.unbox.is_box_kind
   else ok false
 
 /-- [beamc_core::opt::unbox::float_cmp_operands]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 151:0-179:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 def opt.unbox.float_cmp_operands
   (i : ssa.SsaInstr) (kind : Slice opt.unbox.FKind) (cf : opt.util.BitSet)
   (fx : opt.facts.Facts) (fi : Std.Usize) :
@@ -65652,7 +65652,7 @@ def opt.unbox.float_cmp_operands
     | ssa.PrimOp.NifStart => ok none
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 91:8-96:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_float_cmp_loop0_loop0.body
@@ -65687,7 +65687,7 @@ def opt.unbox.unbox_float_cmp_loop0_loop0.body
   else ok (done found)
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]: loop 1:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 91:8-96:9
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_float_cmp_loop0_loop0
@@ -65702,7 +65702,7 @@ def opt.unbox.unbox_float_cmp_loop0_loop0
     (found, k)
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 101:12-130:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_float_cmp_loop0_loop1.body
@@ -65763,7 +65763,7 @@ def opt.unbox.unbox_float_cmp_loop0_loop1.body
   else ok (done (v, fx, n, out))
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]: loop 2:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 101:12-130:13
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_float_cmp_loop0_loop1
@@ -65780,7 +65780,7 @@ def opt.unbox.unbox_float_cmp_loop0_loop1
     (v, fx, n, out, i)
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 88:4-134:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop_body]
 def opt.unbox.unbox_float_cmp_loop0.body
@@ -65828,7 +65828,7 @@ def opt.unbox.unbox_float_cmp_loop0.body
   else ok (done (v, fx, n))
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]: loop 0:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 88:4-134:5
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.unbox.unbox_float_cmp_loop0
@@ -65843,7 +65843,7 @@ def opt.unbox.unbox_float_cmp_loop0
     (v, fx, n, b)
 
 /-- [beamc_core::opt::unbox::unbox_float_cmp]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 83:0-136:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.unbox_float_cmp
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -65860,7 +65860,7 @@ def opt.unbox.unbox_float_cmp
   ok (n, { p with functions := v }, fx1)
 
 /-- [beamc_core::opt::unbox::unbox]:
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 63:0-70:1
+    Source: 'crates/beamc-core/src/opt/unbox.rs'
     Visibility: public -/
 def opt.unbox.unbox
   (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
@@ -65880,7 +65880,7 @@ def opt.unbox.unbox
   ok (i5, p6, fx6)
 
 /-- [beamc_core::ssa::atoms::find_pair]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 137:4-144:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.atoms.find_pair_loop.body
@@ -65901,7 +65901,7 @@ def ssa.atoms.find_pair_loop.body
   else ok (done lo)
 
 /-- [beamc_core::ssa::atoms::find_pair]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 137:4-144:5
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.atoms.find_pair_loop
@@ -65914,7 +65914,7 @@ def ssa.atoms.find_pair_loop
     (lo, hi)
 
 /-- [beamc_core::ssa::atoms::find_pair]:
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 134:0-150:1
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 def ssa.atoms.find_pair
   (v : Slice (Std.U64 × Std.U32)) (key : Std.U64) :
@@ -65932,7 +65932,7 @@ def ssa.atoms.find_pair
   else ok none
 
 /-- [beamc_core::ssa::lift::read_register]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 208:0-217:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.read_register
   (regs : Slice (Option ssa.ValId)) (reg : Std.U32) :
   Result (core.result.Result ssa.ValId ssa.lift.RegisterReadError)
@@ -65949,7 +65949,7 @@ def ssa.lift.read_register
     | some value1 => ok (core.result.Result.Ok value1)
 
 /-- [beamc_core::ssa::lift::collect_call_args]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 226:4-232:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.collect_call_args_loop.body
   (regs : Slice (Option ssa.ValId)) (count : Std.U32)
@@ -65978,7 +65978,7 @@ def ssa.lift.collect_call_args_loop.body
   else ok (done (args, error))
 
 /-- [beamc_core::ssa::lift::collect_call_args]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 226:4-232:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.collect_call_args_loop
   (regs : Slice (Option ssa.ValId)) (count : Std.U32)
@@ -65992,7 +65992,7 @@ def ssa.lift.collect_call_args_loop
     (args, i, error)
 
 /-- [beamc_core::ssa::lift::collect_call_args]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 219:0-237:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.collect_call_args
   (regs : Slice (Option ssa.ValId)) (count : Std.U32) :
   Result (core.result.Result (alloc.vec.Vec ssa.ValId)
@@ -66007,7 +66007,7 @@ def ssa.lift.collect_call_args
   | some failure => ok (core.result.Result.Err failure)
 
 /-- [beamc_core::ssa::lift::write_register]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 239:0-241:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.write_register
   (regs : Slice (Option ssa.ValId)) (reg : Std.U32) (value : ssa.ValId) :
   Result (Slice (Option ssa.ValId))
@@ -66016,7 +66016,7 @@ def ssa.lift.write_register
   Slice.update regs i (some value)
 
 /-- [beamc_core::ssa::lift::collect_edge_args]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 251:4-262:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.collect_edge_args_loop.body
   (regs : Slice (Option ssa.ValId)) (param_regs : Slice Std.U32)
@@ -66057,7 +66057,7 @@ def ssa.lift.collect_edge_args_loop.body
   else ok (done (args, missing))
 
 /-- [beamc_core::ssa::lift::collect_edge_args]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 251:4-262:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.collect_edge_args_loop
   (regs : Slice (Option ssa.ValId)) (param_regs : Slice Std.U32)
@@ -66071,7 +66071,7 @@ def ssa.lift.collect_edge_args_loop
     (args, k, missing)
 
 /-- [beamc_core::ssa::lift::collect_edge_args]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 243:0-268:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.collect_edge_args
   (regs : Slice (Option ssa.ValId)) (param_regs : Slice Std.U32)
   (x0 : Option ssa.ValId) :
@@ -66086,7 +66086,7 @@ def ssa.lift.collect_edge_args
   else ok (some args1)
 
 /-- [beamc_core::ssa::lift::terminate_block]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 270:0-275:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.terminate_block
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (term : ssa.SsaTerm)
   :
@@ -66103,7 +66103,7 @@ def ssa.lift.terminate_block
     ok (blocks2, none)
 
 /-- [beamc_core::ssa::lift::finish_jump]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 277:0-284:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.finish_jump
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
   (target : ssa.BlockId) (args : alloc.vec.Vec ssa.ValId) :
@@ -66112,7 +66112,7 @@ def ssa.lift.finish_jump
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Jump target args)
 
 /-- [beamc_core::ssa::lift::finish_branch]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 286:0-306:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.finish_branch
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (cond : ssa.ValId)
   (continuation : ssa.BlockId) (failure : ssa.BlockId)
@@ -66125,7 +66125,7 @@ def ssa.lift.finish_branch
   ok (blocks1, some continuation)
 
 /-- [beamc_core::ssa::lift::finish_switch]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 308:0-328:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.finish_switch
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (val : ssa.ValId)
   (kind : ssa.SwitchKind) (cases : alloc.vec.Vec ssa.SwitchCase)
@@ -66136,7 +66136,7 @@ def ssa.lift.finish_switch
     default default_args)
 
 /-- [beamc_core::ssa::lift::constant_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 337:0-344:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.constant_instr
   (dst : ssa.ValId) (constant : ssa.lift.TermConstant) :
   Result ssa.SsaInstr
@@ -66149,7 +66149,7 @@ def ssa.lift.constant_instr
   | ssa.lift.TermConstant.Literal lit => ok (ssa.SsaInstr.ConstLiteral dst lit)
 
 /-- [beamc_core::ssa::lift::comparison_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 350:0-362:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.comparison_instr
   (dst : ssa.ValId) (op : ssa.CmpOp) (lhs : ssa.ValId) (rhs : ssa.ValId) :
   Result ssa.SsaInstr
@@ -66162,7 +66162,7 @@ def ssa.lift.comparison_instr
   ok (ssa.SsaInstr.Prim dsts1 (ssa.PrimOp.Cmp op) args2 none)
 
 /-- [beamc_core::ssa::lift::make_tuple_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 364:0-370:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.make_tuple_instr
   (dst : ssa.ValId) (elems : alloc.vec.Vec ssa.ValId) :
   Result ssa.SsaInstr
@@ -66170,7 +66170,7 @@ def ssa.lift.make_tuple_instr
   ok (ssa.SsaInstr.MakeTuple dst elems false)
 
 /-- [beamc_core::ssa::lift::tuple_element_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 372:0-374:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.tuple_element_instr
   (dst : ssa.ValId) (tuple : ssa.ValId) (idx : Std.U32) :
   Result ssa.SsaInstr
@@ -66178,7 +66178,7 @@ def ssa.lift.tuple_element_instr
   ok (ssa.SsaInstr.TupleGet dst tuple idx)
 
 /-- [beamc_core::ssa::lift::cons_element_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 376:0-382:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.cons_element_instr
   (dst : ssa.ValId) (list : ssa.ValId) (head : Bool) :
   Result ssa.SsaInstr
@@ -66188,7 +66188,7 @@ def ssa.lift.cons_element_instr
   else ok (ssa.SsaInstr.ConsTail dst list)
 
 /-- [beamc_core::ssa::lift::result_primitive]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 388:0-402:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.result_primitive
   (dst : ssa.ValId) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -66199,7 +66199,7 @@ def ssa.lift.result_primitive
   ok (ssa.SsaInstr.Prim dsts1 op args fail1)
 
 /-- [beamc_core::ssa::lift::effect_primitive]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 404:0-411:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.effect_primitive
   (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
   (fail1 : Option ssa.BlockId) :
@@ -66208,7 +66208,7 @@ def ssa.lift.effect_primitive
   ok (ssa.SsaInstr.Prim (alloc.vec.Vec.new ssa.ValId) op args fail1)
 
 /-- [beamc_core::ssa::lift::map_put_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 414:0-421:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.map_put_instr
   (dst : ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
   (fail1 : Option ssa.BlockId) (exact : Bool) :
@@ -66221,7 +66221,7 @@ def ssa.lift.map_put_instr
   ssa.lift.result_primitive dst op args fail1
 
 /-- [beamc_core::ssa::lift::record_update_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 424:0-441:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.record_update_instr
   (dst : ssa.ValId) (args : alloc.vec.Vec ssa.ValId) (size : Std.U32)
   (idxs : alloc.vec.Vec Std.U32) (inplace : Bool) :
@@ -66231,7 +66231,7 @@ def ssa.lift.record_update_instr
     args none
 
 /-- [beamc_core::ssa::lift::bitstring_create_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 444:0-452:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.bitstring_create_instr
   (dst : ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
   (fail1 : Option ssa.BlockId) (unit : Std.U32)
@@ -66242,7 +66242,7 @@ def ssa.lift.bitstring_create_instr
     fail1
 
 /-- [beamc_core::ssa::lift::get_exception_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 459:0-470:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.get_exception_instr
   («class» : ssa.ValId) (reason : ssa.ValId) (stack : ssa.ValId) :
   Result ssa.SsaInstr
@@ -66255,7 +66255,7 @@ def ssa.lift.get_exception_instr
     ssa.ValId) none)
 
 /-- [beamc_core::ssa::lift::bif_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 478:0-513:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.bif_instr
   (dst : ssa.ValId) (mod_atom : Std.U32) (fun_atom : Std.U32)
   (args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId)
@@ -66292,7 +66292,7 @@ def ssa.lift.bif_instr
       ok (ssa.SsaInstr.Mul dst vi vi1 none)
 
 /-- [beamc_core::ssa::lift::make_fun_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 515:0-517:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.make_fun_instr
   (dst : ssa.ValId) (callee : ssa.FuncId) (free : alloc.vec.Vec ssa.ValId) :
   Result ssa.SsaInstr
@@ -66300,7 +66300,7 @@ def ssa.lift.make_fun_instr
   ok (ssa.SsaInstr.MakeFun dst callee free)
 
 /-- [beamc_core::ssa::lift::send_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 519:0-526:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.send_instr
   (dst : ssa.ValId) (pid : ssa.ValId) (msg : ssa.ValId) :
   Result ssa.SsaInstr
@@ -66308,13 +66308,13 @@ def ssa.lift.send_instr
   ok (ssa.SsaInstr.Send dst pid msg false)
 
 /-- [beamc_core::ssa::lift::receive_peek_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 528:0-530:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.receive_peek_instr
   (dst : ssa.ValId) (has_msg : ssa.ValId) : Result ssa.SsaInstr := do
   ok (ssa.SsaInstr.RecvPeek dst has_msg)
 
 /-- [beamc_core::ssa::lift::receive_wait_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 532:0-534:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.receive_wait_instr
   (timeout : Option ssa.ValId) (timeout_bb : Option ssa.BlockId) :
   Result ssa.SsaInstr
@@ -66322,7 +66322,7 @@ def ssa.lift.receive_wait_instr
   ok (ssa.SsaInstr.RecvWait timeout timeout_bb)
 
 /-- [beamc_core::ssa::lift::finish_raise]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 536:0-543:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.finish_raise
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
   («class» : Std.U64) (reason : ssa.ValId) :
@@ -66331,7 +66331,7 @@ def ssa.lift.finish_raise
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Raise «class» reason)
 
 /-- [beamc_core::ssa::lift::call_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 556:0-594:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.call_instr
   (dst : ssa.ValId) (target : ssa.lift.CallTarget)
   (args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId) :
@@ -66350,7 +66350,7 @@ def ssa.lift.call_instr
     ok (ssa.SsaInstr.CallFun dst fun_val args exc)
 
 /-- [beamc_core::ssa::lift::finish_tail_call]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 596:0-617:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.finish_tail_call
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
   (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) :
@@ -66369,7 +66369,7 @@ def ssa.lift.finish_tail_call
   ssa.lift.terminate_block blocks current term
 
 /-- [beamc_core::ssa::lift::finish_return]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 623:0-627:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.finish_return
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (value : ssa.ValId)
   :
@@ -66380,7 +66380,7 @@ def ssa.lift.finish_return
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Return values1)
 
 /-- [beamc_core::ssa::lift::start_entry]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 641:4-644:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop_body]
 def ssa.lift.start_entry_loop.body
   (params : Slice ssa.ValId) (regs : Slice (Option ssa.ValId)) (k : Std.Usize)
@@ -66398,7 +66398,7 @@ def ssa.lift.start_entry_loop.body
   else ok (done regs)
 
 /-- [beamc_core::ssa::lift::start_entry]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 641:4-644:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[rust_loop]
 def ssa.lift.start_entry_loop
   (regs : Slice (Option ssa.ValId)) (params : Slice ssa.ValId) (k : Std.Usize)
@@ -66410,7 +66410,7 @@ def ssa.lift.start_entry_loop
     (regs, k)
 
 /-- [beamc_core::ssa::lift::start_entry]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 629:0-645:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.start_entry
   (blocks : Slice ssa.SsaBlock) (regs : Slice (Option ssa.ValId))
   (current : Option Std.U32) (entry : Std.U32) (params : Slice ssa.ValId) :
@@ -66425,7 +66425,7 @@ def ssa.lift.start_entry
   ok (blocks1, regs1, some entry)
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::LitNode}::clone]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 131:16-131:21
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 def ssa.LitNode.Insts.CoreCloneClone.clone
   (self : ssa.LitNode) : Result ssa.LitNode := do
@@ -66472,7 +66472,7 @@ def ssa.LitNode.Insts.CoreCloneClone.clone
     ok (ssa.LitNode.NativeRecord i i1 v v1)
 
 /-- [beamc_core::ssa::program::packed_mfa]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 89:0-94:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.packed_mfa
   (m : Std.U32) (f : Std.U32) (a : Std.U32) : Result (Option Std.U64) := do
   let i ← 1#u32 <<< 28#i32
@@ -66495,7 +66495,7 @@ def ssa.program.packed_mfa
         ok (some i7)
 
 /-- [beamc_core::ssa::program::resolve_on_load]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 565:0-582:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.resolve_on_load
   (on_load : Option (Std.U32 × Std.U32)) (mc : ssa.program.ModCtx)
   (fun_keys : Slice (Std.U64 × Std.U32)) :
@@ -66520,7 +66520,7 @@ def ssa.program.resolve_on_load
       | some fid => ok (core.result.Result.Ok (some fid))
 
 /-- [beamc_core::ssa::program::rebase_literals]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 760:8-767:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.rebase_literals_loop0_loop0.body
@@ -66580,7 +66580,7 @@ def ssa.program.rebase_literals_loop0_loop0.body
   else ok (done instrs)
 
 /-- [beamc_core::ssa::program::rebase_literals]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 760:8-767:9
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.rebase_literals_loop0_loop0
@@ -66594,7 +66594,7 @@ def ssa.program.rebase_literals_loop0_loop0
     (instrs, i)
 
 /-- [beamc_core::ssa::program::rebase_literals]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 757:4-769:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.program.rebase_literals_loop0.body
@@ -66621,7 +66621,7 @@ def ssa.program.rebase_literals_loop0.body
       f.ret_types, f.blocks, f.val_types))
 
 /-- [beamc_core::ssa::program::rebase_literals]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 757:4-769:5
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.program.rebase_literals_loop0
@@ -66637,7 +66637,7 @@ def ssa.program.rebase_literals_loop0
     (f, b)
 
 /-- [beamc_core::ssa::program::rebase_literals]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 752:0-770:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.rebase_literals
   (f : ssa.SsaFunction) («from» : Std.U32) (delta : Std.U32) :
@@ -66662,7 +66662,7 @@ def ssa.program.rebase_literals
       }
 
 /-- [beamc_core::ssa::program::stitch_lifted_functions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 817:8-820:9 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.stitch_lifted_functions_loop0_loop0.body
   (lits : alloc.vec.Vec ssa.LitNode) (literals : alloc.vec.Vec ssa.LitNode)
@@ -66683,7 +66683,7 @@ def ssa.program.stitch_lifted_functions_loop0_loop0.body
   else ok (done literals)
 
 /-- [beamc_core::ssa::program::stitch_lifted_functions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 817:8-820:9 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.stitch_lifted_functions_loop0_loop0
   (literals : alloc.vec.Vec ssa.LitNode) (lits : alloc.vec.Vec ssa.LitNode)
@@ -66696,7 +66696,7 @@ def ssa.program.stitch_lifted_functions_loop0_loop0
     (literals, k)
 
 /-- [beamc_core::ssa::program::stitch_lifted_functions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 813:4-822:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.stitch_lifted_functions_loop0.body
   (new_lits : Slice (alloc.vec.Vec ssa.LitNode)) (base : Std.U32)
@@ -66733,7 +66733,7 @@ def ssa.program.stitch_lifted_functions_loop0.body
   else ok (done (functions, literals, f))
 
 /-- [beamc_core::ssa::program::stitch_lifted_functions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 813:4-822:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.stitch_lifted_functions_loop0
   (functions : alloc.vec.Vec ssa.SsaFunction)
@@ -66750,7 +66750,7 @@ def ssa.program.stitch_lifted_functions_loop0
     (functions, literals, f)
 
 /-- [beamc_core::ssa::program::stitch_lifted_functions]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 802:0-828:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.stitch_lifted_functions
   (expected : Std.Usize) (functions : alloc.vec.Vec ssa.SsaFunction)
   (literals : alloc.vec.Vec ssa.LitNode)
@@ -66779,7 +66779,7 @@ def ssa.program.stitch_lifted_functions
         ok (core.result.Result.Err ssa.program.LiftFinishError.FunctionOrder)
 
 /-- [beamc_core::ssa::program::export_rows]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 837:4-847:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.export_rows_loop.body
   (funcs : Slice ssa.program.FuncInfo) (mods : Slice ssa.program.ModCtx)
@@ -66809,7 +66809,7 @@ def ssa.program.export_rows_loop.body
   else ok (done exports)
 
 /-- [beamc_core::ssa::program::export_rows]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 837:4-847:5 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.export_rows_loop
   (funcs : Slice ssa.program.FuncInfo) (mods : Slice ssa.program.ModCtx)
@@ -66824,7 +66824,7 @@ def ssa.program.export_rows_loop
     (exports, e)
 
 /-- [beamc_core::ssa::program::export_rows]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 830:0-849:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.export_rows
   (funcs : Slice ssa.program.FuncInfo) (mods : Slice ssa.program.ModCtx)
   (exports_in_order : Slice (Std.U64 × Std.U32)) :
@@ -66836,7 +66836,7 @@ def ssa.program.export_rows
   ssa.program.export_rows_loop funcs mods exports_in_order exports 0#usize
 
 /-- [beamc_core::ssa::program::assemble_program]:
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 881:0-897:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.assemble_program
   (atom_table : alloc.vec.Vec String)
   (functions : alloc.vec.Vec ssa.SsaFunction)
@@ -66848,11 +66848,11 @@ def ssa.program.assemble_program
   ok { atom_table, functions, exports, literals, on_load, records }
 
 /-- [beamc_core::ssa::verify::NONE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 22:0-22:27 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[global_simps, irreducible] def ssa.verify.NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::ssa::verify::set_instr_edge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 51:0-85:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.set_instr_edge
   (ins : ssa.SsaInstr) (map : Slice Std.U32) : Result ssa.SsaInstr := do
   match ins with
@@ -66953,7 +66953,7 @@ def ssa.verify.set_instr_edge
       ok (ssa.SsaInstr.Prim v po v1 (some i1))
 
 /-- [beamc_core::ssa::verify::instr_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 88:0-127:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.instr_defs
   (ins : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
@@ -67000,7 +67000,7 @@ def ssa.verify.instr_defs
     alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
 
 /-- [beamc_core::ssa::verify::instr_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 130:0-188:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.instr_uses
   (ins : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
@@ -67079,7 +67079,7 @@ def ssa.verify.instr_uses
     alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
 
 /-- [beamc_core::ssa::verify::term_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 218:12-221:13
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.verify.term_uses_loop.body
@@ -67102,7 +67102,7 @@ def ssa.verify.term_uses_loop.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::term_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 218:12-221:13
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.verify.term_uses_loop
@@ -67115,7 +67115,7 @@ def ssa.verify.term_uses_loop
     (out, k)
 
 /-- [beamc_core::ssa::verify::term_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 191:0-238:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.term_uses
   (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.ValId) :
@@ -67159,7 +67159,7 @@ def ssa.verify.term_uses
     alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
 
 /-- [beamc_core::ssa::verify::term_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 261:12-264:13
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.verify.term_succs_loop.body
@@ -67181,7 +67181,7 @@ def ssa.verify.term_succs_loop.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::term_succs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 261:12-264:13
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.verify.term_succs_loop
@@ -67194,7 +67194,7 @@ def ssa.verify.term_succs_loop
     (out, k)
 
 /-- [beamc_core::ssa::verify::term_succs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 241:0-269:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.term_succs
   (t : ssa.SsaTerm) (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
@@ -67222,7 +67222,7 @@ def ssa.verify.term_succs
   | ssa.SsaTerm.TailCallBif _ _ _ => ok out
 
 /-- [beamc_core::ssa::verify::remap_term]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 282:12-285:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.remap_term_loop.body
   (map : Slice Std.U32) (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize)
@@ -67248,7 +67248,7 @@ def ssa.verify.remap_term_loop.body
   else ok (done cases)
 
 /-- [beamc_core::ssa::verify::remap_term]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 282:12-285:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.remap_term_loop
   (map : Slice Std.U32) (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize)
@@ -67260,7 +67260,7 @@ def ssa.verify.remap_term_loop
     (cases, k)
 
 /-- [beamc_core::ssa::verify::remap_term]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 271:0-290:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.remap_term
   (t : ssa.SsaTerm) (map : Slice Std.U32) : Result ssa.SsaTerm := do
   match t with
@@ -67288,7 +67288,7 @@ def ssa.verify.remap_term
   | ssa.SsaTerm.TailCallBif _ _ _ => ok t
 
 /-- [beamc_core::ssa::verify::block_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 295:4-300:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.block_succs_loop0.body
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) (k : Std.Usize) :
@@ -67311,7 +67311,7 @@ def ssa.verify.block_succs_loop0.body
   else ok (done (b.term, out))
 
 /-- [beamc_core::ssa::verify::block_succs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 295:4-300:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.block_succs_loop0
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) (k : Std.Usize) :
@@ -67322,7 +67322,7 @@ def ssa.verify.block_succs_loop0
     (out, k)
 
 /-- [beamc_core::ssa::verify::block_succs]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 304:4-307:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.block_succs_loop1.body
   (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (out : alloc.vec.Vec Std.U32)
@@ -67342,7 +67342,7 @@ def ssa.verify.block_succs_loop1.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::block_succs]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 304:4-307:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.block_succs_loop1
   (out : alloc.vec.Vec Std.U32) (k : Std.Usize)
@@ -67354,7 +67354,7 @@ def ssa.verify.block_succs_loop1
     (out, k)
 
 /-- [beamc_core::ssa::verify::block_succs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 293:0-308:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.block_succs
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -67365,7 +67365,7 @@ def ssa.verify.block_succs
   ssa.verify.block_succs_loop1 out1 0#usize ts
 
 /-- [beamc_core::ssa::verify::prepend_reduction_check]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 313:4-316:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.prepend_reduction_check_loop.body
   (instrs : alloc.vec.Vec ssa.SsaInstr) (next : ssa.SsaInstr) (i : Std.Usize) :
@@ -67385,7 +67385,7 @@ def ssa.verify.prepend_reduction_check_loop.body
   else ok (done (instrs, next))
 
 /-- [beamc_core::ssa::verify::prepend_reduction_check]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 313:4-316:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.prepend_reduction_check_loop
   (instrs : alloc.vec.Vec ssa.SsaInstr) (next : ssa.SsaInstr) (i : Std.Usize) :
@@ -67397,7 +67397,7 @@ def ssa.verify.prepend_reduction_check_loop
     (instrs, next, i)
 
 /-- [beamc_core::ssa::verify::prepend_reduction_check]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 310:0-318:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.prepend_reduction_check
   (instrs : alloc.vec.Vec ssa.SsaInstr) :
   Result (alloc.vec.Vec ssa.SsaInstr)
@@ -67408,7 +67408,7 @@ def ssa.verify.prepend_reduction_check
   alloc.vec.Vec.push instrs1 next
 
 /-- [beamc_core::ssa::verify::mark_loop_header]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 320:0-326:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.mark_loop_header
   (instrs : alloc.vec.Vec ssa.SsaInstr) (header : Bool) :
   Result (alloc.vec.Vec ssa.SsaInstr)
@@ -67463,7 +67463,7 @@ def ssa.verify.mark_loop_header
   else ok instrs
 
 /-- [beamc_core::ssa::verify::compact_ids]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 355:4-361:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_ids_loop.body
   (map : Slice Std.U32) (n : Std.Usize) (ids : alloc.vec.Vec Std.U32)
@@ -67490,7 +67490,7 @@ def ssa.verify.compact_ids_loop.body
   else ok (done (ids, next))
 
 /-- [beamc_core::ssa::verify::compact_ids]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 355:4-361:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_ids_loop
   (map : Slice Std.U32) (n : Std.Usize) (ids : alloc.vec.Vec Std.U32)
@@ -67503,7 +67503,7 @@ def ssa.verify.compact_ids_loop
     (ids, next, i)
 
 /-- [beamc_core::ssa::verify::compact_ids]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 349:0-363:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.compact_ids
   (map : Slice Std.U32) : Result ((alloc.vec.Vec Std.U32) × Std.U32) := do
   let n := Slice.len map
@@ -67513,7 +67513,7 @@ def ssa.verify.compact_ids
   ssa.verify.compact_ids_loop map n ids 0#u32 0#usize
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 387:12-396:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop0_loop0.body
   (n : Std.Usize) (s : alloc.vec.Vec Std.U32) (map : alloc.vec.Vec Std.U32)
@@ -67556,7 +67556,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0_loop0.body
   else ok (done (map, order, bad))
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 387:12-396:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop0_loop0
   (n : Std.Usize) (map : alloc.vec.Vec Std.U32) (order : alloc.vec.Vec Std.U32)
@@ -67570,7 +67570,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0_loop0
     (map, order, bad, k)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 378:4-398:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop0.body
   (blocks : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -67604,7 +67604,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0.body
   else ok (done (map, bad))
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 378:4-398:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop0
   (blocks : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -67619,7 +67619,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0
     (map, order, wi, bad)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 419:12-422:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop1_loop0.body
   (new_id : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -67641,7 +67641,7 @@ def ssa.verify.compact_and_mark_loops_core_loop1_loop0.body
   else ok (done v)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 419:12-422:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop1_loop0
   (new_id : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -67654,7 +67654,7 @@ def ssa.verify.compact_and_mark_loops_core_loop1_loop0
     (v, k)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 406:4-427:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop1.body
   (n : Std.Usize) (new_id : alloc.vec.Vec Std.U32)
@@ -67696,7 +67696,7 @@ def ssa.verify.compact_and_mark_loops_core_loop1.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 406:4-427:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop1
   (n : Std.Usize) (new_id : alloc.vec.Vec Std.U32)
@@ -67710,7 +67710,7 @@ def ssa.verify.compact_and_mark_loops_core_loop1
     (out, src, i)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 437:4-442:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop2.body
   (out : alloc.vec.Vec ssa.SsaBlock) (m : Std.Usize) (i : Std.Usize)
@@ -67730,7 +67730,7 @@ def ssa.verify.compact_and_mark_loops_core_loop2.body
   else ok (done succ_cache)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 437:4-442:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop2
   (out : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) (m : Std.Usize)
@@ -67743,7 +67743,7 @@ def ssa.verify.compact_and_mark_loops_core_loop2
     (i, succ_cache)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 446:4-466:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop3.body
   (succ_cache : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -67834,7 +67834,7 @@ def ssa.verify.compact_and_mark_loops_core_loop3.body
   else ok (done header)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 446:4-466:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop3
   (color : alloc.vec.Vec Std.U8) (header : alloc.vec.Vec Bool)
@@ -67849,7 +67849,7 @@ def ssa.verify.compact_and_mark_loops_core_loop3
     (color, header, stack, sp)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 468:4-471:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop4.body
   (m : Std.Usize) (header : alloc.vec.Vec Bool)
@@ -67871,7 +67871,7 @@ def ssa.verify.compact_and_mark_loops_core_loop4.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 468:4-471:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop4
   (out : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) (m : Std.Usize)
@@ -67884,7 +67884,7 @@ def ssa.verify.compact_and_mark_loops_core_loop4
     (out, i)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 365:0-473:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.compact_and_mark_loops_core
   (blocks : alloc.vec.Vec ssa.SsaBlock) :
   Result (core.result.Result (alloc.vec.Vec ssa.SsaBlock)
@@ -67940,7 +67940,7 @@ def ssa.verify.compact_and_mark_loops_core
       ok (core.result.Result.Ok out2)
 
 /-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::seg_of]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 490:4-492:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.SegGraph.seg_of
   (self : ssa.verify.SegGraph) (b : Std.Usize) (i : Std.Usize) :
   Result Std.U32
@@ -67954,14 +67954,14 @@ def ssa.verify.SegGraph.seg_of
     self.seg i3
 
 /-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::nodes]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 494:4-496:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.SegGraph.nodes
   (self : ssa.verify.SegGraph) : Result Std.Usize := do
   let i := alloc.vec.Vec.len self.sstart
   i - 1#usize
 
 /-- [beamc_core::ssa::verify::edge_count]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 500:0-505:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.edge_count (ins : ssa.SsaInstr) : Result Std.U32 := do
   let o ← ssa.verify.instr_edge ins
   match o with
@@ -67969,7 +67969,7 @@ def ssa.verify.edge_count (ins : ssa.SsaInstr) : Result Std.U32 := do
   | some _ => ok 1#u32
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 513:4-516:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
@@ -67988,7 +67988,7 @@ def ssa.verify.build_segments_loop0.body
   else ok (done ninstr)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 513:4-516:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
@@ -68000,7 +68000,7 @@ def ssa.verify.build_segments_loop0
     (ninstr, b)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 525:8-529:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop1_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -68025,7 +68025,7 @@ def ssa.verify.build_segments_loop1_loop0.body
   else ok (done (seg, s))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 525:8-529:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop1_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -68038,7 +68038,7 @@ def ssa.verify.build_segments_loop1_loop0
     (seg, s, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 520:4-532:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -68063,7 +68063,7 @@ def ssa.verify.build_segments_loop1.body
   else ok (done (base, ibase, seg, total))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 520:4-532:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -68078,7 +68078,7 @@ def ssa.verify.build_segments_loop1
     (base, ibase, b, seg, total)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 544:8-555:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop2_loop0.body
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -68127,7 +68127,7 @@ def ssa.verify.build_segments_loop2_loop0.body
   else ok (done (sstart, slist, blk.term))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 544:8-555:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop2_loop0
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -68142,7 +68142,7 @@ def ssa.verify.build_segments_loop2_loop0
     (sstart, slist, s, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 559:8-565:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop2_loop1.body
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
@@ -68172,7 +68172,7 @@ def ssa.verify.build_segments_loop2_loop1.body
   else ok (done slist)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 559:8-565:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop2_loop1
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
@@ -68186,7 +68186,7 @@ def ssa.verify.build_segments_loop2_loop1
     (slist, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 539:4-567:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop2.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -68215,7 +68215,7 @@ def ssa.verify.build_segments_loop2.body
   else ok (done (sstart, slist))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 539:4-567:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop2
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -68229,7 +68229,7 @@ def ssa.verify.build_segments_loop2
     (b, sstart, slist)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 572:4-575:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop3.body
   (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
@@ -68255,7 +68255,7 @@ def ssa.verify.build_segments_loop3.body
   else ok (done pstart)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 572:4-575:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop3
   (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
@@ -68268,7 +68268,7 @@ def ssa.verify.build_segments_loop3
     (pstart, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 577:4-580:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop4.body
   (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
@@ -68290,7 +68290,7 @@ def ssa.verify.build_segments_loop4.body
   else ok (done pstart)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 577:4-580:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop4
   (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
@@ -68301,7 +68301,7 @@ def ssa.verify.build_segments_loop4
     (pstart, v)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 9:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 588:8-593:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop5_loop0.body
   (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
@@ -68345,7 +68345,7 @@ def ssa.verify.build_segments_loop5_loop0.body
   else ok (done (fill, plist))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 9:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 588:8-593:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop5_loop0
   (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
@@ -68360,7 +68360,7 @@ def ssa.verify.build_segments_loop5_loop0
     (fill, plist, e)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 8:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 586:4-595:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop5.body
   (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
@@ -68383,7 +68383,7 @@ def ssa.verify.build_segments_loop5.body
   else ok (done plist)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 8:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 586:4-595:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.build_segments_loop5
   (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
@@ -68398,7 +68398,7 @@ def ssa.verify.build_segments_loop5
     (v, fill, plist)
 
 /-- [beamc_core::ssa::verify::build_segments]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 507:0-605:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.build_segments
   (f : ssa.SsaFunction) : Result ssa.verify.SegGraph := do
   let nb := alloc.vec.Vec.len f.blocks
@@ -68448,7 +68448,7 @@ def ssa.verify.build_segments
     }
 
 /-- [beamc_core::ssa::verify::intersect]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 683:8-685:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.intersect_loop0_loop0.body
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (y : Std.U32) (x : Std.U32)
@@ -68467,7 +68467,7 @@ def ssa.verify.intersect_loop0_loop0.body
   else ok (done x)
 
 /-- [beamc_core::ssa::verify::intersect]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 683:8-685:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.intersect_loop0_loop0
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -68479,7 +68479,7 @@ def ssa.verify.intersect_loop0_loop0
     x
 
 /-- [beamc_core::ssa::verify::intersect]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 686:8-688:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.intersect_loop0_loop1.body
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -68498,7 +68498,7 @@ def ssa.verify.intersect_loop0_loop1.body
   else ok (done y)
 
 /-- [beamc_core::ssa::verify::intersect]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 686:8-688:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.intersect_loop0_loop1
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -68510,7 +68510,7 @@ def ssa.verify.intersect_loop0_loop1
     y
 
 /-- [beamc_core::ssa::verify::intersect]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 682:4-689:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.intersect_loop0.body
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -68525,7 +68525,7 @@ def ssa.verify.intersect_loop0.body
   else ok (done x)
 
 /-- [beamc_core::ssa::verify::intersect]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 682:4-689:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.intersect_loop0
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -68537,7 +68537,7 @@ def ssa.verify.intersect_loop0
     (x, y)
 
 /-- [beamc_core::ssa::verify::intersect]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 679:0-691:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[reducible]
 def ssa.verify.intersect
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (a : Std.U32) (b : Std.U32)
@@ -68547,7 +68547,7 @@ def ssa.verify.intersect
   ssa.verify.intersect_loop0 idom rpo_idx a b
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 620:4-638:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68622,7 +68622,7 @@ def ssa.verify.dominators_loop0.body
   else ok (done post)
 
 /-- [beamc_core::ssa::verify::dominators]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 620:4-638:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dominators_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68636,7 +68636,7 @@ def ssa.verify.dominators_loop0
     (post, visited, stack, sp)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 642:4-646:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop1.body
   (post : alloc.vec.Vec Std.U32) (rpo_idx : alloc.vec.Vec Std.U32)
@@ -68662,7 +68662,7 @@ def ssa.verify.dominators_loop1.body
   else ok (done (rpo_idx, rpo))
 
 /-- [beamc_core::ssa::verify::dominators]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 642:4-646:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dominators_loop1
   (rpo_idx : alloc.vec.Vec Std.U32) (post : alloc.vec.Vec Std.U32)
@@ -68675,7 +68675,7 @@ def ssa.verify.dominators_loop1
     (rpo_idx, rpo, i)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 658:12-668:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop2_loop0_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68710,7 +68710,7 @@ def ssa.verify.dominators_loop2_loop0_loop0.body
   else ok (done new_idom)
 
 /-- [beamc_core::ssa::verify::dominators]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 658:12-668:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dominators_loop2_loop0_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68724,7 +68724,7 @@ def ssa.verify.dominators_loop2_loop0_loop0
     (new_idom, k)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 654:8-674:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop2_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68763,7 +68763,7 @@ def ssa.verify.dominators_loop2_loop0.body
   else ok (done (idom, changed))
 
 /-- [beamc_core::ssa::verify::dominators]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 654:8-674:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dominators_loop2_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68777,7 +68777,7 @@ def ssa.verify.dominators_loop2_loop0
     (idom, changed, r)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 651:4-675:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop2.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68794,7 +68794,7 @@ def ssa.verify.dominators_loop2.body
   else ok (done idom)
 
 /-- [beamc_core::ssa::verify::dominators]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 651:4-675:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dominators_loop2
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -68808,7 +68808,7 @@ def ssa.verify.dominators_loop2
     (idom, changed)
 
 /-- [beamc_core::ssa::verify::dominators]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 609:0-677:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.dominators
   (g : ssa.verify.SegGraph) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
@@ -68846,7 +68846,7 @@ def ssa.verify.dominators
   ok (idom2, rpo_idx1)
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 701:4-708:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dom_intervals_loop0.body
   (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
@@ -68883,7 +68883,7 @@ def ssa.verify.dom_intervals_loop0.body
   else ok (done (first_child, next_sib))
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 701:4-708:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dom_intervals_loop0
   (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
@@ -68896,7 +68896,7 @@ def ssa.verify.dom_intervals_loop0
     (first_child, next_sib, v)
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 719:4-736:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.dom_intervals_loop1.body
   (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
@@ -68965,7 +68965,7 @@ def ssa.verify.dom_intervals_loop1.body
   else ok (done (pre, postn))
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 719:4-736:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.dom_intervals_loop1
   (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
@@ -68981,7 +68981,7 @@ def ssa.verify.dom_intervals_loop1
     (pre, postn, clock, stack, sp)
 
 /-- [beamc_core::ssa::verify::dom_intervals]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 694:0-738:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.dom_intervals
   (idom : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
@@ -69009,7 +69009,7 @@ def ssa.verify.dom_intervals
     1#usize
 
 /-- [beamc_core::ssa::verify::record_dom_interval]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 741:0-762:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.record_dom_interval
   (events : Slice Std.U32) (idom : Slice Std.U32) (pre : Slice Std.U32)
   (post : Slice Std.U32) (node : Std.Usize) :
@@ -69054,7 +69054,7 @@ def ssa.verify.record_dom_interval
               ok (true, events2)
 
 /-- [beamc_core::ssa::verify::check_dom_event]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 765:0-793:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_dom_event
   (top : Std.U32) (node : Std.U32) (time : Std.Usize) (idom : Slice Std.U32)
   (pre : Slice Std.U32) (post : Slice Std.U32) :
@@ -69097,7 +69097,7 @@ def ssa.verify.check_dom_event
           else ok (parent, false)
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 804:4-807:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_dom_tree_loop0.body
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -69116,7 +69116,7 @@ def ssa.verify.check_dom_tree_loop0.body
   else ok (done (events, ok1))
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 804:4-807:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_dom_tree_loop0
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -69130,7 +69130,7 @@ def ssa.verify.check_dom_tree_loop0
     (events, ok1, node)
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 813:4-818:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_dom_tree_loop1.body
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -69150,7 +69150,7 @@ def ssa.verify.check_dom_tree_loop1.body
   else ok (done (ok1, top))
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 813:4-818:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_dom_tree_loop1
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -69164,7 +69164,7 @@ def ssa.verify.check_dom_tree_loop1
     (ok1, top, time)
 
 /-- [beamc_core::ssa::verify::check_dom_tree]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 795:0-820:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_dom_tree
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32) :
   Result Bool
@@ -69207,7 +69207,7 @@ def ssa.verify.check_dom_tree
             else ok false
 
 /-- [beamc_core::ssa::verify::check_dom_edge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 823:0-838:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_dom_edge
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
   («from» : Std.Usize) («to» : Std.Usize) :
@@ -69243,7 +69243,7 @@ def ssa.verify.check_dom_edge
             else ok false
 
 /-- [beamc_core::ssa::verify::check_dom_successors]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 846:4-849:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_dom_successors_loop.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -69267,7 +69267,7 @@ def ssa.verify.check_dom_successors_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::ssa::verify::check_dom_successors]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 846:4-849:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_dom_successors_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -69281,7 +69281,7 @@ def ssa.verify.check_dom_successors_loop
     (ok1, edge)
 
 /-- [beamc_core::ssa::verify::check_dom_successors]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 840:0-851:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_dom_successors
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
   (post : Slice Std.U32) («from» : Std.Usize) :
@@ -69299,7 +69299,7 @@ def ssa.verify.check_dom_successors
       «from» true edge
 
 /-- [beamc_core::ssa::verify::check_dom_certificate]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 860:4-863:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_dom_certificate_loop.body
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
@@ -69315,7 +69315,7 @@ def ssa.verify.check_dom_certificate_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::ssa::verify::check_dom_certificate]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 860:4-863:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_dom_certificate_loop
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
@@ -69328,7 +69328,7 @@ def ssa.verify.check_dom_certificate_loop
     (ok1, node)
 
 /-- [beamc_core::ssa::verify::check_dom_certificate]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 854:0-865:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_dom_certificate
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
   (post : Slice Std.U32) :
@@ -69345,7 +69345,7 @@ def ssa.verify.check_dom_certificate
     else ok false
 
 /-- [beamc_core::ssa::verify::same_type]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 869:0-878:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.same_type
   (a : ssa.ValType) (b : ssa.ValType) : Result Bool := do
   match a with
@@ -69386,93 +69386,93 @@ def ssa.verify.same_type
     | ssa.ValType.RawHeapPtr => ok true
 
 /-- [beamc_core::ssa::verify::VERIFY_OK]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 882:0-882:28
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_OK : Std.U8 := 0#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_NO_BLOCKS]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 883:0-883:35
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_NO_BLOCKS : Std.U8 := 1#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_BLOCK_ID]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 884:0-884:34
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_BLOCK_ID : Std.U8 := 2#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_ENTRY_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 885:0-885:37
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_ARITY : Std.U8 := 3#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_ENTRY_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 886:0-886:36
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_TYPE : Std.U8 := 4#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_DEF_TWICE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 887:0-887:35
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_DEF_TWICE : Std.U8 := 5#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_UNDEFINED]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 888:0-888:35
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_UNDEFINED : Std.U8 := 6#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_USE_BEFORE_DEF]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 889:0-889:40
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_USE_BEFORE_DEF : Std.U8 := 7#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_NOT_DOMINATED]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 890:0-890:39
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_NOT_DOMINATED : Std.U8 := 8#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EXC_EDGE_PARAMS]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 891:0-891:41
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_EXC_EDGE_PARAMS : Std.U8 := 9#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EDGE_TARGET]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 892:0-892:38
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_EDGE_TARGET : Std.U8 := 10#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EDGE_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 893:0-893:37
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_ARITY : Std.U8 := 11#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EDGE_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 894:0-894:36
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_TYPE : Std.U8 := 12#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_BRANCH_COND]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 895:0-895:38
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_BRANCH_COND : Std.U8 := 13#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_CYCLE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 896:0-896:32
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_CYCLE : Std.U8 := 14#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_DOM_CERTIFICATE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 897:0-897:42
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_DOM_CERTIFICATE : Std.U8 := 15#u8
 
 /-- [beamc_core::ssa::verify::check_args_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 934:4-941:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_args_types_loop.body
   (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -69507,7 +69507,7 @@ def ssa.verify.check_args_types_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_args_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 934:4-941:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_args_types_loop
   (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -69520,7 +69520,7 @@ def ssa.verify.check_args_types_loop
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_args_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 928:0-943:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_args_types
   (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
   (args : Slice ssa.ValId) :
@@ -69535,7 +69535,7 @@ def ssa.verify.check_args_types
       0#usize
 
 /-- [beamc_core::ssa::verify::check_edge_args]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 920:0-925:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_edge_args
   (f : ssa.SsaFunction) (target : ssa.BlockId) (args : Slice ssa.ValId) :
   Result Std.U8
@@ -69554,7 +69554,7 @@ def ssa.verify.check_edge_args
     ssa.verify.check_args_types s s1 args
 
 /-- [beamc_core::ssa::verify::check_switch_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 948:4-953:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_switch_edges_loop.body
   (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
@@ -69577,7 +69577,7 @@ def ssa.verify.check_switch_edges_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_switch_edges]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 948:4-953:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_switch_edges_loop
   (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
@@ -69589,14 +69589,14 @@ def ssa.verify.check_switch_edges_loop
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_switch_edges]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 945:0-955:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[reducible]
 def ssa.verify.check_switch_edges
   (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) : Result Std.U8 := do
   ssa.verify.check_switch_edges_loop f cases ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_term_edges]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 957:0-992:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_term_edges
   (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Result Std.U8 := do
   match t with
@@ -69641,7 +69641,7 @@ def ssa.verify.check_term_edges
   | ssa.SsaTerm.TailCallBif _ _ _ => ok ssa.verify.VERIFY_OK
 
 /-- [beamc_core::ssa::verify::first_charge]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1000:4-1009:5
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
 def ssa.verify.first_charge_loop.body
@@ -69700,7 +69700,7 @@ def ssa.verify.first_charge_loop.body
   else ok (done found)
 
 /-- [beamc_core::ssa::verify::first_charge]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1000:4-1009:5
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 @[rust_loop]
 def ssa.verify.first_charge_loop
@@ -69713,14 +69713,14 @@ def ssa.verify.first_charge_loop
     (found, k)
 
 /-- [beamc_core::ssa::verify::first_charge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 996:0-1011:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.first_charge (blk : ssa.SsaBlock) : Result Std.Usize := do
   let n := alloc.vec.Vec.len blk.instrs
   ssa.verify.first_charge_loop blk.instrs n n 0#usize
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1019:4-1026:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.uncharged_succs_loop0.body
   (b : ssa.SsaBlock) (first : Std.Usize) (out : alloc.vec.Vec Std.U32)
@@ -69748,7 +69748,7 @@ def ssa.verify.uncharged_succs_loop0.body
   else ok (done (b.instrs, b.term, out))
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1019:4-1026:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.uncharged_succs_loop0
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) (first : Std.Usize)
@@ -69761,7 +69761,7 @@ def ssa.verify.uncharged_succs_loop0
     (out, k)
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1031:8-1034:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.uncharged_succs_loop1.body
   (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (out : alloc.vec.Vec Std.U32)
@@ -69781,7 +69781,7 @@ def ssa.verify.uncharged_succs_loop1.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1031:8-1034:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.uncharged_succs_loop1
   (out : alloc.vec.Vec Std.U32) (k : Std.Usize)
@@ -69793,7 +69793,7 @@ def ssa.verify.uncharged_succs_loop1
     (out, k)
 
 /-- [beamc_core::ssa::verify::uncharged_succs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1016:0-1036:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.uncharged_succs
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -69809,7 +69809,7 @@ def ssa.verify.uncharged_succs
   else ok out1
 
 /-- [beamc_core::ssa::verify::check_positions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1109:8-1115:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_positions_loop0_loop0.body
   (pos : Slice Std.U32) (n : Std.Usize) (b : Std.Usize)
@@ -69837,7 +69837,7 @@ def ssa.verify.check_positions_loop0_loop0.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_positions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1109:8-1115:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_positions_loop0_loop0
   (pos : Slice Std.U32) (n : Std.Usize) (e : Std.U8) (b : Std.Usize)
@@ -69850,7 +69850,7 @@ def ssa.verify.check_positions_loop0_loop0
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_positions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1102:4-1117:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_positions_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
@@ -69873,7 +69873,7 @@ def ssa.verify.check_positions_loop0.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_positions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1102:4-1117:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_positions_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
@@ -69885,14 +69885,14 @@ def ssa.verify.check_positions_loop0
     (e, b)
 
 /-- [beamc_core::ssa::verify::check_positions]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1098:0-1119:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_positions
   (f : ssa.SsaFunction) (pos : Slice Std.U32) : Result Std.U8 := do
   let n := alloc.vec.Vec.len f.blocks
   ssa.verify.check_positions_loop0 f.blocks pos n ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1052:8-1058:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop0_loop0.body
   (n : Std.Usize) (s : alloc.vec.Vec Std.U32) (indeg : alloc.vec.Vec Std.U32)
@@ -69921,7 +69921,7 @@ def ssa.verify.check_reductions_loop0_loop0.body
   else ok (done indeg)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1052:8-1058:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop0_loop0
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (s : alloc.vec.Vec Std.U32)
@@ -69934,7 +69934,7 @@ def ssa.verify.check_reductions_loop0_loop0
     (indeg, k)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1048:4-1061:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -69957,7 +69957,7 @@ def ssa.verify.check_reductions_loop0.body
   else ok (done (indeg, succs))
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1048:4-1061:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -69971,7 +69971,7 @@ def ssa.verify.check_reductions_loop0
     (indeg, succs, b)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1067:4-1073:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop1.body
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -70003,7 +70003,7 @@ def ssa.verify.check_reductions_loop1.body
   else ok (done (queue, pos))
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1067:4-1073:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop1
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -70016,7 +70016,7 @@ def ssa.verify.check_reductions_loop1
     (b, queue, pos)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1079:8-1089:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop2_loop0.body
   (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -70069,7 +70069,7 @@ def ssa.verify.check_reductions_loop2_loop0.body
   else ok (done (indeg, queue, pos))
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1079:8-1089:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop2_loop0
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
@@ -70086,7 +70086,7 @@ def ssa.verify.check_reductions_loop2_loop0
     (indeg, queue, pos, k)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1075:4-1090:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop2.body
   (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -70109,7 +70109,7 @@ def ssa.verify.check_reductions_loop2.body
   else ok (done pos)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1075:4-1090:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop2
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
@@ -70124,7 +70124,7 @@ def ssa.verify.check_reductions_loop2
     (indeg, queue, pos, qi)
 
 /-- [beamc_core::ssa::verify::check_reductions]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1042:0-1092:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_reductions (f : ssa.SsaFunction) : Result Std.U8 := do
   let n := alloc.vec.Vec.len f.blocks
   let indeg ←
@@ -70145,7 +70145,7 @@ def ssa.verify.check_reductions (f : ssa.SsaFunction) : Result Std.U8 := do
   ssa.verify.check_positions f s
 
 /-- [beamc_core::ssa::verify::set_def]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1128:0-1136:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.set_def
   (d : ssa.verify.Defs) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
   Result (Bool × ssa.verify.Defs)
@@ -70172,7 +70172,7 @@ def ssa.verify.set_def
       ok (true, { node := v1, pos := v2 })
 
 /-- [beamc_core::ssa::verify::set_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1142:4-1147:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.set_defs_loop.body
   (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64) (d : ssa.verify.Defs)
@@ -70196,7 +70196,7 @@ def ssa.verify.set_defs_loop.body
   else ok (done (ok1, d))
 
 /-- [beamc_core::ssa::verify::set_defs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1142:4-1147:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.set_defs_loop
   (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
@@ -70208,7 +70208,7 @@ def ssa.verify.set_defs_loop
     (d, ok1, k)
 
 /-- [beamc_core::ssa::verify::set_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1139:0-1149:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[reducible]
 def ssa.verify.set_defs
   (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
@@ -70218,7 +70218,7 @@ def ssa.verify.set_defs
   ssa.verify.set_defs_loop d vs node pos true 0#usize
 
 /-- [beamc_core::ssa::verify::def_instr]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1152:0-1161:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.def_instr
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
   (b : Std.Usize) (i : Std.Usize) :
@@ -70255,7 +70255,7 @@ def ssa.verify.def_instr
     ssa.verify.set_defs d s i3 (-1)#i64
 
 /-- [beamc_core::ssa::verify::def_block]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1166:4-1171:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.def_block_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -70308,7 +70308,7 @@ def ssa.verify.def_block_loop.body
   else ok (done (ok1, d))
 
 /-- [beamc_core::ssa::verify::def_block]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1166:4-1171:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.def_block_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -70327,7 +70327,7 @@ def ssa.verify.def_block_loop
     (d, ok1, i3)
 
 /-- [beamc_core::ssa::verify::def_block]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1163:0-1173:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.def_block
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
   (b : Std.Usize) :
@@ -70346,7 +70346,7 @@ def ssa.verify.def_block
     g.sstart g.slist g.pstart g.plist d1 b ok1 0#usize
 
 /-- [beamc_core::ssa::verify::collect_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1187:4-1192:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.collect_defs_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -70384,7 +70384,7 @@ def ssa.verify.collect_defs_loop.body
   else ok (done (d, ok1))
 
 /-- [beamc_core::ssa::verify::collect_defs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1187:4-1192:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.collect_defs_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -70400,7 +70400,7 @@ def ssa.verify.collect_defs_loop
     (d, ok1, b)
 
 /-- [beamc_core::ssa::verify::collect_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1177:0-1198:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.collect_defs
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) :
   Result (Option ssa.verify.Defs)
@@ -70421,7 +70421,7 @@ def ssa.verify.collect_defs
   else ok none
 
 /-- [beamc_core::ssa::verify::check_use]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1207:0-1227:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_use
   (d : ssa.verify.DomInfo) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
   Result Std.U8
@@ -70476,7 +70476,7 @@ def ssa.verify.check_use
               else ok ssa.verify.VERIFY_OK
 
 /-- [beamc_core::ssa::verify::check_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1232:4-1237:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_uses_loop.body
   (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
@@ -70498,7 +70498,7 @@ def ssa.verify.check_uses_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1232:4-1237:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_uses_loop
   (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
@@ -70510,7 +70510,7 @@ def ssa.verify.check_uses_loop
     (e, u)
 
 /-- [beamc_core::ssa::verify::check_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1229:0-1239:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[reducible]
 def ssa.verify.check_uses
   (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
@@ -70520,7 +70520,7 @@ def ssa.verify.check_uses
   ssa.verify.check_uses_loop d uses node pos ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_instr_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1242:0-1261:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_instr_uses
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
   (b : Std.Usize) (i : Std.Usize) :
@@ -70563,7 +70563,7 @@ def ssa.verify.check_instr_uses
         else ok ssa.verify.VERIFY_EXC_EDGE_PARAMS
 
 /-- [beamc_core::ssa::verify::term_node]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1264:0-1273:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.term_node
   (g : ssa.verify.SegGraph) (blk : ssa.SsaBlock) (b : Std.Usize) :
   Result Std.U32
@@ -70595,7 +70595,7 @@ def ssa.verify.term_node
       i3 + 1#u32
 
 /-- [beamc_core::ssa::verify::check_block_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1278:4-1283:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_block_uses_loop.body
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -70622,7 +70622,7 @@ def ssa.verify.check_block_uses_loop.body
       f.ret_types, f.blocks, f.val_types, e))
 
 /-- [beamc_core::ssa::verify::check_block_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1278:4-1283:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_block_uses_loop
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -70636,7 +70636,7 @@ def ssa.verify.check_block_uses_loop
     (e, i)
 
 /-- [beamc_core::ssa::verify::check_block_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1275:0-1295:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_block_uses
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
   (b : Std.Usize) :
@@ -70673,7 +70673,7 @@ def ssa.verify.check_block_uses
         } blk.term
 
 /-- [beamc_core::ssa::verify::check_entry_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1324:4-1330:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_entry_types_loop.body
   (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
@@ -70702,7 +70702,7 @@ def ssa.verify.check_entry_types_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_entry_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1324:4-1330:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_entry_types_loop
   (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
@@ -70715,7 +70715,7 @@ def ssa.verify.check_entry_types_loop
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_entry_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1321:0-1332:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[reducible]
 def ssa.verify.check_entry_types
   (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
@@ -70726,7 +70726,7 @@ def ssa.verify.check_entry_types
     ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_header]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1304:4-1309:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_header_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
@@ -70748,7 +70748,7 @@ def ssa.verify.check_header_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_header]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1304:4-1309:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_header_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
@@ -70759,7 +70759,7 @@ def ssa.verify.check_header_loop
     (e, b)
 
 /-- [beamc_core::ssa::verify::check_header]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1298:0-1318:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.check_header (f : ssa.SsaFunction) : Result Std.U8 := do
   let b ← alloc.vec.Vec.is_empty f.blocks
   if b
@@ -70789,7 +70789,7 @@ def ssa.verify.check_header (f : ssa.SsaFunction) : Result Std.U8 := do
           ssa.verify.check_entry_types s s1 s2
 
 /-- [beamc_core::ssa::verify::check_all_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1337:4-1342:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop_body]
 def ssa.verify.check_all_uses_loop.body
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -70808,7 +70808,7 @@ def ssa.verify.check_all_uses_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_all_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1337:4-1342:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[rust_loop]
 def ssa.verify.check_all_uses_loop
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -70820,7 +70820,7 @@ def ssa.verify.check_all_uses_loop
     (e, b)
 
 /-- [beamc_core::ssa::verify::check_all_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1334:0-1344:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[reducible]
 def ssa.verify.check_all_uses
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo) :
@@ -70829,7 +70829,7 @@ def ssa.verify.check_all_uses
   ssa.verify.check_all_uses_loop f g d ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::verify_code]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1348:0-1374:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
 def ssa.verify.verify_code (f : ssa.SsaFunction) : Result Std.U8 := do
   let e ← ssa.verify.check_header f

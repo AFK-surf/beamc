@@ -26,24 +26,24 @@ namespace BeamcCore.Lift
 open beamc_core BeamcCore.Opt
 
 /-- [beamc_core::abi_names::AtomName]
-    Source: 'crates/beamc-core/src/abi_names.rs', lines 6:0-8:1 -/
+    Source: 'crates/beamc-core/src/abi_names.rs' -/
 structure abi_names.AtomName where
   «name» : Str
 
 /-- [beamc_core::beam::BeamProgram]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 37:0-39:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 structure beam.BeamProgram where
   modules : alloc.vec.Vec beam.BeamModule
 
 /-- [beamc_core::ssa::atoms::AtomCollector]
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 153:0-155:1
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 structure ssa.atoms.AtomCollector where
   appearances : alloc.vec.Vec String
 
 /-- [beamc_core::ssa::atoms::AtomTable]
-    Source: 'crates/beamc-core/src/ssa/atoms.rs', lines 157:0-164:1
+    Source: 'crates/beamc-core/src/ssa/atoms.rs'
     Visibility: public -/
 structure ssa.atoms.AtomTable where
   names : alloc.vec.Vec String
@@ -51,14 +51,14 @@ structure ssa.atoms.AtomTable where
   appearance_ids : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa::bifs::BifEntry]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs', lines 11:0-15:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
 structure ssa.bifs.BifEntry where
   module : Str
   function : Str
   arity : Std.U8
 
 /-- [beamc_core::ssa::lift::Eff]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 31:0-56:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 structure ssa.lift.Eff where
   uses : alloc.vec.Vec Std.U32
   defs : alloc.vec.Vec Std.U32
@@ -75,14 +75,14 @@ structure ssa.lift.Eff where
   pop : Option Std.U32
 
 /-- [beamc_core::ssa::lift::Layout]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 79:0-83:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 structure ssa.lift.Layout where
   nx : Std.U32
   ny : Std.U32
   nf : Std.U32
 
 /-- [beamc_core::ssa::lift::LiftInput]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 649:0-656:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 structure ssa.lift.LiftInput where
   atoms : Slice String
   extra : Array Std.U32 7#usize
@@ -91,7 +91,7 @@ structure ssa.lift.LiftInput where
   lits : Slice ssa.LitNode
 
 /-- [beamc_core::ssa::lift::FnLift]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 658:0-680:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 structure ssa.lift.FnLift where
   new_lits : alloc.vec.Vec ssa.LitNode
   lit_base : Std.U32
@@ -113,7 +113,7 @@ structure ssa.lift.FnLift where
   hstack : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)
 
 /-- [beamc_core::ssa::program::ProgCtx]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 82:0-87:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 structure ssa.program.ProgCtx where
   atoms : ssa.atoms.AtomTable
@@ -122,17 +122,17 @@ structure ssa.program.ProgCtx where
   mods : alloc.vec.Vec ssa.program.ModCtx
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::reg_val::{closure}]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 1983:45-1983:90 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.reg_val.closure :=
   ssa.lift.FnLift × ssa.lift.LiftInput × Std.Usize
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::x_args::{closure}]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 2317:49-2317:94 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.x_args.closure :=
   ssa.lift.FnLift × ssa.lift.LiftInput × Std.Usize
 
 /-- [beamc_core::ssa::program::Tables]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 346:0-353:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 structure ssa.program.Tables where
   literals : alloc.vec.Vec ssa.LitNode
   funcs : alloc.vec.Vec ssa.program.FuncInfo
@@ -140,7 +140,7 @@ structure ssa.program.Tables where
   exp_keys : alloc.vec.Vec (Std.U64 × Std.U32)
 
 /-- [beamc_core::ssa::program::LiftPlan]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 605:0-612:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 structure ssa.program.LiftPlan where
   prog : beam.BeamProgram
