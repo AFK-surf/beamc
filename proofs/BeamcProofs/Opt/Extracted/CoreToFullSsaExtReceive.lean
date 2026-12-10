@@ -3,7 +3,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaExtRows
 /-!
 # Rows of `programExt`: receive
 
-These lemmas cover the rows of `RecvPeek`, `RecvWait` and `CheckTimeout`. A
+These lemmas cover the rows of `RecvPeek`, `RecvWait`, `CheckTimeout` and `RecvTimeout`. A
 wait resumes along the edge of the `Jump` that ends its block. `bodyExt` passes
 that edge only to the last instruction of the block, so a wait in any other
 position is not translated (`instrExt_recvWait_noResume`).
@@ -24,14 +24,11 @@ theorem instrExt_recvPeek {names : List String} {f : ssa.SsaFunction} {base : Na
       some (.ext (.recvPeek (slot entry msg) (slot entry flag))) := by
   simp [instrExt, callEdge, instr, term, bool]
 
-/-- A peek writes the current message, if any, and whether there is one. -/
+/-- A peek fetches the arrived messages, then writes the current message, if
+any, and whether there is one. -/
 theorem exec_recvPeek (runtime : Runtime World) (p : Program) (s : State World) (message flag : Nat) :
     exec runtime p s (.ext (.recvPeek message flag)) =
-      let peeked := s.process.mailbox.peek
-      let regs : RegFile := fun slot =>
-        if message = slot then peeked.map (·.value) else s.frame.regs slot
-      .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-        process := { s.process with mailbox := { s.process.mailbox with peeked } } } := rfl
+      peekFetched (s.fetchSignals runtime) message flag := rfl
 
 /-! ## Wait -/
 
@@ -112,5 +109,19 @@ theorem exec_checkTimeout_invalid (runtime : Runtime World) (p : Program) (s : S
       s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ := by
   simp [exec, execExt, execExtPrimitive, read, ExtPrim.eval, invalid, TracedStep.prepend]
   cases s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ <;> rfl
+
+/-! ## Timeout -/
+
+theorem primExt_recvTimeout {names : List String} :
+    primExt names .RecvTimeout = some (.reference .recvTimeout) := rfl
+
+/-- A receive timeout is the reference primitive `recvTimeout`, which resets the scan. -/
+theorem instrExt_recvTimeout {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
+    {dsts args : alloc.vec.Vec ssa.ValId} :
+    instrExt names f base entry (.Prim dsts .RecvTimeout args none) link resume =
+      some (.prim ⟨.recvTimeout, args.val.map (operand entry), dsts.val.map (slot entry), none⟩) := by
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands, CoreToFullSsa.Internal.continuation,
+    primitiveBlock, lowerPrimitive]
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

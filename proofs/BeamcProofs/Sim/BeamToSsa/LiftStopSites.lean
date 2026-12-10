@@ -67,11 +67,11 @@ theorem return_single_exit {runtime : Runtime World} {source : SourceProgram}
 private theorem wait_blocked {runtime : Runtime World} {s : State World} {resume : Nat}
     {timeout : FullVal} {duration : Option Nat} {world : World}
     (parsed : timeoutValue runtime timeout = some duration)
-    (empty : s.process.mailbox.peek = none) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid duration = (.blocked, world)) :
+    (empty : (s.process.fetchSignals runtime).mailbox.peek = none) (nonzero : duration ≠ some 0)
+    (waited : runtime.wait (s.process.fetchSignals runtime).world s.process.pid duration = (.blocked, world)) :
     waitTimeout runtime s resume timeout =
-      .blocked [.evYield] { s with process := { s.process with world } } := by
-  simp [waitTimeout, parsed, empty, nonzero, waited]
+      .blocked [.evYield] { s with process := { s.process.fetchSignals runtime with world } } := by
+  simp [waitTimeout, waitTimeoutFetched, parsed, empty, nonzero, waited]
 
 /-- WAIT and WAIT_TIMEOUT suspend on the runtime's actual blocked reply.
 The linked receive-control PC may differ from the source resume PC. -/
@@ -86,8 +86,8 @@ theorem wait_suspended {runtime : Runtime World} {source : SourceProgram} {targe
     (readSource : arg.read s.frame.regs = some timeout)
     (readTarget : operand.read ready.frame.regs = some timeout)
     (parsed : timeoutValue runtime timeout = some duration)
-    (empty : s.process.mailbox.peek = none) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid duration = (.blocked, world)) :
+    (empty : (s.process.fetchSignals runtime).mailbox.peek = none) (nonzero : duration ≠ some 0)
+    (waited : runtime.wait (s.process.fetchSignals runtime).world s.process.pid duration = (.blocked, world)) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
   have mailboxEq : ready.process.mailbox = s.process.mailbox := by
     rw [prelude.process]
@@ -98,13 +98,17 @@ theorem wait_suspended {runtime : Runtime World} {source : SourceProgram} {targe
   have pidEq : ready.process.pid = s.process.pid := by
     rw [prelude.process]
     exact (congrArg Process.pid related.process).symm
+  have fetchedMailbox : (ready.process.fetchSignals runtime).mailbox = (s.process.fetchSignals runtime).mailbox := by
+    simp only [Process.fetchSignals, mailboxEq, worldEq, pidEq]
+  have fetchedWorld : (ready.process.fetchSignals runtime).world = (s.process.fetchSignals runtime).world := by
+    simp only [Process.fetchSignals, worldEq, pidEq]
   rw [source_fetch_reference runtime source s sourceAt]
   simp only [FullBeam.exec, readSource, wait_blocked parsed empty nonzero waited]
-  refine .blocked (resumed := { ready with process := { ready.process with world } })
+  refine .blocked (resumed := { ready with process := { ready.process.fetchSignals runtime with world } })
     prelude.steps prelude.silent ?_ rfl
   rw [LiftSsaExt.step_of_fetch runtime target ready targetAt]
   simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, readTarget]
-  exact wait_blocked parsed (by rwa [mailboxEq]) nonzero (by rwa [worldEq, pidEq])
+  exact wait_blocked parsed (by rwa [fetchedMailbox]) nonzero (by rwa [fetchedWorld, pidEq])
 
 /-- The episode ends at the same uncaught exception after traversing
 the actual saved continuations and comparing the call or primitive events. -/

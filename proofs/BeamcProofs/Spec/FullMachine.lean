@@ -322,7 +322,21 @@ def timeoutValue (runtime : Runtime World) : FullVal → Option (Option Nat)
   | .int t => if 0 ≤ t ∧ t ≤ 0xFFFF_FFFF then some (some t.toNat) else none
   | _ => none
 
-def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
+/-- Fetch the arrived messages of the running process (`Process.fetchSignals`). -/
+def State.fetchSignals (runtime : Runtime World) (s : State World) : State World :=
+  { s with process := s.process.fetchSignals runtime }
+
+@[simp] theorem State.fetchSignals_frame (runtime : Runtime World) (s : State World) :
+    (s.fetchSignals runtime).frame = s.frame := rfl
+
+@[simp] theorem State.fetchSignals_stack (runtime : Runtime World) (s : State World) :
+    (s.fetchSignals runtime).stack = s.stack := rfl
+
+@[simp] theorem State.fetchSignals_process (runtime : Runtime World) (s : State World) :
+    (s.fetchSignals runtime).process = s.process.fetchSignals runtime := rfl
+
+/-- A receive wait on a state whose arrived messages are already fetched. -/
+def waitTimeoutFetched (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
     TracedStep (State World) :=
   match timeoutValue runtime timeout with
   | none => s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
@@ -345,6 +359,12 @@ def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (time
             mailbox := next.process.mailbox.reset } }
         else .stuck
       | .blocked => .blocked [.evYield] next
+
+/-- A receive wait first fetches the arrived messages (beamrt `recv_wait_body`), so a message
+that has arrived is seen even under `after 0`. -/
+def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
+    TracedStep (State World) :=
+  waitTimeoutFetched runtime (s.fetchSignals runtime) resume timeout
 
 theorem enterCall_currentModule (s : State World) (point : Point) (args : List FullVal)
     (mode : CallMode) {tr : Trace} {next : State World}
@@ -654,6 +674,9 @@ theorem plain_waitTimeout (runtime : Runtime World) (s : State World) (resume : 
     (timeout : FullVal) (plain : Plain s.stack) :
     PlainResult (waitTimeout runtime s resume timeout) := by
   unfold waitTimeout
+  have plain : Plain (s.fetchSignals runtime).stack := plain
+  generalize s.fetchSignals runtime = s at plain ⊢
+  unfold waitTimeoutFetched
   split
   · exact plain_raise s _ plain
   · split

@@ -109,6 +109,17 @@ structure Runtime (World : Type) where
   /-- The environment resolves pids, ports, registered names and remote destinations. -/
   send : World → EntityId → FullVal → FullVal → BifOutcome × World
   wait : World → EntityId → Option Nat → WaitOutcome × World
+  /-- Move the messages that have arrived for a process into its local queue, in arrival
+  order (`erts_proc_sig_fetch`). OTP fetches at each receive peek (`loop_rec`, beamrt
+  `recv_peek_impl`) and on entry to a receive wait (`recv_wait_body`), so a message that has
+  arrived is visible there even under `after 0`. The default delivers nothing; its
+  meaning is pinned by `Runtime.MailboxCoherent`. beamrt also fetches at the start of each
+  slice (`prepare_slice`), before `exit(self(), _)` ends the process and before a marker
+  reserve; none of these can be told apart from fetching at the next peek or wait, the only
+  places the local queue is read (a marker reserve: see `recvMarkerReserve`). A BIF that reads
+  the caller's own mailbox (`process_info(self(), message_queue_len)`) is answered by the
+  oracle from the world alone (`SELF-MAILBOX-BIF`). -/
+  fetch : World → EntityId → List (Bool × FullVal) × World := fun world _ => ([], world)
 
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
@@ -126,6 +137,37 @@ theorem Runtime.callBif_refines (runtime : Runtime World) (process : Process Wor
     contract process.world request outcome next.world ∧ event = request.event outcome := by
   dsimp [Runtime.callBif]
   exact ⟨h _ _, rfl⟩
+
+/-- Fetch the arrived messages of the process into its local queue. -/
+def Process.fetchSignals (runtime : Runtime World) (process : Process World) : Process World :=
+  let fetched := runtime.fetch process.world process.pid
+  let mailbox := fetched.1.foldl (fun box (priority, term) => box.enqueue priority term) process.mailbox
+  { process with world := fetched.2, mailbox := mailbox }
+
+/-- A fetch changes only the mailbox and the world. -/
+@[simp] theorem Process.fetchSignals_heap (runtime : Runtime World) (process : Process World) :
+    (process.fetchSignals runtime).heap = process.heap := rfl
+
+@[simp] theorem Process.fetchSignals_pid (runtime : Runtime World) (process : Process World) :
+    (process.fetchSignals runtime).pid = process.pid := rfl
+
+@[simp] theorem Process.fetchSignals_reds (runtime : Runtime World) (process : Process World) :
+    (process.fetchSignals runtime).reds = process.reds := rfl
+
+/-- The well-formedness of the message oracle (`META-RT`; the runtime's signal queue):
+1. *one batch*: a fetch takes everything that has arrived, so an immediate second fetch
+   finds nothing, and a fetch that finds nothing leaves the world alone;
+2. *one stream*: a wait does not deliver a message a fetch would have delivered first — when
+   messages have arrived, a wait returns exactly them;
+3. *self delivery*: a message a process sends itself is in the next fetch of that process. -/
+structure Runtime.MailboxCoherent (runtime : Runtime World) : Prop where
+  fetch_idle : ∀ world pid, (runtime.fetch world pid).1 = [] → (runtime.fetch world pid).2 = world
+  fetch_drains : ∀ world pid, (runtime.fetch (runtime.fetch world pid).2 pid).1 = []
+  wait_after_fetch : ∀ world pid duration, (runtime.fetch world pid).1 ≠ [] →
+    runtime.wait world pid duration =
+      (.arrived (runtime.fetch world pid).1, (runtime.fetch world pid).2)
+  self_delivery : ∀ world pid msg outcome next, runtime.send world pid (.pid pid) msg = (outcome, next) →
+    ∃ priority, (priority, msg) ∈ (runtime.fetch next pid).1
 
 structure RecordLayout where
   modAtom : Nat

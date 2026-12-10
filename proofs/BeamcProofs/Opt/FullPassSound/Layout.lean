@@ -544,14 +544,14 @@ theorem PcLayout.applyCall (layout : PcLayout) (runtime : Runtime World) (export
 
 /-- A relocated receive uses the same mailbox and world. It resumes at
 the relocated edge or advances at the relocated timeout continuation. -/
-theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (state : State World)
+theorem PcLayout.waitTimeoutFetched (layout : PcLayout) (runtime : Runtime World) (state : State World)
     (resume : Nat) (timeout : FullVal)
     (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1)
     (direction : layout state.currentModule resume ≤ layout state.currentModule state.frame.point.pc ↔
       resume ≤ state.frame.point.pc) :
-    FullMachine.waitTimeout runtime (layout.state state) (layout state.currentModule resume) timeout =
-      layout.result (FullMachine.waitTimeout runtime state resume timeout) := by
+    FullMachine.waitTimeoutFetched runtime (layout.state state) (layout state.currentModule resume) timeout =
+      layout.result (FullMachine.waitTimeoutFetched runtime state resume timeout) := by
   have samePeek : (layout.state state).process.mailbox.peek = state.process.mailbox.peek := rfl
   have sameWait (duration : Option Nat) :
       runtime.wait (layout.state state).process.world (layout.state state).process.pid duration =
@@ -564,7 +564,7 @@ theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (stat
     congrArg (fun next => TracedStep.next events
       { next with process := { process with mailbox := process.mailbox.reset } })
       (layout.advance { state with process } adjacent)
-  simp only [FullMachine.waitTimeout, samePeek, sameWait]
+  simp only [FullMachine.waitTimeoutFetched, samePeek, sameWait]
   cases FullMachine.timeoutValue runtime timeout with
   | none => exact layout.raise state _
   | some duration =>
@@ -592,6 +592,17 @@ theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (stat
             let next := { state with process := { state.process with world, mailbox } }
             rw [layout.prepend]
             exact congrArg (TracedStep.prepend [.evYield]) (layout.jump runtime next resume direction)
+
+/-- The wait fetches first; a fetch changes neither the frame nor the stack. -/
+theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (state : State World)
+    (resume : Nat) (timeout : FullVal)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1)
+    (direction : layout state.currentModule resume ≤ layout state.currentModule state.frame.point.pc ↔
+      resume ≤ state.frame.point.pc) :
+    FullMachine.waitTimeout runtime (layout.state state) (layout state.currentModule resume) timeout =
+      layout.result (FullMachine.waitTimeout runtime state resume timeout) :=
+  layout.waitTimeoutFetched runtime (state.fetchSignals runtime) resume timeout adjacent direction
 
 /-- Closure identities and arities come from the linked function table.
 Only the executable PC moves with the new layout. -/
@@ -1081,8 +1092,10 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
       · exact ⟨_, .inl same, arg, member, rfl⟩
       · exact ⟨_, .inr (List.mem_map.mp inCases), arg, member, rfl⟩
   | recvPeek message flag =>
-    simp only [FullSsa.execExt, ExtBlock.relocate]
-    rw [layout.advance state (adjacent trivial)]
+    simp only [FullSsa.execExt, ExtBlock.relocate, FullSsa.peekFetched]
+    have fetched : State.fetchSignals runtime (layout.state state) =
+        layout.state (state.fetchSignals runtime) := rfl
+    rw [fetched, layout.advance (state.fetchSignals runtime) (adjacent trivial)]
     rfl
   | recvWait duration timedOut resume =>
     have same := reads duration (by simp [extOperands, ExtBlock.operands])

@@ -530,7 +530,12 @@ private theorem handler_results {source : LiftGuard.SourceProgram}
 private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : State World}
     (related : States source raw folded) (runtime : Runtime World) (resume : Nat) (time : FullVal) :
     Results source (waitTimeout runtime raw resume time) (waitTimeout runtime folded resume time) := by
-  simp only [waitTimeout, related.process]
+  unfold waitTimeout
+  replace related : States source (raw.fetchSignals runtime) (folded.fetchSignals runtime) :=
+    ⟨related.frame, by simp only [State.fetchSignals, related.process], related.stack⟩
+  generalize raw.fetchSignals runtime = raw at related ⊢
+  generalize folded.fetchSignals runtime = folded at related ⊢
+  simp only [waitTimeoutFetched, related.process]
   cases timeoutValue runtime time with
   | none => exact related.raise _
   | some duration =>

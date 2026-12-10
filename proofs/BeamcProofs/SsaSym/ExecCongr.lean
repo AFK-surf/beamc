@@ -353,7 +353,7 @@ theorem waitTimeout_regs (runtime : Runtime World) (s : State World) (resume : N
     (v : FullVal) (hv : (timeoutValue runtime v).isSome) :
     ∀ tr n, waitTimeout runtime s resume v = .next tr n → n.frame.regs = s.frame.regs := by
   intro tr n hw
-  unfold waitTimeout at hw
+  unfold waitTimeout waitTimeoutFetched at hw
   cases ht : timeoutValue runtime v with
   | none => simp [ht] at hv
   | some d =>

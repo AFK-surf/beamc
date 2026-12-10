@@ -810,6 +810,9 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     | .returned _ => .values [msg] { process with world } [.evSend process.pid destination msg]
     | .raised exception => .failed exception { process with world }
   | .recvMarkerReserve, [] =>
+    -- beamrt fetches the arrived messages before placing the marker; this does not. No run can
+    -- tell: the reserve comes before the `make_ref` it guards, so no message arrived by then can
+    -- carry that ref, and an earlier marker only makes the receive scan a few more messages.
     let (id, mailbox) := process.mailbox.reserve runtime.markerSlots
     .values [.int id] { process with mailbox }
   | .recvMarkerBind, [.int id, .ref ref] =>
@@ -822,6 +825,8 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
   | .recvMarkerBind, [_, _] | .recvMarkerUse, [_] | .recvMarkerClear, [_] =>
     .values [] process
   | .loopRec, [] =>
+    -- A peek first fetches the arrived messages (`loop_rec`, `erts_proc_sig_fetch`).
+    let process := process.fetchSignals runtime
     match process.mailbox.peek with
     | some msg => .values [msg.value] { process with
         mailbox := { process.mailbox with peeked := some msg } }

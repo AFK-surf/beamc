@@ -69,7 +69,7 @@ theorem production_call_combines_results :
     (optimized_steps prep seq rows) done
   have fits : prep.plan.literals.val.length < 2 ^ 32 := by rw [prep.noLiterals]; decide
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime id :=
-    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ => rfl)
   have validCall : exported.ValidFor (before atoms) := by
     intro arg member
     obtain rfl := List.mem_singleton.mp member

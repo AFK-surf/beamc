@@ -663,6 +663,12 @@ private theorem waitTimeout_on_successor (runtime : Runtime World) (state : Stat
         (resume, []) :: (state.frame.point.pc + 1, []) :: handlerSuccessors handlerTargets ∧
       RegisterEffect state.frame.regs after.frame.regs [] := by
   unfold waitTimeout at takes
+  have frame : state.frame = (state.fetchSignals runtime).frame := rfl
+  have stk : state.stack = (state.fetchSignals runtime).stack := rfl
+  rw [frame] at handlers ⊢
+  rw [stk] at stack
+  generalize state.fetchSignals runtime = state at takes handlers stack ⊢
+  unfold waitTimeoutFetched at takes
   cases decoded : timeoutValue runtime value with
   | none =>
     simp only [decoded] at takes
@@ -1116,6 +1122,10 @@ private theorem stackSuffix_popHandler (state : State World) (slot : Nat) (kind 
 private theorem stackSuffix_wait (runtime : Runtime World) (state : State World) (pc : Nat)
     (timeout : FullVal) : stackSuffixResult state.stack (waitTimeout runtime state pc timeout) := by
   unfold waitTimeout
+  have stk : state.stack = (state.fetchSignals runtime).stack := rfl
+  rw [stk]
+  generalize state.fetchSignals runtime = state
+  unfold waitTimeoutFetched
   cases decoded : timeoutValue runtime timeout with
   | none => exact stackSuffix_raise state _
   | some duration =>

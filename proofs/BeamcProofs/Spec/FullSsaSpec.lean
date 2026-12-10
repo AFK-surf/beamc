@@ -500,7 +500,18 @@ def finishCaughtCall (s : State World) (handler : Handler) :
   | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
   | .stuck => .stuck
 
-def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
+/-- A peek on a state whose arrived messages are fetched: it writes the current
+message, if any, and whether there is one. -/
+def peekFetched (s : State World) (message flag : Nat) : TracedStep (State World) :=
+  let peeked := s.process.mailbox.peek
+  -- An empty mailbox writes no value: the runtime returns THE_NON_VALUE.
+  let regs : RegFile := fun slot =>
+    if message = slot then peeked.map (·.value) else s.frame.regs slot
+  .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
+    process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+
+/-- Whether a wait on a state whose arrived messages are fetched times out. -/
+def waitExpiresFetched (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
   match timeoutValue runtime value with
   | some (some ticks) =>
     if s.process.mailbox.peek.isSome then false
@@ -509,6 +520,11 @@ def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : 
       | .timedOut => true
       | _ => false
   | _ => false
+
+/-- Whether the wait times out. It reads the state after the wait's own fetch
+(`waitTimeout`). -/
+def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
+  waitExpiresFetched runtime (s.fetchSignals runtime) value
 
 /-- A successful wait takes the resume edge the lowering copied from the
 following row, so the step reads no other row of the program. -/
@@ -543,12 +559,8 @@ def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock
     | none => .stuck
     | some value => execEdge runtime s (selectDestination kind value cases fallback)
   | .recvPeek message flag =>
-    let peeked := s.process.mailbox.peek
-    -- An empty mailbox writes no value: the runtime returns THE_NON_VALUE.
-    let regs : RegFile := fun slot =>
-      if message = slot then peeked.map (·.value) else s.frame.regs slot
-    .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+    -- A peek first fetches the arrived messages (beamrt `recv_peek_impl`, `loop_rec`).
+    peekFetched (s.fetchSignals runtime) message flag
   | .recvWait duration timedOut resume =>
     match duration.read s.frame.regs with
     | some value => execWait runtime s value (some timedOut) resume

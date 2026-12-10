@@ -86,7 +86,7 @@ theorem production_echo_returns :
   have fits : plan.literals.val.length < 2 ^ 32 := by rw [literals]; decide
   have sequential := echoSequential prepared planned finished
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward ids) echoRuntime id :=
-    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ => rfl)
   have aligned := echoAlignment atoms raw ids sourceRows (echoBodySite plan mc literals)
   obtain ⟨_, _, finite, infinite⟩ := production_optimized_native_refines_raw
     (call := echoCall) (foldSites := fun _ => false) (process := echoProcess)

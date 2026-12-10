@@ -285,6 +285,9 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     cases ht : timeout.read s.frame.regs <;> simp only [ht] at h
     · cases h
     · unfold waitTimeout at h
+      rw [show s.process.heap = (s.fetchSignals runtime).process.heap from rfl]
+      generalize s.fetchSignals runtime = s at h ⊢
+      unfold waitTimeoutFetched at h
       split at h
       · rw [raise_heap_eq h]
       · split at h
@@ -375,6 +378,9 @@ private theorem waitTimeout_heap_eq (runtime : Runtime World) {s s' : State Worl
     {value : FullVal} {tr : Trace} (h : waitTimeout runtime s resume value = .next tr s') :
     s'.process.heap = s.process.heap := by
   unfold waitTimeout at h
+  rw [show s.process.heap = (s.fetchSignals runtime).process.heap from rfl]
+  generalize s.fetchSignals runtime = s at h ⊢
+  unfold waitTimeoutFetched at h
   split at h
   · exact raise_heap_eq h
   · split at h

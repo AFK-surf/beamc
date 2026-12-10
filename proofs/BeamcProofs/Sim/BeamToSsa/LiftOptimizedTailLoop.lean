@@ -262,7 +262,7 @@ theorem production_tail_loop_yields :
     rw [show atomNames.val = echoAtoms from prep.atomNames]
     exact ⟨.inl rfl, .inl rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime id :=
-    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ => rfl)
   have validCall : call.ValidFor (code atomNames) := by
     intro arg member
     obtain rfl := List.mem_singleton.mp member

@@ -285,7 +285,7 @@ theorem waitTimeout_local {runtime : Runtime World} {s t : State World} {resume 
     (stack : t.stack = s.stack) (handlers : t.frame.handlers = s.frame.handlers) :
     t.frame.point.modAtom = s.frame.point.modAtom ∧
       (t.frame.point.pc = resume ∨ t.frame.point.pc = s.frame.point.pc + 1) := by
-  unfold waitTimeout at run
+  unfold waitTimeout waitTimeoutFetched at run
   split at run
   · exact (raise_local run stack handlers).elim
   · split at run
@@ -314,7 +314,7 @@ theorem waitTimeout_frame {runtime : Runtime World} {s t : State World} {resume 
     (run : waitTimeout runtime s resume value = .next trace t) :
     t.frame.point.modAtom = s.frame.point.modAtom ∧ t.frame.regs = s.frame.regs ∧
       (t.frame.point.pc = resume ∨ t.frame.point.pc = s.frame.point.pc + 1) := by
-  unfold waitTimeout at run
+  unfold waitTimeout waitTimeoutFetched at run
   split at run
   · rename_i none
     rw [none] at valid
@@ -453,7 +453,7 @@ theorem execExt_local {runtime : Runtime World} {p : Program} {s t : State World
         obtain ⟨entry, entryMem, entryEq⟩ := List.mem_map.mp mem
         exact ⟨entry, entryMem, by rw [entryEq]⟩
   | recvPeek message flag =>
-    simp only [execExt, TracedStep.next.injEq] at run
+    simp only [execExt, peekFetched, TracedStep.next.injEq] at run
     obtain ⟨-, rfl⟩ := run
     exact ⟨rfl, by simp [ExtBlock.targets, State.advance, State.atPc, State.withRegs]⟩
   | recvWait duration timedOut resume =>

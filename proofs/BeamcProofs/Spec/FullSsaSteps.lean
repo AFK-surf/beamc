@@ -203,7 +203,7 @@ theorem localOrRaised_edge_of (runtime : Runtime World) {before : State World} (
 theorem localOrRaised_waitTimeout (runtime : Runtime World) (before : State World)
     (resume : Nat) (timeout : FullVal) :
     LocalOrRaised before (waitTimeout runtime before resume timeout) := by
-  unfold waitTimeout
+  unfold waitTimeout waitTimeoutFetched
   repeat' first
     | exact localOrRaised_raise_of _ rfl rfl _
     | exact localOrRaised_jump_of runtime _ rfl rfl resume
@@ -218,7 +218,7 @@ theorem waitTimeout_valid_stays {runtime : Runtime World} {s : State World} {res
     {timeout : FullVal} {duration : Option Nat}
     (valid : timeoutValue runtime timeout = some duration) :
     Stays s (waitTimeout runtime s resume timeout) := by
-  unfold waitTimeout
+  unfold waitTimeout waitTimeoutFetched
   rw [valid]
   repeat' first
     | exact stays_jump_of runtime _ rfl rfl resume
