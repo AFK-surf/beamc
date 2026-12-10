@@ -16,7 +16,11 @@ theorem foldFirst : opt.fold.fold_function prepared.p 0#usize collapsed.fx false
     ok (prepared.p, collapsed.fx) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-theorem cleanupFirst : opt.rewrite.cleanup_then_schedule inlinedMain = ok inlineMainAfterFn := by
+theorem cleanupCoreFirst : opt.rewrite.cleanup inlinedMain = ok inlineMainAfterFn := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+theorem scheduleCollapsed :
+    opt.rewrite.schedule_coalesce_adjacent_arith inlineMainAfterFn = ok (0#u32, inlineMainAfterFn) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.Inline

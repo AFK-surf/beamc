@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.PipelineLoops
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -17,19 +18,20 @@ structure Row (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.Facts)
   cleaned : ssa.SsaFunction
   foldRun : opt.fold.fold_function p fi facts true = ok (folded, next)
   selected : folded.functions.val[fi.val]? = some beforeCleanup
-  cleanup : opt.rewrite.cleanup_then_schedule beforeCleanup = ok cleaned
+  cleanup : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo beforeCleanup cleaned
   output : q = replaceFunction folded fi cleaned
 
 theorem row_of_run {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
-    (run : opt.fold_one p facts fi = ok (q, next)) :
+    (run : ∃ st st', opt.fold_one p facts fi st = ok (q, next, st')) :
     Nonempty (Row p q fi facts next) := by
+  obtain ⟨st, st', run⟩ := run
   unfold opt.fold_one at run
   obtain ⟨⟨folded, afterFacts⟩, fold, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨beforeCleanup, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨cleaned, cleanup, saved⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨cleaned, _⟩, cleanup, saved⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
   cases ok_injective saved
-  exact ⟨⟨folded, beforeCleanup, cleaned, fold, selected, cleanup, rfl⟩⟩
+  exact ⟨⟨folded, beforeCleanup, cleaned, fold, selected, ⟨_, _, cleanup⟩, rfl⟩⟩
 
 /-- Each step holds the program and facts observed by the next iteration. -/
 inductive History (initial : ssa.SsaProgram) (facts : opt.facts.Facts) :
@@ -38,7 +40,7 @@ inductive History (initial : ssa.SsaProgram) (facts : opt.facts.Facts) :
   | step {p q : ssa.SsaProgram} {before after : opt.facts.Facts} {fi nextIndex : Usize}
       (prior : History initial facts p before fi)
       (inBounds : fi.val < p.functions.val.length)
-      (run : opt.fold_one p before fi = ok (q, after))
+      (run : ∃ st st', opt.fold_one p before fi st = ok (q, after, st'))
       (advance : fi + 1#usize = ok nextIndex) :
       History initial facts q after nextIndex
 
@@ -61,10 +63,10 @@ private theorem loop_history {initial : opt.OptRun} {rows : RunResult}
     simp only [opt.opt_fold_loop.body] at advanced
     split at advanced
     · rename_i inBounds
-      obtain ⟨⟨_, _⟩, folded, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨⟨_, _, _⟩, folded, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, next, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       cases ok_injective saved
-      exact .step prior (by simpa using inBounds) folded next
+      exact .step prior (by simpa using inBounds) ⟨_, _, folded⟩ next
     · cases ok_injective advanced
 
 /-- The epilogue resets optimizer bookkeeping and leaves the swept program intact. -/

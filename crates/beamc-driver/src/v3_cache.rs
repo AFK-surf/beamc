@@ -55,7 +55,7 @@ use beamc_core::witness::ValFact;
 use crate::cas::{CacheKey, Sha256};
 
 /// Bump when the key derivation, the entry codec or the eligibility rules change.
-pub const V3_CAS_SCHEMA: &str = "beamc-v3-cas-v2";
+pub const V3_CAS_SCHEMA: &str = "beamc-v3-cas-v3";
 /// Pack namespace of the V3 entries.
 pub const V3_PACK: &str = "v3";
 
@@ -1547,6 +1547,8 @@ impl KeyedContext<'_> {
         }
         let mut h = Sha256::new();
         put_part(&mut h, V3_CAS_SCHEMA.as_bytes());
+        // Validated and unvalidated runs may differ (a rejection keeps a pass's input).
+        put_part(&mut h, if crate::pipeline::opt_verify_enabled() { b"opt-verify" } else { b"" });
         put_part(&mut h, &e.out);
         Some(CacheKey(h.finish()))
     }
@@ -1950,7 +1952,7 @@ fn local_steps(
     counts: &mut LocalCounts,
 ) -> Option<OptStats> {
     use beamc_core::opt::{self, cfg, dualabi, spec, specret};
-    let mut st = OptStats::default();
+    let mut st = crate::pipeline::local_stats();
     for round in 0..opt::SCALAR_ROUNDS {
         opt::scalar_pre(p, fx, i, &mut st);
         if round == 1 {
@@ -1975,7 +1977,7 @@ fn local_steps(
             counts.worker_checked += 1;
         }
     }
-    opt::finish_one(&mut p.functions[i]);
+    opt::finish_one(&mut p.functions[i], &mut st);
     Some(st)
 }
 
@@ -2216,6 +2218,12 @@ fn stats_bytes(e: &mut Enc, s: &OptStats) {
         spec_returns,
         boxes_sunk,
         fell_back,
+        opt_verify_on,
+        opt_verify_validated,
+        opt_verify_rejected,
+        opt_verify_reject_fn,
+        opt_verify_reject_pass,
+        opt_verify_reject_code,
     } = s;
     for x in [
         facts_accepted,
@@ -2242,6 +2250,12 @@ fn stats_bytes(e: &mut Enc, s: &OptStats) {
         e.u32(*x);
     }
     e.bool(*fell_back);
+    e.bool(*opt_verify_on);
+    e.u32(*opt_verify_validated);
+    e.u32(*opt_verify_rejected);
+    e.u32(*opt_verify_reject_fn);
+    e.u32(u32::from(*opt_verify_reject_pass));
+    e.u32(u32::from(*opt_verify_reject_code));
 }
 
 impl Dec<'_> {
@@ -2270,6 +2284,12 @@ impl Dec<'_> {
             rejected: self.u32()?,
         };
         let fell_back = self.bool()?;
+        let opt_verify_on = self.bool()?;
+        let opt_verify_validated = self.u32()?;
+        let opt_verify_rejected = self.u32()?;
+        let opt_verify_reject_fn = self.u32()?;
+        let opt_verify_reject_pass = u8::try_from(self.u32()?).ok()?;
+        let opt_verify_reject_code = u8::try_from(self.u32()?).ok()?;
         Some(OptStats {
             facts_accepted,
             facts_rejected,
@@ -2288,6 +2308,12 @@ impl Dec<'_> {
             spec_returns,
             boxes_sunk,
             fell_back,
+            opt_verify_on,
+            opt_verify_validated,
+            opt_verify_rejected,
+            opt_verify_reject_fn,
+            opt_verify_reject_pass,
+            opt_verify_reject_code,
         })
     }
 }
@@ -2313,6 +2339,12 @@ pub fn add_stats(dst: &mut OptStats, src: &OptStats) {
         spec_returns,
         boxes_sunk,
         fell_back,
+        opt_verify_on,
+        opt_verify_validated,
+        opt_verify_rejected,
+        opt_verify_reject_fn,
+        opt_verify_reject_pass,
+        opt_verify_reject_code,
     } = *src;
     dst.facts_accepted += facts_accepted;
     dst.facts_rejected += facts_rejected;
@@ -2336,6 +2368,18 @@ pub fn add_stats(dst: &mut OptStats, src: &OptStats) {
     dst.escape.inplace_reuse_verified += inplace_reuse_verified;
     dst.escape.rejected += rejected;
     dst.fell_back |= fell_back;
+    beamc_core::opt::add_verify_stats(
+        dst,
+        &OptStats {
+            opt_verify_validated,
+            opt_verify_rejected,
+            opt_verify_reject_fn,
+            opt_verify_reject_pass,
+            opt_verify_reject_code,
+            opt_verify_on,
+            ..OptStats::default()
+        },
+    );
 }
 
 fn entry_digest(key: &CacheKey, body: &[u8]) -> [u8; 32] {

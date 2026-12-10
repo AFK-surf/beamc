@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.PipelineDriverLinks
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTraceComplete
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 /-! # Real Extracted Production Optimizer Driver → `FullTraceRefines` (Zero `cbv`, Zero `*Cbv`)
 
@@ -61,7 +62,7 @@ abbrev EscapeFullTraceLink {World : Type} (runtime : Runtime World)
 abbrev CleanupFullTraceLink {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop :=
   ∀ {p i f g}, p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup_then_schedule f = ok g →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g →
     BetweenFullTrace runtime program initial p (replaceFunction p i g)
 
 /-- Constructor-dispatched ranked site for `InlineRefinement.Site`, symmetric with
@@ -432,7 +433,7 @@ structure ScalarStageFullTraceRefinements {World : Type} (runtime : Runtime Worl
 /-- Full-trace contracts for the final per-function cleanup and flag sanitization. -/
 structure FinishStageFullTraceRefinements {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop where
-  one : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.finish_one f = ok g →
+  one : ∀ {p i f g}, p.functions.val[i.val]? = some f → (∃ st st', opt.finish_one f st = ok (g, st')) →
     BetweenFullTrace runtime program initial p (replaceFunction p i g)
   flags : ∀ {before after plan}, opt.opt_finish_flags before plan = ok after →
     BetweenFullTrace runtime program initial before.p after.p
@@ -500,22 +501,22 @@ private theorem scalar_rounds_fullTraceRefines {World : Type} (runtime : Runtime
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (stages : ScalarStageFullTraceRefinements runtime program initial)
     {run out : opt.OptRun} {round : U32}
-    (ran : opt.optimize_program_with_stats_loop run round = ok out) :
+    (ran : opt.optimize_program_with_verify_loop run round = ok out) :
     BetweenFullTrace runtime program initial run.p out.p := by
-  unfold opt.optimize_program_with_stats_loop at ran
+  unfold opt.optimize_program_with_verify_loop at ran
   refine loop_partial _ (fun (current, _) => BetweenFullTrace runtime program initial run.p current.p)
     (fun out => BetweenFullTrace runtime program initial run.p out.p)
     ?_ _ (FullTraceRefines.refl runtime _ _) _ ran
   rintro ⟨current, index⟩ prior
   constructor
   · intro out stop
-    simp only [opt.optimize_program_with_stats_loop.body] at stop
+    simp only [opt.optimize_program_with_verify_loop.body] at stop
     split at stop
     · simp [bind_eq_ok] at stop
     · cases ok_injective stop
       exact prior
   · rintro ⟨_, _⟩ advanced
-    simp only [opt.optimize_program_with_stats_loop.body] at advanced
+    simp only [opt.optimize_program_with_verify_loop.body] at advanced
     split at advanced
     · obtain ⟨_, step, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced
@@ -545,11 +546,11 @@ private theorem finish_loop_fullTraceRefines {World : Type} (runtime : Runtime W
     simp only [opt.opt_finish_loop.body] at advanced
     split at advanced
     · obtain ⟨⟨_, put⟩, read, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
-      obtain ⟨_, rewritten, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨⟨_, _⟩, rewritten, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨selected, rfl⟩ := function_writeback read
       cases ok_injective saved
-      exact prior.trans (finish.one selected rewritten)
+      exact prior.trans (finish.one selected ⟨_, _, rewritten⟩)
     · cases ok_injective advanced
 
 private theorem finish_fullTraceRefines {World : Type} (runtime : Runtime World)
@@ -580,7 +581,7 @@ theorem extracted_optimize_program_with_stats_driver_fullTraceRefines
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (ran : opt.optimize_program_with_stats p plan = ok (core.result.Result.Ok (q, stats))) :
     BetweenFullTrace runtime program initial p q := by
-  unfold opt.optimize_program_with_stats at ran
+  unfold opt.optimize_program_with_stats opt.optimize_program_with_verify at ran
   obtain ⟨started, begin, ran⟩ := (bind_eq_ok _ _ _).mp ran
   cases started with
   | Err err =>
@@ -639,25 +640,26 @@ theorem extracted_optimize_program_driver_fullTraceRefines
 
 private theorem fold_one_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize}
-    (run : opt.fold_one p facts i = ok (q, next))
+    (run : ∃ st st', opt.fold_one p facts i st = ok (q, next, st'))
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (fold : ∀ {p q facts next}, opt.fold.fold_function p i facts true = ok (q, next) →
       BetweenFullTrace runtime program initial p q)
     (clean : CleanupFullTraceLink runtime program initial) :
     BetweenFullTrace runtime program initial p q := by
+  obtain ⟨_, _, run⟩ := run
   unfold opt.fold_one at run
   obtain ⟨⟨_, _⟩, folded, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, put⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
   cases ok_injective saved
-  exact (fold folded).trans (clean selected cleaned)
+  exact (fold folded).trans (clean selected ⟨_, _, cleaned⟩)
 
 private theorem fold_loop_fullTraceRefines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     {run : opt.OptRun} {i : Usize} {rows : RunResult}
     (ran : opt.opt_fold_loop run i = ok rows)
-    (fold : ∀ {p q facts next index}, opt.fold_one p facts index = ok (q, next) →
+    (fold : ∀ {p q facts next index}, (∃ st st', opt.fold_one p facts index st = ok (q, next, st')) →
       BetweenFullTrace runtime program initial p q) :
     BetweenFullTrace runtime program initial run.p (resultProgram rows) := by
   unfold opt.opt_fold_loop at ran
@@ -675,10 +677,10 @@ private theorem fold_loop_fullTraceRefines {World : Type} (runtime : Runtime Wor
   · rintro ⟨_, _⟩ advanced
     simp only [opt.opt_fold_loop.body] at advanced
     split at advanced
-    · obtain ⟨⟨_, _⟩, folded, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+    · obtain ⟨⟨_, _, _⟩, folded, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       cases ok_injective saved
-      exact prior.trans (fold folded)
+      exact prior.trans (fold ⟨_, _, folded⟩)
     · cases ok_injective advanced
 
 private theorem fold_fullTraceRefines {World : Type} (runtime : Runtime World)
@@ -753,6 +755,9 @@ private theorem tco_one_fullTraceRefines {World : Type} (runtime : Runtime World
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {st stats : opt.OptStats}
     (run : opt.tco_one p facts i st = ok (q, next, stats))
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
+    (resume : ∀ {p f g n}, p.functions.val[i.val]? = some f →
+      opt.bsm.resume_known_starts f = ok (n, g) →
+      BetweenFullTrace runtime program initial p (replaceFunction p i g))
     (tco : ∀ {p q facts next n}, opt.tco.tco p i facts = ok (n, q, next) →
       BetweenFullTrace runtime program initial p q)
     (hoist : ∀ {p f g facts next n}, p.functions.val[i.val]? = some f →
@@ -761,20 +766,25 @@ private theorem tco_one_fullTraceRefines {World : Type} (runtime : Runtime World
     (clean : CleanupFullTraceLink runtime program initial) :
     BetweenFullTrace runtime program initial p q := by
   unfold opt.tco_one at run
+  obtain ⟨⟨_, _⟩, readResume, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, resumedFunction⟩, resumed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨selectedResume, rfl⟩ := function_writeback readResume
   obtain ⟨⟨_, middle, _⟩, tail, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, put⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨count, movedFunction, _⟩, moved, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
-  have beforeCleanup := (tco tail).trans (hoist selected moved)
+  have resumeStep : BetweenFullTrace runtime program initial p (replaceFunction p i resumedFunction) :=
+    resume selectedResume resumed
+  have beforeCleanup := resumeStep.trans ((tco tail).trans (hoist selected moved))
   change (if count > 0#u32 then _ else _) = ok (q, next, stats) at run
   split at run
   · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨_, put⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨selected, rfl⟩ := function_writeback (p := replaceFunction middle i movedFunction) read
     cases ok_injective saved
-    exact beforeCleanup.trans (clean selected cleaned)
+    exact beforeCleanup.trans (clean selected ⟨_, _, cleaned⟩)
   · cases ok_injective run
     exact beforeCleanup
 
@@ -812,6 +822,9 @@ private theorem inline_tco_fullTraceRefines {World : Type} (runtime : Runtime Wo
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (inlined : ∀ {before after}, opt.opt_inline before = ok after →
       BetweenFullTrace runtime program initial before.p after.p)
+    (resume : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
+      opt.bsm.resume_known_starts f = ok (n, g) →
+      BetweenFullTrace runtime program initial p (replaceFunction p i g))
     (tco : ∀ {p q facts next index n}, opt.tco.tco p index facts = ok (n, q, next) →
       BetweenFullTrace runtime program initial p q)
     (hoist : ∀ {p f g i facts next n}, p.functions.val[i.val]? = some f →
@@ -829,7 +842,7 @@ private theorem inline_tco_fullTraceRefines {World : Type} (runtime : Runtime Wo
       (bind_eq_ok _ _ _).mp ran
     rw [tco_done_preserves_program done]
     exact (inlined inlineRun).trans (tco_loop_fullTraceRefines runtime program initial loopRun
-      (fun pass => tco_one_fullTraceRefines runtime pass program initial tco hoist clean))
+      (fun pass => tco_one_fullTraceRefines runtime pass program initial resume tco hoist clean))
 
 private abbrev OriginResultFT :=
   alloc.vec.Vec String × alloc.vec.Vec ssa.SsaFunction ×
@@ -925,17 +938,17 @@ private theorem scalar_pre_fullTraceRefines {World : Type} (runtime : Runtime Wo
   obtain ⟨⟨_, _⟩, folded, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
-  obtain ⟨_, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _, _⟩, replaced, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _, _⟩, unboxed, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected', rfl⟩ := function_writeback read
-  obtain ⟨_, final, saved⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, final, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
-  exact (compare compared).trans ((fold folded).trans ((clean selected cleaned).trans
-    ((phis replaced).trans ((unbox unboxed).trans (clean selected' final)))))
+  exact (compare compared).trans ((fold folded).trans ((clean selected ⟨_, _, cleaned⟩).trans
+    ((phis replaced).trans ((unbox unboxed).trans (clean selected' ⟨_, _, final⟩)))))
 
 private theorem scalar_spec_fullTraceRefines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} {i : Usize} (ran : opt.scalar_spec run i = ok out)
@@ -958,9 +971,9 @@ private theorem scalar_spec_fullTraceRefines {World : Type} (runtime : Runtime W
     exact beforeCleanup
   · obtain ⟨⟨_, _⟩, read, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨selected, rfl⟩ := function_writeback read
-    obtain ⟨_, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨⟨_, _⟩, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
-    exact beforeCleanup.trans (clean selected cleaned)
+    exact beforeCleanup.trans (clean selected ⟨_, _, cleaned⟩)
 
 private theorem scalar_post_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {st stats : opt.OptStats}
@@ -983,19 +996,19 @@ private theorem scalar_post_fullTraceRefines {World : Type} (runtime : Runtime W
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
-  obtain ⟨_, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, movedProgram, _⟩, moved, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected', rfl⟩ := function_writeback read
-  obtain ⟨cleanedFunction, cleaned', run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨cleanedFunction, _⟩, cleaned', run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected'', rfl⟩ := function_writeback (p := replaceFunction movedProgram i cleanedFunction) read
   obtain ⟨⟨_, _⟩, sunk, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
-  exact (peephole reduced).trans ((gvn numbered).trans ((clean selected cleaned).trans
-    ((licm moved).trans ((clean selected' cleaned').trans (sink selected'' sunk)))))
+  exact (peephole reduced).trans ((gvn numbered).trans ((clean selected ⟨_, _, cleaned⟩).trans
+    ((licm moved).trans ((clean selected' ⟨_, _, cleaned'⟩).trans (sink selected'' sunk)))))
 
 private theorem return_loop_fullTraceRefines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
@@ -1004,8 +1017,8 @@ private theorem return_loop_fullTraceRefines {World : Type} (runtime : Runtime W
     {noSpec outNoSpec keep : opt.util.BitSet} {selected outSelected : alloc.vec.Vec Usize} {i : Usize}
     (run : opt.opt_end_round_skipping_loop p facts st origin specs noSpec keep selected i =
       ok (q, next, stats, outOrigin, outNoSpec, outSelected))
-    (specReturn : ∀ {p q facts next worker result},
-      opt.specret.spec_return p facts worker = ok (result, q, next) →
+    (specReturn : ∀ {p q facts next worker result st st'},
+      opt.specret.spec_return p facts worker st = ok (result, q, next, st') →
       BetweenFullTrace runtime program initial p q) :
     BetweenFullTrace runtime program initial p q := by
   unfold opt.opt_end_round_skipping_loop at run
@@ -1056,7 +1069,7 @@ private theorem end_round_skipping_fullTraceRefines {World : Type} (runtime : Ru
   · obtain ⟨⟨_, _, _, _, _, _⟩, applied, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     apply beforeReturns.trans (return_loop_fullTraceRefines runtime program initial applied ?_)
-    intro p q facts next worker result checked
+    intro p q facts next worker result st st' checked
     cases result with
     | none =>
       obtain ⟨rfl, _⟩ := spec_return_declined checked
@@ -1100,6 +1113,9 @@ structure PassFullTraceRefinements {World : Type} (runtime : Runtime World)
     BetweenFullTrace runtime program initial p q
   inlineSite : ∀ {p q facts next key} (edit : InlineSite.Production p q facts next key),
     Nonempty (InlineRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)
+  resume : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
+    opt.bsm.resume_known_starts f = ok (n, g) →
+    BetweenFullTrace runtime program initial p (replaceFunction p i g)
   tco : ∀ {p q facts next i n}, opt.tco.tco p i facts = ok (n, q, next) →
     BetweenFullTrace runtime program initial p q
   hoist : ∀ {p f g i facts next n}, p.functions.val[i.val]? = some f →
@@ -1134,7 +1150,7 @@ structure PassFullTraceRefinements {World : Type} (runtime : Runtime World)
   specReturn : ∀ {p q worker result} (edit : Specret.Production p q worker result),
     Nonempty (SpecretRankedLinked runtime (program p) (program q) (initial p) (initial q) edit)
   forward : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
-    opt.rewrite.forward_single_pred_params f = ok (n, g) →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f n g →
     BetweenFullTrace runtime program initial p (replaceFunction p i g)
 
 private theorem selected_after_replacement_ft {p : ssa.SsaProgram} {f : ssa.SsaFunction} {i : Usize}
@@ -1154,7 +1170,7 @@ private theorem finish_one_at_fullTraceRefines {World : Type} (runtime : Runtime
     {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
     (links : PassFullTraceRefinements runtime program initial)
     {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.finish_one f = ok g) :
+    (selected : p.functions.val[i.val]? = some f) (ran : ∃ st st', opt.finish_one f st = ok (g, st')) :
     BetweenFullTrace runtime program initial p (replaceFunction p i g) := by
   obtain ⟨cleaned, forwarded, _, first, middle, last⟩ := finish_one_stages ran
   have forward := links.forward (selected_after_replacement_ft selected cleaned) middle
@@ -1185,7 +1201,7 @@ theorem PassFullTraceRefinements.driver {World : Type} {runtime : Runtime World}
   fold ran := fold_fullTraceRefines runtime ran program initial links.fold links.cleanup
   inlineTco ran := inline_tco_fullTraceRefines runtime ran program initial
     (fun run => inline_fullTraceRefines runtime run program initial links.inlineSite)
-    links.tco links.hoist links.cleanup
+    links.resume links.tco links.hoist links.cleanup
   sroaDualAbi ran := sroa_dualabi_fullTraceRefines runtime ran program initial
     links.sroa links.dualAbi
   scalar := {

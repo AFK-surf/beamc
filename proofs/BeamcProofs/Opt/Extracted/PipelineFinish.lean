@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.PipelineMetadata
 import BeamcProofs.Opt.Extracted.EscapeRefinement
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -12,7 +13,7 @@ open ForwardRewrite (Refines)
 the adjacent arithmetic scheduler that follows the cleanup. Its scheduling proof must preserve side
 exits and their register reads in the surrounding function context. -/
 theorem cleanup_refines {World : Type} (runtime : Runtime World)
-    {input output : ssa.SsaFunction} (run : opt.rewrite.cleanup_then_schedule input = ok output)
+    {input output : ssa.SsaFunction} (run : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo input output)
     (program : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (unreachable : ∀ {f g}, opt.rewrite.remove_unreachable f = ok g →
       Refines runtime (program f) (program g) (initial f) (initial g))
@@ -20,13 +21,15 @@ theorem cleanup_refines {World : Type} (runtime : Runtime World)
       Refines runtime (program f) (program g) (initial f) (initial g))
     (dce : ∀ {f g}, opt.rewrite.dce f = ok g →
       Refines runtime (program f) (program g) (initial f) (initial g))
-    (schedule : ∀ {f g n}, opt.rewrite.schedule_coalesce_adjacent_arith f = ok (n, g) →
+    (schedule : ∀ {f g}, ValidatedSteps.StepOutcome opt.rewrite.schedule_coalesce_adjacent_arith f g →
       Refines runtime (program f) (program g) (initial f) (initial g)) :
     Refines runtime (program input) (program output) (initial input) (initial output) := by
+  obtain ⟨_, _, run⟩ := run
   unfold opt.rewrite.cleanup_then_schedule at run
   obtain ⟨_, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨_, _⟩, scheduled, saved⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _, _⟩, scheduled, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
+  have scheduled := ValidatedSteps.schedule_validated_outcome scheduled
   unfold opt.rewrite.cleanup at cleaned
   obtain ⟨_, first, run⟩ := (bind_eq_ok _ _ _).mp cleaned
   obtain ⟨⟨_, _⟩, joined, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -36,35 +39,36 @@ theorem cleanup_refines {World : Type} (runtime : Runtime World)
     ((dce sweep).trans ((dce finalSweep).trans (schedule scheduled)))))
 
 theorem finish_one_stages {input output : ssa.SsaFunction}
-    (run : opt.finish_one input = ok output) :
+    (run : ∃ st st', opt.finish_one input st = ok (output, st')) :
     ∃ cleaned forwarded count,
-      opt.rewrite.cleanup_then_schedule input = ok cleaned ∧
-      opt.rewrite.forward_single_pred_params cleaned = ok (count, forwarded) ∧
-      opt.rewrite.cleanup_then_schedule forwarded = ok output := by
+      BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo input cleaned ∧
+      BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo cleaned count forwarded ∧
+      BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo forwarded output := by
+  obtain ⟨_, _, run⟩ := run
   unfold opt.finish_one at run
-  obtain ⟨cleaned, first, next⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨count, forwarded⟩, middle, last⟩ := (bind_eq_ok _ _ _).mp next
-  exact ⟨cleaned, forwarded, count, first, middle, last⟩
+  obtain ⟨⟨cleaned, _⟩, first, next⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨count, forwarded, _⟩, middle, last⟩ := (bind_eq_ok _ _ _).mp next
+  exact ⟨cleaned, forwarded, count, ⟨_, _, first⟩, ⟨_, _, middle⟩, ⟨_, _, last⟩⟩
 
 /-- The function context connects each intermediate function to its whole-program
 image. The stage-boundary cleanup (`cleanup_then_schedule`) has a separate link since it
 also runs arithmetic scheduling. -/
 theorem finish_one_refines {World : Type} (runtime : Runtime World)
-    {input output : ssa.SsaFunction} (run : opt.finish_one input = ok output)
+    {input output : ssa.SsaFunction} (run : ∃ st st', opt.finish_one input st = ok (output, st'))
     (program : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
-    (cleanup : ∀ {f g}, opt.rewrite.cleanup_then_schedule f = ok g →
+    (cleanup : ∀ {f g}, BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g →
       Refines runtime (program f) (program g) (initial f) (initial g))
-    (forward : ∀ {f g forwarded unrolled n u r},
+    (forward : ∀ {f g forwarded unrolled n u},
       ForwardRewrite.Forwarding f forwarded n →
       opt.spec.unroll_counted forwarded = ok (u, unrolled) →
-      opt.rewrite.remat_consts unrolled = ok (r, g) →
+      ValidatedSteps.StepOutcome opt.rewrite.remat_consts unrolled g →
       Refines runtime (program f) (program forwarded) (initial f) (initial forwarded) ∧
       Refines runtime (program forwarded) (program unrolled) (initial forwarded) (initial unrolled) ∧
       Refines runtime (program unrolled) (program g) (initial unrolled) (initial g)) :
     Refines runtime (program input) (program output) (initial input) (initial output) := by
   obtain ⟨cleaned, forwarded, _, first, middle, last⟩ := finish_one_stages run
   have pass := ForwardRewrite.semantic_refinement runtime middle (program cleaned)
-    (program forwarded) (initial cleaned) (initial forwarded) (fun {_ _ _ _ _} a b c =>
+    (program forwarded) (initial cleaned) (initial forwarded) (fun {_ _ _ _} a b c =>
       ⟨_, _, _, _, forward a b c⟩)
   exact (cleanup first).trans (pass.trans (cleanup last))
 

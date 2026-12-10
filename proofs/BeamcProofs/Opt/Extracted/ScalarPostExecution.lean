@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.PipelineFunction
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -27,11 +28,11 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   peephole : opt.fold.peephole p fi facts = ok (peeled, peeledFacts)
   gvn : opt.gvn.gvn peeled fi = ok (removed, numbered)
   firstSelected : numbered.functions.val[fi.val]? = some beforeFirst
-  cleanupFirst : opt.rewrite.cleanup_then_schedule beforeFirst = ok firstClean
+  cleanupFirst : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo beforeFirst firstClean
   licm : opt.licm.licm (replaceFunction numbered fi firstClean) fi peeledFacts =
     ok (moved, hoisted, next)
   secondSelected : hoisted.functions.val[fi.val]? = some beforeSecond
-  cleanupSecond : opt.rewrite.cleanup_then_schedule beforeSecond = ok secondClean
+  cleanupSecond : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo beforeSecond secondClean
   sinkSelected : (replaceFunction hoisted fi secondClean).functions.val[fi.val]? = some secondClean
   sink : opt.sink.sink_boxes secondClean = ok (boxes, sunk)
   result : q = replaceFunction (replaceFunction hoisted fi secondClean) fi sunk
@@ -45,12 +46,12 @@ theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Fa
   obtain ⟨⟨removed, numbered⟩, gvn, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨beforeFirst, _⟩, readFirst, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨firstClean, cleanupFirst, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨firstClean, _⟩, cleanupFirst, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨firstSelected, rfl⟩ := function_writeback readFirst
   obtain ⟨⟨moved, hoisted, afterFacts⟩, licm, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨beforeSecond, _⟩, readSecond, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨secondClean, cleanupSecond, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨secondClean, _⟩, cleanupSecond, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨secondSelected, rfl⟩ := function_writeback readSecond
   obtain ⟨⟨beforeSink, _⟩, readSink, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨sinkSelected, rfl⟩ :=
@@ -65,7 +66,7 @@ theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Fa
   obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
   exact ⟨⟨peeled, numbered, hoisted, peeledFacts, beforeFirst, firstClean, beforeSecond,
-    secondClean, sunk, removed, moved, boxes, peephole, gvn, firstSelected, cleanupFirst,
-    licm, secondSelected, cleanupSecond, atClean, sink, rfl⟩⟩
+    secondClean, sunk, removed, moved, boxes, peephole, gvn, firstSelected, ⟨_, _, cleanupFirst⟩,
+    licm, secondSelected, ⟨_, _, cleanupSecond⟩, atClean, sink, rfl⟩⟩
 
 end BeamcProofs.Opt.Extracted.ScalarPost

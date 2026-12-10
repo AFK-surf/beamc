@@ -25,8 +25,8 @@ theorem self_call_sound {instr : ssa.SsaInstr} {worker : ssa.FuncId}
 /-- The production pass leaves both program and facts unchanged when its
 candidate check rejects the worker. -/
 theorem spec_return_rejected {p : ssa.SsaProgram} {fx : opt.facts.Facts} {worker : Usize}
-    (rejected : opt.specret.candidate p worker = ok false) :
-    opt.specret.spec_return p fx worker = ok (none, p, fx) := by
+    (st : opt.OptStats) (rejected : opt.specret.candidate p worker = ok false) :
+    opt.specret.spec_return p fx worker st = ok (none, p, fx, st) := by
   simp [opt.specret.spec_return, rejected, bind_ok]
 
 end BeamcProofs.Opt.Extracted.Specret

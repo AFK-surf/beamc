@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.All12.AeneasFixtureEval
 import BeamcCore.Opt.Funs
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.FullPassSound.EmittedIsaYieldAndMultiPass
 
@@ -115,7 +116,8 @@ theorem multiPass_remove_unreachable_run :
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 theorem multiPass_forward_params_run :
-    opt.rewrite.forward_single_pred_params afterRemoveUnreachableFn = ok (1#u32, afterForwardParamsFn) := by
+    opt.rewrite.forward_single_pred_params afterRemoveUnreachableFn BeamcProofs.Opt.Extracted.ValidatedSteps.offStats =
+      ok (1#u32, afterForwardParamsFn, BeamcProofs.Opt.Extracted.ValidatedSteps.offStats) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 theorem multiPass_merge_blocks_run :

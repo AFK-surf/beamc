@@ -20,7 +20,7 @@ inductive CleanupHistory {initial : ssa.SsaProgram} {facts : opt.facts.Facts} :
   | start : CleanupHistory History.start
   | step {p q : ssa.SsaProgram} {before after : opt.facts.Facts} {fi nextIndex : Usize}
       {prior : History initial facts p before fi} {inBounds : fi.val < p.functions.val.length}
-      {run : opt.fold_one p before fi = ok (q, after)} {advance : fi + 1#usize = ok nextIndex}
+      {run : (∃ st st', opt.fold_one p before fi st = ok (q, after, st'))} {advance : fi + 1#usize = ok nextIndex}
       (earlier : CleanupHistory prior) (row : Row p q fi before after)
       (phases : Cleanup.ScheduledExecution row.beforeCleanup row.cleaned) :
       CleanupHistory (History.step prior inBounds run advance)
@@ -70,7 +70,7 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {fi : Usize},
     History initial.p initial.fx p facts fi →
     fi.val < p.functions.val.length →
-    opt.fold_one p facts fi = ok (q, next) →
+    (∃ st st', opt.fold_one p facts fi st = ok (q, next, st')) →
     ∀ row : Row p q fi facts next, Nonempty (RowChecks row external)
 
 private theorem row_stage {contract : ProgramPassContract}

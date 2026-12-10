@@ -63,13 +63,22 @@ def optimizerInputPremises : List InputPremise := [
   ⟨16, ``BeamcProofs.Opt.FullPassSound.Fold.PeepholeStaticInput.targetVerified,
     "peephole: the peephole output passes verify_code, assumed by its soundness proof (removed by peephole_preserves from row 11)"⟩,
   ⟨17, ``BeamcProofs.Opt.Extracted.Cleanup.StaticInput.rows,
-    "cleanup: the cleanup input function's rows fit in u32 (RowsFit; no runtime source since #912)"⟩
+    "cleanup: the cleanup input function's rows fit in u32 (RowsFit; no runtime source since #912)"⟩,
+  -- Row 18 (M1b): the scheduler step after each stage-boundary cleanup runs through
+  -- `schedule_validated`; with validation on, a validated output is used on the validator's word.
+  ⟨18, ``BeamcProofs.Opt.Extracted.Cleanup.ScheduledInput.validated,
+    "Route B validator soundness (LV3): a scheduler output accepted by opt_verify.validate_same_cfg refines its input (ProductionOptStageR); removed by the LV0–LV3 validator theorem"⟩,
+  -- Row 19 (M1b, 2026-12-10): `bsm::resume_known_starts` runs first in `tco_one` (the OTP xmerl
+  -- whole-program fallback fix). Its preservation is assumed per slot; closing PR: the
+  -- resume_known_starts preservation proof, due 2026-12-17.
+  ⟨19, ``BeamcProofs.Opt.Extracted.InlineTco.RowChecks.resume,
+    "bsm resume_known_starts: dropping a BsStartMatch on a value that is a match context on every execution (ctx_values) preserves the program (spec Prim.eval .bsStartMatch returns a context operand unchanged and never fails), and removing the blocks only their failure edges reached keeps verify_code; removed by its preservation proof"⟩
 ]
 
 /-! The census (`scripts/top-obligations.sh`) reads the row count from the first guard and checks
 it against the rows it parses, so a row written in a form the script does not parse fails the
 census instead of being skipped. -/
-#guard optimizerInputPremises.length = 15
+#guard optimizerInputPremises.length = 17
 #guard (optimizerInputPremises.map (·.field)).eraseDups.length = optimizerInputPremises.length
 #guard (optimizerInputPremises.map (·.row)).eraseDups.length = optimizerInputPremises.length
 

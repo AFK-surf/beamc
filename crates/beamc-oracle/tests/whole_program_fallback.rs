@@ -1,0 +1,74 @@
+//! The optimizer falls back to its input for the *whole program* when a stage boundary fails
+//! the IR contract (`opt::opt_checkpoint`, `opt::opt_result`). These programs must be
+//! optimized, not silently passed through:
+//! * `xmerl_sax_parser_latin1` (OTP 29 xmerl 2.2, the fixture of
+//!   `beamc-driver/tests/fallback_warning_tests.rs`): inlining `parse_pe_reference/2` into
+//!   `parse_doctype_decl/2` left a `BsStartMatch` on a match context whose failure path conses
+//!   the context, which `wf` rejects as an escape (`bsm::resume_known_starts` removes it);
+//! * the W1 bundle (164 modules as one program) and W2 (`unicode_util`);
+//! * when the OTP 29.1.2 shelf cache is present (`$HOME/.cache/shelf/otp-29.1.2`), every OTP
+//!   library compiled as one program.
+
+use beamc_core::beam::{decode_module, BeamProgram};
+use beamc_core::opt;
+use beamc_core::ssa::lift_program;
+use std::path::{Path, PathBuf};
+
+/// `Some(true)` if the program falls back, `None` if it does not load.
+fn falls_back(paths: &[PathBuf]) -> Option<bool> {
+    let mut modules = Vec::new();
+    for p in paths {
+        modules.push(decode_module(&std::fs::read(p).ok()?).ok()?);
+    }
+    let beam = BeamProgram { modules };
+    let ssa = lift_program(&beam).ok()?;
+    let w = beamc_oracle::plan_program(&beam, &ssa);
+    let (_, st) = opt::optimize_program_with_stats(&ssa, &w).ok()?;
+    Some(st.fell_back)
+}
+
+fn here() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+}
+
+#[test]
+fn xmerl_sax_parser_latin1_is_optimized() {
+    let p = here().join("../beamc-driver/tests/fallback_fixtures/xmerl_sax_parser_latin1.beam");
+    assert_eq!(falls_back(&[p]), Some(false));
+}
+
+#[test]
+fn w1_and_w2_are_optimized() {
+    let root = here().join("../..");
+    let list = std::fs::read_to_string(here().join("tests/fixtures/w1.list")).unwrap();
+    let w1: Vec<PathBuf> = list.split_whitespace().map(|l| root.join(l)).collect();
+    assert_eq!(w1.len(), 164);
+    assert_eq!(falls_back(&w1), Some(false), "W1");
+    let w2 = root.join("crates/beamc-driver/tests/e2e_fixtures/l4h/unicode_util.beam");
+    assert_eq!(falls_back(&[w2]), Some(false), "W2");
+}
+
+#[test]
+fn otp_libraries_are_optimized_when_available() {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let lib = Path::new(&home).join(".cache/shelf/otp-29.1.2/erlang/lib");
+    let Ok(rd) = std::fs::read_dir(&lib) else {
+        eprintln!("skipped: no OTP 29.1.2 at {}", lib.display());
+        return;
+    };
+    let mut libs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    libs.sort();
+    let (mut loaded, mut fell) = (0, Vec::new());
+    for l in &libs {
+        let Ok(ebin) = std::fs::read_dir(l.join("ebin")) else { continue };
+        let mut beams: Vec<PathBuf> = ebin.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "beam")).collect();
+        beams.sort();
+        match falls_back(&beams) {
+            Some(true) => fell.push(l.display().to_string()),
+            Some(false) => loaded += 1,
+            None => {}
+        }
+    }
+    eprintln!("OTP libraries optimized: {loaded}, fell back: {fell:?}");
+    assert!(fell.is_empty(), "whole-program fallback on {fell:?}");
+}

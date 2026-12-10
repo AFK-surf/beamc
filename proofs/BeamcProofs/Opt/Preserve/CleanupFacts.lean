@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Preserve.PruneUses
 import BeamcProofs.Opt.Preserve.DceFacts
 import BeamcProofs.Opt.Preserve.ScheduleStep
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 /-
   The production cleanup preserves `VerifiedFacts`.
 
@@ -36,11 +37,15 @@ theorem cleanup_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f) (rows : 
   exact Cleanup.Execution.verified phases h rows
 
 /-- **`opt.rewrite.cleanup_then_schedule` preserves `VerifiedFacts`** (and the row budget). -/
-theorem cleanup_then_schedule_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f)
-    (rows : RowsFit f.blocks.val) (run : opt.rewrite.cleanup_then_schedule f = ok g) :
+theorem cleanup_then_schedule_preserves {f g : ssa.SsaFunction}
+    (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
+    (run : Extracted.ValidatedSteps.CleansTo f g) :
     VerifiedFacts g ∧ RowsFit g.blocks.val := by
   obtain ⟨steps⟩ := Extracted.Cleanup.scheduled_execution run
   obtain ⟨h', rows'⟩ := cleanup_preserves h rows steps.cleanup
-  exact schedule_preserves h' rows' steps.schedule
+  rcases steps.schedule with ⟨_, scheduled⟩ | same | ⟨_, scheduled, _⟩
+  · exact schedule_preserves h' rows' scheduled
+  · rw [same]; exact ⟨h', rows'⟩
+  · exact schedule_preserves h' rows' scheduled
 
 end BeamcProofs.Opt.Preserve

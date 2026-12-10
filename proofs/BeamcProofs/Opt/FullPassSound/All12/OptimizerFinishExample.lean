@@ -17,7 +17,10 @@ private theorem stable_forwarding : FinishForwarding.StaticInput tcoAfterFn := b
     obtain ⟨loops, natural, rest⟩ := (bind_eq_ok _ _ _).mp rest
     obtain ⟨defs, sites, ran⟩ := (bind_eq_ok _ _ _).mp rest
     exact ⟨graph, loops, defs, cfg, natural, sites, ran⟩
-  exact ⟨empty, FinishForwarding.remat_of_run forwardStable empty⟩
+  exact ⟨empty, rematStable⟩
+
+private theorem stableFn : FinishForwarding.Stable tcoAfterFn :=
+  ⟨cleanupCoreStable, scheduleStable, forwardOffStable, stable_forwarding⟩
 
 private theorem stable_slot {f : ssa.SsaFunction}
     (selected : stable.p.functions.val[(0#usize : Usize).val]? = some f) : f = tcoAfterFn := by
@@ -32,7 +35,7 @@ private theorem cursor {p : ssa.SsaProgram} {i : Usize} (run : Finish.Sweep stab
     rcases ih with ⟨rfl, rfl | rfl⟩
     · have function := stable_slot selected
       subst f
-      have unchanged := ok_injective (ran.symm.trans finishOneStable)
+      have unchanged := stableFn.finishes ran
       subst g
       exact ⟨Cleanup.replace_self selected, .inr (UScalar.eq_of_val_eq (add1_ok _ j step))⟩
     · change none = some f at selected
@@ -43,11 +46,11 @@ theorem checked (external : Exports) : Finish.StaticInput stable external := by
   rcases cursor run with ⟨rfl, rfl | rfl⟩
   · have sameFn := stable_slot selected
     subst f
-    have sameClean := ok_injective (first.symm.trans cleanupStable)
+    have sameClean := stableFn.cleans first
     subst cleaned
-    have ⟨sameCount, sameForward⟩ := Prod.mk.inj (ok_injective (forward.symm.trans forwardStable))
+    have ⟨sameCount, sameForward⟩ := stableFn.forwards forward
     subst forwarded
-    have sameResult := ok_injective (last.symm.trans cleanupStable)
+    have sameResult := stableFn.cleans last
     subst g
     have sameCode : CoreToFullSsa.program (Pipeline.replaceFunction stable.p 0#usize tcoAfterFn)
         external = some source := by

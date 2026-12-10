@@ -183,6 +183,70 @@ fn fail_region_clean(f: &SsaFunction, start: usize, stop: usize, vals: &[ValId])
 }
 
 /// Hoist the header starts of function `fi`. Returns the number of hoisted starts.
+/// The operand of a `BsStartMatch` that `is_ctx` proves to be a match context, else `None`.
+fn known_start(instr: &SsaInstr, is_ctx: &[bool]) -> Option<(ValId, ValId)> {
+    match instr {
+        SsaInstr::Prim { op: PrimOp::BsStartMatch, dsts, args, .. } => {
+            if dsts.len() == 1 && args.len() == 1 && (args[0].0 as usize) < is_ctx.len() && is_ctx[args[0].0 as usize] {
+                Some((dsts[0], args[0]))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Drop the `BsStartMatch`es of block `b` whose operand is a match context, recording
+/// `dst -> operand` in `subst`. Returns how many were dropped.
+fn resume_block_starts(f: &mut SsaFunction, b: usize, is_ctx: &[bool], subst: &mut [ValId]) -> u32 {
+    #[allow(clippy::mem_replace_with_default)]
+    let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
+    let mut keep: Vec<SsaInstr> = Vec::with_capacity(old.len());
+    let mut n = 0u32;
+    let mut k = 0;
+    while k < old.len() {
+        match known_start(&old[k], is_ctx) {
+            Some((dst, ctx)) => {
+                subst[dst.0 as usize] = ctx;
+                n += 1;
+            }
+            None => keep.push(old[k].clone()),
+        }
+        k += 1;
+    }
+    f.blocks[b].instrs = keep;
+    n
+}
+
+/// `BsStartMatch(c)` on a value `c` that is a match context on every execution
+/// (`ctx_values`) resumes `c` as it is and never takes its failure edge (spec
+/// `Prim.eval .bsStartMatch`: a context operand returns itself). Such a start is removed and
+/// its result replaced by `c`, so its failure path becomes unreachable.
+///
+/// This arises after inlining: a callee that takes a binary or a match context starts with
+/// `BsStartMatch(Arg)`, and its failure path (`Arg` is not a bitstring) uses `Arg` as an
+/// ordinary term; inlined at a call site that passes a context, that path stays structurally
+/// reachable and would let the context flow into a non-match use (`wf`'s no-escape check),
+/// although it can never run. Returns the number of starts removed.
+pub fn resume_known_starts(f: &mut SsaFunction) -> u32 {
+    let is_ctx = ctx_values(f);
+    let mut subst = rewrite::identity_subst(f.val_types.len());
+    let mut n = 0u32;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        n += resume_block_starts(f, b, &is_ctx, &mut subst);
+        b += 1;
+    }
+    if n > 0 {
+        rewrite::apply_subst(f, &mut subst);
+        // The removed starts' failure edges are gone: drop the blocks only they reached, so
+        // the function stays verified (`verify_code`: every block is dominated by the entry).
+        rewrite::remove_unreachable(f);
+    }
+    n
+}
+
 pub fn hoist_starts(f: &mut SsaFunction, fx: &mut Facts, fi: usize) -> u32 {
     let mut n = 0u32;
     let mut h = 1;
@@ -418,6 +482,78 @@ mod tests {
             functions: vec![f],
             ..SsaProgram::default()
         }
+    }
+
+    /// The shape inlining leaves behind (OTP `xmerl_sax_parser_latin1:parse_doctype_decl/2`
+    /// after inlining `parse_pe_reference/2`): a context `v2` reaches an inlined
+    /// `BsStartMatch(v2)` whose failure path conses `v2` into a list. `wf` rejects the escape;
+    /// the start is an identity on a context, so removing it makes that path unreachable.
+    #[test]
+    fn resume_known_starts_removes_starts_on_contexts() {
+        let start = |dst: u32, arg: u32, fail: u32| SsaInstr::Prim {
+            dsts: vec![ValId(dst)],
+            op: PrimOp::BsStartMatch,
+            args: vec![ValId(arg)],
+            fail: Some(BlockId(fail)),
+        };
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![start(1, 0, 3)],
+                    term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(1)] },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(2)],
+                    instrs: vec![
+                        start(3, 2, 2),
+                        SsaInstr::Prim {
+                            dsts: vec![ValId(4)],
+                            op: PrimOp::BsGetTail,
+                            args: vec![ValId(3)],
+                            fail: None,
+                        },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(4)]),
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![
+                        SsaInstr::ConstNil { dst: ValId(5) },
+                        SsaInstr::MakeCons { dst: ValId(6), head: ValId(2), tail: ValId(5) },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(6)]),
+                },
+                SsaBlock {
+                    id: BlockId(3),
+                    params: vec![],
+                    instrs: vec![],
+                    term: SsaTerm::Return(vec![ValId(0)]),
+                },
+            ],
+            val_types: vec![ValType::Term; 7],
+        };
+        let mut p = make_prog(f);
+        let before = crate::opt::wf::check_program(&p).unwrap_err();
+        assert!(before.message.starts_with("binary match context escapes"), "{}", before.message);
+        assert_eq!(resume_known_starts(&mut p.functions[0]), 1);
+        crate::opt::wf::check_program(&p).unwrap();
+        let b1 = &p.functions[0].blocks[1];
+        assert_eq!(b1.instrs.len(), 1);
+        assert!(matches!(&b1.instrs[0], SsaInstr::Prim { op: PrimOp::BsGetTail, args, .. } if args[0] == ValId(2)));
+        // The entry start (on a parameter, not a context) stays.
+        assert_eq!(p.functions[0].blocks[0].instrs.len(), 1);
+        assert_eq!(resume_known_starts(&mut p.functions[0]), 0);
     }
 
     #[test]

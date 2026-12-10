@@ -12,7 +12,7 @@ theorem threeRounds {start first second last : opt.OptRun}
     (h₀ : opt.scalar_round start 0#u32 = ok first)
     (h₁ : opt.scalar_round first 1#u32 = ok second)
     (h₂ : opt.scalar_round second 2#u32 = ok last) :
-    opt.optimize_program_with_stats_loop start 0#u32 = ok last := by
+    opt.optimize_program_with_verify_loop start 0#u32 = ok last := by
   have count : opt.SCALAR_ROUNDS = 3#u32 := by rw [opt.SCALAR_ROUNDS]
   have inside₀ : (0#u32 : U32) < 3#u32 := by scalar_tac
   have inside₁ : (1#u32 : U32) < 3#u32 := by scalar_tac
@@ -21,9 +21,9 @@ theorem threeRounds {start first second last : opt.OptRun}
   have add₀ : (0#u32 : U32) + 1#u32 = ok 1#u32 := rfl
   have add₁ : (1#u32 : U32) + 1#u32 = ok 2#u32 := rfl
   have add₂ : (2#u32 : U32) + 1#u32 = ok 3#u32 := rfl
-  unfold opt.optimize_program_with_stats_loop
+  unfold opt.optimize_program_with_verify_loop
   rw [loop.eq_1]
-  simp only [opt.optimize_program_with_stats_loop.body, count, ite_eq_left inside₀, h₀, add₀, bind_ok]
+  simp only [opt.optimize_program_with_verify_loop.body, count, ite_eq_left inside₀, h₀, add₀, bind_ok]
   rw [loop.eq_1]
   simp only [ite_eq_left inside₁, h₁, add₁, bind_ok]
   rw [loop.eq_1]
@@ -43,11 +43,15 @@ theorem optimizeProgramOfStages {p q : ssa.SsaProgram} {plan : witness.ProgramWi
     (thirdCheck : opt.opt_checkpoint replaced = ok replaced)
     (prepare : opt.opt_prepare_rounds replaced = ok ready)
     (enabled : opt.rounds_enabled ready = ok true)
-    (rounds : opt.optimize_program_with_stats_loop ready 0#u32 = ok last)
-    (finish : opt.opt_finish last p plan = ok (q, stats)) :
+    (rounds : opt.optimize_program_with_verify_loop ready 0#u32 = ok last)
+    (finish : opt.opt_finish last p plan = ok (q, stats))
+    (off : started.st.opt_verify_on = false := by rfl) :
     opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) := by
-  simp only [opt.optimize_program_with_stats, opt.opt_begin, checkInput, bind_ok,
-    core.result.Result.Insts.CoreOpsTry.branch, begin, fold, firstCheck,
+  have same : ({ started with st := { started.st with opt_verify_on := false } } : opt.OptRun) =
+      started := by
+    rw [← off]
+  simp only [opt.optimize_program_with_stats, opt.optimize_program_with_verify, opt.opt_begin,
+    checkInput, bind_ok, core.result.Result.Insts.CoreOpsTry.branch, begin, same, fold, firstCheck,
     inlineTco, secondCheck, sroaDualAbi, thirdCheck, prepare, enabled, ite_true, rounds, finish]
 
 theorem checkpointOfCheck {run : opt.OptRun}

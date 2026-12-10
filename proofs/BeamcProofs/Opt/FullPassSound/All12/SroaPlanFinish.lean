@@ -11,10 +11,19 @@ open scoped BeamcProofs.Opt.FullPassSound.SroaPlanExample
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Opt.Extracted
 
-theorem cleanup_wrapper : opt.rewrite.cleanup_then_schedule wrapper = ok wrapper := by
+theorem cleanup_wrapper : opt.rewrite.cleanup_then_schedule wrapper effects = ok (wrapper, effects) := by
   replay_sroa_example
 
-theorem forward_wrapper : opt.rewrite.forward_single_pred_params wrapper = ok (0#u32, wrapper) := by
+theorem forward_wrapper : opt.rewrite.forward_single_pred_params wrapper effects = ok (0#u32, wrapper, effects) := by
+  replay_sroa_example
+
+theorem core_cleanup_wrapper : opt.rewrite.cleanup wrapper = ok wrapper := by
+  replay_sroa_example
+
+theorem schedule_wrapper : opt.rewrite.schedule_coalesce_adjacent_arith wrapper = ok (0#u32, wrapper) := by
+  replay_sroa_example
+
+theorem remat_wrapper : opt.rewrite.remat_consts wrapper = ok (0#u32, wrapper) := by
   replay_sroa_example
 
 theorem unroll_scan_wrapper : (do
@@ -25,10 +34,19 @@ theorem unroll_scan_wrapper : (do
       ok (alloc.vec.Vec.new _) := by
   replay_sroa_example
 
-theorem cleanup_worker : opt.rewrite.cleanup_then_schedule worker = ok worker := by
+theorem cleanup_worker : opt.rewrite.cleanup_then_schedule worker effects = ok (worker, effects) := by
   replay_sroa_example
 
-theorem forward_worker : opt.rewrite.forward_single_pred_params worker = ok (0#u32, worker) := by
+theorem forward_worker : opt.rewrite.forward_single_pred_params worker effects = ok (0#u32, worker, effects) := by
+  replay_sroa_example
+
+theorem core_cleanup_worker : opt.rewrite.cleanup worker = ok worker := by
+  replay_sroa_example
+
+theorem schedule_worker : opt.rewrite.schedule_coalesce_adjacent_arith worker = ok (0#u32, worker) := by
+  replay_sroa_example
+
+theorem remat_worker : opt.rewrite.remat_consts worker = ok (0#u32, worker) := by
   replay_sroa_example
 
 theorem unroll_scan_worker : (do

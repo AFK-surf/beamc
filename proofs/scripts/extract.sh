@@ -205,6 +205,7 @@ slice_starts() {
       echo "crate::opt::sroa::sroa"
       echo "crate::opt::sroa::sroa_phis"
       echo "crate::opt::bsm::hoist_starts"
+      echo "crate::opt::bsm::resume_known_starts"
       echo "crate::opt::unbox::unbox"
       echo "crate::opt::spec::spec_loops"
       echo "crate::opt::spec::unroll_counted"
@@ -279,7 +280,7 @@ extract_opt_stages() {
   while IFS= read -r entry; do args+=(--start-from "$entry"); done < <(slice_starts opt-stages)
   for leaf in fold::fold_function fold::canon_cmps fold::local_fixpoint fold::peephole \
     rewrite::cleanup rewrite::cleanup_then_schedule rewrite::forward_single_pred_params inline::inline_site tco::tco \
-    bsm::hoist_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
+    bsm::hoist_starts bsm::resume_known_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
     unbox::unbox spec::spec_loops gvn::gvn licm::licm sink::sink_boxes specret::spec_return \
     escape::apply escape::sanitize_flags inline::resolve; do
     args+=(--opaque "crate::opt::$leaf")

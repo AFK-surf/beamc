@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.PipelineMetadata
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -55,29 +56,33 @@ function back in the slot selected by the driver. -/
 abbrev CleanupLink {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop :=
   ∀ {p i f g}, p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup_then_schedule f = ok g →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g →
     Between runtime program initial p (replaceFunction p i g)
 
 theorem fold_one_refines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize}
-    (run : opt.fold_one p facts i = ok (q, next))
+    (run : ∃ st st', opt.fold_one p facts i st = ok (q, next, st'))
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (fold : ∀ {p q facts next}, opt.fold.fold_function p i facts true = ok (q, next) →
       Between runtime program initial p q)
     (clean : CleanupLink runtime program initial) :
     Between runtime program initial p q := by
+  obtain ⟨st, st', run⟩ := run
   unfold opt.fold_one at run
   obtain ⟨⟨_, _⟩, folded, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, put⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
   cases ok_injective saved
-  exact (fold folded).trans (clean selected cleaned)
+  exact (fold folded).trans (clean selected ⟨_, _, cleaned⟩)
 
 theorem tco_one_refines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {st stats : opt.OptStats}
     (run : opt.tco_one p facts i st = ok (q, next, stats))
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
+    (resume : ∀ {p f g n}, p.functions.val[i.val]? = some f →
+      opt.bsm.resume_known_starts f = ok (n, g) →
+      Between runtime program initial p (replaceFunction p i g))
     (tco : ∀ {p q facts next n}, opt.tco.tco p i facts = ok (n, q, next) →
       Between runtime program initial p q)
     (hoist : ∀ {p f g facts next n}, p.functions.val[i.val]? = some f →
@@ -86,20 +91,25 @@ theorem tco_one_refines {World : Type} (runtime : Runtime World)
     (clean : CleanupLink runtime program initial) :
     Between runtime program initial p q := by
   unfold opt.tco_one at run
+  obtain ⟨⟨_, _⟩, readResume, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, resumedFunction⟩, resumed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨selectedResume, rfl⟩ := function_writeback readResume
   obtain ⟨⟨_, middle, _⟩, tail, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, put⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨count, movedFunction, _⟩, moved, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
-  have beforeCleanup := (tco tail).trans (hoist selected moved)
+  have resumeStep : Between runtime program initial p (replaceFunction p i resumedFunction) :=
+    resume selectedResume resumed
+  have beforeCleanup := resumeStep.trans ((tco tail).trans (hoist selected moved))
   change (if count > 0#u32 then _ else _) = ok (q, next, stats) at run
   split at run
   · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨_, put⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨selected, rfl⟩ := function_writeback (p := replaceFunction middle i movedFunction) read
     cases ok_injective saved
-    exact beforeCleanup.trans (clean selected cleaned)
+    exact beforeCleanup.trans (clean selected ⟨_, _, cleaned⟩)
   · cases ok_injective run
     exact beforeCleanup
 

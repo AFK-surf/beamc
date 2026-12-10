@@ -141,7 +141,7 @@ certificate supplies operand/shadow, continuation and retained-code
 correspondence. Runtime charges in the discarded attempt are erased. -/
 theorem semantic_refinement (runtime : Runtime World)
     {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
-    (run : opt.specret.spec_return p facts wi = Aeneas.Std.Result.ok (some si, q, updated))
+    {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = Aeneas.Std.Result.ok (some si, q, updated, st'))
     (source target : Program) (s₀ t₀ : State World)
     (related : State World → State World → Prop) (entry : related s₀ t₀)
     (cover : ∀ out : Production p q wi si, ∀ s t,

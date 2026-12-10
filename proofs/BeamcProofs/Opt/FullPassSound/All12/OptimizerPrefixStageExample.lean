@@ -23,7 +23,10 @@ theorem fixture_states_of_runs {plan : witness.ProgramWitness}
   have started : opt.opt_begin tcoBeforeProg plan = ok (.Ok begun) := by
     simp only [opt.opt_begin, checkInput, bind_ok,
       core.result.Result.Insts.CoreOpsTry.branch, beginRun]
-  have atBegin := core.result.Result.Ok.inj (ok_injective (execution.beginRun.symm.trans started))
+  have atStarted := core.result.Result.Ok.inj (ok_injective (execution.beginRun.symm.trans started))
+  have atBegin : execution.begun = begun := by
+    rw [execution.startFold, atStarted]
+    rfl
   have atFold : execution.folded = folded := by
     have ran := execution.foldRun
     rw [atBegin, foldEval] at ran

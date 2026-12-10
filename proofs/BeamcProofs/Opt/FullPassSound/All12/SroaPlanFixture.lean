@@ -80,6 +80,12 @@ def effects : opt.OptStats where
   spec_returns := 0#u32
   boxes_sunk := 0#u32
   fell_back := false
+  opt_verify_on := false
+  opt_verify_validated := 0#u32
+  opt_verify_rejected := 0#u32
+  opt_verify_reject_fn := 0#u32
+  opt_verify_reject_pass := 0#u8
+  opt_verify_reject_code := 0#u8
 
 def begun : opt.OptRun :=
   { p := input

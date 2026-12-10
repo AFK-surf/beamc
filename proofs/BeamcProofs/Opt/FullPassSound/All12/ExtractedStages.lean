@@ -22,6 +22,7 @@ import BeamcProofs.Opt.Extracted.LocalFixpointRefinement
 import BeamcProofs.Opt.Extracted.RemoveUnreachable
 import BeamcProofs.Opt.Extracted.MergeBlocks
 import BeamcProofs.Opt.Extracted.UnrollSimulation
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -418,7 +419,7 @@ theorem ProductionOptStage.ofDualAbiRedirect {contract : ProgramPassContract}
 `ProductionOptStage`. -/
 theorem ProductionOptStage.ofSpecret {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
-    (run : opt.specret.spec_return p facts wi = ok (some si, q, updated))
+    {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = ok (some si, q, updated, st'))
     {source target : FullSsa.Program}
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
@@ -706,17 +707,17 @@ theorem ProductionOptStage.ofLocalFixpoint (contract : ProgramPassContract)
 three-phase refinement into a `ProductionOptStage`. -/
 theorem ProductionOptStage.ofForwardRewrite {contract : ProgramPassContract}
     {input output : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params input = ok (count, output))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo input count output)
     {source target : FullSsa.Program}
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall) (process : Process World) {t s : Point},
         call.ValidFor source → call.entry target = some t → call.entry source = some s →
-        ∀ {forwarded unrolled n u r},
+        ∀ {forwarded unrolled n u},
           ForwardRewrite.Forwarding input forwarded n →
           opt.spec.unroll_counted forwarded = ok (u, unrolled) →
-          opt.rewrite.remat_consts unrolled = ok (r, output) →
+          BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts unrolled output →
           ∃ p q mid₁ mid₂,
             ForwardRewrite.Refines runtime source p (State.initial s process call.args) mid₁ ∧
             ForwardRewrite.Refines runtime p q mid₁ mid₂ ∧
@@ -758,7 +759,7 @@ theorem ProductionOptStage.ofRemoveUnreachable {contract : ProgramPassContract}
 (`UnrollSimulation.forward_rewrite_refines`) into a `ProductionOptStage`. -/
 theorem ProductionOptStage.ofUnrollCounted {contract : ProgramPassContract}
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → FullSsa.Program)
     (boundary : StageBoundary (code before) (code after))
     (integer : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
@@ -774,7 +775,7 @@ theorem ProductionOptStage.ofUnrollCounted {contract : ProgramPassContract}
           initial after = State.initial t process call.args ∧
           (∀ {f n}, ForwardRewrite.Forwarding before f n →
             ForwardRewrite.Refines runtime (code before) (code f) (initial before) (initial f)) ∧
-          (∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
+          (∀ {f}, BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts f after →
             ForwardRewrite.Refines runtime (code f) (code after) (initial f) (initial after)) ∧
           (∀ {f g n}, ForwardRewrite.Forwarding before f n →
             ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
@@ -1026,7 +1027,7 @@ theorem ProductionOptStage.ofInlineResolveWithProgress {contract : ProgramPassCo
 `StageProgress.preemption` via `MatchProgress`. -/
 theorem ProductionOptStage.ofSpecretWithProgress {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
-    (run : opt.specret.spec_return p facts wi = ok (some si, q, updated))
+    {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = ok (some si, q, updated, st'))
     {source target : FullSsa.Program}
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
@@ -1374,7 +1375,7 @@ via `specretSite_progress`, requiring only a local stutter rank decrease at
 `attempt`/`fallback` and progress at `retained`. -/
 theorem ProductionOptStage.ofSpecretAuto {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
-    (run : opt.specret.spec_return p facts wi = ok (some si, q, updated))
+    {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = ok (some si, q, updated, st'))
     {source target : FullSsa.Program}
     (boundary : StageBoundary source target)
     (links : ∀ {World : Type} (runtime : Runtime World),
@@ -1636,7 +1637,7 @@ via `specretSite_progress` AND discharges `PreemptionCertificate` automatically
 via `preemption_of_core_lowering`. -/
 theorem ProductionOptStage.ofSpecretClosed {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
-    (run : opt.specret.spec_return p facts wi = ok (some si, q, updated))
+    {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = ok (some si, q, updated, st'))
     {external : Exports} {source target : FullSsa.Program}
     (targetLowered : CoreToFullSsa.program q external = some target)
     (boundary : StageBoundary source target)
@@ -1724,7 +1725,7 @@ theorem ProductionOptStage.ofSinkClosed {contract : ProgramPassContract}
 lifts a `PairedStepProgress` witness directly via `StageProgress.ofCoreLoweringPaired`. -/
 theorem ProductionOptStage.ofForwardRewriteClosed {contract : ProgramPassContract}
     {input output : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params input = ok (count, output))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo input count output)
     {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
     (targetLowered : CoreToFullSsa.program targetCore external = some target)
     (boundary : StageBoundary source target)
@@ -1732,10 +1733,10 @@ theorem ProductionOptStage.ofForwardRewriteClosed {contract : ProgramPassContrac
       contract runtime → source.RuntimeLinked runtime →
       ∀ (call : ExportedCall) (process : Process World) {t s : Point},
         call.ValidFor source → call.entry target = some t → call.entry source = some s →
-        (∀ {forwarded unrolled n u r},
+        (∀ {forwarded unrolled n u},
           ForwardRewrite.Forwarding input forwarded n →
           opt.spec.unroll_counted forwarded = ok (u, unrolled) →
-          opt.rewrite.remat_consts unrolled = ok (r, output) →
+          BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts unrolled output →
           ∃ p q mid₁ mid₂,
             ForwardRewrite.Refines runtime source p (State.initial s process call.args) mid₁ ∧
             ForwardRewrite.Refines runtime p q mid₁ mid₂ ∧
@@ -2103,7 +2104,7 @@ constructor: discharges `PreemptionCertificate` automatically via
 `preemption_of_core_lowering`. -/
 theorem ProductionOptStage.ofUnrollCountedClosed {contract : ProgramPassContract}
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → FullSsa.Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
     (targetLowered : CoreToFullSsa.program targetCore external = some (code after))
@@ -2122,7 +2123,7 @@ theorem ProductionOptStage.ofUnrollCountedClosed {contract : ProgramPassContract
           initial after = State.initial t process call.args ∧
           (∀ {f n}, ForwardRewrite.Forwarding before f n →
             ForwardRewrite.Refines runtime (code before) (code f) (initial before) (initial f)) ∧
-          (∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
+          (∀ {f}, BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts f after →
             ForwardRewrite.Refines runtime (code f) (code after) (initial f) (initial after)) ∧
           (∀ {f g n}, ForwardRewrite.Forwarding before f n →
             ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →

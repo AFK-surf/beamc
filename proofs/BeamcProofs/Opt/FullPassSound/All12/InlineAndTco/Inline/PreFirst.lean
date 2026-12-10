@@ -2,11 +2,21 @@ import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.Inline.PreFold
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.Inline.PreFoldCleanup
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.Inline.PreCleanup
 import BeamcProofs.Opt.Extracted.KernelEvalHelpers
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.FullPassSound.InlineAndTco.Inline
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.KernelEval (k_vec_idx_mut0)
+
+theorem cleanupFirst {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.rewrite.cleanup_then_schedule inlinedMain st = ok (inlineMainAfterFn, st) :=
+  BeamcProofs.Opt.Extracted.ValidatedSteps.cleanup_then_schedule_off off cleanupCoreFirst scheduleCollapsed
+
+theorem cleanupCollapsed {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.rewrite.cleanup_then_schedule inlineMainAfterFn st = ok (inlineMainAfterFn, st) :=
+  BeamcProofs.Opt.Extracted.ValidatedSteps.cleanup_then_schedule_off off cleanupCoreCollapsed
+    scheduleCollapsed
 
 /-- The first visit to the caller collapses the inlined return join. -/
 theorem preFirst :
@@ -31,7 +41,7 @@ theorem preFirst :
     (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
       prepared.p.functions 0#usize) _ = _
   rw [selectInlined, bind_ok]
-  change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule inlinedMain) _ = _
+  change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule inlinedMain _) _ = _
   rw [cleanupFirst, bind_ok]
   change Aeneas.Std.bind (opt.sroa.sroa_phis collapsed.p 0#usize collapsed.fx) _ = _
   rw [noPhisFirst, bind_ok]
@@ -39,8 +49,8 @@ theorem preFirst :
   rw [addPhis, bind_ok, noUnboxFirst, bind_ok]
   change Aeneas.Std.bind (prepared.st.unboxed + 0#u32) _ = _
   rw [addUnboxed, bind_ok, selectCollapsed, bind_ok]
-  change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule inlineMainAfterFn) _ = _
+  change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule inlineMainAfterFn _) _ = _
   rw [cleanupCollapsed, bind_ok]
-  rfl
+  all_goals rfl
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.Inline

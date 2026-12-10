@@ -11,7 +11,7 @@ open ProgramSimulation (PairedReachable)
 
 set_option maxHeartbeats 2000000 in
 theorem spec_return_declined {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {worker : Usize}
-    (ran : opt.specret.spec_return p facts worker = ok (none, q, next)) :
+    {st st' : opt.OptStats} (ran : opt.specret.spec_return p facts worker st = ok (none, q, next, st')) :
     q = p ∧ next = facts := by
   simp only [opt.specret.spec_return, lift, bind_ok] at ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -32,8 +32,8 @@ private theorem return_loop_refines {World : Type} (runtime : Runtime World)
     {noSpec outNoSpec keep : opt.util.BitSet} {selected outSelected : alloc.vec.Vec Usize} {i : Usize}
     (run : opt.opt_end_round_skipping_loop p facts st origin specs noSpec keep selected i =
       ok (q, next, stats, outOrigin, outNoSpec, outSelected))
-    (specReturn : ∀ {p q facts next worker result},
-      opt.specret.spec_return p facts worker = ok (result, q, next) →
+    (specReturn : ∀ {p q facts next worker result st st'},
+      opt.specret.spec_return p facts worker st = ok (result, q, next, st') →
       Between runtime program initial p q) :
     Between runtime program initial p q := by
   unfold opt.opt_end_round_skipping_loop at run
@@ -90,7 +90,7 @@ theorem end_round_skipping_refines {World : Type} (runtime : Runtime World)
   · obtain ⟨⟨_, _, _, _, _, _⟩, applied, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     apply beforeReturns.trans (return_loop_refines runtime program initial applied ?_)
-    intro p q facts next worker result checked
+    intro p q facts next worker result st st' checked
     cases result with
     | none =>
       obtain ⟨rfl, _⟩ := spec_return_declined checked

@@ -56,7 +56,58 @@ pub fn check_program_globals(p: &SsaProgram) -> Result<(), CompileError> {
         }
         return Err(err("exported function must use the Boxed ABI", fid.0));
     }
+    // Every BIF call names its module / function by an index into the atom table.
+    let n = p.atom_table.len();
+    let mut g = 0;
+    while g < p.functions.len() {
+        if !function_atoms_below(&p.functions[g], n) {
+            return Err(err("BIF atom index out of range", g as u32));
+        }
+        g += 1;
+    }
     Ok(())
+}
+
+fn atoms_below(mod_atom: u32, fun_atom: u32, n: usize) -> bool {
+    (mod_atom as usize) < n && (fun_atom as usize) < n
+}
+
+fn instr_atoms_below(i: &SsaInstr, n: usize) -> bool {
+    match i {
+        SsaInstr::CallBif { mod_atom, fun_atom, .. } => atoms_below(*mod_atom, *fun_atom, n),
+        SsaInstr::Prim { op: PrimOp::Bif { mod_atom, fun_atom, .. }, .. } => {
+            atoms_below(*mod_atom, *fun_atom, n)
+        }
+        _ => true,
+    }
+}
+
+fn term_atoms_below(t: &SsaTerm, n: usize) -> bool {
+    match t {
+        SsaTerm::TailCallBif { mod_atom, fun_atom, .. } => atoms_below(*mod_atom, *fun_atom, n),
+        _ => true,
+    }
+}
+
+fn block_atoms_below(b: &crate::ssa::SsaBlock, n: usize) -> bool {
+    let mut ok = term_atoms_below(&b.term, n);
+    let mut k = 0;
+    while ok && k < b.instrs.len() {
+        ok = instr_atoms_below(&b.instrs[k], n);
+        k += 1;
+    }
+    ok
+}
+
+/// Every `CallBif` / `TailCallBif` / `PrimOp::Bif` atom index of `f` is below `n`.
+fn function_atoms_below(f: &SsaFunction, n: usize) -> bool {
+    let mut ok = true;
+    let mut b = 0;
+    while ok && b < f.blocks.len() {
+        ok = block_atoms_below(&f.blocks[b], n);
+        b += 1;
+    }
+    ok
 }
 
 fn boxed_export(p: &SsaProgram, fid: FuncId) -> bool {
@@ -211,6 +262,126 @@ impl<'a> Ctx<'a> {
 
     fn int_like(self, t: ValType) -> bool {
         t == ValType::Term || t == ValType::I64
+    }
+
+    /// Exactly one result, of type `t`.
+    fn one_result(self, dsts: &[ValId], t: ValType) -> Result<(), CompileError> {
+        if dsts.len() != 1 {
+            return Err(err("Prim result count mismatch", self.fid));
+        }
+        self.want_type(dsts[0], t, "Prim result type mismatch")
+    }
+
+    /// Exactly one result, a truth value: `Bool`, or `Term` (the atoms `true` / `false`), as
+    /// for `Cmp`.
+    fn one_truth(self, dsts: &[ValId]) -> Result<(), CompileError> {
+        if dsts.len() != 1 {
+            return Err(err("Prim result count mismatch", self.fid));
+        }
+        let t = self.ty(dsts[0])?;
+        if t != ValType::Bool && t != ValType::Term {
+            return Err(err("comparison result must be Bool or Term", self.fid));
+        }
+        Ok(())
+    }
+
+    /// A guard's result: none (the guard is evaluated for nothing; kept as before, see the
+    /// `resultless_guards` test), or one truth value.
+    fn guard_result(self, dsts: &[ValId]) -> Result<(), CompileError> {
+        if dsts.is_empty() {
+            Ok(())
+        } else {
+            self.one_truth(dsts)
+        }
+    }
+
+    /// Exactly `n` results, all `Term`.
+    fn terms(self, dsts: &[ValId], n: usize) -> Result<(), CompileError> {
+        if dsts.len() != n {
+            return Err(err("Prim result count mismatch", self.fid));
+        }
+        self.want_all(dsts, ValType::Term)
+    }
+
+    /// The result count and types of every `PrimOp` not handled by the arity-checking arms of
+    /// `instr` (fact-producing and bitwise BIFs, `IntBitOp`). One arm per operation, no
+    /// fallback: the kind of value each produces is that of the spec's `Prim.eval`
+    /// (`Spec/FullPrim.lean`: `.f64` -> `F64`, `.i64` -> `I64`, a truth value -> `Bool` or
+    /// `Term`, any other term -> `Term`) and of the register class the backend gives the
+    /// destination.
+    fn prim_results(self, op: &PrimOp, dsts: &[ValId], args: &[ValId]) -> Result<(), CompileError> {
+        match op {
+            // Guards / tests -> a truth value.
+            PrimOp::TypeTest(_)
+            | PrimOp::IsFunctionArity
+            | PrimOp::TestArity(_)
+            | PrimOp::IsTaggedTuple { .. }
+            | PrimOp::IsNativeRecord(_)
+            | PrimOp::IsRecordAccessible
+            | PrimOp::Cmp(_)
+            | PrimOp::HasMapFields
+            | PrimOp::FloatCmp(_)
+            | PrimOp::BsTestTail { .. }
+            | PrimOp::BsTestUnit { .. }
+            | PrimOp::BsEnsureAtLeast { .. }
+            | PrimOp::BsEnsureExactly { .. }
+            | PrimOp::BsMatchString { .. }
+            | PrimOp::BsEqual { .. } => self.guard_result(dsts),
+            // Data, exceptions, binaries, BIFs -> one term.
+            PrimOp::TupleSetElement { .. }
+            | PrimOp::UpdateRecord { .. }
+            | PrimOp::MapPutAssoc
+            | PrimOp::MapPutExact
+            | PrimOp::PutRecord { .. }
+            | PrimOp::GetRecordField { .. }
+            | PrimOp::CatchValue
+            | PrimOp::BuildStacktrace
+            | PrimOp::RawRaise
+            | PrimOp::FloatBox
+            | PrimOp::FloatTrunc { .. }
+            | PrimOp::Bif { .. }
+            | PrimOp::RecvMarkerReserve
+            | PrimOp::BsStartMatch
+            | PrimOp::BsGetPosition
+            | PrimOp::BsGetTail
+            | PrimOp::BsGet { .. }
+            | PrimOp::BsInitWritable
+            | PrimOp::BsCreateBin { .. } => self.terms(dsts, 1),
+            // One value per key.
+            PrimOp::MapGetElements => {
+                if args.is_empty() {
+                    return Err(err("MapGetElements without a map operand", self.fid));
+                }
+                self.terms(dsts, args.len() - 1)
+            }
+            PrimOp::GetRecordElements { keys } => self.terms(dsts, keys.len()),
+            PrimOp::GetException => self.terms(dsts, 3),
+            // Unboxed floats.
+            PrimOp::FloatFromTerm
+            | PrimOp::FloatUnbox
+            | PrimOp::FloatArith(_)
+            | PrimOp::FloatArithUnchecked(_) => self.one_result(dsts, ValType::F64),
+            PrimOp::IntBitOp(_) => self.one_result(dsts, ValType::I64),
+            // No result.
+            PrimOp::ReRaise
+            | PrimOp::Raise { .. }
+            | PrimOp::CheckTimeout
+            | PrimOp::RecvNext
+            | PrimOp::RecvTimeout
+            | PrimOp::RecvMarkerBind
+            | PrimOp::RecvMarkerUse
+            | PrimOp::RecvMarkerClear
+            | PrimOp::BsSetPosition
+            | PrimOp::BsSkip { .. } => self.terms(dsts, 0),
+            // `[mod, fun, arity]` -> a truth value; the legacy marker `[]` -> nothing.
+            PrimOp::NifStart => {
+                if args.is_empty() {
+                    self.terms(dsts, 0)
+                } else {
+                    self.one_truth(dsts)
+                }
+            }
+        }
     }
 
     fn instr(self, i: &SsaInstr) -> Result<(), CompileError> {
@@ -393,15 +564,6 @@ impl<'a> Ctx<'a> {
                         }
                         self.want_all(args, ValType::Term)?;
                     }
-                    PrimOp::TypeTest(_) | PrimOp::Cmp(_) if dsts.len() == 1 => {
-                        let t = self.ty(dsts[0])?;
-                        if t != ValType::Bool && t != ValType::Term {
-                            return Err(err("comparison result must be Bool or Term", self.fid));
-                        }
-                    }
-                    PrimOp::FloatBox | PrimOp::BsGet { .. } if dsts.len() == 1 => {
-                        self.want(dsts[0], ValType::Term)?;
-                    }
                     PrimOp::IntBitOp(bop) => {
                         if fail.is_some() {
                             return Err(err("IntBitOp cannot have a fail edge", self.fid));
@@ -427,7 +589,7 @@ impl<'a> Ctx<'a> {
                         }
                         self.want_all(args, ValType::I64)?;
                     }
-                    _ => {}
+                    _ => self.prim_results(op, dsts, args)?,
                 }
             }
         }
@@ -551,6 +713,19 @@ fn all_call_args_match(
     } else {
         Err(err("value id out of range", fid))
     }
+}
+
+/// The per-row check of `check_function` for one instruction of `f` (function index `fid` of
+/// `p`): operand / result types and counts, side-exit targets, literal and callee ranges.
+/// Exactly what `check_function` applies to every instruction (no dominance, no
+/// definition-uniqueness: those are whole-function properties).
+pub fn check_row(p: &SsaProgram, f: &SsaFunction, fid: u32, i: &SsaInstr) -> Result<(), CompileError> {
+    (Ctx { p, f, fid }).instr(i)
+}
+
+/// `check_row` for a terminator.
+pub fn check_term_row(p: &SsaProgram, f: &SsaFunction, fid: u32, t: &SsaTerm) -> Result<(), CompileError> {
+    (Ctx { p, f, fid }).term(t)
 }
 
 pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
@@ -828,6 +1003,13 @@ mod tests {
     use crate::ssa::{BsKind, CmpOp, SsaBlock, TypeTest};
     use alloc::vec;
 
+    #[test]
+    fn bif_atoms_must_be_below_the_atom_table() {
+        let bif = |m: u32| PrimOp::Bif { bif: crate::ssa::InlineBif::Element, mod_atom: m, fun_atom: 0 };
+        assert!(check_prim(bif(0), &[ValType::Term, ValType::Term], &[ValType::Term]).is_ok());
+        assert!(check_prim(bif(1), &[ValType::Term, ValType::Term], &[ValType::Term]).is_err());
+    }
+
     fn check_prim(op: PrimOp, args: &[ValType], results: &[ValType]) -> Result<(), CompileError> {
         let params: Vec<_> = (0..args.len()).map(|i| ValId(i as u32)).collect();
         let dsts = (args.len()..args.len() + results.len())
@@ -856,6 +1038,7 @@ mod tests {
         };
         check_program(&SsaProgram {
             functions: vec![f],
+            atom_table: vec![String::from("erlang")],
             ..SsaProgram::default()
         })
     }
@@ -930,6 +1113,75 @@ mod tests {
             assert!(check_prim(op.clone(), args, &[ValType::Term]).is_ok());
             assert!(check_prim(op, args, &[ValType::I64]).is_err());
         }
+    }
+
+    #[test]
+    fn every_prim_op_has_its_result_types() {
+        let t = ValType::Term;
+        let f = ValType::F64;
+        let b = ValType::Bool;
+        let i = ValType::I64;
+        // (op, args, accepted results, rejected results)
+        type Case = (PrimOp, Vec<ValType>, Vec<Vec<ValType>>, Vec<Vec<ValType>>);
+        let cases: Vec<Case> = vec![
+            (PrimOp::FloatArith(crate::ssa::FloatOp::Add), vec![f, f], vec![vec![f]], vec![vec![i], vec![t], vec![]]),
+            (PrimOp::FloatArithUnchecked(crate::ssa::FloatOp::Mul), vec![f, f], vec![vec![f]], vec![vec![i], vec![f, f]]),
+            (PrimOp::FloatUnbox, vec![t], vec![vec![f]], vec![vec![t], vec![i]]),
+            (PrimOp::FloatFromTerm, vec![t], vec![vec![f]], vec![vec![t]]),
+            (PrimOp::FloatCmp(CmpOp::Lt), vec![f, f], vec![vec![b], vec![t]], vec![vec![f], vec![i]]),
+            (PrimOp::FloatTrunc { mod_atom: 0, fun_atom: 0 }, vec![f], vec![vec![t]], vec![vec![i], vec![f]]),
+            (PrimOp::TupleSetElement { idx: 0 }, vec![t, t], vec![vec![t]], vec![vec![f], vec![]]),
+            (PrimOp::MapPutAssoc, vec![t, t, t], vec![vec![t]], vec![vec![b]]),
+            (PrimOp::MapGetElements, vec![t, t, t], vec![vec![t, t]], vec![vec![t], vec![t, f]]),
+            (PrimOp::GetRecordElements { keys: vec![1, 2] }, vec![t], vec![vec![t, t]], vec![vec![t]]),
+            (PrimOp::GetRecordField { record: None, field: 0 }, vec![t], vec![vec![t]], vec![vec![i]]),
+            (PrimOp::GetException, vec![], vec![vec![t, t, t]], vec![vec![t, t], vec![t, t, f]]),
+            (PrimOp::CatchValue, vec![], vec![vec![t]], vec![vec![]]),
+            (PrimOp::RawRaise, vec![t, t, t], vec![vec![t]], vec![vec![]]),
+            (PrimOp::ReRaise, vec![t, t], vec![vec![]], vec![vec![t]]),
+            (PrimOp::RecvMarkerReserve, vec![], vec![vec![t]], vec![vec![i]]),
+            (PrimOp::RecvNext, vec![], vec![vec![]], vec![vec![t]]),
+            (PrimOp::BsSetPosition, vec![t, t], vec![vec![]], vec![vec![t]]),
+            (PrimOp::BsGetPosition, vec![t], vec![vec![t]], vec![vec![i]]),
+            (PrimOp::BsEnsureAtLeast { bits: 8, unit: 1 }, vec![t], vec![vec![b], vec![t], vec![]], vec![vec![i]]),
+            (PrimOp::BsCreateBin { unit: 1, segments: vec![] }, vec![], vec![vec![t]], vec![vec![]]),
+            (PrimOp::Bif { bif: InlineBif::Element, mod_atom: 0, fun_atom: 0 }, vec![t, t], vec![vec![t]], vec![vec![i]]),
+            (PrimOp::NifStart, vec![t, t, t], vec![vec![b], vec![t]], vec![vec![], vec![i]]),
+            (PrimOp::NifStart, vec![], vec![vec![]], vec![vec![b]]),
+        ];
+        for (op, args, good, bad) in cases {
+            for r in &good {
+                assert!(check_prim(op.clone(), &args, r).is_ok(), "{op:?} {args:?} -> {r:?} should pass");
+            }
+            for r in &bad {
+                assert!(check_prim(op.clone(), &args, r).is_err(), "{op:?} {args:?} -> {r:?} should fail");
+            }
+        }
+    }
+
+    #[test]
+    fn check_row_is_the_per_instruction_check() {
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::F64, ValType::F64],
+            ret_types: vec![],
+            blocks: vec![],
+            val_types: vec![ValType::F64, ValType::F64, ValType::I64, ValType::F64],
+        };
+        let p = SsaProgram::default();
+        let row = |dst: u32| SsaInstr::Prim {
+            dsts: vec![ValId(dst)],
+            op: PrimOp::FloatArith(crate::ssa::FloatOp::Add),
+            args: vec![ValId(0), ValId(1)],
+            fail: None,
+        };
+        assert!(check_row(&p, &f, 0, &row(3)).is_ok());
+        assert!(check_row(&p, &f, 0, &row(2)).is_err());
+        assert!(check_term_row(&p, &f, 0, &SsaTerm::Return(vec![])).is_ok());
     }
 
     #[test]

@@ -89,11 +89,13 @@ pub enum Node {
     Or(u32, u32),
     Xor(u32, u32),
     Mul(u32, u32),
-    Shift(ShiftOp, u32, u8),
+    /// Shift `shift_code(op)` of `a` by `k` (codes, not `mach::ShiftOp`: the Opt slice that
+    /// extracts this type must not translate the Mach enums the Encode slice owns).
+    Shift(u8, u32, u8),
     /// 64-bit load from `addr` in heap epoch `e` (objects never change until a GC moves them).
     Load(u32, u32),
     /// `boolWord(cond(a, b))`.
-    SetCC(Cond, u32, u32),
+    SetCC(u8, u32, u32),
     /// Address of literal-pool node `n` / x-entry of function `n` / `beamc_xret`.
     Literal(u32),
     XEntry(u32),
@@ -117,7 +119,9 @@ fn mix(h: u64, x: u64) -> u64 {
     (h ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23)
 }
 
-fn cond_code(c: Cond) -> u64 {
+/// Code of a condition in `Node::SetCC`. Codes must stay pairwise distinct (injective):
+/// hash-consing equality of two `SetCC` nodes is equality of their conditions.
+pub fn cond_code(c: Cond) -> u8 {
     match c {
         Cond::Eq => 0,
         Cond::Ne => 1,
@@ -137,7 +141,8 @@ fn cond_code(c: Cond) -> u64 {
     }
 }
 
-fn shift_code(s: ShiftOp) -> u64 {
+/// Code of a shift in `Node::Shift` (pairwise distinct, as `cond_code`).
+pub fn shift_code(s: ShiftOp) -> u8 {
     match s {
         ShiftOp::Shl => 0,
         ShiftOp::Sar => 1,
@@ -171,9 +176,9 @@ fn hash_node(n: &Node) -> u64 {
         Node::Or(a, b) => mix(mix(12, a as u64), b as u64),
         Node::Xor(a, b) => mix(mix(13, a as u64), b as u64),
         Node::Mul(a, b) => mix(mix(14, a as u64), b as u64),
-        Node::Shift(s, a, k) => mix(mix(mix(15, shift_code(s)), a as u64), k as u64),
+        Node::Shift(s, a, k) => mix(mix(mix(15, s as u64), a as u64), k as u64),
         Node::Load(a, e) => mix(mix(16, a as u64), e as u64),
-        Node::SetCC(c, a, b) => mix(mix(mix(17, cond_code(c)), a as u64), b as u64),
+        Node::SetCC(c, a, b) => mix(mix(mix(17, c as u64), a as u64), b as u64),
         Node::Literal(n) => mix(18, n as u64),
         Node::XEntry(n) => mix(19, n as u64),
         Node::XRet => 20,
@@ -195,9 +200,9 @@ impl Arena {
     }
 
     pub fn clear(&mut self) {
-        self.nodes.clear();
+        self.nodes = Vec::new();
         let n = self.table.len();
-        self.table.clear();
+        self.table = Vec::new();
         self.table.resize(n, NONE);
         self.fresh = 0;
         self.overflow = false;
@@ -205,7 +210,7 @@ impl Arena {
 
     fn grow(&mut self) {
         let n = self.table.len() * 2;
-        self.table.clear();
+        self.table = Vec::new();
         self.table.resize(n, NONE);
         let mask = (n - 1) as u64;
         let mut i = 0;
@@ -453,7 +458,32 @@ impl Arena {
                 };
                 self.imm(r)
             }
-            None => self.intern(Node::Shift(op, a, n as u8)),
+            None => self.intern(Node::Shift(shift_code(op), a, n as u8)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::{cond_code, shift_code};
+    use crate::mach::{Cond, ShiftOp};
+
+    #[test]
+    fn codes_are_injective() {
+        let conds = [
+            Cond::Eq, Cond::Ne, Cond::Lt, Cond::Le, Cond::Gt, Cond::Ge, Cond::Ult, Cond::Ule,
+            Cond::Ugt, Cond::Uge, Cond::Ovf, Cond::NoOvf, Cond::MulOvf, Cond::Unord, Cond::Ord,
+        ];
+        let mut seen = alloc::vec::Vec::new();
+        for c in conds {
+            assert!(!seen.contains(&cond_code(c)));
+            seen.push(cond_code(c));
+        }
+        let shifts = [ShiftOp::Shl, ShiftOp::Sar, ShiftOp::Shr];
+        let mut seen = alloc::vec::Vec::new();
+        for s in shifts {
+            assert!(!seen.contains(&shift_code(s)));
+            seen.push(shift_code(s));
         }
     }
 }

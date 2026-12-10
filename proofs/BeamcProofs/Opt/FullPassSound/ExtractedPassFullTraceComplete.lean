@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.SroaPhisRefinement
 import BeamcProofs.Opt.Extracted.UnboxScalarRefinement
 import BeamcProofs.Opt.Extracted.UnrollSimulation
 import BeamcProofs.Opt.FullPassSound.ExtractedPassFullTrace
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 /-! # Pure-Symbolic `FullTraceRefines` & `ProductionOptStage` Bridges for `SroaPhis`, `UnboxScalar`, and `UnrollCounted`
 
@@ -919,7 +920,7 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedD
 and rematerialization with `unrollCounted_infinite`. -/
 theorem forward_rewrite_unroll_infinite {World : Type} (runtime : Runtime World)
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (forward : ∀ {f n}, ForwardRewrite.Forwarding before f n →
       InfiniteTraceRefinesAt (FullSsa.step runtime (code f))
@@ -940,8 +941,14 @@ theorem forward_rewrite_unroll_infinite {World : Type} (runtime : Runtime World)
                 (initial current) (initial updated))) :
     InfiniteTraceRefinesAt (FullSsa.step runtime (code after))
       (FullSsa.step runtime (code before)) (initial after) (initial before) := by
-  obtain ⟨_, _, _, _, _, _, ⟨first⟩, middle, last, _, _⟩ := ForwardRewrite.production_stages run
-  exact infinite_refines_trans (remat last)
+  obtain ⟨_, unrolled, _, _, _, _, ⟨first⟩, middle, last, _, _⟩ := ForwardRewrite.production_stages run
+  have rematStage : InfiniteTraceRefinesAt (FullSsa.step runtime (code after))
+      (FullSsa.step runtime (code unrolled)) (initial after) (initial unrolled) := by
+    rcases last with ⟨_, raw⟩ | same | ⟨_, raw, _⟩
+    · exact remat raw
+    · subst same; exact InfiniteTraceRefines.refl _ _
+    · exact remat raw
+  exact infinite_refines_trans rematStage
     (infinite_refines_trans
       (unrollCounted_infinite runtime middle code initial (integer first middle) (cover first middle))
       (forward first))
@@ -951,7 +958,7 @@ theorem forward_rewrite_unroll_infinite {World : Type} (runtime : Runtime World)
 and rematerialization with `extracted_unroll_counted_fullTraceRefines`. -/
 theorem extracted_forward_rewrite_unroll_fullTraceRefines {World : Type} (runtime : Runtime World)
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (forward : ∀ {f n}, ForwardRewrite.Forwarding before f n →
       FullTraceRefines runtime (code before) (code f) (initial before) (initial f))
@@ -969,11 +976,15 @@ theorem extracted_forward_rewrite_unroll_fullTraceRefines {World : Type} (runtim
               Nonempty (UnrollRankedProjection runtime (code current) (code updated) group
                 (initial current) (initial updated))) :
     FullTraceRefines runtime (code before) (code after) (initial before) (initial after) := by
-  obtain ⟨_, _, _, _, _, _, ⟨first⟩, middle, last, _, _⟩ := ForwardRewrite.production_stages run
+  obtain ⟨_, unrolled, _, _, _, _, ⟨first⟩, middle, last, _, _⟩ := ForwardRewrite.production_stages run
+  have rematStage : FullTraceRefines runtime (code unrolled) (code after) (initial unrolled) (initial after) := by
+    rcases last with ⟨_, raw⟩ | same | ⟨_, raw, _⟩
+    · exact remat raw
+    · subst same; exact .refl runtime _ _
+    · exact remat raw
   exact (forward first).trans
     ((extracted_unroll_counted_fullTraceRefines runtime middle code initial
-        (integer first middle) (cover first middle)).trans
-      (remat last))
+        (integer first middle) (cover first middle)).trans rematStage)
 
 /-- Single-premise `ProductionOptStage` constructor for the 3-phase
 `opt.rewrite.forward_single_pred_params` (`Forwarding` → `unroll_counted` → `remat_consts`),
@@ -982,7 +993,7 @@ sub-premises and zero separate `PairedStepProgress`. -/
 theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnrollCountedFullTrace
     {contract : ProgramPassContract}
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → Program)
     {targetCore : ssa.SsaProgram} {external : Exports}
     (lowered : CoreToFullSsa.program targetCore external = some (code after))
