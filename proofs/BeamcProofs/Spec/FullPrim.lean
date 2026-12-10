@@ -51,6 +51,124 @@ def Comparison.test (names : List String) (lhs rhs : FullVal) :
       | .ne => order != .eq
       | .neExact => false
 
+-- F-A: frame management / type tests / timeout (OTP 29.1.2)
+
+/-- The values a BEAM type test inspects. Match contexts are rejected by
+`beam_validator:get_term_type/2` (`lib/compiler/src/beam_validator.erl:2903-2908`).
+The raw stacktrace a `try_case` leaves in x(2) is an internal OTP object
+(`beam_common.c:1051`, a tuple wrapping a fake bignum) whose type is not part of
+the language, so a test on it is left undefined. The raw CoreSSA registers are
+not terms. -/
+def FullVal.typeTestOperand : FullVal → Bool
+  | .matchCtx _ | .rawStacktrace .. | .i64 _ | .f64 _ | .bool _ => false
+  | _ => true
+
+/-- BEAM type-test instructions after the OTP 29.1.2 loader. Each case names
+the body it follows in `erts/emulator/beam/emu/instrs.tab`. -/
+inductive TypeTest where
+  /-- `is_integer` 45 (`instrs.tab:975-979`): small or big integer. -/
+  | integer
+  /-- `is_float` 46 (`instrs.tab:951-955`). -/
+  | float
+  /-- `is_number` 47 (`instrs.tab:999-1003`): integer or float. -/
+  | number
+  /-- `is_pid` 49 (`instrs.tab:1005-1009`). -/
+  | pid
+  /-- `is_reference` 50 (`instrs.tab:1017-1021`). -/
+  | reference
+  /-- `is_port` 51 (`instrs.tab:1011-1015`). -/
+  | port
+  /-- `is_binary` 53 (`instrs.tab:939-943`): a bitstring with a whole number of bytes. -/
+  | binary
+  /-- `is_list` 55 (`instrs.tab:981-985`): a cons cell or nil. -/
+  | list
+  /-- `is_function` 77 (`instrs.tab:957-961`): any fun. -/
+  | function
+  /-- `is_boolean` 114 (`instrs.tab:933-937`): the atom `true` or `false`. -/
+  | boolean
+  /-- `is_function2` 115 (`instrs.tab:963-967` through `erl_is_function`,
+  `erl_bif_op.c:237-267`): a fun whose arity equals the second operand. A
+  negative or non-integer arity is a `badarg` there, which the instruction
+  turns into a branch to its fail label. -/
+  | functionArity
+  /-- `is_bitstr` 129, loaded as `is_bitstring` (`ops.tab:796`, `instrs.tab:945-949`). -/
+  | bitstring
+  /-- `is_tagged_tuple` 159 (`instrs.tab:1023-1030`): a tuple of exactly `arity`
+  elements whose first element is the atom `tag`. -/
+  | taggedTuple (arity tag : Nat)
+  /-- `is_any_native_record` 186 (`instrs.tab:1323-1327`). -/
+  | anyNativeRecord
+  /-- `is_native_record` 187 (`erl_record.c:214-221`): the definition's module and
+  name. The instruction reads the record definition without checking the operand
+  (`jit/x86/instr_records.cpp:47-72`), so a non-record operand is undefined. -/
+  | nativeRecord (modAtom nameAtom : Nat)
+  /-- `is_record_accessible` 190 (`ops.tab:1661-1664`, `erl_record.c:452-468`).
+  Scope `external` requires an exported definition (`localModule = none`); any
+  other scope also accepts a definition of the loading module. A non-record
+  operand is undefined, as for `nativeRecord`. -/
+  | recordAccessible (localModule : Option Nat)
+  /-- `is_atom` 48 (`instrs.tab:927-931`). The reference front end decodes
+  48/52/56/57 through `LiftGuard.TypeGuard`; these kinds let CoreSSA type tests
+  share this decision. -/
+  | atom
+  /-- `is_nil` 52 (`instrs.tab:993-997`). -/
+  | nil
+  /-- `is_nonempty_list` 56 (`instrs.tab:881-886`). -/
+  | nonEmptyList
+  /-- `is_tuple` 57 (`instrs.tab:1042-1046`). -/
+  | tuple
+  /-- `is_map` 156's type part (`instrs.tab:987-991`). -/
+  | map
+  deriving Repr
+
+private def funArity : FunRef → Option Nat
+  | .local _ _ arity | .exported _ _ arity => some arity
+  | .legacy _ => none
+
+/-- `none` marks an operand outside the instruction's domain. -/
+def TypeTest.check : TypeTest → List FullVal → Option Bool
+  | .functionArity, [value, arity] =>
+    if value.typeTestOperand && arity.typeTestOperand then
+      match value with
+      | .fn target _ => (funArity target).map fun n =>
+        match arity with
+        | .int a => a == (n : Int)
+        | _ => false
+      | _ => some false
+    else none
+  | test, [value] =>
+    if !value.typeTestOperand then none else
+    match test, value with
+    | .integer, .int _ => some true
+    | .float, .floatBits _ => some true
+    | .number, .int _ | .number, .floatBits _ => some true
+    | .pid, .pid _ => some true
+    | .reference, .ref _ => some true
+    | .port, .port _ => some true
+    | .binary, .bitstring slice => some (slice.bits.length % 8 == 0)
+    | .list, .cons _ _ | .list, .nil => some true
+    | .function, .fn _ _ => some true
+    | .boolean, .atom a => some (a == atomTrue || a == atomFalse)
+    | .bitstring, .bitstring _ => some true
+    | .atom, .atom _ => some true
+    | .nil, .nil => some true
+    | .nonEmptyList, .cons _ _ => some true
+    | .tuple, .tuple _ => some true
+    | .map, .map _ => some true
+    | .taggedTuple arity tag, .tuple fields =>
+      some (fields.length == arity && match fields with
+        | .atom first :: _ => first == tag
+        | _ => false)
+    | .anyNativeRecord, .record .. => some true
+    | .nativeRecord modAtom nameAtom, .record m n _ _ => some (m == modAtom && n == nameAtom)
+    | .nativeRecord .., _ => none
+    | .recordAccessible localModule, .record m _ visibility _ =>
+      some (visibility == .exportedFields || localModule == some m)
+    | .recordAccessible _, _ => none
+    | .functionArity, _ => none
+    | _, _ => some false
+  | _, _ => none
+
 /-- Primitive arguments are resolved before evaluation. The enclosing machine determines
 guard and exception control and binds the results. -/
 inductive Prim where
@@ -108,6 +226,16 @@ inductive Prim where
   | recvNext
   | removeMessage
   | gcSafepoint (words : Nat)
+  -- F-A: frame management / type tests / timeout
+  /-- A BEAM type test: no results; failure takes the fail label. -/
+  | typeTest (test : TypeTest)
+  /-- `init_yregs` 172 (`genop.tab:626-628`): each listed Y register receives
+  nil, as the loader's `init_yregs` transform does (`ops.tab:120-121`). -/
+  | nilFill (count : Nat)
+  /-- `timeout` 22 (`emu/msg_instrs.tab:274-283`): `erts_msgq_set_save_first`
+  resets the receive cursor to the first message. Tracing and timer flags have
+  no counterpart here. -/
+  | recvTimeout
   deriving Repr
 
 inductive PrimOutcome (World : Type) where
@@ -437,6 +565,14 @@ private def integerFloatBits (value : Int) : Option UInt64 :=
     | some (msg, mailbox) => .values [] { process with mailbox } [.evRecv process.pid msg]
     | none => .malformed
   | .gcSafepoint words, [] => .values [] process [.evGcSafepoint words]
+  -- F-A: frame management / type tests / timeout
+  | .typeTest test, args =>
+    match test.check args with
+    | some true => .values [] process
+    | some false => .failed badarg process
+    | none => .malformed
+  | .nilFill count, [] => .values (List.replicate count .nil) process
+  | .recvTimeout, [] => .values [] { process with mailbox := process.mailbox.reset }
   | _, _ => .malformed
 
 /-- Module identity is observable only to caller-sensitive BIF dispatch and

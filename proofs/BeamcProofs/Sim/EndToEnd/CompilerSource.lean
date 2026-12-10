@@ -50,6 +50,9 @@ private theorem source_step_terminal (runtime : Runtime World) (p : LiftGuard.So
         split
         · exact raise_terminal _ _
         · trivial
+      | trim trim =>
+        simp only [LiftGuard.SourceTrim.step]
+        rfl
 
 private theorem SelectedTermination.toTrace {S : Type} {group : S → Trace → S → Prop}
     {stops : S → Trace → Final → Prop} {start : S} {trace : Trace} {final : Final}

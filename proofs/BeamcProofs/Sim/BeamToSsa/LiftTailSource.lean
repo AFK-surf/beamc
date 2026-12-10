@@ -670,6 +670,12 @@ theorem match_folded_progress {runtime : Runtime World} {source : LiftGuard.Sour
       cases op.operand.read folded.frame.regs <;> cases op.readCases folded.frame.regs
       case some.some => exact related.jump runtime _
       all_goals exact Results.stuck
+    | trim op =>
+      have projected := folded_fetch (selected := selected) fetched
+      rw [LiftGuard.source_fetch_trim runtime _ _ projected]
+      apply Results.matchProgress (LiftGuard.source_fetch_trim runtime _ _ (fetchedRaw fetched))
+      simp only [LiftGuard.SourceTrim.step, related.frame]
+      exact .next (related.advance.withRegs _)
     | raise op =>
       have projected := folded_fetch (selected := selected) fetched
       rw [LiftGuard.source_fetch_raise runtime _ _ projected]
