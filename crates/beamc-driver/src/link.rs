@@ -730,31 +730,151 @@ fn parse_glibc_version(v: &str) -> Option<(u32, u32)> {
     Some((major, minor.parse().ok()?))
 }
 
-/// Path, size and modification time of a file the linker reads.
-fn file_identity(path: &Path) -> Result<Vec<u8>, String> {
+/// Files at least this large have their content digest remembered in the cache, keyed by
+/// their `stat` (`content_digest`).
+const DIGEST_MEMO_MIN: u64 = 1 << 20;
+/// A digest is only remembered for a file whose modification and status-change times are
+/// this far in the past: a later write to the file then necessarily moves its ctime.
+const DIGEST_MEMO_SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Digest of an `ar` archive over what a linker reads of it: each member's name field, size
+/// and bytes, in order, but not the header fields a rebuild changes without changing the
+/// archive's meaning (modification time, owner, group, mode). BSD long names (`#1/N`) are in
+/// the member bytes, GNU long names in the `//` member: both are hashed. `Ok(None)`: not a
+/// (well-formed) archive. A thin archive only names its members, so it has no content
+/// identity of its own: an error (the link is not cached).
+fn archive_digest(bytes: &[u8]) -> Result<Option<[u8; 32]>, String> {
+    if bytes.starts_with(b"!<thin>\n") {
+        return Err("thin archive".into());
+    }
+    let Some(mut rest) = bytes.strip_prefix(b"!<arch>\n") else {
+        return Ok(None);
+    };
+    let mut h = crate::cas::Sha256::new();
+    h.update(b"beamc-ar-members-v1");
+    while !rest.is_empty() {
+        if rest.len() < 60 || &rest[58..60] != b"`\n" {
+            return Ok(None);
+        }
+        let (header, after) = rest.split_at(60);
+        let Some(size) = std::str::from_utf8(&header[48..58])
+            .ok()
+            .and_then(|s| s.trim_end_matches(' ').parse::<usize>().ok())
+        else {
+            return Ok(None);
+        };
+        let Some(data) = after.get(..size) else {
+            return Ok(None);
+        };
+        h.update(&header[..16]);
+        h.update(&(size as u64).to_le_bytes());
+        h.update(data);
+        // Members start at even offsets.
+        rest = after.get(size + (size & 1)..).unwrap_or(&[]);
+    }
+    Ok(Some(h.finish()))
+}
+
+/// Digest of the contents of a file the linker reads: of an archive's members
+/// (`archive_digest`), of any other file's bytes. Paths, sizes and modification times are
+/// not part of it, so a rebuilt but identical NIF archive, a copy or a re-download keeps its
+/// identity.
+///
+/// With `memo`, the digest of a large file is remembered in that cache under the file's
+/// `stat` (path, device, inode, size, modification and status-change times) and the compiler
+/// build (`cas::build_key`, which also versions the digest itself). A stale memo only costs a
+/// recomputation: the key changes whenever the file can have changed, and a memo is only
+/// written for a file whose `stat` did not change while it was read and that had settled for
+/// `DIGEST_MEMO_SETTLED` (as of `now`), so no later write can leave the same `stat` behind.
+fn content_digest(
+    path: &Path,
+    memo: Option<&crate::cas::Cas>,
+    now: std::time::SystemTime,
+) -> Result<[u8; 32], String> {
+    use std::io::Read;
     use std::os::unix::fs::MetadataExt;
-    let path = path
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let meta = path
-        .metadata()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut id = path.as_os_str().as_encoded_bytes().to_vec();
-    id.extend_from_slice(&meta.len().to_le_bytes());
-    id.extend_from_slice(&meta.mtime().to_le_bytes());
-    id.extend_from_slice(&meta.mtime_nsec().to_le_bytes());
-    Ok(id)
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let path = path.canonicalize().map_err(err)?;
+    let mut file = std::fs::File::open(&path).map_err(err)?;
+    let stat = |m: &std::fs::Metadata| {
+        let ints = [
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mtime() as u64,
+            m.mtime_nsec() as u64,
+            m.ctime() as u64,
+            m.ctime_nsec() as u64,
+        ];
+        let mut out = Vec::with_capacity(ints.len() * 8);
+        for v in ints {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    };
+    let meta = file.metadata().map_err(err)?;
+    let before = stat(&meta);
+    let memo = memo.filter(|_| meta.is_file() && meta.len() >= DIGEST_MEMO_MIN).map(|cas| {
+        let key = crate::cas::build_key(
+            b"file-digest-memo-v2",
+            &[path.as_os_str().as_encoded_bytes(), &before],
+        );
+        (cas, key)
+    });
+    if let Some((cas, key)) = &memo {
+        if let Some(d) = cas.get_checked(key).and_then(|v| <[u8; 32]>::try_from(v).ok()) {
+            return Ok(d);
+        }
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.read_to_end(&mut bytes).map_err(err)?;
+    let digest = match archive_digest(&bytes).map_err(|e| format!("{}: {e}", path.display()))? {
+        Some(d) => d,
+        None => {
+            let mut h = crate::cas::Sha256::new();
+            h.update(b"beamc-file-bytes-v1");
+            h.update(&bytes);
+            h.finish()
+        }
+    };
+    if let Some((cas, key)) = &memo {
+        let settled = |secs: i64, nanos: i64| {
+            let t = std::time::UNIX_EPOCH
+                + std::time::Duration::new(secs.max(0) as u64, nanos.clamp(0, 999_999_999) as u32);
+            now.duration_since(t).is_ok_and(|age| age >= DIGEST_MEMO_SETTLED)
+        };
+        let unchanged = file.metadata().is_ok_and(|m| stat(&m) == before);
+        if unchanged
+            && settled(meta.mtime(), meta.mtime_nsec())
+            && settled(meta.ctime(), meta.ctime_nsec())
+        {
+            let _ = cas.put_checked(key, &digest);
+        }
+    }
+    Ok(digest)
 }
 
 /// Cache key of a link whose first input is the object `first_input`: the linker command
-/// (the resolved linker, sysroot and flags) with the first input's and the output's paths
-/// left out, the object's bytes, the identity (path, size, mtime) of the linker program
-/// and of the LLD it selects, every other input and runtime archive, and the host C
-/// library version.
+/// (the resolved linker, sysroot and flags) with the paths of the files it reads replaced by
+/// placeholders, the object's bytes, the content digest (`content_digest`) of every other
+/// input and runtime archive, the content digest and the installed and invoked paths of the
+/// linker program and of the LLD it selects, and the host C library version. `memo`
+/// remembers the digests of large files (`content_digest`).
 pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
     config: &LinkConfig,
     first_input: &[u8],
+    memo: Option<&crate::cas::Cas>,
+) -> Result<crate::cas::CacheKey, String> {
+    link_cache_key_at(opts, config, first_input, memo, std::time::SystemTime::now())
+}
+
+fn link_cache_key_at<T: Into<BuildTarget> + Copy>(
+    opts: &LinkOptions<T>,
+    config: &LinkConfig,
+    first_input: &[u8],
+    memo: Option<&crate::cas::Cas>,
+    now: std::time::SystemTime,
 ) -> Result<crate::cas::CacheKey, String> {
     let (cmd, implicit_inputs) = configured_command(opts, config)?;
     let program = Path::new(cmd.get_program());
@@ -764,12 +884,38 @@ pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
         target::find_program(program).ok_or("linker not found")?
     };
     let object_path = opts.inputs.first().ok_or("no link inputs")?;
+    let digest = |path: &Path| content_digest(path, memo, now).map(|d| d.to_vec());
+    // A program (the linker or C driver, the LLD it runs) also by where it is installed and
+    // by the path it is run as: a C driver finds its helpers, crt files and libraries
+    // relative to itself, and a wrapper script may be the same bytes in two toolchains.
+    let program_id = |path: &Path| -> Result<Vec<u8>, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let run_as = std::path::absolute(path).map_err(err)?;
+        let installed = path.canonicalize().map_err(err)?;
+        let mut id = digest(path)?;
+        for p in [run_as, installed] {
+            let b = p.as_os_str().as_encoded_bytes();
+            id.extend_from_slice(&(b.len() as u64).to_le_bytes());
+            id.extend_from_slice(b);
+        }
+        Ok(id)
+    };
     let mut parts: Vec<Vec<u8>> = vec![
         opts.target.into().to_string().into_bytes(),
-        file_identity(&program)?,
+        program_id(&program)?,
         format!("{:?}", glibc_version()).into_bytes(),
         crate::cas::Sha256::digest(first_input).to_vec(),
     ];
+    // The files the linker reads: their contents are part of the key (below), their paths
+    // are not.
+    let read: Vec<&OsStr> = opts
+        .inputs
+        .iter()
+        .skip(1)
+        .chain(&opts.runtime_libs)
+        .chain(&implicit_inputs)
+        .map(|p| p.as_os_str())
+        .collect();
     let (object_path, output) = (object_path.as_os_str(), opts.output.as_os_str());
     for arg in cmd.get_args() {
         // The linker the C driver hands off to is a program read like any other input.
@@ -777,33 +923,28 @@ pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
         if let Some(lld) = bytes.strip_prefix(b"--ld-path=") {
             // SAFETY: a suffix after an ASCII prefix of OS-string bytes is itself valid.
             let lld = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(lld) };
-            parts.push(file_identity(Path::new(lld))?);
+            parts.push(program_id(Path::new(lld))?);
+            parts.push(b"--ld-path=<lld>".to_vec());
+            continue;
         } else if bytes == b"-fuse-ld=lld" {
             let lld = target::find_program(Path::new("ld.lld")).ok_or("ld.lld not found")?;
-            parts.push(file_identity(&lld)?);
+            parts.push(program_id(&lld)?);
         }
         parts.push(if arg == object_path {
             b"<object>".to_vec()
         } else if arg == output {
             b"<output>".to_vec()
+        } else if let Some(i) = read.iter().position(|&p| p == arg) {
+            format!("<input {i}>").into_bytes()
         } else {
             arg.as_encoded_bytes().to_vec()
         });
     }
-    for path in opts.inputs.iter().skip(1) {
-        parts.push(file_identity(path)?);
-        if opts.target.into().is_wasm() {
-            // Static NIF code can change without changing the bundle's library names.
-            let bytes =
-                std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-            parts.push(crate::cas::Sha256::digest(&bytes).to_vec());
-        }
-    }
-    for path in opts.runtime_libs.iter().chain(&implicit_inputs) {
-        parts.push(file_identity(path)?);
+    for path in &read {
+        parts.push(digest(Path::new(path))?);
     }
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
-    Ok(crate::cas::build_key(b"link", &parts))
+    Ok(crate::cas::build_key(b"link-v2", &parts))
 }
 
 pub fn link<T: Into<BuildTarget> + Copy>(opts: &LinkOptions<T>) -> Result<(), String> {
@@ -948,7 +1089,7 @@ mod tests {
             output: dir.0.join(name),
             extra_args: vec!["-Wl,--gc-sections".into()],
         };
-        let key = |name: &str, object: &[u8]| link_cache_key(&opts(name), &config, object).unwrap();
+        let key = |name: &str, object: &[u8]| link_cache_key(&opts(name), &config, object, None).unwrap();
         let base = key("a", b"object");
         assert_eq!(base, key("b", b"object"), "output path is not a link input");
         assert_ne!(base, key("a", b"object2"), "object bytes");
@@ -956,7 +1097,7 @@ mod tests {
         stripped.extra_args.push("-Wl,--strip-all".into());
         assert_ne!(
             base,
-            link_cache_key(&stripped, &config, b"object").unwrap(),
+            link_cache_key(&stripped, &config, b"object", None).unwrap(),
             "flags"
         );
         std::fs::write(&runtime, b"runtime v2 (rebuilt)").unwrap();
@@ -965,7 +1106,142 @@ mod tests {
         std::fs::write(&linker, b"#!/bin/sh\n").unwrap();
         assert_ne!(rebuilt, key("a", b"object"), "linker program");
         std::fs::remove_file(&runtime).unwrap();
-        assert!(link_cache_key(&opts("a"), &config, b"object").is_err());
+        assert!(link_cache_key(&opts("a"), &config, b"object", None).is_err());
+    }
+
+    /// A GNU `ar` archive of `members`, with the given header modification time and mode.
+    fn ar(members: &[(&str, &[u8])], mtime: u64, mode: &str) -> Vec<u8> {
+        let mut out = b"!<arch>\n".to_vec();
+        for (name, data) in members {
+            out.extend_from_slice(
+                format!("{:<16}{mtime:<12}{:<6}{:<6}{mode:<8}{:<10}`\n", format!("{name}/"), 1000, 1000, data.len())
+                    .as_bytes(),
+            );
+            out.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                out.push(b'\n');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn link_cache_key_follows_nif_archive_contents_not_identity() {
+        let Some(host) = target::host_target() else {
+            return;
+        };
+        let dir = Scratch::new();
+        let nif = dir.file("nif/libnif.a");
+        std::fs::write(&nif, ar(&[("a.o", b"code a"), ("b.o", b"code bb")], 1, "644")).unwrap();
+        let config = LinkConfig {
+            linker: Some(dir.file("tools/cc")),
+            pack_relative_relocs: Some(false),
+            ..LinkConfig::default()
+        };
+        let opts = |nif: &Path| LinkOptions {
+            target: host,
+            inputs: vec![dir.0.join("prog.beamc.o"), nif.to_path_buf()],
+            runtime_libs: vec![dir.file("libbeamrt.a")],
+            output: dir.0.join("prog"),
+            extra_args: vec![],
+        };
+        let key = |nif: &Path| link_cache_key(&opts(nif), &config, b"object", None).unwrap();
+        let base = key(&nif);
+
+        // Touched, or copied elsewhere (a fresh CI checkout): same contents, same key.
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&nif).unwrap().set_modified(old).unwrap();
+        assert_eq!(base, key(&nif), "touch");
+        let copy = dir.0.join("elsewhere/libnif.a");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(&nif, &copy).unwrap();
+        assert_eq!(base, key(&copy), "copy");
+
+        // Rebuilt with other member timestamps and modes: same members, same key.
+        std::fs::write(&nif, ar(&[("a.o", b"code a"), ("b.o", b"code bb")], 1_700_000_000, "755"))
+            .unwrap();
+        assert_eq!(base, key(&nif), "repacked");
+
+        // Member bytes, names and order are what the linker reads.
+        std::fs::write(&nif, ar(&[("a.o", b"code A"), ("b.o", b"code bb")], 1, "644")).unwrap();
+        assert_ne!(base, key(&nif), "member bytes");
+        std::fs::write(&nif, ar(&[("b.o", b"code bb"), ("a.o", b"code a")], 1, "644")).unwrap();
+        assert_ne!(base, key(&nif), "member order");
+        std::fs::write(&nif, ar(&[("a.o", b"code a"), ("c.o", b"code bb")], 1, "644")).unwrap();
+        assert_ne!(base, key(&nif), "member name");
+
+        // A thin archive has no content of its own: not cached.
+        std::fs::write(&nif, b"!<thin>\n").unwrap();
+        assert!(link_cache_key(&opts(&nif), &config, b"object", None).is_err());
+    }
+
+    #[test]
+    fn link_cache_key_names_the_linker_by_contents_and_location() {
+        let Some(host) = target::host_target() else {
+            return;
+        };
+        let dir = Scratch::new();
+        let script = b"#!/bin/sh\nexec \"$(dirname \"$0\")/clang\" \"$@\"\n";
+        let (a, b) = (dir.file("tc1/bin/cc"), dir.file("tc2/bin/cc"));
+        std::fs::write(&a, script).unwrap();
+        std::fs::write(&b, script).unwrap();
+        let key = |linker: &Path| {
+            let config = LinkConfig {
+                linker: Some(linker.to_path_buf()),
+                pack_relative_relocs: Some(false),
+                ..LinkConfig::default()
+            };
+            let opts = LinkOptions {
+                target: host,
+                inputs: vec![dir.0.join("prog.beamc.o")],
+                runtime_libs: vec![dir.file("libbeamrt.a")],
+                output: dir.0.join("prog"),
+                extra_args: vec![],
+            };
+            link_cache_key(&opts, &config, b"object", None).unwrap()
+        };
+        assert_ne!(key(&a), key(&b), "same wrapper bytes in two toolchains");
+        assert_eq!(key(&a), key(&a));
+    }
+
+    #[test]
+    fn memoized_digest_follows_a_same_size_rewrite_with_restored_mtime() {
+        let Some(host) = target::host_target() else {
+            return;
+        };
+        let dir = Scratch::new();
+        let cas = crate::cas::Cas::open(dir.0.join("cache")).unwrap();
+        let big = dir.file("libbig.a");
+        let v1 = vec![1u8; DIGEST_MEMO_MIN as usize];
+        std::fs::write(&big, &v1).unwrap();
+        let config = LinkConfig {
+            linker: Some(dir.file("tools/cc")),
+            pack_relative_relocs: Some(false),
+            ..LinkConfig::default()
+        };
+        let opts = LinkOptions {
+            target: host,
+            inputs: vec![dir.0.join("prog.beamc.o"), big.clone()],
+            runtime_libs: vec![],
+            output: dir.0.join("prog"),
+            extra_args: vec![],
+        };
+        // As if the file had settled: its digest is remembered.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let key = || link_cache_key_at(&opts, &config, b"object", Some(&cas), later).unwrap();
+        let before = key();
+        let memos = || std::fs::read_dir(dir.0.join("cache")).unwrap().count();
+        assert!(memos() > 0, "the digest was remembered");
+        assert_eq!(key(), before, "remembered digest");
+
+        // Same size, other bytes, modification time put back: the status-change time moved.
+        let mtime = big.metadata().unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut v2 = v1.clone();
+        v2[123] = 2;
+        std::fs::write(&big, &v2).unwrap();
+        std::fs::File::options().write(true).open(&big).unwrap().set_modified(mtime).unwrap();
+        assert_ne!(key(), before, "rewritten file");
     }
 
     #[test]
@@ -985,10 +1261,10 @@ mod tests {
             output: dir.0.join("program.wasm"),
             extra_args: vec![],
         };
-        let before = link_cache_key(&opts, &config, b"object").unwrap();
+        let before = link_cache_key(&opts, &config, b"object", None).unwrap();
         std::fs::write(&extra, b"new").unwrap();
         std::fs::File::open(&extra).unwrap().set_modified(mtime).unwrap();
-        let after = link_cache_key(&opts, &config, b"object").unwrap();
+        let after = link_cache_key(&opts, &config, b"object", None).unwrap();
         assert_ne!(before, after);
     }
 
@@ -1024,9 +1300,9 @@ mod tests {
             unwind.as_os_str(),
         ]));
 
-        let before = link_cache_key(&opts, &config, b"object").unwrap();
+        let before = link_cache_key(&opts, &config, b"object", None).unwrap();
         std::fs::write(&libc, b"new archive").unwrap();
-        let after = link_cache_key(&opts, &config, b"object").unwrap();
+        let after = link_cache_key(&opts, &config, b"object", None).unwrap();
         assert_ne!(before, after);
 
         opts.target = BuildTarget::Wasm32Unknown;
@@ -1045,7 +1321,7 @@ mod tests {
             assert!(args.contains(&OsStr::new(required)));
         }
         assert!(!args.contains(&crt.as_os_str()));
-        assert_ne!(after, link_cache_key(&opts, &config, b"object").unwrap());
+        assert_ne!(after, link_cache_key(&opts, &config, b"object", None).unwrap());
     }
 
     #[test]
