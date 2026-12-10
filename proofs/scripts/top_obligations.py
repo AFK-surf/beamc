@@ -90,6 +90,7 @@ LIFT_COVER_NEW = "LIFT-COVER-NEW: source instructions newly modelled by the refe
 # Layer 4: DRIVER expanded (non-mechanical).
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
+    "DRIVER-PIPELINE (B2 with P3 / Front K): the driver does not call compile_program; it runs its own pipeline (pipeline.rs parallel stages, optimize_program_prepared_cached, prune_unreachable_functions / prune_unreachable_literals after the optimizer, tree-shaking, regalloc witnesses), so DriverAgrees against compile_program's image fails whenever pruning removes code, and verify_object_tables alone cannot close DRIVER. Close by the certified build calling the extracted compile_program_with directly, or by moving the pruning into beamc-core so that the extracted pipeline is the one the driver runs",
 ]
 # Mach -> ISA (the ENCODE scope). MachOp constructors split five ways (EffectOp and EnvEffectOp
 # are read from Top/Obligations.lean); the script checks the split is a partition of the
