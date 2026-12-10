@@ -7,13 +7,13 @@ contradict each other on some kind of program would make the top-level theorem v
 `blocking_satisfiable`: a source that blocks at once (a receive with no message) and a native
 machine that waits in a silent loop satisfy every clause, `diverges` through its blocking branch.
 -/
-import BeamcProofs.Top.Pipeline
+import BeamcProofs.Top.Resumable
 
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents VisiblePrefix accumulated)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents VisiblePrefix accumulated InfiniteRun)
 
 /-- A runtime ABI with no exits, returns, runtime calls or collections. -/
 def silentAbi (World : Type) : EventABI Unit World where
@@ -64,5 +64,58 @@ theorem blocking_satisfiable {World : Type} (start : State World) (native : Even
       have : visible = [] := by simpa [eraseRuntimeEvents] using isPrefix
       subst this
       exact ⟨0, [], by simp [accumulated, eraseRuntimeEvents]⟩
+
+private theorem silent_visible {events : Nat → Trace} (silent : ∀ n, events n = []) (visible : Trace) :
+    VisiblePrefix events visible ↔ visible = [] := by
+  constructor
+  · rintro ⟨n, suffix, h⟩
+    rw [accumulated_silent silent n] at h
+    cases visible with
+    | nil => rfl
+    | cons _ _ => simp [eraseRuntimeEvents] at h
+  · rintro rfl
+    exact ⟨0, [], by simp [accumulated, eraseRuntimeEvents]⟩
+
+/-- The same blocking source under scheduler resumption (the form of the authoritative
+conclusion): the source re-polls forever, silently, and the waiting native machine matches it
+through `diverges`' infinite-run branch. -/
+theorem blocking_satisfiable_resumed {World : Type} (start : State World) (native : EventState Unit World) :
+    NativeRefines (waitEdge World) (silentAbi World) native (resumeStep (fun _ => .blocked [] start)) start where
+  prefixes trace _ path := ⟨0, by rw [wait_path_silent path]; simp [eraseRuntimeEvents]⟩
+  terminal _ _ _ _ _ ended := by
+    cases ended with
+    | exited h => exact (h : False).elim
+    | returned h => exact (h : False).elim
+  progress _ reached _ := .inl ⟨[], reached, rfl, rfl⟩
+  diverges states events run := by
+    have silent : ∀ n, events n = [] := fun n => (run.2 n).1
+    refine .inl ⟨fun _ => start, fun _ => [], ⟨rfl, fun _ => rfl⟩, fun visible => ?_⟩
+    rw [silent_visible (fun _ => rfl), silent_visible silent]
+
+/-- The silent ABI is coherent with any runtime: it has no message events at all. -/
+theorem silentAbi_coherent {World : Type} (runtime : Runtime World) (link : Frontend.Linkage)
+    (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall → Process World →
+      EventState Unit World → Prop) :
+    NativeModel.Coherent ⟨silentAbi World, runtime, link, boot⟩ :=
+  ⟨fun _ _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ h => h.elim⟩
+
+/-- The blocking source is safe: every state it reaches blocks, none is stuck. -/
+theorem blocking_safe {World : Type} (start : State World) :
+    SafeFrom (fun _ => (.blocked [] start : TracedStep (State World))) start := by
+  intro _ _ _ _ stuck
+  cases stuck
+
+/-- **Premise, conclusion and coherence hold together** on the blocking source: the resumed
+safety premise `SafeFrom`, the resumed conclusion and `NativeModel.Coherent` are jointly
+satisfiable, checked by the kernel. -/
+theorem blocking_jointly_satisfiable {World : Type} (start : State World)
+    (native : EventState Unit World) (runtime : Runtime World) (link : Frontend.Linkage)
+    (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall → Process World →
+      EventState Unit World → Prop) :
+    SafeFrom (fun _ => (.blocked [] start : TracedStep (State World))) start ∧
+      NativeModel.Coherent ⟨silentAbi World, runtime, link, boot⟩ ∧
+      NativeRefines (waitEdge World) (silentAbi World) native
+        (resumeStep (fun _ => .blocked [] start)) start :=
+  ⟨blocking_safe start, silentAbi_coherent runtime link boot, blocking_satisfiable_resumed start native⟩
 
 end BeamcProofs.Top

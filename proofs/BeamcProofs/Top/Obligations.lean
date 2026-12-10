@@ -14,7 +14,7 @@ Field docstrings start with a tag that `proofs/scripts/top-obligations.sh` count
 Obligations are per compilation: a translation validator run by the compiler discharges such a
 field for every program it accepts once its soundness theorem is proved.
 -/
-import BeamcProofs.Top.Pipeline
+import BeamcProofs.Top.Resumable
 import BeamcProofs.Sim.SsaToMach.GCBridge
 
 namespace BeamcProofs.Top
@@ -33,25 +33,37 @@ open BeamcProofs.Opt.Extracted
 
 variable {World : Type}
 
-/-- Blocking is preserved: a run of `target` that blocks after emitting `events` is matched by a
-run of `source` that blocks after the same language-level events. -/
-def BlockRefinesAt {S : Type} (target source : S → TracedStep S) (targetStart sourceStart : S) : Prop :=
-  ∀ events, BlocksAfter target targetStart events →
-    ∃ origin, BlocksAfter source sourceStart origin ∧ eraseRuntimeEvents origin = eraseRuntimeEvents events
+/-- One stage of the chain, resumably: the `FullSsa` meanings `A` of `a` and `B` of `b` exist,
+`b` keeps the atom table, function signatures and exported entries of `a`, and from every valid
+exported call `B` refines `A` through a `ResumableHop` between the two entry states, owed when
+`A` is safe from that entry (`SafeHop`: a stage may change behavior BEAM leaves undefined). -/
+def StageResumable (runtime : Runtime World) (external : Exports) (a b : ssa.SsaProgram) : Prop :=
+  ∃ A B, CoreToFullSsa.program a external = some A ∧ CoreToFullSsa.program b external = some B ∧
+    B.atomTable = A.atomTable ∧ funSignatures B.funs = funSignatures A.funs ∧
+    (∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome) ∧
+    ∀ (call : ExportedCall) (process : Process World) s t, A.RuntimeLinked runtime →
+      call.ValidFor A → call.entry A = some s → call.entry B = some t →
+      SafeHop (FullSsa.step runtime B) (FullSsa.step runtime A)
+        (State.initial t process call.args) (State.initial s process call.args)
 
-theorem BlockRefinesAt.trans {S : Type} {a b c : S → TracedStep S} {sa sb sc : S}
-    (ab : BlockRefinesAt a b sa sb) (bc : BlockRefinesAt b c sb sc) : BlockRefinesAt a c sa sc := by
-  unfold BlockRefinesAt at *
-  intro events blocked
-  obtain ⟨mid, midBlocked, midSame⟩ := ab events blocked
-  obtain ⟨origin, originBlocked, originSame⟩ := bc mid midBlocked
-  exact ⟨origin, originBlocked, originSame.trans midSame⟩
-
-/-- Divergence is matched: an infinite run of `target` corresponds to an infinite or blocking run
-of `source` (`DivergeMatch`). -/
-def DivergeRefinesAt {S : Type} (target source : S → TracedStep S) (targetStart sourceStart : S) : Prop :=
-  ∀ states events, InfiniteRun target targetStart states events → DivergeMatch source sourceStart events
-
+theorem StageResumable.trans {runtime : Runtime World} {external : Exports} {a b c : ssa.SsaProgram}
+    (first : StageResumable runtime external a b) (second : StageResumable runtime external b c) :
+    StageResumable runtime external a c := by
+  obtain ⟨A, B, ha, hb, atomsAB, sigAB, entriesAB, hopAB⟩ := first
+  obtain ⟨B', C, hb', hc, atomsBC, sigBC, entriesBC, hopBC⟩ := second
+  obtain rfl := Option.some.inj (hb.symm.trans hb')
+  refine ⟨A, C, ha, hc, atomsBC.trans atomsAB, sigBC.trans sigAB,
+    fun call => (entriesBC call).trans (entriesAB call), ?_⟩
+  intro call process s u linked valid hs hu
+  have present : (call.entry B).isSome := by rw [entriesAB call, hs]; rfl
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp present
+  have linkedB : B.RuntimeLinked runtime := FullSsa.Program.runtimeLinked_of_atoms atomsAB linked
+  have validB : call.ValidFor B := by
+    unfold ExportedCall.ValidFor at valid ⊢
+    rw [sigAB]
+    exact valid
+  exact SafeHop.trans (hopAB call process s t linked valid hs ht)
+    (hopBC call process t u linkedB validB ht hu)
 
 /-- The pieces of the SSA → Mach → bytes hop that can be stated today on the extracted
 `lower_rt` / `mach` outputs and the encoder's image. `block code pc op` says the bytes at `pc`
@@ -59,25 +71,19 @@ implement the straight-line effect of `op` (`BlockX86` / `BlockA64` of `effOp op
 coverage grows with the per-op ISA lemmas, not with a fragment predicate. -/
 structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
-    (st : Stages) (img obj : Image) (external : Exports) (target : FullSsa.Program) : Type where
+    (st : Stages) (img obj : Image) (external : Exports) : Type where
   /-- [W] The `FullSsa` meaning of the program instruction selection reads. -/
   lowered : FullSsa.Program
   /-- [O] `P-LOWSEM-LINK` (C2): the lowered SSA program is in the `CoreToFullSsa` domain. Removed by
   C2's `lower_rt` simulation PR together with `P-LOWSEM`. Consumed by `BackendSim`, which is
   indexed by `lowered`. -/
   lowLinks : CoreToFullSsa.program (loweredProgram st.optimized st.low) external = some lowered
-  /-- [O] `P-LOWSEM` (C2): `lower_rt` preserves the semantics of the optimizer output. Owner C2
-  (`LowerRt*` simulations, after the liveness simulation). A large item: sub-tasks are the
-  liveness simulation over the five faithful transfer functions and one lowering simulation per
-  `lower_rt` rewrite family. Consumed by proof (`OpenObligations.lowRefines`). -/
-  lowSem : ProgramPipelineSound model.runtime target lowered
-  /-- [O] `LOW-BLOCK` (C2): `lower_rt` preserves blocking — a lowered run from a valid entry that
-  blocks after some events is matched by an optimizer-output run that blocks after the same
-  language-level events (`ProgramPipelineSound` covers finite prefixes and infinite runs only). -/
-  lowBlocks : ∀ (call : ExportedCall) (process : Process World) t u, call.entry target = some t →
-    call.entry lowered = some u →
-    BlockRefinesAt (FullSsa.step model.runtime lowered) (FullSsa.step model.runtime target)
-      (State.initial u process call.args) (State.initial t process call.args)
+  /-- [O] `P-LOWSEM` (C2): `lower_rt` refines the optimizer output resumably (`StageResumable`, a
+  `ResumableHop` per valid entry; it subsumes the former `P-LOWSEM`, `LOW-BLOCK` and the
+  `lower_rt` part of `RESUME-SCOPE`). Large item: C2's sub-tasks L1–L6 (one hop per `lower_rt`
+  rewrite family, composed by `ResumableHop.trans`); blocked by D1 (Front C: `CoreToFullSsa`
+  coverage). Consumed by proof (`OpenObligations.chain`). -/
+  lowHop : StageResumable model.runtime external st.optimized (loweredProgram st.optimized st.low)
   -- GC (`Sim/SsaToMach/GCBridge.lean`, README "GC bridge premises"). The selection-side premises
   -- `P-B`, `P-B-SIM`, `P-RA-ROOTS`, `P-RA-LIVE`, `P-RA-CSR` are V2's single interface
   -- `SelectionRootsSound`; `covers_full_of_selection` turns it, `P-B2`, `P-RA-FRAME` and
@@ -148,16 +154,16 @@ the program's values (`gc_preserves_full`). -/
 def BackendParts.GcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
     {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
-    {external : Exports} {target : FullSsa.Program}
-    (parts : BackendParts isa reds model block st img obj external target) : Prop :=
+    {external : Exports}
+    (parts : BackendParts isa reds model block st img obj external) : Prop :=
   ∀ s, ProgramReachable model.runtime parts.lowered s →
     SsaToMach.CoversFull (loweredProgram st.optimized st.low) s (parts.place s) (parts.frames s)
 
 theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
     {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
-    {external : Exports} {target : FullSsa.Program}
-    (parts : BackendParts isa reds model block st img obj external target) : parts.GcCovered :=
+    {external : Exports}
+    (parts : BackendParts isa reds model block st img obj external) : parts.GcCovered :=
   fun s reachable => SsaToMach.covers_full_of_selection (parts.selectionRoots s reachable)
     parts.encodedRows (parts.frameReturns s reachable) (parts.collectorReads s reachable)
 
@@ -172,33 +178,22 @@ def DriverAgrees (obj img : Image) : Prop :=
   obj.text = img.text ∧ obj.stackMap = img.stackMap ∧ obj.redsSites = img.redsSites
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
-`top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): a group selection over the final
-bytes that simulates the program `lower_rt` hands to instruction selection (`lowered`, as in V2's
-`verify_selection_sound`), starts at every booted entry, makes progress, and is
-**complete** — every native
-execution from a booted state is a prefix of a selected trace, and every native exit or return
-ends a selected termination (gap G3: without `complete` / `terminal`, `group := False` satisfies
-`TraceSelection` and constrains nothing). -/
+`top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
+`NativeSimulation` of the final bytes into the **resumed** lowered program, related at the
+lowered entry of the same call, given that the lowered program never gets stuck from there
+(`SafeFrom`, which `ResumableHop.safe` derives from the source's safety); and native progress.
+The simulation covers every native edge, so there is no vacuous group selection (gap G3), and
+waiting for a message is matched by the source's re-polls. -/
 structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
-    (model : NativeModel isa.St World) (obj : Image) (lowered : FullSsa.Program) : Type where
-  /-- [D] The reference register placement of the `FullSsa` frames. -/
-  layout : SsaToMach.FullTrace.Placement
-  /-- [D] The instruction groups of the final bytes and their simulation of the lowered program
-  (V2 `MachEventSelection` + V1.6 `MachEv → ISA`). -/
-  selection : TraceSelection isa model.abi model.runtime reds obj.redsSites
-    (SsaToMach.FullTrace.step model.runtime lowered layout)
-  /-- [D] A booted native state represents the lowered program's entry state of the same call. -/
-  entry : ∀ call process native, model.boot obj call process native → ∀ point,
-    call.entry lowered = some point → selection.represents (State.initial point process call.args) native
-  /-- [D] Completeness (G3): every native execution is a prefix of a selected trace. -/
-  complete : ∀ call process native, model.boot obj call process native →
-    ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
-      ∃ selected, SelectedTrace selection.group selection.stops native selected ∧ trace <+: selected
-  /-- [D] Every native exit or return ends a selected termination. -/
-  terminal : ∀ call process native, model.boot obj call process native →
-    ∀ trace reached last final, EventPath (NativeEdge isa reds model obj) native trace reached →
-      EventFinal model.abi reached last final →
-      SelectedTermination selection.group selection.stops native (trace ++ last) final
+    (model : NativeModel isa.St World) (obj : Image) (lowered : FullSsa.Program) : Prop where
+  /-- [D] The native simulation (V2 `verify_selection` on `MachEv` + Front B V1.6 `MachEv → ISA` +
+  B2 encoding + the GC simulation), related at each booted entry. -/
+  simulates : ∀ call process native, model.boot obj call process native → ∀ point,
+    call.entry lowered = some point →
+    SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+    ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
+        (resumeStep (FullSsa.step model.runtime lowered)),
+      sim.related native (State.initial point process call.args)
   /-- [D] Native progress: a reachable native state takes a step or ends, so the final bytes
   never fall off the modelled semantics (undecodable bytes, a jump out of the code, a runtime
   boundary the ABI model does not cover). -/
@@ -206,20 +201,8 @@ structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
       (∃ events next, NativeEdge isa reds model obj reached events next) ∨
         ∃ last final, EventFinal model.abi reached last final
-  /-- [D] Divergence: an infinite native execution from a booted state is matched by an infinite
-  run of the lowered program with the same language-level events, or by a lowered run that blocks
-  after exactly those events (a native process waiting in a loop for a message). -/
-  diverges : ∀ call process native, model.boot obj call process native → ∀ point,
-    call.entry lowered = some point → ∀ states events,
-      NativeInfiniteRun (NativeEdge isa reds model obj) native states events →
-      DivergeMatch (FullSsa.step model.runtime lowered) (State.initial point process call.args) events
 
 /-! ## The optimizer -/
-
-/-- The `FullSsa` meaning of `b` refines that of `a` (both in the `CoreToFullSsa` domain). -/
-def StageRefines (runtime : Runtime World) (external : Exports) (a b : ssa.SsaProgram) : Prop :=
-  ∃ before after, CoreToFullSsa.program a external = some before ∧
-    CoreToFullSsa.program b external = some after ∧ ProgramPipelineSound runtime before after
 
 /-- The optimizer hop, stage by stage along the extracted execution
 (`OptimizerPrefix.Execution`, `Opt/Extracted/OptimizerPrefixExecution.lean:13`), for every
@@ -241,32 +224,34 @@ structure OptimizerParts (runtime : Runtime World) (p q : ssa.SsaProgram)
   Route C milestone 0: the `swap` lemma). -/
   foldStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageRefines runtime external p execution.foldChecked.p
+      StageResumable runtime external p execution.foldChecked.p
   /-- [O] `OPT-INLINE-STAGE`: `opt_inline_tco`. (i) tco, bsm hoist: K2 rows 5–6. (ii) inline
   (Route B v2: callee unfolding). -/
   inlineStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageRefines runtime external execution.foldChecked.p execution.inlineChecked.p
+      StageResumable runtime external execution.foldChecked.p execution.inlineChecked.p
   /-- [O] `OPT-SROA-STAGE`: `opt_sroa_dualabi`. (i) sroa: K2 row 7. (ii) dual_abi, redirect_all
   (Route B v2: ABI contract, wrapper unfolding). -/
   sroaStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageRefines runtime external execution.inlineChecked.p execution.specializationChecked.p
+      StageResumable runtime external execution.inlineChecked.p execution.specializationChecked.p
   /-- [O] `OPT-PREPARE-STAGE`: `opt_prepare_rounds` (i: canon_cmps, K2 row 8 input). -/
   prepareStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageRefines runtime external execution.specializationChecked.p execution.prepared.p
+      StageResumable runtime external execution.specializationChecked.p execution.prepared.p
   /-- [O] `OPT-ROUNDS-FINISH-STAGE`: the scalar rounds and `opt_finish`. (i) scalar fold, unbox,
   peephole, gvn, licm, sink: K2 rows 8–14. (ii) spec_loops (Route B v1), spec_return (Route B v3:
   function contracts), remat (Route B v0), unroll (Route B v1). (c) forward
   (`ForwardAlias.forward_sound`, recorded finish mode only). -/
   finishStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageRefines runtime external execution.prepared.p q
+      StageResumable runtime external execution.prepared.p q
 
 /-! ## All open obligations of one compilation -/
 
-/-- Every step from the decoded modules to the final bytes that is not proved on `main`. -/
+/-- Every step from the decoded modules to the final bytes that is not proved on `main`. Each hop
+is one instance of the resumable refinement interface (`Top/Resumable.lean`): lift and the
+optimizer / `lower_rt` stages a `ResumableHop`, the backend a `NativeSimulation`. -/
 structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
@@ -274,14 +259,15 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   -- Front end and lifter (Front C, lifter line)
   /-- [O] `DECODE-LIT` (Front C): the extracted ETF decoder accepts every literal table. A
   non-vacuity obligation: the proof does not use it, but without it a rejected table becomes `[]`,
-  the source program gets stuck at its first literal and `SourceSafe` fails, so the theorem
-  would say nothing about that program. -/
+  the source program gets stuck at its first literal and `SafeFrom` fails, so the theorem would
+  say nothing about that program. -/
   literalsDecode : ∀ m ∈ st.beam.modules.val, ∃ values,
     Frontend.literalValues model.link m.literals.val = ok values
   /-- [O] `DECODE-PROJ` (Front C): the reference front end accepts every module, so the source
   program exists. Its failure means the module is outside the modelled BEAM fragment. -/
   sourceProjects : ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
-    ∃ raw names, LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) = some (raw, names)
+    ∃ raw names, LiftSourceNames.projectModules model.link plan
+      (moduleLiterals model.link st.beam.modules.val) = some (raw, names)
   /-- [O] `BOOT-EXPORT` (Front C / loader model): every entry the loader can start is an export of
   the source program. -/
   bootExported : ∀ source, SourceProgramOf model.link st.beam source →
@@ -293,54 +279,24 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   lifted : LiftSsaExt.Program
   /-- [O] `LIFT-LINK` (lifter line): the lifter's output links. -/
   liftLinks : LiftSsaExt.program st.core external = some lifted
-  /-- [O] `LIFT-REPR` (lifter line, `LiftVertical.Representable`): every linked row has a
-  `FullSsa` form. -/
-  liftRepresentable : LiftVertical.Representable lifted
   /-- [W] The linked entry state of each booted call. -/
   linkedStart : ExportedCall → Process World → State World
-  /-- [W] Closure tail calls folded by the lifter. -/
-  foldSites : Point → Bool
-  /-- [O] `LIFT-AGREE` (lifter line): the source entry and the linked entry agree. -/
-  liftAgrees : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
-    LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) = some (raw, names) →
-    ∀ call process native start, model.boot obj call process native →
-      SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
-      LiftMixed.StatesAgree st.core lifted start (linkedStart call process)
-  /-- [O] `LIFT-COVER` (lifter line / Front C, `LiftReverse.Coverage`): every source step from a
-  safe source entry is matched by a checked production site of the lifter. -/
-  liftCoverage : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
-    LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) = some (raw, names) →
-    ∀ call process native start, model.boot obj call process native →
-      SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
-      SourceSafe model.runtime (LiftSourceNames.canonicalModules names raw) start →
-      LiftReverse.Coverage st.core model.runtime
-        (LiftIndirect.foldClosureTails foldSites (LiftSourceNames.canonicalModules names raw))
-        lifted start (some (linkedStart call process))
-  /-- [O] `LIFT-DIVERGE` (lifter line / Front C): an infinite run of the lifted program from a booted
-  entry is matched by an infinite source run with the same language-level events, or by a source
-  run that blocks after exactly those events. The finite half is `LIFT-COVER`; nothing on `main`
-  states the infinite half of the lift hop. -/
-  liftDiverges : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+  /-- [O] `LIFT-HOP` (lifter line / Front C): from each booted entry, the lifted program refines the
+  BEAM source resumably — a `ResumableHop` from the linked entry to the source entry. It subsumes
+  the former `LIFT-AGREE`, `LIFT-COVER`, `LIFT-DIVERGE`, `LIFT-BLOCK`, `LIFT-REPR` and the lift
+  part of `RESUME-SCOPE`. Large item: Front C to supply the sub-tasks (a backward simulation built
+  from the checked lifter sites of `LiftReverse.Coverage`, with the resumed states of
+  `StopSite.blocked` related). Owed only when the source is safe from that entry (`SafeHop`):
+  where BEAM behavior is undefined the lifted program may do anything. -/
+  liftHop : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
     LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) =
       some (raw, names) →
     ∀ call process native start, model.boot obj call process native →
       SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
-      SourceSafe model.runtime (LiftSourceNames.canonicalModules names raw) start →
-      DivergeRefinesAt (FullSsa.step model.runtime (LiftVertical.project lifted))
+      SafeHop (FullSsa.step model.runtime (LiftVertical.project lifted))
         (LiftGuard.sourceStep model.runtime (LiftSourceNames.canonicalModules names raw))
         (linkedStart call process) start
-  /-- [O] `LIFT-BLOCK` (lifter line / Front C): a lifted run from a booted entry that blocks is
-  matched by a source run that blocks after the same language-level events. -/
-  liftBlocks : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
-    LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) =
-      some (raw, names) →
-    ∀ call process native start, model.boot obj call process native →
-      SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
-      SourceSafe model.runtime (LiftSourceNames.canonicalModules names raw) start →
-      BlockRefinesAt (FullSsa.step model.runtime (LiftVertical.project lifted))
-        (LiftGuard.sourceStep model.runtime (LiftSourceNames.canonicalModules names raw))
-        (linkedStart call process) start
-  -- Optimizer (Front K / K2). The composition of the stages is proved: `OpenObligations.optRefines`.
+  -- Optimizer (Front K / K2). The stages compose by proof: `OptimizerParts.refines`.
   /-- [W] The `FullSsa` meaning of the lifter output. -/
   input : FullSsa.Program
   /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the `CoreToFullSsa` domain. -/
@@ -348,54 +304,33 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [O] `OPT-RTLINK` (Front C, with `M5`): the lifter output's atom table agrees with the
   runtime's (`FullSsa.Program.RuntimeLinked`). -/
   inputRuntimeLinked : input.RuntimeLinked model.runtime
-  /-- [W] The `FullSsa` meaning of the optimizer output. -/
-  target : FullSsa.Program
-  /-- [O] `OPT-OUT-LINK` (Front K): the optimizer output is in the `CoreToFullSsa` domain. -/
-  outputLinks : CoreToFullSsa.program st.optimized external = some target
-  /-- [W] The optimized entry state of each booted call. -/
-  optimizedStart : ExportedCall → Process World → State World
   /-- [O] `OPT-ENTRY` (Front K / loader model): a booted call is a valid exported call of the
-  lifter output and of the optimizer output, and the linked and optimized entry states are the
-  initial states at those entries. -/
+  lifter output, and the linked entry state is the initial state at that entry. -/
   entries : ∀ call process native, model.boot obj call process native →
-    ∃ s t, call.ValidFor input ∧ call.entry input = some s ∧ call.entry target = some t ∧
-      linkedStart call process = State.initial s process call.args ∧
-      optimizedStart call process = State.initial t process call.args
-  /-- [O] `OPT-BLOCK` (Front K / K2): the optimizer preserves blocking from each valid entry
-  (`ProgramPipelineSound` covers finite prefixes and infinite runs only). -/
-  optBlocks : ∀ (call : ExportedCall) (process : Process World) s t, call.entry input = some s →
-    call.entry target = some t →
-    BlockRefinesAt (FullSsa.step model.runtime target) (FullSsa.step model.runtime input)
-      (State.initial t process call.args) (State.initial s process call.args)
+    ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+      linkedStart call process = State.initial s process call.args
   /-- [S] The optimizer stages of the actual invocation. -/
   optimizer : OptimizerParts model.runtime st.core st.optimized plan external
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
-  backend : BackendParts isa reds model block st img obj external target
+  backend : BackendParts isa reds model block st img obj external
   /-- [O] `BACKEND-COMPOSE` (nobody yet; proposed V2 with Front B V1.6 and C2): the backend pieces
-  compose into a complete group selection of the final bytes. This is where the premises that
-  cannot be stated on `main` live: the value part of `P-RA-LIVE` and `P-REPR`
-  (`SafepointRelFull`: the root locations hold the current values, `FullVal` ↦ heap words, V2 gap
-  G2), `P-SPREL`, `P-OPND` (operands of a safepoint call are not roots), the Mach event semantics
-  `MachEv` (G1) with the ISA meaning of control, call and runtime ops, relating the witnesses `spAt` / `place` /
-  `frames` to native states, and the use of `gc_preserves_full` (C2) with the coverage it is
-  handed (`GcCovered`, proved from the GC fields by `covers_full_of_selection`). -/
-  compose : (parts : BackendParts isa reds model block st img obj external target) →
-    parts.GcCovered → DriverAgrees obj img → model.Coherent → BackendSim isa reds model obj parts.lowered
+  compose into a native simulation of the final bytes. This is where the premises that cannot be
+  stated on `main` live: the value part of `P-RA-LIVE` and `P-REPR` (`SafepointRelFull`: the root
+  locations hold the current values, `FullVal` ↦ heap words, V2 gap G2), `P-SPREL`, `P-OPND`
+  (operands of a safepoint call are not roots), the Mach event semantics `MachEv` (G1) with the
+  ISA meaning of control, call and runtime ops, relating the witnesses `spAt` / `place` / `frames`
+  to native states, and the use of `gc_preserves_full` (C2) with the coverage it is handed
+  (`GcCovered`, proved from the GC fields by `covers_full_of_selection`). -/
+  compose : (parts : BackendParts isa reds model block st img obj external) →
+    parts.GcCovered → DriverAgrees obj img → model.Coherent →
+    BackendSim isa reds model obj parts.lowered
 
-theorem StageRefines.trans {runtime : Runtime World} {external : Exports} {a b c : ssa.SsaProgram}
-    (first : StageRefines runtime external a b) (second : StageRefines runtime external b c) :
-    StageRefines runtime external a c := by
-  obtain ⟨A, B, ha, hb, ab⟩ := first
-  obtain ⟨B', C, hb', hc, bc⟩ := second
-  obtain rfl := Option.some.inj (hb.symm.trans hb')
-  exact ⟨A, C, ha, hc, ab.trans bc⟩
-
-/-- The stages chain into one refinement of the optimizer's input by its output. -/
+/-- The stages chain into one resumable refinement of the optimizer's input by its output. -/
 theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
     {plan : witness.ProgramWitness} {external : Exports}
     (parts : OptimizerParts runtime p q plan external)
-    (ran : opt.optimize_program p plan = ok (.Ok q)) : StageRefines runtime external p q := by
+    (ran : opt.optimize_program p plan = ok (.Ok q)) : StageResumable runtime external p q := by
   unfold opt.optimize_program at ran
   obtain ⟨result, withStats, matched⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ran
   cases result with
@@ -408,29 +343,10 @@ theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
       ((parts.sroaStage withStats execution).trans (parts.prepareStage withStats execution))).trans
       (parts.finishStage withStats execution)
 
-/-- **The optimizer hop** (formerly obligation `OPT-COMPOSE`): from each booted entry, the
-optimizer output refines the lifted program. -/
-theorem OpenObligations.optRefines {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
-    {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages}
-    {plan : witness.ProgramWitness} {img obj : Image}
-    (obligations : OpenObligations isa reds model block st plan img obj)
-    (ran : opt.optimize_program st.core plan = ok (.Ok st.optimized))
-    {call : ExportedCall} {process : Process World} {native : EventState isa.St World}
-    (booted : model.boot obj call process native) :
-    ForwardRewrite.Refines model.runtime (LiftVertical.project obligations.lifted) obligations.target
-      (obligations.linkedStart call process) (obligations.optimizedStart call process) := by
-  obtain ⟨s, t, valid, hs, ht, linked, optimized⟩ := obligations.entries call process native booted
-  obtain ⟨A, B, ha, hb, sound⟩ := obligations.optimizer.refines ran
-  obtain rfl := Option.some.inj (ha.symm.trans obligations.inputLinks)
-  obtain rfl := Option.some.inj (hb.symm.trans obligations.outputLinks)
-  rw [linked, optimized, (LiftVertical.linked_project_eq obligations.liftLinks obligations.inputLinks).2]
-  exact BeamcProofs.Opt.FullPassSound.forward_refines_of_observable
-    (sound.finite obligations.inputRuntimeLinked call process valid ht hs)
-
-/-- **The `lower_rt` hop** (proved from `P-LOWSEM`): from each booted entry, the lowered program
-refines the lifted program, starting at the lowered program's entry of the same call. -/
-theorem OpenObligations.lowRefines {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+/-- **The chain below the lift** (proved): from each booted entry, the program `lower_rt` hands to
+instruction selection refines the lifted program resumably, from its entry of the same call to the
+linked entry. -/
+theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
     {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages}
     {plan : witness.ProgramWitness} {img obj : Image}
@@ -439,39 +355,20 @@ theorem OpenObligations.lowRefines {isa : Spec.Mach.LTS} {reds : RedsBackend isa
     {call : ExportedCall} {process : Process World} {native : EventState isa.St World}
     (booted : model.boot obj call process native) :
     ∃ point, call.entry obligations.backend.lowered = some point ∧
-      ForwardRewrite.Refines model.runtime (LiftVertical.project obligations.lifted)
-        obligations.backend.lowered (obligations.linkedStart call process)
-        (State.initial point process call.args) ∧
-      InfiniteTraceRefinesAt (FullSsa.step model.runtime obligations.backend.lowered)
-        (FullSsa.step model.runtime (LiftVertical.project obligations.lifted))
-        (State.initial point process call.args) (obligations.linkedStart call process) ∧
-      BlockRefinesAt (FullSsa.step model.runtime obligations.backend.lowered)
+      SafeHop (FullSsa.step model.runtime obligations.backend.lowered)
         (FullSsa.step model.runtime (LiftVertical.project obligations.lifted))
         (State.initial point process call.args) (obligations.linkedStart call process) := by
-  have hop := obligations.optRefines ran booted
-  obtain ⟨s, t, valid, hs, ht, linked, optimized⟩ := obligations.entries call process native booted
-  rw [optimized] at hop
-  obtain ⟨A, B, ha, hb, sound⟩ := obligations.optimizer.refines ran
+  obtain ⟨s, valid, hs, linked⟩ := obligations.entries call process native booted
+  obtain ⟨A, C, ha, hc, atoms, signatures, exported, hop⟩ :=
+    (obligations.optimizer.refines ran).trans obligations.backend.lowHop
   obtain rfl := Option.some.inj (ha.symm.trans obligations.inputLinks)
-  obtain rfl := Option.some.inj (hb.symm.trans obligations.outputLinks)
-  have lowSem := obligations.backend.lowSem
-  have present : (call.entry obligations.backend.lowered).isSome := by
-    rw [lowSem.exports call, ht]; rfl
+  obtain rfl := Option.some.inj (hc.symm.trans obligations.backend.lowLinks)
+  have present : (call.entry obligations.backend.lowered).isSome := by rw [exported call, hs]; rfl
   obtain ⟨point, hp⟩ := Option.isSome_iff_exists.mp present
-  have linkedTarget : obligations.target.RuntimeLinked model.runtime :=
-    FullSsa.Program.runtimeLinked_of_atoms sound.atoms obligations.inputRuntimeLinked
-  have validTarget : call.ValidFor obligations.target := by
-    unfold ExportedCall.ValidFor at valid ⊢
-    rw [sound.signatures]
-    exact valid
-  have infinite := (lowSem.infinite linkedTarget call process validTarget hp ht).trans
-    (sound.infinite obligations.inputRuntimeLinked call process valid ht hs)
-  have blocks := (obligations.backend.lowBlocks call process t point ht hp).trans
-    (obligations.optBlocks call process s t hs ht)
+  have chain := hop call process s point obligations.inputRuntimeLinked valid hs hp
   rw [← (LiftVertical.linked_project_eq obligations.liftLinks obligations.inputLinks).2, ← linked]
-    at infinite blocks
-  exact ⟨point, hp, hop.trans (BeamcProofs.Opt.FullPassSound.forward_refines_of_observable
-    (lowSem.finite linkedTarget call process validTarget hp ht)), infinite, blocks⟩
+    at chain
+  exact ⟨point, hp, chain⟩
 
 /-! ## From the driver's output to one compilation -/
 

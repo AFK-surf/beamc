@@ -26,13 +26,14 @@ import BeamcProofs.Top.Witness
 #print axioms BeamcProofs.Top.compile_program_sound_aarch64
 #print axioms BeamcProofs.Top.OptimizerStaticRoute.refines
 #print axioms BeamcProofs.Top.blocking_satisfiable
+#print axioms BeamcProofs.Top.blocking_satisfiable_resumed
 EOF
   out="$(lake env lean "$tmp/TopAxioms.lean" 2>&1)"
   rm -rf "$tmp"
   echo "$out"
   bad="$(echo "$out" | grep -o "depends on axioms: \[[^]]*\]" | sed 's/.*axioms: //' | tr -d '[] ' |
     tr ',' '\n' | grep -v -x -e propext -e Classical.choice -e Quot.sound -e '' || true)"
-  if [ -n "$bad" ] || [ "$(echo "$out" | grep -c 'depends on axioms')" -ne 4 ]; then
+  if [ -n "$bad" ] || [ "$(echo "$out" | grep -c 'depends on axioms')" -ne 5 ]; then
     echo "top-obligations: unexpected axioms or missing theorem: $bad" >&2
     exit 1
   fi
