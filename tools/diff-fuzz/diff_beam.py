@@ -670,6 +670,225 @@ run() -> f({a}).
         return mod, "bool_pred_exc", src
 
 
+
+# ---------------------------------------------------------------------------------------
+# v1 section: entries with arguments, the send trace to a sink process, first-order stdlib
+# calls (`lists`, `maps`: the runner's linkage makes them builtins answered by OTP, beamc
+# links the real stdlib; map iteration order is unspecified, so keys and pairs are sorted), cross-module calls and private native records. Its own random
+# stream and ids from V1_BASE, so the v0 section and its known entries never move.
+
+V1_BASE = 100000
+
+
+class A(str):
+    """An atom argument."""
+
+
+def erl_lit(v) -> str:
+    if isinstance(v, A):
+        return "'" + v + "'"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(erl_lit(x) for x in v) + "]"
+    if isinstance(v, tuple):
+        return "{" + ", ".join(erl_lit(x) for x in v) + "}"
+    raise TypeError(v)
+
+
+def sf_lit(v) -> str:
+    """`sfterm` text (scripts/specfuzz/sfterm.py) of an argument, for the Lean runner."""
+    if isinstance(v, A):
+        return "A" + v.encode().hex()
+    if isinstance(v, int):
+        return f"I{v}"
+    if isinstance(v, list):
+        out = "N"
+        for x in reversed(v):
+            out = f"L({sf_lit(x)},{out})"
+        return out
+    if isinstance(v, tuple):
+        return "T(" + ",".join(sf_lit(x) for x in v) + ")"
+    raise TypeError(v)
+
+
+def pick_term(rng: random.Random, depth: int = 0):
+    k = rng.randrange(5 if depth < 2 else 2)
+    if k == 0:
+        return pick_int(rng)
+    if k == 1:
+        return A(rng.choice(ATOM_POOL))
+    if k == 2:
+        return [pick_term(rng, depth + 1) for _ in range(rng.randrange(4))]
+    if k == 3:
+        return tuple(pick_term(rng, depth + 1) for _ in range(rng.randrange(1, 4)))
+    return rng.randrange(-3, 6)
+
+
+def gen_v1_module(i: int, rng: random.Random):
+    """(entry mod, category, entry source, [(helper mod, helper source)], args after Sink)."""
+    mod = f"df_v_{i:04d}"
+    hlp = f"df_w_{i:04d}"
+    cat = i % 8
+    head = f"-module({mod}).\n-export([run/2]).\n"
+    if cat == 0:
+        n = rng.randrange(0, 6)
+        src = head + """run(Sink, N) -> loop(Sink, N, 0, 0).
+loop(_Sink, N, I, Acc) when I >= N -> Acc;
+loop(Sink, N, I, Acc) ->
+    Sink ! {step, I, I * I},
+    loop(Sink, N, I + 1, Acc + I).
+"""
+        return mod, "v1_send_loop", src, [], [n]
+    if cat == 1:
+        src = head + """run(Sink, X) ->
+    Tag = if is_integer(X) -> int;
+             is_atom(X) -> atom;
+             is_list(X) -> list;
+             is_tuple(X) -> tuple;
+             true -> other end,
+    Sink ! {Tag, X},
+    case X of
+        [H | _] -> Sink ! {head, H}, length(X);
+        {A} -> Sink ! one, A;
+        {A, B} -> Sink ! two, {B, A};
+        _ when is_integer(X), X > 0 -> Sink ! pos, X - 1;
+        _ -> none
+    end.
+"""
+        return mod, "v1_send_branch", src, [], [pick_term(rng)]
+    if cat == 2:
+        d = rng.choice([0, 0, 1, -3, 7])
+        src = head + f"""run(Sink, X) ->
+    Sink ! {{before, X}},
+    R = try
+            Sink ! trying,
+            V = 100 div (X - {d}),
+            Sink ! {{divided, V}},
+            V
+        catch
+            C:E -> Sink ! {{caught, C, E}}, {{C, E}}
+        end,
+    Sink ! after_try,
+    _ = 1 div (X - {d}),
+    R.
+"""
+        return mod, "v1_send_try", src, [], [rng.choice([0, 1, -3, 7, 5, pick_int(rng)])]
+    if cat == 3:
+        l = [rng.randrange(-5, 10) for _ in range(rng.randrange(0, 6))]
+        src = head + """run(Sink, L) ->
+    Sink ! {rev, lists:reverse(L)},
+    Sink ! {sorted, lists:sort(L), lists:usort(L)},
+    Sink ! {mm, lists:member(3, L), lists:delete(3, L)},
+    S = lists:sum(L),
+    Sink ! {sum, S},
+    {lists:nth(1, L), lists:last(L), lists:max(L), lists:min(L), S}.
+"""
+        return mod, "v1_stdlib_lists", src, [], [l]
+    if cat == 4:
+        keys = [A(rng.choice(ATOM_POOL)) for _ in range(rng.randrange(0, 5))]
+        pairs = [(k, rng.randrange(0, 50)) for k in keys]
+        probe = A(rng.choice(ATOM_POOL))
+        src = head + f"""run(Sink, L) ->
+    M = maps:from_list(L),
+    Sink ! {{size, maps:size(M), lists:sort(maps:keys(M))}},
+    Sink ! {{list, lists:sort(maps:to_list(M))}},
+    M2 = maps:put(extra, 1, maps:remove('{probe}', M)),
+    Sink ! {{found, maps:find('{probe}', M), maps:is_key('{probe}', M2)}},
+    Sink ! {{merged, lists:sort(maps:to_list(maps:merge(M, M2)))}},
+    {{maps:get('{probe}', M, none), maps:get('{probe}', M)}}.
+"""
+        return mod, "v1_stdlib_maps", src, [], [pairs]
+    if cat == 5:
+        n = rng.randrange(0, 6)
+        k = rng.randrange(0, 7)
+        src = head + f"""run(Sink, N) ->
+    L = lists:seq(1, N),
+    Sink ! {{seq, L, lists:seq(N, 1, -1)}},
+    Z = lists:zip(L, lists:duplicate(N, x)),
+    Sink ! {{zip, Z, lists:keyfind({k}, 1, Z)}},
+    Sink ! {{flat, lists:flatten([L, [[N]], []]), lists:append(L, [N])}},
+    Sink ! {{sub, lists:sublist(L, 2), lists:sublist(L, 2, 2)}},
+    {{lists:split({k}, L), lists:keysort(2, [{{b, 2}}, {{a, 1}}, {{c, 0}}])}}.
+"""
+        return mod, "v1_stdlib_seq", src, [], [n]
+    if cat == 6:
+        src = head + f"""run(Sink, X) ->
+    Sink ! {{call, X}},
+    R = {hlp}:step(Sink, X),
+    Sink ! {{back, R}},
+    {hlp}:check(R).
+"""
+        hsrc = f"""-module({hlp}).
+-export([step/2, check/1]).
+step(Sink, X) when is_integer(X) -> Sink ! {{helper, X}}, X * 2;
+step(Sink, X) -> Sink ! {{helper_other, X}}, {{wrapped, X}}.
+check(R) when is_integer(R), R > 10 -> big;
+check(R) when is_integer(R) -> small;
+check(R) -> erlang:error({{not_int, R}}).
+"""
+        return mod, "v1_cross_module", src, [(hlp, hsrc)], [pick_term(rng)]
+    # Private native record of another module: the local form reads it by name, the remote
+    # form and an update need the record to be exported ({badrecord, R}).
+    form = rng.randrange(3)
+    body = ["R#hid.a", f"R#{hlp}:hid.a", f"R#{hlp}:hid{{a = 2}}"][form]
+    src = head + f"""-record #hid{{a = 0}}.
+run(Sink, X) ->
+    R = {hlp}:mk(X),
+    Sink ! made,
+    try {body} of
+        V -> Sink ! {{ok, V}}, V
+    catch
+        error:{{badrecord, _}} -> Sink ! badrecord, badrecord
+    end.
+"""
+    hsrc = f"""-module({hlp}).
+-export([mk/1]).
+-record #hid{{a = 1}}.
+mk(X) -> #hid{{a = X}}.
+"""
+    return mod, f"v1_private_record_{['local_get', 'remote_get', 'update'][form]}", src, [(hlp, hsrc)], [pick_int(rng)]
+
+
+# Native records across two modules: module A exports `pt` and keeps `hid` private; the
+# entry module creates, reads and updates them with the remote forms. Fixed programs (ids
+# from V1_RECORDS), each with two arguments.
+V1_RECORDS = V1_BASE + 1000
+V1_RECORD_FORMS = [
+    ("create_exported", "R = #{a}:pt{{x = X}}, Sink ! {{made, R}}, R"),
+    ("create_private", "R = #{a}:hid{{a = X}}, Sink ! {{made, R}}, R"),
+    ("get_exported", "R = {a}:mk(X), Sink ! {{made, R}}, {{R#{a}:pt.x, R#{a}:pt.y}}"),
+    ("get_private", "R = {a}:mkh(X), Sink ! {{made, R}}, R#{a}:hid.a"),
+    ("update_exported", "R = {a}:mk(X), Sink ! {{made, R}}, R#{a}:pt{{y = X}}"),
+]
+
+
+def gen_v1_record_cases():
+    out = []
+    for j, (name, body) in enumerate(V1_RECORD_FORMS):
+        for k, arg in enumerate([7, A("w")]):
+            i = j * 2 + k
+            mod, hlp = f"df_r_{i:04d}", f"df_s_{i:04d}"
+            src = f"""-module({mod}).
+-export([run/2]).
+run(Sink, X) ->
+    try
+        {body.format(a=hlp)}
+    catch
+        error:E -> Sink ! {{caught, E}}, {{caught, E}}
+    end.
+"""
+            hsrc = f"""-module({hlp}).
+-export([mk/1, mkh/1]).
+-export_record([pt]).
+-record #pt{{x = 0, y = 0}}.
+-record #hid{{a}}.
+mk(X) -> #pt{{x = X}}.
+mkh(X) -> #hid{{a = X}}.
+"""
+            out.append((V1_RECORDS + i, mod, f"v1_records2_{name}", src, [(hlp, hsrc)], [arg]))
+    return out
+
 DISPATCH_HELPER_ERL = r"""
 hex_nibble(N) when N < 10 -> $0 + N;
 hex_nibble(N) -> $a + (N - 10).
@@ -687,6 +906,12 @@ pad_bits(Bin) ->
 
 canon(V) when is_integer(V) ->
     "I:" ++ erlang:integer_to_list(V);
+canon(V) when is_record(V) ->
+    Fs = [hex_bytes(erlang:atom_to_binary(F, utf8), []) ++ ":" ++ canon(records:get(F, V))
+          || F <- records:get_field_names(V)],
+    "REC(" ++ hex_bytes(erlang:atom_to_binary(records:get_module(V), utf8), []) ++ "," ++
+        hex_bytes(erlang:atom_to_binary(records:get_name(V), utf8), []) ++ "," ++
+        join_comma(Fs) ++ ")";
 canon(V) when is_float(V) ->
     "F:" ++ hex_bytes(<<V:64/float-big>>, []);
 canon(V) when is_atom(V) ->
@@ -744,6 +969,32 @@ norm_reason({'EXIT', {Reason, _Stack}}) ->
 norm_reason(R) ->
     R.
 
+%% v1: the entry gets a sink process; the result is {Result, Sends}.
+run_two(Id, Call) ->
+    drain_mailbox(),
+    Sink = spawn(fun() -> sink([]) end),
+    Res =
+        try Call(Sink) of
+            V -> {ret, Id, canon({V, sink_dump(Sink)})}
+        catch
+            C:R -> {exc, Id, C, canon({norm_reason(R), sink_dump(Sink)})}
+        end,
+    drain_mailbox(),
+    erlang:display(Res).
+
+sink(Acc) ->
+    receive
+        {'$sf_dump', From} -> From ! {'$sf_sends', rev(Acc, [])};
+        M -> sink([M | Acc])
+    end.
+
+sink_dump(Sink) ->
+    Sink ! {'$sf_dump', self()},
+    receive {'$sf_sends', L} -> L end.
+
+rev([], Acc) -> Acc;
+rev([H | T], Acc) -> rev(T, [H | Acc]).
+
 run_one(Id, Mod) ->
     drain_mailbox(),
     Res =
@@ -757,8 +1008,24 @@ run_one(Id, Mod) ->
 """
 
 
+def dispatch_call(idx, mod) -> str:
+    v1 = V1_ARGS.get(idx)
+    if v1 is None:
+        return f"    run_one({idx}, {mod}),"
+    args = "".join(", " + erl_lit(a) for a in v1)
+    # OTP loads modules on first call, and remote native record creation needs the defining
+    # module loaded: load the program's modules first, as a closed-world program has them.
+    load = "".join(f"_ = code:ensure_loaded({m}), " for m in [mod] + V1_HELPERS.get(idx, []))
+    return f"    {load}run_two({idx}, fun(Sink) -> {mod}:run(Sink{args}) end),"
+
+
+# Arguments (after the sink) of the v1 entries, by id; their helper modules.
+V1_ARGS: dict = {}
+V1_HELPERS: dict = {}
+
+
 def build_dispatch_erl(batch_mod: str, items: list) -> str:
-    calls = "\n".join(f"    run_one({idx}, {mod})," for idx, mod in items)
+    calls = "\n".join(dispatch_call(idx, mod) for idx, mod in items)
     return f"""-module({batch_mod}).
 -export([main/0]).
 {DISPATCH_HELPER_ERL}
@@ -836,6 +1103,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=20261201)
+    ap.add_argument("--v1-count", type=int, default=0,
+                    help="also generate this many v1 programs (ids from 100000): entries with "
+                         "arguments, sink send traces, stdlib calls, cross-module calls")
     ap.add_argument("--batch-size", type=int, default=50)
     ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 4))
     ap.add_argument("--otp-bin", type=Path, required=True)
@@ -873,6 +1143,25 @@ def main():
             (tmp / f"{mod}.erl").write_text(src)
             modules.append((idx, mod, cat, src))
             cat_counts[cat] += 1
+        v1_rng = random.Random(args.seed + 1)
+        for i in range(args.v1_count):
+            idx = V1_BASE + i
+            mod, cat, src, helpers, v1args = gen_v1_module(i, v1_rng)
+            (tmp / f"{mod}.erl").write_text(src)
+            for hmod, hsrc in helpers:
+                (tmp / f"{hmod}.erl").write_text(hsrc)
+            V1_ARGS[idx] = v1args
+            V1_HELPERS[idx] = [h for h, _ in helpers]
+            modules.append((idx, mod, cat, src))
+            cat_counts[cat] += 1
+        for idx, mod, cat, src, helpers, v1args in (gen_v1_record_cases() if args.v1_count else []):
+            (tmp / f"{mod}.erl").write_text(src)
+            for hmod, hsrc in helpers:
+                (tmp / f"{hmod}.erl").write_text(hsrc)
+            V1_ARGS[idx] = v1args
+            V1_HELPERS[idx] = [h for h, _ in helpers]
+            modules.append((idx, mod, cat, src))
+            cat_counts[cat] += 1
 
         # Build batch dispatchers for erl & beamc
         batches = []
@@ -885,7 +1174,8 @@ def main():
 
         # 1. Compile ALL .erl files inside ONE OTP 29.1.2 VM (parallel across workers!)
         t_comp0 = time.time()
-        all_erls = [f"{mod}.erl" for _, mod, _, _ in modules] + [f"{bm}.erl" for bm, _ in batches]
+        all_erls = ([f"{mod}.erl" for _, mod, _, _ in modules] + [f"{bm}.erl" for bm, _ in batches]
+                    + [f"{h}.erl" for hs in V1_HELPERS.values() for h in hs])
         list_file = tmp / "compile_list.txt"
         list_file.write_text("\n".join(str(tmp / f) for f in all_erls) + "\n")
         compile_eval = (
@@ -928,11 +1218,17 @@ def main():
         t_lean0 = time.time()
         # The runner decodes the raw module bytes itself with the extracted decode_module,
         # as the top-level theorem's `SourceOfModules` does.
-        decoded_stream = "".join(
-            f"RAW {idx} {'run'.encode().hex()} {(tmp / f'{mod}.beam').read_bytes().hex()}\n"
-            for idx, mod, _, _ in modules)
+        def raw_line(idx, mod):
+            # v1: the entry module first, then its helpers; `P` is the sink pid.
+            beams = ",".join((tmp / f"{m}.beam").read_bytes().hex()
+                             for m in [mod] + V1_HELPERS.get(idx, []))
+            extra = "".join(" " + a for a in
+                            (["P"] + [sf_lit(v) for v in V1_ARGS[idx]] if idx in V1_ARGS else []))
+            return f"RAW {idx} {'run'.encode().hex()} {beams}{extra}\n"
+        decoded_stream = "".join(raw_line(idx, mod) for idx, mod, _, _ in modules)
         import hashlib
-        stream_header = (f"#SF diff_beam seed={args.seed} count={args.count} "
+        v1_tag = f" v1={args.v1_count}" if args.v1_count else ""
+        stream_header = (f"#SF diff_beam seed={args.seed} count={args.count}{v1_tag} "
                          f"sha256={hashlib.sha256(decoded_stream.encode()).hexdigest()}")
         if args.dump_decoded:
             args.dump_decoded.write_text(stream_header + "\n" + decoded_stream)
@@ -989,6 +1285,29 @@ def main():
         # 4. Engine 3: Compile & run batches with native `beamc` + `libbeamrt.a` in parallel!
         t_beamc0 = time.time()
 
+        stdlib_beams = None
+
+        def beamc_cmd(bm, chunk, exe):
+            """beamc links the batch; v1 programs also get their helpers and OTP's stdlib."""
+            nonlocal stdlib_beams
+            beams = [str(tmp / f"{bm}.beam")] + [str(tmp / f"{mod}.beam") for _, mod, _, _ in chunk]
+            flags = []
+            if any(idx in V1_ARGS for idx, _, _, _ in chunk):
+                beams += [str(tmp / f"{h}.beam") for idx, _, _, _ in chunk for h in V1_HELPERS[idx]]
+                if stdlib_beams is None:
+                    lib = subprocess.check_output(
+                        [str(args.otp_bin / "erl"), "-noshell", "-eval",
+                         'io:format("~s~n", [code:lib_dir(stdlib)]), halt().'], env=env, text=True)
+                    # The last line: a VM may print warnings (e.g. a missing libsctp) first.
+                    lib = lib.strip().splitlines()[-1].strip()
+                    stdlib_beams = sorted(str(b) for b in Path(lib, "ebin").glob("*.beam"))
+                    if not stdlib_beams:
+                        sys.exit(f"no stdlib .beam files under {lib}/ebin")
+                beams += stdlib_beams
+                flags = ["--tree-shake"]
+            return [str(args.beamc_bin), "--emit", "exe", *flags, "--entry", f"{bm}:main/0",
+                    "--runtime", str(args.beamrt_lib), "-o", str(exe)] + beams
+
         def compile_and_run_chunk(bm_tag, chunk_list):
             if not chunk_list:
                 return ({}, [])
@@ -1002,14 +1321,7 @@ def main():
             if cproc.returncode != 0:
                 return ({}, [{"batch": bm_tag, "status": "ERLC_FAIL", "error": cproc.stderr[:300]}])
             exe = tmp / f"{bm_tag}_exe"
-            beams = [str(tmp / f"{bm_tag}.beam")] + [str(tmp / f"{mod}.beam") for _, mod, _, _ in chunk_list]
-            cmd = [
-                str(args.beamc_bin),
-                "--emit", "exe",
-                "--entry", f"{bm_tag}:main/0",
-                "--runtime", str(args.beamrt_lib),
-                "-o", str(exe),
-            ] + beams
+            cmd = beamc_cmd(bm_tag, chunk_list, exe)
             proc = subprocess.run(cmd, capture_output=True, text=True)
             if proc.returncode != 0:
                 return ({}, [{"batch": bm_tag, "status": "COMPILE_FAIL", "error": (proc.stderr + proc.stdout)[:400]}])
@@ -1039,14 +1351,7 @@ def main():
         def run_beamc_batch(batch_info):
             bm, chunk = batch_info
             exe = tmp / f"{bm}_exe"
-            beams = [str(tmp / f"{bm}.beam")] + [str(tmp / f"{mod}.beam") for _, mod, _, _ in chunk]
-            cmd = [
-                str(args.beamc_bin),
-                "--emit", "exe",
-                "--entry", f"{bm}:main/0",
-                "--runtime", str(args.beamrt_lib),
-                "-o", str(exe),
-            ] + beams
+            cmd = beamc_cmd(bm, chunk, exe)
             proc = subprocess.run(cmd, capture_output=True, text=True)
             if proc.returncode != 0:
                 return ([{"batch": bm, "status": "COMPILE_FAIL", "error": (proc.stderr + proc.stdout)[:400]}], {})
@@ -1183,12 +1488,16 @@ def main():
         def key_of(m):
             return json.dumps(m.get("erl")), json.dumps(m.get("lean")), json.dumps(m.get("beamc"))
 
+        # Recorded mismatches: 3-way ones, and OTP/beamc ones of programs the runner skips
+        # (Lean column null).
+        mismatches = three_way_mismatches + two_way_mismatches
+
         if args.write_known:
             with open(args.write_known, "w") as fh:
-                fh.write(f"# diff_beam.py --seed {args.seed} --count {args.count}: accepted spec mismatches\n"
+                fh.write(f"# diff_beam.py --seed {args.seed} --count {args.count}{v1_tag}: accepted mismatches\n"
                          f"#SF executed={three_way_executed} skipped={two_way_skipped_by_bridge}\n"
                          "# id\tOTP\tLean\tbeamc\tlabel\n")
-                for m in three_way_mismatches:
+                for m in mismatches:
                     e, l, b = key_of(m)
                     fh.write(f"{m['id']}\t{e}\t{l}\t{b}\t-\n")
         if args.known:
@@ -1203,15 +1512,15 @@ def main():
                     known[int(kid)] = (e, l, b)
             if counts is None:
                 sys.exit("--known: missing '#SF executed=N skipped=N' line")
-            found = {m["id"]: key_of(m) for m in three_way_mismatches}
-            new = [m for m in three_way_mismatches if known.get(m["id"]) != key_of(m)]
+            found = {m["id"]: key_of(m) for m in mismatches}
+            new = [m for m in mismatches if known.get(m["id"]) != key_of(m)]
             # Every recorded entry must recur with the same OTP, Lean and beamc results; one
             # that now agrees, is skipped or no longer runs fails as well.
             gone = sorted(i for i in known if found.get(i) != known[i])
             coverage = (int(counts["executed"]) != three_way_executed
                         or int(counts["skipped"]) != two_way_skipped_by_bridge)
             for m in new:
-                print("  NEW 3-WAY MISMATCH:", json.dumps({k: v for k, v in m.items() if k != "src"}))
+                print("  NEW MISMATCH:", json.dumps({k: v for k, v in m.items() if k != "src"}))
             if gone:
                 print(f"  RECORDED BUT NOT REPRODUCED (fixed, skipped or changed): {gone}")
                 print(f"  a spec fix shrinks the list in the same PR: rerun with "
@@ -1219,9 +1528,9 @@ def main():
             if coverage:
                 print(f"  COVERAGE CHANGED: executed {three_way_executed} (recorded {counts['executed']}), "
                       f"skipped {two_way_skipped_by_bridge} (recorded {counts['skipped']})")
-            print(f"  known: {len(three_way_mismatches) - len(new)} accepted, {len(new)} new or changed, "
+            print(f"  known: {len(mismatches) - len(new)} accepted, {len(new)} new or changed, "
                   f"{len(gone)} not reproduced")
-            fail = bool(new or gone or coverage or two_way_mismatches or beamc_batch_errors)
+            fail = bool(new or gone or coverage or beamc_batch_errors)
         else:
             fail = (len(three_way_mismatches) + len(two_way_mismatches) + len(beamc_batch_errors)) > 0
         sys.exit(1 if fail else 0)

@@ -10,6 +10,7 @@ compiles to the instruction the frontend lowers to that primitive.
 | `corpus/cases.txt` | Seeded corpus: `Id\tPrim\tArgs` (term syntax in `scripts/specfuzz/sfterm.py`). |
 | `corpus/otp.txt` | OTP 29.1.2 results (the golden file). |
 | `corpus/known_module.tsv` | Module-level spec mismatches accepted by `tools/diff-fuzz/diff_beam.py --known` (seed 20261201, 1080 modules): the executed/skipped counts and, per mismatch, id, OTP, Lean and beamc results, label. |
+| `corpus/known_module_v1.tsv` | The same for `--count 1080 --v1-count 240`. It also records OTP/beamc mismatches of programs the runner skips (Lean column `null`), and beamc-only ones (Lean agrees with OTP), labelled with the runtime owner. |
 | `corpus/known.tsv` | Open spec discrepancies: id, prim, OTP / spec / beamc results, label. |
 
 Prim keys `bif …` and `guard …` are BIFs the spec leaves to `Runtime.invokeBif`; they are
@@ -63,3 +64,37 @@ python3 tools/diff-fuzz/diff_beam.py --count 1080 ... --dump-decoded decoded.txt
 python3 tools/diff-fuzz/diff_beam.py --count 1080 ... --lean-out lean.txt \
   --known proofs/SpecFuzz/corpus/known_module.tsv
 ```
+
+### v1: arguments, send traces, stdlib, OTP as the BIF oracle
+
+`--v1-count N` adds N programs (ids from 100000, their own random stream, so the v0 section
+and its known entries do not move). Each entry is `run(Sink, Args…)`: the first argument is a
+sink process, and the observed result is `{Result, Sends}` with `Sends` the messages sent to
+the sink in order (OTP and beamc: a collector process; the runner: the trace's `evSend`
+events to the sink pid). Categories: send loops, branches and sends around exceptions,
+first-order `lists`/`maps` calls, a call into a second module, and a private native record of
+another module (local and remote field access, update). A program may hold several modules
+(`RAW id entry mod1,mod2 args…`; `P` is the sink pid).
+
+Pure BIFs, and the stdlib functions of `stdlibPure` (`DiffFuzz/BeamRunner.lean`), which the
+linkage makes builtins, are answered by OTP itself: the runner answers a call it has no OTP
+answer for speculatively and prints a `REQ` line, `tools/diff-fuzz/bif_oracle.py` asks OTP
+29.1.2 and appends the answers up to the first wrong speculation, and the runner is rerun
+until no `PEND` line is left. A speculative exception halts the run, so a wrong guess never
+steers control flow. beamc links the real stdlib (`--tree-shake`).
+
+```sh
+python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --dump-decoded decoded.txt
+: > answers.txt
+while (cd proofs && SF_BIF_ANSWERS=../answers.txt \
+         lake env lean --run DiffFuzzMain/BeamRunner.lean < ../decoded.txt > ../lean.txt) &&
+      grep -q '^PEND' lean.txt; do
+  python3 tools/diff-fuzz/bif_oracle.py --lean-out lean.txt --answers answers.txt --otp-bin …
+done
+python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --lean-out lean.txt \
+  --known proofs/SpecFuzz/corpus/known_module_v1.tsv
+```
+
+The OTP dispatcher loads a program's modules before calling it (OTP loads modules on first
+call, and creating another module's native record needs that module loaded); map iteration
+order is unspecified, so the generated programs sort `maps:keys`/`maps:to_list` results.
