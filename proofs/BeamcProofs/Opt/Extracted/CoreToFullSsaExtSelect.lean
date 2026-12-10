@@ -117,7 +117,7 @@ theorem instrExt_testArity {names : List String} {f : ssa.SsaFunction} {base : N
     instrExt names f base entry (.Prim dsts (.TestArity n) args none) link resume =
       some (.ext (.primitive (.tupleArity n.val) (args.val.map (operand entry))
         (dsts.val.map (slot entry)) none)) := by
-  simp [instrExt, callEdge, instr, prim, primExt, CoreToFullSsa.Internal.continuation,
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands, CoreToFullSsa.Internal.continuation,
     primitiveBlock, lowerPrimitive]
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

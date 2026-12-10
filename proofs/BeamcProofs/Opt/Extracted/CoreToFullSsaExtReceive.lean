@@ -93,7 +93,7 @@ theorem instrExt_checkTimeout {names : List String} {f : ssa.SsaFunction} {base 
     instrExt names f base entry (.Prim dsts .CheckTimeout args none) link resume =
       some (.ext (.primitive .checkTimeout (args.val.map (operand entry))
         (dsts.val.map (slot entry)) none)) := by
-  simp [instrExt, callEdge, instr, prim, primExt, CoreToFullSsa.Internal.continuation,
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands, CoreToFullSsa.Internal.continuation,
     primitiveBlock, lowerPrimitive]
 
 /-- A valid timeout passes without writing a register. -/
