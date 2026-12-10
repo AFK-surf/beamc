@@ -25,6 +25,7 @@ def abi : EventABI X86St Unit where
   exitAt := fun _ _ => False
   returnAt := fun cpu value => ∃ n : Int, value = .int n ∧ cpu.pc = 47 ∧ cpu.r 0 = (encodeSmall n).toBitVec
   otherEvent := fun _ _ _ _ _ => False
+  failStopAt := fun _ => False
 
 def costs (pc : Nat) : Option Nat := if pc = 0 then some 1 else none
 

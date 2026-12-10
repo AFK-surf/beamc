@@ -201,13 +201,14 @@ structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
         (resumeStep (FullSsa.step model.runtime lowered)),
       sim.related native (State.initial point process call.args)
-  /-- [D] Native progress: a reachable native state takes a step or ends, so the final bytes
-  never fall off the modelled semantics (undecodable bytes, a jump out of the code, a runtime
-  boundary the ABI model does not cover). -/
+  /-- [D] Native progress: a reachable native state takes a step, ends, or is a fail-stop state
+  of the runtime (`EventABI.failStopAt`: the instance ends there), so the final bytes never fall
+  off the modelled semantics (undecodable bytes, a jump out of the code, a runtime boundary the
+  ABI model does not cover). -/
   progress : ∀ call process native, model.boot obj call process native →
     ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
       (∃ events next, NativeEdge isa reds model obj reached events next) ∨
-        ∃ last final, EventFinal model.abi reached last final
+        (∃ last final, EventFinal model.abi reached last final) ∨ model.abi.failStopAt reached.cpu
 
 /-! ## The optimizer -/
 

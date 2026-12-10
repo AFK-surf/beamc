@@ -38,6 +38,7 @@ def abi : EventABI X86St Unit where
   exitAt := fun _ _ => False
   returnAt := fun _ _ => False
   otherEvent := fun _ _ _ _ _ => False
+  failStopAt := fun _ => False
 
 private def cpu (pc : Nat) (credit : BitVec 64) : X86St :=
   ⟨pc, Function.update (fun _ => 0) 14 credit, x86SubFlags 1 1, fun _ => 0⟩

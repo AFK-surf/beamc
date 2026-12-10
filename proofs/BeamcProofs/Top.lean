@@ -7,6 +7,10 @@ final bytes of that image on the target ISA, with the trusted runtime model (BIF
 receives and copying GC at safepoints, `NativeModel`), only does what the BEAM source program
 may do, as long as the source program has defined behavior.
 
+In one sentence: a native execution either refines the source program, or, after some prefix of
+the events it has emitted (each also a source event), the whole instance ends because the runtime
+ran out of resources or found one of its invariants violated (fail-stop, `EventABI.failStopAt`).
+
 **Scope.** The conclusion covers one process over its **whole life**, across every blocking
 `receive` and wake-up: the source is observed through `resumeStep` (`Top/Resumable.lean`), in
 which a blocked step (`Spec/FullMachine.lean:303`) is resumed by re-stepping the suspended state,
@@ -52,7 +56,9 @@ no listed group stays under `DECODE-PROJ`.
 * **Conclusion**: `NativeRefines` against the resumed source, quantified over **every** native
   execution of the final bytes (`EventPath` of the ISA + runtime event semantics): its
   language-level events are a prefix of a source run's; a native exit or return is a source exit
-  or return with the same events; the native machine never gets stuck; and an infinite native
+  or return with the same events; the native machine never gets stuck (each reachable state
+  steps, ends, or is a runtime fail-stop state, at which the instance ends after the events
+  emitted so far); and an infinite native
   run is matched by an infinite source run with the same language-level events — a process
   waiting forever is a source that re-polls forever. The proof is one composition
   (`resumable_refines`): each hop is an instance of the resumable refinement interface — lift and
@@ -75,7 +81,7 @@ whole statement rests on; the evidence is a `Prim.eval`-level differential, `SPE
 Aeneas extraction and the Lean kernel.
 
 **Degenerate trusted models.** The theorem's content is relative to `NativeModel`, which is not
-checked against `beamrt`. Three choices would make it say less than it seems to:
+checked against `beamrt`. These choices would make it say less than it seems to:
 * `boot` is empty: the statement is vacuous;
 * `boot` misses real start states (a `beamrt` spawn path it does not model): those processes are
   not covered;
@@ -84,6 +90,11 @@ checked against `beamrt`. Three choices would make it say less than it seems to:
 * `abi` declares runtime events (`bifAt`, `gcAt`, `otherEvent`) at ordinary instructions: an
   event edge is then always available there, so a state on which the ISA is stuck still makes
   progress and `progress` no longer rules out stuck ISA states;
+* `abi` declares fail-stop states (`failStopAt`) where the runtime does not end the instance:
+  `progress` holds trivially there and the run is cut off silently. `META-RT` therefore lists
+  the runtime's fail-stop exits; that the instance really ends there (rather than hangs) still
+  has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
+  reaches a fail-stop state (`FAILSTOP-SCOPE`);
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`.
 `META-LOAD` therefore requires `boot` to cover every spawn of `beamrt` exactly, and `META-RT`

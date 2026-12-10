@@ -30,6 +30,7 @@ def echoAbi : EventABI X86St Unit where
   exitAt := fun _ _ => False
   returnAt := fun cpu value => cpu.pc = 16 ∧ cpu.r 0 = (encodeSmall 27).toBitVec ∧ value = .int 27
   otherEvent := fun _ _ _ _ _ => False
+  failStopAt := fun _ => False
 
 private abbrev EchoEdge (runtime : Runtime Unit) :=
   EventEdge (x86LTS echoBytes) echoAbi runtime (x86RedsBackend echoBytes) echoCosts

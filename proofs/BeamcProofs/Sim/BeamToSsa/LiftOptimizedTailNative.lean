@@ -25,6 +25,7 @@ def abi : EventABI X86St Unit where
   exitAt := fun _ _ => False
   returnAt := fun cpu result => cpu.pc = 41 ∧ cpu.r 0 = (encodeSmall 27).toBitVec ∧ result = value
   otherEvent := fun _ _ _ _ _ => False
+  failStopAt := fun _ => False
 
 private def initialCPU : X86St :=
   ⟨0, fun i => if i = 0 then (encodeSmall 27).toBitVec else if i = 14 then 10 else 0,
