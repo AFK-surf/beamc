@@ -178,7 +178,7 @@ yet: it restricts the theorem to models in which the source's atoms mean what th
 and the derivation of `BOOT-EXPORT` (E1) will use it. -/
 def LinkAgrees (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
     (witness : witness.ProgramWitness) : Prop :=
-  ∀ extra st, CompileSpec raw target witness extra st → link.names = st.core.atom_table.val
+  ∀ mode extra st, CompileSpec mode raw target witness extra st → link.names = st.core.atom_table.val
 
 /-- **The program lies in the modelled fragment.** Every module the compiler decodes satisfies
 `Fragment.InFragment`: its instructions lower under the reference front end and its tables are
@@ -186,7 +186,8 @@ unique. An explicit premise: outside the fragment the source program does not ex
 statement would be vacuous; `SCOPE-FRAGMENT` counts what remains to widen it to all of OTP 29. -/
 def InFragmentAll (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
     (witness : witness.ProgramWitness) : Prop :=
-  ∀ extra st, CompileSpec raw target witness extra st → ∀ i m, st.beam.modules.val[i]? = some m →
+  ∀ mode extra st, CompileSpec mode raw target witness extra st → ∀ i m,
+    st.beam.modules.val[i]? = some m →
     Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)
 
 /-- One compilation: the extracted stages `st`, the image `img` encoded from them and the loaded
@@ -196,7 +197,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {img obj : Image}
-    (compiled : CompileSpec raw target witness extra st) (agrees : DriverAgrees obj img)
+    (compiled : CompileSpec certifiedMode raw target witness extra st) (agrees : DriverAgrees obj img)
     (coherent : model.Coherent)
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))
@@ -238,7 +239,7 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
-    (fragment _ st spec) interned (linked _ st spec)
+    (fragment _ _ st spec) interned (linked _ _ st spec)
     (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 

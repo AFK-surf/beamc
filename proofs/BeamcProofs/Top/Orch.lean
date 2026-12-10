@@ -141,18 +141,20 @@ def Decoded {I : Type} (inp : BeamcCore.Orch.RawModules I) (inputs : I) (i : Nat
 /-- One iteration of the decode loop, or its exit into the stages. -/
 theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
     (ends : BeamcCore.Orch.PipelineEnds E O) (inputs : I) (target : Target)
-    (w : witness.ProgramWitness) (n : Std.Usize) (e1 : E) (img : O) :
+    (w : witness.ProgramWitness) (mode : Std.U64) (n : Std.Usize) (e1 : E) (img : O) :
     ∀ x : E × alloc.vec.Vec beamc_core.beam.BeamModule × Std.Usize,
       (x.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs x.2.2.val raw x.2.1.val) →
-      (∀ y, BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w n x.1 x.2.1 x.2.2
+      (∀ y, BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
+          x.2.2
           = ok (done y) →
         y = (.Ok img, e1) → ∃ (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
           (extra : alloc.vec.Vec ssa.FuncId),
           Decoded inp inputs n.val raw st.modules ∧
-          CompileSpec raw target w (alloc.vec.Vec.deref extra) st ∧
+          CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
           ends.extra_external eR st.low = ok extra ∧
           ends.finish eR st.mach target = ok (.Ok img, e1)) ∧
-      (∀ x', BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w n x.1 x.2.1 x.2.2
+      (∀ x', BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
+          x.2.2
           = ok (cont x') →
         (x'.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs x'.2.2.val raw x'.2.1.val) ∧
           n.val - x'.2.2.val < n.val - x.2.2.val) := by
@@ -240,60 +242,107 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
       case Err e => simp [branch_err, bind_ok, residual_err] at hy
       rename_i core
       simp only [branch_ok, bind_ok] at hy
-      rw [bind_eq_ok] at hy
-      obtain ⟨r1, hr1, hy⟩ := hy
-      cases r1
-      case Err e => simp [branch_err, bind_ok, residual_err] at hy
-      rename_i optd
-      simp only [branch_ok, bind_ok] at hy
-      rw [bind_eq_ok] at hy
-      obtain ⟨r2, hr2, hy⟩ := hy
-      cases r2
-      case Err e => simp [branch_err, bind_ok, residual_err] at hy
-      rename_i low
-      simp only [branch_ok, bind_ok] at hy
-      rw [bind_eq_ok] at hy
-      obtain ⟨extra, hextra, hy⟩ := hy
-      rw [bind_eq_ok] at hy
-      obtain ⟨r3, hr3, hy⟩ := hy
-      cases r3
-      case Err e => simp [branch_err, bind_ok, residual_err] at hy
-      rename_i mach
-      simp only [branch_ok, bind_ok] at hy
-      rw [bind_eq_ok] at hy
-      obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-      simp at hy
-      obtain ⟨rfl, rfl⟩ := hy
+      simp only [lift, bind_ok] at hy
       obtain ⟨hlen, hraw, hforall⟩ := hdec
       have hin : i.val = n.val := by omega
-      refine ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-        ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hr1, hr2, hr3⟩, hextra, hfin⟩
+      split at hy
+      · rename_i hc
+        rw [bind_eq_ok] at hy
+        obtain ⟨r2, hr2, hy⟩ := hy
+        cases r2
+        case Err e => simp [branch_err, bind_ok, residual_err] at hy
+        rename_i low
+        simp only [branch_ok, bind_ok] at hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨extra, hextra, hy⟩ := hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨r3, hr3, hy⟩ := hy
+        cases r3
+        case Err e => simp [branch_err, bind_ok, residual_err] at hy
+        rename_i mach
+        simp only [branch_ok, bind_ok] at hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+        simp at hy
+        obtain ⟨rfl, rfl⟩ := hy
+        have hopt : OptimizeStep mode w core core := by
+          unfold OptimizeStep certified; rw [if_pos hc]
+        exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
+          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, hr3⟩,
+          hextra, hfin⟩
+      · rename_i hc
+        rw [bind_eq_ok] at hy
+        obtain ⟨r1, hr1, hy⟩ := hy
+        cases r1
+        case Err e => simp [branch_err, bind_ok, residual_err] at hy
+        rename_i optd
+        simp only [branch_ok, bind_ok] at hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨r2, hr2, hy⟩ := hy
+        cases r2
+        case Err e => simp [branch_err, bind_ok, residual_err] at hy
+        rename_i low
+        simp only [branch_ok, bind_ok] at hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨extra, hextra, hy⟩ := hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨r3, hr3, hy⟩ := hy
+        cases r3
+        case Err e => simp [branch_err, bind_ok, residual_err] at hy
+        rename_i mach
+        simp only [branch_ok, bind_ok] at hy
+        rw [bind_eq_ok] at hy
+        obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+        simp at hy
+        obtain ⟨rfl, rfl⟩ := hy
+        have hopt : OptimizeStep mode w core optd := by
+          unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
+        exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
+          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, hr3⟩,
+          hextra, hfin⟩
     · intro x' hx
       rw [bind_eq_ok] at hx
       obtain ⟨r, -, hx⟩ := hx
       cases r
       case Err e => simp [branch_err, bind_ok, residual_err] at hx
       simp only [branch_ok, bind_ok] at hx
-      rw [bind_eq_ok] at hx
-      obtain ⟨r1, -, hx⟩ := hx
-      cases r1
-      case Err e => simp [branch_err, bind_ok, residual_err] at hx
-      simp only [branch_ok, bind_ok] at hx
-      rw [bind_eq_ok] at hx
-      obtain ⟨r2, -, hx⟩ := hx
-      cases r2
-      case Err e => simp [branch_err, bind_ok, residual_err] at hx
-      simp only [branch_ok, bind_ok] at hx
-      rw [bind_eq_ok] at hx
-      obtain ⟨extra, -, hx⟩ := hx
-      rw [bind_eq_ok] at hx
-      obtain ⟨r3, -, hx⟩ := hx
-      cases r3
-      case Err e => simp [branch_err, bind_ok, residual_err] at hx
-      simp only [branch_ok, bind_ok] at hx
-      rw [bind_eq_ok] at hx
-      obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
-      simp at hx
+      simp only [lift, bind_ok] at hx
+      split at hx
+      · rw [bind_eq_ok] at hx
+        obtain ⟨r2, -, hx⟩ := hx
+        cases r2
+        case Err e => simp [branch_err, bind_ok, residual_err] at hx
+        simp only [branch_ok, bind_ok] at hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨extra, -, hx⟩ := hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨r3, -, hx⟩ := hx
+        cases r3
+        case Err e => simp [branch_err, bind_ok, residual_err] at hx
+        simp only [branch_ok, bind_ok] at hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
+        simp at hx
+      · rw [bind_eq_ok] at hx
+        obtain ⟨r1, -, hx⟩ := hx
+        cases r1
+        case Err e => simp [branch_err, bind_ok, residual_err] at hx
+        simp only [branch_ok, bind_ok] at hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨r2, -, hx⟩ := hx
+        cases r2
+        case Err e => simp [branch_err, bind_ok, residual_err] at hx
+        simp only [branch_ok, bind_ok] at hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨extra, -, hx⟩ := hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨r3, -, hx⟩ := hx
+        cases r3
+        case Err e => simp [branch_err, bind_ok, residual_err] at hx
+        simp only [branch_ok, bind_ok] at hx
+        rw [bind_eq_ok] at hx
+        obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
+        simp at hx
 
 /-- **ORCH** (for the extracted `compile_program_with`): a successful run read `count` raw
 modules, and its result is a `CompileSpec` run of the extracted stages over them followed by the
@@ -305,7 +354,7 @@ theorem compile_program_with_spec {I E O : Type} (inp : BeamcCore.Orch.RawModule
     ∃ (n : Std.Usize) (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
       (extra : alloc.vec.Vec ssa.FuncId),
       inp.count inputs = ok n ∧ Decoded inp inputs n.val raw st.modules ∧
-      CompileSpec raw target w (alloc.vec.Vec.deref extra) st ∧
+      CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
       ends.finish eR st.mach target = ok (.Ok img, e1) := by
   unfold BeamcCore.Orch.compile_program_with at h
@@ -317,10 +366,10 @@ theorem compile_program_with_spec {I E O : Type} (inp : BeamcCore.Orch.RawModule
     (fun y => y = (.Ok img, e1) → ∃ (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
       (extra : alloc.vec.Vec ssa.FuncId),
       Decoded inp inputs n.val raw st.modules ∧
-      CompileSpec raw target w (alloc.vec.Vec.deref extra) st ∧
+      CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
       ends.finish eR st.mach target = ok (.Ok img, e1))
-    (step inp ends inputs target w n e1 img) (e0, alloc.vec.Vec.with_capacity _ n, 0#usize) _
+    (step inp ends inputs target w mode n e1 img) (e0, alloc.vec.Vec.with_capacity _ n, 0#usize) _
     ⟨by simp, [], by simp [Decoded, alloc.vec.Vec.with_capacity]⟩ h rfl
   obtain ⟨raw, st, eR, extra, hd, hs, hx, hf⟩ := key
   exact ⟨n, raw, st, eR, extra, hn, hd, hs, hx, hf⟩
@@ -366,7 +415,7 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
     (witness : witness.ProgramWitness) (img : Image)
     (h : prod.compileProgram mode raw target witness = some img) :
     ∃ (st : Stages) (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
-      CompileSpec raw target witness (alloc.vec.Vec.deref extra) st ∧
+      CompileSpec mode raw target witness (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.ends.finish eR st.mach target = ok (.Ok img, e1) := by
   unfold Production.compileProgram at h

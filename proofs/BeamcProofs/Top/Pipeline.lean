@@ -58,19 +58,36 @@ structure Stages where
   low : lower_rt.LowProgram
   mach : mach.PhysMachProgram
 
-/-- `compile_program raw target witness` reached `encode_program` with these stages: every
+/-- The certified build mode, `build_mode::CERTIFIED | build_mode::OPT_VERIFY`
+(`crates/beamc-core/src/build_mode.rs`): the one value of `compile_program_with`'s `mode` the
+top theorems speak about (Top.lean, "The certified build"). -/
+def certifiedMode : Std.U64 := 3#u64
+
+/-- `mode & build_mode::CERTIFIED != 0`, the test `compile_program_with` makes, as extracted. -/
+def certified (mode : Std.U64) : Bool := (mode &&& BeamcCore.Orch.build_mode.CERTIFIED) != 0#u64
+
+/-- The optimizer step of `compile_program_with` in build mode `mode`: in the certified build the
+optimizer does not run and the optimized program is the lifted one. -/
+def OptimizeStep (mode : Std.U64) (w : witness.ProgramWitness) (p q : ssa.SsaProgram) : Prop :=
+  if certified mode then q = p else opt.optimize_program p w = ok (.Ok q)
+
+theorem certified_certifiedMode : certified certifiedMode = true := by
+  unfold certified certifiedMode BeamcCore.Orch.build_mode.CERTIFIED
+  first | decide | rfl
+
+/-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
 `Ok` result (`crates/beamc-core/src/lib.rs:46-71`).
 
 `extra` is the `extra_external` list computed by `reflected_fun_ids_for_low` (not extracted).
 The top-level theorem holds for every `extra`, so that function needs no model. -/
-structure CompileSpec (raw : List (Slice Std.U8)) (target : Target)
+structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Target)
     (witness : witness.ProgramWitness) (extra : Slice ssa.FuncId) (st : Stages) : Prop where
   decoded : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
     m = stripReflection decoded) raw st.modules
   program : st.beam.modules.val = st.modules
   lifted : BeamcCore.Lift.ssa.program.lift_program st.beam = ok (.Ok st.core)
-  optimized : opt.optimize_program st.core witness = ok (.Ok st.optimized)
+  optimized : OptimizeStep mode witness st.core st.optimized
   lowered : lower_rt.lower_program st.optimized target = ok (.Ok st.low)
   selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
     ok (.Ok st.mach)
@@ -79,9 +96,9 @@ structure CompileSpec (raw : List (Slice Std.U8)) (target : Target)
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
 (`Frontend.decode_module_literalValues`). Consumed by `moduleLiterals`, whose fallback `[]` is
 therefore never taken on a compiled program. -/
-theorem CompileSpec.literals_decode {raw : List (Slice Std.U8)} {target : Target}
+theorem CompileSpec.literals_decode {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec raw target witness extra st) (link : Frontend.Linkage) :
+    (compiled : CompileSpec mode raw target witness extra st) (link : Frontend.Linkage) :
     ∀ m ∈ st.beam.modules.val, ∃ values, Frontend.literalValues link m.literals.val = ok values := by
   intro m member
   rw [compiled.program] at member
@@ -157,11 +174,6 @@ def listModules : BeamcCore.Orch.RawModules (List (Slice Std.U8)) where
   module l i := match l[i.val]? with
     | some m => ok m
     | none => fail .arrayOutOfBounds
-
-/-- The certified build mode, `build_mode::CERTIFIED | build_mode::OPT_VERIFY`
-(`crates/beamc-core/src/build_mode.rs`): the one value of `compile_program_with`'s `mode` the
-top theorems speak about (Top.lean, "The certified build"). -/
-def certifiedMode : Std.U64 := 3#u64
 
 /-- The extracted orchestration `compile_program_with` (`BeamcCore/Orch`) in build mode `mode` at
 the production ends; `Ok` image or `none` (`beamc_core::compile_program` is the production mode,
