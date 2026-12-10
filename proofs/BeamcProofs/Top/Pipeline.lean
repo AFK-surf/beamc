@@ -21,6 +21,7 @@ import BeamcProofs.Sim.MachToIsa.X86EmitOp
 import BeamcProofs.Sim.MachToIsa.A64EmitOp
 import BeamcProofs.Frontend.DecodeValues
 import BeamcProofs.Frontend.StripReflection
+import BeamcCore.Orch.Funs
 
 namespace BeamcProofs.Top
 
@@ -90,16 +91,19 @@ structure Image where
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
 obligation (no Lean object to state it against), counted by `top-obligations.sh`. What they must
-satisfy is stated as Lean obligations (`EndToEndObligations.orchestration`, `.driver`). -/
+satisfy is stated as Lean obligations (`EndToEndObligations.driver`); `compileProgram` itself is
+the extracted orchestration at the production `PipelineEnds` (`Production.compileProgram`). -/
 structure Production where
-  /-- `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs:41`), `Ok` image or `none`. -/
-  compileProgram : List (Slice Std.U8) → Target → witness.ProgramWitness → Option Image
-  /-- `encode::encode_program` followed by `module_reflection::attach`
-  (`crates/beamc-core/src/encode/mod.rs:139`, `crates/beamc-core/src/module_reflection.rs:188`). -/
-  encodeProgram : List (Slice Std.U8) → mach.PhysMachProgram → Target → Option Image
-  /-- `module_reflection::reflected_fun_ids_for_low` on the reflections of the raw modules
-  (`crates/beamc-core/src/module_reflection.rs:90`). -/
-  reflectedIds : lower_rt.LowProgram → List (Slice Std.U8) → Slice ssa.FuncId
+  /-- The state of the production `PipelineEnds` instance (`ProductionEnds`,
+  `crates/beamc-core/src/lib.rs`: the module reflections recorded so far). -/
+  Ends : Type
+  /-- The production ends of `compile_program_with`: `record` keeps a module's reflection
+  (`ModuleReflection::from_parts`), `extra_external` is `module_reflection::reflected_fun_ids_for_low`,
+  `finish` is `encode::encode_program` followed by `module_reflection::attach`, its output read as
+  an `Image`. Not extracted: `META-EXTRACT-ENCODE`. -/
+  ends : BeamcCore.Orch.PipelineEnds Ends Image
+  /-- `ProductionEnds` before the first module (no reflection recorded). -/
+  ends0 : Ends
   /-- The driver's module order: after decoding, `beamc-driver` sorts the input modules by name
   (`canonical_module_order` / `CanonicalInputs::new`, `crates/beamc-driver/src/lib.rs`; on_load
   modules keep their input order among themselves) and compiles them in that order. Not
@@ -111,6 +115,23 @@ structure Production where
   /-- The production `beamc-driver` (`pipeline.rs`, `v3_cache`, `backend_cache`, `obj_*`): the
   sections it writes, after the system linker and the runtime loader. -/
   driver : List (Slice Std.U8) → Target → witness.ProgramWitness → Option Image
+
+/-- The raw modules as `compile_program` reads them (`SliceModules`, `crates/beamc-core/src/lib.rs`:
+a slice of slices, by index; not extractable, `META-EXTRACT-ORCH`). -/
+def listModules : BeamcCore.Orch.RawModules (List (Slice Std.U8)) where
+  count l := if l.length < 2 ^ UScalarTy.Usize.numBits then ok ⟨BitVec.ofNat _ l.length⟩
+    else fail .integerOverflow
+  module l i := match l[i.val]? with
+    | some m => ok m
+    | none => fail .arrayOutOfBounds
+
+/-- `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs`): the extracted orchestration
+`compile_program_with` (`BeamcCore/Orch`) at the production ends; `Ok` image or `none`. -/
+noncomputable def Production.compileProgram (prod : Production) (raw : List (Slice Std.U8))
+    (target : Target) (witness : witness.ProgramWitness) : Option Image :=
+  open Classical in
+  if h : ∃ img e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
+      prod.ends0 = ok (.Ok img, e) then some h.choose else none
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
 def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
