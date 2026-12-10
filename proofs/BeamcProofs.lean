@@ -469,3 +469,4 @@ import BeamcProofs.Opt.FullPassSound.TypedRegs
 import BeamcProofs.Opt.FullPassSound.TypedNumeric
 import BeamcProofs.Opt.FullPassSound.TypedCalls
 import BeamcProofs.Opt.FullPassSound.TypedWf
+import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
