@@ -254,7 +254,8 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         scratch = bytes(sc)
         code = bytes.fromhex("4a8b0423")
         meta["kind"] = "adv_rex_x_sib"
-        meta["expect_stuck"] = True
+        # The model decodes REX.X SIB index 4 as R12 (SDM vol. 2A 2.2.1.2) and loads the same
+        # word as the hardware; it was stuck here only before that fix.
         return code, gprs, xmms, flags, scratch, meta
     if idx == 1:
         # Adversarial: mod=00, SIB base=5 (48 8b 04 25) -> NOT [rbp], requires disp32!
@@ -306,6 +307,14 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         code = bytes.fromhex("f2480f2cc0")
         meta["kind"] = "adv_cvttsd2si_oor"
         meta["expect_stuck"] = True
+        return code, gprs, xmms, flags, scratch, meta
+    if idx in (8, 9):
+        # Regression (testRR, the CmpRI r0 0 setup-site encoding): test rax, rax; sete cl; setl dl
+        # with rax = 0 (ZF=1, SF=0) and rax = 1 << 63 (ZF=0, SF=1); TEST clears OF, so `setl`
+        # (SF != OF) reads SF (`sets` has no rule in the model)
+        gprs[0] = 0 if idx == 8 else 0x8000_0000_0000_0000
+        code = bytes.fromhex("4885c00f94c10f9cc2")
+        meta["kind"] = "reg_test_rax_setcc"
         return code, gprs, xmms, flags, scratch, meta
 
     # 40% real beamc-core emit_ops slices (sequential cursor to hit all 10 categories evenly!)
@@ -565,9 +574,14 @@ def w32(w: int) -> bytes:
     return struct.pack("<I", w & 0xFFFF_FFFF)
 
 
+# Native runs on macOS: Darwin reserves x18 (it may be cleared at a context switch), so the
+# harness keeps its context pointer in x17 for every case.
+A64_SAVE17 = False
+
+
 def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int, emitted_slices: list):
     """Return (save_reg, code, xs, sp, ds, nzcv, scratch, meta) for AArch64 fuzzing."""
-    save_reg = 17 if (idx % 23 == 0) else 18
+    save_reg = 17 if (idx % 23 == 0 or A64_SAVE17) else 18
     xs = [rand_u64(rng) for _ in range(31)]
     xs[save_reg] = ctx_addr
     sp = scratch_base + 128
@@ -604,6 +618,30 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         meta["kind"] = "adv_fcvtzs_oor"
         meta["expect_stuck"] = True
         return save_reg, w32(0x9E780000), xs, sp, ds, nzcv, scratch, meta
+    if idx in (3, 4):
+        # Regression (tbz / tbnz bit numbers 31, 32, 63 with b5 set and clear): each
+        # `t(b)z x5, #bit, +8; add xK, xK, #1; nop`, x5 = 1 << 31 | 1 << 63 (idx 3) or ~that (idx 4)
+        xs[5] = (1 << 31) | (1 << 63)
+        if idx == 4:
+            xs[5] ^= 0xFFFF_FFFF_FFFF_FFFF
+        code = bytearray()
+        for k, (bit, nz) in enumerate([(31, 0), (32, 1), (63, 0), (63, 1)]):
+            code += w32(0x36000000 | ((bit >> 5) << 31) | (nz << 24) | ((bit & 31) << 19)
+                        | (2 << 5) | 5)
+            code += w32(0x91000400 | ((6 + k) << 5) | (6 + k))
+            code += w32(0xD503201F)
+        meta["kind"] = "reg_tbz_bits"
+        return save_reg, bytes(code), xs, sp, ds, nzcv, scratch, meta
+    if idx in (5, 6):
+        # Regression (cbz / cbnz on x = 1 << 63, and on XZR): `c(b)z xT, +8; add xK, xK, #1; nop`
+        xs[5] = 1 << 63
+        code = bytearray()
+        for k, (rt, nz) in enumerate([(5, 0), (5, 1), (31, 0), (31, 1)]):
+            code += w32(0xB4000000 | (nz << 24) | (2 << 5) | rt)
+            code += w32(0x91000400 | ((6 + k) << 5) | (6 + k))
+            code += w32(0xD503201F)
+        meta["kind"] = "reg_cbz_edges"
+        return save_reg, bytes(code), xs, sp, ds, nzcv, scratch, meta
 
     # 40% real beamc-core emit_ops slices (including fuse_mov and branch_island!)
     if emitted_slices and (idx % 5 in (0, 1)):
@@ -842,14 +880,47 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         else:  # ASR #n: sbfm rd, rn, n, 63
             code += w32(0x93400000 | (n << 16) | (63 << 10) | (rn << 5) | rd)
     elif cat == 17:
-        # bcond (all 16 conds) + nop + b
+        # bcond (all 16 conds) / cbz / cbnz / tbz / tbnz + nop + b
         meta["kind"] = "isa_bcond"
         cond = rng.randrange(16)
         rd = pick_gpr()
-        # b.cond +8; add rd, rd, #1; nop
-        code += w32(0x54000000 | (2 << 5) | cond)
-        code += w32(0x91000400 | (rd << 5) | rd)
-        code += w32(0xD503201F)
+        form = rng.randrange(4)
+        nz = cond & 1
+        # Rt may be 31 (XZR) for cbz / tbz
+        rt = pick_gpr(allow_31=True)
+        if form == 1 and rt < 31 and rng.randint(0, 1) == 0:
+            xs[rt] = 0
+        if form == 3:
+            # Backward branch (negative imm19 / imm14, sign bit set):
+            #  0: b +12 (to 12)      4: add rd, rd, #1 (backward target)
+            #  8: b +12 (to end 20)  12: cbz/cbnz/tbz/tbnz rt, -8 (to 4)   16: nop
+            meta["kind"] = "isa_cbz_back" if rng.randint(0, 1) == 0 else "isa_tbz_back"
+            code += w32(0x14000003)
+            code += w32(0x91000400 | (rd << 5) | rd)
+            code += w32(0x14000003)
+            if meta["kind"] == "isa_cbz_back":
+                code += w32(0xB4000000 | (nz << 24) | (((-2) & 0x7FFFF) << 5) | rt)
+            else:
+                bit = rng.randrange(64)
+                code += w32(0x36000000 | ((bit >> 5) << 31) | (nz << 24) | ((bit & 31) << 19)
+                            | (((-2) & 0x3FFF) << 5) | rt)
+            code += w32(0xD503201F)
+        else:
+            # <branch> +8; add rd, rd, #1; nop
+            if form == 0:
+                code += w32(0x54000000 | (2 << 5) | cond)
+            elif form == 1:
+                # cbz / cbnz Xt (64-bit, as a64_pairs emits); Xt = 0 half the time
+                meta["kind"] = "isa_cbz"
+                code += w32(0xB4000000 | (nz << 24) | (2 << 5) | rt)
+            else:
+                # tbz / tbnz Rt, #bit (bit 0..63, b5:b40)
+                meta["kind"] = "isa_tbz"
+                bit = rng.randrange(64)
+                code += w32(0x36000000 | ((bit >> 5) << 31) | (nz << 24) | ((bit & 31) << 19)
+                            | (2 << 5) | rt)
+            code += w32(0x91000400 | (rd << 5) | rd)
+            code += w32(0xD503201F)
     elif cat == 18:
         # branchLink (bl) + ret
         meta["kind"] = "isa_bl_ret"
@@ -1057,10 +1128,15 @@ def fuzz_x86(count: int, seed: int, workers: int, x86_harness: Path, x86_lean: P
     }
 
 
-def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: Path, helper: Path):
+def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: Path, helper: Path,
+             native: bool = False):
     t0 = time.time()
+    # QEMU by default; `native` runs the harness directly on AArch64 hardware
+    run = [] if native else ["qemu-aarch64"]
+    global A64_SAVE17
+    A64_SAVE17 = native and sys.platform == "darwin"
     base_parts = subprocess.check_output(
-        ["qemu-aarch64", str(a64_harness), "--print-base"], text=True
+        run + [str(a64_harness), "--print-base"], text=True
     ).strip().split()
     scratch_base = int(base_parts[1], 16)
     code_base = int(base_parts[2], 16)
@@ -1096,7 +1172,7 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
         )
         lines.append(line)
 
-    hw_lines = run_batch(["qemu-aarch64", str(a64_harness)], lines, workers)
+    hw_lines = run_batch(run + [str(a64_harness)], lines, workers)
     # Pass code_base so branch islands (`adr x16, #0`) and `bl`/`ret` match bit-for-bit!
     lean_lines = run_batch(
         [str(a64_lean), f"{scratch_base:016x}", f"{code_base:016x}"], lines, workers
@@ -1111,6 +1187,7 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
     unexpected_stuck = 0
     mismatch_total = 0
     mismatches = []
+    mismatch_kinds = collections.Counter()
 
     for idx in range(count):
         meta = metas[idx]
@@ -1122,6 +1199,7 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
                 expected_stuck_ok += 1
             else:
                 mismatch_total += 1
+                mismatch_kinds[(meta["kind"], "expected_stuck")] += 1
                 if len(mismatches) < 25:
                     mismatches.append({
                         "id": idx, "kind": meta["kind"], "code": codes[idx],
@@ -1133,10 +1211,16 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
             mismatch_total += 1
             if lp[0] == "STUCK":
                 unexpected_stuck += 1
-            if len(mismatches) < 25:
+            reason = f"status_mismatch lean={lp[0]} hw={hp[0]}"
+            # Hardware SP alignment check (SP-based access with SP % 16 != 0 faults with SIGBUS):
+            # not modelled (TCB-ISA); QEMU user mode does not enforce it.
+            if lp[0] == "OK" and hp[0] == "FAULT" and int(lines[idx].split()[34], 16) % 16 != 0:
+                reason = "hw_fault_sp_misaligned"
+            mismatch_kinds[(meta["kind"], reason)] += 1
+            if len(mismatches) < 25 and reason != "hw_fault_sp_misaligned":
                 mismatches.append({
                     "id": idx, "kind": meta["kind"], "code": codes[idx],
-                    "reason": f"status_mismatch lean={lp[0]} hw={hp[0]}",
+                    "reason": reason,
                 })
             continue
 
@@ -1170,6 +1254,7 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
 
         if diffs:
             mismatch_total += 1
+            mismatch_kinds[(meta["kind"], "state_diff")] += 1
             if len(mismatches) < 25:
                 mismatches.append({
                     "id": idx, "kind": meta["kind"], "code": codes[idx],
@@ -1187,6 +1272,7 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
         "unexpected_stuck": unexpected_stuck,
         "mismatch_count": mismatch_total,
         "mismatches": mismatches,
+        "mismatch_kinds": {f"{k} {r}": v for (k, r), v in sorted(mismatch_kinds.items())},
         "categories": dict(sorted(cat_counts.items())),
         "elapsed_sec": round(elapsed, 2),
         "scratch_base": f"{scratch_base:016x}",
@@ -1203,6 +1289,8 @@ def main():
     ap.add_argument("--build-dir", type=Path, required=True)
     ap.add_argument("--lean-bin-dir", type=Path, required=True)
     ap.add_argument("--json-out", type=Path, default=None)
+    ap.add_argument("--a64-native", action="store_true",
+                    help="run a64_harness directly (AArch64 hardware) instead of under qemu-aarch64")
     args = ap.parse_args()
 
     x86_harness = args.build_dir / "x86_harness"
@@ -1224,7 +1312,8 @@ def main():
             print("  MISMATCH:", json.dumps(m))
 
     if args.isa in ("a64", "both"):
-        rep = fuzz_a64(args.count, args.seed + 1, args.workers, a64_harness, a64_lean, helper)
+        rep = fuzz_a64(args.count, args.seed + 1, args.workers, a64_harness, a64_lean, helper,
+                       args.a64_native)
         reports.append(rep)
         print(
             f"[aarch64] total={rep['total']} matched={rep['matched']} "
