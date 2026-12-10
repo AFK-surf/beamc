@@ -16,6 +16,7 @@ structure DedupRow (state : opt.cfg.Dedup) (row : List Std.U32) : Prop where
   stampValid : state.stamp ≠ opt.cfg.NONE
   stampBound : ∀ mark ∈ state.mark.val, mark = opt.cfg.NONE ∨ mark.val ≤ state.stamp.val
   represented : ∀ node : Std.U32, state.mark.val[node.val]? = some state.stamp ↔ node ∈ row
+  nodup : row.Nodup
 
 /-- A real deduplicating push either leaves the output alone or appends
 the current target and marks its corresponding slot. -/
@@ -68,8 +69,14 @@ theorem production_dedup_push {input output : opt.cfg.Dedup}
     exact ⟨Or.inr, fun h => h.elim (fun eq => eq ▸ member) id⟩
   · rw [ite_eq_right same] at result
     obtain ⟨rfl, appended⟩ := result
+    have fresh : node ∉ row := fun member => same (Option.some.inj
+      (lookup.symm.trans ((valid.represented node).mpr member)))
     refine ⟨row ++ [node], by simpa [before, List.append_assoc] using appended,
-      ⟨valid.stampValid, ?_, ?_⟩, ?_⟩
+      ⟨valid.stampValid, ?_, ?_, List.nodup_append.mpr ⟨valid.nodup, List.nodup_singleton _,
+        fun a ha b hb => by
+          rw [List.mem_singleton] at hb
+          subst hb
+          exact fun e => fresh (e ▸ ha)⟩⟩, ?_⟩
     · intro mark present
       change mark ∈ (input.mark.set (UScalar.cast .Usize node) input.stamp).val at present
       rw [alloc.vec.Vec.set_val_eq] at present
@@ -101,7 +108,7 @@ private theorem zeroStamp_valid : (0#u32 : Std.U32) ≠ opt.cfg.NONE := by
 
 private theorem empty_dedup_row {state : opt.cfg.Dedup} (valid : state.stamp ≠ opt.cfg.NONE)
     (filled : ∀ mark ∈ state.mark.val, mark = opt.cfg.NONE) : DedupRow state [] := by
-  refine ⟨valid, fun mark inMarks => .inl (filled mark inMarks), ?_⟩
+  refine ⟨valid, fun mark inMarks => .inl (filled mark inMarks), ?_, List.nodup_nil⟩
   intro node
   constructor
   · intro marked
@@ -190,7 +197,7 @@ theorem production_dedup_next {input output : opt.cfg.Dedup} {row : List Std.U32
     rw [advanced] at arithmetic
     simp at arithmetic
     have increased : next.val = input.stamp.val + 1 := by simpa using arithmetic.2.1
-    refine ⟨rollover, ?_, ?_⟩
+    refine ⟨rollover, ?_, ?_, List.nodup_nil⟩
     · intro mark present
       change mark = opt.cfg.NONE ∨ mark.val ≤ next.val
       exact (valid.stampBound mark present).imp_right (by omega)
@@ -203,7 +210,7 @@ theorem production_dedup_next {input output : opt.cfg.Dedup} {row : List Std.U32
         · omega
       · simp
 
-private def targetSegment (starts : Slice Std.U32) (blocks : Std.U32)
+def targetSegment (starts : Slice Std.U32) (blocks : Std.U32)
     (target : ssa.BlockId) (segment : Std.U32) : Prop :=
   target < blocks ∧ starts.val[target.val]? = some segment
 
@@ -377,7 +384,7 @@ theorem production_split_successors
       outputEdges.val = edges.val ++ destinations ∧
       outputRows.val.map UScalar.val =
         rows.val.map UScalar.val ++ [outputEdges.val.length % 2 ^ 32] ∧
-      DedupRow output [] ∧ nextPc.val = pc.val + 1 ∧
+      DedupRow output [] ∧ nextPc.val = pc.val + 1 ∧ destinations.Nodup ∧
       ∀ segment, segment ∈ destinations ↔
         segment = continuation ∨ targetSegment starts.slice blocks failure segment := by
   simp only [opt.cfg.build_seg_loop2_loop0.body] at run
@@ -411,7 +418,7 @@ theorem production_split_successors
     obtain ⟨destinations, contents, recorded, exactMembers⟩ :=
       production_dedup_push failedInvariant failedContents added
     refine ⟨source, continuation, destinations, ?_, ?_, contents, ?_,
-      production_dedup_next recorded reset, add1_ok _ _ advanced, ?_⟩
+      production_dedup_next recorded reset, add1_ok _ _ advanced, recorded.nodup, ?_⟩
     · obtain ⟨lo, loAt⟩ := vidx_ok _ _ _ offsetRead
       obtain ⟨atTag, tagValue⟩ := vidx_ok _ _ _ atSource
       have arithmetic := UScalar.add_equiv (UScalar.cast .Usize base) pc
@@ -457,13 +464,13 @@ private theorem production_without_split
     exact ⟨rfl, rfl, rfl, add1_ok _ _ advanced⟩
   · simp at run
 
-private def splitDestination (starts offsets tags : alloc.vec.Vec Std.U32)
+def splitDestination (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row pc : Nat) (failure : ssa.BlockId) (segment : Std.U32) : Prop :=
   (∃ base source, offsets.val[row]? = some base ∧
     tags.val[base.val + pc]? = some source ∧ segment.val = source.val + 1) ∨
   targetSegment starts.slice blocks failure segment
 
-private def failureRows (starts offsets tags : alloc.vec.Vec Std.U32)
+def failureRows (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) (pc : Nat) : List ssa.SsaInstr → List (Std.U32 → Prop)
   | [] => []
   | instruction :: rest =>
@@ -477,8 +484,8 @@ private def csrRowEnds (offset : Nat) : List (List Std.U32) → List Nat
   | row :: rest =>
     (offset + row.length) % 2 ^ 32 :: csrRowEnds (offset + row.length) rest
 
-private def rowRecords (actual : List Std.U32) (expected : Std.U32 → Prop) : Prop :=
-  ∀ segment, segment ∈ actual ↔ expected segment
+def rowRecords (actual : List Std.U32) (expected : Std.U32 → Prop) : Prop :=
+  actual.Nodup ∧ ∀ segment, segment ∈ actual ↔ expected segment
 
 private theorem rowRecords_snoc {previous : List (List Std.U32)} {expected : List (Std.U32 → Prop)}
     {current : List Std.U32} {spec : Std.U32 → Prop}
@@ -573,11 +580,11 @@ theorem production_block_split_rows
         have checked : opt.ir.instr_side_exit instruction = ok (some failure) :=
           (extracted_side_exit instruction).trans (congrArg ok successor)
         obtain ⟨source, continuation, successors, ⟨base, flat, baseAt, flatAt, sourceAt⟩,
-          continuationAt, outputContents, boundaries, nextEmpty, nextAt, members⟩ :=
+          continuationAt, outputContents, boundaries, nextEmpty, nextAt, nodupS, members⟩ :=
           production_split_successors read checked empty step
         have rowExact : rowRecords successors
             (splitDestination starts offsets tags blocks row.val cursor.val failure) := by
-          intro segment
+          refine ⟨nodupS, fun segment => ?_⟩
           rw [members, splitDestination]
           refine or_congr ?_ Iff.rfl
           constructor
@@ -599,11 +606,11 @@ theorem production_block_split_rows
           simpa only [successor, unroll] using remaining
     · simp [opt.cfg.build_seg_loop2_loop0.body, inBlock] at step
 
-private def terminatorRow (starts : Slice Std.U32) (blocks : Std.U32)
+def terminatorRow (starts : Slice Std.U32) (blocks : Std.U32)
     (term : ssa.SsaTerm) (segment : Std.U32) : Prop :=
   ∃ target ∈ termTargets term, targetSegment starts blocks target segment
 
-private def functionRows (starts offsets tags : alloc.vec.Vec Std.U32)
+def functionRows (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) : List ssa.SsaBlock → List (Std.U32 → Prop)
   | [] => []
   | block :: rest =>
@@ -686,7 +693,7 @@ theorem production_function_successors
       obtain ⟨last, finalContents, finalMarks, lastMembers⟩ :=
         production_terminator_successors atTerm (by simpa using splitContents) terminated
       have termRecord : rowRecords last (terminatorRow starts.slice blocks block.term) := by
-        intro segment
+        refine ⟨finalMarks.nodup, fun segment => ?_⟩
         simpa [terminatorRow, targetSegment, alloc.vec.Vec.val] using lastMembers segment
       let specs := failureRows starts offsets tags blocks cursor.val 0 block.instrs.val ++
         [terminatorRow starts.slice blocks block.term]
@@ -992,7 +999,7 @@ private theorem csr_layout {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     let row := rows[source.val]
     have selected : rows[source.val]? = some row := List.getElem?_eq_getElem rowIn
     obtain ⟨spec, atSpec, record⟩ := rowRecord_at records source.val selected
-    rw [csr_row_members contents positions fits selected, record target]
+    rw [csr_row_members contents positions fits selected, record.2 target]
     unfold SegmentSuccessor
     rw [atSpec]
     simp

@@ -7,7 +7,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok cast_usize add1_ok vidx_ok)
 
-private theorem keyed_destination {instruction : ssa.SsaInstr} {tag : Std.U8} {dst : ssa.ValId}
+theorem keyed_destination {instruction : ssa.SsaInstr} {tag : Std.U8} {dst : ssa.ValId}
     (keyed : (keyOperands instruction).map Prod.fst = some tag)
     (defines : opt.ir.instr_defs instruction (alloc.vec.Vec.new ssa.ValId) =
       alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst) :
@@ -24,7 +24,7 @@ def DefinesAt (f : ssa.SsaFunction) (row index : Nat) (value : ssa.ValId) : Prop
   ∃ block instruction, f.blocks.val[row]? = some block ∧
     block.instrs.val[index]? = some instruction ∧ value ∈ verifierDestinations instruction
 
-private theorem DefinesAt.unique {f : ssa.SsaFunction} {value : ssa.ValId} {row col laterRow laterCol : Nat}
+theorem DefinesAt.unique {f : ssa.SsaFunction} {value : ssa.ValId} {row col laterRow laterCol : Nat}
     (unique : (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
     (first : DefinesAt f row col value) (second : DefinesAt f laterRow laterCol value) :
     row = laterRow ∧ col = laterCol := by
@@ -32,7 +32,7 @@ private theorem DefinesAt.unique {f : ssa.SsaFunction} {value : ssa.ValId} {row 
   obtain ⟨_, _, otherRow, otherCol, also⟩ := second
   exact unique_instruction_destination unique rowAt otherRow colAt otherCol written also
 
-private theorem scan_defines_at {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
+theorem scan_defines_at {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
     {row column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     {key : opt.gvn.Key} {dst : ssa.ValId}
     (shape : scanShape blocks = scanShape f.blocks)
