@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Stuttering
 import BeamcProofs.Sim.BeamToSsa.FullTrace
+import BeamcProofs.Spec.FullSsaSteps
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -47,12 +48,32 @@ def ssaLocalBlock : FullSsa.Block → Bool
   | .control (.ret ..) | .control (.retMany ..) | .ext (.caughtCall ..) => false
   | _ => true
 
+/-- `ssaLocalBlock` is the specification's `Block.isLocal` (`Spec/FullSsaSteps.lean`). -/
+theorem ssaLocalBlock_eq_isLocal (block : FullSsa.Block) : ssaLocalBlock block = block.isLocal := by
+  cases block with
+  | prim => rfl
+  | control term => cases term <;> rfl
+  | ext body => cases body <;> rfl
+
 def ssaLocalPoint (program : FullSsa.Program) (s : State World) : Bool :=
   ((program.blocks s.currentModule)[s.frame.point.pc]?).any ssaLocalBlock
 
 noncomputable def ssaLocalStep (runtime : Runtime World) (program : FullSsa.Program) :
     StepFn (State World) :=
   scopedStep (FullSsa.step runtime program) (ssaLocalPoint program)
+
+/-- A `localStep` of the step classification (`FullSsa.Steps.ExtTransition`) is an
+`ssaLocalStep`. -/
+theorem ssaLocalStep_of_local {runtime : Runtime World} {program : FullSsa.Program}
+    {before after : State World} {trace : Trace} {block : FullSsa.Block}
+    (fetched : (program.blocks before.currentModule)[before.frame.point.pc]? = some block)
+    (localBlock : block.isLocal = true)
+    (taken : FullSsa.step runtime program before = .next trace after)
+    (stack : before.stack = after.stack) (moduleEq : before.currentModule = after.currentModule) :
+    ssaLocalStep runtime program before = .next trace after :=
+  scopedStep_next.mpr ⟨taken, by
+    simp only [ssaLocalPoint, fetched, Option.any_some, ssaLocalBlock_eq_isLocal, localBlock], stack,
+    moduleEq⟩
 
 theorem ssaLocalPoint_map {source target : FullSsa.Program}
     (transform : FullSsa.Block → FullSsa.Block)

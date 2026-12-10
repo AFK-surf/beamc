@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcProofs.Opt.Extracted.LiftCompare
 import BeamcProofs.Opt.Extracted.ProgramSimulation
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCfg
+import BeamcProofs.Spec.FullSsaSteps
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
@@ -1779,27 +1780,8 @@ theorem unwind_to_saved_handler (process : Process World) (exc : Exception)
 
 theorem unwind_next_silent {process : Process World} {exception : Exception}
     {frame : Frame} {stack : List Continuation} {events : Trace} {after : State World}
-    (run : unwind process exception frame stack = .next events after) : events = [] := by
-  induction stack generalizing frame with
-  | nil =>
-    rw [unwind.eq_def] at run
-    cases handlers : frame.handlers with
-    | nil => simp only [handlers, reduceCtorEq] at run
-    | cons handler rest =>
-      simp only [handlers] at run
-      exact (TracedStep.next.inj run).1.symm
-  | cons caller rest ih =>
-    rw [unwind.eq_def] at run
-    cases handlers : frame.handlers with
-    | cons handler tail =>
-      simp only [handlers] at run
-      exact (TracedStep.next.inj run).1.symm
-    | nil =>
-      cases edge : caller.callHandler with
-      | some handler =>
-        simp only [handlers, edge] at run
-        exact (TracedStep.next.inj run).1.symm
-      | none => exact ih (by simpa only [handlers, edge] using run)
+    (run : unwind process exception frame stack = .next events after) : events = [] :=
+  (BeamcProofs.Spec.FullSsa.Steps.unwind_next run).1
 
 theorem raise_to_saved_handler (s : State World) (exc : Exception)
     (skipped rest : List Continuation) (caller : Continuation)
