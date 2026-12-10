@@ -34,6 +34,11 @@ python3 scripts/specfuzz/compare.py proofs/SpecFuzz/corpus/{cases,otp,spec}.txt 
   --beamc proofs/SpecFuzz/corpus/beamc.txt --known proofs/SpecFuzz/corpus/known.tsv -o diff.tsv
 ```
 
+**A PR that changes the spec so that recorded cases now agree with OTP removes them from
+`known.tsv` / `known_module.tsv` in the same PR**; the lists only shrink. `compare.py --known`
+prints the `grep -vP … && mv …` command for the FIXED ids, `diff_beam.py --known` the
+`--write-known` rerun.
+
 `python3 scripts/specfuzz/sfterm.py` runs the term codec self-test (every pair of term kinds
 compares unequal; malformed maps, bitstrings and floats are rejected).
 
