@@ -154,9 +154,10 @@ theorem swap_edges {f g : ssa.SsaFunction} {G : ssa.verify.SegGraph}
 
 /-- One accepted swap preserves the facts and the row budget. -/
 theorem schedule_step {f g : ssa.SsaFunction}
-    (sw : Extracted.ScheduleArithmetic.Swap f g) (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
-    (ef : ∀ G, ssa.verify.build_segments f = ok G → SegEdgeFacts f G) :
+    (sw : Extracted.ScheduleArithmetic.Swap f g) (h : VerifiedFacts f) (rows : RowsFit f.blocks.val) :
     VerifiedFacts g ∧ RowsFit g.blocks.val := by
+  have ef : ∀ G, ssa.verify.build_segments f = ok G → SegEdgeFacts f G :=
+    fun _ run => seg_edge_facts run rows
   have sf := swap_facts sw
   obtain ⟨io, struct, blocks, reds, rowsG, hsk, hperm⟩ := swap_basic sf h rows
   obtain ⟨r, j, blk, leftDst, rightDst, exit, st⟩ := sf.setting
@@ -195,6 +196,6 @@ theorem schedule_preserves {f g : ssa.SsaFunction} {count : U32} (h : VerifiedFa
   | refl => exact ⟨h, rows⟩
   | tail _ hs ih =>
     obtain ⟨sw⟩ := hs
-    exact schedule_step sw ih.1 ih.2 (fun _ hrun => seg_edge_facts hrun ih.2)
+    exact schedule_step sw ih.1 ih.2
 
 end BeamcProofs.Opt.Preserve

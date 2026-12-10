@@ -821,7 +821,8 @@ theorem prune_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f) (rows : Ro
 /-- **After `remove_unreachable`, every block is reachable** in the output's segment graph. -/
 theorem prune_reachable {f g : ssa.SsaFunction} (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
     (run : opt.rewrite.remove_unreachable f = ok g) : AllReachable g := by
-  intro G' runG b hb
+  obtain ⟨G', _, runG, _⟩ := (prune_preserves h rows run).1.dom
+  refine ⟨G', runG, fun b hb => ?_⟩
   rcases production_layout run with rfl | hne
   · obtain ⟨graph, graphRun, hall⟩ := fast_all_reach run
     have specG := build_segments_sound (so_instr_sum_lt rows) runG
