@@ -67,7 +67,7 @@ META_REMOVABLE = [
 TCB = [
     ("META-DRIVER", "Production.driver is what beamc-driver writes, after the system linker and the runtime loader"),
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); processes spawned with a closure are outside the statement"),
-    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait; the native side receives through NativeModel.abi (otherEvent, bifAt / resumeBif), which must agree with runtime.wait / send (no Lean statement relates them)"),
+    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt. Agreement of the ABI's message events with the oracle is the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
 ]
 
@@ -185,6 +185,8 @@ def main(obligations_file):
         ("optimizer: 14 input premises + 7 Route B + forward", len(OPTIMIZER_ITEMS), "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("RESUME-SCOPE: after the first blocking receive (not in the conclusion)", len(RESUME_SCOPE),
+         "non-mechanical"),
+        ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
     ]

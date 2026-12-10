@@ -165,6 +165,22 @@ structure NativeModel (St World : Type) where
   link : Frontend.Linkage
   boot : Image → ExportedCall → Process World → EventState St World → Prop
 
+/-- **The trusted runtime model is coherent with the runtime oracle** (explicit premise of the
+top-level theorems; it replaces a silent assumption of `TCB-ORACLE`). The native side's message
+events go through the ABI relation `abi.otherEvent`, the source's through `runtime.send` and the
+mailbox, so the two must agree:
+* a native send changes the world exactly as `runtime.send` does and is accepted by it;
+* taking a message out of the mailbox (`evRecv`) leaves the world unchanged, as in the source
+  (`FullPrim.lean:432`): arrivals happen only through the runtime's wait.
+The arrival of messages while waiting (`runtime.wait`) has no native event of its own in
+`EventEdge`; matching it is part of `MachEv` / the `R-RT-*` contract (`BACKEND-COMPOSE`). -/
+def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop :=
+  (∀ s pid destination message world next t,
+    model.abi.otherEvent s (.evSend pid destination message) world next t →
+      ∃ value, model.runtime.send world pid destination message = (.returned value, next)) ∧
+  (∀ s pid message world next t,
+    model.abi.otherEvent s (.evRecv pid message) world next t → next = world)
+
 /-- One native step: an instruction, a reduction check at a site of the image, or a runtime
 event. -/
 abbrev NativeEdge {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
