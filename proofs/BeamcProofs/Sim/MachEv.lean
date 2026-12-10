@@ -1,0 +1,868 @@
+/-
+`MachEv` r4: the machine-level event LTS over whole `mach::MachOp` programs (design
+`machev-design-r4.md` r4.1, approved 12-10 14:06 UTC; F0 ledger rows 21–23).
+
+`MachStep` (`Sim/MachToIsa.lean`) covers the local, straight-line and intra-function branch ops of
+one function. `MachEv` adds the control, call, runtime-call, frame and trap ops on top of it.
+
+**State.** The machine part (`MState`, the current function, a ghost call stack of `MachFrame`s,
+the ghost stack top, a ghost "frame established" bit) plus the **process part** `proc : Proc W`:
+what the runtime keeps outside machine memory (the heap outside the young generation, off-heap
+binaries, the raw stack trace, the mailbox, the dictionary, link / monitor peers, the pending
+exit, `live_x`) and the opaque `world`. The `ProcessCtx` fields (`exc_*`, `stack_limit`,
+`x_regs` …) stay in machine memory and are read at their offsets (`Abi.ctxOff`): compiled code
+reads and writes them directly.
+
+**Values.** `heapView` is what a term representation may read: the constant area, `proc.off`, the
+young generation `[youngLo, heap reg)` and the live stack, plus `proc.bins`. `FullRepr` (G2,
+`Sim/FullRepr.lean`) is relative to it.
+
+**The runtime contract is a table** (`AbiTable`): one `AbiRow` per callee (`Callee`: an `RtSym`, a
+native thunk, or `grow`), each row one `R-RT-*` row of `proofs/README.md`. There is a single
+runtime-call edge, `rtCall`, whose premise is "this step satisfies its row" (`RowSat`) at a call
+site satisfying `CallSiteOk`; `exited` and `Halts` need `CallSiteOk` and the row's `mayExit` /
+`mayExhaust`. `AbiTable.WellFormed` is a decidable per-row condition. The semantic effect of a row
+is named by a `RowSem` and interpreted once (`RowSem.holds`) against the same `Runtime W` FullSsa
+uses. The concrete table is `abiTable`; rows outside F0 are `unmodeled` (no behaviour) until their
+row is written, so a program calling them has no `MachEv` run and is not certified.
+
+Definitions only: no theorems, no `sorry`.
+-/
+import BeamcProofs.Sim.MachToIsa
+import BeamcProofs.Sim.MachToIsa.EventTrace
+import BeamcProofs.Sim.FullRepr
+import BeamcProofs.Spec.F0Builtins
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs.Spec
+
+namespace MachEv
+
+/-- How a `MachEv` run ends. `Trap` (`ud2` / `brk #0`) is `fault`; `Ret` with an empty frame
+stack is `returned` with the return register's word. -/
+inductive Outcome where
+  | running
+  | returned (v : BitVec 64)
+  | fault
+
+/-- Native thunks reached by `CallFunc` to a reserved id (not a compiled function). -/
+inductive ThunkKind where
+  /-- `beamrt_call_bif_direct` (`NativeThunk::CallBifDirect`): BEAM-ABI BIF call. -/
+  | bifDirect
+  /-- `ApplyMfaPacked` (a register shuffle into the `ApplyMfa` resolver). -/
+  | applyMfaPacked
+  /-- `RecvNext` (process-stack fast path). -/
+  | recvNext
+  /-- `FlatMapGet1` / `FlatMapPut1` (process-stack fast paths). -/
+  | flatMapGet1
+  | flatMapPut1
+  deriving DecidableEq
+
+/-- What a runtime call op calls: a `CallRt` symbol, a native thunk (`CallFunc` to a reserved
+id), or the stack-growth thunk (`GrowStack`). -/
+inductive Callee where
+  | rt (sym : mach.RtSym)
+  | thunk (k : ThunkKind)
+  | grow
+
+/-- The target facts `MachEv` needs.
+
+* `spReg` / `retReg`: the stack pointer and the BEAM-ABI return register.
+* `havoc`: registers arbitrary after a call, tail or return edge (AArch64 veneers: `x16`/`x17`).
+* `csrs`: the callee-saved GPRs in ascending CSR slot order (`mach::csr_regs`).
+* `csrSaveSlotOffset frame n k`: byte offset from the post-`FrameEnter` SP of ascending saved
+  slot `k` out of `n` (`beamrt::gc::csr_save_slot_offset`).
+* `cArgs`: the runtime-call argument registers in order (`mach::X86_ARGS` / `A64_ARGS`); argument
+  0 is `ctx`. -/
+structure Arch where
+  spReg : Nat
+  retReg : Nat
+  havoc : List Nat
+  csrs : List Nat
+  csrSaveSlotOffset : Nat → Nat → Nat → Nat
+  /-- The link register and its save slot (offset from the post-`FrameEnter` SP), when the
+  target keeps the return address in a register (AArch64 `x30` at `frame - 8`). -/
+  lr : Option (Nat × (Nat → Nat)) := none
+  /-- Bytes a call pushes for its return address (x86-64 `call`: 8; AArch64 `bl`: 0). -/
+  raPush : Nat
+  /-- The return-address register of a call (`x30` on AArch64; none on x86-64: on the stack). -/
+  raReg : Option Nat
+  /-- The pinned `ctx` register (`r15` / `x28`). -/
+  ctxReg : Nat
+  /-- The pinned heap-top register (`r13` / `x26`). -/
+  heapReg : Nat
+  /-- The runtime-call argument registers. -/
+  cArgs : List Nat
+  /-- The SP alignment a runtime call site needs (`CallSiteOk`), by callee. AArch64: 16 (every
+  SP-based access checks it; frames are multiples of 16 and every call needs a frame). x86-64:
+  16 (body SP, frame ≡ 8 mod 16, `mach.rs:8839`), except the `CallRt` symbols allowed in a
+  frameless function (`x64_rt_allows_zero_frame`, `mach.rs:10095-10117`), whose fast paths call
+  nothing on the process stack and whose slow paths realign, and `GrowStack` (entry SP): 8. -/
+  callAlign : Callee → Nat
+  /-- R-GROW: registers the grow thunk preserves besides SP / `ctx` / the CSRs: the argument
+  registers, the pinned heap-top / reds registers and, on AArch64, `x30` (saved in the OS-stack
+  save area, `str x30, [sp, #64]`, and reloaded). -/
+  growKeeps : List Nat
+  /-- R-RT-BifCmp: every register `BifCmp` may change, allocatable or not (for its future row). -/
+  cmpClobbers : List Nat
+  /-- R-RT-FLATMAP / R-RT-RECVNEXT: every register a process-stack thunk may change (for their
+  future rows). -/
+  thunkClobbers : ThunkKind → List Nat
+
+/-- x86-64: RSP = 4, RAX = 0, CSRs rbx/rbp/r12 (`mach::X86_CSR`); `push` order puts slot `k` at
+`frame - 8 * (n - k)` (`encode/x86_64.rs` `FrameEnter`). No veneer. -/
+def Arch.x86 : Arch where
+  spReg := 4
+  retReg := 0
+  havoc := []
+  csrs := [3, 5, 12]
+  csrSaveSlotOffset frame n k := frame - 8 * (n - k)
+  raPush := 8
+  raReg := none
+  ctxReg := 15
+  heapReg := 13
+  cArgs := [7, 6, 2, 1, 8, 9]
+  callAlign
+    | .rt .Yield | .rt .GcAlloc | .rt .Raise | .rt .Send | .rt .RecvPeek | .rt .RecvWait
+    | .rt .RecvRemove | .rt .BifAdd | .rt .BifSub | .rt .BifMul | .rt .BifDiv | .rt .BifRem
+    | .rt .BifCmp | .rt .Prim | .rt .BsStartMatch | .rt .BsMatch => 8
+    -- `GrowStack` runs before `FrameEnter`, at the entry SP (≡ 8 mod 16); the thunk switches to
+    -- the OS stack itself (`asm_ctx.rs:3710-3713`).
+    | .grow => 8
+    | _ => 16
+  growKeeps := [7, 6, 2, 1, 8, 9, 13, 14]
+  cmpClobbers := [0, 1, 2, 6, 7, 10, 11, 46, 47]
+  thunkClobbers
+    | .flatMapGet1 => [0, 10, 11]
+    | .flatMapPut1 => [0, 7, 10, 11]
+    | .recvNext => [0, 1, 10]
+    | _ => []
+
+/-- AArch64: SP = 31, x0, CSRs x19..x25 (`mach::A64_CSR`); slot `k` at `frame - 8 * (n + 1 - k)`
+with LR at `frame - 8` (`encode/aarch64.rs` `FrameEnter`). Veneers clobber `x16`, `x17`. -/
+def Arch.a64 : Arch where
+  spReg := 31
+  retReg := 0
+  havoc := [16, 17]
+  csrs := [19, 20, 21, 22, 23, 24, 25]
+  csrSaveSlotOffset frame n k := frame - 8 * (n + 1 - k)
+  lr := some (30, fun frame => frame - 8)
+  raPush := 0
+  raReg := some 30
+  ctxReg := 28
+  heapReg := 26
+  cArgs := [0, 1, 2, 3, 4, 5, 6, 7]
+  callAlign _ := 16
+  growKeeps := [0, 1, 2, 3, 4, 5, 6, 7, 26, 27, 30]
+  cmpClobbers := [0, 1, 2, 3, 15, 16, 17, 30, 62, 63]
+  thunkClobbers
+    | .flatMapGet1 => [0, 15, 16, 17, 30]
+    | .flatMapPut1 => [0, 15, 16, 17, 30]
+    | .recvNext => [0, 9, 10, 11, 16, 17, 30]
+    | _ => []
+
+/-- The runtime-call argument word `i` (`0` is `ctx`). -/
+def Arch.arg (arch : Arch) (m : MState) (i : Nat) : BitVec 64 :=
+  match arch.cArgs[i]? with
+  | some r => m.regs r
+  | none => 0
+
+/-- The CSRs selected by a function's `saved_csr_mask` (bit `i` = `csrs[i]`), in ascending
+slot order. -/
+def savedCsrs : List Nat → Nat → List Nat
+  | [], _ => []
+  | r :: rs, mask => (if mask % 2 = 1 then [r] else []) ++ savedCsrs rs (mask / 2)
+
+/-- A location in a function's frame (StackMap rows, regalloc witnesses): a register, or a byte
+offset from the function's SP. -/
+inductive FLoc where
+  | reg (r : Nat)
+  | slot (off : Nat)
+  deriving DecidableEq
+
+/-- The whole program.
+
+* per-function op lists and constants, the saved-CSR mask and the frame size;
+* `funcAt`: the resolution of indirect targets (x-entry address → function, entered at op 0;
+  `R-RT-XENTRY`); `xret`: the address of the runtime's `beamc_xret` stub, which returns
+  `x_regs[0]` (`R-RT-XENTRY`);
+* `retAddr f k`: the code address of op `k` of function `f`, and `entryRet` the return address
+  the boot trampoline passes (instantiated by the ISA hop from the layout witness);
+* `literals`: the read-only constant area as words;
+* `stackRoots f k`: the tagged-root locations of the StackMap row of the call returning to op `k`
+  of `f` (`none`: no row);
+* `modAtom f`: the defining module of `f`; `bifOfKey`: the direct-BIF key table
+  (`direct_bif::call_key` → module atom, function atom, arity); `atomName`: the linked atom
+  table. -/
+structure Prog where
+  funcs : List (List mach.MachOp)
+  consts : Nat → MachConsts
+  savedCsrMask : Nat → Nat
+  frameSize : Nat → Nat
+  funcAt : BitVec 64 → Option Nat
+  xret : BitVec 64
+  retAddr : Nat → Nat → BitVec 64
+  entryRet : BitVec 64
+  literals : Mem
+  stackRoots : Nat → Nat → Option (List FLoc)
+  modAtom : Nat → Nat
+  bifOfKey : Nat → Option (Nat × Nat × Nat)
+  /-- The linked atom table: the name of each atom id. Its agreement with the runtime's atom
+  table is the existing link premise `LinkAgrees`, not a new trusted item. -/
+  atomName : Nat → String
+
+def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
+  p.funcs[f]? >>= fun ops => ops[pc]?
+
+/-- The CSRs saved by function `f`'s frame. -/
+def Prog.saved (p : Prog) (arch : Arch) (f : Nat) : List Nat :=
+  savedCsrs arch.csrs (p.savedCsrMask f)
+
+/-- The `ProcessCtx` fields `MachEv` reads or frames (offsets: `Abi.ctxOff`). -/
+inductive CtxField where
+  | savedPc
+  | savedSp
+  | heapTop
+  | heapLimit
+  | stackLimit
+  | redsLeft
+  | excClass
+  | excReason
+  | excTrace
+  | xReg (i : Nat)
+  deriving DecidableEq
+
+/-- The trusted ABI constants (`beamc_core::abi`, locked by `offset_of!` assertions):
+`ProcessCtx` field offsets, the size of the in-ctx x register file, the exception-class codes,
+and how the runtime's raw trace and the `exc_trace` word denote a stack trace. -/
+structure Abi where
+  ctxOff : CtxField → Nat
+  xRegs : Nat
+  excClassOf : BitVec 64 → Option ExcClass
+  traceRepr : HeapView → BitVec 64 → List (BitVec 64) → FullVal → Prop
+  /-- The exception `GrowStack` exits with when the stack cannot grow (`system_limit`). -/
+  growExit : Exception
+  /-- `STACK_GUARD`: `stack_limit` stays at least this far above the lowest mapped stack address
+  (R-STACK, R-GROW; at least the leaf elision bound 512 plus the stack-check slack). -/
+  stackGuard : Nat
+
+end MachEv
+
+/-- A ghost call-stack entry: the caller, the op to return to, and the SP right after the call
+pushed its return address (the callee's entry SP). Every `Ret` checks it against the physical
+return address (`MachEv.raOf`). -/
+structure MachFrame where
+  func : Nat
+  retOp : Nat
+  sp : BitVec 64
+
+namespace MachEv
+
+/-- The process part of the state: what the runtime keeps outside machine memory. Only the
+`AbiTable` rows change it. Word lists hold tagged terms (GC roots). -/
+structure Proc (W : Type) where
+  /-- The `ProcessCtx` address (the `ctx` register must hold it). -/
+  ctxAddr : BitVec 64
+  /-- The start of the young generation; the young heap is `[youngLo, heap reg)`. -/
+  youngLo : BitVec 64
+  /-- Heap words outside the young generation: the old generation, `ProcHeap.overflow`
+  (`HeapFrag`, where runtime allocation goes when the young generation is full) and the message
+  fragments. Only grows, except under a collection. -/
+  off : Mem
+  /-- Off-heap binary payloads up to their published length. Only grows. -/
+  bins : Nat → Option (List UInt8)
+  /-- The raw stack trace of the pending exception (`raw_trace`). -/
+  excTrace : List (BitVec 64)
+  /-- The mailbox: message words in arrival order and the receive cursor. -/
+  mailbox : List (BitVec 64)
+  cursor : Nat
+  /-- The process dictionary (key and value words). -/
+  dict : List (BitVec 64 × BitVec 64)
+  /-- Link and monitor peer terms, `p.roots`, and the overflow x registers `x_extra`. -/
+  peers : List (BitVec 64)
+  xExtra : List (BitVec 64)
+  /-- `pending_exit` / `exit_reason` (owned terms, not GC roots). -/
+  pendingExit : Option FullVal
+  /-- `live_x`: how many x registers are roots. -/
+  liveX : Nat
+  world : W
+
+structure State (W : Type) where
+  m : MState
+  func : Nat
+  frames : List MachFrame
+  outcome : Outcome
+  /-- Ghost: the top of the process stack (fixed; the stack never moves, R-GROW). The live stack
+  is `[SP, stackTop)`. -/
+  stackTop : BitVec 64
+  /-- Ghost: the lowest mapped address of the process stack (above its guard). Leaf functions
+  that elide their stack check may run below `ctx.stack_limit` (R-STACK), never below this. -/
+  stackLo : BitVec 64
+  /-- Ghost: the current function has run its `FrameEnter` (callers always have). -/
+  entered : Bool
+  proc : Proc W
+
+/-- The return address `Ret` will use: in `raReg` (AArch64 `x30`) or at `[SP]` (x86-64). -/
+def raOf (arch : Arch) (m : MState) : BitVec 64 :=
+  match arch.raReg with
+  | some r => m.regs r
+  | none => m.mem.read64 (m.regs arch.spReg)
+
+/-- A call into function entry op 0 with constants `env`: push the return address `ra`, keep every
+register outside `havoc` (and outside SP / the RA register), forget the flags. -/
+def CallPost (arch : Arch) (ra : BitVec 64) (m : MState) (env : MachConsts) (m' : MState) :
+    Prop :=
+  let sp' := m.regs arch.spReg - BitVec.ofNat 64 arch.raPush
+  m'.regs arch.spReg = sp' ∧
+  (match arch.raReg with
+    | some r => m'.regs r = ra ∧ m'.mem = m.mem
+    | none => m'.mem = m.mem.write64 sp' ra) ∧
+  (∀ r, r ∉ arch.havoc → r ≠ arch.spReg → arch.raReg ≠ some r → m'.regs r = m.regs r) ∧
+  m'.pc = 0 ∧ m'.env = env ∧
+  m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
+
+/-- A return to op `pc` with constants `env`: pop the return address (x86-64: SP + 8). -/
+def RetPost (arch : Arch) (m : MState) (env : MachConsts) (pc : Nat) (m' : MState) : Prop :=
+  m'.regs arch.spReg = m.regs arch.spReg + BitVec.ofNat 64 arch.raPush ∧
+  (∀ r, r ∉ arch.havoc → r ≠ arch.spReg → m'.regs r = m.regs r) ∧
+  m'.mem = m.mem ∧ m'.pc = pc ∧ m'.env = env ∧
+  m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
+
+/-- A tail jump to op 0 with constants `env`: SP and the return address unchanged. -/
+def TailPost (arch : Arch) (m : MState) (env : MachConsts) (m' : MState) : Prop :=
+  (∀ r, r ∉ arch.havoc → m'.regs r = m.regs r) ∧
+  m'.mem = m.mem ∧ m'.pc = 0 ∧ m'.env = env ∧
+  m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
+
+/-- `FrameEnter frame` (nonzero): SP drops by `frame`, each saved CSR is stored in its slot (and
+the link register in its slot on AArch64), memory outside `[sp', sp)` is unchanged, other registers
+are unchanged. Other frame bytes (spill area) are unconstrained. -/
+def FrameEnterPost (arch : Arch) (saved : List Nat) (frame : Nat) (m m' : MState) : Prop :=
+  let sp' := m.regs arch.spReg - BitVec.ofNat 64 frame
+  m'.regs arch.spReg = sp' ∧
+  (∀ r, r ≠ arch.spReg → m'.regs r = m.regs r) ∧
+  (∀ k (h : k < saved.length), m'.mem.read64
+      (sp' + BitVec.ofNat 64 (arch.csrSaveSlotOffset frame saved.length k)) =
+      m.regs saved[k]) ∧
+  (∀ lr slot, arch.lr = some (lr, slot) →
+      m'.mem.read64 (sp' + BitVec.ofNat 64 (slot frame)) = m.regs lr) ∧
+  (∀ a, ¬ (a - sp').toNat < frame → m'.mem a = m.mem a) ∧
+  m'.pc = m.pc + 1 ∧ m'.env = m.env ∧
+  m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
+
+/-- `FrameExit frame` (nonzero): each saved CSR (and the AArch64 link register) is reloaded from its
+slot and SP rises by `frame`; memory is unchanged. -/
+def FrameExitPost (arch : Arch) (saved : List Nat) (frame : Nat) (m m' : MState) : Prop :=
+  let sp := m.regs arch.spReg
+  m'.regs arch.spReg = sp + BitVec.ofNat 64 frame ∧
+  (∀ k (h : k < saved.length), m'.regs saved[k] =
+      m.mem.read64 (sp + BitVec.ofNat 64 (arch.csrSaveSlotOffset frame saved.length k))) ∧
+  (∀ lr slot, arch.lr = some (lr, slot) →
+      m'.regs lr = m.mem.read64 (sp + BitVec.ofNat 64 (slot frame))) ∧
+  (∀ r, r ≠ arch.spReg → r ∉ saved → (∀ lr slot, arch.lr = some (lr, slot) → r ≠ lr) →
+      m'.regs r = m.regs r) ∧
+  m'.mem = m.mem ∧ m'.pc = m.pc + 1 ∧ m'.env = m.env ∧
+  m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
+
+/-- A machine location the collector may scan: a stack word or a register. -/
+inductive Loc where
+  | slot (addr : BitVec 64)
+  | reg (r : Nat)
+  deriving DecidableEq
+
+def State.read {W : Type} (s : State W) : Loc → BitVec 64
+  | .slot a => s.m.mem.read64 a
+  | .reg r => s.m.regs r
+
+
+/-- `THE_NON_VALUE` (`abi::THE_NON_VALUE`). -/
+def theNonValue : BitVec 64 := 0x13
+
+variable {W : Type}
+
+/-! ## The process view of memory -/
+
+/-- The word of `ctx` field `f`. -/
+def ctxWord (abi : Abi) (s : State W) (f : CtxField) : BitVec 64 :=
+  s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))
+
+/-- An address of the live process stack `[SP, stackTop)`. -/
+def InStack (arch : Arch) (s : State W) (a : Nat) : Prop :=
+  (s.m.regs arch.spReg).toNat ≤ a ∧ a + 8 ≤ s.stackTop.toNat
+
+/-- What a term representation may read (design §1): the young generation `[youngLo, heap reg)`
+from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
+from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
+off in the certified build, and when they are enabled they come with their own `FullRepr`
+constructor carrying their frame's lifetime, so that a representation survives `FrameExit`. -/
+def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
+  stable a :=
+    if s.proc.youngLo.toNat ≤ a ∧ a < (s.m.regs arch.heapReg).toNat then
+      Memory.words s.m.mem a
+    else (s.proc.off a).orElse fun _ => prog.literals a
+  bins := s.proc.bins
+
+/-- The pending exception recorded in `ctx`: its class code, its reason word and its trace. -/
+def ExcOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (e : Exception) : Prop :=
+  abi.excClassOf (ctxWord abi s .excClass) = some e.cls ∧
+  FullRepr (heapView arch prog s) (ctxWord abi s .excReason) e.reason ∧
+  abi.traceRepr (heapView arch prog s) (ctxWord abi s .excTrace) s.proc.excTrace e.stacktrace
+
+/-- The exit a pending exit signal causes. -/
+def exitOf (reason : FullVal) : Exception := ⟨.exit, reason, .nil⟩
+
+/-! ## Roots and collections -/
+
+/-- A frame location of the activation whose body SP is `sp`. -/
+def FLoc.at (sp : BitVec 64) : FLoc → Loc
+  | .reg r => .reg r
+  | .slot off => .slot (sp + BitVec.ofNat 64 off)
+
+/-- The machine-located roots at a call returning to op `k` of the current function: its StackMap
+row (on the current SP; its `PhysReg` entries are the CSR roots), each caller's row (on the
+caller's SP, the frame's SP plus the pushed return address), the root `ctx` fields and the live x
+registers. Known gap for F1 (no caller frames in F0): a caller's `PhysReg` CSR root lives in the
+save slot of the outermost younger frame that saved it, not in the register. -/
+def machRoots (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (k liveX : Nat) : List Loc :=
+  ((prog.stackRoots s.func k).getD []).map (FLoc.at (s.m.regs arch.spReg)) ++
+  s.frames.flatMap (fun fr =>
+    ((prog.stackRoots fr.func fr.retOp).getD []).map
+      (FLoc.at (fr.sp + BitVec.ofNat 64 arch.raPush))) ++
+  [CtxField.excReason, CtxField.excTrace].map
+    (fun f => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))) ++
+  (List.range (min liveX abi.xRegs)).map
+    (fun i => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg i))))
+
+/-- Every word of `ws` that represented a value represents the same value in `ws'`. -/
+def WordsKeep (h h' : HeapView) (ws ws' : List (BitVec 64)) : Prop :=
+  ws.length ≤ ws'.length ∧ ∀ (i : Nat) w v, ws[i]? = some w → FullRepr h w v →
+    ∃ w', ws'[i]? = some w' ∧ FullRepr h' w' v
+
+/-- **The one notion of a collection** (`Relocated`): every root that represented a value before
+represents the same value after, at the same machine location or the same process-part position.
+Immediates represent the same value in every view, so an unchanged word is a special case. -/
+def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W) : Prop :=
+  let h := heapView arch prog s
+  let h' := heapView arch prog s'
+  (∀ l ∈ machRoots arch abi prog s k liveX, ∀ v,
+    FullRepr h (s.read l) v → FullRepr h' (s'.read l) v) ∧
+  WordsKeep h h' s.proc.mailbox s'.proc.mailbox ∧
+  WordsKeep h h' (s.proc.dict.map Prod.fst) (s'.proc.dict.map Prod.fst) ∧
+  WordsKeep h h' (s.proc.dict.map Prod.snd) (s'.proc.dict.map Prod.snd) ∧
+  WordsKeep h h' s.proc.peers s'.proc.peers ∧
+  WordsKeep h h' (s.proc.xExtra.take (liveX - abi.xRegs)) s'.proc.xExtra
+
+/-- A non-collecting runtime step keeps every representation (design §1 monotonicity, stated on
+the representations themselves; `FullRepr.mono` proves it from view growth) and only adds binaries. -/
+def ReprKept (arch : Arch) (prog : Prog) (s s' : State W) : Prop :=
+  (∀ w v, FullRepr (heapView arch prog s) w v → FullRepr (heapView arch prog s') w v) ∧
+  (∀ a bs, s.proc.bins a = some bs → s'.proc.bins a = some bs)
+
+/-! ## The ABI table -/
+
+/-- Where a row resumes: at the next op, or (hibernate) from a fresh stack at a function entry. -/
+inductive Resume where
+  | next
+  | restart
+
+/-- The trace shapes a row may produce (for auditing the table; `RowSem.holds` fixes the trace). -/
+inductive EventShape where
+  | none
+  | yield
+  | bif
+  | gc
+
+/-- The semantic effect of a row, interpreted once by `RowSem.holds`. Rows not written yet are
+`unmodeled`: they have no behaviour. -/
+inductive RowSem where
+  /-- `CallRt Yield`: the scheduler event. -/
+  | yield
+  /-- `CallRt Raise`: records `(class, reason)` from arguments 1 and 2 as the pending exception,
+  `exc_trace = NIL` and a fresh raw trace (`exports.rs:923-927`), and returns `THE_NON_VALUE`;
+  class `0` keeps the pending exception. -/
+  | raise
+  /-- `CallFunc CallBifDirect`: the BIF of the key in argument 1, on arguments 2.. (R-RT-CallBifDirect). -/
+  | bifDirect
+  /-- `CallFunc ApplyMfaPacked`: resolve the packed MFA in argument 1 with the arguments in the
+  x registers: an x-entry, or run a BIF and return `beamc_xret` with the result in `x_regs[0]`,
+  or `0` with a pending exception. -/
+  | applyMfa (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64))
+  /-- `GrowStack frame` (R-GROW): lower `stack_limit` by at least `frame` rounded up to 16
+  (`exports.rs:889-913`), never below the guard above `stackLo`. -/
+  | grow
+  | unmodeled
+
+/-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
+structure AbiRow where
+  /-- Registers the call preserves (besides SP, `ctx` and the CSRs, which `RowSat` treats
+  itself); every other register is clobbered. -/
+  regsKept : List Nat
+  /-- Whether the call may collect (then roots are only `Relocated`). -/
+  collects : Bool
+  /-- The `ctx` fields the call may change; the other `ctx` words are unchanged. -/
+  ctxWrites : CtxField → Bool
+  /-- The stack bytes of the caller's frame the call may write (address, length). -/
+  writtenSlots : MState → List (BitVec 64 × Nat)
+  /-- The x registers that are roots at a collection. -/
+  liveX : MState → Nat
+  mayExit : Bool
+  mayExhaust : Bool
+  resumes : Resume
+  events : EventShape
+  sem : RowSem
+
+/-- The table, the native-thunk ids, and signal arrival: `signals w msgs exit w'` says that,
+during a row that runs Rust, the messages `msgs` (decoded terms) arrive and the exit `exit` may be
+set while the world moves from `w` to `w'`. The concrete table admits no arrival (a run of one
+process with no other senders); it becomes `Runtime.fetch` with `SIGNAL-FETCH-COMMUTE` (F2). -/
+structure AbiTable (W : Type) where
+  row : Callee → AbiRow
+  thunkOf : Nat → Option ThunkKind
+  signals : W → List FullVal → Option FullVal → W → Prop
+
+/-- What op `pc` of `f` calls, if it is a runtime call. -/
+def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Callee :=
+  match prog.opAt f pc with
+  | some (.CallRt sym _) => some (.rt sym)
+  | some (.GrowStack _) => some .grow
+  | some (.CallFunc g _) => (tbl.thunkOf g.val).map .thunk
+  | _ => none
+
+/-- The arguments of a BIF call decoded from words. -/
+def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
+  List.Forall₂ (FullRepr h) ws vs
+
+/-- **The interpretation of `RowSem`** (design §2): one definition, against FullSsa's `Runtime W`.
+`w₁` is the world after the row's own effect (signals may then arrive, `RowSat`). -/
+def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
+    RowSem → State W → Trace → W → State W → Prop
+  | .yield, s, tr, w₁, _ => tr = [.evYield] ∧ w₁ = s.proc.world
+  | .raise, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = theNonValue ∧
+    (if arch.arg s.m 1 = 0 then
+      -- Class 0 keeps the pending exception (`exports.rs:922-930`).
+      ctxWord abi s' .excClass = ctxWord abi s .excClass ∧
+        ctxWord abi s' .excReason = ctxWord abi s .excReason ∧
+        ctxWord abi s' .excTrace = ctxWord abi s .excTrace
+    else
+      ctxWord abi s' .excClass = arch.arg s.m 1 ∧ ctxWord abi s' .excReason = arch.arg s.m 2 ∧
+        ctxWord abi s' .excTrace = BitVec.ofNat 64 termNil.toNat)
+  | .bifDirect, s, tr, w₁, s' =>
+    ∃ modAtom funAtom arity vals outcome,
+      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
+      F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+      ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
+      let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
+      runtime.invokeBif s.proc.world req = (outcome, w₁) ∧ tr = [req.event outcome] ∧
+      match outcome with
+      | .returned v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
+      | .raised e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
+  | .applyMfa unpack exportOf, s, tr, w₁, s' =>
+    ∃ modAtom funAtom arity,
+      unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
+      match exportOf modAtom funAtom arity with
+      | some entry =>
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
+        (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
+          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+      | none =>
+        F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+        ∃ vals outcome,
+          ArgsRepr (heapView arch prog s)
+            ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
+          let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
+          runtime.invokeBif s.proc.world req = (outcome, w₁) ∧ tr = [req.event outcome] ∧
+          match outcome with
+          | .returned v => s'.m.regs arch.retReg = prog.xret ∧
+              FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
+          | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+  | .grow, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
+      (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
+        (ctxWord abi s .stackLimit).toNat ∧
+      s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat
+  | .unmodeled, _, _, _, _ => False
+
+/-- The words of the stack written by a row. -/
+def Written (row : AbiRow) (m : MState) (a : Nat) : Prop :=
+  ∃ base len, (base, len) ∈ row.writtenSlots m ∧ base.toNat ≤ a ∧ a + 8 ≤ base.toNat + len
+
+/-- **A step satisfies its row** (design §2). Signals may arrive in any row that runs Rust
+(`mayExhaust`), exactly as the table's `signals` relation allows: decoded messages appended to the
+mailbox, the world moved on, a pending exit set (the concrete table admits none; with
+`Runtime.fetch` it becomes `SIGNAL-FETCH-COMMUTE`, F2). -/
+def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    (signals : W → List FullVal → Option FullVal → W → Prop) (row : AbiRow)
+    (s : State W) (tr : Trace) (s' : State W) : Prop :=
+  let k := s.m.pc + 1
+  -- Where it resumes.
+  (match row.resumes with
+    | .next => s'.m.pc = k ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
+        s'.m.regs arch.spReg = s.m.regs arch.spReg
+    | .restart => s'.m.pc = 0 ∧ s'.frames = [] ∧ s'.entered = false ∧
+        s'.func < prog.funcs.length ∧ raOf arch s'.m = prog.entryRet) ∧
+  s'.outcome = .running ∧ s'.stackTop = s.stackTop ∧ s'.stackLo = s.stackLo ∧
+  s'.m.env = prog.consts s'.func ∧
+  s'.m.flags = none ∧ s'.m.mulOverflow = none ∧ s'.m.xflags = none ∧
+  s'.proc.ctxAddr = s.proc.ctxAddr ∧
+  s'.m.regs arch.ctxReg = s.m.regs arch.ctxReg ∧
+  (∀ r ∈ row.regsKept, s'.m.regs r = s.m.regs r) ∧
+  -- `ctx` frame rule.
+  (∀ f, row.ctxWrites f = false → ctxWord abi s' f = ctxWord abi s f ∨
+    (row.collects = true ∧ (f = .excReason ∨ f = .excTrace ∨ ∃ i, f = .xReg i))) ∧
+  -- The stack: written slots, else unchanged, else (collecting) a relocated root.
+  (∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
+    s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
+    (row.collects = true ∧
+      Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m))) ∧
+  -- CSRs and the heap.
+  (if row.collects then
+    Relocated arch abi prog k (row.liveX s.m) s s' ∧
+    (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s k (row.liveX s.m) →
+      s'.m.regs r = s.m.regs r)
+  else
+    (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
+    ReprKept arch prog s s' ∧ s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
+    s'.proc.xExtra = s.proc.xExtra ∧
+    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox) ∧
+  -- The row's own effect, then signal arrival.
+  ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
+    (if row.mayExhaust then
+      ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
+        ArgsRepr (heapView arch prog s') (s'.proc.mailbox.drop s.proc.mailbox.length) msgs ∧
+        s.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
+        s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit)
+    else
+      s'.proc.world = w₁ ∧ s'.proc.mailbox = s.proc.mailbox ∧
+        s'.proc.pendingExit = s.proc.pendingExit) ∧
+    s'.proc.cursor = s.proc.cursor
+
+/-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
+`stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
+(`Arch.callAlign`),
+`ctx` in its register, the frame established (except for `grow`; a frameless function never emits
+`FrameEnter`), and at a collecting call a StackMap row for this site and every caller. Same
+definition as V5's `failStopAt`. -/
+def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Callee)
+    (s : State W) : Prop :=
+  s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat ∧
+  (s.m.regs arch.spReg).toNat % arch.callAlign c = 0 ∧
+  s.m.regs arch.ctxReg = s.proc.ctxAddr ∧
+  (match c with | .grow => True | _ => s.entered = true ∨ prog.frameSize s.func = 0) ∧
+  (row.collects = true →
+    (prog.stackRoots s.func (s.m.pc + 1)).isSome ∧
+    ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
+
+/-- **Table well-formedness** (design §2), decidable row by row: written slots lie in the
+caller's frame below its CSR / LR save area (so never over a save slot or a return address), SP is
+not in `regsKept`, and only collecting rows have a `gc` trace. -/
+def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
+  (∀ c, arch.spReg ∉ (tbl.row c).regsKept ∧
+    ((tbl.row c).events = .gc → (tbl.row c).collects = true)) ∧
+  ∀ f pc c, tbl.calleeAt prog f pc = some c → ∀ (m : MState) a, m.pc = pc → Written (tbl.row c) m a →
+      (m.regs arch.spReg).toNat ≤ a ∧
+      a + 8 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
+        (m.regs arch.spReg).toNat + prog.frameSize f
+
+/-- An OSBODY row (R-RT-OSBODY): every register but SP / `ctx` / the CSRs clobbered, the common
+`ctx` fields synchronised. -/
+def osBodyRow (collects mayExit : Bool) (writes : List CtxField) (liveX : MState → Nat)
+    (events : EventShape) (sem : RowSem) : AbiRow where
+  regsKept := []
+  collects := collects
+  ctxWrites
+    | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft | .xReg _ => true
+    | f => decide (f ∈ writes)
+  writtenSlots _ := []
+  liveX := liveX
+  mayExit := mayExit
+  mayExhaust := true
+  resumes := .next
+  events := events
+  sem := sem
+
+/-- A row not written yet: no behaviour. -/
+def unmodeledRow : AbiRow where
+  regsKept := []
+  collects := true
+  ctxWrites _ := false
+  writtenSlots _ := []
+  liveX _ := 0
+  mayExit := false
+  mayExhaust := false
+  resumes := .next
+  events := .none
+  sem := .unmodeled
+
+/-- **The concrete table** (F0 rows; every other callee is `unmodeledRow` until its row is
+written). `xArgs` gives the x-register file size for the root count of the resolver row.
+
+| callee | README row | collects | mayExit |
+|---|---|---|---|
+| `CallRt Yield` | R-RT-OSBODY, scheduler yield | yes (`collect_at_suspend`) | yes (killed while suspended) |
+| `CallRt Raise` | R-RT-OSBODY, raise | no | no |
+| `CallFunc CallBifDirect` | R-RT-CallBifDirect | yes (`resolve_mfa_impl`) | yes (`:1384`) |
+| `CallFunc ApplyMfaPacked` | R-RT-XENTRY / ApplyMfa | yes (`collect_at_call`) | yes (`:1384`) |
+| `GrowStack` | R-GROW | no | yes (`system_limit`) | -/
+def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : AbiTable W where
+  thunkOf := thunkOf
+  signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
+  row
+    | .rt .Yield => osBodyRow true true [] (fun _ => 0) .yield .yield
+    | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .none .raise
+    | .thunk .bifDirect =>
+      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bif .bifDirect
+    | .thunk .applyMfaPacked =>
+      osBodyRow true true [.excClass, .excReason, .excTrace]
+        (fun m => ((unpack (arch.arg m 1)).map (fun t => t.2.2)).getD 0) .bif
+        (.applyMfa unpack exportOf)
+    | .grow =>
+      { regsKept := arch.growKeeps, collects := false,
+        ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
+        writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := true, mayExhaust := true,
+        resumes := .next, events := .none, sem := .grow }
+    | _ => unmodeledRow
+
+/-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
+holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
+def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=
+  ∀ f, prog.frameSize f = 0 ∨
+    (8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤ prog.frameSize f ∧
+      prog.frameSize f < 2 ^ 31)
+
+/-- A run's initial state: op 0 of the entry function, empty ghost stack, frame not yet entered,
+the boot return address in place, `ctx` in its register, no pending exit; SP inside the mapped
+stack, entry-aligned (a call's SP plus its pushed return address is 16-aligned), and
+`stack_limit` between the guard above `stackLo` and SP (R-STACK; supplied by the boot trampoline,
+R-RT-BOOT-RET). -/
+def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
+  s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
+  raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
+  s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.proc.pendingExit = none ∧
+  s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧ (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat ∧
+  ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
+  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat
+
+end MachEv
+
+open MachEv in
+/-- One `MachEv` edge. Every edge starts from a `running` state. -/
+inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
+    (runtime : Runtime W) : State W → Trace → State W → Prop where
+  /-- Local ops: `MachStep` in the current function. -/
+  | localOp {s ops m'} : s.outcome = .running → prog.funcs[s.func]? = some ops →
+      MachStep ops s.m m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
+  /-- **The runtime-call edge**: the step satisfies its row, at a call site that satisfies
+  `CallSiteOk`. -/
+  | rtCall {s c tr s'} : s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = some c →
+      CallSiteOk arch abi prog (tbl.row c) c s →
+      RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' →
+      MachEvStep arch abi prog tbl runtime s tr s'
+  | callFunc {s f sp m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.CallFunc f sp) → tbl.thunkOf f.val = none →
+      f.val < prog.funcs.length →
+      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f.val) m' →
+      MachEvStep arch abi prog tbl runtime s []
+        { s with m := m', func := f.val, entered := false,
+                 frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
+  | callInd {s r sp f m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.CallInd r sp) → prog.funcAt (s.m.regs r.val) = some f →
+      f < prog.funcs.length →
+      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m' →
+      MachEvStep arch abi prog tbl runtime s []
+        { s with m := m', func := f, entered := false,
+                 frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
+  /-- `Ret` to the caller: SP back at the callee's entry SP and the physical return address equal
+  to the frame's. -/
+  | ret {s fr rest m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some .Ret → s.frames = fr :: rest →
+      s.m.regs arch.spReg = fr.sp → raOf arch s.m = prog.retAddr fr.func fr.retOp →
+      RetPost arch s.m (prog.consts fr.func) fr.retOp m' →
+      MachEvStep arch abi prog tbl runtime s []
+        { s with m := m', func := fr.func, frames := rest, entered := true }
+  /-- `Ret` from the entry function, to the boot trampoline (R-RT-BOOT-RET). -/
+  | retTop {s} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some .Ret → s.frames = [] → raOf arch s.m = prog.entryRet →
+      MachEvStep arch abi prog tbl runtime s [] { s with outcome := .returned (s.m.regs arch.retReg) }
+  | tailFunc {s f m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.TailJmpFunc f) → tbl.thunkOf f.val = none →
+      f.val < prog.funcs.length →
+      TailPost arch s.m (prog.consts f.val) m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f.val, entered := false }
+  | tailInd {s r f m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.funcAt (s.m.regs r.val) = some f →
+      f < prog.funcs.length → TailPost arch s.m (prog.consts f) m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f, entered := false }
+  /-- A tail jump to `beamc_xret` (R-RT-XENTRY): returns `x_regs[0]` to the caller, as `Ret`. -/
+  | xret {s r fr rest m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret →
+      s.frames = fr :: rest →
+      s.m.regs arch.spReg = fr.sp → raOf arch s.m = prog.retAddr fr.func fr.retOp →
+      RetPost arch (s.m.set arch.retReg (ctxWord abi s (.xReg 0))) (prog.consts fr.func)
+        fr.retOp m' →
+      MachEvStep arch abi prog tbl runtime s []
+        { s with m := m', func := fr.func, frames := rest, entered := true }
+  | xretTop {s r} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret →
+      s.frames = [] → raOf arch s.m = prog.entryRet →
+      MachEvStep arch abi prog tbl runtime s []
+        { s with outcome := .returned (ctxWord abi s (.xReg 0)) }
+  /-- `FrameEnter 0` / `FrameExit 0` emit nothing. -/
+  | frameNop {s frame} : s.outcome = .running →
+      (prog.opAt s.func s.m.pc = some (.FrameEnter frame) ∨
+        prog.opAt s.func s.m.pc = some (.FrameExit frame)) → frame.val = 0 →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.adv, entered := true }
+  | frameEnter {s frame m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.FrameEnter frame) → frame.val ≠ 0 →
+      FrameEnterPost arch (prog.saved arch s.func) frame.val s.m m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m', entered := true }
+  | frameExit {s frame m'} : s.outcome = .running →
+      prog.opAt s.func s.m.pc = some (.FrameExit frame) → frame.val ≠ 0 →
+      FrameExitPost arch (prog.saved arch s.func) frame.val s.m m' →
+      MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
+  | trap {s} : s.outcome = .running → prog.opAt s.func s.m.pc = some .Trap →
+      MachEvStep arch abi prog tbl runtime s [] { s with outcome := .fault }
+
+/-- How a `MachEv` run ends.
+
+* `returned`: after a top-level return (R-RT-BOOT-RET). A pending exit takes precedence
+  (`scheduler.rs:2482-2484`); else the word is a term, or `THE_NON_VALUE` with a recorded class
+  (the uncaught exception). `THE_NON_VALUE` with class `0` has no end.
+* `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit, or the
+  row's own exit (`GrowStack`: `system_limit`). Exits caused by signals arriving during the call
+  come with the non-message signal design (Front C, after 12-11 00:00) as a further constructor.
+
+Ordinary ops and `Trap` never end a run: a `fault` state has no edge and no end (stuck). -/
+inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) : MachEv.State W → Trace → Final → Prop where
+  | pendingAtReturn {s w r} : s.outcome = .returned w → s.proc.pendingExit = some r →
+      MachEv.Ends arch abi prog tbl s [.evExit (MachEv.exitOf r)] (.exited (MachEv.exitOf r))
+  | returned {s w v} : s.outcome = .returned w → s.proc.pendingExit = none →
+      FullRepr (MachEv.heapView arch prog s) w v →
+      MachEv.Ends arch abi prog tbl s [.evReturn v] (.returned v)
+  | uncaught {s e} : s.outcome = .returned MachEv.theNonValue → s.proc.pendingExit = none →
+      MachEv.ctxWord abi s .excClass ≠ 0 → MachEv.ExcOf arch abi prog s e →
+      MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
+  | exited {s c e} : s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = some c →
+      MachEv.CallSiteOk arch abi prog (tbl.row c) c s → (tbl.row c).mayExit = true →
+      ((∃ r, s.proc.pendingExit = some r ∧ e = MachEv.exitOf r) ∨ (c = .grow ∧ e = abi.growExit)) →
+      MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
+
+/-- An instance-level fail-stop: only at a runtime call whose row `mayExhaust`, under
+`CallSiteOk`. Not an `Ends`: it is the permitted non-progress of `BackendSim.progress`. -/
+def MachEv.Halts {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) (s : MachEv.State W) : Prop :=
+  s.outcome = .running ∧ ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
+    MachEv.CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExhaust = true
+
+end BeamcProofs.Sim
