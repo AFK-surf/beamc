@@ -19,6 +19,7 @@ import BeamcProofs.Refine.Stage
 import BeamcProofs.Sim.SsaToMach.GCBridge
 import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 import BeamcProofs.Top.Fragment
+import BeamcProofs.Top.F0.External
 
 namespace BeamcProofs.Top
 
@@ -285,19 +286,13 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   bootExported : ∀ source, SourceProgramOf model.link st.beam source →
     ∀ call process native, model.boot obj call process native →
       ∃ start, SourceBoot source call process start
-  /-- [W] The imports seen by the linked lift. -/
-  external : Exports
-  /-- [O] `EXT-OUTSIDE` (Front C, who chooses `external`): the imports resolve to no function of
-  the program. beamc compiles a closed world, so calls between the program's modules are linked
-  inside it and `external` only names BIFs and runtime entries. The `lower_rt` stages assume it
-  (`LowerRtReductionLink.ExternalOutside`, per module); stating it here, on the witness it
-  constrains, replaces C2's `LOWHOP_OPEN` row L6a. Stated as `ScalarPost.ExternalWithoutCode`, the
-  form `OptimizerStaticRoute.outside` already takes. -/
-  externalOutside : ScalarPost.ExternalWithoutCode external
+  -- The imports every stage below links against are the runtime's builtins, `linkExternal
+  -- model.link`; they name no function of the program (`linkExternal_outside`, F0 row 6, which
+  -- discharges the former `EXT-OUTSIDE`).
   /-- [W] The linked lifted program. -/
   lifted : LiftSsaExt.Program
   /-- [O] `LIFT-LINK` (lifter line): the lifter's output links. -/
-  liftLinks : LiftSsaExt.program st.core external = some lifted
+  liftLinks : LiftSsaExt.program st.core (linkExternal model.link) = some lifted
   /-- [W] The linked entry state of each booted call. -/
   linkedStart : ExportedCall → Process World → State World
   /-- [O] `LIFT-HOP` (lifter line / Front C): from each booted entry, the lifted program refines the
@@ -320,7 +315,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   input : FullSsa.Program
   /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the domain of the
   full-form translation `CoreToFullSsa.programExt`. -/
-  inputLinks : CoreToFullSsa.programExt st.core external = some input
+  inputLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input
   /-- [O] `LIFT-PROJECT` (Front C, part of L1): the lifter's rows, projected to `FullSsa`, are
   the full-form translation of the lifter output (`project lifted = input`, i.e.
   `programExt = project ∘ LiftSsaExt.program`). Inside the domain of the reference translation
@@ -338,10 +333,10 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
       linkedStart call process = State.initial s process call.args
   /-- [S] The optimizer stages of the actual invocation. -/
-  optimizer : OptimizerParts model.runtime st.core st.optimized plan external
+  optimizer : OptimizerParts model.runtime st.core st.optimized plan (linkExternal model.link)
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
-  backend : BackendParts isa reds model block st img obj external
+  backend : BackendParts isa reds model block st img obj (linkExternal model.link)
   /-- [O] `BACKEND-COMPOSE` (nobody yet; proposed V2 with Front B V1.6 and C2): the backend pieces
   compose into a native simulation of the final bytes. This is where the premises that cannot be
   stated on `main` live: the value part of `P-RA-LIVE` and `P-REPR` (`SafepointRelFull`: the root
@@ -350,7 +345,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   ISA meaning of control, call and runtime ops, relating the witnesses `spAt` / `place` / `frames`
   to native states, and the use of `gc_preserves_full` (C2) with the coverage it is handed
   (`GcCovered`, proved from the GC fields by `covers_full_of_selection`). -/
-  compose : (parts : BackendParts isa reds model block st img obj external) →
+  compose : (parts : BackendParts isa reds model block st img obj (linkExternal model.link)) →
     parts.GcCovered → DriverAgrees obj img → model.Coherent →
     BackendSim isa reds model obj parts.lowered
 
