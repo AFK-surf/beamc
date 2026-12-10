@@ -179,8 +179,8 @@ theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
 `compile_program`: it runs `pipeline.rs` (parallel per-function stages), the `v3_cache` and
 `backend_cache` caches, and repacks stack maps, `pcln`, literals and boot tables in `obj_*`
 (about 9k lines, not extracted). Removed by B2's `verify_object_tables` (V1.7d), which decodes
-the final section bytes and compares them with the `compile_program` image, plus a cache-key
-argument for the two caches. -/
+the final section bytes and compares them with the `compile_program` image. The caches are
+outside the certified build (`SCOPE-NOCACHE`), so no cache-key argument is needed. -/
 def DriverAgrees (obj img : Image) : Prop :=
   obj.text = img.text ∧ obj.stackMap = img.stackMap ∧ obj.redsSites = img.redsSites
 
@@ -410,7 +410,7 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     ∃ st, CompileSpec (prod.canonicalOrder raw) target witness
         (prod.reflectedIds st.low (prod.canonicalOrder raw)) st ∧
       prod.encodeProgram (prod.canonicalOrder raw) st.mach target = some img
-  /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables` + cache-key argument): what the driver wrote is
+  /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables`): what the driver wrote is
   what `compile_program` returns on the driver's module order (`DriverAgrees`, which also covers
   `P-OBJ`). -/
   driver : prod.driver raw target witness = some obj →
