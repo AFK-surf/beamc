@@ -125,6 +125,88 @@ fn lines(s: &str) -> Vec<&str> {
     s.lines().collect()
 }
 
+/// The construction in `dead_binaries_rss.erl` keeps a root in a callee-saved register on every
+/// native target: a collection at that call (`e2e_dead_binaries_keep_the_resident_set_bounded`)
+/// has to update it through `Process::cs_regs`, which the compiled entry `beamrt_prim_thunk`
+/// fills before the helper runs and `return_to_compiled` reloads (`R-RT-OSBODY`).
+#[test]
+fn dead_binaries_construction_keeps_a_root_in_a_callee_saved_register() {
+    // The safepoints of the construction: their nearest line entry is the `B = <<...>>` line.
+    const CONSTRUCTION_LINE: u32 = 21;
+    let beam = std::fs::read(e2e_fixture("dead_binaries_rss.beam")).unwrap();
+    for target in [
+        beamc_core::Target::LinuxX86_64,
+        beamc_core::Target::LinuxAArch64,
+        beamc_core::Target::MacOSAArch64,
+    ] {
+        let prog = compile_beams(&[beam.as_slice()], target, true).unwrap();
+        let mut pcln = prog.pcln.clone();
+        pcln.sort_by_key(|e| e.pc_offset);
+        let at_construction = |pc: u32| {
+            pcln.iter()
+                .take_while(|e| e.pc_offset <= pc)
+                .last()
+                .is_some_and(|e| e.arity == 3 && e.line == CONSTRUCTION_LINE)
+        };
+        let maps: Vec<_> =
+            prog.stack_maps.iter().filter(|sm| at_construction(sm.pc_offset)).collect();
+        assert!(!maps.is_empty(), "{target:?}: no safepoint at the construction");
+        assert!(
+            maps.iter().all(|sm| sm
+                .roots
+                .iter()
+                .any(|r| r.loc_kind == beamc_core::abi::GcLocKind::PhysReg)),
+            "{target:?}: a construction safepoint keeps no root in a callee-saved register: {maps:?}"
+        );
+    }
+}
+
+/// Dead refc binaries built in a loop that allocates nothing on the process heap are collected
+/// at the next binary construction (the runtime collects on entry to the construction when the
+/// binary heap is over its limit): the peak resident set stays far below the 1000 MiB the loop
+/// builds, and a heap term live across every construction (in a callee-saved register,
+/// `dead_binaries_construction_keeps_a_root_in_a_callee_saved_register`) survives the collections.
+#[cfg(target_os = "linux")]
+#[test]
+fn e2e_dead_binaries_keep_the_resident_set_bounded() {
+    let exe = build_exe(
+        "dead_binaries_rss",
+        &[e2e_fixture("dead_binaries_rss.beam")],
+        "dead_binaries_rss",
+        true,
+    );
+    let mut child = Command::new(exe.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status_file = format!("/proc/{}/status", child.id());
+    let mut peak_kib: u64 = 0;
+    let status = loop {
+        if let Ok(text) = std::fs::read_to_string(&status_file) {
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("VmHWM:") {
+                    let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().unwrap_or(0);
+                    peak_kib = peak_kib.max(kib);
+                }
+            }
+        }
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        status.success(),
+        "dead_binaries_rss exited with {status:?} (peak {peak_kib} KiB): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    eprintln!("dead_binaries_rss peak {peak_kib} KiB");
+    assert!(peak_kib > 0, "no resident set sample");
+    assert!(peak_kib < 256 * 1024, "peak resident set {peak_kib} KiB");
+}
+
 #[test]
 fn e2e_process_memory_grows_with_owned_heap() {
     let exe = build_exe(
