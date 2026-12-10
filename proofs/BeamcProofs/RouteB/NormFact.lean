@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceFacts
 import BeamcProofs.Opt.FullPassSound.Fold.FactMaterialization
 import BeamcProofs.SsaSym.Denote
+import BeamcProofs.SsaSym.Typed
 /-!
 # Route B, N4: rewriting by facts
 
@@ -16,7 +17,8 @@ environment `E` assigns to SSA values (`FactsHold`), and the three consequences 
   boolean condition is decided by it (`by_fact_bool`), and `condBr` then takes the selected edge
   (`condBr_decided`);
 * **exit removal** — a checked `I64` operation whose operand facts bound the result inside
-  `Int64` does not fail (`by_fact_no_overflow`), and a `Term` operation on two integers does
+  `Int64` does not fail (`by_fact_no_overflow`) and gives the wrapping row's value
+  (`by_fact_wrap_eq`), and a `Term` operation on two integers does
   not fail (`term_arith_no_fail`).
 
 `FactsHold` comes from the semantic certificate of the checked table (`Fold.ValueFacts` over
@@ -63,31 +65,35 @@ theorem factsHold_of_reference {program : Program} {f : ssa.SsaFunction} {base :
   obtain ⟨id, rfl, scope, regs⟩ := env v x read
   exact known stored at_v ⟨rfl, id, initial, args, callers, state, rfl, reachable, history, scope, regs⟩
 
-/-- The representation a value of SSA type `t` has: raw registers for `I64` / `F64` / `Bool`,
-a boxed term (not a raw register) for `Term`. -/
-def ReprOf : ssa.ValType → FullVal → Prop
-  | .Term, .i64 _ | .Term, .f64 _ | .Term, .bool _ => False
-  | .Term, _ => True
-  | .I64, .i64 _ => True
-  | .F64, .f64 _ => True
-  | .Bool, .bool _ => True
-  | _, _ => False
-
 /-- Every value `E` gives an SSA value of `f` has the representation of its `val_types` type.
-An explicit premise for now: the Route B register-typing invariant discharges it. -/
+A premise of `by_fact_const`. It is discharged by the shared register-typing invariant
+`SsaSym.RegsTyped` (`typedEnv_of_regsTyped`), which the core typing theorem establishes at
+reachable states. -/
 def TypedEnv (f : ssa.SsaFunction) (E : Env) : Prop :=
-  ∀ (v : ssa.ValId) x, E.val v.val = some x → ∃ t, f.val_types.val[v.val]? = some t ∧ ReprOf t x
+  ∀ (v : ssa.ValId) x, E.val v.val = some x → TypedVal f v x
+
+/-- `TypedEnv` from the shared register-typing predicate (`SsaSym.RegsTyped`), for an
+environment that reads its values from the registers. -/
+theorem typedEnv_of_regsTyped {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {regs : RegFile} {E : Env} (typed : RegsTyped f entry regs)
+    (env : ∀ (v : ssa.ValId) x, E.val v.val = some x →
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry v).read regs = some x) :
+    TypedEnv f E :=
+  fun v x read => typed v x (env v x read)
 
 section Rules
 
 variable {table : List witness.ValFact} {E : Env}
 
-/-- **Constant materialization.** A `Term` or `I64` value whose fact the materializer reads as
-the singleton `c` (`singletonValue`) is `c`. -/
+/-- **Constant materialization.** An `I64` value, or a `Term` value with a `SmallInt` fact, whose
+fact the materializer reads as the singleton `c` (`singletonValue`) is `c`. A `Term` value with an
+`Atom` fact may be the raw boolean of that atom (`ReprOf .Term` admits `.bool`); see
+`by_fact_atom`. -/
 theorem by_fact_const (hold : FactsHold table E) {f : ssa.SsaFunction} (typed : TypedEnv f E)
     {v : ssa.ValId} {fact : witness.ValFact} {c x : FullVal} (at_v : table[v.val]? = some fact)
     (single : BeamcProofs.Opt.Extracted.CoreToFullSsa.singletonValue f v fact = some c)
-    (kind : f.val_types.val[v.val]? = some .Term ∨ f.val_types.val[v.val]? = some .I64)
+    (kind : (f.val_types.val[v.val]? = some .Term ∧ ∃ lo hi, fact = .SmallInt lo hi) ∨
+      f.val_types.val[v.val]? = some .I64)
     (read : E.val v.val = some x) : x = c := by
   have realized := hold _ _ _ at_v read
   obtain ⟨t, ht, rep⟩ := typed v x read
@@ -100,9 +106,11 @@ theorem by_fact_const (hold : FactsHold table E) {f : ssa.SsaFunction} (typed : 
     all_goals (cases fact <;> simp [factValue, gamma] at realized <;>
       simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.singletonValue] at single)
   have rep' : MaterializationRep f v x := by
-    rcases kind with k | k <;> rw [k] at ht <;> cases Option.some.inj ht <;>
+    rcases kind with ⟨k, lo, hi, rfl⟩ | k <;> unfold TyIs at ht <;> rw [k] at ht <;>
+      cases Option.some.inj ht <;>
       rcases hx with ⟨n, rfl⟩ | ⟨a, rfl⟩ | ⟨n, rfl⟩ | ⟨b, rfl⟩ <;>
-      simp_all [ReprOf, MaterializationRep]
+      simp_all [ReprOf, MaterializationRep, factValue, gamma] <;>
+      (cases b <;> simp_all [factValue, gamma])
   exact singleton_from_fact single rep' realized
 
 /-- **Branch folding.** A value whose fact is the atom `id` is that atom, or the raw boolean
@@ -149,6 +157,24 @@ theorem by_fact_no_overflow (hold : FactsHold table E) {o : Nat} {op : I64Op}
   rcases code with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
     simp only [failsOp, opRow, pureEval, hin, and_self, ↓reduceIte]
 
+/-- **Exit removal, the result.** Removing the exit turns a checked `I64` row into the wrapping one
+(`OP_ADD_I64` → `OP_ADD_WRAP`, …; Front C's #996). Where the operand facts keep the result
+inside `Int64`, both give the same value. -/
+theorem by_fact_wrap_eq (hold : FactsHold table E) {o w : Nat} {op : I64Op}
+    (code : (o = 3 ∧ w = 19 ∧ op = .add) ∨ (o = 4 ∧ w = 20 ∧ op = .sub) ∨
+      (o = 12 ∧ w = 21 ∧ op = .mul))
+    {va vb : Nat} {la ha lb hb : Std.I64} {a b : Int64}
+    (fa : table[va]? = some (.SmallInt la ha)) (fb : table[vb]? = some (.SmallInt lb hb))
+    (ra : E.val va = some (.i64 a)) (rb : E.val vb = some (.i64 b))
+    (bounded : ∀ x y : Int, la.val ≤ x → x ≤ ha.val → lb.val ≤ y → y ≤ hb.val →
+      Int64.minValue.toInt ≤ op.eval x y ∧ op.eval x y ≤ Int64.maxValue.toInt) :
+    evalOp o (.i64 a) (some (.i64 b)) = evalOp w (.i64 a) (some (.i64 b)) := by
+  have ha' : la.val ≤ a.toInt ∧ a.toInt ≤ ha.val := hold _ _ _ fa ra
+  have hb' : lb.val ≤ b.toInt ∧ b.toInt ≤ hb.val := hold _ _ _ fb rb
+  have hin := bounded a.toInt b.toInt ha'.1 ha'.2 hb'.1 hb'.2
+  rcases code with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
+    simp only [evalOp, opRow, pureEval, hin, and_self, ↓reduceIte]
+
 /-- **Exit removal, `Term`.** `Term` addition, subtraction and multiplication
 (`OP_ADD_TERM` / `OP_SUB_TERM` / `OP_MUL_TERM`) of two boxed integers do not fail; with a
 `SmallInt` fact on a `Term`-typed value, the value is a boxed integer. -/
@@ -169,6 +195,21 @@ theorem condBr_decided (runtime : Runtime World) (p : Program) (s : State World)
     (c : Operand) (yes no : Edge) {b : Bool} (read : c.read s.frame.regs = some (.bool b)) :
     execTerm runtime p s (.condBr c yes no) = execEdge runtime s (if b then yes else no) := by
   simp only [execTerm, read]
+
+/-- A `Term` value whose fact is `SmallInt lo hi` is a boxed integer in `[lo, hi]`
+(`by_fact_range` with `TypedEnv`); `term_arith_no_fail` then applies. -/
+theorem by_fact_term_int (hold : FactsHold table E) {f : ssa.SsaFunction} (typed : TypedEnv f E)
+    {v : ssa.ValId} {lo hi : Std.I64} {x : FullVal}
+    (at_v : table[v.val]? = some (.SmallInt lo hi))
+    (ty : f.val_types.val[v.val]? = some .Term) (read : E.val v.val = some x) :
+    ∃ n, x = .int n ∧ lo.val ≤ n ∧ n ≤ hi.val := by
+  rcases by_fact_range hold at_v read with h | ⟨n, rfl, _⟩
+  · exact h
+  · obtain ⟨t, ht, rep⟩ := typed v _ read
+    unfold TyIs at ht
+    rw [ty] at ht
+    cases Option.some.inj ht
+    simp [ReprOf] at rep
 
 end Rules
 

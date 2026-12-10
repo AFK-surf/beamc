@@ -4,7 +4,7 @@ import BeamcProofs.SsaSym.Denote
 
 `canon_cmps` rewrites `Ge` / `Ne` / `NeExact` whose only use is a `Branch` into
 `Lt` / `Eq` / `EqExact` and swaps the branch arms; it never reorders operands. The normalizer
-(`norm::canon_cmp`) does the same: it rewrites only polarity and keeps operand order. This file
+(`norm::canon_cmp`, planned for Front K's B1 Rust; today only `opt/fold.rs:1097` `canon_cmps` exists) does the same: it rewrites only polarity and keeps operand order. This file
 states the two facts it relies on, in the spec:
 
 * each negative comparison is the negation of its positive one (`ExtCmp.result_ge`,
