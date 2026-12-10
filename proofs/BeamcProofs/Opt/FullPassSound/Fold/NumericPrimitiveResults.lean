@@ -575,7 +575,7 @@ theorem ScopedNumericFacts.commit_generic_primitive
     have instruction := List.mem_of_getElem? found
     have member := List.mem_of_getElem? atValue
     have loweredOp : ∃ translated exit, CoreToFullSsa.prim op = some translated ∧
-        body = ⟨translated, args.val.map (operand code.entry.params.val),
+        body = ⟨CoreToFullSsa.resultRep f dsts.val translated, args.val.map (operand code.entry.params.val),
           dsts.val.map (slot code.entry.params.val), exit⟩ := by
       simp only [CoreToFullSsa.instr] at lowered
       cases op with
@@ -607,7 +607,8 @@ theorem ScopedNumericFacts.commit_generic_primitive
             | nil =>
               cases a <;>
                 (have hres := (PrimOutcome.values.inj evaluated).1; rw [← hres] at member;
-                 cases List.mem_singleton.mp member; exact False.elim)
+                 cases List.mem_singleton.mp member
+                 cases CoreToFullSsa.boxedFor f dsts.val <;> exact False.elim)
             | cons _ _ => cases a <;> simp [Prim.eval] at evaluated
       all_goals cases hprim
     | FloatBox =>

@@ -204,7 +204,7 @@ def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
     | .TupleSetElement index => some (.reference (.tupleSet index.val))
     | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
     -- The unit test reads a live match context. A zero lower bound tests
-    -- only divisibility and returns the unboxed flag used by the branch.
+    -- only divisibility; `boxResult` gives the flag its destination's representation.
     | .BsTestUnit unit => some (.reference (.bsEnsureAtLeast 0 unit.val false))
     | .BsCreateBin _ segments =>
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
@@ -237,8 +237,8 @@ def testPrim : ssa.PrimOp → Option Prim
 
 /-- The result representation of a Boolean primitive, from the type of its one
 destination (as `intComparison` does): boxed for a term, raw for a Boolean. The production
-lifter gives the three tests of `testPrim` a `Bool` destination (`lift.rs:2272`), so
-`boxed = true` has no production path yet; it is reserved for S-BOOLREP. -/
+lifter gives the tests of `testPrim` a `Bool` destination (`lift.rs:2272`); optimized code may
+write them to a `Term` destination, which then holds the atom (S-BOOLREP). -/
 def boolRep (f : ssa.SsaFunction) : List ssa.ValId → Option Bool
   | [dst] =>
     match f.val_types.val[dst.val]? with
@@ -246,6 +246,33 @@ def boolRep (f : ssa.SsaFunction) : List ssa.ValId → Option Bool
     | some .Bool => some false
     | _ => none
   | _ => none
+
+/-- The extended primitives whose result is a raw Boolean. -/
+@[simp] def extProducesBool : ExtPrim → Bool
+  | .comparison .. | .isAtom | .isTuple | .isMap | .isCons | .isNil | .tupleArity _
+  | .bsTestTail _ => true
+  | _ => false
+
+/-- Every extended Boolean producer answers one raw `.bool`, the premise of
+`ExtPrim.boxBool_shape`. -/
+theorem extProducesBool_boolean {World : Type} {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {p : ExtPrim} {args outs : List FullVal} {after : Process World}
+    {trace : Trace} (producer : extProducesBool p = true)
+    (evaluated : p.eval runtime caller process args = .values outs after trace) :
+    ∃ value, outs = [.bool value] := by
+  cases p <;> simp only [extProducesBool, Bool.false_eq_true] at producer
+  case bsTestTail width =>
+    exact Prim.bsTestTail_values runtime caller (by simpa only [ExtPrim.eval] using evaluated)
+  all_goals
+    unfold ExtPrim.eval at evaluated
+    split at evaluated <;> (try split at evaluated) <;> (try (cases evaluated; done)) <;>
+      (try (cases evaluated; exact ⟨_, rfl⟩)) <;> simp_all
+
+/-- A Boolean primitive in the representation its destination selects: a reference primitive
+through `resultRep`, an extended one boxed (`ExtPrim.boxBool`) for a `Term` destination. -/
+@[simp] def boxResult (f : ssa.SsaFunction) (dsts : List ssa.ValId) : ExtPrim → ExtPrim
+  | .reference op => .reference (resultRep f dsts op)
+  | other => if extProducesBool other && boxedFor f dsts then .boxBool other else other
 
 /-- A primitive with the operands `FullSsa` expects. A UTF construction drops
 the sizes of its UTF segments (`LiftSsaExt.primitiveWithOperands`). -/
@@ -325,7 +352,7 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
         | _, _, _ => do
           let (translated, operands) ← primitiveWithOperands names op (args.val.map (operand entry))
           let failure ← continuation f base fail
-          return primitiveBlock f base translated operands writes fail failure
+          return primitiveBlock f base (boxResult f dsts.val translated) operands writes fail failure
       | .MakeCons dst head tail =>
         some (.ext (.primitive .makeCons [operand entry head, operand entry tail] [slot entry dst] none))
       | .RecvPeek msg flag =>

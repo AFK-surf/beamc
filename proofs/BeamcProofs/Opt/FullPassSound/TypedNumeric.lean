@@ -228,7 +228,7 @@ destinations. -/
 theorem prim_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {body : PrimBlock}
     {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId}
     (compiled : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link = some (.prim body)) :
-    ∃ p, CoreToFullSsa.prim op = some p ∧ body.op = p := by
+    ∃ p, CoreToFullSsa.prim op = some p ∧ body.op = CoreToFullSsa.resultRep f dsts.val p := by
   simp only [CoreToFullSsa.instr] at compiled
   split at compiled
   · split at compiled <;> cases compiled
@@ -257,6 +257,24 @@ private theorem typed_of_single {dsts : List ssa.ValId} {results : List FullVal}
     exact ⟨t, ty, rep⟩
   | succ i => simp at atDst
 
+/-- A Boolean result in the representation its destination selects (`boxedFor`) has the
+representation of a `Bool` or `Term` destination. -/
+private theorem truth_typed {dsts : List ssa.ValId} {results : List FullVal} {d : ssa.ValId}
+    {t : ssa.ValType} {b : Bool} (single : dsts = [d]) (ty : TyIs f d t) (kind : t = .Bool ∨ t = .Term)
+    (one : results = [FullVal.ofBool (CoreToFullSsa.boxedFor f dsts) b]) {index : Nat}
+    {id : ssa.ValId} {value : FullVal}
+    (atDst : dsts[index]? = some id) (atResult : results[index]? = some value) : TypedVal f id value := by
+  refine typed_of_single single ty one ?_ atDst atResult
+  rcases kind with rfl | rfl
+  · have raw : CoreToFullSsa.boxedFor f dsts = false := by
+      subst single
+      simp only [CoreToFullSsa.boxedFor]
+      rw [show f.val_types.val[d.val]? = some .Bool from ty]
+    rw [raw]
+    exact True.intro
+  · unfold FullVal.ofBool
+    split <;> exact True.intro
+
 -- One closer list over every `PrimOp`; not every step applies to every operation.
 set_option linter.unusedTactic false in
 /-- **The lowered `Prim` rows' results are typed**, from the `wf` row rule (complete since M1b),
@@ -266,7 +284,8 @@ theorem prim_eval_typed {op : ssa.PrimOp} {dsts args : List ssa.ValId} {p : Prim
     {vals results : List FullVal} {trace : Trace}
     (typed : PrimTyped f op dsts args) (lowers : CoreToFullSsa.prim op = some p)
     (settled : ¬ PrimPending op)
-    (run : Prim.eval runtime caller process p vals = .values results process' trace)
+    (run : Prim.eval runtime caller process (CoreToFullSsa.resultRep f dsts p) vals =
+      .values results process' trace)
     {index : Nat} {id : ssa.ValId} {value : FullVal}
     (atDst : dsts[index]? = some id) (atResult : results[index]? = some value) : TypedVal f id value := by
   obtain ⟨-, rule⟩ := typed
@@ -277,6 +296,7 @@ theorem prim_eval_typed {op : ssa.PrimOp} {dsts args : List ssa.ValId} {p : Prim
     | (cases lowers; done)
     | skip
   all_goals (try cases Option.some.inj lowers)
+  all_goals (try simp only [CoreToFullSsa.resultRep] at run)
   all_goals (try simp only [primResultTypes, primRule, ResultRule.Typed] at rule)
   all_goals first
     | exact (settled (.inl rfl)).elim
@@ -285,11 +305,16 @@ theorem prim_eval_typed {op : ssa.PrimOp} {dsts args : List ssa.ValId} {p : Prim
     | exact typed_of_terms rule.2 (Prim.eval_termResults rfl run) atDst atResult
     | exact (Prim.eval_floatResult (by simp) run).elim fun _ one =>
         rule.elim fun _ h => typed_of_single h.1 h.2 one trivial atDst atResult
-    | exact (Prim.eval_truthResult (by simp) run).elim fun _ one =>
+    | exact (Prim.eval_truthResult (.inl rfl) run).elim fun _ one =>
         rule.elim (fun empty => absurd atDst (by simp [empty]))
           (fun ⟨_, single, ty⟩ => ty.elim
-            (fun t => typed_of_single single t one trivial atDst atResult)
-            (fun t => typed_of_single single t one trivial atDst atResult))
+            (fun t => truth_typed single t (.inl rfl) one atDst atResult)
+            (fun t => truth_typed single t (.inr rfl) one atDst atResult))
+    | exact (Prim.eval_truthResult (.inr ⟨_, _, rfl⟩) run).elim fun _ one =>
+        rule.elim (fun empty => absurd atDst (by simp [empty]))
+          (fun ⟨_, single, ty⟩ => ty.elim
+            (fun t => truth_typed single t (.inl rfl) one atDst atResult)
+            (fun t => truth_typed single t (.inr rfl) one atDst atResult))
 
 /-- `PrimPendingSound` holds for every function without a pending row (`MapGetElements`,
 `GetRecordElements`, `BuildStacktrace`): a syntactic check of the function. -/
@@ -325,7 +350,11 @@ theorem RegsTyped.commit_prim_row {sigs : Sigs} {site : SourcePoint f}
   change dsts.val[index]? = some id at hd
   rw [hop] at evaluated
   by_cases pend : PrimPending op
-  · exact forall₂_getElem? (pending site.block (List.mem_of_getElem? site.atRow) dsts op args fail
+  · have same : CoreToFullSsa.resultRep f dsts.val p = p := by
+      rcases pend with rfl | ⟨_, rfl⟩ | rfl <;> simp only [CoreToFullSsa.prim] at hp <;>
+        cases Option.some.inj hp <;> rfl
+    rw [same] at evaluated
+    exact forall₂_getElem? (pending site.block (List.mem_of_getElem? site.atRow) dsts op args fail
       (List.mem_of_getElem? found) pend p runtime _ _ _ _ _ _ hp evaluated) hd hv
   · exact prim_eval_typed row hp pend evaluated hd hv
 

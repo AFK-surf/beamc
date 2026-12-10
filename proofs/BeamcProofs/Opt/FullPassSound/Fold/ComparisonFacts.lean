@@ -120,14 +120,15 @@ theorem float_type_test_fact {input output : FullVal} {claim learned : witness.V
     (boxed : claim = .Float → ∃ bits, input = .floatBits bits)
     (transfer : opt.facts.type_test_fact .Float claim = ok test)
     (inferred : opt.facts.bool_fact test = ok learned)
-    (actual : Prim.eval runtime caller process .isFloat [input] = .values [output] after trace) :
+    {rep : Bool}
+    (actual : Prim.eval runtime caller process (.isFloat rep) [input] = .values [output] after trace) :
     gamma learned (factValue output) := by
   classical
   let isBoxed (v : FullVal) : Prop := ∃ bits, v = .floatBits bits
-  have result : output = .bool (decide (isBoxed input)) := by
+  have result : output = FullVal.ofBool rep (decide (isBoxed input)) := by
     cases input <;> have equal := (List.cons.inj (PrimOutcome.values.inj actual).1).1.symm <;>
       simpa [isBoxed] using equal
-  rw [result]
+  rw [result, factValue_ofBool]
   apply bool_fact_valid (truth := isBoxed input) _ inferred
   cases claim <;> simp only [opt.facts.type_test_fact] at transfer <;>
     cases Result.ok_injective transfer

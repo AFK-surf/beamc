@@ -153,6 +153,7 @@ theorem instruction_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link
   have exits := same_continuation rows base
   have moduleId := congrArg ssa.SsaFunction.mod_atom rows.1
   change g.mod_atom = f.mod_atom at moduleId
+  have vtypes := congrArg ssa.SsaFunction.val_types rows.1
   have onClear (s : ssa.SsaFunction) (link : CoreToFullSsa.Link) (i : ssa.SsaInstr) :
       CoreToFullSsa.instr s base entry i link = CoreToFullSsa.instr s base entry (clear i) link := by
     cases i <;> rfl
@@ -175,6 +176,7 @@ theorem instruction_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link
   all_goals first
     | rfl
     | solve | simp [CoreToFullSsa.instr, types, exits, links.literals]
+    | simp [CoreToFullSsa.instr, types, exits, CoreToFullSsa.boxedFor, vtypes]
     | simp [CoreToFullSsa.instr, types, exits]
       rfl
 

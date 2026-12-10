@@ -25,12 +25,12 @@ theorem float_test_projection (f : ssa.SsaFunction) (base : Nat) (entry : List s
     (run : ssa.lift.result_primitive dst (.TypeTest .Float) args none = ok emitted)
     (arguments : args.val = [subject]) :
     CoreToFullSsa.instr f base entry emitted link =
-      some (.prim ⟨.isFloat, [CoreToFullSsa.operand entry subject],
-        [CoreToFullSsa.slot entry dst], none⟩) := by
+      some (.prim ⟨.isFloat (CoreToFullSsa.boxedFor f [dst]),
+        [CoreToFullSsa.operand entry subject], [CoreToFullSsa.slot entry dst], none⟩) := by
   obtain ⟨dsts, rfl, outputs⟩ := result_primitive_spec run
-  change some (FullSsa.Block.prim ⟨.isFloat, args.val.map (CoreToFullSsa.operand entry),
-    dsts.val.map (CoreToFullSsa.slot entry), none⟩) = _
-  simp [arguments, outputs]
+  change some (FullSsa.Block.prim ⟨CoreToFullSsa.resultRep f dsts.val (.isFloat false),
+    args.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry), none⟩) = _
+  simp [arguments, outputs, CoreToFullSsa.resultRep]
 
 theorem float_test_step (runtime : Runtime World) (ssap : FullSsa.Program) (state : State World)
     (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (link : CoreToFullSsa.Link)
@@ -42,7 +42,8 @@ theorem float_test_step (runtime : Runtime World) (ssap : FullSsa.Program) (stat
     (read : (CoreToFullSsa.operand entry subject).read state.frame.regs = some value) :
     let result := match value with | .floatBits _ => true | _ => false
     FullSsa.step runtime ssap state = .next []
-      (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot entry dst) (.bool result))) := by
+      (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot entry dst)
+        (FullVal.ofBool (CoreToFullSsa.boxedFor f [dst]) result))) := by
   have code := layout _ (float_test_projection f base entry link dst subject args emitted emission arguments)
   simp only [FullSsa.step, code, FullSsa.exec, FullSsa.execPrim, List.mapM_cons, read]
   cases value <;> rfl

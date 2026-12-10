@@ -230,7 +230,9 @@ inductive Prim where
   | makeTuple
   | tupleGet (index : Nat)
   | consHead | consTail
-  | isFloat
+  /-- `is_float`; `boxed` selects the result representation (`FullVal.ofBool`): the atom
+  `true` / `false` for a `Term` destination, the raw `.bool` for a `Bool` one. -/
+  | isFloat (boxed : Bool)
   | requireExact
   | requireComparison (op : Comparison) (atomNames : List String)
   | boxI64 | unboxI64
@@ -687,8 +689,8 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     | none => .malformed
   | .consHead, [.cons head _] => .values [head] process
   | .consTail, [.cons _ tail] => .values [tail] process
-  | .isFloat, [.floatBits _] => .values [.bool true] process
-  | .isFloat, [_] => .values [.bool false] process
+  | .isFloat boxed, [.floatBits _] => .values [FullVal.ofBool boxed true] process
+  | .isFloat boxed, [_] => .values [FullVal.ofBool boxed false] process
   | .boxI64, [.i64 value] => .values [.int value.toInt] process
   | .unboxI64, [.int value] =>
     if fixMin ≤ value ∧ value ≤ fixMax then .values [.i64 (Int64.ofInt value)] process
@@ -946,6 +948,18 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     | .raised exc => .failed exc updated [ev]
   | _ => evalIndependent runtime process op args
 
+/-- A boxed `is_float` result has the boxed-term shape (`ReprOf .Term`). -/
+theorem Prim.isFloat_boxed_shape {runtime : Runtime World} {caller : Nat} {process : Process World}
+    {args outputs : List FullVal} {next : Process World} {events : Trace}
+    (evaluated : Prim.eval runtime caller process (.isFloat true) args = .values outputs next events) :
+    ∀ value ∈ outputs, FullVal.TermShape value := by
+  change evalIndependent runtime process (.isFloat true) args = _ at evaluated
+  rcases args with _ | ⟨arg, _ | ⟨second, rest⟩⟩
+  · simp [evalIndependent] at evaluated
+  · cases arg <;> simp only [evalIndependent] at evaluated <;> cases evaluated <;>
+      simp [FullVal.ofBool, FullVal.TermShape.atom]
+  · cases arg <;> cases second <;> simp [evalIndependent] at evaluated
+
 /-- Where the checked I64 operation succeeds, the wrapping one returns the
 same result: the exact value is in range, so wrapping does not change it. -/
 theorem Prim.eval_wrapI64_of_checked {runtime : Runtime World} {caller : Nat}
@@ -1018,6 +1032,19 @@ theorem Prim.eval_bsTestTail_missing (runtime : Runtime World) (caller : Nat)
     Prim.eval runtime caller process (.bsTestTail width) [.matchCtx address] =
       .values [.bool false] process := by
   simp only [Prim.eval, evalIndependent, getCtx, missing, Option.map_none]
+
+/-- The tail test answers one raw `.bool` whenever it answers. -/
+theorem Prim.bsTestTail_values (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {width : Nat} {args outs : List FullVal} {after : Process World}
+    {trace : Trace} (evaluated : Prim.eval runtime caller process (.bsTestTail width) args =
+      .values outs after trace) :
+    ∃ value, outs = [.bool value] := by
+  rcases args with _ | ⟨ref, _ | ⟨b, rest⟩⟩ <;>
+    simp only [Prim.eval, evalIndependent] at evaluated
+  all_goals first
+    | (cases evaluated; exact ⟨_, rfl⟩)
+    | (cases evaluated)
+    | (split at evaluated <;> cases evaluated)
 
 theorem Prim.eval_callBitstringSize (runtime : Runtime World) (caller : Nat)
     (process : Process World) (modAtom funAtom : Nat) (args : List FullVal) :
@@ -1302,23 +1329,25 @@ theorem Prim.eval_floatResult {runtime : Runtime World} {caller : Nat} {process 
            · cases run)
     · simp at run
 
-/-- The unboxed tests return one truth value. -/
+/-- The Boolean tests return one truth value, in the representation their flag selects. -/
 theorem Prim.eval_truthResult {runtime : Runtime World} {caller : Nat} {process process' : Process World}
     {p : Prim} {args results : List FullVal} {trace : Trace}
-    (test : p = .isFloat ∨ ∃ width unit, p = .bsEnsureAtLeast width unit false)
+    {boxed : Bool} (test : p = .isFloat boxed ∨ ∃ width unit, p = .bsEnsureAtLeast width unit boxed)
     (run : Prim.eval runtime caller process p args = .values results process' trace) :
-    ∃ b, results = [.bool b] := by
+    ∃ b, results = [FullVal.ofBool boxed b] := by
   rcases test with rfl | ⟨width, unit, rfl⟩
   all_goals change evalIndependent runtime process _ args = _ at run
   all_goals
     rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
     · simp at run
-    · simp only [evalIndependent] at run
-      repeat' (split at run)
-      all_goals first
-        | contradiction
-        | (cases run; done)
-        | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩)
+    · first
+        | (cases a <;> simp only [evalIndependent] at run <;>
+            (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩))
+        | (simp only [evalIndependent] at run
+           split at run
+           all_goals first
+             | (cases run; done)
+             | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩))
     · simp at run
 
 end BeamcProofs.Spec

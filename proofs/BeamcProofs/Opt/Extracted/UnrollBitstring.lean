@@ -249,7 +249,8 @@ def GuardSite.advance {before after : ssa.SsaFunction} {c : opt.spec.Counted}
   let passed := decide (width ≤ site.context.remaining) &&
     ((site.context.remaining - width) % max 1 c.bs_unit.val == 0)
   state.advance.withRegs
-    (state.frame.regs.write (CoreToFullSsa.slot site.entry group.entryCondition) (.bool passed))
+    (state.frame.regs.write (CoreToFullSsa.slot site.entry group.entryCondition)
+      (FullVal.ofBool (CoreToFullSsa.boxedFor after [group.entryCondition]) passed))
 
 theorem GuardSite.step {before after : ssa.SsaFunction} {c : opt.spec.Counted}
     {group : BitstringGroup before after c} {program : Program} {state : State World}

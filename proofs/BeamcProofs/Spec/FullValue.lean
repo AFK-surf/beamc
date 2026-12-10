@@ -131,6 +131,72 @@ inductive ValidEntryValue (funs : FunSignatures) : FullVal → Prop where
   | port (identity : EntityId) : ValidEntryValue funs (.port identity)
   | ref (identity : EntityId) : ValidEntryValue funs (.ref identity)
 
+/-- The boxed-term shape: no raw CoreSSA register value (`.i64` / `.f64` / `.bool`) at any depth.
+A `Term`-typed register holds a value of this shape (`ReprOf .Term`): an Erlang boolean in a
+term position is the atom `true` / `false` (`FullVal.ofBool true`), never a raw `.bool`, as
+production writes it (`mach.rs` `finish_bool` boxes a Term-typed boolean result).
+It says nothing about the runtime's internal objects: a match context (`.matchCtx`) and a raw
+stacktrace (`.rawStacktrace`) are boxed words in production and have this shape, at any depth. -/
+inductive FullVal.TermShape : FullVal → Prop where
+  | int (n : Int) : FullVal.TermShape (.int n)
+  | floatBits (bits : UInt64) : FullVal.TermShape (.floatBits bits)
+  | atom (id : Nat) : FullVal.TermShape (.atom id)
+  | nil : FullVal.TermShape .nil
+  | cons {head tail : FullVal} : FullVal.TermShape head → FullVal.TermShape tail →
+      FullVal.TermShape (.cons head tail)
+  | tuple {elems : List FullVal} : (∀ value ∈ elems, FullVal.TermShape value) →
+      FullVal.TermShape (.tuple elems)
+  | bitstring (slice : BitSlice) : FullVal.TermShape (.bitstring slice)
+  | map {entries : List (FullVal × FullVal)} :
+      (∀ entry ∈ entries, FullVal.TermShape entry.1) →
+      (∀ entry ∈ entries, FullVal.TermShape entry.2) →
+      FullVal.TermShape (.map entries)
+  | fn {target : FunRef} {env : List FullVal} : (∀ value ∈ env, FullVal.TermShape value) →
+      FullVal.TermShape (.fn target env)
+  | record {modAtom nameAtom : Nat} {visibility : RecordVisibility}
+      {fields : List (Nat × FullVal)} : (∀ field ∈ fields, FullVal.TermShape field.2) →
+      FullVal.TermShape (.record modAtom nameAtom visibility fields)
+  | pid (identity : EntityId) : FullVal.TermShape (.pid identity)
+  | port (identity : EntityId) : FullVal.TermShape (.port identity)
+  | ref (identity : EntityId) : FullVal.TermShape (.ref identity)
+  | matchCtx (address : Nat) : FullVal.TermShape (.matchCtx address)
+  | rawStacktrace {cls : ExcClass} {stacktrace : FullVal} : FullVal.TermShape stacktrace →
+      FullVal.TermShape (.rawStacktrace cls stacktrace)
+
+namespace FullVal.TermShape
+
+theorem cons_iff {head tail : FullVal} :
+    TermShape (.cons head tail) ↔ TermShape head ∧ TermShape tail :=
+  ⟨fun h => by cases h; exact ⟨by assumption, by assumption⟩, fun ⟨h, t⟩ => .cons h t⟩
+
+theorem tuple_iff {elems : List FullVal} :
+    TermShape (.tuple elems) ↔ ∀ value ∈ elems, TermShape value :=
+  ⟨fun h => by cases h; assumption, .tuple⟩
+
+theorem map_iff {entries : List (FullVal × FullVal)} :
+    TermShape (.map entries) ↔
+      (∀ entry ∈ entries, TermShape entry.1) ∧ (∀ entry ∈ entries, TermShape entry.2) :=
+  ⟨fun h => by cases h; exact ⟨by assumption, by assumption⟩, fun ⟨k, v⟩ => .map k v⟩
+
+theorem fn_iff {target : FunRef} {env : List FullVal} :
+    TermShape (.fn target env) ↔ ∀ value ∈ env, TermShape value :=
+  ⟨fun h => by cases h; assumption, .fn⟩
+
+theorem record_iff {modAtom nameAtom : Nat} {visibility : RecordVisibility}
+    {fields : List (Nat × FullVal)} :
+    TermShape (.record modAtom nameAtom visibility fields) ↔ ∀ field ∈ fields, TermShape field.2 :=
+  ⟨fun h => by cases h; assumption, .record⟩
+
+theorem rawStacktrace_iff {cls : ExcClass} {stacktrace : FullVal} :
+    TermShape (.rawStacktrace cls stacktrace) ↔ TermShape stacktrace :=
+  ⟨fun h => by cases h; assumption, .rawStacktrace⟩
+
+theorem not_i64 (value : Int64) : ¬ TermShape (.i64 value) := fun h => by cases h
+theorem not_f64 (bits : UInt64) : ¬ TermShape (.f64 bits) := fun h => by cases h
+theorem not_bool (value : Bool) : ¬ TermShape (.bool value) := fun h => by cases h
+
+end FullVal.TermShape
+
 namespace FullVal
 
 mutual
@@ -214,6 +280,18 @@ termination_by xs ys => sizeOf xs + sizeOf ys
 decreasing_by all_goals simp_wf; omega
 
 end
+
+/-- A boolean result in the representation its destination selects: the atom `true` / `false`
+for a `Term` destination (`boxed`), the raw register `.bool` for a `Bool` destination. -/
+def ofBool (boxed value : Bool) : FullVal :=
+  if boxed then .atom (if value then atomTrue else atomFalse) else .bool value
+
+@[simp] theorem ofBool_raw (value : Bool) : ofBool false value = .bool value := rfl
+
+@[simp] theorem ofBool_boxed (value : Bool) :
+    ofBool true value = .atom (if value then atomTrue else atomFalse) := rfl
+
+theorem ofBool_termShape (value : Bool) : TermShape (ofBool true value) := .atom _
 
 end FullVal
 

@@ -104,6 +104,10 @@ theorem reference_type_reads_fit {f : ssa.SsaFunction} {base : Nat} {entry : Lis
     · exact destinations _ List.mem_cons_self
     · exact fits.1
     · exact fits.2
+  case Prim dsts op args fail =>
+    split at used
+    · exact destinations id (by simpa [verifierDestinations] using used)
+    · exact absurd used List.not_mem_nil
   all_goals
     exact destinations id used
 

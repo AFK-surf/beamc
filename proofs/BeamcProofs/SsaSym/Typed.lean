@@ -49,14 +49,12 @@ open BeamcCore.Opt
 /-- The representation a value of SSA type `t` has in the reference machine.
 
 * `I64` / `F64` / `Bool`: the raw register (`.i64` / `.f64` / `.bool`).
-* `Term`: anything but a raw number (`.i64` / `.f64`). A `Term` boolean is `.bool` in the
-  reference machine: `TypeTest` lowers to `.isFloat`, which yields `.bool`
-  (`CoreToFullSsa.prim`), and `condBr` reads `.bool` (`FullSsa.execTerm`). `wf` allows `Term` for
-  both. Match contexts (`.matchCtx`) and raw stack traces (`.rawStacktrace`) are `Term` too.
-  **Pending the spec owner's ruling (Front C):** one boolean currently has two `FullVal`s
-  (`.bool` from `isFloat` / `cmpI64Lt`, `.atom` from `cmpI64LtTerm` / `ConstAtom`). If the
-  value model keeps only one, this clause changes accordingly. Do not rely on `Term` admitting
-  `.bool` as settled.
+* `Term`: anything but a raw number (`.i64` / `.f64`). Since S-BOOLREP the reference lowering
+  boxes every Boolean result written to a `Term` destination (`CoreToFullSsa.boxedFor`,
+  `ExtPrim.boxBool`), so a `Term` register never receives a raw `.bool`. Tightening this clause
+  to `FullVal.TermShape` (no raw `.i64` / `.f64` / `.bool` at any depth) is a per-row obligation
+  of the `RegsTyped` reachability theorem; the shape lemmas are `Prim.isFloat_boxed_shape`,
+  `ExtPrim.test_boxed_shape` and `ExtPrim.boxBool_shape`.
 * `RawHeapPtr`: unconstrained. `wf` does not forbid the type (only comparing it,
   `wf.rs:261`), and no consumer reads its representation. -/
 def ReprOf : ssa.ValType → FullVal → Prop

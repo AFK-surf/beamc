@@ -61,7 +61,7 @@ theorem replayable_primitive_effect (runtime : Runtime World) (caller : Nat) (pr
     match translated.eval runtime caller process args with
     | .values _ next trace | .failed _ next trace => next = process ∧ trace = []
     | .malformed => True := by
-  have supported : translated = .isFloat ∨ translated = .floatBox ∨ translated = .floatUnbox := by
+  have supported : translated = .isFloat false ∨ translated = .floatBox ∨ translated = .floatUnbox := by
     cases op <;> simp_all [BeamcCore.Opt.opt.ir.is_pure_prim, CoreToFullSsa.prim]
     case TypeTest kind => cases kind <;> simp_all
   rcases args with _ | ⟨value, _ | ⟨_, _⟩⟩

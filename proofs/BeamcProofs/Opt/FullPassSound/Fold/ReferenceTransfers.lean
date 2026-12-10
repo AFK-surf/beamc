@@ -352,8 +352,9 @@ theorem reference_transfer_float_test {facts : opt.facts.Facts} {table : alloc.v
   obtain ⟨exit, selected, _⟩ := Option.bind_eq_some_iff.mp lowered
   have compiled : CoreToFullSsa.instr f base code.entry.params.val
       (.Prim dsts (.TypeTest .Float) arguments fail) code.link =
-      some (.prim ⟨.isFloat, [operand code.entry.params.val src], [slot code.entry.params.val dst], exit⟩) := by
-    simp [CoreToFullSsa.instr, CoreToFullSsa.prim, output, source, selected]
+      some (.prim ⟨.isFloat (CoreToFullSsa.boxedFor f dsts.val),
+        [operand code.entry.params.val src], [slot code.entry.params.val dst], exit⟩) := by
+    simp [CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.resultRep, output, source, selected]
   have defines : dst ∈ verifierDestinations (.Prim dsts (.TypeTest .Float) arguments fail) := by
     simp [verifierDestinations, output]
   obtain ⟨before, input, process, trace, reached, pc, read, evaluated, valid⟩ :=

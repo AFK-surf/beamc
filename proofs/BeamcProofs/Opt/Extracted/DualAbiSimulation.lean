@@ -121,7 +121,7 @@ theorem conversion_step {runtime : Runtime World} {program : Program} {state : S
   Specret.ReplayStep.primitive code (by simp [read]) eval written
 
 theorem float_guard_value (runtime : Runtime World) (caller : Nat) (process : Process World) (value : FullVal) :
-    Prim.eval runtime caller process .isFloat [value] =
+    Prim.eval runtime caller process (.isFloat false) [value] =
       .values [.bool (match value with | .floatBits _ => true | _ => false)] process := by
   cases value <;> rfl
 

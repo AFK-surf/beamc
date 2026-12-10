@@ -115,9 +115,10 @@ theorem instrExt_testArity {names : List String} {f : ssa.SsaFunction} {base : N
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {n : U32}
     {dsts args : alloc.vec.Vec ssa.ValId} :
     instrExt names f base entry (.Prim dsts (.TestArity n) args none) link resume =
-      some (.ext (.primitive (.tupleArity n.val) (args.val.map (operand entry))
+      some (.ext (.primitive (boxResult f dsts.val (.tupleArity n.val)) (args.val.map (operand entry))
         (dsts.val.map (slot entry)) none)) := by
-  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands, CoreToFullSsa.Internal.continuation,
-    primitiveBlock, lowerPrimitive]
+  by_cases boxed : boxedFor f dsts.val = true <;>
+    simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+      CoreToFullSsa.Internal.continuation, primitiveBlock, lowerPrimitive, boxed]
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

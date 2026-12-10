@@ -91,6 +91,10 @@ inductive ExtPrim where
   representation, as for `Prim.bsEnsureAtLeast`: the atom `true`/`false`
   for a term destination, the raw Boolean otherwise. -/
   | test (op : Prim) (boxed : Bool)
+  /-- A Boolean primitive written to a `Term` destination: its raw `.bool` result boxed as
+  the atom `true` / `false` (`FullVal.ofBool true`), as production's `finish_bool` does
+  (`mach.rs`). Other outcomes pass through unchanged. -/
+  | boxBool (inner : ExtPrim)
   deriving Repr
 
 def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process World) :
@@ -105,8 +109,9 @@ def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process Wor
   | .isMap, [value] => .values [.bool (match value with | .map _ => true | _ => false)] process
   | .isCons, [value] => .values [.bool (match value with | .cons _ _ => true | _ => false)] process
   | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
-  -- `test_arity` assumes a tuple. OTP's JIT and beamc's Mach (`mach.rs` `sel_tuple_tests`)
-  -- read the boxed header without a tag check, so any other operand has no meaning: stuck.
+  -- `test_arity` on a non-tuple is undefined in OTP: the BEAM-level spec makes it stuck
+  -- (`BeamSpec.lean:334-337`) and `beam_validator` requires a tuple operand. (OTP's JIT and
+  -- beamc's Mach `sel_tuple_tests` read the boxed header without a tag check.)
   | .tupleArity n, [.tuple fields] => .values [.bool (fields.length == n)] process
   | .makeCons, [head, tail] => .values [.cons head tail] process
   | .bsSkipInteger unit, [context, .int size] =>
@@ -124,6 +129,10 @@ def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process Wor
     | .failed _ _ _ =>
       .values [if boxed then .atom atomFalse else .bool false] process
     | .malformed => .malformed
+  | .boxBool inner, args =>
+    match inner.eval runtime caller process args with
+    | .values [.bool value] next events => .values [FullVal.ofBool true value] next events
+    | outcome => outcome
   | _, _ => .malformed
 
 /-- A test is true exactly when its primitive succeeds, with the same process
@@ -145,6 +154,42 @@ theorem ExtPrim.test_eval_false_iff (runtime : Runtime World) (caller : Nat) (pr
         next = process ∧ events = [] := by
   simp only [ExtPrim.eval]
   split <;> cases boxed <;> simp_all [eq_comm, atomTrue, atomFalse]
+
+/-! ### Boolean results in `Term` destinations
+
+The Boolean producers write `FullVal.ofBool boxed _`; lowering sets `boxed` exactly for a
+`Term` destination (`CoreToFullSsa.boxedFor`). With `boxed` the result has the boxed-term shape,
+so the lowering never writes a raw `.bool` to a `Term` register (`ReprOf .Term`). -/
+
+theorem ExtPrim.test_boxed_shape {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {op : Prim} {args outputs : List FullVal} {next : Process World}
+    {events : Trace}
+    (evaluated : (ExtPrim.test op true).eval runtime caller process args =
+      .values outputs next events) :
+    ∀ value ∈ outputs, FullVal.TermShape value := by
+  simp only [ExtPrim.eval] at evaluated
+  split at evaluated <;> cases evaluated <;> simp [FullVal.TermShape.atom]
+
+theorem ExtPrim.boxBool_shape {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {inner : ExtPrim} {args outputs : List FullVal}
+    {next : Process World} {events : Trace}
+    (boolean : ∀ outs after trace, inner.eval runtime caller process args = .values outs after trace →
+      ∃ value, outs = [.bool value])
+    (evaluated : (ExtPrim.boxBool inner).eval runtime caller process args =
+      .values outputs next events) :
+    ∀ value ∈ outputs, FullVal.TermShape value := by
+  simp only [ExtPrim.eval] at evaluated
+  cases h : inner.eval runtime caller process args with
+  | values outs after trace =>
+    obtain ⟨value, rfl⟩ := boolean outs after trace h
+    simp only [h] at evaluated
+    cases evaluated
+    intro x member
+    simp only [List.mem_singleton] at member
+    subst member
+    exact FullVal.ofBool_termShape _
+  | failed => simp only [h] at evaluated; cases evaluated
+  | malformed => simp only [h] at evaluated; cases evaluated
 
 /-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
 inductive SelectKind where

@@ -297,6 +297,9 @@ protected theorem instr_remap_body_info
           · cases hcT : continuation fT base none <;> simp only [hcT] at hT
             · cases hT
             · obtain ⟨rfl, rfl⟩ := hcontNone _ _ hcS hcT
+              have hrep := fun p => resultRep_congr (f := fS) (g := fT) (dsts := dsts.val)
+                (fun d hd => hvtEq d (hdefB d (by simpa [instrDests] using hd))) p
+              simp only [hrep] at hT
               cases hS; cases hT
               exact Or.inl ⟨_, _, rfl, rfl, rfl, rfl, rfl,
                 Or.inr ⟨args.val, fun u hu => hu, rfl, rfl⟩, trivial⟩
@@ -313,6 +316,9 @@ protected theorem instr_remap_body_info
         · cases hcT : continuation fT base (some fb') <;> simp only [hcT] at hT
           · cases hT
           · obtain ⟨his, rfl, rfl⟩ := hcontSome fb fb' _ _ hcS hcT
+            have hrep := fun p => resultRep_congr (f := fS) (g := fT) (dsts := dsts.val)
+              (fun d hd => hvtEq d (hdefB d (by simpa [instrDests] using hd))) p
+            simp only [hrep] at hT
             cases hS; cases hT
             exact Or.inl ⟨_, _, rfl, rfl, rfl, rfl, rfl,
               Or.inr ⟨args.val, fun u hu => hu, rfl, rfl⟩,

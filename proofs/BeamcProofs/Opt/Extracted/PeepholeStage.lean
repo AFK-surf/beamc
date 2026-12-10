@@ -46,7 +46,7 @@ private theorem PeepholeSlotFact.sound {program : Program} {f : ssa.SsaFunction}
     have compiled : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts .FloatBox args fail) code.link =
         some (.prim ⟨.floatBox, args.val.map (CoreToFullSsa.operand code.entry.params.val),
           [CoreToFullSsa.slot code.entry.params.val dst], exit⟩) := by
-      simpa only [writes, List.map_singleton] using lowered
+      simpa only [writes, List.map_singleton, CoreToFullSsa.resultRep] using lowered
     have defines : dst ∈ verifierDestinations (.Prim dsts .FloatBox args fail) := by
       simp [verifierDestinations, writes]
     obtain ⟨_, _, _, _, consumed, _, _, _, _, _, _, evaluated⟩ :=

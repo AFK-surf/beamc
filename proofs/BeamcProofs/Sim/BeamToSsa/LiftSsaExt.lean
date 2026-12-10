@@ -27,6 +27,8 @@ inductive Primitive where
   | checkTimeout
   | raise (kind : ExcClass)
   | test (op : Spec.Prim) (boxed : Bool)
+  /-- A Boolean primitive boxed for a `Term` destination (`Spec.FullSsa.ExtPrim.boxBool`). -/
+  | boxBool (inner : Primitive)
 
 /-! The production helpers shared with `CoreToFullSsa.programExt` have one
 definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
@@ -196,7 +198,22 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   -- The same test as `FullSsa.ExtPrim.test`: one definition.
   | .test op boxed, args => (FullSsa.ExtPrim.test op boxed).eval runtime caller process args
+  | .boxBool inner, args =>
+    match inner.eval runtime caller process args with
+    | .values [.bool value] next events => .values [FullVal.ofBool true value] next events
+    | outcome => outcome
   | _, _ => .malformed
+
+/-- The primitives whose result is a raw Boolean (`CoreToFullSsa.extProducesBool`). -/
+@[simp] def Primitive.producesBool : Primitive → Bool
+  | .comparison .. | .isAtom | .isTuple | .isMap | .isCons | .isNil | .tupleArity _
+  | .bsTestTail _ => true
+  | _ => false
+
+/-- `CoreToFullSsa.boxResult` on the lift-side primitives. -/
+@[simp] def boxResult (f : ssa.SsaFunction) (dsts : List ssa.ValId) : Primitive → Primitive
+  | .reference op => .reference (CoreToFullSsa.resultRep f dsts op)
+  | other => if other.producesBool && CoreToFullSsa.boxedFor f dsts then .boxBool other else other
 
 /-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
 def selectMatches (kind : ssa.SwitchKind) (value key : FullVal) : Bool :=

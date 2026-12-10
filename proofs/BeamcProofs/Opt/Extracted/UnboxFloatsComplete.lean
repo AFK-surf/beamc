@@ -231,7 +231,7 @@ private def primEval (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
   | _, _ =>
     Option.bind (CoreToFullSsa.prim op) fun translated =>
     Option.bind (contEval f base fail) fun exit =>
-    some (Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
+    some (Block.prim ⟨CoreToFullSsa.resultRep f dsts.val translated, args.val.map (CoreToFullSsa.operand entry),
       dsts.val.map (CoreToFullSsa.slot entry), exit⟩)
 
 private theorem primEval_nonBif {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
@@ -240,11 +240,11 @@ private theorem primEval_nonBif {f : ssa.SsaFunction} {base : Nat} {entry : List
     (hnb : ¬ ∃ idx m fn, op = .Bif idx m fn ∧ fail = none)
     (h : primEval f base entry dsts op args fail = some blk) :
     ∃ tr ex, CoreToFullSsa.prim op = some tr ∧ contEval f base fail = some ex ∧
-      blk = .prim ⟨tr, args.val.map (CoreToFullSsa.operand entry),
+      blk = .prim ⟨CoreToFullSsa.resultRep f dsts.val tr, args.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), ex⟩ := by
   have h2 : (Option.bind (CoreToFullSsa.prim op) fun translated =>
       Option.bind (contEval f base fail) fun exit =>
-      some (Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
+      some (Block.prim ⟨CoreToFullSsa.resultRep f dsts.val translated, args.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), exit⟩)) = some blk := by
     unfold primEval at h
     cases op with
@@ -1274,7 +1274,8 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
             obtain ⟨trS, _, htrS, _, hblkS⟩ := primEval_nonBif hbif hprojS
             obtain ⟨trT, _, htrT, _, hblkT⟩ := primEval_nonBif hbif hprojT
             cases Option.some.inj (htrS.symm.trans htrT)
-            exact hprimS _ _ dsts.val hblkS hblkT rfl
+            exact hprimS _ _ dsts.val hblkS hblkT
+              (CoreToFullSsa.resultRep_congr (fun d hd => after_valueType_eq env (hdsP d hd).1) _).symm
               (unboxRegs_read_orig_list env hregs haLt) rfl rfl rfl hdsP
       | CallDirect dsts id args fail =>
         cases fail with
