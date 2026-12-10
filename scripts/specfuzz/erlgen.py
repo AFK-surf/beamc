@@ -169,6 +169,28 @@ def clauses(key, name):
         return (f"{name}([B{''.join(', ' + s for s in sizes)}]) -> case B of <<{', '.join(segs)}>> -> "
                 f"{{values, [{', '.join(outs)}]}}; _ -> {{values, [nomatch]}} end.",
                 ("{bs_match,", "bs_start_match"))
+    if head == "typeTest":
+        t = toks[1].split(":")
+        guard = {"integer": "is_integer(A)", "float": "is_float(A)", "number": "is_number(A)",
+                 "pid": "is_pid(A)", "reference": "is_reference(A)", "port": "is_port(A)",
+                 "binary": "is_binary(A)", "list": "is_list(A)", "function": "is_function(A)",
+                 "boolean": "is_boolean(A)", "bitstring": "is_bitstring(A)", "atom": "is_atom(A)",
+                 "tuple": "is_tuple(A)", "map": "is_map(A)"}
+        if t[0] in guard:
+            src = f"{name}([A]) when {guard[t[0]]} -> {{values, [true]}};\n{name}(_) -> {{values, [false]}}."
+        elif t[0] == "functionArity":
+            src = f"{name}([A, N]) when is_function(A, N) -> {{values, [true]}};\n{name}(_) -> {{values, [false]}}."
+        elif t[0] == "nil":
+            src = f"{name}([[]]) -> {{values, [true]}};\n{name}(_) -> {{values, [false]}}."
+        elif t[0] == "nonEmptyList":
+            src = f"{name}([[_ | _]]) -> {{values, [true]}};\n{name}(_) -> {{values, [false]}}."
+        elif t[0] == "taggedTuple":
+            n, tag = int(t[1]), t[2]
+            pat = ", ".join([f"'{tag}'"] + ["_"] * (n - 1))
+            src = f"{name}([{{{pat}}}]) -> {{values, [true]}};\n{name}(_) -> {{values, [false]}}."
+        else:
+            raise KeyError(key)
+        return src, "{test,"
     if head == "bif":
         # Oracle BIFs (lowered to `.callBif`): the spec gives them no semantics; only OTP
         # and beamc are compared. Body position compiles to `bif`/`gc_bif`/`call_ext`.
