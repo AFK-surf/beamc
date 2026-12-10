@@ -564,6 +564,9 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
   | .bifDirect, s, tr, w₁, s' =>
     ∃ modAtom funAtom arity vals outcome,
       prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
+      -- The arguments are the C argument registers after the key (`Arch.arg` is `0` past
+      -- `cArgs`): no behaviour for more arguments than those registers hold.
+      2 + arity ≤ arch.cArgs.length ∧
       F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
       ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
       let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
@@ -574,6 +577,9 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
   | .applyMfa unpack exportOf, s, tr, w₁, s' =>
     ∃ modAtom funAtom arity,
       unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
+      -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in
+      -- `x_extra` (`Proc.xExtra`), which this row does not read yet (no behaviour past it).
+      arity ≤ abi.xRegs ∧
       match exportOf modAtom funAtom arity with
       | some entry =>
         tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
