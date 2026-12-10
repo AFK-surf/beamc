@@ -7,9 +7,17 @@ simulations of the *observed* semantics (budget normalized, runtime events erase
 lifts them to the raw `FullSsa.step` (`lift`), adds the stuck matching that `ResumableHop`
 needs, and composes `target → compact target = compact source → source` with
 `ResumableHop.trans`.
+
+Scope notes (review of #940):
+* The `suspended` obligation of these hops is vacuous today: `CoreToFullSsa` emits only
+  `ReferenceCode`, which has no receive terminators, so neither program ever blocks. When D1 adds
+  `Recv*`, `observed_budget` / `ReferenceCode` must be extended and `lift` re-validated.
+* L3 is about `LowerRtPlacement.rebuildHeapChecks` (a composition of extracted pieces), not yet
+  equated with the extracted `lower_rt.rebuild_heap_checks`; `L6b` (`LOWHOP_OPEN`) owes that equation.
+* The hops say nothing about preemption frequency (that is `CycleReductionsSound`).
 -/
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
-import BeamcProofs.Top.Obligations
+import BeamcProofs.Refine.Stage
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtResumable
 
