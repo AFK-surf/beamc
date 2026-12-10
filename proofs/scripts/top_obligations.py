@@ -452,7 +452,7 @@ PREMISE_EVIDENCE = {
     "booting": (None, "not instantiated: needs an ExportBoot for the target's register representation FullRepr (V2)"),
     "interned": ("BeamcProofs.Top.RuntimeLinkedWitness.echo_agrees", "the runtime ids of erlang / load_nif (25 / 33) on the echo fixture's real lifted atom table; no_load_nif_agrees for the table without load_nif (#1086); the runtime side (beamrt registers the program's atoms first) is RC's test, row 24'' of F0.md"),
     "fragment": (None, "not instantiated: E1 adds an InFragment witness on the decoded f0.beam outside the Top closure"),
-    "SafeFrom": (None, "user premise about the BEAM program; a witness on f0.beam's module_info/0 comes with V2's F0 simulates"),
+    "SafeFrom": ("BeamcProofs.Top.F0Safe.f0Module_safeFrom", "on the reference projection of f0.beam (#1121): no run from an export gets stuck under every runtime; the module is hand-transcribed, pending its identification with RunTrace's st.beam (F0.md rows 0 / 4, P4); the general part f0_safeFrom holds for every source with F0Shape"),
 }
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
