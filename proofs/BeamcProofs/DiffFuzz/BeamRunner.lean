@@ -323,8 +323,25 @@ private def buildAtomNames (m : BeamModule) (lits : List (Option etf.EtfTerm)) :
   let extra := collectEtfAtoms lits
   extra.foldl (fun acc a => if acc.contains a then acc else acc ++ [a]) withMod
 
+/-- First-order stdlib functions the module-level corpus calls (`diff_beam.py`, v1 section).
+The linkage makes them builtins, so the environment answers them like BIFs: here OTP itself
+(`tools/diff-fuzz/bif_oracle.py`). beamc compiles the real stdlib code. Functions whose
+results depend on map iteration order beyond small maps are left out. -/
+private def stdlibPure (modName funName : String) (arity : Nat) : Bool :=
+  match modName, funName, arity with
+  | "lists", "reverse", 1 | "lists", "reverse", 2 | "lists", "seq", 2 | "lists", "seq", 3 => true
+  | "lists", "sort", 1 | "lists", "usort", 1 | "lists", "nth", 2 | "lists", "sum", 1 => true
+  | "lists", "max", 1 | "lists", "min", 1 | "lists", "last", 1 | "lists", "append", 2 => true
+  | "lists", "flatten", 1 | "lists", "member", 2 | "lists", "keyfind", 3 => true
+  | "lists", "zip", 2 | "lists", "duplicate", 2 | "lists", "sublist", 2 => true
+  | "lists", "sublist", 3 | "lists", "delete", 2 | "lists", "keysort", 2 | "lists", "split", 2 => true
+  | "maps", "get", 2 | "maps", "get", 3 | "maps", "put", 3 | "maps", "from_list", 1 => true
+  | "maps", "merge", 2 | "maps", "remove", 2 | "maps", "find", 2 | "maps", "is_key", 2 => true
+  | "maps", "size", 1 | "maps", "keys", 1 | "maps", "to_list", 1 => true
+  | _, _, _ => false
+
 private def supportedBif (modName funName : String) (arity : Nat) : Bool :=
-  if modName != "erlang" then false
+  if modName != "erlang" then stdlibPure modName funName arity
   else match funName, arity with
   | "+", 2 | "-", 2 | "*", 2 | "div", 2 | "rem", 2 => true
   | "+", 1 | "-", 1 | "abs", 1 | "bnot", 1 => true
@@ -345,6 +362,12 @@ private def supportedBif (modName funName : String) (arity : Nat) : Bool :=
 structure FuzzWorld where
   pending : List (Bool × FullVal) := []
   nextRef : Nat := 1
+  /-- OTP's answers to this module's pure BIF calls, in call order (`SF_BIF_ANSWERS`). -/
+  answers : Array BifOutcome := #[]
+  /-- Every pure BIF request in call order, with the outcome the run used. -/
+  log : Array (BifRequest × BifOutcome) := #[]
+  /-- A speculative answer raised: the run stops here until OTP answers. -/
+  halted : Bool := false
 
 private def selfPid : EntityId := ⟨0, 0, 1, 0⟩
 
@@ -581,6 +604,125 @@ private def bitsToBytesPad (bits : List Bool) : List UInt8 :=
       go fuel (bs.drop 8) (UInt8.ofNat byte :: acc)
   go ((bits.length + 7) / 8) bits []
 
+/-- BIFs that read or change the process world stay with the runner's world model. -/
+private def worldBif (modName funName : String) : Bool :=
+  modName == "erlang" && (funName == "self" || funName == "make_ref" || funName == "node" || funName == "put" ||
+    funName == "get" || funName == "erase" || funName == "process_info" || funName == "send")
+
+/-- Pure BIFs take OTP's answer when one is recorded; otherwise `evalBif` answers
+speculatively and the request is reported for OTP to answer in the next round. A
+speculative exception is not raised: the run halts so that a wrong guess never
+steers control flow. -/
+private def oracleBif (names : List String) (world : FuzzWorld) (req : BifRequest) :
+    BifOutcome × FuzzWorld :=
+  if world.halted || worldBif (names[req.modAtom]?.getD "") (names[req.funAtom]?.getD "") then evalBif names world req
+  else
+    let k := world.log.size
+    match world.answers[k]? with
+    | some out => (out, { world with log := world.log.push (req, out) })
+    | none =>
+      let (out, world') := evalBif names world req
+      let world' := { world' with log := world'.log.push (req, out) }
+      match out with
+      | .raised _ => (.returned .nil, { world' with halted := true })
+      | .returned _ => (out, world')
+
+/-! ### Term text for the OTP oracle (`scripts/specfuzz/sfterm.py`) -/
+
+private def sfHex2 (b : UInt8) : String :=
+  String.ofList [hexChars.getD (b.toNat / 16) '0', hexChars.getD (b.toNat % 16) '0']
+
+partial def sfEncode (names : List String) : FullVal → Option String
+  | .int n => some s!"I{n}"
+  | .floatBits b => some s!"F{toHexFixed b.toNat 16}"
+  | .atom id => names[id]?.map fun n => "A" ++ hexEncodeString n
+  | .nil => some "N"
+  | .cons h t => do return s!"L({← sfEncode names h},{← sfEncode names t})"
+  | .tuple es => do return "T(" ++ ",".intercalate (← es.mapM (sfEncode names)) ++ ")"
+  | .map es => do
+    let parts ← es.mapM fun (k, v) => do return s!"{← sfEncode names k},{← sfEncode names v}"
+    return "M(" ++ ",".intercalate parts ++ ")"
+  | .bitstring sl => some s!"B{sl.bits.length}:{hexEncodeBytes (bitsToBytesPad sl.bits)}"
+  | _ => none
+
+abbrev SfM := StateT (Array String) Option
+
+private def sfIntern (n : String) : SfM Nat := do
+  let names ← get
+  match names.toList.idxOf? n with
+  | some i => return i
+  | none => set (names.push n); return names.size
+
+private def sfSpan (p : Char → Bool) : List Char → List Char × List Char
+  | [] => ([], [])
+  | c :: cs => if p c then let (a, b) := sfSpan p cs; (c :: a, b) else ([], c :: cs)
+
+private def isHexC (c : Char) : Bool := (hexDigitVal c).isSome
+
+instance : Inhabited (SfM α) := ⟨failure⟩
+
+mutual
+partial def sfTerm : List Char → SfM (FullVal × List Char)
+  | 'I' :: cs => do
+    let (w, rest) := sfSpan (fun c => c == '-' || c.isDigit) cs
+    return (.int (← (String.ofList w).toInt?), rest)
+  | 'F' :: cs => do
+    let (w, rest) := sfSpan isHexC cs
+    let bs ← parseHexBytes (String.ofList w)
+    return (.floatBits (UInt64.ofNat (bs.foldl (fun a b => 256 * a + b.toNat) 0)), rest)
+  | 'A' :: cs => do
+    let (w, rest) := sfSpan isHexC cs
+    let n ← decodeHexString (if w.isEmpty then "-" else String.ofList w)
+    return (.atom (← sfIntern n), rest)
+  | 'N' :: rest => return (.nil, rest)
+  | 'L' :: rest => do
+    let ([h, t], rest) ← sfArgs rest | failure
+    return (.cons h t, rest)
+  | 'T' :: rest => do
+    let (es, rest) ← sfArgs rest
+    return (.tuple es, rest)
+  | 'M' :: rest => do
+    let (es, rest) ← sfArgs rest
+    return (.map (sfPairs es), rest)
+  | 'B' :: cs => do
+    let (n, rest) := sfSpan Char.isDigit cs
+    let ':' :: rest := rest | failure
+    let (w, rest) := sfSpan isHexC rest
+    let bytes ← parseHexBytes (if w.isEmpty then "-" else String.ofList w)
+    return (.bitstring ⟨((BitSlice.ofBytes bytes).bits).take (String.ofList n).toNat!⟩, rest)
+  | _ => failure
+
+partial def sfArgs : List Char → SfM (List FullVal × List Char)
+  | '(' :: ')' :: rest => return ([], rest)
+  | '(' :: rest => sfItems rest []
+  | _ => failure
+
+partial def sfItems (cs : List Char) (acc : List FullVal) : SfM (List FullVal × List Char) := do
+  let (t, rest) ← sfTerm cs
+  match rest with
+  | ',' :: rest => sfItems rest (acc ++ [t])
+  | ')' :: rest => return (acc ++ [t], rest)
+  | _ => failure
+
+partial def sfPairs : List FullVal → List (FullVal × FullVal)
+  | k :: v :: rest => (k, v) :: sfPairs rest
+  | _ => []
+end
+
+/-- `V <term>` or `X <class> <reason>` from the OTP oracle. -/
+def sfOutcome (line : String) : SfM BifOutcome := do
+  match (line.splitOn " ").filter (· ≠ "") with
+  | ["V", t] =>
+    let (v, []) ← sfTerm t.toList | failure
+    return .returned v
+  | ["X", cls, r] =>
+    let (v, []) ← sfTerm r.toList | failure
+    let c ← match cls with
+      | "error" => pure ExcClass.error | "exit" => pure .exit | "throw" => pure .throw
+      | _ => failure
+    return .raised ⟨c, v, .nil⟩
+  | _ => failure
+
 private def fmtValFuel (names : List String) : Nat → FullVal → String
   | 0, _ => "DEPTH"
   | fuel + 1, v =>
@@ -658,6 +800,22 @@ private def uniqueOpcodes (m : BeamModule) : String :=
     if acc.contains op then acc else acc ++ [op]) []
   ",".intercalate ((ops.toArray.qsort (· < ·)).toList.map toString)
 
+/-- `TracedStep.run` that also returns the last state before the result and stops after a
+step whose oracle answer was a halted speculation. -/
+private def runKeep (step : State FuzzWorld → TracedStep (State FuzzWorld)) :
+    Nat → State FuzzWorld → Trace × Option (Final ⊕ State FuzzWorld) × State FuzzWorld
+  | 0, s => ([], some (.inr s), s)
+  | fuel + 1, s =>
+    match step s with
+    | .stuck => ([], none, s)
+    | .done tr final => (tr, some (.inl final), s)
+    | .blocked tr suspended => (tr, some (.inr suspended), suspended)
+    | .next tr s' =>
+      if s'.process.world.halted then (tr, some (.inr s'), s')
+      else
+        let (rest, result, last) := runKeep step fuel s'
+        (tr ++ rest, result, last)
+
 /-- The atoms of the decoded literal terms, for the atom table. -/
 private def etfAtoms (lits : List (alloc.vec.Vec Std.U8)) : List (Option etf.EtfTerm) :=
   lits.map fun bytes =>
@@ -678,21 +836,46 @@ private def decodeRaw (bytesHex : String) : Except String BeamModule :=
     | .ok (.Err _) => .error "decode_module_rejected"
     | _ => .error "decode_module_failed"
 
-private def runLine (line : String) : String :=
+/-- The pid the module-level corpus passes as `Sink`: its sends are the observed trace. -/
+private def sinkPid : EntityId := ⟨0, 0, 2, 0⟩
+
+/-- Entry arguments: `P` is the sink pid, anything else an `sfterm` term. -/
+private def sfEntryArg (tok : String) : SfM FullVal :=
+  if tok == "P" then pure (.pid sinkPid)
+  else do
+    let (v, rest) ← sfTerm tok.toList
+    if rest.isEmpty then pure v else failure
+
+/-- The pure BIF requests of a run, in call order, with the outcome the run used. Read from
+the trace rather than the world: the world of a step that ends the process is not kept. -/
+private def pureRequests (names : List String) (tr : Trace) :
+    List (Nat × Nat × List FullVal × BifOutcome) :=
+  tr.filterMap fun ev => match ev with
+    | .evBif _ m f args out =>
+      if worldBif (names[m]?.getD "") (names[f]?.getD "") then none else some (m, f, args, out)
+    | _ => none
+
+/-- One program. `RAW <id> <entry fun hex> <module hex>[,<module hex>…] [<arg>…]`: the first
+module holds the entry, called with the given arguments. `answers` are OTP's outcomes for
+its pure BIF calls (`V …` / `X …` lines, in call order); past them `evalBif` answers
+speculatively and each such request is printed as a `REQ` line for
+`tools/diff-fuzz/bif_oracle.py`. With a sink argument the result is `{Result, Sends}`,
+`Sends` being the messages sent to the sink in order (what the OTP dispatcher reports). -/
+private def runLine (answers : List String) (line : String) : String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
   match toks with
-  | ["RAW", id, entryHex, bytesHex] =>
-    match decodeHexString entryHex, decodeRaw bytesHex with
+  | "RAW" :: id :: entryHex :: modsHex :: argToks =>
+    match decodeHexString entryHex, (modsHex.splitOn ",").mapM decodeRaw with
     | none, _ => s!"PARSE_ERR {id}"
     | _, .error reason => s!"SKIP {id} {reason} -"
-    | some entryFun, .ok m =>
+    | _, .ok [] => s!"PARSE_ERR {id}"
+    | some entryFun, .ok (m :: others) =>
     let opsCsv := uniqueOpcodes m
     -- `SourceProgramOf`: lift_prepare; the atom namespace is the lifter's atom table (the
     -- one `preparedModule` checks module atoms against); literalValues, projectModules,
     -- canonicalModules.
-    let prepared? : Except String (List String × Linkage × List (Option FullVal) ×
-        Sim.BeamToSsa.LiftGuard.SourceProgram) :=
-      match mkVec [m] with
+    let prepared? : Except String (List String × Sim.BeamToSsa.LiftGuard.SourceProgram) :=
+      match mkVec (m :: others) with
       | none => .error "program_vec"
       | some mods =>
         -- `Result` is an interaction tree; `Result.match` observes its head.
@@ -704,29 +887,36 @@ private def runLine (line : String) : String :=
             builtin := fun mId fId arity =>
               supportedBif (names[mId]?.getD "") (names[fId]?.getD "") arity
           }
-          match (literalValues link m.literals.val).match with
-          | .ok lits =>
+          match ((m :: others).mapM fun mod => literalValues link mod.literals.val).match with
+          | .ok litss =>
             match Sim.BeamToSsa.LiftSourceNames.projectModules link plan
-                (fun i => if i = 0 then lits else []) with
+                (fun i => litss.getD i []) with
             | some (raw, modNames) =>
-              .ok (names, link, lits, Sim.BeamToSsa.LiftSourceNames.canonicalModules modNames raw)
-            | none => .error (diagnoseSkip link m lits)
+              .ok (names, Sim.BeamToSsa.LiftSourceNames.canonicalModules modNames raw)
+            | none => .error (diagnoseSkip link m (litss.getD 0 []))
           | _ => .error "literal_values_failed"
         | .ok (.Err _) => .error "lift_prepare_rejected"
         | _ => .error "lift_prepare_failed"
-    let source? := prepared?.map fun (_, _, _, p) => p
     -- Atoms the runtime record names but the program never mentions get fresh ids after
     -- the lifter's table, so that results print them by name.
     let names := match prepared? with
-      | .ok (n, _, _, _) =>
+      | .ok (n, _) =>
         n ++ (["erlang", "load_nif", "try_clause", "EXIT", "infinity", "timeout_value", "all"].filter
           fun a => !n.contains a)
       | .error _ => []
-    let atomOf := fun (n : String) => (names.idxOf? n).getD (names.length + 1000)
-    match source? with
-    | .error reason =>
-      s!"SKIP {id} {reason} {opsCsv}"
-    | .ok program =>
+    -- Entry arguments, then OTP's recorded BIF answers; atoms they introduce get ids after
+    -- the table.
+    let decoded : Option ((List FullVal × Array BifOutcome) × Array String) :=
+      (do
+        let args ← argToks.mapM sfEntryArg
+        let outs ← answers.mapM sfOutcome
+        return (args, outs.toArray)).run names.toArray
+    match prepared?, decoded with
+    | .error reason, _ => s!"SKIP {id} {reason} {opsCsv}"
+    | _, none => s!"PARSE_ERR {id}"
+    | .ok (_, program), some ((entryArgs, answered), extended) =>
+      let names := extended.toList
+      let atomOf := fun (n : String) => (names.idxOf? n).getD (names.length + 1000)
       let modAtom := (names.idxOf? m.«name»).getD 0
       let funAtom := (names.idxOf? entryFun).getD 0
       let runtime : Runtime FuzzWorld := {
@@ -736,7 +926,7 @@ private def runLine (line : String) : String :=
         infinityAtom := atomOf "infinity"
         timeoutValueAtom := atomOf "timeout_value"
         allAtom := atomOf "all"
-        invokeBif := evalBif names
+        invokeBif := oracleBif names
         send := fun world sender dest msg =>
           match dest with
           | .pid destPid =>
@@ -752,24 +942,58 @@ private def runLine (line : String) : String :=
           else (.blocked, world)
       }
       -- `SourceBoot` looks the entry up in `source.tables.exports`.
-      match program.tables.exports modAtom funAtom 0 with
+      match program.tables.exports modAtom funAtom entryArgs.length with
       | .function pc =>
-        let init : State FuzzWorld := State.initial ⟨modAtom, pc⟩ ⟨selfPid, 4000, #[], {}, {}⟩ []
-        let (tr, res) := TracedStep.run (Sim.BeamToSsa.LiftGuard.sourceStep runtime program) 20000 init
+        let world0 : FuzzWorld := { answers := answered }
+        let init : State FuzzWorld :=
+          State.initial ⟨modAtom, pc⟩ ⟨selfPid, 4000, #[], {}, world0⟩ entryArgs
+        let (tr, res, last) := runKeep (Sim.BeamToSsa.LiftGuard.sourceStep runtime program) 20000 init
         let trSum := fmtTraceSummary tr
-        match res with
-        | none => s!"STUCK {id} {trSum} {opsCsv}"
-        | some (.inr _) => s!"TIMEOUT_OR_BLOCKED {id} {trSum} {opsCsv}"
-        | some (.inl (.returned val)) =>
-          s!"RET {id} {fmtValFuel names 64 val} {trSum} {opsCsv}"
-        | some (.inl (.exited exc)) =>
-          s!"EXC {id} {fmtExcClass exc.cls} {fmtValFuel names 64 exc.reason} {trSum} {opsCsv}"
+        let sends := tr.filterMap fun ev => match ev with
+          | .evSend _ (.pid p) msg => if p == sinkPid then some msg else none
+          | _ => none
+        let observed := fun (v : FullVal) =>
+          if argToks.contains "P" then
+            FullVal.tuple [v, sends.foldr FullVal.cons FullVal.nil]
+          else v
+        let result := match res with
+          | none => s!"STUCK {id} {trSum} {opsCsv}"
+          | some (.inr _) => s!"TIMEOUT_OR_BLOCKED {id} {trSum} {opsCsv}"
+          | some (.inl (.returned val)) =>
+            s!"RET {id} {fmtValFuel names 64 (observed val)} {trSum} {opsCsv}"
+          | some (.inl (.exited exc)) =>
+            s!"EXC {id} {fmtExcClass exc.cls} {fmtValFuel names 64 (observed exc.reason)} {trSum} {opsCsv}"
+        let reqs := pureRequests names tr
+        if last.process.world.log.size > reqs.length then
+          s!"ORACLE_DESYNC {id} {last.process.world.log.size} {reqs.length}"
+        else if reqs.length ≤ answered.size then result
+        else
+          let enc := fun (v : FullVal) => (sfEncode names v).getD "?"
+          let lines := (reqs.drop answered.size).zipIdx.map fun ((mA, fA, args, out), i) =>
+            let outText := match out with
+              | .returned v => s!"V {enc v}"
+              | .raised e => s!"X {fmtExcClass e.cls} {enc e.reason}"
+            s!"REQ {id} {answered.size + i} {hexEncodeString (names[mA]?.getD "")} " ++
+              s!"{hexEncodeString (names[fA]?.getD "")} {args.length}" ++
+              String.join (args.map fun a => " " ++ enc a) ++ s!" | {outText}"
+          "\n".intercalate (s!"PEND {id} {result}" :: lines)
       | _ => s!"NO_ENTRY {id} {opsCsv}"
   | _ => "PARSE_ERR"
 
 end BeamcProofs.DiffFuzz.BeamRunner
 
+/-- `SF_BIF_ANSWERS` names a file of `id k V term` / `id k X class reason` lines: OTP's
+outcomes for each module's pure BIF calls (`tools/diff-fuzz/bif_oracle.py`). -/
 def BeamcProofs.DiffFuzz.BeamRunner.runMain : IO Unit := do
+  let answerLines : Array (String × Nat × String) ← match (← IO.getEnv "SF_BIF_ANSWERS") with
+    | none => pure #[]
+    | some path => do
+      let ls ← IO.FS.lines path
+      pure (ls.filterMap fun l => match l.splitOn " " with
+        | id :: k :: rest => some (id, k.toNat!, " ".intercalate rest)
+        | _ => none)
+  let answersOf := fun (id : String) =>
+    ((answerLines.filter (·.1 == id)).qsort (fun a b => a.2.1 < b.2.1)).toList.map (·.2.2)
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
   let content ← stdin.readToEnd
@@ -782,4 +1006,5 @@ def BeamcProofs.DiffFuzz.BeamRunner.runMain : IO Unit := do
       else if trimmed.startsWith "DECODE_ERR " then
         stdout.putStrLn trimmed
       else
-        stdout.putStrLn (BeamcProofs.DiffFuzz.BeamRunner.runLine trimmed)
+        let id := ((trimmed.splitOn " ").getD 1 "")
+        stdout.putStrLn (BeamcProofs.DiffFuzz.BeamRunner.runLine (answersOf id) trimmed)
