@@ -37,14 +37,19 @@ def frameOps : List Nat := [13, 136, 172]
 `is_boolean` 114, `is_function2` 115, `is_bitstr` 129, `is_tagged_tuple` 159,
 `is_any_native_record` 186, `is_native_record` 187, `is_record_accessible` 190. -/
 def typeTestOps : List Nat := [45, 46, 47, 49, 50, 51, 53, 55, 77, 114, 115, 129, 159, 186, 187, 190]
-/-- `F3` floats: `fclearerror` 94, `fcheckerror` 95, `fmove` 96, `fconv` 97, `fadd` 98,
-`fsub` 99, `fmul` 100, `fdiv` 101, `fnegate` 102. -/
-def floatOps : List Nat := [94, 95, 96, 97, 98, 99, 100, 101, 102]
-/-- `F4` tuples and records: `set_tuple_element` 67, `get_record_field` 191. -/
+/-- `F3` floats: `fmove` 96, `fconv` 97, `fadd` 98, `fsub` 99, `fmul` 100, `fdiv` 101,
+`fnegate` 102 (reference semantics modelled; lift coverage is `LIFT-COVER-NEW`).
+`fclearerror` 94 and `fcheckerror` 95 are obsolete: the OTP 29 loader refuses them
+(`beam_load.c`), so the reference front end refuses them too, a faithful refusal and no row. -/
+def floatOps : List Nat := [96, 97, 98, 99, 100, 101, 102]
+/-- `F4` tuples and records: `set_tuple_element` 67, `get_record_field` 191 (reference
+semantics modelled; lift coverage is `LIFT-COVER-NEW`). -/
 def tupleRecordOps : List Nat := [67, 191]
 /-- `F5` bit syntax: `bs_get_float2` 118, `bs_init_writable` 133, `bs_get_utf8` 138,
 `bs_skip_utf8` 139, `bs_get_utf16` 140, `bs_skip_utf16` 141, `bs_get_utf32` 142,
-`bs_skip_utf32` 143. -/
+`bs_skip_utf32` 143 (reference semantics modelled; lift coverage is `LIFT-COVER-NEW`). UTF
+segment construction in `bs_create_bin` and the obsolete `bs_put_utf*` / `bs_utf*_size` are
+not part of this group. -/
 def bitOps : List Nat := [118, 133, 138, 139, 140, 141, 142, 143]
 /-- `F6` receive: `timeout` 22. -/
 def timeoutOps : List Nat := [22]
@@ -55,16 +60,23 @@ def metadataOps : List Nat := [149, 179]
 
 /-- `S1` `test_heap` 16 with an allocation list (reference: `[Unsigned, Unsigned]` only). -/
 def testHeapOps : List Nat := [16]
-/-- `S2` `bs_start_match4` 170 whose fail operand is an atom other than `no_fail` (`resume`). -/
+/-- `S2` `bs_start_match4` 170 whose fail operand is an atom other than `no_fail`; `resume`
+is modelled as the move the 64-bit loader makes of it. -/
 def startMatchOps : List Nat := [170]
-/-- `S3` bit-syntax flags the reference does not model (`native`, flag bits outside {2, 4},
-improper flag lists): `bs_get_integer2` 117, `bs_get_binary2` 119, `bs_skip_bits2` 120. -/
+/-- `S3` bit-syntax flags: `native` (16) is modelled as the host's little-endian order; flag
+bits outside {2, 4, 16} and improper flag lists are not: `bs_get_integer2` 117,
+`bs_get_binary2` 119, `bs_skip_bits2` 120. -/
 def bitFlagsOps : List Nat := [117, 119, 120]
-/-- `S4` `bs_create_bin` 177: a `LiteralInt` unit, or flags as in `S3`. -/
+/-- `S4` `bs_create_bin` 177: an integer-literal unit, a literal `all` size and the
+`system_limit` sizes are modelled; flags as in `S3`. -/
 def createBinOps : List Nat := [177]
-/-- `S5` `bs_match` 182: an `=:=` value ≥ 2^width, or flags as in `S3`. -/
+/-- `S5` `bs_match` 182: flags as in `S3`. An `=:=` value ≥ 2^width is refused on purpose:
+the OTP loader merges adjacent `=:=` commands and such a value changes the merged test, and
+erlc does not produce it (a faithful refusal). -/
 def bsMatchOps : List Nat := [182]
-/-- `S6` `put_record` 189 naming `_` or an external record, or a record missing from `Recs`. -/
+/-- `S6` `put_record` 189: updates (whatever the id), local creation and `{M, N}` creation of
+this module's records are modelled; creation of another module's record needs the
+whole-program record table, and a record missing from `Recs` is refused. -/
 def putRecordOps : List Nat := [189]
 /-- `S7` odd-length field lists: `put_map_assoc` 154, `put_map_exact` 155,
 `get_map_elements` 158, `update_record` 181, `get_record_elements` 188. -/
