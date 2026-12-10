@@ -12,6 +12,15 @@ The cross-check subtracts the time of a minimal input from the time of the
 standard input on each side. It removes both fixed costs without changing
 the workload size.
 
+Every run must exit with status 0 on both sides, and the Wasm output must
+equal the native output. Any failed step stops the script with a non-zero
+status and prints workerd's log. Before measuring, the script checks that it
+notices a guest that exits with an error. The report records where the
+numbers come from: the commit, the compiler, runtime and input hashes, the
+reactor and executable hashes, the machine and the load. The script refuses
+to run when a compiler or runtime archive is older than the sources it is
+built from.
+
 Usage:
   WORKERD=/path/to/workerd python3 scripts/bench-wasm-symmetric.py \\
       [--beamc target/release/beamc] [--rounds 8] [--json-out result.json]
@@ -27,6 +36,8 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import re
 import shutil
 import socket
 import statistics
@@ -34,10 +45,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# The native side runs one scheduler, like the single-threaded Wasm reactor.
+SCHEDULERS = "1"
 CLBG = ROOT / "crates/beamc-driver/tests/clbg_fixtures"
 
 # Task, minimal input, standard input (PR reports), large input.
@@ -123,33 +137,138 @@ def beams(task):
     return paths
 
 
-def compile_tasks(beamc, out, tasks):
+def runtimes():
     target = ROOT / "target"
+    return {"native": target / "release/libbeamrt.a",
+            "wasm": target / "wasm32-unknown-unknown/release/libbeamrt.a"}
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+# Workspace files that change every build: the release profile, the locked
+# dependencies and the compiler flags. The toolchain is not a file here (no
+# rust-toolchain file); `rustc --version` goes into the report instead. The only
+# environment variable a build script reads, BEAMC_VERSION, changes the version
+# string, and goes into the report too.
+WORKSPACE_INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo/config.toml", ".cargo/config",
+                    "rust-toolchain", "rust-toolchain.toml")
+
+
+def crate_closure(crate):
+    """The crate and the workspace crates it is built with: `path` dependencies outside
+    `[dev-dependencies]`."""
+    seen, todo = set(), [crate]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        section = ""
+        for line in (ROOT / "crates" / name / "Cargo.toml").read_text().splitlines():
+            if line.startswith("["):
+                section = line.strip()
+            elif "dev-dependencies" not in section:
+                todo += re.findall(r'path\s*=\s*"\.\./([^"/]+)"', line)
+    return sorted(seen)
+
+
+def newest_source(crates):
+    """The latest modification time of the crates' sources and manifests and of the
+    workspace's build inputs."""
+    paths = [ROOT / name for name in WORKSPACE_INPUTS]
+    for crate in crates:
+        root = ROOT / "crates" / crate
+        paths += [root / "Cargo.toml", root / "build.rs", *(root / "src").rglob("*")]
+    return max(path.stat().st_mtime for path in paths if path.is_file())
+
+
+def check_build(beamc):
+    """Refuse a compiler or runtime archive older than what it is built from."""
+    builds = [(beamc, crate_closure("beamc-driver"))]
+    builds += [(archive, crate_closure("beamrt")) for archive in runtimes().values()]
+    for path, crates in builds:
+        if not Path(path).is_file():
+            sys.exit(f"missing {path}: build it first")
+        if Path(path).stat().st_mtime < newest_source(crates):
+            sys.exit(f"{path} is older than the sources of {', '.join(crates)} or the "
+                     f"workspace's build files: rebuild it")
+
+
+def provenance(beamc, tasks, rounds):
+    commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    # Untracked files do not mark the commit dirty: a new source file is not built
+    # until a tracked file (`mod`, a manifest) names it.
+    dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=no"],
+                           check=True, capture_output=True, text=True).stdout.strip()
+    rustc = subprocess.run(["rustc", "--version"], check=True, capture_output=True,
+                           text=True).stdout.strip()
+    inputs = sorted({path for task, *_ in tasks for path in beams(task)})
+    return {
+        "commit": commit + ("-dirty" if dirty else ""),
+        "beamc": {"path": str(beamc), "sha256": sha256(beamc)},
+        "runtimes": {name: sha256(path) for name, path in runtimes().items()},
+        "inputs": {str(path.relative_to(ROOT)): sha256(path) for path in inputs},
+        "rustc": rustc,
+        "BEAMC_VERSION": os.environ.get("BEAMC_VERSION"),
+        "BEAMRT_SCHEDULERS": SCHEDULERS,
+        "rounds": rounds,
+        "machine": {"platform": platform.platform(), "processor": cpu_name(),
+                    "cpus": os.cpu_count()},
+    }
+
+
+def cpu_name():
+    try:
+        if sys.platform == "darwin":
+            return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return platform.processor()
+
+
+def compile_tasks(beamc, out, tasks):
+    artifacts = {}
     for task, *_ in tasks:
         for name, extra in ((task, []),
                             (f"{task}.wasm", ["--target", "wasm32-unknown-unknown"])):
-            runtime = target / ("wasm32-unknown-unknown/release" if extra else "release")
+            runtime = runtimes()["wasm" if extra else "native"]
             subprocess.run([beamc, *extra, "--emit", "exe", "--entry", f"{task}:main/1",
-                            "--runtime", runtime / "libbeamrt.a", "-o", out / name,
+                            "--runtime", runtime, "-o", out / name,
                             *beams(task)], check=True, stdout=subprocess.DEVNULL)
+            artifacts[name] = sha256(out / name)
+    return artifacts
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--beamc", type=Path, default=ROOT / "target/release/beamc")
+    parser.add_argument("--beamc", default=ROOT / "target/release/beamc",
+                        help="compiler: a path, or a name looked up in PATH")
     parser.add_argument("--rounds", type=int, default=8)
-    parser.add_argument("--task", action="append", help="limit to these tasks")
+    parser.add_argument("--task", action="append", choices=[t[0] for t in TASKS],
+                        help="limit to these tasks")
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args()
     workerd = os.environ.get("WORKERD") or shutil.which("workerd")
     if not workerd:
         parser.error("set WORKERD to a workerd binary")
+    beamc = shutil.which(args.beamc) or args.beamc
     tasks = [t for t in TASKS if not args.task or t[0] in args.task]
+    check_build(beamc)
+    origin = provenance(beamc, tasks, args.rounds)
+    origin["workerd"] = subprocess.run([workerd, "--version"], check=True, capture_output=True,
+                                       text=True).stdout.strip()
 
     with tempfile.TemporaryDirectory(prefix="beamc-symmetric-") as temp:
         out = Path(temp)
-        compile_tasks(args.beamc, out, tasks)
+        origin["artifacts"] = compile_tasks(beamc, out, tasks)
         table = ", ".join(f'"{t}": m{i}' for i, (t, *_) in enumerate(tasks))
         imports = "".join(f'import m{i} from "./{t}.wasm";\n' for i, (t, *_) in enumerate(tasks))
         (out / "worker.mjs").write_text(imports + WORKER % {"table": table})
@@ -170,33 +289,64 @@ const bench :Workerd.Worker = (
   compatibilityDate = "2026-06-01",
 );
 """)
-        proc = subprocess.Popen([workerd, "serve", out / "config.capnp"], cwd=out,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log = out / "workerd.log"
+        with open(log, "wb") as sink:
+            proc = subprocess.Popen([workerd, "serve", out / "config.capnp"], cwd=out,
+                                    stdout=sink, stderr=subprocess.STDOUT)
         try:
             report = measure(f"http://127.0.0.1:{port}", out, tasks, args.rounds)
+        except BaseException:
+            sys.stderr.write(f"workerd log:\n{log.read_text(errors='replace')}")
+            raise
         finally:
             # workerd drains on SIGTERM and can keep running.
             proc.kill()
             proc.wait()
+    report["provenance"] = origin
     print_report(report)
     if args.json_out:
         args.json_out.write_text(json.dumps(report, indent=1))
 
 
+class RunFailed(SystemExit):
+    """A guest that did not exit with status 0."""
+
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
 def measure(base, out, tasks, rounds):
     def http(path):
         start = time.perf_counter()
-        with urllib.request.urlopen(base + path, timeout=600) as response:
-            body = response.read()
-        return body, (time.perf_counter() - start) * 1000
+        try:
+            with urllib.request.urlopen(base + path, timeout=600) as response:
+                body = response.read()
+                headers = response.headers
+        except urllib.error.HTTPError as error:
+            raise SystemExit(f"{path}: HTTP {error.code}: {error.read().decode(errors='replace')}")
+        return body, headers, (time.perf_counter() - start) * 1000
 
-    env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+    def wasm(task, arg, capture=False):
+        """Runs the reactor; fails unless the guest exits with status 0."""
+        body, headers, elapsed = http(f"/run?t={task}&a={arg}" + ("&c=1" if capture else ""))
+        code = int(headers["x-exit-code"]) if capture else json.loads(body)["code"]
+        if code != 0:
+            raise RunFailed(f"{task}({arg}): Wasm exit status {code}", code)
+        return body, elapsed
 
-    def native(task, arg, capture=False):
+    env = {**os.environ, "BEAMRT_SCHEDULERS": SCHEDULERS}
+
+    def native(task, arg, capture=False, quiet=False):
         start = time.perf_counter()
-        child = subprocess.run([out / task, arg], stdin=subprocess.DEVNULL, env=env, check=True,
-                               stdout=subprocess.PIPE if capture else subprocess.DEVNULL)
-        return child.stdout, (time.perf_counter() - start) * 1000
+        child = subprocess.run([out / task, arg], stdin=subprocess.DEVNULL, env=env,
+                               stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL if quiet else None)
+        elapsed = (time.perf_counter() - start) * 1000
+        if child.returncode != 0:
+            raise RunFailed(f"{task}({arg}): native exit status {child.returncode}",
+                            child.returncode)
+        return child.stdout, elapsed
 
     deadline = time.monotonic() + 60
     while True:
@@ -207,14 +357,28 @@ def measure(base, out, tasks, rounds):
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.05)
-    noop = statistics.median(http("/noop")[1] for _ in range(30))
+    noop = statistics.median(http("/noop")[2] for _ in range(30))
+
+    # A guest that fails must stop the script by its exit status, on each path that
+    # reads one. list_to_integer/1 of "x" raises.
+    task = tasks[0][0]
+    checks = (("native", lambda: native(task, "x", capture=True, quiet=True)),
+              ("Wasm, checked run", lambda: wasm(task, "x", capture=True)),
+              ("Wasm, timed run", lambda: wasm(task, "x")))
+    for side, run in checks:
+        try:
+            run()
+        except RunFailed as failure:
+            if failure.status != 0:
+                continue
+        raise SystemExit(f"self-check: the exit status of a failing {side} was not detected")
 
     # The first requests also tier the module up. Check the output while warming.
     checks = {}
     for task, _, standard, large in tasks:
         for arg in (standard, large):
             expected, _ = native(task, arg, capture=True)
-            actual, _ = http(f"/run?t={task}&a={arg}&c=1")
+            actual, _ = wasm(task, arg, capture=True)
             if actual != expected:
                 sys.exit(f"{task}({arg}): Wasm stdout {len(actual)} B != native {len(expected)} B")
             checks[f"{task}({arg})"] = hashlib.sha256(expected).hexdigest()
@@ -225,7 +389,7 @@ def measure(base, out, tasks, rounds):
         for task, minimal, standard, large in tasks:
             for size, arg in (("large", large), ("standard", standard), ("minimal", minimal)):
                 sides = [("native", lambda: native(task, arg)[1]),
-                         ("wasm", lambda: http(f"/run?t={task}&a={arg}")[1] - noop)]
+                         ("wasm", lambda: wasm(task, arg)[1] - noop)]
                 for side, run in sides[::-1] if round_ % 2 else sides:
                     samples.setdefault(f"{task}/{size}/{side}", []).append(run())
             loads.append(os.getloadavg()[0])
@@ -249,6 +413,10 @@ def measure(base, out, tasks, rounds):
 
 def print_report(report):
     load = report["load"]
+    origin = report["provenance"]
+    print(f"commit {origin['commit']}, beamc {origin['beamc']['sha256'][:16]}, {origin['rustc']}, "
+          f"{origin['workerd']}, {origin['machine']['processor']} ({origin['machine']['cpus']} CPUs), "
+          f"{origin['rounds']} rounds")
     print(f"empty request {report['noop_ms']:.2f} ms, load average {load[0]:.1f}-{load[1]:.1f}")
     print("| task | input | native ms | workerd ms | ratio | cross-check | standard input, "
           "unadjusted |")
