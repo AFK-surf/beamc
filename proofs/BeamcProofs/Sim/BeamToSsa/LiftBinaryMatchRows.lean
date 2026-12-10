@@ -412,7 +412,7 @@ theorem get_binary_numeric {World : Type} (runtime : Runtime World) (caller : Na
           { proc with heap := proc.heap.set! address { ctx with position := ctx.position + width } }
       else .failed ⟨.error, .atom atomBadarg, .nil⟩ proc := by
   rw [get_binary_live runtime caller unit _ live]
-  dsimp only
+  try dsimp only
   rw [sized]
   by_cases fits : ctx.position + width ≤ ctx.slice.bits.length <;>
     simp [fits, MatchCtx.take, BitSlice.extract]
