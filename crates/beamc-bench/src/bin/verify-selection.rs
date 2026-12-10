@@ -2,7 +2,10 @@
 //! program for the three native targets, runs instruction selection and the selection
 //! validator per function, and reports coverage, mismatches, mutation detection and cost.
 //!
-//! usage: verify-selection [--mutate N] [--threads T] <file.beam>...
+//! usage: verify-selection [--linear] [--mutate N] [--threads T] <file.beam>...
+//!
+//! `--linear` runs the single-pass F0 checker (`mach_verify::linear`) instead of the
+//! symbolic validator. `DUMP_NAME=mod:fun/arity[,..]` selects functions to dump by name.
 
 #![allow(clippy::all)] // corpus tool; formatting-oriented code
 
@@ -105,13 +108,94 @@ fn mutate(f: &PhysMachFunction, seed: u64) -> Option<(PhysMachFunction, &'static
     Some((g, what, i))
 }
 
+/// `--linear` mutations: the classic ones, plus adjacent-op swaps and register-operand
+/// changes (the moves the linear checker executes abstractly).
+fn mutate_linear(f: &PhysMachFunction, seed: u64, t: Target) -> Option<(PhysMachFunction, &'static str, usize)> {
+    let n = f.ops.len();
+    if n < 2 {
+        return mutate(f, seed);
+    }
+    let mut x = seed.wrapping_mul(0xD6E8FEB86659FD93).wrapping_add(0x9E3779B97F4A7C15);
+    x ^= x >> 31;
+    let i = (x as usize) % n;
+    let mut g = f.clone();
+    let what: &'static str;
+    match (x >> 52) % 5 {
+        4 => {
+            // Spill an unsaved callee-saved register to slot 0 around the first runtime
+            // call and reload it (a stale caller root after a collection).
+            if f.frame_size == 0 || f.saved_csr_mask != 0 {
+                return mutate(f, seed);
+            }
+            let Some(call) = f.ops.iter().position(|op| matches!(op, MachOp::CallRt { .. } | MachOp::CallFunc { .. })) else {
+                return mutate(f, seed);
+            };
+            let csr = mach::csr_regs(t)[0];
+            let sp = mach::reg_info(t).sp;
+            g.ops.insert(call + 1, MachOp::Load { dst: csr, base: sp, off: 0 });
+            g.ops.insert(call, MachOp::Store { src: csr, base: sp, off: 0 });
+            let _ = i;
+            what = "csr.spill";
+            return Some((g, what, call));
+        }
+        0 => {
+            if i + 1 >= n
+                || matches!(g.ops[i], MachOp::Label(_))
+                || matches!(g.ops[i + 1], MachOp::Label(_))
+            {
+                return None;
+            }
+            g.ops.swap(i, i + 1);
+            what = "swap.adjacent";
+        }
+        1 => {
+            let flip = |r: &mut u8| *r = if *r == 0 { 1 } else if *r == 1 { 2 } else { 0 };
+            match &mut g.ops[i] {
+                MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } => {
+                    flip(dst);
+                    what = "reg.dst";
+                }
+                MachOp::MovRR { dst, .. } => {
+                    flip(dst);
+                    what = "reg.dst";
+                }
+                MachOp::Store { src, .. } => {
+                    flip(src);
+                    what = "store.src";
+                }
+                MachOp::TailJmpInd { reg } | MachOp::CmpRI { a: reg, .. } => {
+                    flip(reg);
+                    what = "reg.use";
+                }
+                MachOp::CallFunc { func, .. } => {
+                    *func = func.wrapping_sub(1);
+                    what = "callfunc.func";
+                }
+                MachOp::FrameExit { frame } | MachOp::FrameEnter { frame } => {
+                    *frame += 16;
+                    what = "frame.size";
+                }
+                _ => return mutate(f, seed),
+            }
+        }
+        _ => return mutate(f, seed),
+    }
+    if g == *f {
+        return None;
+    }
+    Some((g, what, i))
+}
+
 fn main() {
     let mut files = Vec::new();
     let mut mutate_n = 0u64;
     let mut threads = 4usize;
+    let mut linear = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--mutate" {
+        if a == "--linear" {
+            linear = true;
+        } else if a == "--mutate" {
             mutate_n = args.next().unwrap().parse().unwrap();
         } else if a == "--threads" {
             threads = args.next().unwrap().parse().unwrap();
@@ -312,10 +396,35 @@ fn main() {
                 let _ = &mut samples;
             }
         }
-        if let Ok(dl) = std::env::var("DUMP_FN") {
+        let mut dump_list: Option<String> = std::env::var("DUMP_FN").ok();
+        if let Ok(names) = std::env::var("DUMP_NAME") {
+            let mut idx = Vec::new();
+            for want in names.split(',') {
+                for (i, lf) in low.functions.iter().enumerate() {
+                    let f = &lf.ssa;
+                    let name = format!(
+                        "{}:{}/{}",
+                        low.atom_table[f.mod_atom as usize], low.atom_table[f.fun_atom as usize], f.arity
+                    );
+                    if name == want {
+                        idx.push(i.to_string());
+                    }
+                }
+            }
+            dump_list = Some(idx.join(","));
+        }
+        if linear {
+            run_linear(&low, target, &selected, &mctx, sel_cpu, threads, mutate_n, dump_list.as_deref());
+            continue;
+        }
+        if let Some(dl) = dump_list.as_deref().filter(|d| !d.is_empty()) {
             let want_t = std::env::var("DUMP_TGT").unwrap_or_else(|_| "x86_64-linux".into());
             for d in dl.split(',') {
                 let i: usize = d.parse().unwrap();
+                println!(
+                    "linear: {:?}",
+                    beamc_core::mach_verify::linear::linear_check(&low, i, target, &selected[i], mctx[i])
+                );
                 if tname(target) == want_t {
                     println!("### DUMP fn {} target {}", i, tname(target));
                     println!("{:#?}", low.functions[i].ssa.blocks);
@@ -518,6 +627,252 @@ fn main() {
             for (k, (t, c)) in &kinds {
                 println!("     {}: {}/{} rejected", k, c, t);
             }
+        }
+    }
+}
+
+fn fn_name(low: &beamc_core::lower_rt::LowProgram, i: usize) -> String {
+    let f = &low.functions[i].ssa;
+    format!(
+        "{}:{}/{}",
+        low.atom_table[f.mod_atom as usize], low.atom_table[f.fun_atom as usize], f.arity
+    )
+}
+
+/// `--linear`: acceptance, cost and mutation detection of the single-pass F0 checker.
+fn run_linear(
+    low: &beamc_core::lower_rt::LowProgram,
+    target: Target,
+    selected: &[PhysMachFunction],
+    mctx: &[u64],
+    sel_cpu: f64,
+    threads: usize,
+    mutate_n: u64,
+    dump: Option<&str>,
+) {
+    use beamc_core::mach_verify::linear::{form_label, linear_check, render_table, LinearVerdict};
+    if std::env::var("PRINT_TABLE").is_ok() && target == Target::LinuxX86_64 {
+        print!("{}", render_table());
+    }
+    let nf = low.functions.len();
+    if let Some(dl) = dump.filter(|d| !d.is_empty()) {
+        let want_t = std::env::var("DUMP_TGT").unwrap_or_else(|_| "x86_64-linux".into());
+        if tname(target) == want_t {
+            for d in dl.split(',') {
+                let i: usize = d.parse().unwrap();
+                println!("### DUMP fn {} {} target {}", i, fn_name(low, i), tname(target));
+                println!("{:#?}", low.functions[i].ssa.blocks);
+                println!("types {:?}", low.functions[i].ssa.val_types);
+                println!(
+                    "frame {} csr_mask {:#x} safepoints {:?}",
+                    selected[i].frame_size, selected[i].saved_csr_mask, selected[i].safepoints
+                );
+                for (j, op) in selected[i].ops.iter().enumerate() {
+                    println!("  {} {:?}", j, op);
+                }
+                println!("linear: {:?}", linear_check(low, i, target, &selected[i], mctx[i]));
+            }
+        }
+    }
+    let t0 = Instant::now();
+    let results: Vec<(usize, LinearVerdict, f64)> = {
+        let chunks: Vec<Vec<usize>> = (0..threads).map(|t| (t..nf).step_by(threads).collect()).collect();
+        let mut out = Vec::new();
+        std::thread::scope(|s| {
+            let hs: Vec<_> = chunks
+                .iter()
+                .map(|c| {
+                    s.spawn(move || {
+                        c.iter()
+                            .map(|&i| {
+                                let t = Instant::now();
+                                let v = linear_check(low, i, target, &selected[i], mctx[i]);
+                                (i, v, t.elapsed().as_secs_f64())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for h in hs {
+                out.extend(h.join().unwrap());
+            }
+        });
+        out
+    };
+    let wall = t0.elapsed().as_secs_f64();
+    let mut cpu = 0.0;
+    let mut accepted = Vec::new();
+    let mut in_table = 0u32;
+    let mut unc: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut mis: BTreeMap<&str, (u32, String)> = BTreeMap::new();
+    let mut uses = [0u64; 12];
+    let mut absent = [0u64; 2];
+    let mut ops_acc = 0u64;
+    let mut ops_all = 0u64;
+    // Modules: (functions, accepted)
+    let mut mods: BTreeMap<u32, (u32, u32, u32)> = BTreeMap::new();
+    for (i, v, dt) in &results {
+        cpu += dt;
+        ops_all += selected[*i].ops.len() as u64;
+        let m = mods.entry(low.functions[*i].ssa.mod_atom).or_default();
+        m.0 += 1;
+        match v {
+            LinearVerdict::Accepted(st) => {
+                accepted.push(*i);
+                in_table += 1;
+                m.1 += 1;
+                m.2 += 1;
+                ops_acc += selected[*i].ops.len() as u64;
+                for k in 0..12 {
+                    uses[k] += st.uses[k] as u64;
+                }
+                absent[0] += st.absent[0] as u64;
+                absent[1] += st.absent[1] as u64;
+            }
+            LinearVerdict::Uncovered(why) => *unc.entry(why).or_default() += 1,
+            LinearVerdict::Mismatch { why, pc, block, instr } => {
+                in_table += 1;
+                m.2 += 1;
+                let e = mis.entry(why).or_insert((0, String::new()));
+                e.0 += 1;
+                if e.1.is_empty() {
+                    e.1 = format!("fn {} {} block {} instr {} op {}", i, fn_name(low, *i), block, instr, pc);
+                }
+            }
+        }
+    }
+    let f0_mods = mods.values().filter(|m| m.2 == m.0).count();
+    let f0_mods_acc = mods.values().filter(|m| m.1 == m.0).count();
+    println!(
+        "== linear {} functions={} accepted={} ({:.2}%) in_table={} accepted_of_in_table={:.2}% mismatch={} uncovered={} ops_accepted={}/{}",
+        tname(target),
+        nf,
+        accepted.len(),
+        100.0 * accepted.len() as f64 / nf as f64,
+        in_table,
+        100.0 * accepted.len() as f64 / (in_table.max(1)) as f64,
+        in_table - accepted.len() as u32,
+        nf as u32 - in_table,
+        ops_acc,
+        ops_all
+    );
+    println!(
+        "   modules={} all-in-table(F0)={} fully-accepted={}",
+        mods.len(),
+        f0_mods,
+        f0_mods_acc
+    );
+    println!(
+        "   cost: select cpu {:.3}s, linear wall {:.3}s cpu {:.4}s ({:.2}% of select cpu)",
+        sel_cpu,
+        wall,
+        cpu,
+        100.0 * cpu / sel_cpu
+    );
+    print!("   template uses:");
+    for k in 0..12 {
+        print!(" {}={}", form_label(k), uses[k]);
+    }
+    println!(" | absent groups: stack_probe={} entry_reds={}", absent[0], absent[1]);
+    let mut u: Vec<_> = unc.into_iter().collect();
+    u.sort_by(|a, b| b.1.cmp(&a.1));
+    print!("   uncovered:");
+    for (k, n) in u.iter().take(25) {
+        print!(" [{}]={}", k, n);
+    }
+    println!();
+    for (k, (n, ex)) in &mis {
+        println!("   MISMATCH x{}: {} | e.g. {}", n, k, ex);
+    }
+    // Accepted functions other than `module_info/0,1`, by shape (terminators of the SSA).
+    {
+        use beamc_core::ssa::{SsaInstr, SsaTerm};
+        let mut classes: BTreeMap<String, (u32, Vec<String>)> = BTreeMap::new();
+        let mut others = 0u32;
+        for &i in &accepted {
+            let f = &low.functions[i].ssa;
+            if low.atom_table[f.fun_atom as usize] == "module_info" {
+                continue;
+            }
+            others += 1;
+            let mut consts = std::collections::BTreeSet::new();
+            for b in &f.blocks {
+                for ins in &b.instrs {
+                    if let SsaInstr::ConstSmall { dst, .. } | SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst } = ins {
+                        consts.insert(dst.0);
+                    }
+                }
+            }
+            let mut kinds = std::collections::BTreeSet::new();
+            for b in &f.blocks {
+                kinds.insert(match &b.term {
+                    SsaTerm::Return(vs) => if consts.contains(&vs[0].0) { "return-const".to_string() } else { "return-param".to_string() },
+                    SsaTerm::Raise { .. } => "raise".to_string(),
+                    SsaTerm::TailCallBif { mod_atom, fun_atom, args } => format!(
+                        "tail {}:{}/{}",
+                        low.atom_table[*mod_atom as usize], low.atom_table[*fun_atom as usize], args.len()
+                    ),
+                    SsaTerm::Jump { .. } => continue,
+                    other => format!("{:?}", other).chars().take(20).collect(),
+                });
+            }
+            let k = kinds.into_iter().collect::<Vec<_>>().join(" + ");
+            let e = classes.entry(k).or_insert((0, Vec::new()));
+            e.0 += 1;
+            if e.1.len() < 3 {
+                e.1.push(fn_name(low, i));
+            }
+        }
+        println!("   accepted non-module_info functions: {}", others);
+        for (k, (n, ex)) in &classes {
+            println!("     class [{}] x{} e.g. {}", k, n, ex.join(", "));
+        }
+    }
+    if std::env::var("SHOW_ACCEPTED_FNS").is_ok() {
+        for i in &accepted {
+            println!("   ACCEPTED-FN {} {}", i, fn_name(low, *i));
+        }
+    }
+    if mutate_n > 0 && !accepted.is_empty() {
+        let mut tried = 0u64;
+        let mut caught = 0u64;
+        let mut kinds: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+        let mut seed = 1u64;
+        while tried < mutate_n && seed < mutate_n * 20 {
+            let fi = accepted[(seed as usize * 7919) % accepted.len()];
+            seed += 1;
+            if let Some((g, what, at)) = mutate_linear(&selected[fi], seed, target) {
+                tried += 1;
+                let e = kinds.entry(what).or_insert((0, 0));
+                e.0 += 1;
+                let v = linear_check(low, fi, target, &g, mctx[fi]);
+                if v.accepted() {
+                    if std::env::var("SHOW_ACCEPTED").is_ok() {
+                        let w: usize = std::env::var("MUT_CTX").ok().and_then(|x| x.parse().ok()).unwrap_or(4);
+                        let lo = at.saturating_sub(w);
+                        let hi = (at + w).min(selected[fi].ops.len());
+                        println!(
+                            "     ACCEPTED {} fn={} {} op={} orig={:?} mut={:?}",
+                            what,
+                            fi,
+                            fn_name(low, fi),
+                            at,
+                            selected[fi].ops.get(at),
+                            g.ops.get(at)
+                        );
+                        for j in lo..hi {
+                            println!("        {} {:?}", j, selected[fi].ops[j]);
+                        }
+                    }
+                } else {
+                    caught += 1;
+                    e.1 += 1;
+                }
+            }
+        }
+        println!("   mutations: {} tried, {} rejected, {} accepted", tried, caught, tried - caught);
+        for (k, (t, c)) in &kinds {
+            println!("     {}: {}/{} rejected", k, c, t);
         }
     }
 }

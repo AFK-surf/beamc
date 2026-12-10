@@ -1,0 +1,704 @@
+//! F0-shaped functions (the shapes `erlc` emits for `module_info/0,1`, constant and
+//! identity functions, BIF tail calls, `func_info` raise blocks, fall-through jumps),
+//! selected for the three native targets: accepted as selected, rejected after mutation.
+
+#![allow(clippy::needless_range_loop)]
+
+use super::{linear_check, LinearVerdict};
+use crate::lower_rt::{lower_function, LowProgram};
+use crate::mach::{negate_cond, select_function, MachOp, PhysMachFunction};
+use crate::ssa::{
+    BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType,
+};
+use crate::Target;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+const TARGETS: [Target; 3] = [
+    Target::LinuxX86_64,
+    Target::LinuxAArch64,
+    Target::MacOSAArch64,
+];
+
+// Atoms: 0 = m, 1 = erlang, 2 = get_module_info, 3 = module_info, 4 = length,
+// 5 = function_clause, 6 = ok, 7 = error.
+fn atoms() -> Vec<String> {
+    vec![
+        "m".into(),
+        "erlang".into(),
+        "get_module_info".into(),
+        "module_info".into(),
+        "length".into(),
+        "function_clause".into(),
+        "ok".into(),
+        "error".into(),
+    ]
+}
+
+fn func(id: u32, params: Vec<ValId>, nvals: usize, blocks: Vec<SsaBlock>) -> SsaFunction {
+    SsaFunction {
+        id: FuncId(id),
+        mod_atom: 0,
+        fun_atom: 3,
+        arity: params.len() as u16,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term; params.len()],
+        ret_types: vec![ValType::Term],
+        val_types: vec![ValType::Term; nvals],
+        blocks,
+    }
+}
+
+fn block(id: u32, params: Vec<ValId>, instrs: Vec<SsaInstr>, term: SsaTerm) -> SsaBlock {
+    SsaBlock {
+        id: BlockId(id),
+        params,
+        instrs,
+        term,
+    }
+}
+
+/// The F0 corpus: one function per template shape.
+fn f0_functions() -> Vec<SsaFunction> {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    vec![
+        // module_info() -> erlang:get_module_info(m).
+        func(
+            0,
+            vec![],
+            1,
+            vec![block(
+                0,
+                vec![],
+                vec![reds.clone(), SsaInstr::ConstAtom { dst: ValId(0), atom_id: 0 }],
+                SsaTerm::TailCallBif {
+                    mod_atom: 1,
+                    fun_atom: 2,
+                    args: vec![ValId(0)],
+                },
+            )],
+        ),
+        // module_info(X) -> erlang:get_module_info(m, X).
+        func(
+            1,
+            vec![ValId(0)],
+            2,
+            vec![block(
+                0,
+                vec![ValId(0)],
+                vec![reds.clone(), SsaInstr::ConstAtom { dst: ValId(1), atom_id: 0 }],
+                SsaTerm::TailCallBif {
+                    mod_atom: 1,
+                    fun_atom: 2,
+                    args: vec![ValId(1), ValId(0)],
+                },
+            )],
+        ),
+        // f() -> ok.   (entry reduction check elided: acyclic call-free leaf)
+        func(
+            2,
+            vec![],
+            1,
+            vec![block(
+                0,
+                vec![],
+                vec![
+                    reds.clone(),
+                    SsaInstr::Line { line: 3 },
+                    SsaInstr::ConstAtom { dst: ValId(0), atom_id: 6 },
+                ],
+                SsaTerm::Return(vec![ValId(0)]),
+            )],
+        ),
+        // f(X, Y) -> Y.
+        func(
+            3,
+            vec![ValId(0), ValId(1)],
+            2,
+            vec![block(
+                0,
+                vec![ValId(0), ValId(1)],
+                vec![reds.clone()],
+                SsaTerm::Return(vec![ValId(1)]),
+            )],
+        ),
+        // f(X) -> erlang:length(X).   (direct BIF tail call: not an F0 builtin, uncovered)
+        func(
+            4,
+            vec![ValId(0)],
+            1,
+            vec![block(
+                0,
+                vec![ValId(0)],
+                vec![reds.clone()],
+                SsaTerm::TailCallBif {
+                    mod_atom: 1,
+                    fun_atom: 4,
+                    args: vec![ValId(0)],
+                },
+            )],
+        ),
+        // func_info raise: error(function_clause).
+        func(
+            5,
+            vec![ValId(0)],
+            2,
+            vec![block(
+                0,
+                vec![ValId(0)],
+                vec![reds.clone(), SsaInstr::ConstAtom { dst: ValId(1), atom_id: 5 }],
+                SsaTerm::Raise {
+                    class: crate::abi::encode_atom(7),
+                    reason: ValId(1),
+                },
+            )],
+        ),
+        // f(X) -> 42 via a jump: block 0 jumps to block 1 (small integer constant).
+        func(
+            6,
+            vec![ValId(0)],
+            3,
+            vec![
+                block(
+                    0,
+                    vec![ValId(0)],
+                    vec![reds.clone(), SsaInstr::ConstSmall { dst: ValId(1), val: 42 }],
+                    SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(1)],
+                    },
+                ),
+                block(
+                    1,
+                    vec![ValId(2)],
+                    vec![SsaInstr::Line { line: 9 }],
+                    SsaTerm::Return(vec![ValId(2)]),
+                ),
+            ],
+        ),
+        // f(X) -> [] with a non-entry reduction check.
+        func(
+            7,
+            vec![ValId(0)],
+            2,
+            vec![block(
+                0,
+                vec![ValId(0)],
+                vec![
+                    SsaInstr::Line { line: 1 },
+                    SsaInstr::RedsCheck { cost: 2 },
+                    SsaInstr::ConstNil { dst: ValId(1) },
+                ],
+                SsaTerm::Return(vec![ValId(1)]),
+            )],
+        ),
+        // module_info(X) as `erlc` shapes it after a `func_info` block was dropped: the entry
+        // jumps to the body block (fall-through, no label), which tail-calls the BIF.
+        func(
+            8,
+            vec![ValId(0)],
+            4,
+            vec![
+                block(
+                    0,
+                    vec![ValId(0)],
+                    vec![reds.clone()],
+                    SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(0)],
+                    },
+                ),
+                block(
+                    1,
+                    vec![ValId(1)],
+                    vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 0 }],
+                    SsaTerm::TailCallBif {
+                        mod_atom: 1,
+                        fun_atom: 2,
+                        args: vec![ValId(3), ValId(1)],
+                    },
+                ),
+            ],
+        ),
+        // f(_, _) -> ok through a parameterless jump.
+        func(
+            9,
+            vec![ValId(0), ValId(1)],
+            4,
+            vec![
+                block(
+                    0,
+                    vec![ValId(0), ValId(1)],
+                    vec![reds.clone()],
+                    SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![],
+                    },
+                ),
+                block(
+                    1,
+                    vec![],
+                    vec![SsaInstr::ConstAtom { dst: ValId(3), atom_id: 6 }],
+                    SsaTerm::Return(vec![ValId(3)]),
+                ),
+            ],
+        ),
+        // A `func_info` raise block reached through an empty block (0 -> 2 -> 1, all laid out
+        // as one fall-through path; the propagation tail is behind a `Jmp` and its barrier).
+        func(
+            10,
+            vec![ValId(0)],
+            4,
+            vec![
+                block(
+                    0,
+                    vec![ValId(0)],
+                    vec![reds.clone()],
+                    SsaTerm::Jump {
+                        target: BlockId(2),
+                        args: vec![],
+                    },
+                ),
+                block(
+                    1,
+                    vec![],
+                    vec![
+                        SsaInstr::Line { line: 7 },
+                        SsaInstr::ConstAtom { dst: ValId(3), atom_id: 5 },
+                    ],
+                    SsaTerm::Raise {
+                        class: 2,
+                        reason: ValId(3),
+                    },
+                ),
+                block(
+                    2,
+                    vec![],
+                    vec![],
+                    SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![],
+                    },
+                ),
+            ],
+        ),
+    ]
+}
+
+/// `erlang:length/1` is a direct BIF but not an F0 builtin.
+const NON_F0_BUILTIN_FN: usize = 4;
+
+fn program() -> LowProgram {
+    let fs = f0_functions();
+    let mut functions = Vec::new();
+    for f in &fs {
+        functions.push(lower_function(f).expect("lower F0 function"));
+    }
+    LowProgram {
+        atom_table: atoms(),
+        functions,
+        exports: vec![],
+        literals: vec![],
+        on_load: vec![],
+        records: vec![],
+    }
+}
+
+fn select(prog: &LowProgram, i: usize, t: Target) -> PhysMachFunction {
+    let nothrow = vec![false; prog.functions.len()];
+    select_function(prog, i, t, &[], &nothrow, false).expect("select F0 function")
+}
+
+#[test]
+fn f0_functions_are_accepted_on_every_target() {
+    let prog = program();
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            let v = linear_check(&prog, i, t, &mf, 0);
+            if i == NON_F0_BUILTIN_FN {
+                assert!(matches!(v, LinearVerdict::Uncovered(_)), "fn {i} on {t:?}: {v:?}");
+                continue;
+            }
+            assert!(v.accepted(), "fn {i} on {t:?}: {v:?}\n{:#?}", mf.ops);
+        }
+    }
+}
+
+#[test]
+fn every_template_is_exercised() {
+    let prog = program();
+    let mut used = [0u32; super::table::FORM_COUNT];
+    let mut absent = [0u32; 2];
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            if let LinearVerdict::Accepted(st) = linear_check(&prog, i, t, &mf, 0) {
+                for k in 0..used.len() {
+                    used[k] += st.uses[k];
+                }
+                absent[0] += st.absent[0];
+                absent[1] += st.absent[1];
+            }
+        }
+    }
+    // Both optional groups are left out somewhere (leaf without probe, elided entry reds).
+    assert!(absent[0] > 0 && absent[1] > 0, "{absent:?}");
+    // `cold_grow` needs a frame beyond the leaf limit (not F0-reachable from these shapes).
+    for k in 0..used.len() {
+        // `cold_grow` needs a frame beyond the leaf limit; `tail_bif_direct` a whitelisted
+        // builtin with a direct key (none in F0 yet).
+        let l = super::table::form_label(k);
+        if l != "cold_grow" && l != "tail_bif_direct" {
+            assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
+        }
+    }
+}
+
+#[test]
+fn outside_the_fragment_is_uncovered() {
+    let mut prog = program();
+    // A self tail call is not in F0.
+    let f = func(
+        0,
+        vec![ValId(0)],
+        1,
+        vec![block(
+            0,
+            vec![ValId(0)],
+            vec![SsaInstr::RedsCheck { cost: 1 }],
+            SsaTerm::TailCallDirect {
+                callee: FuncId(0),
+                args: vec![ValId(0)],
+            },
+        )],
+    );
+    prog.functions[0] = lower_function(&f).unwrap();
+    let mf = select(&prog, 0, Target::LinuxX86_64);
+    assert!(matches!(
+        linear_check(&prog, 0, Target::LinuxX86_64, &mf, 0),
+        LinearVerdict::Uncovered(_)
+    ));
+    // Match-context parameters are outside F0 whatever the code is.
+    let prog = program();
+    let mf = select(&prog, 3, Target::LinuxX86_64);
+    assert!(matches!(
+        linear_check(&prog, 3, Target::LinuxX86_64, &mf, 1),
+        LinearVerdict::Uncovered(_)
+    ));
+}
+
+/// `ops[j]` is a register write whose register is dead afterwards (register liveness over
+/// the op CFG; calls read every argument register, `Ret` the return register): deleting or
+/// changing it is an equivalent mutant.
+fn dead_write(ops: &[MachOp], j: usize, t: Target) -> bool {
+    let ri = crate::mach::reg_info(t);
+    let d = match ops[j] {
+        MachOp::MovRR { dst, .. } | MachOp::MovRI { dst, .. } | MachOp::Load { dst, .. } => dst,
+        _ => return false,
+    };
+    let n = ops.len();
+    let mut label_at = vec![n; 1 + ops.len() * 4];
+    for (i, op) in ops.iter().enumerate() {
+        if let MachOp::Label(l) = op {
+            if (*l as usize) >= label_at.len() {
+                label_at.resize(*l as usize + 1, n);
+            }
+            label_at[*l as usize] = i;
+        }
+    }
+    let bit = |r: u8| if r < 64 { 1u64 << r } else { 0 };
+    let mut args = 0u64;
+    for r in ri.args {
+        args |= bit(*r);
+    }
+    let mut live_in = vec![0u64; n + 1];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for i in (0..n).rev() {
+            let succs: Vec<usize> = match &ops[i] {
+                MachOp::Jmp { label } => vec![label_at[*label as usize]],
+                MachOp::Jcc { label, .. } => vec![i + 1, label_at[*label as usize]],
+                MachOp::Ret | MachOp::TailJmpInd { .. } | MachOp::Trap => vec![],
+                _ => vec![i + 1],
+            };
+            let mut out = 0u64;
+            for s in succs {
+                out |= live_in[s.min(n)];
+            }
+            let (rd, wr) = match *ops.get(i).unwrap() {
+                MachOp::MovRR { dst, src } => (bit(src), bit(dst)),
+                MachOp::MovRI { dst, .. } => (0, bit(dst)),
+                MachOp::Load { dst, base, .. } => (bit(base), bit(dst)),
+                MachOp::Store { src, base, .. } => (bit(src) | bit(base), 0),
+                MachOp::CmpRI { a, .. } => (bit(a), 0),
+                MachOp::TailJmpInd { reg } => (bit(reg) | args, 0),
+                MachOp::Ret => (bit(ri.rets[0]), 0),
+                MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::GrowStack { .. } => {
+                    (args, 0)
+                }
+                _ => (0, 0),
+            };
+            let inn = rd | (out & !wr);
+            if inn != live_in[i] {
+                live_in[i] = inn;
+                changed = true;
+            }
+        }
+    }
+    let after = if j < n { live_in[j + 1] } else { 0 };
+    after & bit(d) == 0
+}
+
+/// Single-op mutants of every accepted F0 function: none may be accepted, except deleting
+/// a dead `Trap` barrier (no effect on any execution).
+#[test]
+fn mutants_are_rejected() {
+    let prog = program();
+    let mut tried = 0;
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            for j in 0..mf.ops.len() {
+                let mut muts: Vec<(&str, PhysMachFunction)> = Vec::new();
+                if !matches!(mf.ops[j], MachOp::Trap | MachOp::Label(_)) && !dead_write(&mf.ops, j, t) {
+                    let mut g = mf.clone();
+                    g.ops = mf.ops[..j].iter().chain(mf.ops[j + 1..].iter()).cloned().collect();
+                    muts.push(("delete", g));
+                }
+                let mut g = mf.clone();
+                let what = match &mut g.ops[j] {
+                    MachOp::MovRI { imm, .. } => {
+                        *imm ^= 0x10;
+                        "movri.imm"
+                    }
+                    MachOp::MovRR { src, .. } => {
+                        *src ^= 1;
+                        "movrr.src"
+                    }
+                    MachOp::Load { off, .. } | MachOp::Store { off, .. } => {
+                        *off += 8;
+                        "mem.off"
+                    }
+                    MachOp::AluRI { imm, .. } => {
+                        *imm += 1;
+                        "aluri.imm"
+                    }
+                    MachOp::Jcc { cond, .. } => {
+                        *cond = negate_cond(*cond);
+                        "jcc.cond"
+                    }
+                    MachOp::CallFunc { func, .. } => {
+                        *func ^= 1;
+                        "callfunc.func"
+                    }
+                    MachOp::CallRt { safepoint, .. } => {
+                        *safepoint ^= 1;
+                        "safepoint"
+                    }
+                    MachOp::FrameExit { frame } | MachOp::FrameEnter { frame } => {
+                        *frame += 16;
+                        "frame"
+                    }
+                    MachOp::CmpRI { imm, .. } => {
+                        *imm ^= 1;
+                        "cmpri.imm"
+                    }
+                    MachOp::TailJmpInd { reg } => {
+                        *reg ^= 1;
+                        "tailjmp.reg"
+                    }
+                    _ => "",
+                };
+                if !what.is_empty() && !dead_write(&mf.ops, j, t) {
+                    muts.push((what, g));
+                }
+                if j + 1 < mf.ops.len()
+                    && !matches!(mf.ops[j], MachOp::Label(_))
+                    && !matches!(mf.ops[j + 1], MachOp::Label(_))
+                    && mf.ops[j] != mf.ops[j + 1]
+                {
+                    let mut g = mf.clone();
+                    g.ops.swap(j, j + 1);
+                    // Two independent data moves commute (equivalent mutant).
+                    let indep = matches!(
+                        (&mf.ops[j], &mf.ops[j + 1]),
+                        (MachOp::MovRI { .. } | MachOp::Store { .. } | MachOp::MovRR { .. }, MachOp::MovRI { .. } | MachOp::Store { .. } | MachOp::MovRR { .. })
+                    );
+                    if !indep && !matches!(mf.ops[j + 1], MachOp::Trap) {
+                        muts.push(("swap", g));
+                    }
+                }
+                for (what, g) in muts {
+                    tried += 1;
+                    let v = linear_check(&prog, i, t, &g, 0);
+                    assert!(
+                        !v.accepted(),
+                        "{what} mutant of op {j} ({:?}) accepted: fn {i} on {t:?}\n{:#?}",
+                        mf.ops[j],
+                        mf.ops
+                    );
+                }
+            }
+        }
+    }
+    assert!(tried > 200, "only {tried} mutants");
+}
+
+fn accepted(prog: &LowProgram, i: usize, t: Target, mf: &PhysMachFunction) -> bool {
+    linear_check(prog, i, t, mf, 0).accepted()
+}
+
+/// Writes outside the allocatable / argument / return / scratch registers are rejected
+/// (AArch64 x30 is the link register of a frameless function).
+#[test]
+fn moves_into_reserved_registers_are_rejected() {
+    let prog = program();
+    let t = Target::LinuxAArch64;
+    let mf = select(&prog, 2, t);
+    assert!(accepted(&prog, 2, t, &mf));
+    let ret = mf.ops.iter().position(|op| *op == MachOp::Ret).unwrap();
+    for r in [30u8, 29, 18, 16] {
+        let mut g = mf.clone();
+        g.ops.insert(ret, MachOp::MovRI { dst: r, imm: 7 });
+        assert!(!accepted(&prog, 2, t, &g), "write to x{r} accepted");
+    }
+}
+
+/// Frames must be call-site aligned, and frameless functions may not call.
+#[test]
+fn frame_shape_is_checked() {
+    let prog = program();
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        assert!(mf.frame_size != 0);
+        let mut g = mf.clone();
+        g.frame_size += 8;
+        for op in g.ops.iter_mut() {
+            if let MachOp::FrameEnter { frame } | MachOp::FrameExit { frame } = op {
+                *frame += 8;
+            }
+        }
+        assert!(
+            matches!(linear_check(&prog, 0, t, &g, 0), LinearVerdict::Mismatch { why: "misaligned frame", .. }),
+            "{t:?}"
+        );
+        let mut h = mf.clone();
+        h.frame_size = 0;
+        h.ops = mf
+            .ops
+            .iter()
+            .filter(|op| !matches!(op, MachOp::FrameEnter { .. } | MachOp::FrameExit { .. }))
+            .cloned()
+            .collect();
+        assert!(!accepted(&prog, 0, t, &h), "frameless call accepted on {t:?}");
+    }
+}
+
+#[test]
+fn rendered_table_lists_every_entry() {
+    let text = super::table::render_table();
+    for k in 0..super::table::FORM_COUNT {
+        assert!(text.contains(super::table::form_label(k)), "{}", super::table::form_label(k));
+    }
+}
+
+/// `F0_BUILTINS` is exactly the Lean `f0Builtins` list, name by name.
+#[test]
+fn f0_builtins_match_the_lean_spec() {
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Spec/F0Builtins.lean"
+    ));
+    let start = text.find("def f0Builtins").expect("f0Builtins definition");
+    let body = &text[start..];
+    let open = body.find('[').expect("list start");
+    let close = body.find(']').expect("list end");
+    let list = &body[open + 1..close];
+    let mut lean: Vec<(String, String, usize)> = Vec::new();
+    for tuple in list.split(')') {
+        let t = tuple.trim().trim_start_matches(',').trim().trim_start_matches('(');
+        if t.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = t.split(',').map(|p| p.trim()).collect();
+        assert_eq!(parts.len(), 3, "tuple {t:?}");
+        lean.push((
+            parts[0].trim_matches('"').into(),
+            parts[1].trim_matches('"').into(),
+            parts[2].parse().expect("arity"),
+        ));
+    }
+    // Reverse check: every tuple literal of the list was collected.
+    assert_eq!(list.matches("(\"").count(), lean.len(), "unparsed tuples in f0Builtins");
+    let rust = super::table::F0_BUILTINS;
+    assert_eq!(lean.len(), rust.len(), "{lean:?} vs {rust:?}");
+    for (i, (m, f, a)) in lean.iter().enumerate() {
+        assert_eq!((m.as_str(), f.as_str(), *a), rust[i], "entry {i}");
+    }
+}
+
+/// `direct_bif::INLINE_BIFS` mirrors the selector's `inline_call` match row by row.
+#[test]
+fn inline_bifs_match_the_selector() {
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mach/inline_bif.rs"));
+    let start = text.find("fn inline_call").expect("inline_call");
+    let body = &text[start..];
+    let end = body.find("\n}\n").expect("end of inline_call");
+    let body = &body[..end];
+    let mut sel: Vec<(String, String, usize)> = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if !line.starts_with("(\"") || !line.contains("=>") {
+            continue;
+        }
+        let pats = &line[..line.find("=>").unwrap()];
+        for pat in pats.split('|') {
+            let t = pat.trim().trim_start_matches('(').trim_end_matches(')');
+            let parts: Vec<&str> = t.split(',').map(|p| p.trim()).collect();
+            assert_eq!(parts.len(), 3, "pattern {t:?}");
+            sel.push((
+                parts[0].trim_matches('"').into(),
+                parts[1].trim_matches('"').into(),
+                parts[2].parse().expect("arity"),
+            ));
+        }
+    }
+    // Reverse check: every tuple literal of the function was collected.
+    assert_eq!(body.matches("(\"").count(), sel.len(), "unparsed patterns in inline_call");
+    let table = crate::abi_names::direct_bif::INLINE_BIFS;
+    assert_eq!(sel.len(), table.len(), "{sel:?}");
+    for (i, (m, f, a)) in sel.iter().enumerate() {
+        assert_eq!((m.as_str(), f.as_str(), *a), table[i], "row {i}");
+    }
+}
+
+/// An unsaved callee-saved register may not be written at all: spilling it to a plain
+/// slot around a collecting call and reloading it would hand the caller a stale root.
+#[test]
+fn unsaved_callee_saved_registers_are_not_spilled_across_calls() {
+    let prog = program();
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        assert!(accepted(&prog, 0, t, &mf));
+        assert_eq!(mf.saved_csr_mask, 0);
+        let csr = crate::mach::csr_regs(t)[0];
+        let sp = crate::mach::reg_info(t).sp;
+        let call = mf
+            .ops
+            .iter()
+            .position(|op| matches!(op, MachOp::CallRt { .. }))
+            .expect("yield call");
+        // The yield fragment: park the CSR in slot 0, call, reload it.
+        let mut g = mf.clone();
+        g.ops.insert(call + 1, MachOp::Load { dst: csr, base: sp, off: 0 });
+        g.ops.insert(call, MachOp::Store { src: csr, base: sp, off: 0 });
+        assert!(!accepted(&prog, 0, t, &g), "CSR spill/reload accepted on {t:?}");
+        // Writing the CSR at all is rejected too.
+        let mut h = mf.clone();
+        h.ops.insert(call, MachOp::MovRR { dst: csr, src: csr });
+        assert!(!accepted(&prog, 0, t, &h), "CSR write accepted on {t:?}");
+    }
+}
