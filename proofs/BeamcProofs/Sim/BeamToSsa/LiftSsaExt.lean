@@ -180,13 +180,8 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
     if (timeoutValue runtime value).isSome then .values [] process
     else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
-  | .test op boxed, args =>
-    match op.eval runtime caller process args with
-    | .values _ next events =>
-      .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events
-    | .failed _ _ _ =>
-      .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] process
-    | .malformed => .malformed
+  -- The same test as `FullSsa.ExtPrim.test`: one definition.
+  | .test op boxed, args => (FullSsa.ExtPrim.test op boxed).eval runtime caller process args
   | _, _ => .malformed
 
 /-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
