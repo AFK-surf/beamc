@@ -21,7 +21,7 @@ theorem noUnboxFirst : opt.unbox.unbox collapsed.p 0#usize collapsed.fx =
     ok (0#u32, collapsed.p, collapsed.fx) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-theorem cleanupCollapsed : opt.rewrite.cleanup_then_schedule inlineMainAfterFn = ok inlineMainAfterFn := by
+theorem cleanupCoreCollapsed : opt.rewrite.cleanup inlineMainAfterFn = ok inlineMainAfterFn := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.Inline

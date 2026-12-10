@@ -6920,6 +6920,256 @@ def opt.wf.check_bs_ctx_no_escape
     else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())
 
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[rust_loop_body]
+def opt.wf.Ctx.want_all_loop.body
+  (vs : Slice ssa.ValId) (t : ssa.ValType) (types : alloc.vec.Vec ssa.ValType)
+  (k : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i := Slice.len vs
+  if k < i
+  then
+    let vi ← Slice.index_usize vs k
+    let value ← lift (UScalar.cast .Usize vi)
+    let i1 := alloc.vec.Vec.len types
+    let ok2 ←
+      if value >= i1
+      then ok false
+      else
+        do
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.ValType) types value
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType vt t
+        if b
+        then ok false
+        else ok ok1
+    let k1 ← k + 1#usize
+    ok (cont (k1, ok2))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[rust_loop]
+def opt.wf.Ctx.want_all_loop
+  (vs : Slice ssa.ValId) (t : ssa.ValType) (types : alloc.vec.Vec ssa.ValType)
+  (k : Std.Usize) (ok1 : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (k1, ok2) => opt.wf.Ctx.want_all_loop.body vs t types k1 ok2)
+    (k, ok1)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.want_all
+  (self : opt.wf.Ctx) (vs : Slice ssa.ValId) (t : ssa.ValType) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let ok1 ← opt.wf.Ctx.want_all_loop vs t self.f.val_types 0#usize true
+  if ok1
+  then ok (core.result.Result.Ok ())
+  else
+    let ce ← opt.wf.err (toStr "operand list type mismatch") self.fid
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::terms]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.terms
+  (self : opt.wf.Ctx) (dsts : Slice ssa.ValId) (n : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i := Slice.len dsts
+  if i != n
+  then
+    let ce ← opt.wf.err (toStr "Prim result count mismatch") self.fid
+    ok (core.result.Result.Err ce)
+  else opt.wf.Ctx.want_all self dsts ssa.ValType.Term
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::ty]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.ty
+  (self : opt.wf.Ctx) (v : ssa.ValId) :
+  Result (core.result.Result ssa.ValType CompileError)
+  := do
+  let i ← lift (UScalar.cast .Usize v)
+  let i1 := alloc.vec.Vec.len self.f.val_types
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .Usize v)
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+        self.f.val_types i2
+    ok (core.result.Result.Ok vt)
+  else
+    let ce ← opt.wf.err (toStr "value id out of range") self.fid
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::one_truth]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.one_truth
+  (self : opt.wf.Ctx) (dsts : Slice ssa.ValId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i := Slice.len dsts
+  if i != 1#usize
+  then
+    let ce ← opt.wf.err (toStr "Prim result count mismatch") self.fid
+    ok (core.result.Result.Err ce)
+  else
+    let vi ← Slice.index_usize dsts 0#usize
+    let r ← opt.wf.Ctx.ty self vi
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Bool
+      if b
+      then
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType val ssa.ValType.Term
+        if b1
+        then
+          let ce ←
+            opt.wf.err (toStr "comparison result must be Bool or Term")
+              self.fid
+          ok (core.result.Result.Err ce)
+        else ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Ok ())
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::guard_result]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.guard_result
+  (self : opt.wf.Ctx) (dsts : Slice ssa.ValId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let b ← core.slice.Slice.is_empty dsts
+  if b
+  then ok (core.result.Result.Ok ())
+  else opt.wf.Ctx.one_truth self dsts
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_type]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.want_type
+  (self : opt.wf.Ctx) (v : ssa.ValId) (t : ssa.ValType) (message : Str) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let r ← opt.wf.Ctx.ty self v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq val t
+    if b
+    then ok (core.result.Result.Ok ())
+    else let ce ← opt.wf.err message self.fid
+         ok (core.result.Result.Err ce)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::one_result]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.one_result
+  (self : opt.wf.Ctx) (dsts : Slice ssa.ValId) (t : ssa.ValType) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i := Slice.len dsts
+  if i != 1#usize
+  then
+    let ce ← opt.wf.err (toStr "Prim result count mismatch") self.fid
+    ok (core.result.Result.Err ce)
+  else
+    let vi ← Slice.index_usize dsts 0#usize
+    opt.wf.Ctx.want_type self vi t (toStr "Prim result type mismatch")
+
+/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::prim_results]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.Ctx.prim_results
+  (self : opt.wf.Ctx) (op : ssa.PrimOp) (dsts : Slice ssa.ValId)
+  (args : Slice ssa.ValId) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.IsFunctionArity => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.TestArity _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.IsTaggedTuple _ _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.IsNativeRecord _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.IsRecordAccessible => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.Cmp _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.HasMapFields => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.TupleSetElement _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.UpdateRecord _ _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.MapGetElements =>
+    let b ← core.slice.Slice.is_empty args
+    if b
+    then
+      let ce ←
+        opt.wf.err (toStr "MapGetElements without a map operand") self.fid
+      ok (core.result.Result.Err ce)
+    else
+      let i := Slice.len args
+      let i1 ← i - 1#usize
+      opt.wf.Ctx.terms self dsts i1
+  | ssa.PrimOp.MapPutAssoc => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.MapPutExact => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.PutRecord _ _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.GetRecordElements keys =>
+    let i := alloc.vec.Vec.len keys
+    opt.wf.Ctx.terms self dsts i
+  | ssa.PrimOp.GetRecordField _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.GetException => opt.wf.Ctx.terms self dsts 3#usize
+  | ssa.PrimOp.CatchValue => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.BuildStacktrace => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.RawRaise => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.ReRaise => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.Raise _ => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.FloatFromTerm => opt.wf.Ctx.one_result self dsts ssa.ValType.F64
+  | ssa.PrimOp.FloatUnbox => opt.wf.Ctx.one_result self dsts ssa.ValType.F64
+  | ssa.PrimOp.FloatBox => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.FloatArith _ => opt.wf.Ctx.one_result self dsts ssa.ValType.F64
+  | ssa.PrimOp.FloatArithUnchecked _ =>
+    opt.wf.Ctx.one_result self dsts ssa.ValType.F64
+  | ssa.PrimOp.FloatCmp _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.FloatTrunc _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.IntBitOp _ => opt.wf.Ctx.one_result self dsts ssa.ValType.I64
+  | ssa.PrimOp.Bif _ _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.CheckTimeout => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.RecvNext => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.RecvTimeout => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.RecvMarkerReserve => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.RecvMarkerBind => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.RecvMarkerUse => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.RecvMarkerClear => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.BsStartMatch => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.BsGetPosition => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.BsSetPosition => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.BsGetTail => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.BsTestTail _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.BsTestUnit _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.BsEnsureExactly _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.BsMatchString _ _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.BsEqual _ _ => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.BsGet _ _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.BsSkip _ _ _ => opt.wf.Ctx.terms self dsts 0#usize
+  | ssa.PrimOp.BsInitWritable => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.BsCreateBin _ _ => opt.wf.Ctx.terms self dsts 1#usize
+  | ssa.PrimOp.NifStart =>
+    let b ← core.slice.Slice.is_empty args
+    if b
+    then opt.wf.Ctx.terms self dsts 0#usize
+    else opt.wf.Ctx.one_truth self dsts
+
 /-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::int_like]:
     Source: 'crates/beamc-core/src/opt/wf.rs' -/
 def opt.wf.Ctx.int_like
@@ -7058,63 +7308,6 @@ def opt.wf.Ctx.side_target
           self.fid
       ok (core.result.Result.Err ce)
 
-/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/wf.rs' -/
-@[rust_loop_body]
-def opt.wf.Ctx.want_all_loop.body
-  (vs : Slice ssa.ValId) (t : ssa.ValType) (types : alloc.vec.Vec ssa.ValType)
-  (k : Std.Usize) (ok1 : Bool) :
-  Result (ControlFlow (Std.Usize × Bool) Bool)
-  := do
-  let i := Slice.len vs
-  if k < i
-  then
-    let vi ← Slice.index_usize vs k
-    let value ← lift (UScalar.cast .Usize vi)
-    let i1 := alloc.vec.Vec.len types
-    let ok2 ←
-      if value >= i1
-      then ok false
-      else
-        do
-        let vt ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.ValType) types value
-        let b ←
-          core.cmp.PartialEq.ne.trait_default
-            ssa.ValType.Insts.CoreCmpPartialEqValType vt t
-        if b
-        then ok false
-        else ok ok1
-    let k1 ← k + 1#usize
-    ok (cont (k1, ok2))
-  else ok (done ok1)
-
-/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]: loop 0:
-    Source: 'crates/beamc-core/src/opt/wf.rs' -/
-@[rust_loop]
-def opt.wf.Ctx.want_all_loop
-  (vs : Slice ssa.ValId) (t : ssa.ValType) (types : alloc.vec.Vec ssa.ValType)
-  (k : Std.Usize) (ok1 : Bool) :
-  Result Bool
-  := do
-  loop
-    (fun (k1, ok2) => opt.wf.Ctx.want_all_loop.body vs t types k1 ok2)
-    (k, ok1)
-
-/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_all]:
-    Source: 'crates/beamc-core/src/opt/wf.rs' -/
-def opt.wf.Ctx.want_all
-  (self : opt.wf.Ctx) (vs : Slice ssa.ValId) (t : ssa.ValType) :
-  Result (core.result.Result Unit CompileError)
-  := do
-  let ok1 ← opt.wf.Ctx.want_all_loop vs t self.f.val_types 0#usize true
-  if ok1
-  then ok (core.result.Result.Ok ())
-  else
-    let ce ← opt.wf.err (toStr "operand list type mismatch") self.fid
-    ok (core.result.Result.Err ce)
-
 /-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_value_ids]: loop body 0:
     Source: 'crates/beamc-core/src/opt/wf.rs' -/
 @[rust_loop_body]
@@ -7161,44 +7354,6 @@ def opt.wf.Ctx.want_value_ids
   else
     let ce ← opt.wf.err (toStr "value id out of range") self.fid
     ok (core.result.Result.Err ce)
-
-/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::ty]:
-    Source: 'crates/beamc-core/src/opt/wf.rs' -/
-def opt.wf.Ctx.ty
-  (self : opt.wf.Ctx) (v : ssa.ValId) :
-  Result (core.result.Result ssa.ValType CompileError)
-  := do
-  let i ← lift (UScalar.cast .Usize v)
-  let i1 := alloc.vec.Vec.len self.f.val_types
-  if i < i1
-  then
-    let i2 ← lift (UScalar.cast .Usize v)
-    let vt ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
-        self.f.val_types i2
-    ok (core.result.Result.Ok vt)
-  else
-    let ce ← opt.wf.err (toStr "value id out of range") self.fid
-    ok (core.result.Result.Err ce)
-
-/-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_type]:
-    Source: 'crates/beamc-core/src/opt/wf.rs' -/
-def opt.wf.Ctx.want_type
-  (self : opt.wf.Ctx) (v : ssa.ValId) (t : ssa.ValType) (message : Str) :
-  Result (core.result.Result Unit CompileError)
-  := do
-  let r ← opt.wf.Ctx.ty self v
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq val t
-    if b
-    then ok (core.result.Result.Ok ())
-    else let ce ← opt.wf.err message self.fid
-         ok (core.result.Result.Err ce)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Unit (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::opt::wf::{beamc_core::opt::wf::Ctx<'a>}::want_types]: loop body 0:
     Source: 'crates/beamc-core/src/opt/wf.rs' -/
@@ -7979,113 +8134,333 @@ def opt.wf.Ctx.instr
         | core.ops.control_flow.ControlFlow.Continue _ =>
           match op with
           | ssa.PrimOp.TypeTest _ =>
-            let i1 := alloc.vec.Vec.len dsts
-            if i1 = 1#usize
-            then
-              let vi ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  ssa.ValId) dsts 0#usize
-              let r2 ← opt.wf.Ctx.ty self vi
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val =>
-                let b ←
-                  core.cmp.PartialEq.ne.trait_default
-                    ssa.ValType.Insts.CoreCmpPartialEqValType val
-                    ssa.ValType.Bool
-                if b
-                then
-                  let b1 ←
-                    core.cmp.PartialEq.ne.trait_default
-                      ssa.ValType.Insts.CoreCmpPartialEqValType val
-                      ssa.ValType.Term
-                  if b1
-                  then
-                    let ce ←
-                      opt.wf.err (toStr
-                        "comparison result must be Bool or Term") self.fid
-                    ok (core.result.Result.Err ce)
-                  else ok (core.result.Result.Ok ())
-                else ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
-            else ok (core.result.Result.Ok ())
-          | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.IsRecordAccessible => ok (core.result.Result.Ok ())
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.IsFunctionArity =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.IsFunctionArity s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.TestArity _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.IsTaggedTuple _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.IsNativeRecord _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.IsRecordAccessible =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.IsRecordAccessible s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.Cmp _ =>
-            let i1 := alloc.vec.Vec.len dsts
-            if i1 = 1#usize
-            then
-              let vi ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  ssa.ValId) dsts 0#usize
-              let r2 ← opt.wf.Ctx.ty self vi
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val =>
-                let b ←
-                  core.cmp.PartialEq.ne.trait_default
-                    ssa.ValType.Insts.CoreCmpPartialEqValType val
-                    ssa.ValType.Bool
-                if b
-                then
-                  let b1 ←
-                    core.cmp.PartialEq.ne.trait_default
-                      ssa.ValType.Insts.CoreCmpPartialEqValType val
-                      ssa.ValType.Term
-                  if b1
-                  then
-                    let ce ←
-                      opt.wf.err (toStr
-                        "comparison result must be Bool or Term") self.fid
-                    ok (core.result.Result.Err ce)
-                  else ok (core.result.Result.Ok ())
-                else ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
-            else ok (core.result.Result.Ok ())
-          | ssa.PrimOp.HasMapFields => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.MapGetElements => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.MapPutAssoc => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.MapPutExact => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.GetException => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok ())
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.HasMapFields =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.HasMapFields s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.TupleSetElement _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.UpdateRecord _ _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.MapGetElements =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.MapGetElements s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.MapPutAssoc =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.MapPutAssoc s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.MapPutExact =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.MapPutExact s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.PutRecord _ _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.GetRecordElements _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.GetRecordField _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.GetException =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.GetException s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.CatchValue =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.CatchValue s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BuildStacktrace =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.BuildStacktrace s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RawRaise =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.RawRaise s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.ReRaise =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.ReRaise s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.Raise _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatFromTerm =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.FloatFromTerm s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatUnbox =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.FloatUnbox s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.FloatBox =>
-            let i1 := alloc.vec.Vec.len dsts
-            if i1 = 1#usize
-            then
-              let vi ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  ssa.ValId) dsts 0#usize
-              let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
-            else ok (core.result.Result.Ok ())
-          | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok ())
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.FloatBox s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatArith _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatArithUnchecked _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatCmp _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatTrunc _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.IntBitOp bop =>
             let b := core.option.Option.is_some fail1
             if b
@@ -8232,7 +8607,17 @@ def opt.wf.Ctx.instr
                     Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.Bif ib _ _ =>
             match ib with
-            | ssa.InlineBif.Element => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Element =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.InlineBif.TupleSize =>
               let i1 := alloc.vec.Vec.len dsts
               if i1 != 1#usize
@@ -8253,8 +8638,28 @@ def opt.wf.Ctx.instr
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame CompileError) residual
-            | ssa.InlineBif.Hd => ok (core.result.Result.Ok ())
-            | ssa.InlineBif.Tl => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Hd =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.Tl =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.InlineBif.ByteSize =>
               let i1 := alloc.vec.Vec.len dsts
               if i1 != 1#usize
@@ -8315,9 +8720,39 @@ def opt.wf.Ctx.instr
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame CompileError) residual
-            | ssa.InlineBif.Trunc => ok (core.result.Result.Ok ())
-            | ssa.InlineBif.Rem => ok (core.result.Result.Ok ())
-            | ssa.InlineBif.Div => ok (core.result.Result.Ok ())
+            | ssa.InlineBif.Trunc =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.Rem =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.InlineBif.Div =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.InlineBif.Band =>
               let i1 := alloc.vec.Vec.len dsts
               if i1 != 1#usize
@@ -8522,43 +8957,258 @@ def opt.wf.Ctx.instr
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame CompileError) residual
-          | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok ())
+          | ssa.PrimOp.CheckTimeout =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.CheckTimeout s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RecvNext =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.RecvNext s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RecvTimeout =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.RecvTimeout s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RecvMarkerReserve =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerReserve s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RecvMarkerBind =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerBind s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RecvMarkerUse =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerUse s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.RecvMarkerClear =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerClear s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsStartMatch =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.BsStartMatch s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsGetPosition =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.BsGetPosition s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsSetPosition =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.BsSetPosition s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsGetTail =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.BsGetTail s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsTestTail _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsTestUnit _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsEnsureExactly _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsMatchString _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsEqual _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.BsGet _ _ _ =>
-            let i1 := alloc.vec.Vec.len dsts
-            if i1 = 1#usize
-            then
-              let vi ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  ssa.ValId) dsts 0#usize
-              let r2 ← opt.wf.Ctx.want self vi ssa.ValType.Term
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
-            else ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok ())
-          | ssa.PrimOp.NifStart => ok (core.result.Result.Ok ())
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsSkip _ _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsInitWritable =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ←
+              opt.wf.Ctx.prim_results self ssa.PrimOp.BsInitWritable s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.BsCreateBin _ _ =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.NifStart =>
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args
+            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.NifStart s2 s3
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
@@ -9271,113 +9921,336 @@ def opt.wf.Ctx.instr
           | core.ops.control_flow.ControlFlow.Continue _ =>
             match op with
             | ssa.PrimOp.TypeTest _ =>
-              let i1 := alloc.vec.Vec.len dsts
-              if i1 = 1#usize
-              then
-                let vi ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    ssa.ValId) dsts 0#usize
-                let r3 ← opt.wf.Ctx.ty self vi
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue val =>
-                  let b ←
-                    core.cmp.PartialEq.ne.trait_default
-                      ssa.ValType.Insts.CoreCmpPartialEqValType val
-                      ssa.ValType.Bool
-                  if b
-                  then
-                    let b1 ←
-                      core.cmp.PartialEq.ne.trait_default
-                        ssa.ValType.Insts.CoreCmpPartialEqValType val
-                        ssa.ValType.Term
-                    if b1
-                    then
-                      let ce ←
-                        opt.wf.err (toStr
-                          "comparison result must be Bool or Term") self.fid
-                      ok (core.result.Result.Err ce)
-                    else ok (core.result.Result.Ok ())
-                  else ok (core.result.Result.Ok ())
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame CompileError) residual
-              else ok (core.result.Result.Ok ())
-            | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.IsRecordAccessible => ok (core.result.Result.Ok ())
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.IsFunctionArity =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.IsFunctionArity s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.TestArity _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.IsTaggedTuple _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.IsNativeRecord _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.IsRecordAccessible =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.IsRecordAccessible s2
+                  s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.Cmp _ =>
-              let i1 := alloc.vec.Vec.len dsts
-              if i1 = 1#usize
-              then
-                let vi ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    ssa.ValId) dsts 0#usize
-                let r3 ← opt.wf.Ctx.ty self vi
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue val =>
-                  let b ←
-                    core.cmp.PartialEq.ne.trait_default
-                      ssa.ValType.Insts.CoreCmpPartialEqValType val
-                      ssa.ValType.Bool
-                  if b
-                  then
-                    let b1 ←
-                      core.cmp.PartialEq.ne.trait_default
-                        ssa.ValType.Insts.CoreCmpPartialEqValType val
-                        ssa.ValType.Term
-                    if b1
-                    then
-                      let ce ←
-                        opt.wf.err (toStr
-                          "comparison result must be Bool or Term") self.fid
-                      ok (core.result.Result.Err ce)
-                    else ok (core.result.Result.Ok ())
-                  else ok (core.result.Result.Ok ())
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame CompileError) residual
-              else ok (core.result.Result.Ok ())
-            | ssa.PrimOp.HasMapFields => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.MapGetElements => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.MapPutAssoc => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.MapPutExact => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.GetException => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok ())
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.HasMapFields =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.HasMapFields s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.TupleSetElement _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.UpdateRecord _ _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.MapGetElements =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.MapGetElements s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.MapPutAssoc =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.MapPutAssoc s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.MapPutExact =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.MapPutExact s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.PutRecord _ _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.GetRecordElements _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.GetRecordField _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.GetException =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.GetException s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.CatchValue =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.CatchValue s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BuildStacktrace =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.BuildStacktrace s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RawRaise =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self ssa.PrimOp.RawRaise s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.ReRaise =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self ssa.PrimOp.ReRaise s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.Raise _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatFromTerm =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.FloatFromTerm s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatUnbox =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.FloatUnbox s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.FloatBox =>
-              let i1 := alloc.vec.Vec.len dsts
-              if i1 = 1#usize
-              then
-                let vi ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    ssa.ValId) dsts 0#usize
-                let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue _ =>
-                  ok (core.result.Result.Ok ())
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame CompileError) residual
-              else ok (core.result.Result.Ok ())
-            | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok ())
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self ssa.PrimOp.FloatBox s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatArith _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatArithUnchecked _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatCmp _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatTrunc _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.IntBitOp bop =>
               let b := core.option.Option.is_some fail1
               if b
@@ -9535,7 +10408,17 @@ def opt.wf.Ctx.instr
                       Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.Bif ib _ _ =>
               match ib with
-              | ssa.InlineBif.Element => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Element =>
+                let s2 := alloc.vec.Vec.deref dsts
+                let s3 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
               | ssa.InlineBif.TupleSize =>
                 let i1 := alloc.vec.Vec.len dsts
                 if i1 != 1#usize
@@ -9556,8 +10439,28 @@ def opt.wf.Ctx.instr
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame CompileError) residual
-              | ssa.InlineBif.Hd => ok (core.result.Result.Ok ())
-              | ssa.InlineBif.Tl => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Hd =>
+                let s2 := alloc.vec.Vec.deref dsts
+                let s3 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.Tl =>
+                let s2 := alloc.vec.Vec.deref dsts
+                let s3 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
               | ssa.InlineBif.ByteSize =>
                 let i1 := alloc.vec.Vec.len dsts
                 if i1 != 1#usize
@@ -9618,9 +10521,39 @@ def opt.wf.Ctx.instr
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame CompileError) residual
-              | ssa.InlineBif.Trunc => ok (core.result.Result.Ok ())
-              | ssa.InlineBif.Rem => ok (core.result.Result.Ok ())
-              | ssa.InlineBif.Div => ok (core.result.Result.Ok ())
+              | ssa.InlineBif.Trunc =>
+                let s2 := alloc.vec.Vec.deref dsts
+                let s3 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.Rem =>
+                let s2 := alloc.vec.Vec.deref dsts
+                let s3 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | ssa.InlineBif.Div =>
+                let s2 := alloc.vec.Vec.deref dsts
+                let s3 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
               | ssa.InlineBif.Band =>
                 let i1 := alloc.vec.Vec.len dsts
                 if i1 != 1#usize
@@ -9837,43 +10770,259 @@ def opt.wf.Ctx.instr
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame CompileError) residual
-            | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok ())
+            | ssa.PrimOp.CheckTimeout =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.CheckTimeout s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RecvNext =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self ssa.PrimOp.RecvNext s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RecvTimeout =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.RecvTimeout s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RecvMarkerReserve =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerReserve s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RecvMarkerBind =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerBind s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RecvMarkerUse =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerUse s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.RecvMarkerClear =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.RecvMarkerClear s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsStartMatch =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.BsStartMatch s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsGetPosition =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.BsGetPosition s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsSetPosition =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.BsSetPosition s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsGetTail =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.BsGetTail s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsTestTail _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsTestUnit _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsEnsureExactly _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsMatchString _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsEqual _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.BsGet _ _ _ =>
-              let i1 := alloc.vec.Vec.len dsts
-              if i1 = 1#usize
-              then
-                let vi ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    ssa.ValId) dsts 0#usize
-                let r3 ← opt.wf.Ctx.want self vi ssa.ValType.Term
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue _ =>
-                  ok (core.result.Result.Ok ())
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame CompileError) residual
-              else ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok ())
-            | ssa.PrimOp.NifStart => ok (core.result.Result.Ok ())
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsSkip _ _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsInitWritable =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ←
+                opt.wf.Ctx.prim_results self ssa.PrimOp.BsInitWritable s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.BsCreateBin _ _ =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.NifStart =>
+              let s2 := alloc.vec.Vec.deref dsts
+              let s3 := alloc.vec.Vec.deref args
+              let r3 ← opt.wf.Ctx.prim_results self ssa.PrimOp.NifStart s2 s3
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame CompileError) residual
@@ -10534,6 +11683,207 @@ def opt.wf.boxed_export
     ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq sf.conv ssa.CallConv.Boxed
   else ok false
 
+/-- [beamc_core::opt::wf::atoms_below]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.atoms_below
+  (mod_atom : Std.U32) (fun_atom : Std.U32) (n : Std.Usize) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize mod_atom)
+  if i < n
+  then let i1 ← lift (UScalar.cast .Usize fun_atom)
+       ok (i1 < n)
+  else ok false
+
+/-- [beamc_core::opt::wf::term_atoms_below]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.term_atoms_below
+  (t : ssa.SsaTerm) (n : Std.Usize) : Result Bool := do
+  match t with
+  | ssa.SsaTerm.Return _ => ok true
+  | ssa.SsaTerm.Jump _ _ => ok true
+  | ssa.SsaTerm.Branch _ _ _ _ _ => ok true
+  | ssa.SsaTerm.TailCallDirect _ _ => ok true
+  | ssa.SsaTerm.Raise _ _ => ok true
+  | ssa.SsaTerm.Unreachable => ok true
+  | ssa.SsaTerm.Switch _ _ _ _ _ => ok true
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok true
+  | ssa.SsaTerm.TailCallFun _ _ => ok true
+  | ssa.SsaTerm.TailCallBif mod_atom fun_atom _ =>
+    opt.wf.atoms_below mod_atom fun_atom n
+
+/-- [beamc_core::opt::wf::instr_atoms_below]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.instr_atoms_below
+  (i : ssa.SsaInstr) (n : Std.Usize) : Result Bool := do
+  match i with
+  | ssa.SsaInstr.ConstSmall _ _ => ok true
+  | ssa.SsaInstr.ConstAtom _ _ => ok true
+  | ssa.SsaInstr.ConstNil _ => ok true
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok true
+  | ssa.SsaInstr.BoxI64 _ _ => ok true
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok true
+  | ssa.SsaInstr.Add _ _ _ _ => ok true
+  | ssa.SsaInstr.Sub _ _ _ _ => ok true
+  | ssa.SsaInstr.Mul _ _ _ _ => ok true
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok true
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok true
+  | ssa.SsaInstr.CmpEq _ _ _ => ok true
+  | ssa.SsaInstr.CmpLt _ _ _ => ok true
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok true
+  | ssa.SsaInstr.TupleGet _ _ _ => ok true
+  | ssa.SsaInstr.MakeCons _ _ _ => ok true
+  | ssa.SsaInstr.ConsHead _ _ => ok true
+  | ssa.SsaInstr.ConsTail _ _ => ok true
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok true
+  | ssa.SsaInstr.CallBif _ mod_atom fun_atom _ _ =>
+    opt.wf.atoms_below mod_atom fun_atom n
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
+  | ssa.SsaInstr.Send _ _ _ _ => ok true
+  | ssa.SsaInstr.RecvPeek _ _ => ok true
+  | ssa.SsaInstr.RecvWait _ _ => ok true
+  | ssa.SsaInstr.RecvRemove => ok true
+  | ssa.SsaInstr.RedsCheck _ => ok true
+  | ssa.SsaInstr.HeapCheck _ => ok true
+  | ssa.SsaInstr.Line _ => ok true
+  | ssa.SsaInstr.ConstLiteral _ _ => ok true
+  | ssa.SsaInstr.MakeFun _ _ _ => ok true
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok true
+  | ssa.SsaInstr.Prim _ po _ _ =>
+    match po with
+    | ssa.PrimOp.TypeTest _ => ok true
+    | ssa.PrimOp.IsFunctionArity => ok true
+    | ssa.PrimOp.TestArity _ => ok true
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok true
+    | ssa.PrimOp.IsNativeRecord _ => ok true
+    | ssa.PrimOp.IsRecordAccessible => ok true
+    | ssa.PrimOp.Cmp _ => ok true
+    | ssa.PrimOp.HasMapFields => ok true
+    | ssa.PrimOp.TupleSetElement _ => ok true
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok true
+    | ssa.PrimOp.MapGetElements => ok true
+    | ssa.PrimOp.MapPutAssoc => ok true
+    | ssa.PrimOp.MapPutExact => ok true
+    | ssa.PrimOp.PutRecord _ _ _ => ok true
+    | ssa.PrimOp.GetRecordElements _ => ok true
+    | ssa.PrimOp.GetRecordField _ _ => ok true
+    | ssa.PrimOp.GetException => ok true
+    | ssa.PrimOp.CatchValue => ok true
+    | ssa.PrimOp.BuildStacktrace => ok true
+    | ssa.PrimOp.RawRaise => ok true
+    | ssa.PrimOp.ReRaise => ok true
+    | ssa.PrimOp.Raise _ => ok true
+    | ssa.PrimOp.FloatFromTerm => ok true
+    | ssa.PrimOp.FloatUnbox => ok true
+    | ssa.PrimOp.FloatBox => ok true
+    | ssa.PrimOp.FloatArith _ => ok true
+    | ssa.PrimOp.FloatArithUnchecked _ => ok true
+    | ssa.PrimOp.FloatCmp _ => ok true
+    | ssa.PrimOp.FloatTrunc _ _ => ok true
+    | ssa.PrimOp.IntBitOp _ => ok true
+    | ssa.PrimOp.Bif _ mod_atom fun_atom =>
+      opt.wf.atoms_below mod_atom fun_atom n
+    | ssa.PrimOp.CheckTimeout => ok true
+    | ssa.PrimOp.RecvNext => ok true
+    | ssa.PrimOp.RecvTimeout => ok true
+    | ssa.PrimOp.RecvMarkerReserve => ok true
+    | ssa.PrimOp.RecvMarkerBind => ok true
+    | ssa.PrimOp.RecvMarkerUse => ok true
+    | ssa.PrimOp.RecvMarkerClear => ok true
+    | ssa.PrimOp.BsStartMatch => ok true
+    | ssa.PrimOp.BsGetPosition => ok true
+    | ssa.PrimOp.BsSetPosition => ok true
+    | ssa.PrimOp.BsGetTail => ok true
+    | ssa.PrimOp.BsTestTail _ => ok true
+    | ssa.PrimOp.BsTestUnit _ => ok true
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok true
+    | ssa.PrimOp.BsEnsureExactly _ => ok true
+    | ssa.PrimOp.BsMatchString _ _ => ok true
+    | ssa.PrimOp.BsEqual _ _ => ok true
+    | ssa.PrimOp.BsGet _ _ _ => ok true
+    | ssa.PrimOp.BsSkip _ _ _ => ok true
+    | ssa.PrimOp.BsInitWritable => ok true
+    | ssa.PrimOp.BsCreateBin _ _ => ok true
+    | ssa.PrimOp.NifStart => ok true
+
+/-- [beamc_core::opt::wf::block_atoms_below]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[rust_loop_body]
+def opt.wf.block_atoms_below_loop.body
+  (v : alloc.vec.Vec ssa.SsaInstr) (n : Std.Usize) (ok1 : Bool) (k : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len v
+    if k < i
+    then
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) v k
+      let ok2 ← opt.wf.instr_atoms_below si n
+      let k1 ← k + 1#usize
+      ok (cont (ok2, k1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt::wf::block_atoms_below]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[rust_loop]
+def opt.wf.block_atoms_below_loop
+  (v : alloc.vec.Vec ssa.SsaInstr) (n : Std.Usize) (ok1 : Bool) (k : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => opt.wf.block_atoms_below_loop.body v n ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::opt::wf::block_atoms_below]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+def opt.wf.block_atoms_below
+  (b : ssa.SsaBlock) (n : Std.Usize) : Result Bool := do
+  let ok1 ← opt.wf.term_atoms_below b.term n
+  opt.wf.block_atoms_below_loop b.instrs n ok1 0#usize
+
+/-- [beamc_core::opt::wf::function_atoms_below]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[rust_loop_body]
+def opt.wf.function_atoms_below_loop.body
+  (f : ssa.SsaFunction) (n : Std.Usize) (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len f.blocks
+    if b < i
+    then
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks b
+      let ok2 ← opt.wf.block_atoms_below sb n
+      let b1 ← b + 1#usize
+      ok (cont (ok2, b1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt::wf::function_atoms_below]: loop 0:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[rust_loop]
+def opt.wf.function_atoms_below_loop
+  (f : ssa.SsaFunction) (n : Std.Usize) (ok1 : Bool) (b : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, b1) => opt.wf.function_atoms_below_loop.body f n ok2 b1)
+    (ok1, b)
+
+/-- [beamc_core::opt::wf::function_atoms_below]:
+    Source: 'crates/beamc-core/src/opt/wf.rs' -/
+@[reducible]
+def opt.wf.function_atoms_below
+  (f : ssa.SsaFunction) (n : Std.Usize) : Result Bool := do
+  opt.wf.function_atoms_below_loop f n true 0#usize
+
 /-- [beamc_core::opt::wf::check_program_globals]: loop body 0:
     Source: 'crates/beamc-core/src/opt/wf.rs'
     Visibility: public -/
@@ -10632,6 +11982,42 @@ def opt.wf.check_program_globals_loop1
     (fun e1 => opt.wf.check_program_globals_loop1.body v v1 v2 v3 v4 v5 e1)
     e
 
+/-- [beamc_core::opt::wf::check_program_globals]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/wf.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.wf.check_program_globals_loop2.body
+  (v : alloc.vec.Vec ssa.SsaFunction) (n : Std.Usize) (g : Std.Usize) :
+  Result (ControlFlow Std.Usize (core.result.Result Unit CompileError))
+  := do
+  let i := alloc.vec.Vec.len v
+  if g < i
+  then
+    let sf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v g
+    let b ← opt.wf.function_atoms_below sf n
+    if b
+    then let g1 ← g + 1#usize
+         ok (cont g1)
+    else
+      let i1 ← lift (UScalar.cast .U32 g)
+      let ce ← opt.wf.err (toStr "BIF atom index out of range") i1
+      ok (done (core.result.Result.Err ce))
+  else ok (done (core.result.Result.Ok ()))
+
+/-- [beamc_core::opt::wf::check_program_globals]: loop 2:
+    Source: 'crates/beamc-core/src/opt/wf.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.wf.check_program_globals_loop2
+  (v : alloc.vec.Vec ssa.SsaFunction) (n : Std.Usize) (g : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  loop
+    (fun g1 => opt.wf.check_program_globals_loop2.body v n g1)
+    g
+
 /-- [beamc_core::opt::wf::check_program_globals]:
     Source: 'crates/beamc-core/src/opt/wf.rs'
     Visibility: public -/
@@ -10665,7 +12051,9 @@ def opt.wf.check_program_globals
         let ce ←
           opt.wf.err (toStr "exported function must use the Boxed ABI") fid
         ok (core.result.Result.Err ce)
-    else ok (core.result.Result.Ok ())
+    else
+      let n := alloc.vec.Vec.len v
+      opt.wf.check_program_globals_loop2 v1 n 0#usize
 
 /-- [beamc_core::opt::wf::check_program]: loop body 0:
     Source: 'crates/beamc-core/src/opt/wf.rs'
@@ -10736,7 +12124,13 @@ def opt.OptStats.Insts.CoreDefaultDefault.default : Result opt.OptStats := do
       bs_starts_hoisted := (core.default.DefaultU32.default),
       spec_returns := (core.default.DefaultU32.default),
       boxes_sunk := (core.default.DefaultU32.default),
-      fell_back := b
+      fell_back := b,
+      opt_verify_on := b,
+      opt_verify_validated := (core.default.DefaultU32.default),
+      opt_verify_rejected := (core.default.DefaultU32.default),
+      opt_verify_reject_fn := (core.default.DefaultU32.default),
+      opt_verify_reject_pass := (core.default.DefaultU8.default),
+      opt_verify_reject_code := (core.default.DefaultU8.default)
     }
 
 /-- [beamc_core::opt::opt_end_round_skipping]: loop body 0:
@@ -10765,10 +12159,10 @@ def opt.opt_end_round_skipping_loop.body
       then ok (sp, f, os, v1, bs, «given»)
       else
         do
-        let (o, sp2, f2) ← opt.specret.spec_return sp f s.worker
-        let (os2, v3, bs2, v4) ←
+        let (o, sp2, f2, os2) ← opt.specret.spec_return sp f s.worker os
+        let (os3, v3, bs2, v4) ←
           match o with
-          | none => ok (os, v1, bs, «given»)
+          | none => ok (os2, v1, bs, «given»)
           | some si =>
             do
             let o1 ←
@@ -10776,10 +12170,10 @@ def opt.opt_end_round_skipping_loop.body
                 Std.U32) v1 s.worker
             let v5 ← alloc.vec.Vec.push v1 o1
             let (_, bs3) ← opt.util.BitSet.insert bs si
-            let i2 ← os.spec_returns + 1#u32
+            let i2 ← os2.spec_returns + 1#u32
             let given2 ← alloc.vec.Vec.push «given» s.worker
-            ok ({ os with spec_returns := i2 }, v5, bs3, given2)
-        ok (sp2, f2, os2, v3, bs2, v4)
+            ok ({ os2 with spec_returns := i2 }, v5, bs3, given2)
+        ok (sp2, f2, os3, v3, bs2, v4)
     let i2 ← i + 1#usize
     ok (cont (sp1, f1, os1, v2, bs1, given1, i2))
   else ok (done (sp, f, os, v1, bs, «given»))
@@ -10842,23 +12236,24 @@ def opt.scalar_post
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p2.functions i
-  let sf1 ← opt.rewrite.cleanup_then_schedule sf
+  let (sf1, st1) ←
+    opt.rewrite.cleanup_then_schedule sf { st with gvn_removed := i2 }
   let v := index_mut_back sf1
   let (i3, p3, fx2) ← opt.licm.licm { p2 with functions := v } i fx1
-  let i4 ← st.licm_hoisted + i3
+  let i4 ← st1.licm_hoisted + i3
   let (sf2, index_mut_back1) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p3.functions i
-  let sf3 ← opt.rewrite.cleanup_then_schedule sf2
+  let (sf3, st2) ←
+    opt.rewrite.cleanup_then_schedule sf2 { st1 with licm_hoisted := i4 }
   let v1 := index_mut_back1 sf3
   let (sf4, index_mut_back2) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) v1 i
   let (i5, sf5) ← opt.sink.sink_boxes sf4
-  let i6 ← st.boxes_sunk + i5
+  let i6 ← st2.boxes_sunk + i5
   let v2 := index_mut_back2 sf5
-  ok ({ p3 with functions := v2 }, fx2,
-    { st with gvn_removed := i2, licm_hoisted := i4, boxes_sunk := i6 })
+  ok ({ p3 with functions := v2 }, fx2, { st2 with boxes_sunk := i6 })
 
 /-- [beamc_core::opt::scalar_spec]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -10924,7 +12319,8 @@ def opt.scalar_spec
     let (sf, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         ssa.SsaFunction) sp.functions i
-    let sf1 ← opt.rewrite.cleanup_then_schedule sf
+    let (sf1, os) ←
+      opt.rewrite.cleanup_then_schedule sf { run.st with spec_loops := i3 }
     let v1 := index_mut_back sf1
     ok
       {
@@ -10932,7 +12328,7 @@ def opt.scalar_spec
           with
           p := { sp with functions := v1 },
           fx := f,
-          st := { run.st with spec_loops := i3 },
+          st := os,
           origin := v,
           no_spec := bs
       }
@@ -10952,19 +12348,20 @@ def opt.scalar_pre
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p2.functions i
-  let sf1 ← opt.rewrite.cleanup_then_schedule sf
+  let (sf1, st1) ← opt.rewrite.cleanup_then_schedule sf st
   let v := index_mut_back sf1
   let (i1, p3, fx5) ← opt.sroa.sroa_phis { p2 with functions := v } i fx4
-  let i2 ← st.sroa_phis + i1
+  let i2 ← st1.sroa_phis + i1
   let (i3, p4, fx6) ← opt.unbox.unbox p3 i fx5
-  let i4 ← st.unboxed + i3
+  let i4 ← st1.unboxed + i3
   let (sf2, index_mut_back1) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p4.functions i
-  let sf3 ← opt.rewrite.cleanup_then_schedule sf2
+  let (sf3, st2) ←
+    opt.rewrite.cleanup_then_schedule sf2
+      { st1 with unboxed := i4, sroa_phis := i2 }
   let v1 := index_mut_back1 sf3
-  ok ({ p4 with functions := v1 }, fx6,
-    { st with unboxed := i4, sroa_phis := i2 })
+  ok ({ p4 with functions := v1 }, fx6, st2)
 
 /-- [beamc_core::opt::scalar_round]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs' -/
@@ -11278,10 +12675,13 @@ def opt.opt_finish_flags
 /-- [beamc_core::opt::finish_one]:
     Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
-def opt.finish_one (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
-  let f1 ← opt.rewrite.cleanup_then_schedule f
-  let (_, f2) ← opt.rewrite.forward_single_pred_params f1
-  opt.rewrite.cleanup_then_schedule f2
+def opt.finish_one
+  (f : ssa.SsaFunction) (st : opt.OptStats) :
+  Result (ssa.SsaFunction × opt.OptStats)
+  := do
+  let (f1, st1) ← opt.rewrite.cleanup_then_schedule f st
+  let (_, f2, st2) ← opt.rewrite.forward_single_pred_params f1 st1
+  opt.rewrite.cleanup_then_schedule f2 st2
 
 /-- [beamc_core::opt::opt_finish]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -11303,10 +12703,10 @@ def opt.opt_finish_loop.body
     let (sf, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         ssa.SsaFunction) run.p.functions i
-    let sf1 ← opt.finish_one sf
+    let (sf1, os) ← opt.finish_one sf run.st
     let i2 ← i + 1#usize
     let v := index_mut_back sf1
-    ok (cont ({ run with p := { run.p with functions := v } }, i2))
+    ok (cont ({ run with p := { run.p with functions := v }, st := os }, i2))
   else
     ok (done (run.p.atom_table, run.p.functions, run.p.exports, run.p.literals,
       run.p.on_load, run.p.records, run.fx, run.st, run.origin, run.input_bad,
@@ -11657,26 +13057,32 @@ def opt.tco_one
   (st : opt.OptStats) :
   Result (ssa.SsaProgram × opt.facts.Facts × opt.OptStats)
   := do
-  let (i1, p1, fx1) ← opt.tco.tco p i fx
-  let i2 ← st.tco_loops + i1
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+      ssa.SsaFunction) p.functions i
+  let (_, sf1) ← opt.bsm.resume_known_starts sf
+  let v := index_mut_back sf1
+  let (i1, p1, fx1) ← opt.tco.tco { p with functions := v } i fx
+  let i2 ← st.tco_loops + i1
+  let (sf2, index_mut_back1) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p1.functions i
-  let (h, sf1, fx2) ← opt.bsm.hoist_starts sf fx1 i
+  let (h, sf3, fx2) ← opt.bsm.hoist_starts sf2 fx1 i
   if h > 0#u32
   then
     let i3 ← st.bs_starts_hoisted + h
-    let v := index_mut_back sf1
-    let (sf2, index_mut_back1) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        ssa.SsaFunction) v i
-    let sf3 ← opt.rewrite.cleanup_then_schedule sf2
     let v1 := index_mut_back1 sf3
-    ok ({ p1 with functions := v1 }, fx2,
-      { st with tco_loops := i2, bs_starts_hoisted := i3 })
+    let (sf4, index_mut_back2) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v1 i
+    let (sf5, st1) ←
+      opt.rewrite.cleanup_then_schedule sf4
+        { st with tco_loops := i2, bs_starts_hoisted := i3 }
+    let v2 := index_mut_back2 sf5
+    ok ({ p1 with functions := v2 }, fx2, st1)
   else
-    let v := index_mut_back sf1
-    ok ({ p1 with functions := v }, fx2, { st with tco_loops := i2 })
+    let v1 := index_mut_back1 sf3
+    ok ({ p1 with functions := v1 }, fx2, { st with tco_loops := i2 })
 
 /-- [beamc_core::opt::opt_inline]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -11919,16 +13325,17 @@ def opt.opt_fold_done (run : opt.OptRun) : Result opt.OptRun := do
     Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
 def opt.fold_one
-  (p : ssa.SsaProgram) (fx : opt.facts.Facts) (i : Std.Usize) :
-  Result (ssa.SsaProgram × opt.facts.Facts)
+  (p : ssa.SsaProgram) (fx : opt.facts.Facts) (i : Std.Usize)
+  (st : opt.OptStats) :
+  Result (ssa.SsaProgram × opt.facts.Facts × opt.OptStats)
   := do
   let (p1, fx1) ← opt.fold.fold_function p i fx true
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p1.functions i
-  let sf1 ← opt.rewrite.cleanup_then_schedule sf
+  let (sf1, st1) ← opt.rewrite.cleanup_then_schedule sf st
   let v := index_mut_back sf1
-  ok ({ p1 with functions := v }, fx1)
+  ok ({ p1 with functions := v }, fx1, st1)
 
 /-- [beamc_core::opt::opt_fold]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -11947,9 +13354,9 @@ def opt.opt_fold_loop.body
   let i1 := alloc.vec.Vec.len run.p.functions
   if i < i1
   then
-    let (sp, f) ← opt.fold_one run.p run.fx i
+    let (sp, f, os) ← opt.fold_one run.p run.fx i run.st
     let i2 ← i + 1#usize
-    ok (cont ({ run with p := sp, fx := f }, i2))
+    ok (cont ({ run with p := sp, fx := f, st := os }, i2))
   else
     ok (done (run.p.atom_table, run.p.functions, run.p.exports, run.p.literals,
       run.p.on_load, run.p.records, run.fx, run.st, run.origin, run.input_bad,
@@ -12068,33 +13475,39 @@ def opt.opt_begin_with_facts_loop.body
     let fi ← lift (UScalar.cast .Usize i2)
     let i3 := alloc.vec.Vec.len p.functions
     let (fx1, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, es, i15, i16,
-      i17, i18, b) ←
+      i17, i18, b, b1, i19, i20, i21, i22, i23) ←
       if fi < i3
       then
         do
-        let b1 ← opt.util.BitSet.contains fx.accepted fi
-        let (i19, i20) ←
-          if b1
+        let b2 ← opt.util.BitSet.contains fx.accepted fi
+        let (i24, i25) ←
+          if b2
           then
             do
-            let i21 ← st.facts_accepted + 1#u32
-            ok (i21, st.facts_rejected)
+            let i26 ← st.facts_accepted + 1#u32
+            ok (i26, st.facts_rejected)
           else
             do
-            let i21 ← st.facts_rejected + 1#u32
-            ok (st.facts_accepted, i21)
-        ok (fx, i19, i20, st.inlined, st.tco_loops, st.sroa_sites, st.dual_abi,
+            let i26 ← st.facts_rejected + 1#u32
+            ok (st.facts_accepted, i26)
+        ok (fx, i24, i25, st.inlined, st.tco_loops, st.sroa_sites, st.dual_abi,
           st.gvn_removed, st.licm_hoisted, st.unboxed, st.sroa_phis,
           st.spec_loops, st.escape, st.flags_cleared, st.bs_starts_hoisted,
-          st.spec_returns, st.boxes_sunk, st.fell_back)
+          st.spec_returns, st.boxes_sunk, st.fell_back, st.opt_verify_on,
+          st.opt_verify_validated, st.opt_verify_rejected,
+          st.opt_verify_reject_fn, st.opt_verify_reject_pass,
+          st.opt_verify_reject_code)
       else
         do
-        let i19 ← st.facts_rejected + 1#u32
-        ok (fx, st.facts_accepted, i19, st.inlined, st.tco_loops,
+        let i24 ← st.facts_rejected + 1#u32
+        ok (fx, st.facts_accepted, i24, st.inlined, st.tco_loops,
           st.sroa_sites, st.dual_abi, st.gvn_removed, st.licm_hoisted,
           st.unboxed, st.sroa_phis, st.spec_loops, st.escape, st.flags_cleared,
-          st.bs_starts_hoisted, st.spec_returns, st.boxes_sunk, st.fell_back)
-    let i19 ← i + 1#usize
+          st.bs_starts_hoisted, st.spec_returns, st.boxes_sunk, st.fell_back,
+          st.opt_verify_on, st.opt_verify_validated, st.opt_verify_rejected,
+          st.opt_verify_reject_fn, st.opt_verify_reject_pass,
+          st.opt_verify_reject_code)
+    let i24 ← i + 1#usize
     ok (cont (fx1,
       {
         facts_accepted := i4,
@@ -12113,8 +13526,14 @@ def opt.opt_begin_with_facts_loop.body
         bs_starts_hoisted := i16,
         spec_returns := i17,
         boxes_sunk := i18,
-        fell_back := b
-      }, i19))
+        fell_back := b,
+        opt_verify_on := b1,
+        opt_verify_validated := i19,
+        opt_verify_rejected := i20,
+        opt_verify_reject_fn := i21,
+        opt_verify_reject_pass := i22,
+        opt_verify_reject_code := i23
+      }, i24))
   else
     ok (done (witness.inline_sites, witness.escape_hints,
       witness.noescape_params, fx, st, p))
@@ -12217,11 +13636,11 @@ def opt.opt_begin
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       opt.OptRun (core.convert.FromSame CompileError) residual
 
-/-- [beamc_core::opt::optimize_program_with_stats]: loop body 0:
+/-- [beamc_core::opt::optimize_program_with_verify]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
 @[rust_loop_body]
-def opt.optimize_program_with_stats_loop.body
+def opt.optimize_program_with_verify_loop.body
   (run : opt.OptRun) (round : Std.U32) :
   Result (ControlFlow (opt.OptRun × Std.U32) opt.OptRun)
   := do
@@ -12232,16 +13651,49 @@ def opt.optimize_program_with_stats_loop.body
     ok (cont (run1, round1))
   else ok (done run)
 
-/-- [beamc_core::opt::optimize_program_with_stats]: loop 0:
+/-- [beamc_core::opt::optimize_program_with_verify]: loop 0:
     Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
 @[rust_loop]
-def opt.optimize_program_with_stats_loop
+def opt.optimize_program_with_verify_loop
   (run : opt.OptRun) (round : Std.U32) : Result opt.OptRun := do
   loop
-    (fun (run1, round1) => opt.optimize_program_with_stats_loop.body run1
+    (fun (run1, round1) => opt.optimize_program_with_verify_loop.body run1
       round1)
     (run, round)
+
+/-- [beamc_core::opt::optimize_program_with_verify]:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+def opt.optimize_program_with_verify
+  (prog : ssa.SsaProgram) (witness : witness.ProgramWitness) (verify : Bool) :
+  Result (core.result.Result (ssa.SsaProgram × opt.OptStats) CompileError)
+  := do
+  let r ← opt.opt_begin prog witness
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let run ←
+      opt.opt_fold { val with st := { val.st with opt_verify_on := verify } }
+    let run1 ← opt.opt_checkpoint run
+    let run2 ← opt.opt_inline_tco run1
+    let run3 ← opt.opt_checkpoint run2
+    let run4 ← opt.opt_sroa_dualabi run3 witness
+    let run5 ← opt.opt_checkpoint run4
+    let run6 ← opt.opt_prepare_rounds run5
+    let b ← opt.rounds_enabled run6
+    if b
+    then
+      let run7 ← opt.optimize_program_with_verify_loop run6 0#u32
+      let p ← opt.opt_finish run7 prog witness
+      ok (core.result.Result.Ok p)
+    else
+      let p ← opt.opt_finish run6 prog witness
+      ok (core.result.Result.Ok p)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      (ssa.SsaProgram × opt.OptStats) (core.convert.FromSame CompileError)
+      residual
 
 /-- [beamc_core::opt::optimize_program_with_stats]:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -12250,30 +13702,7 @@ def opt.optimize_program_with_stats
   (prog : ssa.SsaProgram) (witness : witness.ProgramWitness) :
   Result (core.result.Result (ssa.SsaProgram × opt.OptStats) CompileError)
   := do
-  let r ← opt.opt_begin prog witness
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let val1 ← opt.opt_fold val
-    let val2 ← opt.opt_checkpoint val1
-    let val3 ← opt.opt_inline_tco val2
-    let val4 ← opt.opt_checkpoint val3
-    let val5 ← opt.opt_sroa_dualabi val4 witness
-    let val6 ← opt.opt_checkpoint val5
-    let val7 ← opt.opt_prepare_rounds val6
-    let b ← opt.rounds_enabled val7
-    if b
-    then
-      let run ← opt.optimize_program_with_stats_loop val7 0#u32
-      let p ← opt.opt_finish run prog witness
-      ok (core.result.Result.Ok p)
-    else
-      let p ← opt.opt_finish val7 prog witness
-      ok (core.result.Result.Ok p)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      (ssa.SsaProgram × opt.OptStats) (core.convert.FromSame CompileError)
-      residual
+  opt.optimize_program_with_verify prog witness false
 
 /-- [beamc_core::opt::optimize_program]:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -12294,6 +13723,30 @@ def opt.optimize_program
 def opt.opt_fail (run : opt.OptRun) : Result opt.OptRun := do
   ok { run with fell_back := true }
 
+/-- [beamc_core::opt::add_verify_stats]:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+def opt.add_verify_stats
+  (dst : opt.OptStats) (src : opt.OptStats) : Result opt.OptStats := do
+  let dst1 ←
+    if src.opt_verify_rejected > 0#u32
+    then
+      do
+      let dst2 ←
+        opt.note_verify_reject dst src.opt_verify_reject_fn
+          src.opt_verify_reject_pass src.opt_verify_reject_code
+      let i ← dst.opt_verify_rejected + src.opt_verify_rejected
+      ok { dst2 with opt_verify_rejected := i }
+    else ok dst
+  let i ← dst1.opt_verify_validated + src.opt_verify_validated
+  ok
+    {
+      dst1
+        with
+        opt_verify_on := (dst1.opt_verify_on || src.opt_verify_on),
+        opt_verify_validated := i
+    }
+
 /-- [beamc_core::opt::add_scalar_stats]:
     Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
@@ -12306,7 +13759,7 @@ def opt.add_scalar_stats
   let i4 ← dst.boxes_sunk + src.boxes_sunk
   let i5 ← dst.tco_loops + src.tco_loops
   let i6 ← dst.bs_starts_hoisted + src.bs_starts_hoisted
-  ok
+  opt.add_verify_stats
     {
       dst
         with
@@ -12317,7 +13770,7 @@ def opt.add_scalar_stats
         sroa_phis := i,
         bs_starts_hoisted := i6,
         boxes_sunk := i4
-    }
+    } src
 
 /-- [beamc_core::opt::soft_rt_ok_one]:
     Source: 'crates/beamc-core/src/opt.rs'

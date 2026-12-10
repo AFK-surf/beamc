@@ -113,14 +113,21 @@ structure HoistChecks (p : ssa.SsaProgram) (fi : Usize) (f g : ssa.SsaFunction) 
 
 structure RowChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (row : Row p q fi facts next) (external : Exports) where
+  resumedCode : Program
   convertedCode : Program
   hoistedCode : Program
   resultCode : Program
+  resumedLowered : CoreToFullSsa.program (replaceFunction p fi row.resumed) external = some resumedCode
   convertedLowered : CoreToFullSsa.program row.converted external = some convertedCode
   hoistedLowered :
     CoreToFullSsa.program (replaceFunction row.converted fi row.hoisted) external = some hoistedCode
   resultLowered : CoreToFullSsa.program q external = some resultCode
-  tail : p ≠ row.converted → TailChecks p fi
+  /-- `bsm::resume_known_starts` (a `BsStartMatch` on a value that is a match context on every
+  execution is that value and never fails, spec `Prim.eval .bsStartMatch`) is assumed to preserve
+  the program: a named premise, row 19 of `Top.OptimizerInputs`. -/
+  resume : row.original ≠ row.resumed → ∀ {contract : ProgramPassContract} {source : Program},
+    CoreToFullSsa.program p external = some source → ProductionOptStage contract source resumedCode
+  tail : replaceFunction p fi row.resumed ≠ row.converted → TailChecks (replaceFunction p fi row.resumed) fi
   hoist : row.beforeHoist ≠ row.hoisted → HoistChecks row.converted fi row.beforeHoist row.hoisted
   cleanup : row.hoisted ≠ row.resultFunction →
     ∀ phases : Cleanup.ScheduledExecution row.hoisted row.resultFunction,
@@ -195,11 +202,19 @@ private theorem row_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
     ProductionOptStage contract source checks.resultCode := by
-  have tail : ProductionOptStage contract source checks.convertedCode := by
-    by_cases same : p = row.converted
-    · exact same_lowering (same ▸ before) checks.convertedLowered
+  have resume : ProductionOptStage contract source checks.resumedCode := by
+    by_cases same : row.original = row.resumed
+    · have sameProgram : replaceFunction p fi row.resumed = p := by
+        rw [← same, Cleanup.replace_self row.read]
+      have lowered := checks.resumedLowered
+      rw [sameProgram] at lowered
+      exact same_lowering before lowered
+    · exact checks.resume same before
+  have tail : ProductionOptStage contract checks.resumedCode checks.convertedCode := by
+    by_cases same : replaceFunction p fi row.resumed = row.converted
+    · exact same_lowering (same ▸ checks.resumedLowered) checks.convertedLowered
     · have domain := checks.tail same
-      exact .ofNativeTcoVerified row.tco before checks.convertedLowered domain.verified
+      exact .ofNativeTcoVerified row.tco checks.resumedLowered checks.convertedLowered domain.verified
         domain.instructionsFit domain.ids domain.arity (fun f _ => outside f.mod_atom.val) domain.valuesFit
         (fun f _ selected entry => verified_entry_nodup (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify (domain.verified f selected))
           (domain.instructionsFit f selected) (by rwa [List.head?_eq_getElem?]))
@@ -223,8 +238,8 @@ private theorem row_stage {contract : ProgramPassContract}
         rw [Cleanup.replace_twice, ← row.output]
         exact checks.resultLowered
       · exact (same notRun.symm).elim
-  exact ⟨fun runtime valid => (tail.sound runtime valid).trans
-    ((hoist.sound runtime valid).trans (cleanup.sound runtime valid))⟩
+  exact ⟨fun runtime valid => (resume.sound runtime valid).trans ((tail.sound runtime valid).trans
+    ((hoist.sound runtime valid).trans (cleanup.sound runtime valid)))⟩
 
 theorem stage_history_sound {contract : ProgramPassContract}
     {initial last : opt.OptRun} {fi : Usize} {external : Exports} {source : Program}

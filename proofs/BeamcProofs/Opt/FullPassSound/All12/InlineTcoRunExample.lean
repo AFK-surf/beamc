@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.All12.InlineAndTco.TailCall.Apply
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
+import BeamcProofs.Opt.Extracted.KernelEvalHelpers
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -33,10 +34,37 @@ theorem hoist_run : opt.bsm.hoist_starts withLoopHeader rowFacts 0#usize =
     conv_lhs => cbv
     with_unfolding_all rfl
 
+/-- `bsm::resume_known_starts` finds no start on a match context (there is no
+`BsStartMatch`): the function is unchanged. -/
+theorem resume_run : opt.bsm.resume_known_starts tcoBeforeFn = ok (0#u32, tcoBeforeFn) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem read_slot :
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice _)
+      folded.p.functions 0#usize = ok (tcoBeforeFn, folded.p.functions.set 0#usize) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+private theorem same_slot :
+    ({ atom_table := folded.p.atom_table, functions := folded.p.functions.set 0#usize tcoBeforeFn,
+        exports := folded.p.exports, literals := folded.p.literals, on_load := folded.p.on_load,
+        records := folded.p.records } : ssa.SsaProgram) = folded.p := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
 theorem row_run : opt.tco_one folded.p folded.fx 0#usize folded.st =
     ok (converted.p, rowFacts, converted.st) := by
   unfold opt.tco_one
-  rw [tco_run]
+  simp only [read_slot, bind_ok, BeamcProofs.Opt.Extracted.KernelEval.k_prod_cases]
+  simp only [resume_run, bind_ok, BeamcProofs.Opt.Extracted.KernelEval.k_prod_cases]
+  rw [same_slot, tco_run]
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv

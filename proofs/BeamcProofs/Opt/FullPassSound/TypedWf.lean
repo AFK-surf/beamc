@@ -552,6 +552,57 @@ theorem singleton_of {ds : alloc.vec.Vec ssa.ValId} {vi : ssa.ValId}
     simpa using this
   rcases hds : ds.val with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp_all
 
+/-- A one-element slice, by its length. -/
+theorem slice_one {ds : Slice ssa.ValId} (len : Slice.len ds = 1#usize) : ∃ d, ds.val = [d] := by
+  have count : ds.val.length = 1 := by
+    have := congrArg UScalar.val len
+    simpa using this
+  rcases hds : ds.val with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp_all
+
+/-- `one_truth`: exactly one destination, of type `Bool` or `Term`. -/
+theorem one_truth_ok {self : opt.wf.Ctx} {ds : Slice ssa.ValId}
+    (h : opt.wf.Ctx.one_truth self ds = ok (.Ok ())) :
+    ∃ d, ds.val = [d] ∧ (TyIs self.f d .Bool ∨ TyIs self.f d .Term) := by
+  unfold opt.wf.Ctx.one_truth at h
+  dsimp only at h
+  split at h
+  · simp [bind_eq_ok] at h
+  rename_i len
+  obtain ⟨d, hd⟩ := slice_one (eq_of_not_bne len)
+  obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := sidx_ok _ _ _ hvi
+  refine ⟨d, hd, ?_⟩
+  simp only [hd] at h
+  peel_try t ht
+  peel_bool b hb
+  · exact .inl (valType_ne_false hb ▸ ty_ok ht)
+  · peel_bool b1 hb1
+    exact .inr (valType_ne_false hb1 ▸ ty_ok ht)
+
+/-- `guard_result`: no destination, or one of type `Bool` or `Term`. -/
+theorem guard_result_ok {self : opt.wf.Ctx} {ds : Slice ssa.ValId}
+    (h : opt.wf.Ctx.guard_result self ds = ok (.Ok ())) :
+    ds.val = [] ∨ ∃ d, ds.val = [d] ∧ (TyIs self.f d .Bool ∨ TyIs self.f d .Term) := by
+  unfold opt.wf.Ctx.guard_result at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · exact .inr (one_truth_ok (by simpa using h))
+  · left
+    simp only [core.slice.Slice.is_empty] at hb
+    simpa using hb
+
+/-- `terms dsts 1`: exactly one destination, of type `Term`. -/
+theorem terms_one_ok {self : opt.wf.Ctx} {ds : Slice ssa.ValId}
+    (h : opt.wf.Ctx.terms self ds 1#usize = ok (.Ok ())) :
+    ∃ d, ds.val = [d] ∧ TyIs self.f d .Term := by
+  unfold opt.wf.Ctx.terms at h
+  dsimp only at h
+  split at h
+  · simp [bind_eq_ok] at h
+  rename_i len
+  obtain ⟨d, hd⟩ := slice_one (eq_of_not_bne len)
+  exact ⟨d, hd, want_all_ok h d (by simp [hd])⟩
+
 -- A `Prim` row with no rule on its results.
 macro "prim_free" : tactic => `(tactic| (
   simp [RowTyped, PrimTyped, PrimArgsTyped, primResultTypes]))
@@ -774,69 +825,39 @@ theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins 
       peel_try u2 hx
       cases op <;> dsimp only at h
       case TypeTest tt =>
-        split at h
-        · rename_i len
-          obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
-          have single := singleton_of len hvi
-          peel_try t ht
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes, single]
-          refine ⟨trivial, ?_⟩
-          peel_bool b hb
-          · exact .inl (valType_ne_false hb ▸ ty_ok ht)
-          · peel_bool b1 hb1
-            exact .inr (valType_ne_false hb1 ▸ ty_ok ht)
-        · rename_i len
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-          refine ⟨trivial, ?_⟩
-          rcases hds : ds.val with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp_all
+        peel_try r hr
+        show PrimTyped _ _ _ _
+        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
+        refine ⟨trivial, ?_⟩
+        simp only [opt.wf.Ctx.prim_results] at hr
+        rcases guard_result_ok hr with hd | ⟨d, hd, ty⟩
+        · simp [alloc.vec.Vec.deref] at hd; simp [hd]
+        · simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
       case Cmp c =>
-        split at h
-        · rename_i len
-          obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
-          have single := singleton_of len hvi
-          peel_try t ht
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes, single]
-          refine ⟨trivial, ?_⟩
-          peel_bool b hb
-          · exact .inl (valType_ne_false hb ▸ ty_ok ht)
-          · peel_bool b1 hb1
-            exact .inr (valType_ne_false hb1 ▸ ty_ok ht)
-        · rename_i len
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-          refine ⟨trivial, ?_⟩
-          rcases hds : ds.val with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp_all
+        peel_try r hr
+        show PrimTyped _ _ _ _
+        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
+        refine ⟨trivial, ?_⟩
+        simp only [opt.wf.Ctx.prim_results] at hr
+        rcases guard_result_ok hr with hd | ⟨d, hd, ty⟩
+        · simp [alloc.vec.Vec.deref] at hd; simp [hd]
+        · simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
       case FloatBox =>
-        split at h
-        · rename_i len
-          obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
-          have single := singleton_of len hvi
-          peel_try w hw
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes, single]
-          exact ⟨trivial, want_ok hw⟩
-        · rename_i len
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-          refine ⟨trivial, ?_⟩
-          rcases hds : ds.val with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp_all
+        peel_try r hr
+        show PrimTyped _ _ _ _
+        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
+        refine ⟨trivial, ?_⟩
+        simp only [opt.wf.Ctx.prim_results] at hr
+        obtain ⟨d, hd, ty⟩ := terms_one_ok hr
+        simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
       case BsGet a1 a2 a3 =>
-        split at h
-        · rename_i len
-          obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
-          have single := singleton_of len hvi
-          peel_try w hw
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes, single]
-          exact ⟨trivial, want_ok hw⟩
-        · rename_i len
-          show PrimTyped _ _ _ _
-          simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-          refine ⟨trivial, ?_⟩
-          rcases hds : ds.val with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp_all
+        peel_try r hr
+        show PrimTyped _ _ _ _
+        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
+        refine ⟨trivial, ?_⟩
+        simp only [opt.wf.Ctx.prim_results] at hr
+        obtain ⟨d, hd, ty⟩ := terms_one_ok hr
+        simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
       case IntBitOp bop =>
         split at h
         · simp [bind_eq_ok] at h

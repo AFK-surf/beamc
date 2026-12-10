@@ -5,6 +5,7 @@ import BeamcProofs.Opt.Extracted.GvnStage
 import BeamcProofs.Opt.Extracted.PeepholeStage
 import BeamcProofs.Opt.Extracted.LicmStage
 import BeamcProofs.Opt.Extracted.SinkLiteralInputs
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -110,7 +111,7 @@ private theorem peephole_stage {contract : ProgramPassContract}
 private theorem cleanup_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
-    (run : opt.rewrite.cleanup_then_schedule f = ok g)
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : ExternalWithoutCode external)
@@ -245,7 +246,8 @@ theorem stage {contract : ProgramPassContract}
             { toStaticFrame := (checks.cleanupSecond same run).cleanup phases
               facts := (checks.second (.inl same)).1
               rows := (checks.second (.inl same)).2 }
-          noSchedule := (checks.cleanupSecond same run).noSchedule }
+          noSchedule := (checks.cleanupSecond same run).noSchedule
+          validated := (checks.cleanupSecond same run).validated }
   have sunk : ProductionOptStage contract checks.secondCleanCode target :=
     sink_stage phases.sinkSelected phases.sink phases.result checks.secondCleanLowered after outside
       (fun moved => BeamcProofs.Opt.Preserve.cleanup_then_schedule_preserves (checks.second (.inr moved)).1

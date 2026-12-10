@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Extracted.MergeBlocksStage
 import BeamcProofs.Opt.Extracted.PipelineFunction
 import BeamcProofs.Opt.Extracted.RemoveUnreachableDriver
 import BeamcProofs.Opt.Extracted.ScheduleArithmetic
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 import BeamcProofs.Opt.Preserve.PruneUses
 import BeamcProofs.Opt.Preserve.MergePreserve
 import BeamcProofs.Opt.Preserve.DceFacts
@@ -40,21 +41,24 @@ theorem execution {input output : ssa.SsaFunction}
   exact ⟨⟨firstPrune, merged, secondPrune, firstSweep, merges,
     pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond⟩⟩
 
-/-- `cleanup_then_schedule` is the cleanup followed by the adjacent-arithmetic scheduler. -/
+/-- `cleanup_then_schedule` is the cleanup followed by the (validated) adjacent-arithmetic
+scheduler: unvalidated, kept, or accepted by the Route B validator (`ValidatedSteps`). -/
 structure ScheduledExecution (input output : ssa.SsaFunction) where
   cleaned : ssa.SsaFunction
-  swaps : U32
   cleanup : opt.rewrite.cleanup input = ok cleaned
-  schedule : opt.rewrite.schedule_coalesce_adjacent_arith cleaned = ok (swaps, output)
+  schedule : ValidatedSteps.StepOutcome opt.rewrite.schedule_coalesce_adjacent_arith cleaned output
 
 theorem scheduled_execution {input output : ssa.SsaFunction}
-    (run : opt.rewrite.cleanup_then_schedule input = ok output) :
+    (run : ValidatedSteps.CleansTo input output) :
     Nonempty (ScheduledExecution input output) := by
+  obtain ⟨st, st', run⟩ := run
   unfold opt.rewrite.cleanup_then_schedule at run
   obtain ⟨cleaned, cleanup, rest⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨swaps, result⟩, schedule, saved⟩ := (bind_eq_ok _ _ _).mp rest
-  cases Result.ok_injective saved
-  exact ⟨⟨cleaned, swaps, cleanup, schedule⟩⟩
+  obtain ⟨⟨swaps, result, st1⟩, schedule, saved⟩ := (bind_eq_ok _ _ _).mp rest
+  have same := Result.ok_injective saved
+  simp only [Prod.mk.injEq] at same
+  obtain ⟨rfl, rfl⟩ := same
+  exact ⟨⟨cleaned, cleanup, ValidatedSteps.schedule_validated_outcome schedule⟩⟩
 
 /-- The scheduler step after the cleanup has no candidate in these instruction rows. This
 tests the actual production eligibility predicate on each instruction. -/
@@ -150,6 +154,22 @@ structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
   /-- Not yet established at runtime: an open premise. -/
   rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val
 
+/-- Route B validator soundness at one function-replacing step (the open premise LV3 will
+discharge): if the validator accepted `g` for `f`, replacing `f` by `g` in `p` is a production
+stage under every contract. -/
+def ValidatedStep (p : ssa.SsaProgram) (fi : Usize) (f g : ssa.SsaFunction) (external : Exports) :
+    Prop :=
+  opt_verify.validate_same_cfg f g = ok opt_verify.VALID →
+    ∀ (contract : ProgramPassContract) (mid target : Program),
+      CoreToFullSsa.program (replaceFunction p fi f) external = some mid →
+      CoreToFullSsa.program (replaceFunction p fi g) external = some target →
+      ProductionOptStageR contract mid target
+
+/-- An unchanged step needs no validator. -/
+theorem ValidatedStep.refl (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction)
+    (external : Exports) : ValidatedStep p fi f f external :=
+  fun _ contract _ _ mid target => .ofIdentity contract (Option.some.inj (mid.symm.trans target))
+
 /-- The lowerings and frames of an actual `cleanup_then_schedule` run: the cleanup's static
 frame and the scheduler premise. `noSchedule` is the former in-cleanup scheduler premise, now
 stated at the explicit scheduler step (Route B M1b replaces it by the validated scheduler). -/
@@ -157,6 +177,9 @@ structure ScheduledFrame (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFu
     (run : ScheduledExecution f output) (external : Exports) (source : Program) where
   cleanup : ∀ phases : Execution f run.cleaned, StaticFrame p fi phases external source
   noSchedule : NoSchedulableArithmetic run.cleaned
+  /-- [O] Route B validator soundness (LV3): an output the validator accepted refines the
+  scheduler's input. -/
+  validated : ValidatedStep p fi run.cleaned output external
 
 /-- Static data of an actual `cleanup_then_schedule` run: the cleanup's static input and the
 scheduler premise (as in `ScheduledFrame`). -/
@@ -164,16 +187,20 @@ structure ScheduledInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFu
     (run : ScheduledExecution f output) (external : Exports) (source : Program) where
   cleanup : ∀ phases : Execution f run.cleaned, StaticInput p fi phases external source
   noSchedule : NoSchedulableArithmetic run.cleaned
+  /-- [O] Route B validator soundness (LV3), as in `ScheduledFrame.validated`. -/
+  validated : ValidatedStep p fi run.cleaned output external
 
 /-- Build the scheduled data from a known cleanup result and the scheduler premise on it. -/
 noncomputable def ScheduledInput.ofCleanup {p : ssa.SsaProgram} {fi : Usize} {f g output : ssa.SsaFunction}
     {external : Exports} {source : Program} (steps : ScheduledExecution f output)
     (core : opt.rewrite.cleanup f = ok g)
     (data : ∀ phases : Execution f g, StaticInput p fi phases external source)
-    (noSchedule : NoSchedulableArithmetic g) : ScheduledInput p fi steps external source := by
-  rcases steps with ⟨cleaned, swaps, cleanup, schedule⟩
+    (noSchedule : NoSchedulableArithmetic g) (same : output = g) :
+    ScheduledInput p fi steps external source := by
+  rcases steps with ⟨cleaned, cleanup, schedule⟩
   cases Result.ok_injective (cleanup.symm.trans core)
-  exact ⟨data, noSchedule⟩
+  subst same
+  exact ⟨data, noSchedule, ValidatedStep.refl p fi _ external⟩
 
 private theorem prune_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
@@ -324,15 +351,25 @@ theorem ProductionOptStageR.ofScheduledCleanupExecution {contract : ProgramPassC
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.ScheduledInput p fi steps external source) :
     ProductionOptStageR contract source target := by
-  have same := Cleanup.schedule_unchanged data.noSchedule steps.schedule
-  rw [same] at after
-  exact .ofCleanupStatic steps.cleanup selected before after outside data.cleanup
+  obtain ⟨phases⟩ := Cleanup.execution steps.cleanup
+  have input := data.cleanup phases
+  have first : ProductionOptStageR contract source input.lastSweepCode :=
+    .ofCleanupExecution phases selected before input.lastSweepLowered outside input
+  rcases steps.schedule with ⟨_, scheduled⟩ | same | ⟨_, _, valid⟩
+  · have same := Cleanup.schedule_unchanged data.noSchedule scheduled
+    rw [same, input.lastSweepLowered] at after
+    cases Option.some.inj after
+    exact first
+  · rw [same, input.lastSweepLowered] at after
+    cases Option.some.inj after
+    exact first
+  · exact first.trans (data.validated valid contract _ _ input.lastSweepLowered after)
 
 /-- Extract the cleanup and scheduler steps from the supplied successful production run. -/
 theorem ProductionOptStageR.ofScheduledCleanupStatic {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
-    (run : opt.rewrite.cleanup_then_schedule f = ok output)
+    (run : ValidatedSteps.CleansTo f output)
     (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
@@ -383,7 +420,7 @@ theorem ProductionOptStage.ofScheduledCleanupExecution {contract : ProgramPassCo
 theorem ProductionOptStage.ofScheduledCleanupStatic {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
-    (run : opt.rewrite.cleanup_then_schedule f = ok output)
+    (run : ValidatedSteps.CleansTo f output)
     (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)

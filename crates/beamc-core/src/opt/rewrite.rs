@@ -575,7 +575,7 @@ fn pred_counts(f: &SsaFunction) -> Vec<u32> {
 ///
 /// Run only once fact-driven rewriting is over: a param may carry a fact narrowed by its
 /// branch (e.g. `N >= 2` on the recursive arm of `fib`) that the argument does not have.
-pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
+pub fn forward_single_pred_params(f: &mut SsaFunction, st: &mut super::OptStats) -> u32 {
     let edges = in_edges(f);
     // Rewriting params and edge args never changes the CFG: counts computed once.
     let preds = pred_counts(f);
@@ -607,7 +607,7 @@ pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
     // Same final stage: unroll counted speculative loops (needs the forwarded shape), then
     // rematerialize constants at their uses (see `remat_consts`).
     let u = super::spec::unroll_counted(f);
-    n + u + remat_consts(f)
+    n + u + remat_validated(f, st)
 }
 
 fn is_remat_const(i: &SsaInstr) -> bool {
@@ -859,11 +859,101 @@ pub fn cleanup(f: &mut SsaFunction) {
     dce(f);
 }
 
-/// `cleanup` followed by the adjacent-arithmetic scheduler: what every optimizer stage
-/// boundary runs (output identical to the former `cleanup`, which ended with the scheduler).
-pub fn cleanup_then_schedule(f: &mut SsaFunction) {
+/// `cleanup` followed by the (validated) adjacent-arithmetic scheduler: what every optimizer
+/// stage boundary runs.
+pub fn cleanup_then_schedule(f: &mut SsaFunction, st: &mut super::OptStats) {
     cleanup(f);
-    schedule_coalesce_adjacent_arith(f);
+    schedule_validated(f, st);
+}
+
+/// Route B: accept `g` (a changed output of `pass` on `f`) only when `opt_verify` validates it
+/// against `f`; otherwise keep `f` and record the rejection. Returns whether `g` was taken.
+fn take_validated(f: &mut SsaFunction, g: SsaFunction, pass: u8, st: &mut super::OptStats) -> bool {
+    let code = crate::opt_verify::validate_same_cfg(f, &g);
+    if code == crate::opt_verify::VALID {
+        *f = g;
+        st.opt_verify_validated += 1;
+        true
+    } else {
+        super::note_verify_reject(st, f.id.0, pass, code);
+        false
+    }
+}
+
+/// Could the scheduler swap anything in `f`? (Two adjacent pure arithmetic instructions:
+/// a superset of its candidates, so `f` is cloned only when a swap is possible.)
+fn schedule_candidate(f: &SsaFunction) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() && !found {
+        let s = &f.blocks[b].instrs;
+        let mut k = 1;
+        while k < s.len() && !found {
+            if is_pure_arith_side_eq(f, &s[k - 1]).is_some() && is_pure_arith_side_eq(f, &s[k]).is_some() {
+                found = true;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
+/// The scheduler as a validated step: plan on a clone, keep the input unless the changed
+/// output validates (`opt_verify::validate_same_cfg`).
+pub fn schedule_validated(f: &mut SsaFunction, st: &mut super::OptStats) -> u32 {
+    if !st.opt_verify_on {
+        return schedule_coalesce_adjacent_arith(f);
+    }
+    if !schedule_candidate(f) {
+        return 0;
+    }
+    let mut g = f.clone();
+    let n = schedule_coalesce_adjacent_arith(&mut g);
+    if n == 0 {
+        return 0;
+    }
+    if take_validated(f, g, crate::opt_verify::PASS_SCHEDULE, st) {
+        n
+    } else {
+        0
+    }
+}
+
+fn has_remat_const(f: &SsaFunction) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() && !found {
+        let mut k = 0;
+        while k < f.blocks[b].instrs.len() && !found {
+            if is_remat_const(&f.blocks[b].instrs[k]) {
+                found = true;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
+/// Constant rematerialization as a validated step (see `schedule_validated`).
+pub fn remat_validated(f: &mut SsaFunction, st: &mut super::OptStats) -> u32 {
+    if !st.opt_verify_on {
+        return remat_consts(f);
+    }
+    if !has_remat_const(f) {
+        return 0;
+    }
+    let mut g = f.clone();
+    let n = remat_consts(&mut g);
+    if n == 0 {
+        return 0;
+    }
+    if take_validated(f, g, crate::opt_verify::PASS_REMAT, st) {
+        n
+    } else {
+        0
+    }
 }
 
 /// Pure-arith adjacency: swap `(A, B)` when `B` is a pure arithmetic instruction (`Add`,

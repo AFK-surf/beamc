@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.UnrollCounted
 import BeamcProofs.Opt.Extracted.LiftCfgSimulation
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.UnrollSimulation
 
@@ -521,11 +522,11 @@ theorem semantic_refinement (runtime : Runtime World)
 certified integer middle phase of the real production entry point. -/
 theorem forward_rewrite_refines (runtime : Runtime World)
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (forward : ∀ {f n}, Forwarding before f n →
       Refines runtime (code before) (code f) (initial before) (initial f))
-    (remat : ∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
+    (remat : ∀ {f}, BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts f after →
       Refines runtime (code f) (code after) (initial f) (initial after))
     (integer : ∀ {f g n}, Forwarding before f n →
       ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
@@ -539,7 +540,7 @@ theorem forward_rewrite_refines (runtime : Runtime World)
               (initial current) (initial updated))) :
     Refines runtime (code before) (code after) (initial before) (initial after) := by
   apply ForwardRewrite.semantic_refinement runtime run
-  intro f g _ _ _ first middle last
+  intro f g _ _ first middle last
   exact ⟨code f, code g, initial f, initial g, forward first,
     semantic_refinement runtime middle code initial (integer first middle) (cover first middle), remat last⟩
 

@@ -44,7 +44,7 @@ use crate::ssa_sym::ssa::{
     OP_SUB_I64, OP_SUB_I64_WRAP, OP_SUB_TERM, OP_TEST_ARITY, OP_TUPLE_GET, OP_TYPE_TEST,
     OP_UNBOX_I64,
 };
-use crate::ssa_sym::sym::{Arena, Node, NONE};
+use crate::ssa_sym::sym::{cond_code, Arena, Node, NONE};
 use crate::witness::PhysLoc;
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -1349,7 +1349,7 @@ impl<'a> Cx<'a> {
                 let ar_ = self.ar.shift(ShiftOp::Shr, hdr, 6);
                 let nn = self.ar.imm(n as u64);
                 self.rules[R_TUPLE_ARITY] += 1;
-                return self.ar.intern(Node::SetCC(Cond::Eq, ar_, nn));
+                return self.ar.intern(Node::SetCC(cond_code(Cond::Eq), ar_, nn));
             }
             return NONE;
         }
@@ -1368,7 +1368,7 @@ impl<'a> Cx<'a> {
                         .ar
                         .imm(crate::abi::encode_atom((p & 0xFFFF_FFFF) as u32));
                     self.rules[R_TAGGED_TUPLE] += 1;
-                    return self.ar.intern(Node::SetCC(Cond::Eq, e1, atom));
+                    return self.ar.intern(Node::SetCC(cond_code(Cond::Eq), e1, atom));
                 }
             }
             return NONE;
@@ -1376,7 +1376,7 @@ impl<'a> Cx<'a> {
         if op == OP_CMP + 4 || op == OP_CMP + 5 {
             let lt = if self.is_small(st, a) && self.is_small(st, b) {
                 self.rules[R_TERM_ORDER] += 1;
-                self.ar.intern(Node::SetCC(Cond::Lt, a, b))
+                self.ar.intern(Node::SetCC(cond_code(Cond::Lt), a, b))
             } else {
                 let r = self.cmp_result(st, a, b);
                 if r == NONE {
@@ -1384,7 +1384,7 @@ impl<'a> Cx<'a> {
                 }
                 let z = self.ar.imm(0);
                 self.rules[R_BIF_CMP] += 1;
-                self.ar.intern(Node::SetCC(Cond::Lt, r, z))
+                self.ar.intern(Node::SetCC(cond_code(Cond::Lt), r, z))
             };
             if op == OP_CMP + 4 {
                 return lt;
@@ -1578,7 +1578,7 @@ impl<'a> Cx<'a> {
             OP_EQ_I64 | OP_LT_I64 => {
                 let c = if op == OP_EQ_I64 { Cond::Eq } else { Cond::Lt };
                 self.rules[R_I64_CMP] += 1;
-                self.ar.intern(Node::SetCC(c, a, b))
+                self.ar.intern(Node::SetCC(cond_code(c), a, b))
             }
             OP_MAKE_TUPLE => {
                 let n = match self.ar.get(b) {
@@ -2632,7 +2632,7 @@ impl<'a> Cx<'a> {
             }
             MachOp::SetCC { cond, dst } => {
                 let v = match st.flags {
-                    Flags::Cmp(a, b) => self.ar.intern(Node::SetCC(cond, a, b)),
+                    Flags::Cmp(a, b) => self.ar.intern(Node::SetCC(cond_code(cond), a, b)),
                     _ => self.ar.fresh(),
                 };
                 st.regs[dst as usize & 63] = v;

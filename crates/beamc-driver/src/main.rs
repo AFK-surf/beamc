@@ -27,7 +27,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64|wasm32-wasip1|wasm32-unknown-unknown] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--certified] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [-V|--version] <module.beam>...
+[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [--opt-verify] [--strict-opt-verify] [-V|--version] <module.beam>...
        beamc cache gc --cache-dir DIR --used-since UNIX_SECONDS [--dry-run] [--json] [--force]
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
@@ -92,6 +92,11 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --no-pack-relative-relocs    never use DT_RELR (executables for glibc < 2.36)
   --verify-encoded             validate the final code and tables with verify_encoded (V1b;
                                off by default; also BEAMC_VERIFY_ENCODED=1)
+  --opt-verify                 run the translation-validated optimizer steps (Route B
+                               opt_verify; also BEAMC_OPT_VERIFY=1; default off)
+  --strict-opt-verify          fail the build when a translation-validated optimizer step
+                               (Route B opt_verify) rejects a changed output (default: warn
+                               once and keep that step's input)
   --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
                                BEAMC_THREADS=N caps the worker threads)
   --certified                  certified build: for an object (-o x.o), the code and tables are
@@ -236,6 +241,14 @@ fn main() {
             }
             "--timings" => {
                 timings.enabled = true;
+                i += 1;
+            }
+            "--opt-verify" => {
+                beamc_driver::set_opt_verify(true);
+                i += 1;
+            }
+            "--strict-opt-verify" => {
+                beamc_driver::set_strict_opt_verify(true);
                 i += 1;
             }
             "--verify-encoded" => {
@@ -455,6 +468,9 @@ fn main() {
         }
         if beamc_driver::pipeline::gate_report_requested() {
             fail("--certified does not write the per-function gate report yet; unset BEAMC_GATE_REPORT");
+        }
+        if beamc_driver::opt_verify_enabled() {
+            fail("--certified does not run the opt_verify wrappers (core's optimizer runs them off); drop --opt-verify / BEAMC_OPT_VERIFY");
         }
         // Function-level tree-shake masks are not used: core compiles whole modules.
         prune_functions = false;

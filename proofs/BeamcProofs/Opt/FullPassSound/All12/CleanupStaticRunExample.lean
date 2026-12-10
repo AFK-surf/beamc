@@ -44,11 +44,6 @@ theorem cleanup_core_removes_constant : opt.rewrite.cleanup beforeFn = ok afterF
   simp only [opt.rewrite.cleanup, prune_preserves_entry, merge_preserves_entry,
     removes_dead_constant, retains_return, bind_ok, k_prod_cases]
 
-/-- The stage-boundary cleanup (with the scheduler) of the fixture. -/
-theorem cleanup_removes_constant : opt.rewrite.cleanup_then_schedule beforeFn = ok afterFn := by
-  simp only [opt.rewrite.cleanup_then_schedule, opt.rewrite.cleanup, prune_preserves_entry, merge_preserves_entry,
-    removes_dead_constant, retains_return, schedule_preserves_return, bind_ok, k_prod_cases]
-
 theorem after_verified : ssa.verify.verify_code afterFn = ok 0#u8 := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals

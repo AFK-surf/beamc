@@ -24,19 +24,29 @@ private theorem fold_function_run : opt.fold.fold_function begun.p 0#usize begun
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem cleanup_run : opt.rewrite.cleanup_then_schedule tcoBeforeFn = ok tcoBeforeFn := by
+private theorem cleanup_core_run : opt.rewrite.cleanup tcoBeforeFn = ok tcoBeforeFn := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem fold_one_run : opt.fold_one begun.p begun.fx 0#usize = ok (begun.p, begun.fx) := by
-  unfold opt.fold_one
-  rw [fold_function_run]
+private theorem schedule_run :
+    opt.rewrite.schedule_coalesce_adjacent_arith tcoBeforeFn = ok (0#u32, tcoBeforeFn) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
     with_unfolding_all rfl
+
+private theorem fold_one_run {q : ssa.SsaProgram} {facts : opt.facts.Facts}
+    (actual : ∃ st st', opt.fold_one begun.p begun.fx 0#usize st = ok (q, facts, st')) :
+    q = begun.p ∧ facts = begun.fx := by
+  obtain ⟨⟨mid, original, cleaned, foldRun, selected, cleanup, output⟩⟩ := OptFold.row_of_run actual
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_injective (foldRun.symm.trans fold_function_run))
+  have same : original = tcoBeforeFn := Option.some.inj (selected.symm.trans rfl)
+  subst original
+  have same := ValidatedSteps.CleansTo.fixed cleanup_core_run schedule_run cleanup
+  subst cleaned
+  exact ⟨output.trans (Cleanup.replace_self selected), rfl⟩
 
 private theorem fold_history {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
     (history : OptFold.History begun.p begun.fx p facts fi) :
@@ -45,7 +55,7 @@ private theorem fold_history {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi 
   | start => exact ⟨rfl, rfl, .inl rfl⟩
   | @step _ _ _ _ _ nextIndex _ inside actual advance ih =>
     rcases ih with ⟨rfl, rfl, rfl | rfl⟩
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_injective (actual.symm.trans fold_one_run))
+    · obtain ⟨rfl, rfl⟩ := fold_one_run actual
       exact ⟨rfl, rfl, .inr (UScalar.eq_of_val_eq (add1_ok _ _ advance))⟩
     · change 1 < 1 at inside
       omega
@@ -58,13 +68,13 @@ theorem fold_checks {source : Program}
   swap
   · change 1 < 1 at inside
     omega
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_injective (actual.symm.trans fold_one_run))
+  obtain ⟨rfl, rfl⟩ := fold_one_run actual
   rintro ⟨mid, original, cleaned, foldRun, selected, cleanup, _⟩
   have same : mid = begun.p := congrArg Prod.fst (ok_injective (foldRun.symm.trans fold_function_run))
   subst mid
   have same : original = tcoBeforeFn := Option.some.inj (selected.symm.trans rfl)
   subst original
-  have same : cleaned = tcoBeforeFn := ok_injective (cleanup.symm.trans cleanup_run)
+  have same : cleaned = tcoBeforeFn := ValidatedSteps.CleansTo.fixed cleanup_core_run schedule_run cleanup
   subst cleaned
   exact ⟨{
     foldedCode := source

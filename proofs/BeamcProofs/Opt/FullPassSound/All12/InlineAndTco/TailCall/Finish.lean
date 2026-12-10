@@ -17,12 +17,21 @@ set_option maxRecDepth 4096
 
 attribute [local cbv_opaque] tcoAtomTable
 
-theorem forwardStable : opt.rewrite.forward_single_pred_params tcoAfterFn = ok (0#u32, tcoAfterFn) := by
+theorem forwardOffStable : opt.rewrite.forward_single_pred_params tcoAfterFn
+    BeamcProofs.Opt.Extracted.ValidatedSteps.offStats =
+      ok (0#u32, tcoAfterFn, BeamcProofs.Opt.Extracted.ValidatedSteps.offStats) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-theorem finishOneStable : opt.finish_one tcoAfterFn = ok tcoAfterFn := by
-  simp only [opt.finish_one, cleanupStable, forwardStable, bind_ok]
-  exact cleanupStable
+theorem rematStable : opt.rewrite.remat_consts tcoAfterFn = ok (0#u32, tcoAfterFn) := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+theorem finishOneStable {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.finish_one tcoAfterFn st = ok (tcoAfterFn, st) := by
+  unfold opt.finish_one
+  refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨_, cleanupStable off, ?_⟩
+  refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr
+    ⟨_, BeamcProofs.Opt.Extracted.ValidatedSteps.forward_transfer rfl off forwardOffStable, ?_⟩
+  exact cleanupStable off
 
 private theorem finishStep0 : opt.opt_finish_loop.body stable 0#usize = ok (.cont (stable, 1#usize)) := by
   have within : (0#usize : Usize) < stable.p.functions.len := by
@@ -33,7 +42,7 @@ private theorem finishStep0 : opt.opt_finish_loop.body stable 0#usize = ok (.con
     have read : alloc.vec.Vec.index_usize stable.p.functions 0#usize = ok tcoAfterFn := rfl
     simp only [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize, read, bind_tc_eq, bind_ok]
   simp only [opt.opt_finish_loop.body, ite_eq_left within, selected, bind_ok, k_prod_cases,
-    finishOneStable, scalarNextZero]
+    finishOneStable (st := stable.st) rfl, scalarNextZero]
   rfl
 
 private theorem flagsEval : opt.opt_finish_flags stable emptyProgramWitness = ok stable := by

@@ -23,7 +23,7 @@ theorem firstRound : opt.scalar_round prepared 0#u32 = ok stable := by
       (ite_eq_right (by scalar_tac)) postStable rfl scalarNextZero
   exact scalarRoundFromEnd (scalarLoopNext step) outside (endStable 0#u32)
 
-theorem roundsEval : opt.optimize_program_with_stats_loop prepared 0#u32 = ok stable := by
+theorem roundsEval : opt.optimize_program_with_verify_loop prepared 0#u32 = ok stable := by
   have settled (round : U32) : opt.scalar_round stable round = ok stable :=
     singleStableRound _ _ rfl preStable (fun _ => specStable) postStable (endStable round)
   exact threeRounds firstRound (settled 1#u32) (settled 2#u32)

@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.PipelineDriver
 import BeamcProofs.Opt.Extracted.PipelineRound
 import BeamcProofs.Opt.Extracted.PipelineScalar
 import BeamcProofs.Opt.Extracted.PipelineSroa
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -26,6 +27,9 @@ structure PassRefinements {World : Type} (runtime : Runtime World)
         PairedReachable (step runtime (program p)) (step runtime (program q))
           (initial p) (initial q) s t →
         related s t → InlineRefinement.Site runtime (program p) (program q) edit related s t
+  resume : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
+    opt.bsm.resume_known_starts f = ok (n, g) →
+    Between runtime program initial p (replaceFunction p i g)
   tco : ∀ {p q facts next i n}, opt.tco.tco p i facts = ok (n, q, next) →
     Between runtime program initial p q
   hoist : ∀ {p f g i facts next n}, p.functions.val[i.val]? = some f →
@@ -67,7 +71,7 @@ structure PassRefinements {World : Type} (runtime : Runtime World)
           (initial p) (initial q) s t →
         related s t → Specret.Site runtime (program p) (program q) actual related s t
   forward : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
-    opt.rewrite.forward_single_pred_params f = ok (n, g) →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f n g →
     Between runtime program initial p (replaceFunction p i g)
 
 private theorem selected_after_replacement {p : ssa.SsaProgram} {f : ssa.SsaFunction} {i : Usize}
@@ -87,7 +91,7 @@ private theorem finish_one_at_refines {World : Type} (runtime : Runtime World)
     {program : ssa.SsaProgram → Program} {initial : ssa.SsaProgram → State World}
     (links : PassRefinements runtime program initial)
     {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.finish_one f = ok g) :
+    (selected : p.functions.val[i.val]? = some f) (ran : ∃ st st', opt.finish_one f st = ok (g, st')) :
     Between runtime program initial p (replaceFunction p i g) := by
   obtain ⟨cleaned, forwarded, _, first, middle, last⟩ := finish_one_stages ran
   have forward := links.forward (selected_after_replacement selected cleaned) middle
@@ -106,7 +110,7 @@ theorem PassRefinements.driver {World : Type} {runtime : Runtime World}
   fold ran := fold_refines runtime ran program initial links.fold links.cleanup
   inlineTco ran := inline_tco_refines runtime ran program initial
     (fun run => inline_refines runtime run program initial links.inlineSite)
-    links.tco links.hoist links.cleanup
+    links.resume links.tco links.hoist links.cleanup
   sroaDualAbi ran := sroa_dualabi_refines runtime ran program initial links.sroa links.dualAbi
   scalar := {
     pre := fun ran => scalar_pre_refines runtime ran program initial

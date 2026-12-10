@@ -108,7 +108,7 @@ theorem multiPassRemoveUnreachableStage :
 (forwards param `1 → 0`, proved `≠`). -/
 theorem multiPassForwardParamsStage :
     ProductionOptStage (fun _ => True) afterRemoveUnreachableFullSsa afterForwardParamsFullSsa :=
-  ProductionOptStage.ofForwardRewriteClosed multiPass_forward_params_run
+  ProductionOptStage.ofForwardRewriteClosed ⟨_, _, multiPass_forward_params_run⟩
     afterForwardParams_lower
     { exports := fun call => by
         simp only [ExportedCall.entry, afterRemoveUnreachableFullSsa_exports_eq,

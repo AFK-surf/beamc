@@ -26,7 +26,7 @@ theorem optimize_program_with_stats_refines {World : Type} (runtime : Runtime Wo
     {p q : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (ran : opt.optimize_program_with_stats p plan = ok (core.result.Result.Ok (q, stats))) :
     Between runtime program initial p q := by
-  unfold opt.optimize_program_with_stats at ran
+  unfold opt.optimize_program_with_stats opt.optimize_program_with_verify at ran
   obtain ⟨started, begin, ran⟩ := (bind_eq_ok _ _ _).mp ran
   cases started with
   | Err err =>
@@ -85,7 +85,7 @@ theorem optimize_program_input_rejection (p : ssa.SsaProgram)
     (plan : witness.ProgramWitness) {error : CompileError}
     (rejected : opt.wf.check_program p = ok (core.result.Result.Err error)) :
     opt.optimize_program p plan = ok (core.result.Result.Err error) := by
-  simp [opt.optimize_program, opt.optimize_program_with_stats, opt.opt_begin, rejected,
+  simp [opt.optimize_program, opt.optimize_program_with_stats, opt.optimize_program_with_verify, opt.opt_begin, rejected,
     core.result.Result.Insts.CoreOpsTry.branch,
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok]
 

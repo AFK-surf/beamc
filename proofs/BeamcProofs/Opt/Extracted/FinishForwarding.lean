@@ -1,4 +1,6 @@
 import BeamcProofs.Opt.Extracted.ForwardRewrite
+import BeamcProofs.Opt.Extracted.ValidatedSteps
+import BeamcCore.Opt.Stages
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -130,8 +132,8 @@ structure StaticInput (f : ssa.SsaFunction) : Prop where
   remat : opt.rewrite.remat_consts f = ok (0#u32, f)
 
 theorem remat_of_run {f g : ssa.SsaFunction}
-    (run : opt.rewrite.forward_single_pred_params f = ok (0#u32, g)) (checked : NoCountedLoops f) :
-    opt.rewrite.remat_consts f = ok (0#u32, g) := by
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f 0#u32 g) (checked : NoCountedLoops f) :
+    BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts f g := by
   obtain ⟨forwarded, unrolled, n, u, r, intermediate, ⟨edited⟩, unrollRun, rematRun, added, total⟩ :=
     ForwardRewrite.production_stages run
   have stepSum := add_count added
@@ -143,12 +145,131 @@ theorem remat_of_run {f g : ssa.SsaFunction}
   subst forwarded
   have unrollSame := unroll_empty checked unrollRun
   subst unrolled
-  have rematZero : r = 0#u32 := UScalar.eq_of_val_eq (by change _ = 0; omega)
-  exact rematZero ▸ rematRun
+  exact rematRun
 
 theorem unchanged {f g : ssa.SsaFunction}
-    (run : opt.rewrite.forward_single_pred_params f = ok (0#u32, g)) (checked : StaticInput f) :
-    g = f :=
-  congrArg Prod.snd (ok_injective ((remat_of_run run checked.unroll).symm.trans checked.remat))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f 0#u32 g) (checked : StaticInput f) :
+    g = f := by
+  rcases remat_of_run run checked.unroll with ⟨_, raw⟩ | same | ⟨_, raw, _⟩
+  · exact congrArg Prod.snd (ok_injective (raw.symm.trans checked.remat))
+  · exact same
+  · exact congrArg Prod.snd (ok_injective (raw.symm.trans checked.remat))
+
+/-- The forwarding scan is a function of its input. -/
+theorem forwarding_deterministic {f a b : ssa.SsaFunction} {n m : U32}
+    (x : ForwardRewrite.Forwarding f a n) (y : ForwardRewrite.Forwarding f b m) : n = m ∧ a = b := by
+  obtain ⟨edges, preds, initial, rows, table, incoming, counts, identity, scan, finished⟩ := x
+  obtain ⟨edges', preds', initial', rows', table', incoming', counts', identity', scan', finished'⟩ := y
+  cases ok_injective (incoming.symm.trans incoming')
+  cases ok_injective (counts.symm.trans counts')
+  cases ok_injective (identity.symm.trans identity')
+  have same := ok_injective (scan.symm.trans scan')
+  simp only [Prod.mk.injEq] at same
+  obtain ⟨rfl, rfl, rfl⟩ := same
+  refine ⟨rfl, ?_⟩
+  rcases finished with ⟨positive, _, applied⟩ | ⟨negative, rfl⟩ <;>
+    rcases finished' with ⟨positive', _, applied'⟩ | ⟨negative', rfl⟩
+  · exact congrArg Prod.fst (ok_injective (applied.symm.trans applied'))
+  · exact (negative' positive).elim
+  · exact (negative positive').elim
+  · rfl
+
+/-- A forwarding run that returned its input with count 0 (the concrete fixtures run one with
+validation off) certifies that the scan forwards nothing. -/
+theorem reference_of_run {f : ssa.SsaFunction}
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f 0#u32 f) :
+    Nonempty (ForwardRewrite.Forwarding f f 0#u32) := by
+  obtain ⟨forwarded, unrolled, n, u, r, intermediate, ⟨edited⟩, _, _, added, total⟩ :=
+    ForwardRewrite.production_stages run
+  have stepSum := add_count added
+  have finalSum := add_count total
+  change 0 = _ at finalSum
+  have forwardZero : n = 0#u32 := UScalar.eq_of_val_eq (by change _ = 0; omega)
+  subst n
+  have forwardSame := forwarding_zero edited
+  subst forwarded
+  exact ⟨edited⟩
+
+/-- On an input whose scans find nothing and whose rematerialization is a no-op, every
+production run (either validation mode) returns the input with count 0. The reference is a run
+that did so (the concrete fixtures evaluate one with validation off). -/
+theorem fixed {f g : ssa.SsaFunction} {n : U32}
+    (reference : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f 0#u32 f) (checked : StaticInput f)
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f n g) : n = 0#u32 ∧ g = f := by
+  obtain ⟨forwarded', unrolled', k', u', r', intermediate', ⟨edited'⟩, unroll', _, added', total'⟩ :=
+    ForwardRewrite.production_stages reference
+  have stepSum' := add_count added'
+  have finalSum' := add_count total'
+  change 0 = _ at finalSum'
+  have forwardZero : k' = 0#u32 := UScalar.eq_of_val_eq (by change _ = 0; omega)
+  have unrollZero : u'.val = 0 := by omega
+  subst k'
+  have forwardSame := forwarding_zero edited'
+  subst forwarded'
+  obtain ⟨forwarded, unrolled, k, u, r, intermediate, _, _, ⟨edited⟩, unrollRun, remat, added, total⟩ :=
+    ForwardRewrite.production_runs run
+  obtain ⟨rfl, rfl⟩ := forwarding_deterministic edited' edited
+  have unrollSame := ok_injective (unroll'.symm.trans unrollRun)
+  simp only [Prod.mk.injEq] at unrollSame
+  obtain ⟨rfl, rfl⟩ := unrollSame
+  have unrolledSame := unroll_empty checked.unroll unroll'
+  subst unrolled'
+  obtain ⟨rfl, rfl⟩ := BeamcProofs.Opt.Extracted.ValidatedSteps.remat_validated_fixed checked.remat remat
+  have stepSum := add_count added
+  have finalSum := add_count total
+  refine ⟨UScalar.eq_of_val_eq ?_, rfl⟩
+  change _ = 0
+  change intermediate.val = 0 + u'.val at stepSum
+  change n.val = intermediate.val + 0 at finalSum
+  omega
+
+/-- A function every finish phase leaves unchanged (concrete fixtures): the raw cleanup and
+scheduler are no-ops, a forwarding run with validation off returned it, and its scans are empty. -/
+structure Stable (f : ssa.SsaFunction) : Prop where
+  cleaned : opt.rewrite.cleanup f = ok f
+  scheduled : opt.rewrite.schedule_coalesce_adjacent_arith f = ok (0#u32, f)
+  forwardOff : opt.rewrite.forward_single_pred_params f
+    BeamcProofs.Opt.Extracted.ValidatedSteps.offStats =
+      ok (0#u32, f, BeamcProofs.Opt.Extracted.ValidatedSteps.offStats)
+  checked : StaticInput f
+
+namespace Stable
+
+variable {f : ssa.SsaFunction}
+
+theorem cleans (stable : Stable f) {g : ssa.SsaFunction}
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g) : g = f :=
+  BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo.fixed stable.cleaned stable.scheduled run
+
+theorem forwards (stable : Stable f) {g : ssa.SsaFunction} {n : U32}
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo f n g) : n = 0#u32 ∧ g = f :=
+  FinishForwarding.fixed ⟨_, _, stable.forwardOff⟩ stable.checked run
+
+theorem finishes (stable : Stable f) {g : ssa.SsaFunction}
+    (run : ∃ st st', opt.finish_one f st = ok (g, st')) : g = f := by
+  obtain ⟨_, _, run⟩ := run
+  unfold opt.finish_one at run
+  obtain ⟨⟨cleaned, _⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, forwarded, _⟩, forward, last⟩ := (bind_eq_ok _ _ _).mp run
+  cases stable.cleans ⟨_, _, first⟩
+  cases (stable.forwards ⟨_, _, forward⟩).2
+  exact stable.cleans ⟨_, _, last⟩
+
+theorem cleanupAt (stable : Stable f) {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.rewrite.cleanup_then_schedule f st = ok (f, st) :=
+  BeamcProofs.Opt.Extracted.ValidatedSteps.cleanup_then_schedule_off off stable.cleaned stable.scheduled
+
+theorem forwardAt (stable : Stable f) {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.rewrite.forward_single_pred_params f st = ok (0#u32, f, st) :=
+  BeamcProofs.Opt.Extracted.ValidatedSteps.forward_transfer rfl off stable.forwardOff
+
+theorem finishAt (stable : Stable f) {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.finish_one f st = ok (f, st) := by
+  unfold opt.finish_one
+  refine (bind_eq_ok _ _ _).mpr ⟨_, stable.cleanupAt off, ?_⟩
+  refine (bind_eq_ok _ _ _).mpr ⟨_, stable.forwardAt off, ?_⟩
+  exact stable.cleanupAt off
+
+end Stable
 
 end BeamcProofs.Opt.Extracted.FinishForwarding

@@ -128,7 +128,7 @@ theorem first_pre_checks {source target : Program}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_injective (foldRun.symm.trans foldFirst))
   have firstSame : first = withLoopHeader := Option.some.inj (selected.symm.trans rfl)
   subst first
-  have cleanSame := ok_injective (cleanup.symm.trans cleanupLoopHeader)
+  have cleanSame := ValidatedSteps.CleansTo.fixed cleanupCoreLoopHeader scheduleStable cleanup
   subst cleaned
   change opt.sroa.sroa_phis stable.p 0#usize stable.fx = _ at phiRun
   obtain ⟨rfl, h⟩ := Prod.mk.inj (ok_injective (phiRun.symm.trans phiStable))
@@ -138,7 +138,7 @@ theorem first_pre_checks {source target : Program}
   subst unboxed
   have secondSame : second = tcoAfterFn := Option.some.inj (selectedLast.symm.trans rfl)
   subst second
-  have lastSame := ok_injective (finishCleanup.symm.trans cleanupStable)
+  have lastSame := ValidatedSteps.CleansTo.fixed cleanupCoreStable scheduleStable finishCleanup
   subst last
   exact ⟨{
     foldedCode := source
@@ -149,7 +149,7 @@ theorem first_pre_checks {source target : Program}
     unboxedLowered := after
     fold := fun different => (different rfl).elim
     cleanupFirst := fun _ => .phases fun steps => Cleanup.ScheduledInput.ofCleanup steps cleanupCoreLoopHeader
-      (fun phases => Classical.choice (cleanup_checks before after phases)) no_schedule
+      (fun phases => Classical.choice (cleanup_checks before after phases)) no_schedule rfl
     phis := .unchanged rfl
     unbox := fun different => (different rfl).elim
     cleanupSecond := fun different => (different rfl).elim }⟩

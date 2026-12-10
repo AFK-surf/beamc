@@ -4,6 +4,7 @@ import BeamcProofs.Opt.Extracted.FinishForwarding
 import BeamcProofs.Opt.Extracted.ForwardStage
 import BeamcProofs.Opt.Extracted.ScalarPreStaticStage
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -16,20 +17,20 @@ open BeamcProofs.Ssa (bind_eq_ok)
 /-- Forwarding and rematerialization run during finish. The scalar-round
 history records its own pre, speculation, post and end-round stages. -/
 def FinishRowStages (f g : ssa.SsaFunction) : Prop :=
-  ∃ cleaned rewritten count forwarded unrolled n u r intermediate,
-    opt.rewrite.cleanup_then_schedule f = ok cleaned ∧
-    opt.rewrite.forward_single_pred_params cleaned = ok (count, rewritten) ∧
+  ∃ cleaned rewritten count forwarded unrolled n u, ∃ (r : U32), ∃ intermediate,
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f cleaned ∧
+    BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo cleaned count rewritten ∧
     Nonempty (ForwardRewrite.Forwarding cleaned forwarded n) ∧
     opt.spec.unroll_counted forwarded = ok (u, unrolled) ∧
-    opt.rewrite.remat_consts unrolled = ok (r, rewritten) ∧
+    BeamcProofs.Opt.Extracted.ValidatedSteps.StepOutcome opt.rewrite.remat_consts unrolled rewritten ∧
     n + u = ok intermediate ∧ intermediate + r = ok count ∧
-    opt.rewrite.cleanup_then_schedule rewritten = ok g
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo rewritten g
 
 inductive FinishSweepHistory {initial : ssa.SsaProgram} :
     {p : ssa.SsaProgram} → {i : Usize} → Finish.Sweep initial p i → Prop where
   | start : FinishSweepHistory Finish.Sweep.start
   | step {p i j f g} {prior : Finish.Sweep initial p i}
-      {selected : p.functions.val[i.val]? = some f} {ran : opt.finish_one f = ok g}
+      {selected : p.functions.val[i.val]? = some f} {ran : (∃ st st', opt.finish_one f st = ok (g, st'))}
       {advance : i + 1#usize = ok j} (earlier : FinishSweepHistory prior)
       (stages : FinishRowStages f g) : FinishSweepHistory (Finish.Sweep.step prior selected ran advance)
 
@@ -100,9 +101,9 @@ and lowerings, with no dynamic replay data. -/
 def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {p : ssa.SsaProgram} {i : Usize} {f cleaned forwarded g : ssa.SsaFunction} {n : U32},
     Sweep initial.p p i → p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup_then_schedule f = ok cleaned →
-    opt.rewrite.forward_single_pred_params cleaned = ok (n, forwarded) →
-    opt.rewrite.cleanup_then_schedule forwarded = ok g →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f cleaned →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo cleaned n forwarded →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo forwarded g →
     ∀ {source : Program}, CoreToFullSsa.program p external = some source →
     n = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)
 
@@ -153,12 +154,13 @@ def RecordedInput (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {p : ssa.SsaProgram} {i : Usize}
     {f cleaned forwarded unrolled rewritten g : ssa.SsaFunction} {n unrolls copies count : U32},
     Sweep initial.p p i → p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup_then_schedule f = ok cleaned →
-    opt.rewrite.forward_single_pred_params cleaned = ok (count, rewritten) →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f cleaned →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo cleaned count rewritten →
     ForwardRewrite.Forwarding cleaned forwarded n →
     opt.spec.unroll_counted forwarded = ok (unrolls, unrolled) →
-    opt.rewrite.remat_consts unrolled = ok (copies, rewritten) →
-    opt.rewrite.cleanup_then_schedule rewritten = ok g →
+    (opt.rewrite.remat_consts unrolled = ok (copies, rewritten) ∨
+      (copies = 0#u32 ∧ rewritten = unrolled)) →
+    BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo rewritten g →
     ∀ {source : Program}, CoreToFullSsa.program p external = some source →
     (count = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)) ∨
     (0#u32 < n ∧ forwarded = rewritten ∧
@@ -173,7 +175,7 @@ theorem StaticInput.recorded {initial : opt.OptRun} {external : Exports}
 
 private theorem cleanup_stage {contract : ProgramPassContract} {p : ssa.SsaProgram}
     {i : Usize} {f g : ssa.SsaFunction} {external : Exports} {source target : Program}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.cleanup_then_schedule f = ok g)
+    (selected : p.functions.val[i.val]? = some f) (ran : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p i g) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
@@ -195,8 +197,9 @@ private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun
     (outside : ∀ m n a pc, external m n a ≠ .function pc) (checked : RecordedInput initial external) :
     ∃ target, CoreToFullSsa.program (replaceFunction p i g) external = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨cleaned, rewritten, count, forwarded, unrolled, n, unrolls, copies, _,
-    first, forward, ⟨edit⟩, unroll, remat, _, _, last⟩ := stages
+  obtain ⟨cleaned, rewritten, count, forwarded, unrolled, n, unrolls, _, _,
+    first, forward, ⟨edit⟩, unroll, outcome, _, _, last⟩ := stages
+  obtain ⟨copies, remat⟩ := outcome.run_or_same
   rcases checked prior selected first forward edit unroll remat last before with
     ⟨rfl, ⟨row⟩⟩ | ⟨moved, same, ⟨row⟩⟩ | ⟨_, _, ⟨row⟩⟩
   · have same := FinishForwarding.unchanged forward row.checkedForward

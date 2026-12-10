@@ -56,7 +56,7 @@ private theorem roundTwo : opt.scalar_round stable 2#u32 = ok stable := by
   exact scalarRoundFromEnd ((scalarLoopNext first).trans (scalarLoopNext second))
     (positions stable rfl).2.2 (endStable 2#u32)
 
-theorem roundsEval : opt.optimize_program_with_stats_loop prepared 0#u32 = ok stable :=
+theorem roundsEval : opt.optimize_program_with_verify_loop prepared 0#u32 = ok stable :=
   threeRounds roundZero roundOne roundTwo
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.Inline

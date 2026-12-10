@@ -46,10 +46,4 @@ theorem cleanupCoreLoopHeader : opt.rewrite.cleanup withLoopHeader = ok tcoAfter
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem cleanupLoopHeader : opt.rewrite.cleanup_then_schedule withLoopHeader = ok tcoAfterFn := by
-  rcases System.Platform.numBits_eq with bits | bits
-  all_goals
-    conv_lhs => cbv
-    with_unfolding_all rfl
-
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.TailCall

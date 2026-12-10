@@ -105,7 +105,13 @@ def inlineExpectedStats : opt.OptStats :=
     bs_starts_hoisted := 0#u32
     spec_returns := 0#u32
     boxes_sunk := 0#u32
-    fell_back := false }
+    fell_back := false
+    opt_verify_on := false
+    opt_verify_validated := 0#u32
+    opt_verify_rejected := 0#u32
+    opt_verify_reject_fn := 0#u32
+    opt_verify_reject_pass := 0#u8
+    opt_verify_reject_code := 0#u8 }
 
 theorem inlineAfterProg_ne_inlineBeforeProg : inlineAfterProg ≠ inlineBeforeProg := by
   intro h
@@ -191,7 +197,13 @@ def tcoExpectedStats : opt.OptStats :=
     bs_starts_hoisted := 0#u32
     spec_returns := 0#u32
     boxes_sunk := 0#u32
-    fell_back := false }
+    fell_back := false
+    opt_verify_on := false
+    opt_verify_validated := 0#u32
+    opt_verify_rejected := 0#u32
+    opt_verify_reject_fn := 0#u32
+    opt_verify_reject_pass := 0#u8
+    opt_verify_reject_code := 0#u8 }
 
 theorem tcoAfterProg_ne_tcoBeforeProg : tcoAfterProg ≠ tcoBeforeProg := by
   intro h

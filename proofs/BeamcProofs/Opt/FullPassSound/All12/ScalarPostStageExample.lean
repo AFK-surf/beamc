@@ -32,7 +32,8 @@ private noncomputable def static_input {source target : Program}
   subst numbered
   have same := selected_output firstSelected
   subst beforeFirst
-  have same := Result.ok_injective (cleanupFirst.symm.trans cleanup_keeps_returned_constant)
+  have same := (ValidatedSteps.CleansTo.fixed cleanup_core_keeps_returned_constant
+    schedule_keeps_returned_constant cleanupFirst)
   subst firstClean
   rw [kept] at licm
   have same : hoisted = output := congrArg (fun result => result.2.1)
@@ -40,7 +41,8 @@ private noncomputable def static_input {source target : Program}
   subst hoisted
   have same := selected_output secondSelected
   subst beforeSecond
-  have same := Result.ok_injective (cleanupSecond.symm.trans cleanup_keeps_returned_constant)
+  have same := (ValidatedSteps.CleansTo.fixed cleanup_core_keeps_returned_constant
+    schedule_keeps_returned_constant cleanupSecond)
   subst secondClean
   have same : sunk = afterFn := congrArg Prod.snd (Result.ok_injective (sink.symm.trans sink_has_no_box))
   subst sunk
@@ -66,14 +68,14 @@ private noncomputable def static_input {source target : Program}
 
 /-- Exercise the full production driver's six phases at both word sizes. -/
 theorem duplicate_constant_stage_with_stats (contract : ProgramPassContract) (stats : opt.OptStats)
-    {nextCount : U32} (next : stats.gvn_removed + 1#u32 = ok nextCount) :
+    {nextCount : U32} (next : stats.gvn_removed + 1#u32 = ok nextCount) (off : stats.opt_verify_on = false) :
     ∃ source target, CoreToFullSsa.program input external = some source ∧
       CoreToFullSsa.program output external = some target ∧
       ProductionOptStage contract source target := by
   obtain ⟨source, sourceLowered⟩ := lower_before
   obtain ⟨target, targetLowered⟩ := lower_after
   exact ⟨source, target, sourceLowered, targetLowered,
-    .ofScalarPostStatic (scalar_post_removes_duplicate stats next) rfl sourceLowered targetLowered
+    .ofScalarPostStatic (scalar_post_removes_duplicate stats next off) rfl sourceLowered targetLowered
       (by intro _ _ _ _ impossible; cases impossible) (static_input sourceLowered targetLowered)⟩
 
 theorem duplicate_constant_stage (contract : ProgramPassContract) :
@@ -85,9 +87,9 @@ theorem duplicate_constant_stage (contract : ProgramPassContract) :
       CoreToFullSsa.program input external = some source ∧
       CoreToFullSsa.program output external = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨stats, defaultRun, next⟩ := default_stats_start_at_zero
-  obtain ⟨source, target, before, after, stage⟩ := duplicate_constant_stage_with_stats contract stats next
-  exact ⟨stats, _, source, target, defaultRun, scalar_post_removes_duplicate stats next, changed,
+  obtain ⟨stats, defaultRun, next, off⟩ := default_stats_start_at_zero
+  obtain ⟨source, target, before, after, stage⟩ := duplicate_constant_stage_with_stats contract stats next off
+  exact ⟨stats, _, source, target, defaultRun, scalar_post_removes_duplicate stats next off, changed,
     verifiedInput.checked _ rfl, after_verified, before, after, stage⟩
 
 /-- The same recorded post-pass can certify the single GVN deletion
@@ -100,8 +102,8 @@ theorem duplicate_constant_recorded_gvn (contract : ProgramPassContract) :
       CoreToFullSsa.program input external = some source ∧
       CoreToFullSsa.program output external = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨stats, defaultRun, next⟩ := default_stats_start_at_zero
-  have ran := scalar_post_removes_duplicate stats next
+  obtain ⟨stats, defaultRun, next, off⟩ := default_stats_start_at_zero
+  have ran := scalar_post_removes_duplicate stats next off
   obtain ⟨phases⟩ := execution ran
   have peeled : phases.peeled = input :=
     congrArg Prod.fst (ok_injective (phases.peephole.symm.trans peephole_keeps_constants))

@@ -22,7 +22,7 @@ private theorem fold_loop_refines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     {run : opt.OptRun} {i : Usize} {rows : RunResult}
     (ran : opt.opt_fold_loop run i = ok rows)
-    (fold : ∀ {p q facts next index}, opt.fold_one p facts index = ok (q, next) →
+    (fold : ∀ {p q facts next index}, (∃ st st', opt.fold_one p facts index st = ok (q, next, st')) →
       Between runtime program initial p q) :
     Between runtime program initial run.p (resultProgram rows) := by
   unfold opt.opt_fold_loop at ran
@@ -40,10 +40,10 @@ private theorem fold_loop_refines {World : Type} (runtime : Runtime World)
   · rintro ⟨_, _⟩ advanced
     simp only [opt.opt_fold_loop.body] at advanced
     split at advanced
-    · obtain ⟨⟨_, _⟩, folded, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+    · obtain ⟨⟨_, _, _⟩, folded, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       cases ok_injective saved
-      exact prior.trans (fold folded)
+      exact prior.trans (fold ⟨_, _, folded⟩)
     · cases ok_injective advanced
 
 theorem fold_refines {World : Type} (runtime : Runtime World)
@@ -98,6 +98,9 @@ theorem inline_tco_refines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (inlined : ∀ {before after}, opt.opt_inline before = ok after →
       Between runtime program initial before.p after.p)
+    (resume : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
+      opt.bsm.resume_known_starts f = ok (n, g) →
+      Between runtime program initial p (replaceFunction p i g))
     (tco : ∀ {p q facts next index n}, opt.tco.tco p index facts = ok (n, q, next) →
       Between runtime program initial p q)
     (hoist : ∀ {p f g i facts next n}, p.functions.val[i.val]? = some f →
@@ -115,6 +118,6 @@ theorem inline_tco_refines {World : Type} (runtime : Runtime World)
       (bind_eq_ok _ _ _).mp ran
     rw [tco_done_preserves_program done]
     exact (inlined inlineRun).trans (tco_loop_refines runtime program initial loopRun
-      (fun pass => tco_one_refines runtime pass program initial tco hoist clean))
+      (fun pass => tco_one_refines runtime pass program initial resume tco hoist clean))
 
 end BeamcProofs.Opt.Extracted.Pipeline

@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRunChecks
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.FullPassSound.RealOptimizeProgram
 
@@ -24,8 +25,27 @@ private theorem rtEval :
     opt.soft_rt_preserved readyRun.input_bad arithFoldAfterProg readyRun.origin.deref = ok true := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-private theorem finishOneEval : opt.finish_one arithFoldAfterFn = ok arithFoldAfterFn := by
+private theorem cleanupCoreEval : opt.rewrite.cleanup arithFoldAfterFn = ok arithFoldAfterFn := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
+
+private theorem scheduleEval :
+    opt.rewrite.schedule_coalesce_adjacent_arith arithFoldAfterFn = ok (0#u32, arithFoldAfterFn) := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+private theorem forwardOffEval : opt.rewrite.forward_single_pred_params arithFoldAfterFn
+    BeamcProofs.Opt.Extracted.ValidatedSteps.offStats =
+      ok (0#u32, arithFoldAfterFn, BeamcProofs.Opt.Extracted.ValidatedSteps.offStats) := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+private theorem finishOneEval {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.finish_one arithFoldAfterFn st = ok (arithFoldAfterFn, st) := by
+  have cleaned := BeamcProofs.Opt.Extracted.ValidatedSteps.cleanup_then_schedule_off off
+    cleanupCoreEval scheduleEval
+  unfold opt.finish_one
+  refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨_, cleaned, ?_⟩
+  refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr
+    ⟨_, BeamcProofs.Opt.Extracted.ValidatedSteps.forward_transfer rfl off forwardOffEval, ?_⟩
+  exact cleaned
 
 private theorem flagsEval : opt.opt_finish_flags readyRun emptyProgramWitness = ok readyRun := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
@@ -47,8 +67,12 @@ theorem finishEval :
     simp only [readyRun, foldedRun,
       arithFoldAfterProg, mkArithCoreProg,
       BeamcProofs.Opt.Extracted.KernelEval.k_vec_idx_mut0, bind_ok]
-    change Aeneas.Std.bind (opt.finish_one arithFoldAfterFn) _ = _
-    simp only [finishOneEval, bind_ok, advance]
+    change Aeneas.Std.bind (opt.finish_one arithFoldAfterFn _) _ = _
+    rw [finishOneEval]
+    · refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨_, rfl, ?_⟩
+      refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨_, advance, ?_⟩
+      rfl
+    · rfl
   have skip : opt.skip readyRun = ok false := rfl
   simp only [opt.opt_finish, skip, bind_ok, Bool.false_eq_true, ite_false]
   unfold opt.opt_finish_loop

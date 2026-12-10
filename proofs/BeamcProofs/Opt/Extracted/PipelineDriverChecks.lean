@@ -27,7 +27,7 @@ theorem optimize_program_with_stats_checks {p q : ssa.SsaProgram} {plan : witnes
     {stats : opt.OptStats} (ran : opt.optimize_program_with_stats p plan = ok (.Ok (q, stats))) :
     opt.wf.check_program p = ok (.Ok ()) ∧
       ∃ facts, opt.facts.check p plan.value_facts.deref = ok facts := by
-  unfold opt.optimize_program_with_stats at ran
+  unfold opt.optimize_program_with_stats opt.optimize_program_with_verify at ran
   obtain ⟨started, began, ran⟩ := (bind_eq_ok _ _ _).mp ran
   cases started with
   | Err err =>

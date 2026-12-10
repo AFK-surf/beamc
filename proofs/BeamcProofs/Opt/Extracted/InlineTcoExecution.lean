@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.PipelineLoops
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -17,46 +18,55 @@ structure Row (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.Facts)
   resultFunction : ssa.SsaFunction
   tails : U32
   starts : U32
-  tco : opt.tco.tco p fi facts = ok (tails, converted, tailFacts)
+  original : ssa.SsaFunction
+  resumed : ssa.SsaFunction
+  resumeCount : U32
+  tco : opt.tco.tco (replaceFunction p fi resumed) fi facts = ok (tails, converted, tailFacts)
   selected : converted.functions.val[fi.val]? = some beforeHoist
   hoist : opt.bsm.hoist_starts beforeHoist tailFacts fi = ok (starts, hoisted, next)
-  cleanup : (0#u32 < starts ∧ opt.rewrite.cleanup_then_schedule hoisted = ok resultFunction) ∨
+  cleanup : (0#u32 < starts ∧ BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo hoisted resultFunction) ∨
     (¬0#u32 < starts ∧ resultFunction = hoisted)
   output : q = replaceFunction converted fi resultFunction
+  /-- The slot before `bsm::resume_known_starts` (which runs first) and its result. -/
+  read : p.functions.val[fi.val]? = some original
+  resume : opt.bsm.resume_known_starts original = ok (resumeCount, resumed)
 
 theorem row_of_run {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {stats finalStats : opt.OptStats}
     (run : opt.tco_one p facts fi stats = ok (q, next, finalStats)) :
     Nonempty (Row p q fi facts next) := by
   unfold opt.tco_one at run
+  obtain ⟨⟨original, _⟩, readResume, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨resumeCount, resumed⟩, resume, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨read, rfl⟩ := function_writeback readResume
   obtain ⟨⟨tails, converted, tailFacts⟩, tco, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨beforeHoist, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨beforeHoist, _⟩, readHoist, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨starts, hoisted, afterHoistFacts⟩, hoist, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨selected, rfl⟩ := function_writeback read
+  obtain ⟨selected, rfl⟩ := function_writeback readHoist
   change (if 0#u32 < starts then _ else _) = ok (q, next, finalStats) at run
   split at run
   · rename_i changed
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨afterHoist, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨lookedUp, rfl⟩ := function_writeback (p := replaceFunction converted fi hoisted) read
+    obtain ⟨⟨afterHoist, _⟩, readAfter, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨lookedUp, rfl⟩ := function_writeback (p := replaceFunction converted fi hoisted) readAfter
     have stored : (replaceFunction converted fi hoisted).functions.val[fi.val]? = some hoisted := by
       simp only [replaceFunction, alloc.vec.Vec.set_val_eq,
         List.getElem?_set_self (List.getElem?_eq_some_iff.mp selected).1]
     have same := Option.some.inj (lookedUp.symm.trans stored)
     subst afterHoist
-    obtain ⟨cleaned, cleanup, saved⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨cleaned, _⟩, cleanup, saved⟩ := (bind_eq_ok _ _ _).mp run
     cases ok_injective saved
-    refine ⟨⟨converted, tailFacts, beforeHoist, hoisted, cleaned, tails, starts, tco, selected,
-      hoist, .inl ⟨changed, cleanup⟩, ?_⟩⟩
+    refine ⟨⟨converted, tailFacts, beforeHoist, hoisted, cleaned, tails, starts, original, resumed,
+      resumeCount, tco, selected, hoist, .inl ⟨changed, _, _, cleanup⟩, ?_, read, resume⟩⟩
     unfold replaceFunction
     congr 1
     apply alloc.vec.Vec.ext
     simp [alloc.vec.Vec.set_val_eq, List.set_set]
   · rename_i unchanged
     cases ok_injective run
-    exact ⟨⟨converted, tailFacts, beforeHoist, hoisted, hoisted, tails, starts, tco, selected,
-      hoist, .inr ⟨unchanged, rfl⟩, rfl⟩⟩
+    exact ⟨⟨converted, tailFacts, beforeHoist, hoisted, hoisted, tails, starts, original, resumed,
+      resumeCount, tco, selected, hoist, .inr ⟨unchanged, rfl⟩, rfl, read, resume⟩⟩
 
 /-- The extracted driver has no inline actions when the prepared key list is empty. -/
 theorem inline_unchanged {run out : opt.OptRun} (noKeys : run.keys.val = [])
