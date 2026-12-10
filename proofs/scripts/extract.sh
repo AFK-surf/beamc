@@ -273,8 +273,14 @@ slice_externals() {
 
 # Generate the drivers while referring to the existing translations of their
 # leaf passes. The Opt types keep the same namespace across both modules.
-extract_opt_stages() {
-  local model="$1" destination="$2" raw="$WORK/out-opt-stages" log="$WORK/opt-stages.log"
+# Charon + Aeneas for the opt-stages drivers into $WORK/out-opt-stages. Its inputs are the
+# drivers' bodies and the leaf passes' signatures, not the Opt slice's output, so the `opt` slice
+# runs it first: an Aeneas error in a driver shows up in minutes, not after the Opt translation
+# (~25 minutes). Done once per run (`--slice opt --slice opt-stages` reuses it).
+OPT_STAGES_TRANSLATED=0
+translate_opt_stages() {
+  [ "$OPT_STAGES_TRANSLATED" -eq 1 ] && return 0
+  local raw="$WORK/out-opt-stages" log="$WORK/opt-stages.log"
   local leaf entry
   local -a args=()
   while IFS= read -r entry; do args+=(--start-from "$entry"); done < <(slice_starts opt-stages)
@@ -296,6 +302,13 @@ extract_opt_stages() {
     cat "$log" >&2
     return 1
   fi
+  OPT_STAGES_TRANSLATED=1
+}
+
+# Merge the opt-stages translation into `StagesTypes.lean` / `Stages.lean` next to the Opt model.
+extract_opt_stages() {
+  local model="$1" destination="$2" raw="$WORK/out-opt-stages"
+  translate_opt_stages || return 1
 
   python3 - "$raw/BeamcCore/Opt" "$model" "$destination" <<'PY'
 from pathlib import Path
@@ -739,6 +752,7 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = opt ]; then
     # The derived clones of SSA instructions call this standard-library body.
     starts+=(--include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
+    translate_opt_stages || { echo "extract.sh: aeneas reported errors on the opt-stages drivers" >&2; exit 1; }
   fi
   llbc="$WORK/$s.llbc"
   log="$WORK/$s.log"
