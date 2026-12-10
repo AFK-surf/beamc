@@ -10,12 +10,10 @@ set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
 /-- The parser consumes eight header bits and three padding bits before
-interpreting a payload size in bytes. An `all` size requires byte alignment. -/
-def payloadWidth (bits : BitSlice) (size : FullVal) : Option Nat :=
-  match size with
-  | .atom atom =>
-    if atom = 28 ∧ (bits.bits.length - 11) % 8 = 0 then some (bits.bits.length - 11) else none
-  | _ => segmentWidth size 8
+interpreting a payload size in bytes. The size operand is read at run time,
+so it must be an integer: an atom such as `all` fails (OTP 29.1.2). -/
+def payloadWidth (_bits : BitSlice) (size : FullVal) : Option Nat :=
+  segmentWidth size 8
 
 def payloadEnd (width : Nat) : Nat := 11 + width
 
