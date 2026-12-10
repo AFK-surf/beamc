@@ -11,8 +11,7 @@ bash proofs/scripts/extract.sh --check
 # extracted Rust changed run Aeneas again. AENEAS_OUTPUT_CACHE= disables it; --check never uses it.
 cd proofs && lake build BeamcProofs.Abi   # one module (incremental, seconds when unchanged)
 cd proofs && lake build BeamcProofs     # default target: import closure of BeamcProofs.Top
-cd proofs && lake build BeamcProofsExtra   # every other module (station health check)
-python3 proofs/scripts/split-roots.py # regenerate BeamcProofsExtra.lean after adding or moving modules
+cd proofs && lake build BeamcProofsExtra   # every proof module (glob; station health check)
 bash proofs/scripts/audit.sh          # static scan + full build + `#print axioms` of every constant
 bash proofs/scripts/audit.sh --static # static scan with a 3M heartbeat ceiling across BeamcProofs
 ```
