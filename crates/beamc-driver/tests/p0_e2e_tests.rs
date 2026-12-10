@@ -205,6 +205,12 @@ fn e2e_repro_wide_map_match() {
     assert_matches_expected_and_otp("repro_wide_map_match", "9481500\n");
 }
 
+/// A 35-key map pattern: three chunks, with misses in the first, the middle and the last chunk.
+#[test]
+fn e2e_repro_wide_map_match3() {
+    assert_matches_expected_and_otp("repro_wide_map_match3", "28444500\n");
+}
+
 #[test]
 fn e2e_repro_deep_list_etf() {
     assert_matches_expected_and_otp("repro_deep_list_etf", "{true,true,true,true,true}\n");

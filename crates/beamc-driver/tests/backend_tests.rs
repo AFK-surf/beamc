@@ -2964,7 +2964,7 @@ fn split_wide_map_get_elements_writes_no_destination_before_its_last_failure_poi
         SsaInstr::Prim {
             dsts: dsts.clone(),
             op: PrimOp::MapGetElements,
-            args,
+            args: args.clone(),
             fail: Some(b_fail),
         },
     );
@@ -2982,19 +2982,29 @@ fn split_wide_map_get_elements_writes_no_destination_before_its_last_failure_poi
         .filter(|i| matches!(i, SsaInstr::Prim { op: PrimOp::MapGetElements, .. }))
         .collect();
     assert_eq!(chunks.len(), 3);
-    let chunk_dsts = |i: &SsaInstr| match i {
+    let chunk = |i: &SsaInstr| match i {
         SsaInstr::Prim { dsts, args, fail, .. } => {
             assert!(args.len() <= abi::CTX_X_REG_COUNT && dsts.len() <= abi::CTX_X_REG_COUNT);
             assert_eq!(*fail, Some(b_fail));
-            dsts.clone()
+            (dsts.clone(), args.clone())
         }
         _ => unreachable!(),
     };
+    let (d0, a0) = chunk(chunks[0]);
+    let (d1, a1) = chunk(chunks[1]);
+    let (d2, a2) = chunk(chunks[2]);
     // Every instruction that can still fail before the last chunk succeeds writes only fresh
     // values, never one of the original destinations.
-    assert!(chunk_dsts(chunks[0]).iter().all(|d| !dsts.contains(d)));
-    assert_eq!(chunk_dsts(chunks[1]), dsts[15..].to_vec());
-    assert_eq!(chunk_dsts(chunks[2]), dsts[..15].to_vec());
+    assert!(d0.iter().all(|d| !dsts.contains(d)));
+    // Each chunk reads the map and exactly the keys whose results it writes.
+    let keys = |range: std::ops::Range<usize>| {
+        let mut chunk_args = vec![args[0]];
+        chunk_args.extend_from_slice(&args[1 + range.start..1 + range.end]);
+        chunk_args
+    };
+    assert_eq!(a0, keys(0..15));
+    assert_eq!((d1, a1), (dsts[15..].to_vec(), keys(15..20)));
+    assert_eq!((d2, a2), (dsts[..15].to_vec(), keys(0..15)));
     beamc_core::ssa::verify_function(&split).unwrap();
     lower_rt::lower_function(&orig).unwrap();
 }
