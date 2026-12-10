@@ -23,11 +23,10 @@ evaluation is by `decide` / `rfl` (`native_decide` is banned by `audit.sh`).
 * (`SafeFrom` of the lowered program from its entry is proved, `safe0`: the reduction check, the
   constant and the builtin tail call each step, whatever the builtin returns.)
 
-The `Abi` (`abi0`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
+The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
 `xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8`).
 **Modelled, not the runtime's** (not instantiated from the real object):
 * `abi0.traceRepr`: the erased trace only (the trace decoding is opaque in Lean, R-RT-Raise);
-* `abi0.growExit`: `exit` with an atom whose index is not the runtime's `system_limit`;
 * `code0.exports`: every key `.builtin` (the lowered program's link is not modelled);
 * `thunkOf0` / `unpack0` / `exportOf0`: the thunk id and packed MFA the selected code uses, no
   compiled exports (F0: the builtin has none);
@@ -39,6 +38,7 @@ The `Abi` (`abi0`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, 
   stack and each other); the boot return address is `entryRet`.
 -/
 import BeamcProofs.Sim.F0.Hop
+import BeamcProofs.Sim.F0.AbiWitness
 
 open Aeneas Aeneas.Std
 
@@ -47,7 +47,8 @@ namespace BeamcProofs.Sim.F0.Witness
 open beamc_core BeamcProofs.Spec FullMachine BeamcProofs.Top BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot instrExt termBlockExt blockPc
   programLink functionExt ModuleFunctionAt instrOperands instrDests)
-open MachEv MachRel BeamcProofs.Sim.F0
+open MachEv MachRel BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.AbiWitness
+open BeamcProofs.Opt.FullPassSound (Segment)
 
 set_option maxRecDepth 8192
 
@@ -124,33 +125,8 @@ def exportOf0 (_ _ _ : Nat) : Option (BitVec 64) := none
 
 abbrev tbl0 : AbiTable Unit := abiTable Arch.x86 thunkOf0 unpack0 exportOf0
 
-/-- The `ProcessCtx` layout of `crates/beamc-core/src/abi.rs`. -/
-def abi0 : Abi where
-  ctxOff
-    | .heapTop => 0x00      -- abi.rs:95  CTX_OFF_HEAP_TOP
-    | .heapLimit => 0x08    -- abi.rs:96  CTX_OFF_HEAP_LIMIT
-    | .stackLimit => 0x10   -- abi.rs:97  CTX_OFF_STACK_LIMIT
-    | .redsLeft => 0x20     -- abi.rs:99  CTX_OFF_REDS_LEFT
-    | .excClass => 0x30     -- abi.rs:101 CTX_OFF_EXC_CLASS
-    | .excReason => 0x38    -- abi.rs:102 CTX_OFF_EXC_REASON
-    | .excTrace => 0x40     -- abi.rs:103 CTX_OFF_EXC_TRACE
-    | .savedPc => 0x50      -- abi.rs:105 CTX_OFF_SAVED_PC
-    | .savedSp => 0x58      -- abi.rs:106 CTX_OFF_SAVED_SP
-    | .xReg i => 0x68 + 8 * i  -- abi.rs:108 CTX_OFF_X_REGS (x register i at 0x68 + 8 i)
-  xRegs := 16  -- abi.rs:109 CTX_X_REG_COUNT
-  -- abi.rs:122-125 EXC_NONE 0, EXC_THROW 1, EXC_ERROR 2, EXC_EXIT 3
-  excClassOf w :=
-    if w = 1 then some .throw else if w = 2 then some .error else if w = 3 then some .exit
-    else none
-  -- Modelled, not the runtime's: the trace decoding (R-RT-Raise) is opaque in Lean; the erased
-  -- trace only (`ExitStacktraceErased`, temporary).
-  traceRepr _ _ _ st := st = .nil
-  -- Modelled, not the runtime's: `exit(system_limit)` (exports.rs:897-899); the atom index of
-  -- `system_limit` in the runtime's table is not modelled here.
-  growExit := ⟨.exit, .atom 0, .nil⟩
-  -- exports.rs:875 STACK_GUARD = STACK_LOW_WATER (asm_ctx.rs:45, 16 KiB) + 4096 = 20480, less
-  -- CTX_X_EXTRA_COUNT * 8 = 240 * 8 = 1920 (abi.rs:118, #1092)
-  stackGuard := 18560
+/-- The real `ProcessCtx` layout (`Sim/F0/AbiWitness.lean`, `abi.rs:95-125`). -/
+abbrev abi0 : Abi := abiReal
 
 def fc0 : FuncCert where
   fn := fn0
@@ -240,12 +216,7 @@ theorem frameFits0 : prog0.FrameFits Arch.x86 := by
 
 theorem bifOnly0 : F0ApplyBifOnly prog0 exportOf0 := fun _ _ _ _ => rfl
 
-theorem abiOk0 : AbiOk abi0 where
-  apart f g hne hf hg := by
-    cases f <;> cases g <;> simp_all [abi0, CtxReal] <;> omega
-  small f hf := by
-    cases f <;> simp_all [abi0, CtxReal] <;> omega
-  noClassZero := rfl
+theorem abiOk0 : AbiOk abi0 := abiOk_real
 
 theorem erased0 : ExitStacktraceErased abi0 := fun _ _ _ _ h => h
 
@@ -390,7 +361,7 @@ theorem tailOk2 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 2 1 2 [0#u32] unpa
     fun i h => by
       have : i < 3 := by simpa [moves0] using h
       interval_cases i <;> rfl,
-    by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0]  <;> decide,
+    by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0, abiReal]  <;> decide,
     rfl, rfl, rfl, by decide, by unfold IsGpr; decide, rfl, rfl, rfl,
     .inr ⟨by simp [prog0], 8#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, rfl,
     fun i a h => by
@@ -439,7 +410,7 @@ theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0
   split_ifs at h with hg
   cases h
   subst hg
-  exact ⟨ops0, [], rfl, .inl ⟨by simp [prog0, abi0], entryOk0⟩⟩
+  exact ⟨ops0, [], rfl, .inl ⟨by simp [prog0, abi0, abiReal], entryOk0⟩⟩
 
 /-- **The premises of the hop hold for `module_info/0`**, but for B3's three. -/
 theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
@@ -517,7 +488,7 @@ theorem read_ra : mem0.read64 sp0 = 7 := by
   exact Memory.read64_write64_same _ _ _
 
 theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 224 := by
-  cases f <;> simp_all [abi0, CtxReal] <;> omega
+  cases f <;> simp_all [abi0, abiReal, CtxReal] <;> omega
 
 theorem sep0 : Separated Arch.x86 abi0 s0 := by
   refine ⟨?_, ?_, ?_⟩
@@ -646,5 +617,25 @@ theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullR
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 tbl0 m :=
   f0_hop_module_info0 hv functional notNonValue runtime (safe0 runtime)
+
+
+/-- **Row 22 for `module_info/0`**: the hop's related states each step, end, or are at a
+permitted middle terminal (`f0_hop_live` with `traces0` and `frameEnterTotal_x86`). -/
+theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 tbl0 runtime)
+        (MachEv.Ends Arch.x86 abi0 prog0 tbl0)
+        (stepEdge (resumeStep (FullSsa.step runtime code0)))
+        (stepEnds (resumeStep (FullSsa.step runtime code0))),
+      hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
+      (∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 tbl0 m) ∧
+      ∀ {m s owed}, hop.related m s owed →
+        (¬ ∃ trace m', MachEvStep Arch.x86 abi0 prog0 tbl0 runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends Arch.x86 abi0 prog0 tbl0 m last final) →
+        ¬ MidStop Arch.x86 abi0 prog0 tbl0 m →
+        ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
+          FullSsa.step runtime code0 s' = .stuck :=
+  f0_hop_live (hopOk0 hv functional notNonValue) erased0 traces0 (frameEnterTotal_x86 frameFits0)
+    init0.1 init0.2.2 init0.2.1 (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness
