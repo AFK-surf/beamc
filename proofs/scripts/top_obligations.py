@@ -138,7 +138,7 @@ LOWHOP_OPEN = [
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending"),
     "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6, open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
-    "simulates": (9, "owner decomposition: V2 G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec*, L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
+    "simulates": (9, "owner decomposition: V2 G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec* (closes only when it holds for the extracted ssa_sym definitions, or the hand-written SsaSym/Mirror.lean is proved equal to them; theorems about the mirror alone do not lower this weight), L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
 }
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
 OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
