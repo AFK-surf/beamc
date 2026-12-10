@@ -14,6 +14,57 @@ pub(crate) const fn call_key(module: u32, id: u16) -> u32 {
     ((id as u32) << MODULE_BITS) | module
 }
 
+/// BIFs the native selector expands inline (instead of a direct runtime call) when cold
+/// code is not compact, as the linear checker's coverage (`mach_verify::linear`) reads them.
+/// The selector's own decision is the `match` in `mach::inline_bif::inline_call`, which lies
+/// in extracted slices; switching it to this table needs a re-extraction, so until then the
+/// two are mirrors kept equal by `inline_bifs_match_the_selector`. `inline_index` returns
+/// the row.
+pub(crate) const INLINE_BIFS: [(&str, &str, usize); 28] = [
+    ("erlang", "self", 0),
+    ("erlang", "hd", 1),
+    ("erlang", "tl", 1),
+    ("erlang", "not", 1),
+    ("erlang", "map_size", 1),
+    ("maps", "size", 1),
+    ("erlang", "binary_part", 3),
+    ("binary", "part", 3),
+    ("erlang", "integer_to_binary", 1),
+    ("erlang", "binary_to_integer", 1),
+    ("erlang", "element", 2),
+    ("erlang", "tuple_size", 1),
+    ("erlang", "is_map_key", 2),
+    ("maps", "is_key", 2),
+    ("maps", "find", 2),
+    ("erlang", "map_get", 2),
+    ("maps", "get", 2),
+    ("maps", "get", 3),
+    ("maps", "put", 3),
+    ("maps", "update", 3),
+    ("erlang", "min", 2),
+    ("erlang", "max", 2),
+    ("erlang", "abs", 1),
+    ("erlang", "is_integer", 3),
+    ("erlang", "<", 2),
+    ("erlang", "=<", 2),
+    ("erlang", ">", 2),
+    ("erlang", ">=", 2),
+];
+
+/// Row of `mod:fun/arity` in `INLINE_BIFS`.
+pub(crate) fn inline_index(module: &str, function: &str, arity: usize) -> Option<usize> {
+    let mut i = 0;
+    let mut found = None;
+    while i < INLINE_BIFS.len() {
+        let (m, f, a) = INLINE_BIFS[i];
+        if found.is_none() && m == module && f == function && a == arity {
+            found = Some(i);
+        }
+        i += 1;
+    }
+    found
+}
+
 pub const fn split_key(key: u32) -> (u32, usize) {
     (key & (MODULE_LIMIT - 1), (key >> MODULE_BITS) as usize)
 }

@@ -1,0 +1,296 @@
+//! `linear_check`: the single-pass fragment checker (F0).
+//!
+//! Statement: `linear_check(prog, fi, target, mf) = Accepted` implies that the final
+//! `PhysMachFunction` `mf` (after selection, regalloc, peephole and layout: exactly what is
+//! encoded) simulates the lowered FullSsa function `fi` under MachEv. The proof is one Lean
+//! lemma per entry of `table::TABLE` plus one block/region composition lemma (`matcher.rs`:
+//! block-entry contracts at labels, cold fragments rejoining with a meet).
+//!
+//! Inputs are never trusted: the liveness/safepoint certificate is checked by
+//! `verify_lower_rt` and the regalloc witness by `validate_regalloc_w` (as in `check.rs`
+//! `prepare`); everything outside the table is `Uncovered`, a table entry whose constraints
+//! fail is `Mismatch`. Nothing is ever accepted by default.
+//!
+//! Not this checker's responsibility: soft real-time (every CFG cycle decrements `reds_left`
+//! and can yield). The templates check that each `RedsCheck` the SSA has is implemented
+//! with its decrement and yield path (or elided under its side condition), but that the SSA
+//! has one on every cycle is a property of the lowering, proved elsewhere.
+
+// Aeneas-subset style: plain `%` rather than `is_multiple_of`.
+#![allow(clippy::manual_is_multiple_of)]
+
+pub mod matcher;
+pub mod table;
+#[cfg(test)]
+mod tests;
+
+use crate::lower_rt::{compute_liveness, LowProgram};
+use crate::mach::{reg_info, validate_regalloc_w, MachOp, PhysMachFunction};
+use crate::Target;
+use matcher::{fail, uncovered_reason, Fail, Mx, NONE};
+
+fn fail_at0(why: &'static str) -> Fail {
+    Fail {
+        why,
+        pc: 0,
+        block: 0,
+        instr: 0,
+    }
+}
+use table::{Form, FORM_COUNT};
+
+pub use table::{form_label, render_table, TABLE};
+
+/// Verdict of `linear_check`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinearVerdict {
+    /// Every op is matched by a table entry whose constraints hold.
+    Accepted(LinearStats),
+    /// Some form is outside the table.
+    Uncovered(&'static str),
+    /// A table entry applies but its constraints fail at `pc`.
+    Mismatch {
+        why: &'static str,
+        pc: u32,
+        block: u32,
+        instr: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinearStats {
+    /// Ops consumed (cost: linear in the function size).
+    pub steps: u64,
+    pub templates: u64,
+    /// Uses of each table entry.
+    pub uses: [u32; FORM_COUNT],
+    /// Optional groups left out (stack probe, entry reduction check).
+    pub absent: [u32; 2],
+}
+
+impl LinearVerdict {
+    pub fn accepted(&self) -> bool {
+        matches!(self, LinearVerdict::Accepted(_))
+    }
+}
+
+fn mismatch(e: Fail) -> LinearVerdict {
+    LinearVerdict::Mismatch {
+        why: e.why,
+        pc: e.pc,
+        block: e.block,
+        instr: e.instr,
+    }
+}
+
+/// Check function `fi` of `prog`, selected for `target` as `mf` (the final Mach).
+/// `entry_match_ctx` is the interprocedural match-context parameter mask the selector used
+/// (functions with match-context parameters are outside F0).
+pub fn linear_check(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    entry_match_ctx: u64,
+) -> LinearVerdict {
+    let low = &prog.functions[fi];
+    let f = &low.ssa;
+    let ri = reg_info(target);
+    if mf.id != f.id
+        || mf.mod_atom != f.mod_atom
+        || mf.fun_atom != f.fun_atom
+        || mf.arity != f.arity
+        || mf.nparams as usize != f.param_types.len()
+        || mf.nrets as usize != f.ret_types.len()
+    {
+        return LinearVerdict::Mismatch {
+            why: "function header mismatch",
+            pc: 0,
+            block: 0,
+            instr: 0,
+        };
+    }
+    // Coverage first: anything outside the table is uncovered, whatever the Mach is.
+    if entry_match_ctx != 0 {
+        return LinearVerdict::Uncovered("match-context parameters");
+    }
+    if let Some(why) = uncovered_reason(f, &prog.atom_table, &ri) {
+        return LinearVerdict::Uncovered(why);
+    }
+    // Frame: fits the saved callee-saved registers (and the AArch64 link register).
+    let nsaved = mf.saved_csr_mask.count_ones() as u64
+        + match target {
+            Target::LinuxX86_64 => 0,
+            _ => 1,
+        };
+    let fs = mf.frame_size as u64;
+    if fs >= (1u64 << 31)
+        || (fs != 0 && 8 * nsaved > fs)
+        || (fs == 0 && mf.saved_csr_mask != 0)
+        || mf.saved_csr_mask >> crate::mach::csr_regs(target).len() != 0
+    {
+        return LinearVerdict::Mismatch {
+            why: "frame too small for its saved registers",
+            pc: 0,
+            block: 0,
+            instr: 0,
+        };
+    }
+    // Call-site alignment (MachEv `CallSiteOk`): AArch64 frames are 16-byte multiples; an
+    // x86-64 frame leaves `sp` 16-byte aligned below the return address.
+    let aligned = match target {
+        Target::LinuxX86_64 => fs == 0 || (fs + 8) % 16 == 0,
+        _ => fs % 16 == 0,
+    };
+    if !aligned {
+        return LinearVerdict::Mismatch {
+            why: "misaligned frame",
+            pc: 0,
+            block: 0,
+            instr: 0,
+        };
+    }
+    if fs == 0 {
+        if let Some(pc) = frameless_violation(target, &mf.ops) {
+            return LinearVerdict::Mismatch {
+                why: "call that needs a frame in a frameless function",
+                pc,
+                block: 0,
+                instr: 0,
+            };
+        }
+    }
+    if !mf.jump_tables.is_empty() || !mf.prims.is_empty() {
+        return LinearVerdict::Mismatch {
+            why: "jump tables or primitive descriptors in an F0 function",
+            pc: 0,
+            block: 0,
+            instr: 0,
+        };
+    }
+    // Certificates (checked, never trusted): liveness + safepoints, regalloc locations.
+    let lv = compute_liveness(f);
+    let webs = crate::lower_rt::bs_webs_lv(f, &lv);
+    if webs.count != 0 {
+        return LinearVerdict::Uncovered("binary match webs");
+    }
+    if crate::lower_rt::verify_lower_rt(f, &lv, &webs, &low.safepoints).is_err() {
+        return LinearVerdict::Mismatch {
+            why: "liveness / safepoint certificate rejected",
+            pc: 0,
+            block: 0,
+            instr: 0,
+        };
+    }
+    let locs = match validate_regalloc_w(f, &lv, &webs, target, &mf.regalloc) {
+        Ok(l) => l,
+        Err(_) => {
+            return LinearVerdict::Mismatch {
+                why: "regalloc witness rejected",
+                pc: 0,
+                block: 0,
+                instr: 0,
+            }
+        }
+    };
+    let mut mx = Mx::new(low, mf, &prog.atom_table, target, locs, lv);
+    match run(&mut mx) {
+        Ok(()) => LinearVerdict::Accepted(LinearStats {
+            steps: mx.steps,
+            templates: mx.templates,
+            uses: mx.uses,
+            absent: mx.absent,
+        }),
+        Err(e) => mismatch(e),
+    }
+}
+
+/// A frameless function may contain only tail transfers and, on x86-64, the runtime calls
+/// that run from a zero frame (of `x64_rt_allows_zero_frame`, the F0 ones: `Yield`, `Raise`);
+/// no `CallFunc`, `CallInd` or `GrowStack`, and on AArch64 no call at all.
+fn frameless_violation(target: Target, ops: &[MachOp]) -> Option<u32> {
+    let mut i = 0;
+    let mut bad: Option<u32> = None;
+    while i < ops.len() {
+        let ok = match ops[i] {
+            MachOp::CallFunc { .. } | MachOp::CallInd { .. } | MachOp::GrowStack { .. } => false,
+            MachOp::CallRt { sym, .. } => {
+                target == Target::LinuxX86_64
+                    && (sym == crate::mach::RtSym::Yield || sym == crate::mach::RtSym::Raise)
+            }
+            _ => true,
+        };
+        if !ok && bad.is_none() {
+            bad = Some(i as u32);
+        }
+        i += 1;
+    }
+    bad
+}
+
+fn run(mx: &mut Mx) -> Result<(), Fail> {
+    mx.prepare()?;
+    let nb = mx.f.blocks.len();
+    // Function entry, then block 0 (directly, or through its label).
+    let st = mx.entry_state();
+    let mut w = mx.new_walk(0, st, 0);
+    w.k = NONE;
+    mx.run_template(
+        &mut w,
+        Form::Entry,
+        matcher::Site {
+            form: Form::Entry,
+            b: 0,
+            k: NONE,
+        },
+    )?;
+    entry_into_block0(mx, &mut w)?;
+    // Every labelled block, from its contract.
+    let mut b = 0;
+    while b < nb {
+        if b < mx.label_at.len() && mx.label_at[b] != NONE {
+            walk_labelled(mx, b)?;
+        }
+        b += 1;
+    }
+    mx.check_sp_pairs()?;
+    mx.all_covered()?;
+    if mx.steps > mx.budget {
+        return Err(fail_at0("work budget exceeded"));
+    }
+    Ok(())
+}
+
+fn entry_into_block0(mx: &mut Mx, w: &mut matcher::Walk) -> Result<(), Fail> {
+    let at = w.pc;
+    if at < mx.mf.ops.len() && mx.mf.ops[at] == MachOp::Label(0) {
+        let f = mx.f;
+        let st = w.st.clone();
+        if !entry_contract(mx, &st, &f.blocks[0].params) {
+            return Err(fail("block-entry contract of block 0 does not hold at entry", w));
+        }
+        return Ok(());
+    }
+    mx.walked[0] = true;
+    w.b = 0;
+    w.k = 0;
+    mx.walk_chain(w)
+}
+
+fn entry_contract(mx: &mut Mx, st: &matcher::AState, params: &[crate::ssa::ValId]) -> bool {
+    mx.contract_holds(st, 0, params)
+}
+
+fn walk_labelled(mx: &mut Mx, b: usize) -> Result<(), Fail> {
+    if mx.walked[b] {
+        let w = mx.new_walk(mx.label_at[b] as usize, mx.block_state(b), b as u32);
+        return Err(fail("block reached both by label and by fall-through", &w));
+    }
+    mx.walked[b] = true;
+    mx.steps += (mx.nslots + mx.lv.live_in(b).len() + mx.f.blocks[b].params.len()) as u64;
+    let pc = mx.label_at[b] as usize;
+    mx.covered[pc] = true;
+    let st = mx.block_state(b);
+    let mut w = mx.new_walk(pc + 1, st, b as u32);
+    mx.walk_chain(&mut w)
+}

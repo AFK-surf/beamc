@@ -18,5 +18,6 @@
 //! a `CompileError` (fail-closed).
 
 pub mod check;
+pub mod linear;
 
 pub use check::{form_name, verify_selection_fn, FnVerdict, FORM_COUNT, RULE_COUNT};

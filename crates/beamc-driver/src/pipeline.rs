@@ -1481,7 +1481,104 @@ fn verify_selection_fail_closed() -> bool {
 /// produced (and validated) in this build. The single predicate every cache read consults
 /// (to be replaced by B2's structural cache-key / credential scheme).
 pub fn fresh_build_required() -> bool {
-    verify_encoded_enabled() || verify_selection_fail_closed()
+    verify_encoded_enabled() || verify_selection_fail_closed() || linear_check_fail_closed()
+}
+
+/// Single-pass fragment checker gate (`BEAMC_LINEAR_CHECK`, `mach_verify::linear`), checking
+/// the final selected Mach of every function: `off` (the default); `report` (check, count,
+/// never fail); `on` (a `Mismatch` is a `CompileError`; functions outside the fragment are
+/// counted and accepted); `strict` (`on`, and a function outside the fragment is rejected
+/// too: the certified build).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LinearCheckMode {
+    Off,
+    Report,
+    On,
+    Strict,
+}
+
+pub fn linear_check_mode() -> LinearCheckMode {
+    static MODE: std::sync::OnceLock<LinearCheckMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("BEAMC_LINEAR_CHECK").as_deref() {
+        Ok("on") | Ok("1") => LinearCheckMode::On,
+        Ok("strict") => LinearCheckMode::Strict,
+        Ok("report") => LinearCheckMode::Report,
+        Ok("off") | Ok("0") | Ok("") | Err(_) => LinearCheckMode::Off,
+        // A value we do not know never weakens checking.
+        Ok(other) => {
+            eprintln!("beamc: unknown BEAMC_LINEAR_CHECK={other:?}; using `strict`");
+            LinearCheckMode::Strict
+        }
+    })
+}
+
+fn linear_check_fail_closed() -> bool {
+    matches!(linear_check_mode(), LinearCheckMode::On | LinearCheckMode::Strict)
+}
+
+/// Counters of the linear checker: accepted, uncovered, mismatch.
+pub static LINEAR_CHECK_STATS: [std::sync::atomic::AtomicU64; 3] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// Run the linear checker on one selected function (no-op when the gate is off). `selected`
+/// is the function exactly as it is encoded (selection, regalloc, peephole and layout all
+/// run inside `select_function_with_match_ctx`).
+pub fn linear_check_selected(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    match_ctx: u64,
+) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
+    use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mode = linear_check_mode();
+    let f = selected?;
+    if mode == LinearCheckMode::Off {
+        return Ok(f);
+    }
+    let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        linear_check(low, i, target, &f, match_ctx)
+    }))
+    .unwrap_or(LinearVerdict::Mismatch {
+        why: "linear checker panicked",
+        pc: 0,
+        block: 0,
+        instr: 0,
+    });
+    match verdict {
+        LinearVerdict::Accepted(_) => {
+            LINEAR_CHECK_STATS[0].fetch_add(1, Relaxed);
+        }
+        LinearVerdict::Uncovered(why) => {
+            LINEAR_CHECK_STATS[1].fetch_add(1, Relaxed);
+            if mode == LinearCheckMode::Strict {
+                return Err(CompileError::new(
+                    "linear_check",
+                    format!("function {} outside the linear-check fragment ({why})", i),
+                ));
+            }
+        }
+        LinearVerdict::Mismatch {
+            why,
+            pc,
+            block,
+            instr,
+        } => {
+            LINEAR_CHECK_STATS[2].fetch_add(1, Relaxed);
+            let m = format!(
+                "linear_check: {why} (function {i} block {block} instr {instr} op {pc})"
+            );
+            if mode == LinearCheckMode::On || mode == LinearCheckMode::Strict {
+                return Err(CompileError::new("linear_check", m));
+            }
+            eprintln!("beamc: {m}");
+        }
+    }
+    Ok(f)
 }
 
 /// Counters of the selection validator (report mode).
@@ -1560,7 +1657,8 @@ pub fn select_program_par_with_external(
             compact_cold[i],
             match_ctx_params[i],
         );
-        verify_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
+        let f = verify_selected_function(low, i, target, f, &nothrow, match_ctx_params[i]);
+        linear_check_selected(low, i, target, f, match_ctx_params[i])
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {

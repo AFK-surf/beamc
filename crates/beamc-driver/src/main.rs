@@ -933,6 +933,16 @@ fn main() {
             );
         }
     }
+    if beamc_driver::pipeline::linear_check_mode() != beamc_driver::pipeline::LinearCheckMode::Off {
+        use std::sync::atomic::Ordering::Relaxed;
+        let st = &beamc_driver::pipeline::LINEAR_CHECK_STATS;
+        eprintln!(
+            "beamc: linear_check: {} functions accepted, {} outside the fragment, {} mismatches",
+            st[0].load(Relaxed),
+            st[1].load(Relaxed),
+            st[2].load(Relaxed)
+        );
+    }
     let cache_note = cache_note.trim_start_matches(", ");
     if cache_note.is_empty() {
         eprintln!("beamc: wrote {}", out.display());
