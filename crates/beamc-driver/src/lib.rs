@@ -868,7 +868,7 @@ fn compile_beams_deferred(
         let (regs, hits, misses) = match irc_pack {
             Some(pack) => {
                 t.mark("cas.load");
-                let r = allocate_all_packed(&opt, target, &pack);
+                let r = allocate_all_packed(&opt, target, &pack)?;
                 t.mark("regalloc");
                 // New entries are written while the backend runs (a failed cache write
                 // only costs future misses).
@@ -2198,11 +2198,12 @@ pub fn allocate_all_cached(
     prog: &SsaProgram,
     target: Target,
     cache: &cas::Cas,
-) -> (Vec<FuncRegAllocWitness>, usize, usize) {
+) -> Result<(Vec<FuncRegAllocWitness>, usize, usize), CompileError> {
+    pipeline::certified_cache_check(true)?;
     let pack = cas::Pack::load(cache, IRC_PACK);
-    let r = allocate_all_packed(prog, target, &pack);
+    let r = allocate_all_packed(prog, target, &pack)?;
     let _ = pack.flush();
-    r
+    Ok(r)
 }
 
 /// `allocate_all_cached` against an already loaded IRC pack (new witnesses are recorded in
@@ -2211,10 +2212,11 @@ pub fn allocate_all_packed(
     prog: &SsaProgram,
     target: Target,
     cache: &cas::Pack,
-) -> (Vec<FuncRegAllocWitness>, usize, usize) {
+) -> Result<(Vec<FuncRegAllocWitness>, usize, usize), CompileError> {
+    pipeline::certified_cache_check(true)?;
     let n = prog.functions.len();
     if n == 0 {
-        return (Vec::new(), 0, 0);
+        return Ok((Vec::new(), 0, 0));
     }
     let hits = AtomicUsize::new(0);
     let misses = AtomicUsize::new(0);
@@ -2255,7 +2257,7 @@ pub fn allocate_all_packed(
         .into_iter()
         .map(|m| m.into_inner().unwrap().expect("every worker filled its slot"))
         .collect();
-    (out, hits.load(Ordering::Relaxed), misses.load(Ordering::Relaxed))
+    Ok((out, hits.load(Ordering::Relaxed), misses.load(Ordering::Relaxed)))
 }
 
 /// Summary of a closed-world CAS-assisted build: whole-program object hit, and the IRC

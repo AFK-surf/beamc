@@ -1720,8 +1720,9 @@ static CERTIFIED_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 
 /// Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the program is compiled
 /// by core `compile_program_certified` (the function the top theorems are stated over) instead of
-/// this parallel pipeline; see `compile_certified` in `lib.rs`. The build mode it fixes
-/// (`CERTIFIED | OPT_VERIFY`) is what core's stages read.
+/// this parallel pipeline; see `compile_certified` in `lib.rs`. Core's stages will read the
+/// build mode it fixes (`CERTIFIED | OPT_VERIFY`) once the certified optimizer bypass lands; no
+/// stage reads it yet.
 pub fn set_certified_build(on: bool) {
     CERTIFIED_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
 }

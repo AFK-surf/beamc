@@ -94,17 +94,19 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                off by default; also BEAMC_VERIFY_ENCODED=1)
   --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
                                BEAMC_THREADS=N caps the worker threads)
-  --certified                  certified build: the compiled code and tables are exactly what
-                               core compile_program_certified returns (the function the top
-                               theorems are stated over: decode, lift, optimize, lower, select,
-                               encode with its validators); core compiles sequentially, no build
-                               cache (an error with --cache-dir), no function masks or
-                               dead-function / literal pruning (larger objects). Native targets
-                               only (Linux, OpenBSD, macOS); errors on Wasm and on the
-                               init:boot/1 entry. Not yet covered: the optimizer still runs inside
-                               core until its certified bypass lands; executables get the driver's
-                               entry glue, bundle tables and symbol pruning; the object writer and
-                               the linker are trusted (B2 object-table check pending)
+  --certified                  certified build: for an object (-o x.o), the code and tables are
+                               exactly what core compile_program_certified returns (the function
+                               the top theorems are stated over: decode, lift, optimize, lower,
+                               select, encode; verify_encoded always runs inside core); an
+                               executable also gets the driver's entry glue, bundle tables and
+                               symbol pruning. Core compiles sequentially; no build cache (an
+                               error with --cache-dir); no function masks or dead-function /
+                               literal pruning (larger objects). Native targets only (Linux,
+                               OpenBSD, macOS). Errors on: Wasm, the init:boot/1 entry,
+                               BEAMC_LINEAR_CHECK / BEAMC_VERIFY_SELECTION (not run on this path
+                               yet). Not yet covered: the optimizer still runs inside core until
+                               its certified bypass lands; the object writer and the linker are
+                               trusted (B2 object-table check pending)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -441,6 +443,18 @@ fn main() {
         if defer_on_load {
             fail("--certified does not support the init:boot/1 entry yet (deferred on_load lift)");
         }
+        // These checkers run in the driver's parallel pipeline, which a certified build does
+        // not use: refuse them rather than skip them silently (until they hook into it).
+        if beamc_driver::pipeline::linear_check_mode() != beamc_driver::pipeline::LinearCheckMode::Off {
+            fail("--certified does not run the linear checker yet; unset BEAMC_LINEAR_CHECK");
+        }
+        if beamc_driver::pipeline::verify_selection_mode()
+            != beamc_driver::pipeline::VerifySelectionMode::Off
+        {
+            fail("--certified does not run verify_selection's driver gate yet; unset BEAMC_VERIFY_SELECTION");
+        }
+        // Function-level tree-shake masks are not used: core compiles whole modules.
+        prune_functions = false;
     }
     let native_inputs = !extra.is_empty();
     // What the executable carries besides code: the static NIF libraries among the native
