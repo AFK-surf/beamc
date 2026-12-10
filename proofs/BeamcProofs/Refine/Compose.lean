@@ -70,27 +70,31 @@ theorem RankedSimulationRel.path_segment {X Y : Type} {e : X → Trace → X →
     rw [← List.append_assoc, projected, List.append_assoc, same]
 
 /-- **Progress through two hops.** From related entries, every state the target reaches takes a
-step, ends, or is at a fail-stop (`failStop`: an instance-level failure such as a failed stack
-growth or runtime call, which the target reports rather than steps out of), provided:
+step, ends, or is at a permitted terminal (`failStop`: an instance-level failure such as a failed
+runtime call, or a resource terminal such as an exhausted stack reservation, which the target
+reports rather than steps out of), provided:
 * `local_`: the first hop's local progress — a target state related to a middle state that takes
-  a step or ends (and satisfies `guard`), itself takes a step, ends or fail-stops;
+  a step, ends or is at a permitted middle terminal (`midStop`: `MachEv.Halts`,
+  `MachEv.StackExit`), and satisfies `guard`, itself takes a step, ends or is at a permitted
+  terminal;
 * `deadEnd`: the second hop's matching of dead ends — a middle state related to a source state
-  that neither steps nor ends is matched by a source run reaching a stuck state;
+  that neither steps, nor ends, nor is at a permitted middle terminal, is matched by a source run
+  reaching a stuck state (permitted middle terminals have no source counterpart and need none);
 * `safe`: the source never gets stuck from its entry.
 
 This is stronger in its premises than `BackendSim.progress` (`Top/Obligations.lean`) as stated
 today, which assumes only the boot relation: it additionally needs the two entry relations and the
 source's `SafeFrom`, the premises `BackendSim.simulates` already has. Progress is only claimed when
 the source itself cannot get stuck. -/
-theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop)
+theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop) (midStop : M → Prop)
     (outer : RankedSimulationRel edge ends midEdge midEnds guard)
     (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
     (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
     (local_ : ∀ {t m owed}, outer.related t m owed → guard m →
-      ((∃ trace m', midEdge m trace m') ∨ ∃ last final, midEnds m last final) →
+      ((∃ trace m', midEdge m trace m') ∨ (∃ last final, midEnds m last final) ∨ midStop m) →
       (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t)
     (deadEnd : ∀ {m s owed}, hop.related m s owed → (¬ ∃ trace m', midEdge m trace m') →
-      (¬ ∃ last final, midEnds m last final) →
+      (¬ ∃ last final, midEnds m last final) → ¬ midStop m →
       ∃ n trace s', Segment (resumeStep low) s n trace s' ∧ low s' = .stuck)
     {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀ []) (startHop : hop.related m₀ s₀ [])
     (safe : SafeFrom low s₀) :
@@ -103,7 +107,8 @@ theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop)
   apply local_ related (hopGuard hopRelated)
   by_contra neither
   obtain ⟨n, rest, s', tail, sourceStuck⟩ :=
-    deadEnd hopRelated (fun h => neither (.inl h)) (fun h => neither (.inr h))
+    deadEnd hopRelated (fun h => neither (.inl h)) (fun h => neither (.inr (.inl h)))
+      (fun h => neither (.inr (.inr h)))
   exact safe _ _ _ (segment.append tail) sourceStuck
 
 end Backend
