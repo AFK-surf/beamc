@@ -194,7 +194,9 @@ def testPrim : ssa.PrimOp → Option Prim
   | _ => none
 
 /-- The result representation of a Boolean primitive, from the type of its one
-destination (as `intComparison` does): boxed for a term, raw for a Boolean. -/
+destination (as `intComparison` does): boxed for a term, raw for a Boolean. The production
+lifter gives the three tests of `testPrim` a `Bool` destination (`lift.rs:2272`), so
+`boxed = true` has no production path yet; it is reserved for S-BOOLREP. -/
 def boolRep (f : ssa.SsaFunction) : List ssa.ValId → Option Bool
   | [dst] =>
     match f.val_types.val[dst.val]? with

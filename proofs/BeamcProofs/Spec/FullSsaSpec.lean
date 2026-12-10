@@ -118,9 +118,9 @@ def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process Wor
   | .test op boxed, args =>
     match op.eval runtime caller process args with
     | .values _ next events =>
-      .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events
+      .values [if boxed then .atom atomTrue else .bool true] next events
     | .failed _ _ _ =>
-      .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] process
+      .values [if boxed then .atom atomFalse else .bool false] process
     | .malformed => .malformed
   | _, _ => .malformed
 
@@ -129,7 +129,7 @@ and events. -/
 theorem ExtPrim.test_eval_true_iff (runtime : Runtime World) (caller : Nat) (process : Process World)
     (op : Prim) (boxed : Bool) (args : List FullVal) (next : Process World) (events : Trace) :
     (ExtPrim.test op boxed).eval runtime caller process args =
-        .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events ↔
+        .values [if boxed then .atom atomTrue else .bool true] next events ↔
       ∃ defs, op.eval runtime caller process args = .values defs next events := by
   simp only [ExtPrim.eval]
   split <;> cases boxed <;> simp_all [atomTrue, atomFalse]
@@ -138,7 +138,7 @@ theorem ExtPrim.test_eval_true_iff (runtime : Runtime World) (caller : Nat) (pro
 theorem ExtPrim.test_eval_false_iff (runtime : Runtime World) (caller : Nat) (process : Process World)
     (op : Prim) (boxed : Bool) (args : List FullVal) (next : Process World) (events : Trace) :
     (ExtPrim.test op boxed).eval runtime caller process args =
-        .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] next events ↔
+        .values [if boxed then .atom atomFalse else .bool false] next events ↔
       (∃ exc failed trace, op.eval runtime caller process args = .failed exc failed trace) ∧
         next = process ∧ events = [] := by
   simp only [ExtPrim.eval]

@@ -20,7 +20,7 @@ private theorem test_eval_terminal (runtime : Runtime World) (caller : Nat)
     (process : Process World) (op : Spec.Prim) (boxed : Bool) (args : List FullVal) :
     primitiveHasNoTerminal ((Primitive.test op boxed).eval runtime caller process args) := by
   have h := eval_terminal runtime caller process op args
-  simp only [Primitive.eval]
+  simp only [Primitive.eval, FullSsa.ExtPrim.eval]
   split <;> simp_all [primitiveHasNoTerminal] <;> rfl
 
 private theorem primitive_eval_terminal (runtime : Runtime World) (caller : Nat)
