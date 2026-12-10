@@ -65,6 +65,15 @@ theorem unwind_handlerless_stack {process : Process World} {exc : Exception} {fr
     dsimp only at resumed
     rw [empty] at resumed
     dsimp only at resumed
+    cases edge : caller.callHandler with
+    | some handler =>
+      rw [edge] at resumed
+      simp only [TracedStep.next.injEq] at resumed
+      obtain ⟨_, rfl⟩ := resumed
+      simp
+    | none =>
+    rw [edge] at resumed
+    dsimp only at resumed
     cases callerHandlers : caller.frame.handlers with
     | nil =>
       have := ih callerHandlers resumed
@@ -240,7 +249,10 @@ theorem unwind_process {process : Process World} {exc : Exception} {frame : Fram
     split at resumed
     · simp only [TracedStep.next.injEq] at resumed
       rw [← resumed.2]
-    · exact ih resumed
+    · split at resumed
+      · simp only [TracedStep.next.injEq] at resumed
+        rw [← resumed.2]
+      · exact ih resumed
 
 /-- A jump keeps the heap. -/
 theorem jump_heap {runtime : Runtime World} {s t : State World} {pc : Nat} {trace : Trace}
@@ -253,6 +265,7 @@ theorem HeapBlock.step {runtime : Runtime World} {program : Program} {block : Bl
     (stable : HeapBlock block) {s t : State World} {trace : Trace}
     (takes : exec runtime program s block = .next trace t) : t.process.heap = s.process.heap := by
   cases block with
+  | ext _ => exact stable.elim
   | prim body =>
     change HeapReader body.op at stable
     simp only [exec, execPrim] at takes

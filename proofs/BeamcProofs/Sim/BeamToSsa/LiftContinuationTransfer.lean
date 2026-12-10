@@ -25,7 +25,7 @@ structure DirectContinuationCall where
 
 def DirectContinuationCall.saved (call : DirectContinuationCall) (t : State World) : Continuation :=
   match call.handler with
-  | none => ⟨t.advance.frame, 0, some call.destinations⟩
+  | none => ⟨t.advance.frame, 0, some call.destinations, none⟩
   | some edge => LiftSsaExt.protectedContinuation t edge 0 (some call.destinations)
 
 def DirectContinuationCall.sourceState (call : DirectContinuationCall) (runtime : Runtime World)
@@ -93,7 +93,7 @@ inductive ContinuationSite (core : ssa.SsaProgram) (Origin : Continuation → Co
       (clear : call.handler.isSome → t.frame.handlers = [])
       (sourceQuiet : (s.charge runtime 1).1 = []) (targetQuiet : (t.charge runtime 1).1 = [])
       (protection : ∀ {left right}, Origin left right → SavedCallProtection left right)
-      (saved : SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none⟩ (call.saved t)) :
+      (saved : SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none, none⟩ (call.saved t)) :
       ContinuationSite core Origin original program layouts runtime source s t (.calling call)
   | returning {operand : FullSsa.Operand} {value : FullVal}
       (initial : ∀ {left right}, Origin left right → SavedFramesAgree core original left right)
@@ -116,8 +116,8 @@ def AfterContinuation (core : ssa.SsaProgram) (Origin : Continuation → Continu
     (runtime : Runtime World) (s t s' t' : State World) : ContinuationAction → Prop
   | .calling call =>
       s' = call.sourceState runtime s ∧ t' = call.targetState runtime t ∧
-      SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none⟩ (call.saved t) ∧
-      SavedCallProtection ⟨s.advance.frame, 0, none⟩ (call.saved t)
+      SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none, none⟩ (call.saved t) ∧
+      SavedCallProtection ⟨s.advance.frame, 0, none, none⟩ (call.saved t)
   | .returning value => ∃ sourceCaller sourceRest caller rest dst,
       s.stack = sourceCaller :: sourceRest ∧
       s' = ⟨withResult sourceCaller.frame 0 value, sourceRest, s.process⟩ ∧
@@ -172,7 +172,7 @@ theorem ContinuationSite.match_step {runtime : Runtime World} {source : LiftGuar
         rw [targetStack] at saved
         obtain ⟨head, suffix⟩ := List.forall₂_cons.mp saved
         obtain ⟨ordinary, slot, dst, destination, restored⟩ := (head.map_origin initial).resume
-        have normalized : s.stack = ⟨left.frame, 0, none⟩ :: leftRest := by
+        have normalized : s.stack = ⟨left.frame, 0, none, left.callHandler⟩ :: leftRest := by
           rw [sourceStack]
           cases left
           simp_all only
@@ -263,7 +263,7 @@ theorem GuardedContinuationStep.of_direct_call {runtime : Runtime World} {source
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some call.arguments)
     (clear : call.handler.isSome → t.frame.handlers = [])
     (protection : ∀ {left right}, Origin left right → SavedCallProtection left right)
-    (saved : SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none⟩ (call.saved t))
+    (saved : SavedFramesAcross Origin original layouts program ⟨s.advance.frame, 0, none, none⟩ (call.saved t))
     (sourceRun : LiftGuard.sourceStep runtime source s = .next [] s')
     (targetRun : LiftSsaExt.step runtime program t = .next [] t') :
     GuardedContinuationStep core Origin original program layouts runtime source (s, t) (s', t') (.calling call) := by

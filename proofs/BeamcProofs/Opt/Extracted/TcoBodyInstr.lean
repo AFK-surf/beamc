@@ -162,12 +162,12 @@ theorem tco_body_instr_step {World : Type} (runtime : Runtime World)
     refine .keep _ _ (.body b pos origBlk relBlk rewBlk [d] hb hrelB hrewB hpos
       (fun x hx => hdefBounds x (by rw [hd]; exact hx))
       (fun v hv => by rw [← hd]; exact hstepDef v hv)
-      hadvS hadvT hregs hhS hhT hcS hcT rfl rfl)
+      hadvS hadvT hregs hhS hhT hcS hcT rfl rfl rfl rfl)
   have hModeMany : env.TcoCallModeRel s t
       (.keepMany ((CoreToFullSsa.instrDests oi).map (CoreToFullSsa.slot env.entryS)))
       (.keepMany ((CoreToFullSsa.instrDests oi).map (CoreToFullSsa.slot env.entryT))) :=
     .keepMany _ _ (.body b pos origBlk relBlk rewBlk (CoreToFullSsa.instrDests oi) hb hrelB hrewB hpos
-      hdefBounds hstepDef hadvS hadvT hregs hhS hhT hcS hcT rfl rfl) (by simp)
+      hdefBounds hstepDef hadvS hadvT hregs hhS hhT hcS hcT rfl rfl rfl rfl) (by simp)
   rcases CoreToFullSsa.instr_remap_body_info
       (Rel := fun m sp tp _ => (m = env.modAtom ∧ sp = env.base ∧ tp = env.base) ∨
         (env.extPcOk m sp ∧ tp = env.shiftPc m sp))

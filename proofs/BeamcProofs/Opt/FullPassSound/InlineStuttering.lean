@@ -270,7 +270,7 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           simp [Operand.read, hvs]
         let s1 : State World :=
           ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([FullVal.int n])[reg]?, [], none⟩,
-           [⟨s.advance.frame, 1, none⟩],
+           [⟨s.advance.frame, 1, none, none⟩],
            { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
         have hs1 : FullSsa.step runtime inlineExampleSource s =
             .next (Spec.charge runtime.sliceReds s.process.reds 1).1 s1 := by
@@ -353,7 +353,7 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           simp [Operand.read, hvs]
         let s1 : State World :=
           ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([v])[reg]?, [], none⟩,
-           [⟨s.advance.frame, 1, none⟩],
+           [⟨s.advance.frame, 1, none, none⟩],
            { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
         have hs1 : FullSsa.step runtime inlineExampleSource s =
             .next (Spec.charge runtime.sliceReds s.process.reds 1).1 s1 := by
@@ -539,7 +539,7 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           simp [Operand.read, hvs]
         let s1 : State World :=
           ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([FullVal.int n])[reg]?, [], none⟩,
-           [⟨s.advance.frame, 2, none⟩],
+           [⟨s.advance.frame, 2, none, none⟩],
            { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
         have hs1 : FullSsa.step runtime inlineBimodalSource s =
             .next (Spec.charge runtime.sliceReds s.process.reds 1).1 s1 := by
@@ -567,7 +567,7 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           simp only [List.append_nil]
           exact eraseRuntimeEvents_charge_fst _ _ _
         refine ⟨2, _, s2, hseg, hobs, Or.inl ⟨by omega, Or.inr
-          ⟨hmt, hms, hst, hht, hpw, hph, Or.inl ⟨?_, rfl, ⟨⟨s.advance.frame, 2, none⟩, rfl, ?_, rfl, rfl, hhs⟩, rfl, n + 1, ?_, ?_⟩⟩⟩⟩
+          ⟨hmt, hms, hst, hht, hpw, hph, Or.inl ⟨?_, rfl, ⟨⟨s.advance.frame, 2, none, none⟩, rfl, ?_, rfl, rfl, hhs⟩, rfl, n + 1, ?_, ?_⟩⟩⟩⟩
         · change t.frame.point.pc + 1 = 1; omega
         · change Point.mk s.frame.point.modAtom (s.frame.point.pc + 1) = ⟨0, 1⟩
           have hmod' : s.frame.point.modAtom = 0 := hms
@@ -610,7 +610,7 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           simp [Operand.read, hvs]
         let s1 : State World :=
           ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([v])[reg]?, [], none⟩,
-           [⟨s.advance.frame, 2, none⟩],
+           [⟨s.advance.frame, 2, none, none⟩],
            { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
         have hs1 : FullSsa.step runtime inlineBimodalSource s =
             .next (Spec.charge runtime.sliceReds s.process.reds 1).1 s1 := by
@@ -870,7 +870,7 @@ def inlineBimodalLoopPlan {World : Type} (runtime : Runtime World) :
         simp [Operand.read, hvs]
       let s1 : State World :=
         ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([v])[reg]?, [], none⟩,
-         [⟨s.advance.frame, 1, none⟩],
+         [⟨s.advance.frame, 1, none, none⟩],
          { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
       have hs1 : FullSsa.step runtime inlineBimodalLoopSource s =
           .next (Spec.charge runtime.sliceReds s.process.reds 1).1 s1 := by

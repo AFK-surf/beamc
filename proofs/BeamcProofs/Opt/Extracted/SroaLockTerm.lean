@@ -182,6 +182,7 @@ def MovedBlock (callPc edgePc side : Nat → Nat) : Block → Block → Prop
   | .prim body, block' => block' = .prim { body with failBlock := body.failBlock.map side }
   | .control term, .control term' => MovedTerm callPc edgePc term term'
   | .control _, .prim _ => False
+  | _, _ => False
 
 /-- The successors a moved block needs related: its next PC for a primitive
 or a resuming call, its failure exit, its call targets and its edges. -/
@@ -231,6 +232,8 @@ theorem Related.block (runtime : Runtime World) {source target : Program}
       exact related.term runtime tables closures moved (fun pc found => landing.entries term pc rfl found)
         (fun e member => landing.landing term rfl e member)
         (fun cases => landing.next (.inr ⟨term, rfl, cases⟩)) (fun cases => landing.flat term rfl cases)
+    | ext => exact absurd moved (by simp [MovedBlock])
+  | ext body => exact absurd moved (by simp [MovedBlock])
 
 open Lean Elab Tactic in
 local elab "unfold_rewrite_control" : tactic => do
@@ -250,11 +253,13 @@ theorem moved_rewrite (pc : Nat → Nat) {block : Block} (shape : Gvn.ReferenceB
     cases term <;> simp only [Gvn.ReferenceBlock] at shape
     all_goals unfold_rewrite_control
     all_goals simp [MovedBlock, MovedTerm]
+  | ext body => exact absurd shape (by simp [Gvn.ReferenceBlock])
 
 /-- Returning the same values into related stacks, from any frames. -/
 theorem Stack.returnValues {sf tf : Frame} {S T : List Continuation} {sp tp : Process World}
     (paired : Stack rel inWrap wrap false S T) (process : SameProcess sp tp)
-    (saved : ∀ c ∈ S, c.frame.handlers = []) (savedTarget : ∀ c ∈ T, c.frame.handlers = [])
+    (saved : ∀ c ∈ S, c.frame.handlers = [] ∧ c.callHandler = none)
+    (savedTarget : ∀ c ∈ T, c.frame.handlers = [] ∧ c.callHandler = none)
     (values : List FullVal) :
     LockStep rel inWrap wrap (returnValues (⟨sf, S, sp⟩ : State World) values)
       (returnValues (⟨tf, T, tp⟩ : State World) values) := by

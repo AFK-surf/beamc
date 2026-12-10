@@ -21,7 +21,8 @@ structure SavedHandlerSite (core : ssa.SsaProgram) (program : LiftSsaExt.Program
   outer : List Handler
   sourceShape : sourceStack = sourceSkipped ++ sourceCaller :: sourceRest
   targetShape : targetStack = targetSkipped ++ targetCaller :: targetRest
-  skipped : List.Forall₂ (fun left right => left.frame.handlers = [] ∧ right.frame.handlers = [])
+  skipped : List.Forall₂ (fun left right => (left.frame.handlers = [] ∧ right.frame.handlers = []) ∧
+      left.callHandler = none ∧ right.callHandler = none)
     sourceSkipped targetSkipped
   sourceRegistered : sourceCaller.frame.handlers = sourceHandler :: outer
   targetRegistered : targetCaller.frame.handlers = [targetHandler]
@@ -48,16 +49,16 @@ theorem of_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
   | @cons source target sourceRest targetRest head suffix ih =>
     have ⟨_, _, _, _, _, protection⟩ := head
     cases protection with
-    | unprotected sourceClear targetClear =>
+    | unprotected sourceClear targetClear sourcePlain targetPlain =>
       rw [unwind.eq_def] at ran
-      simp only [clear] at ran
+      simp only [clear, sourcePlain] at ran
       obtain ⟨deeper⟩ := ih sourceClear ran
       exact ⟨{ deeper with
         sourceSkipped := source :: deeper.sourceSkipped
         targetSkipped := target :: deeper.targetSkipped
         sourceShape := congrArg (List.cons source) deeper.sourceShape
         targetShape := congrArg (List.cons target) deeper.targetShape
-        skipped := .cons ⟨sourceClear, targetClear⟩ deeper.skipped }⟩
+        skipped := .cons ⟨⟨sourceClear, targetClear⟩, sourcePlain, targetPlain⟩ deeper.skipped }⟩
     | guarded sourceHandler targetHandler outer sourceRegistered targetRegistered kind =>
       exact ⟨⟨[], [], source, target, sourceRest, targetRest, sourceHandler, targetHandler, outer,
         rfl, rfl, .nil, sourceRegistered, targetRegistered, kind, head, suffix⟩⟩
@@ -76,14 +77,24 @@ def targetLanding {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
   ⟨LiftSsaExt.handlerLanding site.targetCaller.frame site.targetHandler [] exc, site.targetRest, process⟩
 
 private theorem skipped_clear {left right : List Continuation}
-    (paired : List.Forall₂ (fun l r : Continuation => l.frame.handlers = [] ∧ r.frame.handlers = [])
-      left right) :
-    (∀ caller ∈ left, caller.frame.handlers = []) ∧ (∀ caller ∈ right, caller.frame.handlers = []) := by
+    (paired : List.Forall₂ (fun l r : Continuation => (l.frame.handlers = [] ∧ r.frame.handlers = []) ∧
+      l.callHandler = none ∧ r.callHandler = none) left right) :
+    ((∀ caller ∈ left, caller.frame.handlers = []) ∧ (∀ caller ∈ right, caller.frame.handlers = [])) ∧
+      (∀ caller ∈ left, caller.callHandler = none) ∧ (∀ caller ∈ right, caller.callHandler = none) := by
   induction paired with
   | nil => simp
   | cons first _ rest =>
-    simp only [List.forall_mem_cons, first.1, first.2, true_and]
+    simp only [List.forall_mem_cons, first.1.1, first.1.2, first.2.1, first.2.2, true_and]
     exact rest
+
+private theorem callerPlain {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+    {sourceStack targetStack : List Continuation}
+    (site : SavedHandlerSite core program sourceStack targetStack) :
+    site.sourceCaller.callHandler = none ∧ site.targetCaller.callHandler = none := by
+  obtain ⟨_, _, _, _, _, protection⟩ := site.caller
+  cases protection with
+  | unprotected _ _ sourcePlain targetPlain => exact ⟨sourcePlain, targetPlain⟩
+  | guarded _ _ _ _ _ _ sourcePlain targetPlain => exact ⟨sourcePlain, targetPlain⟩
 
 theorem source_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
@@ -92,7 +103,8 @@ theorem source_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     unwind process exc frame sourceStack = .next [] (site.sourceLanding process exc) := by
   exact (congrArg (unwind process exc frame) site.sourceShape).trans
     (LiftSsaExt.unwind_to_saved_handler process exc frame _ _ _ _ _ clear
-      (skipped_clear site.skipped).1 site.sourceRegistered)
+      (skipped_clear site.skipped).1.1 (skipped_clear site.skipped).2.1
+      (callerPlain site).1 site.sourceRegistered)
 
 theorem target_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
@@ -101,7 +113,8 @@ theorem target_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     unwind process exc frame targetStack = .next [] (site.targetLanding process exc) := by
   exact (congrArg (unwind process exc frame) site.targetShape).trans
     (LiftSsaExt.unwind_to_saved_handler process exc frame _ _ _ _ _ clear
-      (skipped_clear site.skipped).2 site.targetRegistered)
+      (skipped_clear site.skipped).1.2 (skipped_clear site.skipped).2.2
+      (callerPlain site).2 site.targetRegistered)
 
 theorem landing_agreement {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}

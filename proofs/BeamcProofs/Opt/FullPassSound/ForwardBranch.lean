@@ -22,6 +22,7 @@ private theorem threadDestination_sound {blocks : Array Block} {pc dest : Nat} {
       blocks[mid]? = some (.control (.branch dest)) ∧ pc < mid ∧ mid < dest := by
   cases block with
   | prim block => simp [threadDestination] at h
+  | ext block => simp [threadDestination] at h
   | control term =>
     cases term <;> simp only [threadDestination] at h <;> try contradiction
     case branch mid =>
@@ -66,6 +67,7 @@ private theorem exec_threadForwardBranches (runtime : Runtime World) (program : 
     exec runtime (threadForwardBranches program) state block = exec runtime program state block := by
   cases block with
   | prim _ => rfl
+  | ext body => exact execExt_congr runtime state body rfl rfl
   | control term => cases term <;> rfl
 
 private theorem threadForwardBranches_replay (runtime : Runtime World) (program : Program)

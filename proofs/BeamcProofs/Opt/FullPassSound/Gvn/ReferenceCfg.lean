@@ -459,6 +459,7 @@ theorem lowered_terminator_cfg_edge {f : ssa.SsaFunction} {base pc : Nat}
 def referenceSuccessors (pc : Nat) : Block → List (Nat × List Nat)
   | .prim body => primitiveSuccessors pc [] body
   | .control term => controlSuccessors pc [] term
+  | .ext body => extSuccessors pc [] body
 
 private def fromContinuation (f : ssa.SsaFunction) (base : Nat) :
     Option ssa.BlockId → Option (Option Nat)

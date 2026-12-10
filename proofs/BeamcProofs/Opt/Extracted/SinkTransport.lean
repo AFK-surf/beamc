@@ -253,6 +253,8 @@ theorem box_readable_after (runtime : Runtime World)
         rfl
       | control term =>
         simp [rewriteInstructionExits, rewriteBlock] at shape
+      | ext body =>
+        simp [rewriteInstructionExits, rewriteBlock] at shape
     subst actualIs
     obtain ⟨inputs, value, readS, readValueS⟩ :=
       readable s'' reached'' r blk k'' ins dst op rowAt insAtS movable s''At loweredS

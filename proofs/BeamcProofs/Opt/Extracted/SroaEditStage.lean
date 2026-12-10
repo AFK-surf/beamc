@@ -66,7 +66,7 @@ variable {source target : Program}
 theorem prim_next_pc {runtime : Runtime World} {program : Program} {s s' : State World} {trace : Trace}
     {body : PrimBlock} (read : (program.blocks s.currentModule)[s.frame.point.pc]? = some (.prim body))
     (noExit : body.failBlock = none) (handlers : s.frame.handlers = [])
-    (saved : ∀ c ∈ s.stack, c.frame.handlers = []) (stepped : step runtime program s = .next trace s') :
+    (saved : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) (stepped : step runtime program s = .next trace s') :
     s'.frame.point = ⟨s.frame.point.modAtom, s.frame.point.pc + 1⟩ := by
   unfold FullSsa.step at stepped
   rw [read] at stepped

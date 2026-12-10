@@ -120,8 +120,8 @@ structure Related (s t : State World) : Prop where
   frame : FrameRel rel s.frame t.frame
   stack : Stack rel inWrap wrap (inWrap s.frame.point t.frame.point) s.stack t.stack
   process : SameProcess s.process t.process
-  saved : ∀ c ∈ s.stack, c.frame.handlers = []
-  savedTarget : ∀ c ∈ t.stack, c.frame.handlers = []
+  saved : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none
+  savedTarget : ∀ c ∈ t.stack, c.frame.handlers = [] ∧ c.callHandler = none
 
 /-- One step of each run: the same observable trace and related states, the
 same end, or a stuck second run. -/
@@ -238,16 +238,18 @@ theorem Related.enterCall {s t : State World} (related : Related rel inWrap wrap
   have frame : FrameRel rel ⟨⟨m, pc⟩, fun reg => args[reg]?, [], none⟩ ⟨⟨m, pc'⟩, fun reg => args[reg]?, [], none⟩ :=
     ⟨entry, rfl, RegLe.refl _, rfl, rfl⟩
   have pushed (dst : Nat) (workers : Option (List Nat)) (notTail : mode ≠ .tail) :
-      Stack rel inWrap wrap false (⟨s.advance.frame, dst, workers⟩ :: s.stack)
-        (⟨t.advance.frame, dst, workers⟩ :: t.stack) := by
+      Stack rel inWrap wrap false (⟨s.advance.frame, dst, workers, none⟩ :: s.stack)
+        (⟨t.advance.frame, dst, workers, none⟩ :: t.stack) := by
     obtain ⟨advanced, flat⟩ := resumes notTail
     exact .cons ⟨advanced, rfl, rfl⟩ (by simp only; rw [flat]; exact related.stack)
-  have savedS (c : Continuation) (handlers : c.frame.handlers = []) : ∀ x ∈ c :: s.stack, x.frame.handlers = [] := by
+  have savedS (c : Continuation) (handlers : c.frame.handlers = [] ∧ c.callHandler = none) :
+      ∀ x ∈ c :: s.stack, x.frame.handlers = [] ∧ x.callHandler = none := by
     intro x member
     rcases List.mem_cons.mp member with rfl | later
     · exact handlers
     · exact related.saved x later
-  have savedT (c : Continuation) (handlers : c.frame.handlers = []) : ∀ x ∈ c :: t.stack, x.frame.handlers = [] := by
+  have savedT (c : Continuation) (handlers : c.frame.handlers = [] ∧ c.callHandler = none) :
+      ∀ x ∈ c :: t.stack, x.frame.handlers = [] ∧ x.callHandler = none := by
     intro x member
     rcases List.mem_cons.mp member with rfl | later
     · exact handlers
@@ -259,14 +261,14 @@ theorem Related.enterCall {s t : State World} (related : Related rel inWrap wrap
     rw [entered, ← tail rfl]
     exact related.stack
   | keep dst =>
-    refine ⟨rfl, frame, ?_, related.process, savedS _ related.frame.handlers,
-      savedT _ related.frame.targetHandlers⟩
+    refine ⟨rfl, frame, ?_, related.process, savedS _ ⟨related.frame.handlers, rfl⟩,
+      savedT _ ⟨related.frame.targetHandlers, rfl⟩⟩
     simp only
     rw [entered]
     exact pushed dst none (by simp)
   | keepMany dsts =>
-    refine ⟨rfl, frame, ?_, related.process, savedS _ related.frame.handlers,
-      savedT _ related.frame.targetHandlers⟩
+    refine ⟨rfl, frame, ?_, related.process, savedS _ ⟨related.frame.handlers, rfl⟩,
+      savedT _ ⟨related.frame.targetHandlers, rfl⟩⟩
     simp only
     rw [entered]
     exact pushed 0 (some dsts) (by simp)

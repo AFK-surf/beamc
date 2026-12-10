@@ -504,8 +504,17 @@ theorem ReferenceRun.local_transfer {program : Program} {f : ssa.SsaFunction} {b
       code.cfg.edge before.frame.point.pc after.frame.point.pc writes := by
   have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
   have handlers : ∀ h ∈ before.frame.handlers, h.target ∈ ([] : List Nat) := by simp [noHandlers]
+  have inside := run.functionRun.inFunction code.closed
+  have notPeek : ∀ message flag, (program.blocks f.mod_atom.val)[before.frame.point.pc]? ≠
+      some (.ext (.recvPeek message flag)) := by
+    intro message flag found
+    change base ≤ before.frame.point.pc ∧ before.frame.point.pc < base + code.compiled.size at inside
+    have offset : before.frame.point.pc - base < code.compiled.size := by omega
+    have read := code.codeRead (before.frame.point.pc - base) offset
+    rw [show base + (before.frame.point.pc - base) = before.frame.point.pc by omega, found] at read
+    exact Extracted.CoreToFullSsa.function_not_ext code.lowered _ (Array.mem_of_getElem? read.symm) _ rfl
   obtain ⟨writes, edge, effect⟩ := FunctionCfg.ofProgram_step runtime program
-    f.mod_atom.val base (base + code.compiled.size) [] moduleAt handlers takes
+    f.mod_atom.val base (base + code.compiled.size) [] moduleAt notPeek handlers takes
   exact ⟨writes, ReferenceTransfer.localStep takes effect noHandlers, edge⟩
 
 theorem ReferenceRun.take_local {program : Program} {f : ssa.SsaFunction} {base : Nat}

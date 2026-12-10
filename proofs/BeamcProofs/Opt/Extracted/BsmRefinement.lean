@@ -3908,6 +3908,7 @@ inductive HoistContRel {before after : ssa.SsaFunction} {facts next : opt.facts.
       cS.workerDsts.getD [cS.dst] = dsts.map (CoreToFullSsa.slot beforeEntry) →
       cT.workerDsts.getD [cT.dst] = dsts.map (CoreToFullSsa.slot afterEntry) →
       (∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptMain before edit) d) →
+      cS.callHandler = none → cT.callHandler = none →
       HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout cS cT
   | inFailure (b : Usize) (row : Nat) {cS cT : Continuation} (dsts : List ssa.ValId) :
       (∃ blk, before.blocks.val[b.val]? = some blk ∧ row ≤ blk.instrs.val.length) →
@@ -3923,6 +3924,7 @@ inductive HoistContRel {before after : ssa.SsaFunction} {facts next : opt.facts.
       cS.workerDsts.getD [cS.dst] = dsts.map (CoreToFullSsa.slot beforeEntry) →
       cT.workerDsts.getD [cT.dst] = dsts.map (CoreToFullSsa.slot afterEntry) →
       (∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptFailure before edit) d) →
+      cS.callHandler = none → cT.callHandler = none →
       HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout cS cT
   | inExternal {cS cT : Continuation} :
       ContinuationAgreement extLayout cS cT →
@@ -3934,15 +3936,18 @@ theorem hoistContRel_handlers_empty {before after : ssa.SsaFunction}
     {baseBefore baseAfter : Nat} {beforeEntry afterEntry : List ssa.ValId}
     {extLayout : Relocation} {stS stT : List Continuation}
     (hst : List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout) stS stT) :
-    (∀ c ∈ stS, c.frame.handlers = []) ∧ (∀ c ∈ stT, c.frame.handlers = []) := by
+    (∀ c ∈ stS, c.frame.handlers = [] ∧ c.callHandler = none) ∧
+      (∀ c ∈ stT, c.frame.handlers = [] ∧ c.callHandler = none) := by
   induction hst with
   | nil => exact ⟨fun _ hm => False.elim (List.not_mem_nil hm), fun _ hm => False.elim (List.not_mem_nil hm)⟩
   | @cons cS cT _ _ head _ ih =>
-    have hhead : cS.frame.handlers = [] ∧ cT.frame.handlers = [] := by
+    have hhead : (cS.frame.handlers = [] ∧ cS.callHandler = none) ∧
+        (cT.frame.handlers = [] ∧ cT.callHandler = none) := by
       cases head with
-      | inMain _ _ _ _ _ _ hs ht _ _ _ _ _ _ _ => exact ⟨hs, ht⟩
-      | inFailure _ _ _ _ _ _ _ hs ht _ _ _ _ _ _ _ => exact ⟨hs, ht⟩
-      | inExternal hca => exact ⟨hca.frame.sourceHandlers, hca.frame.targetHandlers⟩
+      | inMain _ _ _ _ _ _ hs ht _ _ _ _ _ _ _ ps pt => exact ⟨⟨hs, ps⟩, ⟨ht, pt⟩⟩
+      | inFailure _ _ _ _ _ _ _ hs ht _ _ _ _ _ _ _ ps pt => exact ⟨⟨hs, ps⟩, ⟨ht, pt⟩⟩
+      | inExternal hca =>
+        exact ⟨⟨hca.frame.sourceHandlers, hca.plain.1⟩, ⟨hca.frame.targetHandlers, hca.plain.2⟩⟩
     refine ⟨fun c hm => ?_, fun c hm => ?_⟩
     · rcases List.mem_cons.mp hm with rfl | hrest
       · exact hhead.1
@@ -3953,13 +3958,14 @@ theorem hoistContRel_handlers_empty {before after : ssa.SsaFunction}
 
 theorem unwind_empty_handlers (process : Process World) (exc : Exception)
     (frame : Frame) (stack : List Continuation) (hframe : frame.handlers = [])
-    (hstack : ∀ c ∈ stack, c.frame.handlers = []) :
+    (hstack : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none) :
     unwind process exc frame stack = .done [.evExit exc] (.exited exc) := by
   induction stack generalizing frame with
   | nil => rw [unwind, hframe]
   | cons caller rest ih =>
     rw [unwind, hframe]
-    exact ih caller.frame (hstack caller (List.mem_cons_self ..))
+    simp only [(hstack caller (List.mem_cons_self ..)).2]
+    exact ih caller.frame (hstack caller (List.mem_cons_self ..)).1
       (fun c hm => hstack c (List.mem_cons_of_mem caller hm))
 
 private theorem writeMany_eq_foldl (regs : RegFile) (dsts : List Nat) (vals : List FullVal) :
@@ -4746,8 +4752,8 @@ theorem hoistContRel_push_return {before after : ssa.SsaFunction}
     (hdstT : wT.getD [dstT] = dsts.map (CoreToFullSsa.slot afterEntry))
     (hpres : ∀ d ∈ dsts, TablePreservesDstExcept edit.rest (HoistExemptBy before edit inFail) d) :
     List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
-      (⟨s.advance.frame, dstS, wS⟩ :: s.stack)
-      (⟨t.advance.frame, dstT, wT⟩ :: t.stack) := by
+      (⟨s.advance.frame, dstS, wS, none⟩ :: s.stack)
+      (⟨t.advance.frame, dstT, wT, none⟩ :: t.stack) := by
   refine List.Forall₂.cons ?_ hmeta.2.1
   have hpcS' : s.advance.frame.point.pc = CoreToFullSsa.blockPc before baseBefore b.val + (row + 1) := by
     simp only [State.advance, State.atPc, hpcS, Nat.add_assoc]
@@ -4766,14 +4772,14 @@ theorem hoistContRel_push_return {before after : ssa.SsaFunction}
     have hboundsNext : HoistRowInBounds before h edit.index b.val (row + 1) :=
       ⟨⟨blk, hblkAt, Nat.succ_le_of_lt hrowLt⟩, fun hbh => Nat.lt_succ_of_lt (hnotHeaderPrefix hbh)⟩
     exact HoistContRel.inMain b.val (row + 1) dsts hboundsNext hmeta.1 hmeta.2.2.2.2.2 hmeta.2.2.1 hmeta.2.2.2.1 hmeta.2.2.2.2.1
-      hpcS' hpcT' hvals hdstS hdstT hpres
+      hpcS' hpcT' hvals hdstS hdstT hpres rfl rfl
   | true =>
     have hne : b.val ≠ h.val := hnoShiftFail rfl
     have hpcT' : t.advance.frame.point.pc = CoreToFullSsa.blockPc after baseAfter b.val + (row + 1) := by
       simp only [State.advance, State.atPc, hpcT, hne, false_and, ↓reduceIte, Nat.add_assoc]
     exact HoistContRel.inFailure b (row + 1) dsts ⟨blk, hblkAt, Nat.succ_le_of_lt hrowLt⟩ (hfailReach rfl)
       hmeta.1 hmeta.2.2.2.2.2 hmeta.2.2.1 hmeta.2.2.2.1
-      hmeta.2.2.2.2.1 hpcS' hpcT' hvals hdstS hdstT hpres
+      hmeta.2.2.2.2.1 hpcS' hpcT' hvals hdstS hdstT hpres rfl rfl
 
 /-- **Direct `WholeFunctionSite.retainedControlInstr` Discharge (`main` & `failureRegion`):**
 Uniformly discharges ANY retained non-tail `.control` instruction at `(b, row)`

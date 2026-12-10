@@ -239,7 +239,7 @@ theorem relocated_term {f g : ssa.SsaFunction} (layout : Layout f g)
     subst new
     simp only [CoreToFullSsa.term, rightAt, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at lowerT
     subst after
-    refine ⟨rfl, fun impossible => impossible.elim, ?_⟩
+    refine ⟨rfl, fun impossible => impossible.elim, ?_, fun _ h => by cases h⟩
     intro pc isJump
     change pc = left.target ∨ pc = left.target at isJump
     rcases isJump with rfl | rfl <;> exact direction
@@ -261,7 +261,7 @@ theorem relocated_term {f g : ssa.SsaFunction} (layout : Layout f g)
     simp only [CoreToFullSsa.term, yesCode, noCode, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
       Option.some.injEq] at lowerT
     subst after
-    refine ⟨rfl, fun impossible => impossible.elim, ?_⟩
+    refine ⟨rfl, fun impossible => impossible.elim, ?_, fun _ h => by cases h⟩
     intro pc isJump
     change pc = left.target ∨ pc = right.target at isJump
     rcases isJump with rfl | rfl
@@ -274,13 +274,13 @@ theorem relocated_term {f g : ssa.SsaFunction} (layout : Layout f g)
     subst before
     subst after
     exact ⟨by simp [rewriteBlock, rewriteControl], fun impossible => impossible.elim,
-      fun _ impossible => impossible.elim⟩
+      fun _ impossible => impossible.elim, fun _ h => by cases h⟩
   case Unreachable =>
     have same : output.term = .Unreachable := (ok_injective remapped).symm
     rw [same] at lowerT
     simp only [CoreToFullSsa.term, Option.some.injEq] at lowerS lowerT
     subst before
     subst after
-    exact ⟨rfl, fun impossible => impossible.elim, fun _ impossible => impossible.elim⟩
+    exact ⟨rfl, fun impossible => impossible.elim, fun _ impossible => impossible.elim, fun _ h => by cases h⟩
 
 end BeamcProofs.Opt.Extracted.RemoveUnreachable

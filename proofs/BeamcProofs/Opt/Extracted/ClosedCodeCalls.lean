@@ -28,13 +28,13 @@ private theorem returnCall_stays {World : Type} {inside : Point → Prop} {s : S
     Stays inside (returnCall s mode value) := by
   cases mode with
   | tail => exact started.returnValues [value]
-  | keep dst => exact ⟨⟨returned, started.frame.handlers⟩, started.callers⟩
+  | keep dst => exact ⟨⟨returned, started.frame.handlers⟩, started.callers, started.edges⟩
   | keepMany dsts =>
     cases dsts with
     | nil => trivial
     | cons dst rest =>
       cases rest with
-      | nil => exact ⟨⟨returned, started.frame.handlers⟩, started.callers⟩
+      | nil => exact ⟨⟨returned, started.frame.handlers⟩, started.callers, started.edges⟩
       | cons other tail => trivial
 
 private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
@@ -55,10 +55,10 @@ private theorem invokeExport_checked {World : Type} {runtime : Runtime World}
     cases outcome with
     | returned value =>
       refine returnCall_stays ?_ mode value returned
-      exact ⟨started.frame, started.callers⟩
+      exact ⟨started.frame, started.callers, started.edges⟩
     | raised exception =>
       refine StateInside.raise ?_ exception
-      exact ⟨started.frame, started.callers⟩
+      exact ⟨started.frame, started.callers, started.edges⟩
   · exact started.raise _
 
 theorem StateInside.callExt {World : Type} {runtime : Runtime World}
@@ -69,7 +69,7 @@ theorem StateInside.callExt {World : Type} {runtime : Runtime World}
     FullMachine.callExt runtime source s modAtom funAtom args mode =
       FullMachine.callExt runtime target s modAtom funAtom args mode ∧
     Stays inside (FullMachine.callExt runtime source s modAtom funAtom args mode) := by
-  have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers⟩
+  have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers, started.edges⟩
   obtain ⟨agrees, stays⟩ := invokeExport_checked (runtime := runtime) charged lookup returned
   exact ⟨congrArg (TracedStep.prepend (s.charge runtime 1).1) agrees, stays.prepend _⟩
 
@@ -82,7 +82,7 @@ theorem StateInside.apply {World : Type} {runtime : Runtime World}
     FullMachine.apply runtime source s modVal funVal args mode =
       FullMachine.apply runtime target s modVal funVal args mode ∧
     Stays inside (FullMachine.apply runtime source s modVal funVal args mode) := by
-  have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers⟩
+  have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers, started.edges⟩
   have bad := (charged.raise badarg).prepend (s.charge runtime 1).1
   cases modVal <;> try exact ⟨rfl, bad⟩
   case atom m =>
@@ -105,7 +105,7 @@ theorem StateInside.callFun {World : Type} {runtime : Runtime World}
     FullMachine.callFun runtime source sourceFuns s funVal args mode =
       FullMachine.callFun runtime target targetFuns s funVal args mode ∧
     Stays inside (FullMachine.callFun runtime source sourceFuns s funVal args mode) := by
-  have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers⟩
+  have charged : StateInside inside (s.charge runtime 1).2 := ⟨started.frame, started.callers, started.edges⟩
   cases funVal <;> try exact ⟨rfl, (charged.raise _).prepend _⟩
   case fn callee captures =>
     cases callee with

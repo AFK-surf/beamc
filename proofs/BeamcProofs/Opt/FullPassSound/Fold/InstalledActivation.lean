@@ -177,6 +177,7 @@ private theorem direct_instruction_is_nonlocal
     (lowered : CoreToFullSsa.instr f base entry (.CallDirect dsts callee args failure) link = some b) :
     ssaLocalBlock b = false := by
   cases b with
+  | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
   | prim body =>
     cases failure with
     | none =>

@@ -181,9 +181,15 @@ private theorem unwind_budget (process : Process World) (budget : Nat) (exceptio
   | nil => unfold unwind; split <;> rfl
   | cons continuation stack ih =>
     unfold unwind
-    split
-    · rfl
-    · exact ih continuation.frame
+    dsimp only
+    repeat' split
+    all_goals first
+      | rfl
+      | exact ih _
+      | (rename_i heq
+         simp only [List.cons.injEq] at heq
+         obtain ⟨rfl, rfl⟩ := heq
+         exact ih _)
 
 theorem raise_budget (s : State World) (budget : Nat) (exception : Exception) :
     observedResult ((withBudget s budget).raise exception) = observedResult (s.raise exception) :=

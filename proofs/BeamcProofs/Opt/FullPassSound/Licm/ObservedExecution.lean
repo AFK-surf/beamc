@@ -25,6 +25,7 @@ theorem observed_step_budget {core : ssa.SsaProgram} {externals : Exports}
   | some body =>
     have supported := Gvn.reference_code_shape lowered read
     cases body with
+    | ext _ => exact False.elim supported
     | prim op => exact execPrim_budget runtime state budget op
     | control term => exact execTerm_budget runtime program state budget term supported
 

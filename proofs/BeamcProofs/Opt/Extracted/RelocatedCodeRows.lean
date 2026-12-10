@@ -18,7 +18,8 @@ def HasFallthrough : Block → Prop
   | .control (.landingPad ..) | .control (.finishCatch ..)
   | .control (.checkReductions ..) | .control (.recvWait ..)
   | .control (.callDirect ..) | .control (.callWorker ..)
-  | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..) => True
+  | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..)
+  | .ext _ => True
   | _ => False
 
 /-- Only jump edges whose direction is inspected by the machine must
@@ -28,12 +29,15 @@ def JumpTarget (row : Block) (destination : Nat) : Prop :=
   | .prim body => destination ∈ body.failBlock
   | .control (.branch target) | .control (.recvWait target _) => destination = target
   | .control (.condBr _ yes no) => destination = yes.target ∨ destination = no.target
+  | .ext _ => True
   | _ => False
 
 def RowLayout (layout : PcLayout) (point : Point) (row : Block) : Prop :=
   (HasFallthrough row → layout point.modAtom (point.pc + 1) = layout point.modAtom point.pc + 1) ∧
-  ∀ dest, JumpTarget row dest →
-    (layout point.modAtom dest ≤ layout point.modAtom point.pc ↔ dest ≤ point.pc)
+  (∀ dest, JumpTarget row dest →
+    (layout point.modAtom dest ≤ layout point.modAtom point.pc ↔ dest ≤ point.pc)) ∧
+  ∀ body, row = .ext body → body.waits → ∀ dest,
+    (layout point.modAtom dest ≤ layout point.modAtom (point.pc + 1) ↔ dest ≤ point.pc + 1)
 
 /-- A retained row runs the same instruction with its control addresses
 relocated. The two premises of the row check preserve fallthrough and
@@ -46,9 +50,12 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
     exec runtime target (layout.state state) (rewriteBlock (layout state.currentModule) id row) =
       layout.result (exec runtime source state row) := by
   have adjacent := checked.1
-  have direction := checked.2
+  have direction := checked.2.1
   have regs : (layout.state state).frame.regs = state.frame.regs := rfl
   cases row with
+  | ext body =>
+    exact layout.execExt runtime source target state body id exports funs (fun _ _ => rfl)
+      (adjacent trivial) (fun dest => direction dest trivial) (checked.2.2 body rfl)
   | prim body =>
     exact layout.execPrim runtime state body id (by simp only [List.map_id, regs])
       (adjacent trivial) direction
@@ -129,6 +136,24 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
 
 theorem rewriteBlock_identity (row : Block) : rewriteBlock id id row = row := by
   cases row with
+  | ext body =>
+    have edgeIdentity (edge : Edge) : edge.relocate id id = edge := by
+      cases edge
+      simp [Edge.relocate]
+    cases body with
+    | caughtCall call handler =>
+      cases call <;> simp [rewriteBlock, ExtBlock.relocate, ExceptionTarget.relocate, rewriteControl]
+      case condBr condition yes no =>
+        cases yes
+        cases no
+        simp [rewriteEdge]
+    | select kind value cases fallback =>
+      simp [rewriteBlock, ExtBlock.relocate, edgeIdentity]
+    | recvWait duration timedOut resume =>
+      simp [rewriteBlock, ExtBlock.relocate, edgeIdentity]
+    | recvWaitForever resume =>
+      simp [rewriteBlock, ExtBlock.relocate, edgeIdentity]
+    | _ => simp [rewriteBlock, ExtBlock.relocate, ExceptionTarget.relocate]
   | prim body => simp [rewriteBlock]
   | control term =>
     cases term <;> simp [rewriteBlock, rewriteControl]

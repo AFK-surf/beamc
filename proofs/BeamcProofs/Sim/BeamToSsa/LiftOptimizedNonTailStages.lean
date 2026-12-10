@@ -40,7 +40,7 @@ private theorem saved_agrees (joined : Bool) (runtime : Runtime World) (process 
     ProgramSimulation.ContinuationAgreement (relocation joined) (saved runtime process value)
       (saved runtime process value) :=
   ⟨⟨⟨rfl, by cases joined <;> rfl⟩, same_registers joined (by decide : 4 ≠ 8) _, rfl, rfl, rfl, rfl⟩,
-    .cons (by cases joined <;> rfl) .nil⟩
+    .cons (by cases joined <;> rfl) .nil, ⟨rfl, rfl⟩⟩
 
 /-- Both optimizer relocations keep the caller's saved registers and return location. -/
 theorem saved_call_relocations (atoms : alloc.vec.Vec String) (runtime : Runtime World)

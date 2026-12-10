@@ -22,7 +22,7 @@ theorem raw_projected : LiftSourceNames.projectModules linkage plan (fun _ => []
 
 theorem raw_export : raw.tables.exports 31 32 1 = .function 2 := by with_unfolding_all rfl
 
-def sourceMiddle : Continuation := ⟨⟨⟨31, 21⟩, initialRegs .nil, [], none⟩, 0, none⟩
+def sourceMiddle : Continuation := ⟨⟨⟨31, 21⟩, initialRegs .nil, [], none⟩, 0, none, none⟩
 
 private def inMiddle (value : FullVal) (extra pc : Nat) : State Unit :=
   ⟨⟨⟨31, pc⟩, initialRegs .nil, [], none⟩, [sourceCaller value], process (extra + 5)⟩

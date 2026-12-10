@@ -40,6 +40,7 @@ theorem foldIntBlock_exec (runtime : Runtime World) (program : Program) (state :
       exec runtime program state block := by
   cases block with
   | prim body => exact foldIntPrim_exec runtime state body
+  | ext body => exact execExt_congr runtime _ body rfl rfl
   | control term =>
     cases term <;> rfl
 

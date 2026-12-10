@@ -290,7 +290,8 @@ private theorem reference_code_at {program : Program} {f : ssa.SsaFunction} {bas
   change (next, writes) ∈ (match (program.blocks f.mod_atom.val)[pc]? with
     | none => []
     | some (.prim body) => primitiveSuccessors pc [] body
-    | some (.control term) => controlSuccessors pc [] term) at edge
+    | some (.control term) => controlSuccessors pc [] term
+    | some (.ext body) => extSuccessors pc [] body) at edge
   rw [lookup] at edge
   cases blockAt : code.compiled[pc - base] <;> (rw [blockAt] at edge; exact edge)
 

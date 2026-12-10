@@ -91,7 +91,7 @@ theorem caught_direct_fault_steps (runtime : Runtime World) (p : Program) (calle
     caught_direct_entry runtime p caller atCall plain readArgs
   have fault := compiled_failure_unwinds_to_saved_call runtime p caller entered
     (edge := edge) (dst := 0) (workerDsts := some destinations) (skipped := [])
-    atFault unhandled readFault raised rfl (by simp) rfl
+    atFault unhandled readFault raised rfl (by simp) (by simp) rfl
   simpa only [List.append_nil, handlerLanding, ExceptionTarget.handler, State.currentModule] using
     Steps.next enter (Steps.next fault (.refl _))
 
@@ -117,7 +117,7 @@ theorem caught_direct_raise_steps (runtime : Runtime World) (p : Program) (calle
     caught_direct_entry runtime p caller atCall plain readArgs
   have fault := (throw_exception_step runtime p entered atRaise readReason readTrace).trans
     (raise_to_protected caller entered ⟨cls, value, traceback⟩ edge 0 (some destinations) []
-      rfl (by simp) rfl)
+      rfl (by simp) (by simp) rfl)
   have processEq : entered.process = (caller.charge runtime 1).2.process := rfl
   simpa only [List.append_nil, handlerLanding, ExceptionTarget.handler, State.currentModule, processEq] using
     Steps.next enter (Steps.next fault (.refl _))

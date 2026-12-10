@@ -160,6 +160,7 @@ theorem moved_instruction (program : MotionProgram source target fA out chains b
   have advanced := moved.advanceMoved (by rw [pointed]; exact next)
   rw [step_read sourceRead, step_read targetRead]
   cases actual with
+  | ext _ => exact (program.calls _ _ _ sourceRead).elim
   | prim body =>
     exact moved.primitive runtime rfl (List.map_id _) rfl (by rw [pointed]) advanced
   | control term =>
@@ -341,6 +342,7 @@ theorem motion_site (program : MotionProgram source target fA out chains base) {
       have advanced := moved.advanceMoved (by rw [stillNext, targetPc])
       have targets := program.targets _ _ _ inside read
       cases blk with
+      | ext _ => exact (program.calls _ _ _ read).elim
       | prim body =>
         refine moved.primitive runtime rfl rfl rfl ?_ advanced
         cases exit : body.failBlock with

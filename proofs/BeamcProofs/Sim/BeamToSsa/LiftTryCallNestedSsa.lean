@@ -19,7 +19,7 @@ private def middleBound : Stage → RegFile
   | _ => initialRegs .nil
 
 def targetMiddle (stage : Stage) : Continuation :=
-  ⟨⟨⟨31, middleCall stage + 1⟩, middleBound stage, [], none⟩, 0, some [4]⟩
+  ⟨⟨⟨31, middleCall stage + 1⟩, middleBound stage, [], none⟩, 0, some [4], none⟩
 
 private def inMiddle (stage : Stage) (value : FullVal) (extra pc cost : Nat) (regs : RegFile) : State Unit :=
   ⟨⟨⟨31, pc⟩, regs, [], none⟩, [targetCaller stage value], process (extra + cost)⟩

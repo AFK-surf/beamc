@@ -1655,8 +1655,8 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
           ⟨t.frame.point.modAtom, t.frame.point.pc + 1⟩) →
         match mode with
         | .tail => True
-        | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none⟩ ⟨t1.advance.frame, d, none⟩
-        | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩ := by
+        | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+        | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩ := by
       intro s1 t1 mode hfS hfT hadv
       cases mode with
       | tail => trivial
@@ -1666,14 +1666,14 @@ theorem unboxInts_site_external (runtime : Runtime World) (env : UnboxIntsEnv ed
           fun r r' hr => by cases Option.some.inj hr; simp [State.advance, State.atPc, hfS, hfT, hregsEq],
           by simp [State.advance, State.atPc, hfS, hhsS], by simp [State.advance, State.atPc, hfT, hhsT],
           by simp [State.advance, State.atPc, hfS, hcS], by simp [State.advance, State.atPc, hfT, hcT]⟩,
-          List.Forall₂.cons rfl .nil⟩
+          List.Forall₂.cons rfl .nil, ⟨rfl, rfl⟩⟩
       | keepMany dsts =>
         refine UnboxIntsEnv.UnboxIntsContRel.external ⟨⟨
           by simpa [State.advance, State.atPc, hfS, hfT] using hadv (by intro h; cases h),
           fun r r' hr => by cases Option.some.inj hr; simp [State.advance, State.atPc, hfS, hfT, hregsEq],
           by simp [State.advance, State.atPc, hfS, hhsS], by simp [State.advance, State.atPc, hfT, hhsT],
           by simp [State.advance, State.atPc, hfS, hcS], by simp [State.advance, State.atPc, hfT, hcT]⟩,
-          List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩⟩
+          List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩, ⟨rfl, rfl⟩⟩
     generalize hblkSEq : (arrGS[off]'(hsize.symm ▸ hoff)) = blkS at hrelBlk hcodeS
     generalize hblkTEq : (arrGT[off]'hoff) = blkT at hrelBlk hcodeT
     cases hrelBlk with

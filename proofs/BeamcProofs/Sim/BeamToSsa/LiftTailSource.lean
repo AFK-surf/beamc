@@ -19,6 +19,7 @@ inductive ForwardingStack (source : LiftGuard.SourceProgram) :
       ForwardingStack source raw folded → ForwardingStack source (caller :: raw) (caller :: folded)
   | skip (caller : Continuation) {raw folded : List Continuation} :
       caller.dst = 0 → caller.workerDsts = none → caller.frame.handlers = [] →
+      caller.callHandler = none →
       forwardingReturn source caller.frame.point = true →
       ForwardingStack source raw folded → ForwardingStack source (caller :: raw) folded
 
@@ -112,18 +113,20 @@ theorem ForwardingStack.unwind {source : LiftGuard.SourceProgram} {raw folded : 
     rw [FullMachine.unwind, FullMachine.unwind]
     split
     · exact .next ⟨rfl, rfl, .keep caller stack⟩
-    · exact ih caller.frame
-  | @skip caller rest reduced dst single empty forwards stack ih =>
+    · cases edge : caller.callHandler with
+      | none => exact ih caller.frame
+      | some handler => exact .next ⟨rfl, rfl, stack⟩
+  | @skip caller rest reduced dst single empty plain forwards stack ih =>
     cases handlers : frame.handlers with
     | cons handler tail =>
       simp only [FullMachine.unwind.eq_def process exc frame (caller :: rest),
         FullMachine.unwind.eq_def process exc frame reduced, handlers]
-      exact .next ⟨rfl, rfl, .skip caller dst single empty forwards stack⟩
+      exact .next ⟨rfl, rfl, .skip caller dst single empty plain forwards stack⟩
     | nil =>
       have remaining := ih caller.frame
       simp only [FullMachine.unwind.eq_def process exc caller.frame reduced, empty] at remaining
       simp only [FullMachine.unwind.eq_def process exc frame (caller :: rest),
-        FullMachine.unwind.eq_def process exc frame reduced, handlers]
+        FullMachine.unwind.eq_def process exc frame reduced, handlers, plain]
       exact remaining
 
 theorem States.raise {source : LiftGuard.SourceProgram} {raw folded : State World}
@@ -138,7 +141,7 @@ theorem States.enter_folded {source : LiftGuard.SourceProgram} {raw folded : Sta
     (related : States source raw folded) (target : Point) (args : List FullVal)
     (clear : raw.frame.handlers = []) (forwarded : forwardingReturn source raw.advance.frame.point = true) :
     Results source (enterCall raw target args (.keep 0)) (enterCall folded target args .tail) :=
-  .next ⟨rfl, related.process, .skip _ rfl rfl clear forwarded related.stack⟩
+  .next ⟨rfl, related.process, .skip _ rfl rfl clear rfl forwarded related.stack⟩
 
 theorem States.enter_keep {source : LiftGuard.SourceProgram} {raw folded : State World}
     (related : States source raw folded) (target : Point) (args : List FullVal) (mode : CallMode) :
@@ -229,7 +232,7 @@ theorem return_progress {runtime : Runtime World} {source : LiftGuard.SourceProg
     · simp only [TracedStep.prepend, List.append_nil] at rawReturn ⊢
       exact Results.matchProgress rawReturn (.next ⟨rfl, rfl, stack⟩)
     · trivial
-  | @skip caller rest reduced dst single _ forwards stack ih =>
+  | @skip caller rest reduced dst single _ _ forwards stack ih =>
     let after : State World :=
       ⟨{ caller.frame with regs := caller.frame.regs.write 0 value }, rest, rawProcess⟩
     have returns : LiftGuard.sourceStep runtime source instruction = .next prefixEvents after := by
@@ -376,10 +379,10 @@ private theorem CallModes.returned {runtime : Runtime World} {source : LiftGuard
           exact Results.matchProgress origin ((Results.next (related.advance.withRegs _)).prepend events)
         | cons => trivial
   | forwarded clear forwards =>
-    let saved : Continuation := ⟨raw.advance.frame, 0, none⟩
+    let saved : Continuation := ⟨raw.advance.frame, 0, none, none⟩
     let ready : State World := { raw with stack := saved :: raw.stack }
     have related' : States source ready folded :=
-      ⟨related.frame, related.process, .skip saved rfl rfl clear forwards related.stack⟩
+      ⟨related.frame, related.process, .skip saved rfl rfl clear rfl forwards related.stack⟩
     exact return_progress events related' origin
 
 private theorem export_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}

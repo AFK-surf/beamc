@@ -100,7 +100,7 @@ private theorem linked_site (env : RuEnv layout wf atFn replace before after)
         have modEq : g.mod_atom = f.mod_atom := by rw [layout.shape]
         obtain ⟨related, noJump⟩ := relocated_tail env modEq tail lowerS lowerT
         exact ⟨related, fun _ => regionPc_after_tail env origin reach mapped placed width position,
-          fun _ hit => (noJump _ hit).elim⟩
+          fun _ hit => (noJump _ hit).elim, fun _ h => by cases h⟩
     have sourceAt := env.info.placedS _ offsetS
     have targetAt := env.info.placedT _ offsetT
     rw [placed_offset original.instrs.val.length baseS, instrS] at sourceAt

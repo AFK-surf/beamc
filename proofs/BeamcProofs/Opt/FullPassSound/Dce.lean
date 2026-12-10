@@ -37,6 +37,7 @@ theorem eliminateSelfCopy_exec (runtime : Runtime World) (program : Program) (st
     exec runtime (eliminateSelfCopies program) state (eliminateSelfCopy block) =
       exec runtime program state block := by
   cases block with
+  | ext body => exact execExt_congr runtime _ body rfl rfl
   | control term => cases term <;> rfl
   | prim body =>
     rcases body with ⟨op, args, dsts, failBlock⟩

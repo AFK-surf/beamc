@@ -355,14 +355,18 @@ theorem unboxIntsFrameRel_handlers (env : UnboxIntsEnv edit hpwf hsrc htgt) {fS 
 theorem unboxIntsStack_handlers (env : UnboxIntsEnv edit hpwf hsrc htgt)
     {stkS stkT : List Continuation}
     (hstk : List.Forall₂ env.UnboxIntsContRel stkS stkT) :
-    (∀ c ∈ stkS, c.frame.handlers = []) ∧ (∀ c ∈ stkT, c.frame.handlers = []) := by
+    (∀ c ∈ stkS, c.frame.handlers = [] ∧ c.callHandler = none) ∧
+      (∀ c ∈ stkT, c.frame.handlers = [] ∧ c.callHandler = none) := by
   induction hstk with
   | nil => exact ⟨(fun _ h => by cases h), (fun _ h => by cases h)⟩
   | @cons cS cT rS rT hhead _ ih =>
-    have ⟨hS, hT⟩ : cS.frame.handlers = [] ∧ cT.frame.handlers = [] := by
+    have ⟨hS, hT⟩ : (cS.frame.handlers = [] ∧ cS.callHandler = none) ∧
+        (cT.frame.handlers = [] ∧ cT.callHandler = none) := by
       cases hhead with
-      | external hc => exact ⟨hc.frame.sourceHandlers, hc.frame.targetHandlers⟩
-      | inFi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ _ _ => exact ⟨h1, h2⟩
+      | external hc =>
+        exact ⟨⟨hc.frame.sourceHandlers, hc.plain.1⟩, ⟨hc.frame.targetHandlers, hc.plain.2⟩⟩
+      | inFi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 _ _ _ _ _ hp1 hp2 =>
+        exact ⟨⟨h1, hp1⟩, ⟨h2, hp2⟩⟩
     exact ⟨fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hS; exact ih.1 c hr,
            fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hT; exact ih.2 c hr⟩
 
@@ -507,8 +511,8 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
     (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports t1 cm cn vals mode).prepend tr)
     (hcont : match mode with
       | .tail => True
-      | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none⟩ ⟨t1.advance.frame, d, none⟩
-      | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩)
+      | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+      | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩)
     (hret1 : ∀ val, match mode with
       | .tail => True
       | .keep d => env.UnboxIntsFrameRel (s1.advance.withRegs (s1.frame.regs.write d val)).frame

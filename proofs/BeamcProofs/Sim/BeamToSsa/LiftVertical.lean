@@ -178,6 +178,7 @@ theorem step_project {World} {program : LiftSsaExt.Program} (coverage : Represen
           have same := Option.some.inj lowered
           subst row
           cases body with
+          | ext _ => first | rfl | exact FullSsa.execExt_congr runtime s _ rfl rfl
           | prim => rfl
           | control term =>
             cases term with

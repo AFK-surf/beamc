@@ -198,7 +198,7 @@ private theorem external_term (env : RuEnv layout wf atFn replace before after)
     exact (atLabel label.val valid).2
   by_cases isTail : RegionTailTerm raw
   · have ⟨rewrite, noJump⟩ := relocated_tail env rfl isTail lowerS lowerT
-    exact ⟨rewrite, fun _ => regionPc_after_external env outside, fun _ hit => (noJump _ hit).elim⟩
+    exact ⟨rewrite, fun _ => regionPc_after_external env outside, fun _ hit => (noJump _ hit).elim, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
   cases raw <;> try exact (isTail trivial).elim
   case Jump label args =>
     cases read : CoreToFullSsa.edge body baseS entry label args.val with
@@ -209,7 +209,7 @@ private theorem external_term (env : RuEnv layout wf atFn replace before after)
       simp [CoreToFullSsa.term, mapped] at lowerT
       subst left
       subst right
-      refine ⟨rfl, fun h => h.elim, ?_⟩
+      refine ⟨rfl, fun h => h.elim, ?_, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
       intro _ hit
       rcases hit with rfl | rfl <;> exact direction
   case Branch cond yes ys no ns =>
@@ -221,7 +221,7 @@ private theorem external_term (env : RuEnv layout wf atFn replace before after)
     simp [CoreToFullSsa.term, mappedYes, mappedNo] at lowerT
     subst left
     subst right
-    refine ⟨rfl, fun h => h.elim, ?_⟩
+    refine ⟨rfl, fun h => h.elim, ?_, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
     intro _ hit
     rcases hit with rfl | rfl
     · exact yesDir
@@ -230,7 +230,7 @@ private theorem external_term (env : RuEnv layout wf atFn replace before after)
     simp only [CoreToFullSsa.term, Option.some.injEq] at lowerS lowerT
     subst left
     subst right
-    exact ⟨by simp [rewriteBlock, rewriteControl], fun h => h.elim, fun _ h => h.elim⟩
+    exact ⟨by simp [rewriteBlock, rewriteControl], fun h => h.elim, fun _ h => h.elim, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
   all_goals cases lowerS
 
 private theorem external_instr (env : RuEnv layout wf atFn replace before after)
@@ -282,7 +282,7 @@ private theorem external_instr (env : RuEnv layout wf atFn replace before after)
         dsimp only [address]
         rw [moved, placed]
         exact direction
-    refine ⟨?_, fun _ => adjacent, side.2⟩
+    refine ⟨?_, fun _ => adjacent, side.2, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
     have bodyEq : rhs = {lhs with failBlock := lhs.failBlock.map address} := by
       cases lhs
       cases rhs
@@ -290,13 +290,13 @@ private theorem external_instr (env : RuEnv layout wf atFn replace before after)
       rw [← op, ← args, ← slots, side.1]
     rw [bodyEq]
     simp [rewriteBlock, address]
-  · exact ⟨rfl, fun _ => adjacent, fun _ h => h.elim⟩
+  · exact ⟨rfl, fun _ => adjacent, fun _ h => h.elim, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
   · have moved := regionPc_linked_entry env link
     cases reps <;>
-      refine ⟨?_, fun _ => adjacent, fun _ h => h.elim⟩ <;>
+      refine ⟨?_, fun _ => adjacent, fun _ h => h.elim, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩ <;>
       simp [rewriteBlock, rewriteControl, moved]
   all_goals
-    refine ⟨?_, fun _ => adjacent, fun _ h => h.elim⟩
+    refine ⟨?_, fun _ => adjacent, fun _ h => h.elim, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
     simp [rewriteBlock, rewriteControl]
 
 /-- Unchanged functions use their own lowering to determine every relocated

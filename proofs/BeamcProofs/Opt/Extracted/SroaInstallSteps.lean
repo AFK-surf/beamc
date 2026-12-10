@@ -40,7 +40,8 @@ def AppliedOne.Epilogue (source : Program) (s t : State World) : Prop :=
     (source.blocks s.frame.point.modAtom)[s.frame.point.pc]? = some (.control (.retMany [operand])) ∧
     operand.read s.frame.regs = some (.tuple values) ∧
     Stack out.rel out.inWrap out.Wrapper false s.stack t.stack ∧ SameProcess s.process t.process ∧
-    (∀ c ∈ s.stack, c.frame.handlers = []) ∧ (∀ c ∈ t.stack, c.frame.handlers = []) ∧ t.frame.handlers = []
+    (∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧
+      (∀ c ∈ t.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧ t.frame.handlers = []
 
 /-- The pairs of the install step. -/
 def AppliedOne.Paired (runtime : Runtime World) (source : Program) (s t : State World) : Prop :=

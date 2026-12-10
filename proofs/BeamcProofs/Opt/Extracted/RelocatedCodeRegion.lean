@@ -47,7 +47,7 @@ def of_closed {source target : Program} (region : ClosedCodeRegion source target
     | some row => simp only [Option.map_some, rewriteBlock_identity]
   layout_checked := by
     intro point _ row _
-    exact ⟨fun _ => rfl, fun _ _ => Iff.rfl⟩
+    exact ⟨fun _ => rfl, fun _ _ => Iff.rfl, fun _ _ _ _ => Iff.rfl⟩
   exports := by
     funext m n arity
     unfold PcLayout.exports
@@ -76,8 +76,8 @@ theorem of_closed_state {World : Type} {source target : Program}
       obtain ⟨entry, exception⟩ := info
       simp only [PcLayout.frame, PcLayout.point, layout, id_eq, sameHandlers, Option.map_some, handler]
   have continuation (entry : Continuation) : layout.continuation entry = entry := by
-    cases entry
-    simp only [PcLayout.continuation, frame]
+    rcases entry with ⟨saved, dst, workers, edge⟩
+    cases edge <;> simp [PcLayout.continuation, frame, handler]
   have same : layout.continuation = id := funext continuation
   simp only [PcLayout.state, frame, same, List.map_id]
 
@@ -94,10 +94,19 @@ def of_compaction {source reference : Program} (region : ClosedCodeRegion source
     intro point inside
     exact Compaction.apply_lookup keep _ reference point.modAtom point.pc (retained point inside)
   layout_checked := by
-    intro point inside row _
+    intro point inside row fetched
     have kept := retained point inside
-    exact ⟨fun _ => by simp only [Compaction.position_next, kept, ite_true],
-      fun dest _ => Compaction.jump_direction (keep point.modAtom) point.pc dest kept⟩
+    refine ⟨fun _ => by simp only [Compaction.position_next, kept, ite_true],
+      fun dest _ => Compaction.jump_direction (keep point.modAtom) point.pc dest kept, ?_⟩
+    intro body same waits dest
+    subst same
+    have closed := region.closed point inside (.ext body) ((region.agree point inside).trans fetched)
+    have nextInside : region.inside ⟨point.modAtom, point.pc + 1⟩ := by
+      cases body <;> simp only [ExtBlock.waits] at waits
+      · exact closed.1
+      · exact closed.1
+    exact Compaction.jump_direction (keep point.modAtom) (point.pc + 1) dest
+      (retained _ nextInside)
   exports := rfl
   funs := rfl
 

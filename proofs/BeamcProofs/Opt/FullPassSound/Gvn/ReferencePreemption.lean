@@ -112,18 +112,18 @@ theorem reference_code_shape {core : ssa.SsaProgram} {externals : Exports}
 /-- Well-formed execution through the reference bridge starts with empty
 handler stacks and never installs a synthetic exception continuation. -/
 def NoReferenceHandlers (state : State World) : Prop :=
-  state.frame.handlers = [] ∧ ∀ frame ∈ state.stack, frame.frame.handlers = []
+  state.frame.handlers = [] ∧ ∀ frame ∈ state.stack, frame.frame.handlers = [] ∧ frame.callHandler = none
 
 theorem unwind_empty_handlers (process : Process World) (exception : Exception)
     {frame : Frame} {stack : List Continuation}
     (empty : frame.handlers = [])
-    (saved : ∀ continuation ∈ stack, continuation.frame.handlers = []) :
+    (saved : ∀ continuation ∈ stack, continuation.frame.handlers = [] ∧ continuation.callHandler = none) :
     FullMachine.unwind process exception frame stack = .done [.evExit exception] (.exited exception) := by
   induction stack generalizing frame with
   | nil => simp [FullMachine.unwind, empty]
   | cons before rest ih =>
-    simp only [FullMachine.unwind, empty]
-    exact ih (saved before List.mem_cons_self) (fun continuation member =>
+    simp only [FullMachine.unwind, empty, (saved before List.mem_cons_self).2]
+    exact ih (saved before List.mem_cons_self).1 (fun continuation member =>
       saved continuation (List.mem_cons_of_mem _ member))
 
 private theorem NoReferenceHandlers.raise {state : State World} (empty : NoReferenceHandlers state)
@@ -182,7 +182,7 @@ private theorem NoReferenceHandlers.returnValues {state : State World}
   | cons caller rest =>
     simp only [FullMachine.returnValues, frameAt]
     split
-    · refine ⟨valid.2 caller ?_, fun k member => valid.2 k ?_⟩
+    · refine ⟨(valid.2 caller ?_).1, fun k member => valid.2 k ?_⟩
       · rw [frameAt]; exact List.mem_cons_self
       · rw [frameAt]; exact List.mem_cons_of_mem _ member
     · trivial
@@ -196,7 +196,7 @@ private theorem NoReferenceHandlers.enterCall {state : State World} (valid : NoR
     refine ⟨rfl, ?_⟩
     intro k member
     rcases List.mem_cons.mp member with rfl | tail
-    · exact valid.1
+    · exact ⟨valid.1, rfl⟩
     · exact valid.2 k tail
 
 local elab "machineHelper%" helper:ident : term => do
@@ -285,6 +285,7 @@ private theorem NoReferenceHandlers.execute {state : State World}
     {block : Block} (fits : ReferenceBlock block) :
     EmptyHandlersResult (exec runtime program state block) := by
   cases block with
+  | ext _ => exact False.elim fits
   | prim p => exact valid.primitive runtime p
   | control t =>
     cases t
@@ -444,6 +445,7 @@ private theorem reference_block_progress {runtime : Runtime World} {program : Pr
     after.process.reds ≤ before.process.reds ∧
       (after.process.reds = before.process.reds → before.frame.point.pc < after.frame.point.pc) := by
   cases block with
+  | ext _ => exact False.elim fits
   | prim body => exact reference_primitive_progress valid taken quiet
   | control term =>
     cases term

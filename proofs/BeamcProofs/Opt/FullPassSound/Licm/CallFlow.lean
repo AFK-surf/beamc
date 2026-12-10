@@ -74,7 +74,8 @@ private theorem RoundActivation.resume_registers {insertion : LinkedInsertion li
       (match (source.blocks round.source.mod_atom.val)[before.frame.point.pc]? with
        | none => []
        | some (.prim body) => primitiveSuccessors before.frame.point.pc [] body
-       | some (.control block) => controlSuccessors before.frame.point.pc [] block)
+       | some (.control block) => controlSuccessors before.frame.point.pc [] block
+       | some (.ext body) => extSuccessors before.frame.point.pc [] body)
     rw [readCode]
     exact continues
   obtain ⟨prior, following, fromPc, nextPc, sameRow, transfer⟩ :=
@@ -181,8 +182,8 @@ private theorem enter_pair {insertion : LinkedInsertion linked}
       point entry process args old.stack
     exact ⟨active, masks, callers, by rwa [starts], active.entry_registers nonempty graphFits starts⟩
   | keep dst =>
-    let caller : Continuation := ⟨old.advance.frame, dst, none⟩
-    let saved : Continuation := ⟨new.advance.frame, dst, none⟩
+    let caller : Continuation := ⟨old.advance.frame, dst, none, none⟩
+    let saved : Continuation := ⟨new.advance.frame, dst, none, none⟩
     have left : a = {State.initial point process args with stack := caller :: old.stack} :=
       (TracedStep.next.inj entered).2.symm
     have right : b = {State.initial ((roundLayout linked.edit round.candidates.val).point point)
@@ -195,8 +196,8 @@ private theorem enter_pair {insertion : LinkedInsertion linked}
       .cons activation facts same.frame.registers rfl read rfl continuing ⟨.keep dst, modeAt, rfl⟩ callers,
       by rwa [starts], active.entry_registers nonempty graphFits starts⟩
   | keepMany dsts =>
-    let caller : Continuation := ⟨old.advance.frame, 0, some dsts⟩
-    let saved : Continuation := ⟨new.advance.frame, 0, some dsts⟩
+    let caller : Continuation := ⟨old.advance.frame, 0, some dsts, none⟩
+    let saved : Continuation := ⟨new.advance.frame, 0, some dsts, none⟩
     have left : a = {State.initial point process args with stack := caller :: old.stack} :=
       (TracedStep.next.inj entered).2.symm
     have right : b = {State.initial ((roundLayout linked.edit round.candidates.val).point point)
@@ -232,7 +233,7 @@ theorem RoundActivation.call_post {insertion : LinkedInsertion linked}
   · intro process dst value slotAt
     dsimp only
     intro related
-    let continuation : Continuation := ⟨old.advance.frame, dst, none⟩
+    let continuation : Continuation := ⟨old.advance.frame, dst, none, none⟩
     let callee : State World := {old with process, stack := continuation :: old.stack}
     let after := ({old with process} : State World).advance.withRegs (old.frame.regs.write dst value)
     have returned : FullMachine.returnValues callee [value] = .next [] after := rfl

@@ -81,7 +81,7 @@ theorem BuiltinReturns.loaded_step {atoms : Slice String} {runtime : Runtime Wor
             .done [.evExit exception] (.exited exception) := by
           exact unwind_empty_handlers process exception
             (show charged.frame.handlers = [] from handlers.1)
-            (show ∀ saved ∈ charged.stack, saved.frame.handlers = [] from handlers.2)
+            (show ∀ saved ∈ charged.stack, saved.frame.handlers = [] ∧ saved.callHandler = none from handlers.2)
         dsimp only at ran
         rw [noRaise] at ran
         cases ran

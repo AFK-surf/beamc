@@ -54,6 +54,7 @@ theorem keep_fault_to_protected (runtime : Runtime World) (p : Program)
     {innerDst : Nat} (fault : TailCallFault p callee term exc events)
     (fetched : p.fetch callee.frame.point = some (.reference (.control (callKeepingResult innerDst term))))
     (clear : callee.frame.handlers = []) (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
     (saved : callee.stack = skipped ++ protectedContinuation caller edge dst none :: caller.stack) :
     step runtime p callee = .next ((callee.charge runtime 1).1 ++ events)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, (callee.charge runtime 1).2.process⟩ := by
@@ -63,7 +64,7 @@ theorem keep_fault_to_protected (runtime : Runtime World) (p : Program)
     | missing site _ => cases site <;> rfl
     | badApply | badClosure | badArity => rfl
   rw [step_of_fetch runtime p callee fetched, kept, TailCallFault.exec_keep fault runtime innerDst callee rfl,
-    raise_to_protected caller (callee.charge runtime 1).2 exc edge dst none skipped clear skippedClear saved]
+    raise_to_protected caller (callee.charge runtime 1).2 exc edge dst none skipped clear skippedClear skippedPlain saved]
   simp [handlerLanding, State.currentModule, ExceptionTarget.handler, TracedStep.prepend]
 
 /-- Both call modes can raise at the deepest frame of a nonempty chain
@@ -84,8 +85,8 @@ theorem caught_indirect_deep_fault_modes (runtime : Runtime World) (p : Program)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, (callee.charge runtime 1).2.process⟩ := by
   rcases atFault with tail | ⟨_, keep⟩
   · exact caught_indirect_deep_fault_steps runtime p caller site atCall clear chain fault tail
-  · obtain ⟨prefixSteps, calleeClear, stack, frames⟩ := chain.sound rfl
-    have landed := keep_fault_to_protected runtime p caller callee edge dst fault keep calleeClear frames stack
+  · obtain ⟨prefixSteps, calleeClear, stack, frames, plains⟩ := chain.sound rfl
+    have landed := keep_fault_to_protected runtime p caller callee edge dst fault keep calleeClear frames plains stack
     have suffix := prefixSteps.append (Steps.next landed (.refl _))
     simpa only [List.append_nil, List.append_assoc] using
       Steps.next (site.step runtime p caller atCall clear) suffix

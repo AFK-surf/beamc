@@ -185,9 +185,9 @@ theorem hoistContRel_push_external
     (hcall : match sm, tm with
       | .tail, .tail => True
       | .keep sd, .keep td =>
-        ContinuationAgreement extLayout ⟨s.advance.frame, sd, none⟩ ⟨t.advance.frame, td, none⟩
+        ContinuationAgreement extLayout ⟨s.advance.frame, sd, none, none⟩ ⟨t.advance.frame, td, none, none⟩
       | .keepMany sds, .keepMany tds =>
-        ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds⟩ ⟨t.advance.frame, 0, some tds⟩
+        ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds, none⟩ ⟨t.advance.frame, 0, some tds, none⟩
       | _, _ => False) :
     List.Forall₂ (HoistContRel edit baseBefore baseAfter beforeEntry afterEntry extLayout)
       (callStack s sm) (callStack t tm) := by
@@ -496,9 +496,9 @@ def HoistInvokeExportCompat (source target : Program)
     (match sm, tm with
       | .tail, .tail => True
       | .keep sd, .keep td =>
-        ContinuationAgreement extLayout ⟨s.advance.frame, sd, none⟩ ⟨t.advance.frame, td, none⟩
+        ContinuationAgreement extLayout ⟨s.advance.frame, sd, none, none⟩ ⟨t.advance.frame, td, none, none⟩
       | .keepMany sds, .keepMany tds =>
-        ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds⟩ ⟨t.advance.frame, 0, some tds⟩
+        ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds, none⟩ ⟨t.advance.frame, 0, some tds, none⟩
       | _, _ => False)
   | .builtin, .builtin =>
     s.currentModule = t.currentModule ∧
@@ -913,9 +913,9 @@ inductive HoistExternalSite (runtime : Runtime World) (source target : Program)
       (match sm, tm with
         | .tail, .tail => True
         | .keep sd, .keep td =>
-          ContinuationAgreement extLayout ⟨s.advance.frame, sd, none⟩ ⟨t.advance.frame, td, none⟩
+          ContinuationAgreement extLayout ⟨s.advance.frame, sd, none, none⟩ ⟨t.advance.frame, td, none, none⟩
         | .keepMany sds, .keepMany tds =>
-          ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds⟩ ⟨t.advance.frame, 0, some tds⟩
+          ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds, none⟩ ⟨t.advance.frame, 0, some tds, none⟩
         | _, _ => False) →
       HoistExternalSite runtime source target edit baseBefore baseAfter beforeEntry afterEntry extLayout s t
   | reenterLocal {sp tp : Nat} {sa ta : List Operand} :
@@ -945,9 +945,9 @@ inductive HoistExternalSite (runtime : Runtime World) (source target : Program)
           (match sm, tm with
             | .tail, .tail => True
             | .keep sd, .keep td =>
-              ContinuationAgreement extLayout ⟨s.advance.frame, sd, none⟩ ⟨t.advance.frame, td, none⟩
+              ContinuationAgreement extLayout ⟨s.advance.frame, sd, none, none⟩ ⟨t.advance.frame, td, none, none⟩
             | .keepMany sds, .keepMany tds =>
-              ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds⟩ ⟨t.advance.frame, 0, some tds⟩
+              ContinuationAgreement extLayout ⟨s.advance.frame, 0, some sds, none⟩ ⟨t.advance.frame, 0, some tds, none⟩
             | _, _ => False)) →
       (∀ (m n a : Nat) (args captures : List FullVal),
         tf.read t.frame.regs = some (.fn (.exported m n a) captures) →

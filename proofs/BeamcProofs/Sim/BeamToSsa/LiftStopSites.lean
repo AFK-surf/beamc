@@ -483,7 +483,11 @@ private theorem raise_without_blocking (p : Process World) (e : Exception)
   | cons c rest ih =>
     rw [unwind.eq_def]
     cases empty : f.handlers with
-    | nil => simpa only [empty] using ih c.frame
+    | nil =>
+      simp only [empty]
+      cases hc : c.callHandler with
+      | none => simpa only [hc] using ih c.frame
+      | some _ => simp only [hc, RunsWithoutBlocking]
     | cons => simp only [empty, RunsWithoutBlocking]
 
 private theorem return_without_blocking (s : State World) (args : List FullVal) :

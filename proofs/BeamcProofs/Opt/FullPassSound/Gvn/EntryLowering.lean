@@ -183,7 +183,8 @@ theorem lowered_code_fills (lowered : Extracted.CoreToFullSsa.program core exter
     change (next, writes) ∈ (match (program.blocks g.mod_atom.val)[pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors pc [] body
-      | some (.control term) => controlSuccessors pc [] term)
+      | some (.control term) => controlSuccessors pc [] term
+      | some (.ext body) => extSuccessors pc [] body)
     rw [read]
     cases block <;> exact member
   -- A successor at the base of `f` puts `pc` inside `f`, at that base.

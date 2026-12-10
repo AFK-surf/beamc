@@ -249,6 +249,7 @@ theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold ru
     refine lowered.fold_instruction_step rewrite sourceCode targetCode ?_ ?_
     · intro body moved cleared
       cases before with
+      | ext _ => first | cases moved | exact False.elim moved
       | control term => cases moved
       | prim original =>
         have actualCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase

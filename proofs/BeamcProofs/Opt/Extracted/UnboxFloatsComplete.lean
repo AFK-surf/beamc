@@ -838,8 +838,8 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
               | .keepMany dsts => dsts = ds.map (CoreToFullSsa.slot env.entry)) →
             match mode with
             | .tail => True
-            | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none⟩ ⟨t1.advance.frame, d, none⟩
-            | .keepMany dsts => UnboxContRel env ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩ := by
+            | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+            | .keepMany dsts => UnboxContRel env ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩ := by
         intro mode s1 t1 hfS hfT hmode
         have hmkF : ∀ rS' rT', UnboxRegs env b (pos + 1) [] none rS' rT' →
             UnboxFrameRel env { s1.advance.frame with regs := rS' } { t1.advance.frame with regs := rT' } := by
@@ -861,11 +861,11 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
         | keep d =>
           exact UnboxContRel.inFi b pos oldBlk ins ds hold hinsAt hreach hdsEq hmkF
             (by simpa [State.advance, State.atPc, hfS, hfT] using hregs)
-            rfl rfl (by simpa using hmode) hdsP
+            rfl rfl (by simpa using hmode) hdsP rfl rfl
         | keepMany dsts =>
           exact UnboxContRel.inFi b pos oldBlk ins ds hold hinsAt hreach hdsEq hmkF
             (by simpa [State.advance, State.atPc, hfS, hfT] using hregs)
-            rfl rfl (by simpa using hmode) hdsP
+            rfl rfl (by simpa using hmode) hdsP rfl rfl
       -- Helper: any `.prim` with `hprojS` and `hprojT` has matching `failBlock` (if any) at a parameterless block!
       have hfailMatch : ∀ (pbS pbT : PrimBlock),
           CoreToFullSsa.instr edit.original env.base env.entry ins (CoreToFullSsa.programLink p) = some (.prim pbS) →

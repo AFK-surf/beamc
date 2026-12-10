@@ -40,7 +40,7 @@ structure Moved (s t : State World) : Prop where
   stack : t.stack = s.stack.map (moveContinuation move)
   process : SameProcess s.process t.process
   handlers : s.frame.handlers = []
-  saved : ∀ caller ∈ s.stack, caller.frame.handlers = []
+  saved : ∀ caller ∈ s.stack, caller.frame.handlers = [] ∧ caller.callHandler = none
 
 /-- One step of each run: the same observable trace and moved states, the
 same end, or a stuck second run. -/
@@ -140,18 +140,20 @@ theorem Moved.jump (runtime : Runtime World) {s t : State World} (moved : Moved 
   · exact ⟨trivial, moved.atPc landed⟩
 
 theorem unwind_handlerless (process : Process World) (exc : Exception) (frame : Frame)
-    (stack : List Continuation) (here : frame.handlers = []) (saved : ∀ c ∈ stack, c.frame.handlers = []) :
+    (stack : List Continuation) (here : frame.handlers = [])
+    (saved : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none) :
     unwind process exc frame stack = .done [.evExit exc] (.exited exc) := by
   induction stack generalizing frame with
   | nil => rw [unwind, here]
   | cons caller rest ih =>
-    rw [unwind, here]
-    exact ih caller.frame (saved caller List.mem_cons_self) (fun c member => saved c (List.mem_cons_of_mem _ member))
+    simp only [unwind, here, (saved caller List.mem_cons_self).2]
+    exact ih caller.frame (saved caller List.mem_cons_self).1
+      (fun c member => saved c (List.mem_cons_of_mem _ member))
 
 theorem Moved.raise {s t : State World} (moved : Moved move s t) (exc : Exception) :
     LockStep move (s.raise exc) (t.raise exc) := by
   have targetHandlers : t.frame.handlers = [] := by rw [moved.frame]; exact moved.handlers
-  have targetSaved : ∀ c ∈ t.stack, c.frame.handlers = [] := by
+  have targetSaved : ∀ c ∈ t.stack, c.frame.handlers = [] ∧ c.callHandler = none := by
     rw [moved.stack]
     intro c member
     obtain ⟨original, inStack, rfl⟩ := List.mem_map.mp member
@@ -182,7 +184,7 @@ theorem Moved.enterCall {s t : State World} (moved : Moved move s t) {m pc : Nat
       rw [advanced (by simp)]
     · intro caller member
       rcases List.mem_cons.mp member with rfl | later
-      · exact resumed
+      · exact ⟨resumed, rfl⟩
       · exact moved.saved caller later
   | keepMany dsts =>
     refine ⟨rfl, entry, ?_, moved.process, rfl, ?_⟩
@@ -190,7 +192,7 @@ theorem Moved.enterCall {s t : State World} (moved : Moved move s t) {m pc : Nat
       rw [advanced (by simp)]
     · intro caller member
       rcases List.mem_cons.mp member with rfl | later
-      · exact resumed
+      · exact ⟨resumed, rfl⟩
       · exact moved.saved caller later
 
 theorem Moved.returnValues {s t : State World} (moved : Moved move s t) (values : List FullVal) :
@@ -206,7 +208,7 @@ theorem Moved.returnValues {s t : State World} (moved : Moved move s t) (values 
     split
     · rename_i regs written
       simp only [LockStep, true_and]
-      have handled : caller.frame.handlers = [] := moved.saved caller (by rw [stack]; exact List.mem_cons_self)
+      have handled : caller.frame.handlers = [] := (moved.saved caller (by rw [stack]; exact List.mem_cons_self)).1
       exact ⟨rfl, rfl, moved.process, handled,
         fun c member => moved.saved c (by rw [stack]; exact List.mem_cons_of_mem _ member)⟩
     · exact LockStep.stuck _

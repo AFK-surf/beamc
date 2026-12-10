@@ -44,7 +44,7 @@ theorem scopedStep_next {step : StepFn (State World)} {isLocal : State World →
 def ssaLocalBlock : FullSsa.Block → Bool
   | .control (.callDirect ..) | .control (.reenterLocal ..) | .control (.callWorker ..)
   | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..)
-  | .control (.ret ..) | .control (.retMany ..) => false
+  | .control (.ret ..) | .control (.retMany ..) | .ext (.caughtCall ..) => false
   | _ => true
 
 def ssaLocalPoint (program : FullSsa.Program) (s : State World) : Bool :=

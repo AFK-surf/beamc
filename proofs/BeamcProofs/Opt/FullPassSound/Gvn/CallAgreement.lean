@@ -186,8 +186,8 @@ structure MatchedCallContext (layout : PcLayout) (mask : Nat → Bool) (masks : 
   adjacent : mode ≠ .tail → layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1
   oldHandlers : source.frame.handlers = []
   newHandlers : target.frame.handlers = []
-  oldSaved : ∀ continuation ∈ source.stack, continuation.frame.handlers = []
-  newSaved : ∀ continuation ∈ target.stack, continuation.frame.handlers = []
+  oldSaved : ∀ continuation ∈ source.stack, continuation.frame.handlers = [] ∧ continuation.callHandler = none
+  newSaved : ∀ continuation ∈ target.stack, continuation.frame.handlers = [] ∧ continuation.callHandler = none
   post : CallPost layout mask masks maskAt isEntry mode source target after
 
 variable {layout : PcLayout} {mask : Nat → Bool} {masks : List (Nat → Bool)}

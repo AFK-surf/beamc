@@ -111,7 +111,9 @@ private theorem unwind_terminal (process : Process World) (exc : Exception) (fra
     rw [unwind.eq_2]
     split
     · rfl
-    · exact ih caller.frame
+    · split
+      · rfl
+      · exact ih caller.frame
 
 theorem raise_terminal (s : State World) (e : Exception) : MarksFinal (s.raise e) :=
   unwind_terminal _ _ _ _
@@ -265,10 +267,106 @@ theorem beam_step_terminal (runtime : Runtime World) (p : FullBeam.Program) (s :
 
 end
 
+private theorem extEval_terminal (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (op : ExtPrim) (args : List FullVal) :
+    primitiveHasNoTerminal (op.eval runtime caller process args) := by
+  unfold ExtPrim.eval
+  split
+  all_goals
+    first
+    | exact eval_terminal _ _ _ _ _
+    | rfl
+    | trivial
+    | (split <;> (first | rfl | trivial))
+
+private theorem extPrimitive_terminal (runtime : Runtime World) (s : State World) (op : ExtPrim)
+    (args : List Operand) (writes : List Nat)
+    (fail : State World → Exception → TracedStep (State World))
+    (failure : ∀ next exc, MarksFinal (fail next exc)) :
+    MarksFinal (execExtPrimitive runtime s op args writes fail) := by
+  simp only [execExtPrimitive]
+  cases read : args.mapM (Operand.read s.frame.regs) with
+  | none => trivial
+  | some values =>
+    have noExit := extEval_terminal runtime s.currentModule s.process op values
+    cases evaluated : op.eval runtime s.currentModule s.process values with
+    | malformed => simp only [evaluated]; trivial
+    | values defs process events =>
+      simp only [evaluated] at noExit ⊢
+      split
+      · trivial
+      · exact noExit
+    | failed exc process events =>
+      simp only [evaluated] at noExit ⊢
+      exact prepend_terminal noExit (failure _ _)
+
+private theorem ssaEdge_terminal (runtime : Runtime World) (s : State World) (edge : Edge) :
+    MarksFinal (execEdge runtime s edge) := by
+  unfold execEdge
+  split
+  · trivial
+  · exact jump_terminal _ _ _
+
+private theorem execWait_terminal (runtime : Runtime World) (s : State World)
+    (value : FullVal) (timedOut : Option Nat) (resume : Edge) :
+    MarksFinal (execWait runtime s value timedOut resume) := by
+  have marked := wait_terminal runtime s s.advance.frame.point.pc value
+  cases result : waitTimeout runtime s s.advance.frame.point.pc value with
+  | next trace next =>
+    simp only [result, MarksFinal] at marked
+    simp only [execWait, result]
+    split
+    · exact marked
+    · split
+      · exact marked
+      · exact prepend_terminal marked (ssaEdge_terminal _ _ _)
+  | blocked | done | stuck =>
+    simpa only [execWait, result] using marked
+
+private theorem ext_terminal (runtime : Runtime World) (p : Program) (s : State World)
+    (body : ExtBlock) : MarksFinal (execExt runtime p s body) := by
+  cases body with
+  | primitive op args writes failure =>
+    simp only [execExt]
+    apply extPrimitive_terminal
+    intro next exc
+    cases failure
+    · exact raise_terminal _ _
+    · exact jump_terminal _ _ _
+  | caughtPrimitive op args writes handler =>
+    simp only [execExt]
+    exact extPrimitive_terminal _ _ _ _ _ _ (fun _ _ => rfl)
+  | caughtCall call handler =>
+    simp only [execExt]
+    split
+    · trivial
+    · have marked := term_terminal runtime p
+        { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call
+      cases result : execTerm runtime p
+          { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call <;>
+        simp only [result, finishCaughtCall, MarksFinal] at marked ⊢ <;> exact marked
+  | select kind operand cases fallback =>
+    simp only [execExt]
+    split
+    · trivial
+    · exact ssaEdge_terminal _ _ _
+  | recvPeek => rfl
+  | recvWait duration timedOut resume =>
+    simp only [execExt]
+    split
+    · exact execWait_terminal _ _ _ _ _
+    · trivial
+  | recvWaitForever resume =>
+    exact execWait_terminal _ _ _ _ _
+  | landing kind writes =>
+    simp only [execExt]
+    repeat first | rfl | trivial | split
+
 private theorem exec_terminal (runtime : Runtime World) (p : Program) (s : State World)
     (block : Block) : MarksFinal (FullSsa.exec runtime p s block) := by
   cases block with
   | control term => exact term_terminal _ _ _ _
+  | ext body => exact ext_terminal runtime p s body
   | prim block =>
     simp only [exec, execPrim]
     cases read : block.args.mapM (Operand.read s.frame.regs) with

@@ -104,6 +104,7 @@ theorem identity_closures (funs : FunEntries) : PcLayout.closures (fun _ => id) 
 /-- The local call targets of a block are fixed by a PC map. -/
 def CallsFixed (pc : Nat → Nat → Nat) (m : Nat) : Block → Prop
   | .control (.callDirect target ..) | .control (.callWorker target ..) => pc m target = target
+  | .ext _ => False
   | _ => True
 
 /-- The local control targets of a block are fixed by a PC map. -/
@@ -237,6 +238,9 @@ theorem motion_calls_fixed (held : Spliced f preds rows chains) (counted : opt.r
   have fixed (target : Nat) (entry : ReferenceEntry (absorbedProgram input fi chains fs) ⟨m, target⟩) :=
     motion_entry_fixed held counted rewritten sourceAt sameHeader outHeader spliced entry based
   cases blk with
+  | ext _ => first
+    | exact False.elim (Gvn.reference_code_shape afterA read)
+    | exact False.elim (FullPassSound.Gvn.reference_code_shape afterA read)
   | prim => trivial
   | control term =>
     cases term
@@ -288,11 +292,15 @@ theorem motion_outside_targets (sourceAt : input.functions.val[fi.val]? = some f
   have successors : code.cfg.successors pc = match (sourceA.blocks m)[pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors pc [] body
-      | some (.control term) => controlSuccessors pc [] term := by
+      | some (.control term) => controlSuccessors pc [] term
+      | some (.ext body) => extSuccessors pc [] body := by
     rw [← moduleG]
     rfl
   rw [read] at successors
   cases blk with
+  | ext _ => first
+    | exact False.elim (Gvn.reference_code_shape afterA read)
+    | exact False.elim (FullPassSound.Gvn.reference_code_shape afterA read)
   | prim body =>
     intro exit failing
     apply fixed exit []

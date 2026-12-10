@@ -39,6 +39,7 @@ theorem moved_self {block : Block} (shape : ReferenceBlock block) : MovedBlock i
   | control term =>
     cases term <;> simp only [ReferenceBlock] at shape
     all_goals simp [MovedBlock, MovedTerm]
+  | ext body => exact absurd shape (by simp [ReferenceBlock])
 
 /-- A lockstep matches a target step, and a continuing target step by one
 continuing source step. -/

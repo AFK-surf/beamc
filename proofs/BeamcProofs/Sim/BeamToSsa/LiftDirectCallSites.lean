@@ -606,6 +606,7 @@ private theorem lowered_call {program : LiftSsaExt.Program} {names : List String
         return LiftSsaExt.Block.caughtCall call target) = _ at lowered
       obtain ⟨ordinary, translated, lowered⟩ := Option.bind_eq_some_iff.mp lowered
       cases ordinary with
+      | ext _ => exact absurd translated CoreToFullSsa.instr_not_ext
       | prim => cases lowered
       | control call =>
         obtain ⟨target, found, lowered⟩ := Option.bind_eq_some_iff.mp lowered
@@ -721,7 +722,7 @@ structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourcePro
     program.fetch t.frame.point = some (call.targetBlock operands) ∧
     args.mapM (FullBeam.Src.read s.frame.regs) = some call.arguments ∧
     operands.mapM (FullSsa.Operand.read t.frame.regs) = some call.arguments
-  saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none⟩ (call.saved t)
+  saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩ (call.saved t)
 
 /-- Build the call pair from the production dispatch at this cursor. The
 callee PC comes from the module's label table through the program linker. The
@@ -838,7 +839,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     change body = _ at annotated
     rw [annotated] at fetched
     refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
-      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear⟩
+      ⟨_, _, sourceAt, ?_, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_, .unprotected noHandler clear rfl rfl⟩
     · simpa [call, DirectContinuationCall.targetBlock, run.result, dst] using fetched
     · intro value
       rw [LiftSsaExt.Program.returnCaller_clear program (call.saved t) clear]
@@ -860,7 +861,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     refine ⟨call, run.callee, callee, run.labelAt, linked, clear, ⟨dst, rfl⟩,
       ⟨_, _, sourceAt, fetched, sourceRead, reads.trans sourceRead⟩, dst, rfl, rfl, rfl, ?_,
       .guarded handler target.handler outer handlers rfl
-        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found)⟩
+        (cursor.landing _ _ _ _ _ _ _ handlers installedAt found) rfl rfl⟩
     intro value
     change FrameSite core _ { (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame with
       regs := (program.returnCaller (LiftSsaExt.protectedContinuation t target 0 (some [dst]))).frame.regs.write dst value }

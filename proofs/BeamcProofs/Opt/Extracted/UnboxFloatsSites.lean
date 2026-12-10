@@ -212,7 +212,7 @@ private theorem blockPc_add_lt_lenT (env : UnboxEnv edit hpwf hsrc htgt)
 unwinds the empty-handler stack identically to `.done [.evExit exc] (.exited exc)`. -/
 theorem raise_eq_done {s : State World} {exc : Exception}
     (hcur : s.frame.handlers = [])
-    (hstk : ∀ c ∈ s.stack, c.frame.handlers = []) :
+    (hstk : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) :
     s.raise exc = .done [.evExit exc] (.exited exc) := by
   unfold State.raise
   cases s with
@@ -222,10 +222,11 @@ theorem raise_eq_done {s : State World} {exc : Exception}
     | nil =>
       rw [unwind, hcur]
     | cons c rest ih =>
-      have hc : c.frame.handlers = [] := hstk c (List.mem_cons_self ..)
-      have hrest : ∀ x ∈ rest, x.frame.handlers = [] := fun x hx => hstk x (List.mem_cons_of_mem c hx)
-      rw [unwind, hcur]
-      exact ih c.frame hc hrest
+      have hc := hstk c (List.mem_cons_self ..)
+      have hrest : ∀ x ∈ rest, x.frame.handlers = [] ∧ x.callHandler = none :=
+        fun x hx => hstk x (List.mem_cons_of_mem c hx)
+      simp only [unwind, hcur, hc.2]
+      exact ih c.frame hc.1 hrest
 
 theorem unboxFrameRel_handlers (env : UnboxEnv edit hpwf hsrc htgt) {fS fT : Frame}
     (hf : UnboxFrameRel env fS fT) : fS.handlers = [] ∧ fT.handlers = [] := by
@@ -238,19 +239,23 @@ theorem unboxFrameRel_handlers (env : UnboxEnv edit hpwf hsrc htgt) {fS fT : Fra
 theorem unboxStack_handlers (env : UnboxEnv edit hpwf hsrc htgt)
     {stkS stkT : List Continuation}
     (hstk : List.Forall₂ (UnboxContRel env) stkS stkT) :
-    (∀ c ∈ stkS, c.frame.handlers = []) ∧ (∀ c ∈ stkT, c.frame.handlers = []) := by
+    (∀ c ∈ stkS, c.frame.handlers = [] ∧ c.callHandler = none) ∧
+      (∀ c ∈ stkT, c.frame.handlers = [] ∧ c.callHandler = none) := by
   induction hstk with
   | nil => exact ⟨(fun _ h => by cases h), (fun _ h => by cases h)⟩
   | @cons cS cT rS rT hhead _ ih =>
-    have ⟨hS, hT⟩ : cS.frame.handlers = [] ∧ cT.frame.handlers = [] := by
+    have ⟨hS, hT⟩ : (cS.frame.handlers = [] ∧ cS.callHandler = none) ∧
+        (cT.frame.handlers = [] ∧ cT.callHandler = none) := by
       cases hhead with
-      | external hc => exact ⟨hc.frame.sourceHandlers, hc.frame.targetHandlers⟩
-      | inFi b pos oldBlk ins ds hold hins hreach hdsEq hmk hregs _ _ _ hdsPlain =>
+      | external hc =>
+        exact ⟨⟨hc.frame.sourceHandlers, hc.plain.1⟩, ⟨hc.frame.targetHandlers, hc.plain.2⟩⟩
+      | inFi b pos oldBlk ins ds hold hins hreach hdsEq hmk hregs _ _ _ hdsPlain hpS hpT =>
         have hregs1 : UnboxRegs env b (pos + 1) [] none cS.frame.regs cT.frame.regs := by
           simpa [writeArguments] using
             unboxRegs_write_plain_list env hregs hold hins hreach hdsEq hdsPlain (vals := [])
         have hf := hmk cS.frame.regs cT.frame.regs hregs1
-        exact unboxFrameRel_handlers env hf
+        have hh := unboxFrameRel_handlers env hf
+        exact ⟨⟨hh.1, hpS⟩, ⟨hh.2, hpT⟩⟩
     exact ⟨fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hS; exact ih.1 c hr,
            fun c hc => by rcases List.mem_cons.mp hc with rfl | hr; exact hT; exact ih.2 c hr⟩
 
@@ -650,8 +655,8 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
     (hT : FullSsa.step runtime target t = (invokeExport runtime target.exports t1 m n args mode).prepend preTr)
     (hcont : match mode with
       | .tail => True
-      | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none⟩ ⟨t1.advance.frame, d, none⟩
-      | .keepMany ds => UnboxContRel env ⟨s1.advance.frame, 0, some ds⟩ ⟨t1.advance.frame, 0, some ds⟩)
+      | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+      | .keepMany ds => UnboxContRel env ⟨s1.advance.frame, 0, some ds, none⟩ ⟨t1.advance.frame, 0, some ds, none⟩)
     (hret : ∀ val,
       match mode with
       | .tail => True

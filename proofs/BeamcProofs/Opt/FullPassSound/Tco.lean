@@ -28,6 +28,7 @@ theorem tcoBlock_exec (runtime : Runtime World) (program : Program) (state : Sta
       exec runtime program state block := by
   cases block with
   | prim _ => rfl
+  | ext body => exact execExt_congr runtime _ body rfl rfl
   | control term =>
     cases term <;> try rfl
     case callDirect target args mode =>

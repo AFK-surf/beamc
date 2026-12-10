@@ -159,6 +159,7 @@ def step (runtime : Runtime World) (program : FullSsa.Program) (layout : Placeme
   | none => .stuck
   | some (.prim body) => execPrim runtime layout s body
   | some (.control term) => execTerm runtime program.exports program.funs layout s term
+  | some (.ext body) => FullSsa.execExt runtime program s body
 
 theorem execPrim_correct (runtime : Runtime World) (layout : Placement) (s : State World)
     (body : FullSsa.PrimBlock) : execPrim runtime layout s body = FullSsa.execPrim runtime s body := by
@@ -180,6 +181,7 @@ theorem step_correct (runtime : Runtime World) (program : FullSsa.Program)
     cases block with
     | prim body => exact execPrim_correct runtime layout s body
     | control term => exact execTerm_correct runtime program layout s term
+    | ext body => rfl
 
 def traces (runtime : Runtime World) (program : FullSsa.Program) (layout : Placement)
     (initial : State World) (tr : Trace) : Prop :=

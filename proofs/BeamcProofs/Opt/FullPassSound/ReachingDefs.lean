@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Pipeline
+import BeamcProofs.Spec.FullSsaExtTargets
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -278,6 +279,7 @@ private theorem unwind_to_caller (process : Process World) (exc : Exception)
     (callers : List Continuation) (handler : Handler) (remaining : List Handler)
     (currentEmpty : current.handlers = [])
     (empty : ∀ frame ∈ discarded, frame.frame.handlers = [])
+    (plain : ∀ frame ∈ discarded, frame.callHandler = none) (plainSaved : saved.callHandler = none)
     (installed : saved.frame.handlers = handler :: remaining) :
     unwind process exc current (discarded ++ saved :: callers) =
       .next [] ⟨{ saved.frame with
@@ -286,23 +288,25 @@ private theorem unwind_to_caller (process : Process World) (exc : Exception)
         caught := some (handler, exc) }, callers, process⟩ := by
   induction discarded generalizing current with
   | nil =>
-    simp only [List.nil_append, unwind, currentEmpty]
+    simp only [List.nil_append, unwind, currentEmpty, plainSaved]
     rw [unwind.eq_def]
     simp only [installed]
   | cons frame discarded ih =>
-    simp only [List.cons_append, unwind, currentEmpty]
+    simp only [List.cons_append, unwind, currentEmpty, plain frame (by simp)]
     exact ih frame.frame (empty frame (by simp)) (fun inner found => empty inner (by simp [found]))
+      (fun inner found => plain inner (by simp [found]))
 
 private theorem resume_exception_effect {before after callee : State World} {saved : Continuation}
     (stack : callee.stack = discarded ++ saved :: before.stack)
     (frame : saved.frame = before.advance.frame)
     (currentEmpty : callee.frame.handlers = [])
     (empty : ∀ frame ∈ discarded, frame.frame.handlers = [])
+    (plain : ∀ frame ∈ discarded, frame.callHandler = none) (plainSaved : saved.callHandler = none)
     (installed : saved.frame.handlers = handler :: remaining)
     (raised : callee.raise exc = .next trace after) :
     before.currentModule = after.currentModule ∧ after.frame.point.pc = handler.target ∧
       RegisterEffect before.frame.regs after.frame.regs [] := by
-  rw [State.raise, stack, unwind_to_caller _ _ _ _ _ _ _ _ currentEmpty empty installed] at raised
+  rw [State.raise, stack, unwind_to_caller _ _ _ _ _ _ _ _ currentEmpty empty plain plainSaved installed] at raised
   obtain ⟨_, rfl⟩ := TracedStep.next.inj raised
   rw [frame]
   exact ⟨rfl, rfl, RegisterEffect.nil _⟩
@@ -321,6 +325,7 @@ inductive FunctionTransfer (runtime : Runtime World) (program : Program) :
   | exception {callee : State World} {saved : Continuation} :
       callee.stack = discarded ++ saved :: before.stack → saved.frame = before.advance.frame →
       callee.frame.handlers = [] → (∀ frame ∈ discarded, frame.frame.handlers = []) →
+      (∀ frame ∈ discarded, frame.callHandler = none) → saved.callHandler = none →
       saved.frame.handlers = handler :: remaining → callee.raise exc = .next trace after →
       FunctionTransfer runtime program before after []
 
@@ -333,8 +338,8 @@ theorem FunctionTransfer.registers {runtime : Runtime World} {program : Program}
     have effect := (returnValues_register_effect _ _ stack returned).2.2
     rw [frame] at effect
     exact effect
-  | exception stack frame currentEmpty empty installed raised =>
-    exact (resume_exception_effect stack frame currentEmpty empty installed raised).2.2
+  | exception stack frame currentEmpty empty plain plainSaved installed raised =>
+    exact (resume_exception_effect stack frame currentEmpty empty plain plainSaved installed raised).2.2
 
 theorem FunctionTransfer.module {runtime : Runtime World} {program : Program}
     (transfer : FunctionTransfer runtime program before after writes) :
@@ -345,8 +350,8 @@ theorem FunctionTransfer.module {runtime : Runtime World} {program : Program}
     have point := (returnValues_register_effect _ _ stack returned).1
     rw [frame] at point
     exact (congrArg Point.modAtom point).symm
-  | exception stack frame currentEmpty empty installed raised =>
-    exact (resume_exception_effect stack frame currentEmpty empty installed raised).1
+  | exception stack frame currentEmpty empty plain plainSaved installed raised =>
+    exact (resume_exception_effect stack frame currentEmpty empty plain plainSaved installed raised).1
 
 /-- Concrete, scoped function transitions carry the dataflow
 facts used by the optimizers. -/
@@ -523,10 +528,16 @@ private theorem unwind_stack_suffix (process : Process World) (exc : Exception)
   | cons caller rest ih =>
     cases handlers : frame.handlers with
     | nil =>
-      have popped : unwind process exc caller.frame rest = .next trace after := by
-        simpa only [unwind, handlers] using takes
-      obtain ⟨discarded, remains⟩ := ih caller.frame popped
-      exact ⟨caller :: discarded, congrArg (caller :: ·) remains⟩
+      cases edge : caller.callHandler with
+      | some handler =>
+        simp only [unwind, handlers, edge, TracedStep.next.injEq] at takes
+        obtain ⟨_, rfl⟩ := takes
+        exact ⟨[caller], rfl⟩
+      | none =>
+        have popped : unwind process exc caller.frame rest = .next trace after := by
+          simpa only [unwind, handlers, edge] using takes
+        obtain ⟨discarded, remains⟩ := ih caller.frame popped
+        exact ⟨caller :: discarded, congrArg (caller :: ·) remains⟩
     | cons handler restHandlers =>
       simp only [unwind, handlers, TracedStep.next.injEq] at takes
       obtain ⟨_, rfl⟩ := takes
@@ -552,9 +563,16 @@ theorem raise_local_effect (s : State World) (exc : Exception)
     cases callers : s.stack with
     | nil => simp [State.raise, unwind, handlers, callers] at takes
     | cons caller rest =>
-      have popped : unwind s.process exc caller.frame rest = .next trace after := by
-        simpa only [State.raise, unwind, handlers, callers] using takes
-      have depth := unwind_stack_length_le s.process exc caller.frame rest popped
+      have depth : after.stack.length ≤ rest.length := by
+        cases edge : caller.callHandler with
+        | some handler =>
+          simp only [State.raise, unwind, handlers, callers, edge, TracedStep.next.injEq] at takes
+          obtain ⟨_, rfl⟩ := takes
+          exact Nat.le_refl _
+        | none =>
+          have popped : unwind s.process exc caller.frame rest = .next trace after := by
+            simpa only [State.raise, unwind, handlers, callers, edge] using takes
+          exact unwind_stack_length_le s.process exc caller.frame rest popped
       rw [stack, callers] at depth
       simp only [List.length_cons] at depth
       omega
@@ -760,6 +778,182 @@ private theorem execTerm_on_successor (runtime : Runtime World) (program : Progr
     exact ⟨[], by simp [controlSuccessors, State.advance, State.atPc],
       RegisterEffect.nil _⟩
 
+/-- Local exits of an extended row: its `targets`, each with the registers
+its edge writes, plus the active handlers for a failure that unwinds. -/
+def extSuccessors (pc : Nat) (handlers : List Nat) : ExtBlock → List (Nat × List Nat)
+  | .primitive _ _ writes failure =>
+    (pc + 1, writes) :: match failure with
+      | some exit => [(exit, [])]
+      | none => handlerSuccessors handlers
+  | .landing _ writes => [(pc + 1, writes)]
+  | .caughtPrimitive _ _ writes handler => [(pc + 1, writes), (handler.pc, [])]
+  | .caughtCall call handler => [(pc + 1, call.callWrites), (handler.pc, [])]
+  | .select _ _ cases fallback =>
+    (fallback :: cases.map Prod.snd).map fun edge => (edge.target, edge.arguments.map Prod.fst)
+  | .recvPeek message flag => [(pc + 1, [message, flag])]
+  | .recvWait _ timedOut resume =>
+    (pc + 1, []) :: (timedOut, []) :: (resume.target, resume.arguments.map Prod.fst) ::
+      handlerSuccessors handlers
+  | .recvWaitForever resume =>
+    (pc + 1, []) :: (resume.target, resume.arguments.map Prod.fst) :: handlerSuccessors handlers
+
+private theorem execExtPrimitive_on_successor (runtime : Runtime World) (s : State World)
+    (op : ExtPrim) (args : List Operand) (writes : List Nat)
+    (fail : State World → Exception → TracedStep (State World)) (failures : List (Nat × List Nat))
+    (failed : ∀ process exc trace after, fail { s with process } exc = .next trace after →
+      after.stack = s.stack → ∃ w, (after.frame.point.pc, w) ∈ failures ∧
+        RegisterEffect s.frame.regs after.frame.regs w)
+    (takes : execExtPrimitive runtime s op args writes fail = .next emitted after)
+    (stack : after.stack = s.stack) :
+    ∃ w, (after.frame.point.pc, w) ∈ (s.frame.point.pc + 1, writes) :: failures ∧
+      RegisterEffect s.frame.regs after.frame.regs w := by
+  unfold execExtPrimitive at takes
+  split at takes
+  · cases takes
+  · split at takes
+    · cases takes
+    · split at takes
+      · cases takes
+      · rename_i regs bound
+        simp only [TracedStep.next.injEq] at takes
+        obtain ⟨_, rfl⟩ := takes
+        exact ⟨writes, by simp [State.advance, State.atPc, State.withRegs],
+          RegisterEffect.bindResults bound⟩
+    · obtain ⟨_, run⟩ := prepend_next takes
+      obtain ⟨w, member, effect⟩ := failed _ _ _ _ run stack
+      exact ⟨w, List.mem_cons_of_mem _ member, effect⟩
+
+private theorem execWait_on_successor (runtime : Runtime World) (s : State World)
+    (value : FullVal) (timedOut : Option Nat) (resume : Edge)
+    (handlers : ∀ h ∈ s.frame.handlers, h.target ∈ handlerTargets)
+    (takes : execWait runtime s value timedOut resume = .next emitted after)
+    (stack : after.stack = s.stack) :
+    ∃ w, ((after.frame.point.pc = s.frame.point.pc + 1 ∧ w = []) ∨
+        (∃ target, timedOut = some target ∧ after.frame.point.pc = target ∧ w = []) ∨
+        (after.frame.point.pc = resume.target ∧ w = resume.arguments.map Prod.fst) ∨
+        ((after.frame.point.pc, w) ∈ handlerSuccessors handlerTargets)) ∧
+      RegisterEffect s.frame.regs after.frame.regs w := by
+  unfold execWait at takes
+  split at takes
+  · rename_i trace mid waited
+    have nextPc : s.advance.frame.point.pc = s.frame.point.pc + 1 := rfl
+    split at takes
+    · simp only [TracedStep.next.injEq] at takes
+      obtain ⟨_, rfl⟩ := takes
+      obtain ⟨member, effect⟩ := waitTimeout_on_successor runtime s _ value handlers waited stack
+      refine ⟨[], ?_, effect⟩
+      simp only [List.mem_cons, Prod.mk.injEq, and_true, nextPc] at member
+      rcases member with same | same | inHandlers
+      · exact .inl ⟨same, rfl⟩
+      · exact .inl ⟨same, rfl⟩
+      · exact .inr (.inr (.inr inHandlers))
+    · have valid : (timeoutValue runtime value).isSome := by
+        rename_i absent
+        cases h : timeoutValue runtime value <;> simp_all
+      obtain ⟨-, sameRegs, pc⟩ := waitTimeout_frame valid waited
+      have midPc : mid.frame.point.pc = s.frame.point.pc + 1 := by
+        rcases pc with h | h <;> exact h
+      split at takes
+      · simp only [TracedStep.next.injEq] at takes
+        obtain ⟨_, rfl⟩ := takes
+        have regs : (mid.atPc (timedOut.getD mid.frame.point.pc)).frame.regs = s.frame.regs := sameRegs
+        refine ⟨[], ?_, regs ▸ RegisterEffect.nil _⟩
+        cases timedOut with
+        | none => exact .inl ⟨midPc, rfl⟩
+        | some target => exact .inr (.inl ⟨target, rfl, rfl, rfl⟩)
+      · obtain ⟨_, run⟩ := prepend_next takes
+        obtain ⟨target, effect⟩ := execEdge_effect runtime mid resume run
+        refine ⟨resume.arguments.map Prod.fst, .inr (.inr (.inl ⟨target, rfl⟩)), ?_⟩
+        rw [← sameRegs]
+        exact effect
+  · rename_i other _
+    cases other <;> simp_all
+
+/-- A local step of an extended row follows one of its listed exits. -/
+theorem execExt_on_successor (runtime : Runtime World) (program : Program) (s : State World)
+    (body : ExtBlock)
+    (notPeek : ∀ message flag, body ≠ .recvPeek message flag)
+    (handlers : ∀ h ∈ s.frame.handlers, h.target ∈ handlerTargets)
+    (takes : execExt runtime program s body = .next emitted after)
+    (stack : after.stack = s.stack) :
+    ∃ writes, (after.frame.point.pc, writes) ∈ extSuccessors s.frame.point.pc handlerTargets body ∧
+      RegisterEffect s.frame.regs after.frame.regs writes := by
+  cases body with
+  | primitive op args writes failure =>
+    simp only [execExt] at takes
+    refine execExtPrimitive_on_successor runtime s op args writes _ _ ?_ takes stack
+    intro process exc trace after run sameStack
+    cases failure with
+    | some target =>
+      obtain ⟨pc, regs⟩ := jump_effect _ _ _ run
+      exact ⟨[], by simp [pc], regs ▸ RegisterEffect.nil _⟩
+    | none =>
+      obtain ⟨member, effect⟩ := raise_on_handler (state := { s with process }) exc handlers run sameStack
+      exact ⟨[], member, effect⟩
+  | caughtPrimitive op args writes handler =>
+    simp only [execExt] at takes
+    refine execExtPrimitive_on_successor runtime s op args writes _ _ ?_ takes stack
+    intro process exc trace after run _
+    simp only [exceptionEdge, TracedStep.next.injEq] at run
+    obtain ⟨_, rfl⟩ := run
+    exact ⟨[], by simp [State.atPc], RegisterEffect.nil _⟩
+  | caughtCall call handler =>
+    rcases caughtCall_local takes stack with ⟨pc, outside, inside⟩ | ⟨pc, regs⟩
+    · exact ⟨call.callWrites, by simp [extSuccessors, pc], ⟨outside, inside⟩⟩
+    · exact ⟨[], by simp [extSuccessors, pc], regs ▸ RegisterEffect.nil _⟩
+  | landing kind writes =>
+    simp only [execExt] at takes
+    split at takes
+    · split at takes
+      · split at takes
+        · rename_i regs bound
+          simp only [TracedStep.next.injEq] at takes
+          obtain ⟨_, rfl⟩ := takes
+          exact ⟨writes, by simp [extSuccessors, State.advance, State.atPc],
+            RegisterEffect.bindResults bound⟩
+        · cases takes
+      · cases takes
+    · cases takes
+  | select kind operand cases fallback =>
+    simp only [execExt] at takes
+    split at takes
+    · cases takes
+    · rename_i value _
+      obtain ⟨pc, effect⟩ := execEdge_effect runtime s _ takes
+      refine ⟨_, ?_, effect⟩
+      simp only [extSuccessors, List.mem_map, List.mem_cons]
+      refine ⟨selectDestination kind value cases fallback, ?_, by rw [pc]⟩
+      rcases selectDestination_mem kind value cases fallback with same | member
+      · exact .inl same
+      · exact .inr (List.mem_map.mp member)
+  | recvPeek message flag =>
+    -- An empty mailbox leaves `message` undefined (the runtime's non-value), which no
+    -- register effect states; the function graph covers only the other rows.
+    exact (notPeek message flag rfl).elim
+  | recvWait duration timedOut resume =>
+    simp only [execExt] at takes
+    split at takes
+    · obtain ⟨w, member, effect⟩ := execWait_on_successor runtime s _ (some timedOut) resume handlers takes stack
+      refine ⟨w, ?_, effect⟩
+      simp only [extSuccessors, List.mem_cons]
+      rcases member with ⟨pc, rfl⟩ | ⟨target, found, pc, rfl⟩ | ⟨pc, rfl⟩ | inHandlers
+      · exact .inl (by rw [pc])
+      · cases found
+        exact .inr (.inl (by rw [pc]))
+      · exact .inr (.inr (.inl (by rw [pc])))
+      · exact .inr (.inr (.inr inHandlers))
+    · cases takes
+  | recvWaitForever resume =>
+    simp only [execExt] at takes
+    obtain ⟨w, member, effect⟩ := execWait_on_successor runtime s _ none resume handlers takes stack
+    refine ⟨w, ?_, effect⟩
+    simp only [extSuccessors, List.mem_cons]
+    rcases member with ⟨pc, rfl⟩ | ⟨target, found, pc, rfl⟩ | ⟨pc, rfl⟩ | inHandlers
+    · exact .inl (by rw [pc])
+    · cases found
+    · exact .inr (.inl (by rw [pc]))
+    · exact .inr (.inr inHandlers)
+
 /-- The graph reads the actual FullSSA block at each PC. Handler targets
 describe the allowed active catch and try entries for the activation. -/
 def FunctionCfg.ofProgram (program : Program) (modAtom entry limit : Nat)
@@ -772,6 +966,7 @@ def FunctionCfg.ofProgram (program : Program) (modAtom entry limit : Nat)
     | none => []
     | some (.prim body) => primitiveSuccessors pc handlers body
     | some (.control term) => controlSuccessors pc handlers term
+    | some (.ext body) => extSuccessors pc handlers body
 
 /-- Resume the caller's original definition walk after the callee returns.
 The continuation edge records the slots written by the actual return. -/
@@ -807,17 +1002,20 @@ theorem FunctionRun.resumeAtHandler {runtime : Runtime World} {program : Program
     (frame : saved.frame = before.advance.frame)
     (currentEmpty : callee.frame.handlers = [])
     (empty : ∀ frame ∈ discarded, frame.frame.handlers = [])
+    (plain : ∀ frame ∈ discarded, frame.callHandler = none) (plainSaved : saved.callHandler = none)
     (installed : saved.frame.handlers = handler :: remaining)
     (raised : callee.raise exc = .next trace after) :
     FunctionRun (FunctionCfg.ofProgram program modAtom entry limit handlers)
       runtime program process args callers after := by
-  have point := (resume_exception_effect stack frame currentEmpty empty installed raised).2.1
-  exact run.take (.exception stack frame currentEmpty empty installed raised) (by
+  have point := (resume_exception_effect stack frame currentEmpty empty plain plainSaved installed raised).2.1
+  exact run.take (.exception stack frame currentEmpty empty plain plainSaved installed raised) (by
     simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup, point] using handlerEdge)
 
 theorem FunctionCfg.ofProgram_step (runtime : Runtime World) (program : Program)
     (modAtom entry limit : Nat) (handlerTargets : List Nat)
     (current : before.currentModule = modAtom)
+    (notPeek : ∀ message flag,
+      (program.blocks modAtom)[before.frame.point.pc]? ≠ some (.ext (.recvPeek message flag)))
     (handlers : ∀ h ∈ before.frame.handlers, h.target ∈ handlerTargets)
     (takes : ssaLocalStep runtime program before = .next trace after) :
     ∃ writes, (FunctionCfg.ofProgram program modAtom entry limit handlerTargets).edge
@@ -839,6 +1037,11 @@ theorem FunctionCfg.ofProgram_step (runtime : Runtime World) (program : Program)
       simp only [ssaLocalPoint, block, Option.any_some] at scope
       simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup] using
         execTerm_on_successor runtime program before term scope handlers actual stack.symm
+    | ext body =>
+      simp only [FullSsa.step, block, FullSsa.exec] at actual
+      simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup] using
+        execExt_on_successor runtime program before body
+          (fun message flag same => notPeek message flag (same ▸ lookup)) handlers actual stack.symm
 
 private def stackSuffixResult (before : List Continuation) : TracedStep (State World) → Prop
   | .next _ after => ∃ discarded, before = discarded ++ after.stack
@@ -987,6 +1190,82 @@ private theorem stackSuffix_control (runtime : Runtime World) (program : Program
     cases Spec.charge runtime.sliceReds state.process.reds cost
     exact ⟨[], rfl⟩
 
+private theorem stackSuffix_execWait (runtime : Runtime World) (state : State World)
+    (value : FullVal) (timedOut : Option Nat) (resume : Edge) :
+    stackSuffixResult state.stack (execWait runtime state value timedOut resume) := by
+  have waited := stackSuffix_wait runtime state state.advance.frame.point.pc value
+  unfold execWait
+  revert waited
+  cases FullMachine.waitTimeout runtime state state.advance.frame.point.pc value with
+  | next trace mid =>
+    rintro ⟨discarded, remains⟩
+    simp only
+    split
+    · exact ⟨discarded, remains⟩
+    · split
+      · exact ⟨discarded, remains⟩
+      · rw [stackSuffix_prepend]
+        have edge := stackSuffix_edge runtime mid resume
+        revert edge
+        cases execEdge runtime mid resume with
+        | next _ final =>
+          rintro ⟨more, rest⟩
+          exact ⟨discarded ++ more, by rw [remains, rest, List.append_assoc]⟩
+        | _ => intro; trivial
+  | _ => intro waited; exact waited
+
+private theorem stackSuffix_ext (runtime : Runtime World) (program : Program) (state : State World)
+    (body : ExtBlock) (localPoint : ssaLocalBlock (.ext body) = true) :
+    stackSuffixResult state.stack (execExt runtime program state body) := by
+  have primitive (op : ExtPrim) (args : List Operand) (writes : List Nat)
+      (fail : State World → Exception → TracedStep (State World))
+      (failed : ∀ process exc, stackSuffixResult state.stack (fail { state with process } exc)) :
+      stackSuffixResult state.stack (execExtPrimitive runtime state op args writes fail) := by
+    unfold execExtPrimitive
+    split
+    · trivial
+    · split
+      · trivial
+      · split
+        · trivial
+        · exact ⟨[], rfl⟩
+      · rw [stackSuffix_prepend]
+        exact failed _ _
+  cases body with
+  | caughtCall => simp [ssaLocalBlock] at localPoint
+  | primitive op args writes failure =>
+    simp only [execExt]
+    refine primitive op args writes _ fun process exc => ?_
+    cases failure with
+    | some target => exact stackSuffix_jump runtime _ target
+    | none => exact stackSuffix_raise _ exc
+  | caughtPrimitive op args writes handler =>
+    simp only [execExt]
+    exact primitive op args writes _ fun _ _ => ⟨[], rfl⟩
+  | landing kind writes =>
+    simp only [execExt]
+    split
+    · split
+      · split
+        · exact ⟨[], rfl⟩
+        · trivial
+      · trivial
+    · trivial
+  | select kind operand cases fallback =>
+    simp only [execExt]
+    split
+    · trivial
+    · exact stackSuffix_edge runtime state _
+  | recvPeek message flag => exact ⟨[], rfl⟩
+  | recvWait duration timedOut resume =>
+    simp only [execExt]
+    split
+    · exact stackSuffix_execWait runtime state _ _ resume
+    · trivial
+  | recvWaitForever resume =>
+    simp only [execExt]
+    exact stackSuffix_execWait runtime state _ _ resume
+
 /-- A step at a non-call, non-return instruction can keep its continuation
 stack or discard frames during exception propagation. -/
 theorem fullStep_local_stack_suffix (runtime : Runtime World) (program : Program)
@@ -1002,6 +1281,8 @@ theorem fullStep_local_stack_suffix (runtime : Runtime World) (program : Program
       | prim body => exact stackSuffix_prim runtime state body
       | control term =>
         exact stackSuffix_control runtime program state term (by simpa [ssaLocalPoint, found] using localPoint)
+      | ext body =>
+        exact stackSuffix_ext runtime program state body (by simpa [ssaLocalPoint, found] using localPoint)
     rw [takes] at suffix
     exact suffix
 

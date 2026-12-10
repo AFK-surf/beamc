@@ -117,6 +117,8 @@ structure ContinuationAgreement (layout : PcLayout) (omitted : Nat → Bool)
   frame : FrameAgreement layout omitted source.frame target.frame
   destination : target.dst = source.dst
   worker : target.workerDsts = source.workerDsts
+  /-- A relocated caller saves the same protected-call exception edge. -/
+  handler : target.callHandler = source.callHandler
 
 inductive StackAgreement (layout : PcLayout) :
     List (Nat → Bool) → List Continuation → List Continuation → Prop
@@ -235,8 +237,8 @@ theorem StateAgreement.enterCall {layout : PcLayout} {omitted calleeMask : Nat �
     ⟨rfl, RegistersAgree.refl _ _⟩
   have caller := (same.advance adjacent).frame
   cases mode
-  · exact .next ⟨frame, .cons ⟨caller, rfl, rfl⟩ same.callers, same.process⟩
-  · exact .next ⟨frame, .cons ⟨caller, rfl, rfl⟩ same.callers, same.process⟩
+  · exact .next ⟨frame, .cons ⟨caller, rfl, rfl, rfl⟩ same.callers, same.process⟩
+  · exact .next ⟨frame, .cons ⟨caller, rfl, rfl, rfl⟩ same.callers, same.process⟩
   · exact .next ⟨frame, same.callers, same.process⟩
 
 theorem StateAgreement.returnValues {layout : PcLayout} {omitted : Nat → Bool}
@@ -307,8 +309,8 @@ theorem StateAgreement.prim {layout : PcLayout} {omitted : Nat → Bool}
     (runtime : Runtime World) (block : PrimBlock) (rewrite : Operand → Operand)
     (sourceHandlers : source.frame.handlers = [])
     (targetHandlers : target.frame.handlers = [])
-    (sourceSaved : ∀ saved ∈ source.stack, saved.frame.handlers = [])
-    (targetSaved : ∀ saved ∈ target.stack, saved.frame.handlers = [])
+    (sourceSaved : ∀ saved ∈ source.stack, saved.frame.handlers = [] ∧ saved.callHandler = none)
+    (targetSaved : ∀ saved ∈ target.stack, saved.frame.handlers = [] ∧ saved.callHandler = none)
     (adjacent : layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
     (direction : ∀ pc, block.failBlock = some pc →
       (layout source.currentModule pc ≤ target.frame.point.pc ↔
@@ -355,8 +357,8 @@ theorem StateAgreement.prim_without_failure_at_end {layout : PcLayout} {omitted 
     (runtime : Runtime World) (block : PrimBlock) (rewrite : Operand → Operand)
     (sourceHandlers : source.frame.handlers = [])
     (targetHandlers : target.frame.handlers = [])
-    (sourceSaved : ∀ saved ∈ source.stack, saved.frame.handlers = [])
-    (targetSaved : ∀ saved ∈ target.stack, saved.frame.handlers = [])
+    (sourceSaved : ∀ saved ∈ source.stack, saved.frame.handlers = [] ∧ saved.callHandler = none)
+    (targetSaved : ∀ saved ∈ target.stack, saved.frame.handlers = [] ∧ saved.callHandler = none)
     (adjacent : layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
     (noFailure : block.failBlock = none)
     (reads : ∀ arg ∈ block.args, (rewrite arg).read target.frame.regs = arg.read source.frame.regs) :

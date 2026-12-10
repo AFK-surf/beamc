@@ -209,6 +209,7 @@ theorem call_continues (pc : Nat) {mode : CallMode} (kept : mode ≠ .tail) {ter
 private theorem local_filled {runtime : Runtime World} {program : Program} {before after : State World}
     {block : Block} {trace : Trace}
     (found : (program.blocks before.currentModule)[before.frame.point.pc]? = some block)
+    (shape : ReferenceBlock block)
     (isLocal : ssaLocalBlock block = true)
     (facts : CodeFills point arity before.currentModule before.frame.point.pc block)
     (filled : EntryFilled point arity before) (empty : NoReferenceHandlers before)
@@ -218,12 +219,14 @@ private theorem local_filled {runtime : Runtime World} {program : Program} {befo
   have localStep : ssaLocalStep runtime program before = .next trace after :=
     scopedStep_next.mpr ⟨takes, by simpa only [ssaLocalPoint, found, Option.any_some] using isLocal, same⟩
   obtain ⟨writes, edge, effect⟩ := FunctionCfg.ofProgram_step runtime program before.currentModule 0 0 []
-    rfl (fun handler member => by rw [empty.1] at member; cases member) localStep
+    rfl (fun message flag peek => by rw [found] at peek; cases peek; exact shape)
+    (fun handler member => by rw [empty.1] at member; cases member) localStep
   have member : (after.frame.point.pc, writes) ∈ referenceSuccessors before.frame.point.pc block := by
     change (_, _) ∈ (match (program.blocks before.currentModule)[before.frame.point.pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors before.frame.point.pc [] body
-      | some (.control term) => controlSuccessors before.frame.point.pc [] term) at edge
+      | some (.control term) => controlSuccessors before.frame.point.pc [] term
+      | some (.ext body) => extSuccessors before.frame.point.pc [] body) at edge
     rw [found] at edge
     cases block <;> exact edge
   refine ⟨fun at_ k below => ?_, same.1 ▸ filled.2⟩
@@ -246,7 +249,7 @@ theorem EntryFilled.step {runtime : Runtime World} {program : Program}
     cases taken : exec runtime program before block with
     | next trace after =>
       rw [taken] at result
-      exact local_filled found isLocal (code _ _ _ found) filled empty
+      exact local_filled found (shapes _ _ _ found) isLocal (code _ _ _ found) filled empty
         (by rw [FullSsa.step, found]; exact taken) result
     | blocked => rw [taken] at result; exact result.elim
     | done | stuck => trivial
@@ -266,6 +269,7 @@ theorem EntryFilled.step {runtime : Runtime World} {program : Program}
       rw [← at_] at member
       exact facts.resume writes member
     cases block with
+    | ext _ => exact False.elim shape
     | prim body => exact local_result _ found rfl (local_primitive runtime before empty body)
     | control term =>
       cases term

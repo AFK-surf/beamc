@@ -145,7 +145,7 @@ theorem source_second (table : ssa.atoms.AtomTable) :
 
 private def entered (value : Int) : State Unit :=
   let s := initial 2 value
-  let caller : Continuation := ⟨(s.atPc 13).frame, 0, none⟩
+  let caller : Continuation := ⟨(s.atPc 13).frame, 0, none, none⟩
   { State.initial ⟨31, 18⟩ { s.process with reds := 9 } [.int value] with stack := [caller] }
 
 private theorem call_prefix (table : ssa.atoms.AtomTable) (value : Int) (fuel : Nat) :

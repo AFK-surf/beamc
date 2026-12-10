@@ -323,13 +323,13 @@ def tcoExamplePlan {World : Type} (runtime : Runtime World) :
         have hsstep : FullSsa.step runtime tcoExampleSource s =
             .next (Spec.charge runtime.sliceReds s.process.reds 1).1
               ⟨⟨⟨s.frame.point.modAtom, 0⟩, fun reg => vals[reg]?, [], none⟩,
-               ⟨s.advance.frame, 0, none⟩ :: s.stack,
+               ⟨s.advance.frame, 0, none, none⟩ :: s.stack,
                { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩ := by
           rw [FullSsa.step, hblkS]
           simp [exec, execTerm, hargsS, callLocal, enterCall,
             State.charge, State.currentModule, State.advance, State.atPc, TracedStep.prepend]
         have hss' : TailReturnStack tcoExampleTailFrame
-            (⟨s.advance.frame, 0, none⟩ :: s.stack) := by
+            (⟨s.advance.frame, 0, none, none⟩ :: s.stack) := by
           refine ⟨⟨?_, rfl, rfl⟩, hss⟩
           change Point.mk s.frame.point.modAtom (s.frame.point.pc + 1) = ⟨0, 2⟩
           have hmod' : s.frame.point.modAtom = 0 := hms

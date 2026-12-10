@@ -32,6 +32,8 @@ import BeamcProofs.Spec.Value
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Spec.SsaSpec
 import BeamcProofs.Spec.MachSpec
+import BeamcProofs.Spec.FullBeamPlain
+import BeamcProofs.Spec.FullSsaCaughtCall
 import BeamcProofs.Mach.SelectWitness
 import BeamcProofs.Mach.SelectWitnessCfg
 import BeamcProofs.Mach.SelectLocalWitness

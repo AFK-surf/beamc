@@ -66,7 +66,7 @@ def targetStep : Step := LiftSsaExt.step ClosureCall.runtime target
 private def saved (head tail : FullVal) : Continuation :=
   let frame := (initial 12 0 (.cons head tail)).frame
   let regs := (frame.regs.write 2 (.cons head tail)).write 6 (.bool true)
-  ⟨{ frame with regs := (regs.write 7 head).write 8 tail }, 0, some [9]⟩
+  ⟨{ frame with regs := (regs.write 7 head).write 8 tail }, 0, some [9], none⟩
 
 def targetEntered (outer inner tail : FullVal) : State Unit :=
   { initial 0 6 tail with stack := [saved inner tail, saved outer (.cons inner tail)] }

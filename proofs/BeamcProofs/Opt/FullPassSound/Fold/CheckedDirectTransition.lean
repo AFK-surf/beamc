@@ -74,8 +74,8 @@ theorem DirectCallCode.operands
   case callImport => exact call.2.2.1
 
 def directCallStack (before : State World) : CallMode → List Continuation
-  | .keep dst => ⟨before.advance.frame, dst, none⟩ :: before.stack
-  | .keepMany dsts => ⟨before.advance.frame, 0, some dsts⟩ :: before.stack
+  | .keep dst => ⟨before.advance.frame, dst, none, none⟩ :: before.stack
+  | .keepMany dsts => ⟨before.advance.frame, 0, some dsts, none⟩ :: before.stack
   | .tail => before.stack
 
 /-- Recover the argument tuple from the successful reference step, then
@@ -137,7 +137,7 @@ theorem CheckedActivation.enter_direct_instruction
     (accepted : InterfProofs.bmem facts.accepted id.val = true) :
     after.frame.point = ⟨callee.mod_atom.val, pc⟩ ∧
       after.stack = ⟨before.advance.frame, 0, some (destinations.val.map
-        (CoreToFullSsa.slot callerCode.entry.params.val))⟩ :: before.stack ∧
+        (CoreToFullSsa.slot callerCode.entry.params.val)), none⟩ :: before.stack ∧
       ScopedFacts calleeCode calleeFacts.deref after.frame.point.pc after.frame.regs := by
   obtain ⟨block, read, compiled⟩ := callerCode.instruction_at active.point.atRow atCall
   have control : ∃ actual, block = .control actual := by
@@ -208,7 +208,7 @@ theorem CheckedFactTable.resume_direct_return
       some (.keepMany (destinations.val.map (CoreToFullSsa.slot code.entry.params.val))))
     (history : ReachableReferenceRun code.cfg runtime program process args before.stack before)
     (stack : returning.stack = ⟨before.advance.frame, 0, some (destinations.val.map
-      (CoreToFullSsa.slot code.entry.params.val))⟩ :: before.stack)
+      (CoreToFullSsa.slot code.entry.params.val)), none⟩ :: before.stack)
     (returned : returnValues returning results = .next trace after)
     (proved : ReturnedFacts facts id.val results) :
     Nonempty (CheckedActivation code table.deref defs.deref after) := by

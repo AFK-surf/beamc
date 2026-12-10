@@ -73,7 +73,8 @@ theorem edge_shape {pc next : Nat} {writes : List Nat} (inside : code.cfg.contai
     change (next, writes) ∈ (match (program.blocks f.mod_atom.val)[pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors pc [] body
-      | some (.control term) => controlSuccessors pc [] term) at edge
+      | some (.control term) => controlSuccessors pc [] term
+      | some (.ext body) => extSuccessors pc [] body) at edge
     rw [read] at edge
     cases actual <;> exact edge
   cases located with
@@ -130,6 +131,7 @@ theorem term_heap_block {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
 /-- A heap block steps locally. -/
 theorem heap_block_local {block : Block} (stable : SinkSimulation.HeapBlock block) : ssaLocalBlock block = true := by
   cases block with
+  | ext _ => exact False.elim stable
   | prim => rfl
   | control term => cases term <;> first | rfl | exact stable.elim
 

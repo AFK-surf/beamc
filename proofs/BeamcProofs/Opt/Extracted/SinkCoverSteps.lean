@@ -142,6 +142,7 @@ theorem cover_kept (bound : g.blocks.val.length < 2 ^ 32) (sourceExternal : Refe
   unfold FullSsa.step
   rw [readS, readT]
   cases actualS with
+  | ext _ => exact (CoreToFullSsa.instr_not_ext loweredS).elim
   | prim body =>
     rw [← loweredT]
     simp only [rewriteInstructionExits, rewriteBlock, FullSsa.exec]

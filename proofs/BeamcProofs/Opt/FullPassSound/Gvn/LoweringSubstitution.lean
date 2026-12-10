@@ -555,6 +555,7 @@ private theorem mapInstructionExits_id (instruction : ssa.SsaInstr) :
 def rewriteInstructionExits (callPc sidePc : Nat → Nat) : Block → Block
   | .prim body => rewriteBlock sidePc id (.prim body)
   | .control term => rewriteBlock callPc id (.control term)
+  | .ext body => rewriteBlock callPc id (.ext body)
 
 theorem rewriteInstructionExits_same (pc : Nat → Nat) :
     rewriteInstructionExits pc pc = rewriteBlock pc id := by
@@ -862,5 +863,17 @@ theorem rewriteBlock_comp (firstPc secondPc : Nat → Nat) (first second : Opera
       simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
     all_goals simp (config := {failIfUnchanged := false}) only [rewriteEdgeImpl, rewrite_edge_comp,
       List.map_map, Function.comp_def]
+  | ext body =>
+    cases body with
+    | caughtCall call handler =>
+      simp only [rewriteBlock, ExtBlock.relocate, ExceptionTarget.relocate, Function.comp_def]
+      cases call
+      all_goals
+        simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
+      all_goals simp (config := {failIfUnchanged := false}) only [rewriteEdgeImpl, rewrite_edge_comp,
+        List.map_map, Function.comp_def]
+    | _ =>
+      simp [rewriteBlock, ExtBlock.relocate, Edge.relocate, ExceptionTarget.relocate, List.map_map,
+        Option.map_map, Function.comp_def]
 
 end BeamcProofs.Opt.FullPassSound.Gvn

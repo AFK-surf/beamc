@@ -13,8 +13,8 @@ def entered (runtime : Runtime World) (s : State World) (pc : Nat)
     (values : List FullVal) (mode : CallMode) : State World :=
   let stack := match mode with
     | .tail => s.stack
-    | .keep dst => ⟨s.advance.frame, dst, none⟩ :: s.stack
-    | .keepMany dsts => ⟨s.advance.frame, 0, some dsts⟩ :: s.stack
+    | .keep dst => ⟨s.advance.frame, dst, none, none⟩ :: s.stack
+    | .keepMany dsts => ⟨s.advance.frame, 0, some dsts, none⟩ :: s.stack
   ⟨⟨⟨s.currentModule, pc⟩, fun slot => values[slot]?, [], none⟩,
     stack, (s.charge runtime 1).2.process⟩
 

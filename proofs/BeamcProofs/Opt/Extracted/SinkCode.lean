@@ -147,6 +147,8 @@ private theorem rewriteBlock_id (block : Block) : rewriteBlock id id block = blo
   · rename_i term
     cases term <;> unfold_rewrite_control
     rw [edgeIdentity, edgeIdentity]
+  · rename_i body
+    exact rewriteBlock_id_id (.ext body)
 
 section Lowering
 
