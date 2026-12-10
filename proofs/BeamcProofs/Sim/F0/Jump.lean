@@ -121,18 +121,27 @@ def EdgeOps (ops : List mach.MachOp) (p kt : Nat) : Prop :=
   kt = p ∨ (∃ l, ops[p]? = some (.Label l) ∧ kt = p + 1) ∨
     (∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧ kt = q + 1)
 
+/-- A `Jmp` to a `Label` from op `p`; the target boundary is `kt`. -/
+def JmpEdge (ops : List mach.MachOp) (p kt : Nat) : Prop :=
+  ∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧ kt = q + 1
+
 /-- **The certificate of a `Jump target args` row** at `pc` of function `g`, `tpc` the target's
-first row.
+first row. `empty` says whether the instance has no op at all (no moves, no edge ops: the Rust
+checker's edge without code, `matcher.rs:1583-1603`); only such an instance needs the next row's
+boundary to be further along (`RowCert`'s rank). A nonempty instance names how it moves (moves, a
+fall-through label past the boundary, or a `Jmp`).
 
 A hand-written Lean mirror of the linear checker's entry `Form::Jump` (`table.rs:339`)
 (`crates/beamc-core/src/mach_verify/linear/`). That the extracted `linear_check` accepting implies
 it is the open scoreboard row `VERIFY-LINEAR-ROWS`. -/
 structure JumpRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat)
-    (params args : List ssa.ValId) (tpc : Nat) : Prop where
+    (params args : List ssa.ValId) (tpc : Nat) (empty : Bool) : Prop where
   ops : ∃ ops k moves kt, prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
     (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
     EdgeOps ops (k + moves.length) kt ∧ fc.opAt tpc = some kt ∧
+    (empty = true → moves = [] ∧ kt = k) ∧
+    (empty = false → moves ≠ [] ∨ kt ≠ k + moves.length ∨ JmpEdge ops (k + moves.length) kt) ∧
     ∀ id l', fc.loc tpc id = some l' → ∃ l, SrcOk arch abi prog g (Src.ofVLoc l') ∧
       movesSrc arch moves (Src.ofVLoc l') = Src.ofVLoc l ∧
       ((id ∉ params ∧ fc.loc pc id = some l) ∨
@@ -166,6 +175,124 @@ theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachO
       step_local' (s := { s with m := m.goto q }) pok running hops (.label hl')
     exact ⟨(m.goto q).adv, by simpa using (Run.single e1 (step_local' (s := { s with m := m }) pok running hops (.jmp hj hq))).trans (Run.single e2 de2), rfl, rfl, rfl, rfl⟩
 
+/-- A run between two different states starts with a step. -/
+theorem Run.first_step {tbl : AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W}
+    (run : Run arch abi prog tbl runtime s [] s') (ne : s' ≠ s) :
+    ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧ Det arch abi prog tbl runtime s [] s₁ ∧
+      Run arch abi prog tbl runtime s₁ [] s' := by
+  generalize htr : ([] : Trace) = tr at run
+  cases run with
+  | refl => exact absurd rfl ne
+  | step e d rest =>
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp htr.symm
+    subst h1 h2
+    exact ⟨_, e, d, rest⟩
+
+theorem state_m_ne {s : MachEv.State W} {m : MState} (h : m.pc ≠ s.m.pc) :
+    ({ s with m := m } : MachEv.State W) ≠ s := by
+  intro e
+  exact h (congrArg (fun u : MachEv.State W => u.m.pc) e)
+
+/-- **The Mach side of a jump**: the moves and the edge ops to the target's boundary, with the
+words the moves give; an empty instance does not move, a nonempty one starts with a step. -/
+theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
+    (rel : MachRel arch abi prog cert bootSp s t) {ops moves : List mach.MachOp} {kt : Nat}
+    (hops : prog.funcs[s.func]? = some ops)
+    (laid : ∀ i (h : i < moves.length), ops[s.m.pc + i]? = some moves[i])
+    (movesOk : ∀ op ∈ moves, MoveOk arch abi prog s.func op)
+    (edgeOps : EdgeOps ops (s.m.pc + moves.length) kt) {empty : Bool}
+    (hE : empty = true → moves = [] ∧ kt = s.m.pc)
+    (hN : empty = false → moves ≠ [] ∨ kt ≠ s.m.pc + moves.length ∨
+      JmpEdge ops (s.m.pc + moves.length) kt) :
+    ∃ m2, (empty = true → m2 = s.m) ∧
+      (empty = false → ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
+        Det arch abi prog tbl runtime s [] s₁ ∧
+        Run arch abi prog tbl runtime s₁ [] { s with m := m2 }) ∧
+      m2.pc = kt ∧ (∀ r ∈ pinned arch, m2.regs r = s.m.regs r) ∧
+      heapView arch prog { s with m := m2 } = heapView arch prog s ∧
+      (∀ a, Untouched arch abi prog s a → m2.mem.read64 a = s.m.mem.read64 a) ∧
+      m2.env = s.m.env ∧
+      ∀ l, SrcOk arch abi prog s.func l → movesSrc arch moves l ≠ .none →
+        srcWord arch m2 l = srcWord arch s.m (movesSrc arch moves l) := by
+  cases empty with
+  | true =>
+    obtain ⟨rfl, hkt⟩ := hE rfl
+    refine ⟨s.m, fun _ => rfl, (fun h => nomatch h), hkt.symm, fun _ _ => rfl, rfl,
+      fun _ _ => rfl, rfl, fun l _ _ => rfl⟩
+  | false =>
+    have viaRuns : (moves ≠ [] ∨ kt ≠ s.m.pc + moves.length) → ∃ m2,
+        (∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
+          Det arch abi prog tbl runtime s [] s₁ ∧
+          Run arch abi prog tbl runtime s₁ [] { s with m := m2 }) ∧
+        m2.pc = kt ∧ (∀ r ∈ pinned arch, m2.regs r = s.m.regs r) ∧
+        heapView arch prog { s with m := m2 } = heapView arch prog s ∧
+        (∀ a, Untouched arch abi prog s a → m2.mem.read64 a = s.m.mem.read64 a) ∧
+        m2.env = s.m.env ∧
+        ∀ l, SrcOk arch abi prog s.func l → movesSrc arch moves l ≠ .none →
+          srcWord arch m2 l = srcWord arch s.m (movesSrc arch moves l) := by
+      intro which
+      obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
+        moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running hops
+          laid movesOk (machRel_moveEnv rel)
+      rw [← pc1] at edgeOps
+      obtain ⟨m2, run2, pc2, regs2, mem2, env2⟩ :=
+        edge_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) pok rel.running hops
+          edgeOps
+      have run : Run arch abi prog tbl runtime s [] { s with m := m2 } := by
+        simpa only [List.nil_append] using run1.trans run2
+      have first : ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
+          Det arch abi prog tbl runtime s [] s₁ ∧
+          Run arch abi prog tbl runtime s₁ [] { s with m := m2 } := by
+        rcases which with hm | hk
+        · have ne : m1.pc ≠ s.m.pc := by
+            rw [pc1]; cases moves with
+            | nil => exact absurd rfl hm
+            | cons _ _ => simp
+          obtain ⟨s₁, e, d, rest⟩ := Run.first_step run1 (state_m_ne ne)
+          exact ⟨s₁, e, d, by simpa only [List.nil_append] using rest.trans run2⟩
+        · by_cases hm : moves = []
+          · subst hm
+            have ne : m2.pc ≠ s.m.pc := by rw [pc2]; simpa using hk
+            exact Run.first_step run (state_m_ne ne)
+          · have ne : m1.pc ≠ s.m.pc := by
+              rw [pc1]; cases moves with
+              | nil => exact absurd rfl hm
+              | cons _ _ => simp
+            obtain ⟨s₁, e, d, rest⟩ := Run.first_step run1 (state_m_ne ne)
+            exact ⟨s₁, e, d, by simpa only [List.nil_append] using rest.trans run2⟩
+      refine ⟨m2, first, pc2, fun r hr => by rw [regs2]; exact keep1 r hr,
+        by rw [show heapView arch prog { s with m := m2 } = heapView arch prog { s with m := m1 } from
+          heapView_eq rfl (congrFun regs2 _) mem2]; exact view1,
+        fun a ha => by rw [mem2]; exact untouched1 a ha, by rw [env2]; exact env1,
+        fun l lok nn => ?_⟩
+      have : srcWord arch m2 l = srcWord arch m1 l := by cases l <;> simp [srcWord, regs2, mem2]
+      rw [this]; exact words1 l lok nn
+    rcases hN rfl with hm | hk | jmp
+    · obtain ⟨m2, first, rest⟩ := viaRuns (.inl hm)
+      exact ⟨m2, (fun h => nomatch h), fun _ => first, rest⟩
+    · obtain ⟨m2, first, rest⟩ := viaRuns (.inr hk)
+      exact ⟨m2, (fun h => nomatch h), fun _ => first, rest⟩
+    · by_cases hm : moves = []
+      · subst hm
+        obtain ⟨l, q, l', hj, hq, hl', rfl⟩ := jmp
+        simp only [List.length_nil, Nat.add_zero] at hj
+        let m2 := (s.m.goto q).adv
+        have e1 : MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
+          .localOp rel.running hops (.jmp hj hq)
+        have d1 : Det arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
+          step_local' (s := s) pok rel.running hops (.jmp hj hq)
+        have e2 : MachEvStep arch abi prog tbl runtime { s with m := s.m.goto q } []
+            { s with m := m2 } :=
+          .localOp rel.running hops (.label hl')
+        have d2 : Det arch abi prog tbl runtime { s with m := s.m.goto q } [] { s with m := m2 } :=
+          step_local' (s := { s with m := s.m.goto q }) pok rel.running hops (.label hl')
+        refine ⟨m2, (fun h => nomatch h), fun _ => ⟨_, e1, d1, Run.single e2 d2⟩, rfl,
+          fun _ _ => rfl, heapView_eq rfl rfl rfl, fun _ _ => rfl, rfl, fun l _ _ => ?_⟩
+        cases l <;> rfl
+      · obtain ⟨m2, first, rest⟩ := viaRuns (.inl hm)
+        exact ⟨m2, (fun h => nomatch h), fun _ => first, rest⟩
+
 /-- **`jump`.** The source steps with no language-level events to the target block's first row,
 whose parameters hold the arguments; the Mach state runs the template without events to the
 target's boundary, and `MachRel` holds there. -/
@@ -174,7 +301,7 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {params args : List ssa.ValId} {tpc : Nat}
-    (ok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc)
+    {empty : Bool} (ok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc empty)
     (paramsNodup : params.Nodup) (sameLen : params.length = args.length)
     (typedEdge : List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
       args params)
@@ -185,8 +312,11 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) :
     ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := tpc } ∧ t'.stack = t.stack ∧
-      ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t' := by
-  obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, locs⟩ := ok.ops
+      ∃ s', (empty = true → s' = s) ∧
+        (empty = false → ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
+          Det arch abi prog tbl runtime s [] s₁ ∧ Run arch abi prog tbl runtime s₁ [] s') ∧
+        MachRel arch abi prog cert bootSp s' t' := by
+  obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, hE, hN, locs⟩ := ok.ops
   obtain ⟨fc', hfc', -, hop, -, vals, typed⟩ := rel.here
   have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
   subst fc'
@@ -255,22 +385,12 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     rw [← h1, hregs', foldl_write_in _ hw pairs t.frame.regs slotsNodup _ (List.getElem_mem hjp)]
     exact h2.symm
   -- The Mach side.
-  obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running hops laid
-      movesOk (machRel_moveEnv rel)
-  rw [← pc1] at edgeOps
-  obtain ⟨m2, run2, pc2, regs2, mem2, env2⟩ :=
-    edge_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) pok rel.running hops edgeOps
-  have words2 : ∀ l, srcWord arch m2 l = srcWord arch m1 l := by
-    intro l; cases l <;> simp [srcWord, regs2, mem2]
+  obtain ⟨m2, hEm, hNe, pc2, keep2, view2, untouched2, env2, words2⟩ :=
+    jump_mach (tbl := tbl) (runtime := runtime) archOk abiOk hv pok rel hops laid movesOk edgeOps
+      hE hN
   refine ⟨tr, t', step, htr, by rw [hpoint]; rfl, hstack, { s with m := m2 },
-    by simpa only [List.nil_append] using run1.trans run2, ?_⟩
-  apply machRel_after archOk abiOk fits rel top hfc
-    (fun r hr => by rw [regs2]; exact keep1 r hr)
-    (fun a ha => by rw [mem2]; exact untouched1 a ha)
-    (by rw [show heapView arch prog { s with m := m2 } = heapView arch prog { s with m := m1 } from
-      heapView_eq rfl (congrFun regs2 _) mem2]; exact view1)
-    (by rw [env2]; exact env1)
+    fun h => by rw [hEm h], hNe, ?_⟩
+  apply machRel_after archOk abiOk fits rel top hfc keep2 untouched2 view2 env2
     (by rw [hpoint]; rfl) hstack hhand hcaught hworld hmail
   · rw [hpoint]; show fc.opAt tpc = some m2.pc; rw [pc2]; exact hkt
   · -- Values at the target.
@@ -280,7 +400,7 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     have word : vlocWord arch { s with m := m2 } l' = vlocWord arch s l := by
       rw [← srcWord_ofVLoc, ← srcWord_ofVLoc]
       show srcWord arch m2 _ = _
-      rw [words2, words1 _ srcOk (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc]
+      rw [words2 _ srcOk (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc]
     rw [word]
     rcases cases with ⟨notParam, hl⟩ | ⟨j, a, hid, ha, hl⟩
     · have read0 : (operand fc.entry id).read t.frame.regs = some x := by
