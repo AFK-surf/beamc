@@ -7,14 +7,14 @@ final bytes of that image on the target ISA, with the trusted runtime model (BIF
 receives and copying GC at safepoints, `NativeModel`), only does what the BEAM source program
 may do, as long as the source program has defined behavior.
 
-**Scope.** The conclusion covers one process **from its start up to its first blocking
-`receive`**: the source semantics observes a run through `TracedStep.run`, which stops at
-`.blocked` (`Spec/EventTrace.lean:141-150`; a receive with no message and no timeout blocks at
-`Spec/FullMachine.lean:303`). What the process does after the scheduler resumes it — for a server
-process, most of its life — is not covered yet (open items `RESUME-SCOPE`). Processes are
-started at exported functions (`NativeModel.boot`); one spawned with a closure is not covered.
-Everything outside the process (other processes, message arrival, links, ETS) is the trusted
-oracle `Runtime` (TCB item `TCB-ORACLE`).
+**Scope.** The conclusion covers one process over its **whole life**, across every blocking
+`receive` and wake-up: the source is observed through `resumeStep` (`Top/Resumable.lean`), in
+which a blocked step (`Spec/FullMachine.lean:303`) is resumed by re-stepping the suspended state,
+which re-polls the runtime as the scheduler does. Processes are started at exported functions
+(`NativeModel.boot`); one spawned with a closure is not covered (`BOOT-CLOSURE`). Everything
+outside the process (other processes, message arrival, links, ETS) is the trusted oracle
+`Runtime` (TCB item `TCB-ORACLE`), and the native model's message events must agree with it
+(`NativeModel.Coherent`, an explicit premise).
 
 * **Compiler**: the hypothesis is that the production driver turned the raw module bytes into the
   loaded image `obj` (`Production.driver … = some obj`). The unextracted production functions
@@ -28,20 +28,18 @@ oracle `Runtime` (TCB item `TCB-ORACLE`).
   Its local closures are numbered as the lifter numbers them (`LiftSourceNames.canonicalModules`,
   FunT index ↦ lifter `FuncId`); since `fn` values are observable, the refined program is the
   renumbered one (interface mismatch M3, Front C).
-* **Condition**: `SourceSafe` — no source run gets stuck. See its docstring: the theorem gives no
-  guarantee for a `.beam` file whose behavior the BEAM semantics leaves undefined.
-* **Conclusion**: `NativeRefines`, quantified over **every** native execution of the final bytes
-  (`EventPath` of the ISA + runtime event semantics): its language-level events are a prefix of a
-  source run's; a native exit or return is a source exit or return with the same events; the
-  native machine never gets stuck; and an infinite native run is matched by an infinite source
-  run with the same language-level events, or by a source run that blocks after exactly those
-  events (`diverges`, `DivergeMatch`). Terminating, diverging and blocking source runs are all
-  compatible with these clauses together (`Top/Witness.lean` checks the blocking case); stuck ones
-  are excluded by `SourceSafe`. Not claimed: what happens after the scheduler resumes a blocked
-  process (see **Scope**).
-  The conclusion does not mention the instruction groups of `TraceSelection`, so an instance
-  with `group := False` cannot make it hold vacuously; completeness is an obligation
-  (`BackendSim.complete`, `BackendSim.terminal`).
+* **Condition**: `SafeFrom` — no source run gets stuck, across blocks and wake-ups (the resumed
+  form of `SourceSafe`; see its docstring: the theorem gives no guarantee for a `.beam` file whose
+  behavior the BEAM semantics leaves undefined).
+* **Conclusion**: `NativeRefines` against the resumed source, quantified over **every** native
+  execution of the final bytes (`EventPath` of the ISA + runtime event semantics): its
+  language-level events are a prefix of a source run's; a native exit or return is a source exit
+  or return with the same events; the native machine never gets stuck; and an infinite native
+  run is matched by an infinite source run with the same language-level events — a process
+  waiting forever is a source that re-polls forever. The proof is one composition
+  (`resumable_refines`): each hop is an instance of the resumable refinement interface — lift and
+  the optimizer / `lower_rt` stages `ResumableHop`s, the backend a `NativeSimulation`, which
+  covers every native edge, so no vacuous group selection can make it hold.
 * **Open steps**: `EndToEndObligations` / `OpenObligations` (`Top/Obligations.lean`), one field
   per step that is not proved on `main`, with its owner. `proofs/scripts/top-obligations.sh` counts them.
 
@@ -76,21 +74,18 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.EndToEnd
 open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall)
 
-private theorem erase_prefix {a b : Trace} (h : a <+: b) :
-    eraseRuntimeEvents a <+: eraseRuntimeEvents b := by
-  unfold eraseRuntimeEvents
-  exact h.filter _
-
 /-- The conclusion about one source program and the final bytes `obj`: every process the loader
-starts at an exported function corresponds to a source entry, and from every safe source entry
-every native execution refines the source. -/
+starts at an exported function corresponds to a source entry, and from every source entry with
+defined behavior across every block and wake-up (`SafeFrom`) every native execution refines the
+source **with scheduler resumption** (`resumeStep`): the whole life of the process is covered. -/
 def EndToEndRefines {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (obj : Image) (source : LiftGuard.SourceProgram) : Prop :=
   ∀ call process native, model.boot obj call process native →
     (∃ start, SourceBoot source call process start) ∧
-    ∀ start, SourceBoot source call process start → SourceSafe model.runtime source start →
+    ∀ start, SourceBoot source call process start →
+      SafeFrom (LiftGuard.sourceStep model.runtime source) start →
       NativeRefines (NativeEdge isa reds model obj) model.abi native
-        (LiftGuard.sourceStep model.runtime source) start
+        (resumeStep (LiftGuard.sourceStep model.runtime source)) start
 
 /-- One compilation: the extracted stages `st`, the image `img` encoded from them and the loaded
 driver output `obj` that agrees with it. -/
@@ -110,37 +105,13 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
   refine ⟨_, sourceOf, fun call process native booted => ⟨obligations.bootExported _ sourceOf call process
     native booted, fun start entry safe => ?_⟩⟩
   have sim := obligations.compose obligations.backend obligations.backend.gcCovered agrees coherent
-  obtain ⟨point, lowEntry, lowered, loweredInfinite, loweredBlocks⟩ :=
-    obligations.lowRefines compiled.optimized booted
-  have verified := selected_lift_refines obligations.liftLinks obligations.liftRepresentable
-    lowered sim.selection (sim.entry call process native booted point lowEntry)
-  have canonical := verified.canonical obligations.liftRepresentable projected
-    (obligations.liftAgrees plan rawSource names prepared projected call process native start booted entry)
-    (obligations.liftCoverage plan rawSource names prepared projected call process native start booted
-      entry safe)
-  refine ⟨fun trace reached path => ?_, fun trace reached last final path ended => ?_,
-    sim.progress call process native booted, fun states events run => ?_⟩
-  · obtain ⟨selected, run, isPrefix⟩ := sim.complete call process native booted trace reached path
-    obtain ⟨events, ⟨fuel, ran⟩, same⟩ := canonical.finite (eraseRuntimeEvents selected) ⟨selected, run, rfl⟩
-    exact ⟨fuel, by rw [ran, same]; exact erase_prefix isPrefix⟩
-  · exact canonical.terminal (sim.terminal call process native booted trace reached last final path ended)
-  · have liftDiverge := obligations.liftDiverges plan rawSource names prepared projected call process
-      native start booted entry safe
-    have liftBlock := obligations.liftBlocks plan rawSource names prepared projected call process
-      native start booted entry safe
-    rcases sim.diverges call process native booted point lowEntry states events run with
-      ⟨lowStates, lowEvents, lowRun, lowSame⟩ | ⟨blocked, lowBlocked, lowPrefix⟩
-    · obtain ⟨midStates, midEvents, midRun, midSame⟩ := loweredInfinite lowStates lowEvents lowRun
-      rcases liftDiverge midStates midEvents midRun with
-        ⟨srcStates, srcEvents, srcRun, srcSame⟩ | ⟨srcBlocked, srcBlocks, srcPrefix⟩
-      · exact .inl ⟨srcStates, srcEvents, srcRun,
-          fun visible => (srcSame visible).trans ((midSame visible).trans (lowSame visible))⟩
-      · exact .inr ⟨srcBlocked, srcBlocks,
-          fun visible => (lowSame visible).symm.trans ((midSame visible).symm.trans (srcPrefix visible))⟩
-    · obtain ⟨mid, midBlocks, midSame⟩ := loweredBlocks blocked lowBlocked
-      obtain ⟨origin, originBlocks, originSame⟩ := liftBlock mid midBlocks
-      exact .inr ⟨origin, originBlocks, fun visible => by
-        rw [lowPrefix visible, originSame, midSame]⟩
+  obtain ⟨point, lowEntry, chain⟩ := obligations.chain compiled.optimized booted
+  have lift := obligations.liftHop plan rawSource names prepared projected call process native start
+    booted entry
+  obtain ⟨hop⟩ := SafeHop.trans lift chain safe
+  exact resumable_refines_safe hop safe
+    (sim.simulates call process native booted point lowEntry) (fun _ _ _ ended => ended)
+    (sim.progress call process native booted)
 
 /-- The architecture-independent statement: the driver turned the raw modules into `obj`. `isa`
 and `reds` are the ISA semantics and the reduction-counter view of the final bytes `obj.text`;
@@ -182,9 +153,10 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     ∃ source, SourceOfModules model.link raw source ∧
       ∀ call process native, model.boot obj call process native →
         (∃ start, SourceBoot source call process start) ∧
-        ∀ start, SourceBoot source call process start → SourceSafe model.runtime source start →
+        ∀ start, SourceBoot source call process start →
+          SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
-            native (LiftGuard.sourceStep model.runtime source) start :=
+            native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
     coherent obligations
 
@@ -200,9 +172,10 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     ∃ source, SourceOfModules model.link raw source ∧
       ∀ call process native, model.boot obj call process native →
         (∃ start, SourceBoot source call process start) ∧
-        ∀ start, SourceBoot source call process start → SourceSafe model.runtime source start →
+        ∀ start, SourceBoot source call process start →
+          SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
-            native (LiftGuard.sourceStep model.runtime source) start :=
+            native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
     coherent obligations
 

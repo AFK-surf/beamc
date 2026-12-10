@@ -171,15 +171,20 @@ events go through the ABI relation `abi.otherEvent`, the source's through `runti
 mailbox, so the two must agree:
 * a native send changes the world exactly as `runtime.send` does and is accepted by it;
 * taking a message out of the mailbox (`evRecv`) leaves the world unchanged, as in the source
-  (`FullPrim.lean:432`): arrivals happen only through the runtime's wait.
+  (`FullPrim.lean:432`): arrivals happen only through the runtime's wait;
+* calls through `apply` / a fun (`evApply`, `evFunCall`) leave the world unchanged.
 The arrival of messages while waiting (`runtime.wait`) has no native event of its own in
-`EventEdge`; matching it is part of `MachEv` / the `R-RT-*` contract (`BACKEND-COMPOSE`). -/
+`EventEdge` yet: the native wait is a runtime call whose ABI V2's `R-RT-RecvWait` contract will
+fix. Until then "the native wait agrees with `runtime.wait`" stays in `TCB-ORACLE`; it becomes a
+clause here once that contract names the native edge. -/
 def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop :=
   (∀ s pid destination message world next t,
     model.abi.otherEvent s (.evSend pid destination message) world next t →
       ∃ value, model.runtime.send world pid destination message = (.returned value, next)) ∧
   (∀ s pid message world next t,
-    model.abi.otherEvent s (.evRecv pid message) world next t → next = world)
+    model.abi.otherEvent s (.evRecv pid message) world next t → next = world) ∧
+  (∀ s event world next t, model.abi.otherEvent s event world next t →
+    (match event with | .evApply .. | .evFunCall .. => True | _ => False) → next = world)
 
 /-- One native step: an instruction, a reduction check at a site of the image, or a runtime
 event. -/

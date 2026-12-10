@@ -1,6 +1,6 @@
 /-
-The 14 input premises of the optimizer passes that already have a changed-output proof (Front K2
-table, 2026-12-10): each is a `verify_code … = ok 0` (or `VerifiedFacts`) requirement on a pass's
+The 16 input premises of the optimizer passes that already have a changed-output proof (Front K2
+table, 2026-12-10; rows 15–16 added by #925): each is a `verify_code … = ok 0` (or `VerifiedFacts`) requirement on a pass's
 input, still assumed by the stage that consumes it. Together with the Route B validators they
 make up the optimizer layer of `top-obligations.sh`.
 
@@ -12,6 +12,8 @@ it instead of assuming it) is removed here by the PR that derives it. A PR that 
 by a new premise must rename the row and say why the new premise is an obligation.
 -/
 import BeamcProofs.Top.OptimizerRoute
+import BeamcProofs.Opt.Extracted.FinishStaticStage
+import BeamcProofs.Opt.Extracted.PeepholeStage
 
 namespace BeamcProofs.Top
 
@@ -51,7 +53,21 @@ def optimizerInputPremises : List InputPremise := [
   ⟨13, ``BeamcProofs.Opt.FullPassSound.Licm.HoistRoundDomain.checked,
     "licm: each round's input passes verify_code"⟩,
   ⟨14, ``BeamcProofs.Opt.Extracted.ScalarPost.SinkChecks.verified,
-    "sink: the second cleanup output function passes verify_code"⟩
+    "sink: the second cleanup output function passes verify_code"⟩,
+  -- Rows 15–16 (#925, K2 02:48): uncounted while the default chain had to leave the code
+  -- unchanged; with the resumable stage instances and Route B the forwarding and peephole
+  -- rewrites run, and then these are real premises with no source yet.
+  ⟨15, ``BeamcProofs.Opt.Extracted.Finish.BranchRowChecks.accepted,
+    "forward: the finish stage's first cleanup output passes verify_code (removed by K2 via cleanup_preserves)"⟩,
+  ⟨16, ``BeamcProofs.Opt.FullPassSound.Fold.PeepholeStaticInput.targetVerified,
+    "peephole: the peephole output passes verify_code, assumed by its soundness proof (removed by peephole_preserves from row 11)"⟩
 ]
+
+/-! The census (`scripts/top-obligations.sh`) reads the row count from the first guard and checks
+it against the rows it parses, so a row written in a form the script does not parse fails the
+census instead of being skipped. -/
+#guard optimizerInputPremises.length = 16
+#guard (optimizerInputPremises.map (·.field)).eraseDups.length = optimizerInputPremises.length
+#guard (optimizerInputPremises.map (·.row)).eraseDups.length = optimizerInputPremises.length
 
 end BeamcProofs.Top

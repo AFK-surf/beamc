@@ -40,15 +40,6 @@ OPTIMIZER_ITEMS = (
 )
 
 
-def input_premises(root):
-    src = open(root + "/BeamcProofs/Top/OptimizerInputs.lean").read()
-    body = re.search(r"def optimizerInputPremises : List InputPremise := \[(.*?)\n\]", src, re.S)
-    if not body:
-        fail("optimizerInputPremises not found")
-    rows = re.findall(r"⟨(\d+), ``([\w.']+),\s*\"([^\"]*)\"⟩", body.group(1))
-    if len(rows) != body.group(1).count("⟨"):
-        fail("optimizerInputPremises has an entry the census cannot parse")
-    return rows
 # Layer 4: DRIVER expanded (non-mechanical).
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
@@ -56,20 +47,21 @@ DRIVER_ITEMS = [
     "cache-key argument for backend_cache",
 ]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
-LARGE = {
-    "lowSem": "C2, 6 sub-tasks: L1 split_wide_ops, L2 insert_cycle_reductions, L3 rebuild_heap_checks, L4 elide_float_checks, L5 literal_placement sink, L6 composition; blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
-    "liftCoverage": "lifter / Front C: one site lemma per lifted BEAM instruction family (count: Front C)",
+# Weights (rule R8, lead 02:39): a field that merged several earlier items carries their number,
+# so merging never lowers OPEN TOTAL; once its owner splits it into sub-tasks the weight becomes
+# that count (raised or lowered only by the owner's PR, with the reason). Fields not listed weigh 1.
+WEIGHTS = {
+    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition after 06:30"),
+    "lowHop": (6, "owner decomposition: C2 L1-L6 (02:07); absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
+    "simulates": (7, "absorbed: selection, entry, complete, terminal, diverges, layout, RESUME-SCOPE backend (#925); V2 decomposition pending"),
 }
-# RESUME-SCOPE: the conclusion covers a process from its start up to its first blocking receive
-# (`TracedStep.run` stops at `.blocked`). Covering the rest needs, per hop, a relation between
-# source and target states that `.blocked` → resume preserves, and the conclusion restated over it.
-RESUME_SCOPE = [
-    "RESUME-SCOPE conclusion: NativeRefines restated over scheduler resumption (each .blocked tr next resumed at next) (V5)",
-    "RESUME-SCOPE lift: a lift relation preserved across block/resume (LiftReverse.StopSite.blocked relates no resumed states)",
-    "RESUME-SCOPE optimizer: an exported contract that keeps StutteringSimulation.suspended (ProgramPipelineSound is entry-state based)",
-    "RESUME-SCOPE lower_rt: the same for P-LOWSEM",
-    "RESUME-SCOPE backend: TraceSelection has no .blocked case; represents is not carried across a block",
-]
+# Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
+OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
+
+LARGE = {
+    "lowHop": "C2, 6 sub-tasks: L1 split_wide_ops, L2 insert_cycle_reductions, L3 rebuild_heap_checks, L4 elide_float_checks, L5 literal_placement sink, L6 composition; blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
+    "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (after 06:30)",
+}
 META_REMOVABLE = [
     ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90"),
     ("META-EXTRACT-ENCODE", "Production.encodeProgram is the extraction of encode_program + module_reflection::attach"),
@@ -78,8 +70,8 @@ META_REMOVABLE = [
 ]
 TCB = [
     ("META-DRIVER", "Production.driver is what beamc-driver writes, after the system linker and the runtime loader"),
-    ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); processes spawned with a closure are outside the statement"),
-    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt. Agreement of the ABI's message events with the oracle is the explicit premise NativeModel.Coherent, not part of the TCB"),
+    ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
+    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt; and the native wait (a runtime call, ABI to be fixed by V2's R-RT-RecvWait) agrees with runtime.wait. The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
     ("TCB-SHA256", "SHA-256 collision resistance: content-addressed backend_cache (B2 V1.7b) and v3_cache (Front K Route B §9b) keys"),
 ]
@@ -140,6 +132,25 @@ def fields(src, struct):
     return out
 
 
+def input_premises(root):
+    src = open(root + "/BeamcProofs/Top/OptimizerInputs.lean").read()
+    body = re.search(r"def optimizerInputPremises : List InputPremise := \[(.*?)\n\]", src, re.S)
+    if not body:
+        fail("optimizerInputPremises not found")
+    rows = re.findall(r"⟨(\d+), ``([\w.']+),\s*\"([^\"]*)\"⟩", body.group(1))
+    # Every entry names its field with a double backquote, whatever its syntax (anonymous
+    # constructor or structure instance): an entry the regex misses fails here.
+    if len(rows) != body.group(1).count("``"):
+        fail("optimizerInputPremises has an entry the census cannot parse")
+    guard = re.search(r"^#guard optimizerInputPremises\.length = (\d+)$", src, re.M)
+    if not guard or int(guard.group(1)) != len(rows):
+        fail("optimizerInputPremises: parsed %d rows, Lean guard says %s"
+             % (len(rows), guard.group(1) if guard else "nothing"))
+    if len({r[1] for r in rows}) != len(rows) or len({r[0] for r in rows}) != len(rows):
+        fail("optimizerInputPremises lists a field or a row number twice")
+    return rows
+
+
 def mach_ops(root):
     types = open(root + "/BeamcCore/Encode/Types.lean").read()
     body = re.search(r"^inductive mach\.MachOp where\n(.*?)\n\n", types, re.S | re.M).group(1)
@@ -189,9 +200,16 @@ def main(obligations_file):
 
     expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
     plain = [f for f in obl if f[1] not in expanded]
+    weighted = {f[1] for f in plain} | {f[1] for f in deliver}
+    stale = sorted(set(WEIGHTS) - weighted)
+    if stale:
+        fail("WEIGHTS names fields that are not counted [O] / [D] fields: %s" % ", ".join(stale))
+    weight = lambda name: WEIGHTS.get(name, (1, ""))[0]
     layers = [
-        ("top-level [O] fields (not expanded below)", len(plain), "mechanical"),
-        ("BACKEND-COMPOSE: [D] deliverables", len(deliver), "mechanical"),
+        ("top-level [O] fields, weighted (%d fields)" % len(plain), sum(weight(f[1]) for f in plain),
+         "fields mechanical, weights from WEIGHTS"),
+        ("BACKEND-COMPOSE: [D] deliverables, weighted (%d fields)" % len(deliver),
+         sum(weight(f[1]) for f in deliver), "fields mechanical, weights from WEIGHTS"),
         ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
         ("Mach->ISA ops x ISA without a per-op lemma (%s)" % ", ".join(
             "%s %d/%d" % (isa, len(c), len(ctors)) for isa, c in covered.items()),
@@ -199,22 +217,27 @@ def main(obligations_file):
         ("optimizer: input premises of proved passes (Top/OptimizerInputs.lean)", len(premises),
          "mechanical"),
         ("optimizer: 7 Route B validators + forward wiring", len(OPTIMIZER_ITEMS), "non-mechanical"),
+        ("optimizer: items absorbed by the stage instances (%s)" % ", ".join(OPTIMIZER_ABSORBED),
+         len(OPTIMIZER_ABSORBED), "non-mechanical, until K2 / Route B decomposition"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
-        ("RESUME-SCOPE: after the first blocking receive (not in the conclusion)", len(RESUME_SCOPE),
-         "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
     ]
     total = sum(n for _, n, _ in layers)
+    fields_total = len(plain) + len(deliver) + len(premises)
     print("\n== Open items, layered (scoreboard) ==")
-    print("OPEN TOTAL: %d   (TCB, not counted: %d   sub-goals, not counted: %d)" % (total, len(TCB), len(sub)))
+    print("OPEN TOTAL (weighted, authoritative): %d   FIELDS (Lean fields and rows, mechanical): %d"
+          % (total, fields_total))
+    print("(TCB, not counted: %d   sub-goals, not counted: %d)" % (len(TCB), len(sub)))
     for label, n, kind in layers:
         print("  %3d  %-70s [%s]" % (n, label, kind))
     print("\n  top-level [O] fields:")
-    for f in plain:
+    for f in plain + deliver:
         big = LARGE.get(f[1])
-        print("    %-18s %-24s%s" % (f[1], f[3], ("  LARGE: " + big) if big else ""))
+        w, why = WEIGHTS.get(f[1], (1, ""))
+        print("    %-18s %-24s weight %d%s%s" % (f[1], f[3], w, (" (" + why + ")") if why else "",
+                                                ("  LARGE: " + big) if big else ""))
     print("  BACKEND-COMPOSE premises:")
     for p in COMPOSE_PREMISES:
         print("    " + p)
@@ -229,9 +252,6 @@ def main(obligations_file):
         print("    " + p)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
-        print("    " + p)
-    print("  RESUME-SCOPE (the conclusion covers a process up to its first blocking receive):")
-    for p in RESUME_SCOPE:
         print("    " + p)
     print("  META removable:")
     for i, d in META_REMOVABLE:
