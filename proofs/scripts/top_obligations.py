@@ -98,6 +98,25 @@ MACH_CONTROL = ["Label", "Jmp", "Jcc"]
 # Fixups: func_fixups / branch islands (CallFunc, TailJmpFunc) and switch tables (TailJmpInd,
 # B3's SWITCH-TABLE) are checked by verify_encoded itself (ENCODE, V1.9); B2's opaque rows
 # rt-thunk, grow, sites and shared stubs cover the unextracted expected bytes.
+# MachEv ops whose production bytes have ISA-level facts (EncodedEv*, Front B V1.2 Trap, V1.4).
+EV_COVERED = {}
+# Each EncodedEv* arm must name an op listed here, and every listed theorem must exist.
+EV_LEMMA_FILES = {
+    "x86_64": ["X86Frame.lean", "X86FrameEmit.lean", "X86FrameMachEv.lean", "Trap.lean"],
+    "aarch64": ["A64Frame.lean", "A64Grow.lean", "A64FrameEv.lean", "Trap.lean"],
+}
+EV_LEMMAS = {
+    "x86_64": {"FrameEnter": ["x86_emit_frameEnter", "x86_frameEnter_machEv"],
+               "FrameExit": ["x86_emit_frameExit", "x86_frameExit_machEv"],
+               "Ret": ["x86_emit_ret", "x86_ret_run"],
+               "GrowStack": ["x86_emit_growStack", "x86_growStack_prefix_run", "x86_growStack_suffix_run"],
+               "Trap": ["x86_emit_trap", "ud2_no_step"]},
+    "aarch64": {"FrameEnter": ["a64_emit_frameEnter", "a64_emit_frameEnter_machEv"],
+                "FrameExit": ["a64_emit_frameExit", "a64_emit_frameExit_machEv"],
+                "Ret": ["a64_emit_ret"],
+                "GrowStack": ["a64_emit_growStack", "a64_grow_prefix_run", "a64_grow_suffix_run"],
+                "Trap": ["a64_emit_trap", "brk0_no_step"]},
+}
 MACH_EVENT_OPS = ["CallFunc", "CallRt", "TailJmpFunc", "GrowStack", "FrameEnter", "FrameExit", "Ret",
                   "Trap", "CallInd", "TailJmpInd"]
 # Data ops effOp does not model yet: one row per (op, ISA) for effOp semantics + block lemma
@@ -109,8 +128,9 @@ MACH_DATA_NO_EFFECT = []
 ENCODE_GAPS = [
     "ENC-X86-REL8 (B2, V1.9; Front B's ISA part is done): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved); what is left is an X86Layout over the relaxed bytes, built by verify_encoded",
     "ENC-A64-BRANCH (Front B + B2): A64 Jmp/Jcc bytes after relax_with_tbz and the a64_pairs fused groups (cbz / tbz); B2's opaque row a64-pair is the validator side",
-    "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits",
-    "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits",
+    "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits; and of the V1.4 frame lemmas: 8 * |saved CSRs| <= frame < 2^31, saved_csr_mask < 8 (frame_size_for_csr / MAX_FRAME_BYTES make them true; not yet proved from them)",
+    "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits; and of the V1.4 frame lemmas: A64FrameOk (frame % 8 = 0, 8 * (|saved| + 1) <= frame <= 32768; true by frame_size_for_csr / MAX_FRAME_BYTES, not yet proved from them)",
+    "EV-BRIDGE (Front B + V2): Ret, GrowStack and Trap have ISA run facts (x86_ret_run / a64_emit_ret, the grow prefix/suffix runs, ud2_no_step / brk0_no_step) but no theorem yet connects them to MachEv's ret / grow / trap edges (Ret needs retAddr from the layout witness, B2 V1.9); FrameEnter / FrameExit are bridged (x86_frameEnter_machEv, a64_frameEnter_post, ...)",
 ]
 # Scope: one row per translation validator the conclusion relies on that does not run in a default
 # build. The conclusion covers only builds in which it ran. A row is deleted when the
@@ -322,6 +342,23 @@ def mach_ops(root):
             if pd is None:
                 fail("%s is defined in %s but the census cannot parse it" % (patched, path))
             PATCHED[isa] = [c for c in ctors if c in arms(pd.group(1))]
+    for isa, path, name in [
+            ("x86_64", "/BeamcProofs/Sim/MachToIsa/X86FrameMachEv.lean", "EncodedEvX86"),
+            ("aarch64", "/BeamcProofs/Sim/MachToIsa/A64FrameEv.lean", "EncodedEvA64")]:
+        src = open(root + path).read()
+        d = re.search(r"^def %s : .*?\n(.*?)\n\n" % name, src + "\n\n", re.S | re.M)
+        if d is None:
+            fail("cannot parse %s in %s" % (name, path))
+        found = set()
+        for arm in re.findall(r"^  \|(.*?)=>\s*(.*)$", d.group(1), re.M):
+            if arm[1].strip() != "False":
+                found.update(re.findall(r"\.(\w+)", arm[0]))
+        allsrc = "".join(open(root + "/BeamcProofs/Sim/MachToIsa/" + f).read() for f in EV_LEMMA_FILES[isa])
+        for c in found:
+            for thm in EV_LEMMAS[isa].get(c, ["<none>"]):
+                if re.search(r"^theorem %s\b" % re.escape(thm), allsrc, re.M) is None:
+                    fail("%s lists %s but its lemma %s is not a theorem in %s" % (name, c, thm, EV_LEMMA_FILES[isa]))
+        EV_COVERED[isa] = [c for c in MACH_EVENT_OPS if c in found]
     return ctors, covered
 
 
@@ -381,8 +418,10 @@ def main(obligations_file):
          len(env_ops) * len(covered), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
         ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
          len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
-        ("MachEv (G1) byte facts: call / runtime / frame ops x ISA", len(MACH_EVENT_OPS) * len(covered),
-         "mechanical (constructor partition)"),
+        ("MachEv (G1) byte facts: call / runtime / frame ops x ISA without ISA lemmas (%s)" % ", ".join(
+            "%s %d/%d" % (isa, len(EV_COVERED.get(isa, [])), len(MACH_EVENT_OPS)) for isa in covered),
+         sum(len(MACH_EVENT_OPS) - len(EV_COVERED.get(isa, [])) for isa in covered),
+         "mechanical (constructor partition, lemmas from EncodedEv*)"),
         ("ENCODE gaps of the production encoder (branch relaxation, fusion, lemma side conditions)",
          len(ENCODE_GAPS), "non-mechanical"),
         ("optimizer: input premises of proved passes (Top/OptimizerInputs.lean)", len(premises),
@@ -431,7 +470,10 @@ def main(obligations_file):
         print("    %-8s with lemma: %s; without: %s" % (isa, " ".join(o for o in env_ops if o in have) or "-",
               " ".join(o for o in env_ops if o not in have) or "-"))
     print("  data ops without an effOp meaning (per ISA): " + " ".join(MACH_DATA_NO_EFFECT))
-    print("  MachEv byte facts (per ISA): " + " ".join(MACH_EVENT_OPS))
+    for isa in covered:
+        print("  MachEv byte facts %-8s with lemma: %s; without: %s" % (isa,
+              " ".join(EV_COVERED.get(isa, [])) or "-",
+              " ".join(o for o in MACH_EVENT_OPS if o not in EV_COVERED.get(isa, [])) or "-"))
     print("  ENCODE gaps:")
     for p in ENCODE_GAPS:
         print("    " + p)

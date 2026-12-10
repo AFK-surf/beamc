@@ -51,6 +51,20 @@ def transfer64 (s : A64St) (load : Bool) (rt : Reg) (p : BitVec 64) : A64St :=
   if load then s.wz rt (s.mem.read64 p)
   else { s with mem := s.mem.write64 p (s.rz rt) }
 
+/-- `STP`/`LDP Xt1, Xt2, [Xn|SP{, #imm}]{!}` / `[Xn|SP], #imm` (64-bit, Arm ARM C6.2, STP and
+LDP): the address is `Xn|SP` (post-index, `mode` 1) or `Xn|SP + SignExtend(imm7) * 8` (signed
+offset `mode` 2, pre-index `mode` 3); `Xt1` is transferred at the address and `Xt2` at the
+address plus 8 (`31` names `XZR` for both); the pre/post-index forms write
+`Xn|SP + SignExtend(imm7) * 8` back to the base. NZCV is unchanged. -/
+def pairExec (s : A64St) (load : Bool) (mode : BitVec 2) (rt1 rt2 rn : Reg) (imm7 : BitVec 7) :
+    A64St :=
+  let base := s.rsp rn
+  let off := imm7.signExtend 64 <<< 3
+  let a := if mode = 1 then base else base + off
+  let s1 := if load then (s.wz rt1 (s.mem.read64 a)).wz rt2 (s.mem.read64 (a + 8))
+    else { s with mem := (s.mem.write64 a (s.rz rt1)).write64 (a + 8) (s.rz rt2) }
+  (if mode = 2 then s1 else s1.wsp rn (base + off)).adv
+
 end A64St
 
 /-- Shifted register operand (`LSL`/`LSR`/`ASR`/`ROR`). -/
@@ -185,6 +199,14 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
   | bcondNot {s cond imm19} : condHolds s.nzcv cond = false →
       ExecA64 s (.bcond cond imm19) s.adv
   | nop {s} : ExecA64 s .nop s.adv
+  /-- `STP`/`LDP Xt1, Xt2` (64-bit integer pair; Arm ARM C6.2, STP and LDP) in the signed-offset,
+  pre-index and post-index forms (`A64St.pairExec`). Only the architecturally defined cases are
+  given a semantics: `LDP` with `Xt1 = Xt2` is CONSTRAINED UNPREDICTABLE, and the writeback
+  forms are modeled only on an `SP` base (so the base is never also a transfer register); the
+  no-allocate `STNP`/`LDNP` (`mode` 0) are not modeled. -/
+  | pair {s load mode rt1 rt2 rn imm7} : mode ≠ 0 → (load = true → rt1 ≠ rt2) →
+      (mode ≠ 2 → rn = 31) →
+      ExecA64 s (.pair load mode rt1 rt2 rn imm7) (s.pairExec load mode rt1 rt2 rn imm7)
 
 /-- The 32-bit little-endian word at byte offset `pc` of the code buffer. -/
 def fetch32 (code : List Std.U8) (pc : Nat) : Option (BitVec 32) :=

@@ -443,6 +443,13 @@ import BeamcProofs.EncodeAArch64.LoadIdx
 import BeamcProofs.EncodeX86.LoadIdx
 import BeamcProofs.Sim.MachToIsa.X86BlockLoadIdx
 import BeamcProofs.Sim.MachToIsa.A64BlockLoadIdx
+import BeamcProofs.Sim.MachToIsa.X86FrameEmit
+import BeamcProofs.Sim.MachToIsa.X86Frame
+import BeamcProofs.Sim.MachToIsa.X86FrameMachEv
+import BeamcProofs.Sim.MachToIsa.A64FrameCore
+import BeamcProofs.Sim.MachToIsa.A64Frame
+import BeamcProofs.Sim.MachToIsa.A64Grow
+import BeamcProofs.Sim.MachToIsa.A64FrameEv
 import BeamcProofs.Sim.MachToIsa.Trap
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Sim.MachEv
