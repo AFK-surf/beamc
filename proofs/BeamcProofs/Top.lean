@@ -49,8 +49,9 @@ all covered; the OpenBSD and Wasm targets of `AGENTS.md` are outside `compile_pr
 `META` obligations (no Lean object to state them against, listed by `top-obligations.sh`):
 removable by extraction — each `Production` function is the Rust function it stands for
 (`compile_program`, `encode_program` + `attach`, `reflected_fun_ids_for_low`), `Image` is how a
-`CompiledProgram` is loaded, `stripReflection` is `from_module`'s effect — and the trusted base
-(TCB): the driver after linking and loading, and the `NativeModel`.
+`CompiledProgram` is loaded, `stripReflection` is `from_module`'s effect; assertions about the
+driver code, which is not extracted (`ASSUMED-DRIVER`: argued and tested, not proved, not counted
+in `OPEN TOTAL`); and the trusted base (TCB): the system linker and loader, and the `NativeModel`.
 
 **Degenerate trusted models.** The theorem's content is relative to `NativeModel`, which is not
 checked against `beamrt`. Three choices would make it say less than it seems to:
