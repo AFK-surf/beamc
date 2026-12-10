@@ -38,7 +38,7 @@ theorem reference_transfer_const_float {bits : U64}
           ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [slot code.entry.params.val dst], none⟩) := by
       simp only [CoreToFullSsa.instr, kind]
       rfl
-    rw [reference_constant_write verified fits atRow atInstruction List.mem_cons_self compiled realized]
+    rw [reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self compiled realized]
     rfl
   | some .F64 =>
     have compiled : CoreToFullSsa.instr f base code.entry.params.val
@@ -46,7 +46,7 @@ theorem reference_transfer_const_float {bits : U64}
           ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))], [slot code.entry.params.val dst], none⟩) := by
       simp only [CoreToFullSsa.instr, kind]
       rfl
-    rw [reference_constant_write verified fits atRow atInstruction List.mem_cons_self compiled realized]
+    rw [reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self compiled realized]
     rfl
   | none => rw [kind] at lowered; cases lowered
   | some .I64 => rw [kind] at lowered; cases lowered
@@ -66,7 +66,7 @@ theorem reference_transfer_make_tuple {elements : alloc.vec.Vec ssa.ValId} {need
       code.link = some (.prim ⟨.makeTuple, elements.val.map (operand code.entry.params.val),
         [slot code.entry.params.val dst], none⟩) := rfl
   obtain ⟨_, _, _, _, values, _, _, _, _, _, reads, evaluated⟩ :=
-    reference_slot_write verified fits atRow atInstruction List.mem_cons_self compiled rfl realized
+    reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self compiled rfl realized
   have same := (List.cons.inj (PrimOutcome.values.inj evaluated).1).1
   rw [← same]
   change FactsProofs.V.tuple values.length = _

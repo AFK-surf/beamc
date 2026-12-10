@@ -326,7 +326,7 @@ call of the original. -/
 theorem Sweeps.sound (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
     {source : Program} (lowered : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g : ssa.SsaFunction} {count : U32} (history : Sweeps f g count) :
     ∃ current, CoreToFullSsa.program (sweptProgram input fi g) external = some current ∧
@@ -340,9 +340,9 @@ theorem Sweeps.sound (sourceAt : input.functions.val[fi.val]? = some f) {externa
             ObservableTraceRefines (executionTraces runtime current (State.initial point process call.args))
               (executionTraces runtime source (State.initial point process call.args)) := by
   obtain ⟨_, code, _, _⟩ := linked_reference_function lowered (List.mem_of_getElem? sourceAt)
-  have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
+  have startBound := accepted.blocks
   have startScoped := verified_scoped code accepted fits edgesFit
-  have startUnique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
+  have startUnique := verified_unique_destinations accepted fits
   induction history with
   | initial =>
     rw [swept_self sourceAt]
@@ -405,7 +405,7 @@ theorem sink_boxes_refines {moves : U32} {out : ssa.SsaFunction} (run : opt.sink
     (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
     {source : Program} (lowered : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
     ∃ target, CoreToFullSsa.program (sweptProgram input fi out) external = some target ∧
       ∀ {World : Type} (runtime : Runtime World),

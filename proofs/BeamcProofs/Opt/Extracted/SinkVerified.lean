@@ -280,7 +280,7 @@ theorem def_before_of_writer {program : Program} {f : ssa.SsaFunction} {base : N
 
 /-- **A verified function keeps its instruction reads in scope.** -/
 theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    (code : ReferenceFunctionCode program f base) (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (code : ReferenceFunctionCode program f base) (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
     Scoped f := by
@@ -290,7 +290,7 @@ theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
   have kInside := (List.getElem?_eq_some_iff.mp atK).1
   have kIs := (List.getElem?_eq_some_iff.mp atK).2
   obtain ⟨vuses, verifierRun, _⟩ :=
-    (VerifyBounds.verify_code_use_lists accepted blk (List.mem_of_getElem? atB)).1 x (List.mem_of_getElem? atK)
+    (BeamcProofs.Opt.Preserve.use_lists_of_facts accepted blk (List.mem_of_getElem? atB)).1 x (List.mem_of_getElem? atK)
   have sameUses := Result.ok_injective (listed.symm.trans (Dce.production_instruction_uses verifierRun))
   subst sameUses
   let r : Std.Usize := UScalar.ofNatCore b (vector_index_fits bInside)
@@ -303,7 +303,7 @@ theorem verified_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
   have reads : ssa.verify.instr_uses f.blocks.val[r.val].instrs.val[c.val] (alloc.vec.Vec.new ssa.ValId) =
       ok us := by
     simp only [rVal, cVal, bIs, kIs]; exact verifierRun
-  obtain ⟨writer, written, scope⟩ := code.verified_operand_writer (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit r rInside c cInside reads member
+  obtain ⟨writer, written, scope⟩ := code.verified_operand_writer accepted fits edgesFit r rInside c cInside reads member
   rw [rVal, cVal] at scope
   exact def_before_of_writer code atB (Nat.le_of_lt kInside) reached written scope
 
@@ -323,12 +323,12 @@ of a lowered program, every function along the actual sweep history of
 theorem sink_boxes_scoped {input : ssa.SsaProgram} {external : Exports} {source : Program}
     {f out : ssa.SsaFunction} {moves : U32} (run : opt.sink.sink_boxes f = ok (moves, out))
     (member : f ∈ input.functions.val) (lowered : CoreToFullSsa.program input external = some source)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32) :
     Scoped out ∧ ∀ {g : ssa.SsaFunction} {count : U32}, Sweeps f g count → Scoped g := by
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered member
   have inScope := verified_scoped code accepted fits edgesFit
-  have bound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
+  have bound := accepted.blocks
   exact ⟨((sweeps run).scoped bound inScope).2, fun history => (history.scoped bound inScope).2⟩
 
 end BeamcProofs.Opt.Extracted.SinkLayout

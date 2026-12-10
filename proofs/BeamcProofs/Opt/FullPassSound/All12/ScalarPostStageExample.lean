@@ -59,6 +59,8 @@ private noncomputable def static_input {source target : Program}
     gvn := fun _ => verifiedInput
     cleanupFirst := fun different => (different rfl).elim
     licm := fun different => (different kept).elim
+    second := fun different => by
+      rcases different with different | different <;> exact (different rfl).elim
     cleanupSecond := fun different => (different rfl).elim
     sink := fun different => (different rfl).elim }
 

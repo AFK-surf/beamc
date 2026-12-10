@@ -296,7 +296,7 @@ source row, nor by a parameter of the row, nor by another inserted box. -/
 theorem sink_boxes_move_reads {input : ssa.SsaProgram} {external : Exports} {source : Program}
     {f : ssa.SsaFunction} (member : f ∈ input.functions.val)
     (lowered : CoreToFullSsa.program input external = some source)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g g' : ssa.SsaFunction} {count moves : U32} (history : Sweeps f g count) (sweep : Sweep g g' moves)
     {target index : Nat} {prefixRow : Instructions} {instr : ssa.SsaInstr}
@@ -310,9 +310,9 @@ theorem sink_boxes_move_reads {input : ssa.SsaProgram} {external : Exports} {sou
           (∀ blkD, g.blocks.val[target]? = some blkD → v ∉ blkD.params.val) ∧
           (∀ (j : Nat) y, prefixRow.val[j]? = some y → v ∉ verifierDestinations y) := by
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered member
-  have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
+  have startBound := accepted.blocks
   obtain ⟨bound, inScope⟩ := history.scoped startBound (verified_scoped code accepted fits edgesFit)
-  have unique := history.uniqueDefs (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
+  have unique := history.uniqueDefs (verified_unique_destinations accepted fits)
   exact sweep.move_reads bound unique inScope bucket inserted reached
 
 end BeamcProofs.Opt.Extracted.SinkLayout

@@ -147,7 +147,7 @@ the original as a program stage. -/
 theorem Sweeps.pipeline (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
     {source : Program} (lowered : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g : ssa.SsaFunction} {count : U32} (history : Sweeps f g count) :
     ∃ current, CoreToFullSsa.program (sweptProgram input fi g) external = some current ∧
@@ -155,9 +155,9 @@ theorem Sweeps.pipeline (sourceAt : input.functions.val[fi.val]? = some f) {exte
         BoxReadable runtime source f (historyBase sourceAt) (entryParams f) (CoreToFullSsa.programLink input) →
         ProgramPipelineSound runtime source current := by
   obtain ⟨_, code, _, _⟩ := linked_reference_function lowered (List.mem_of_getElem? sourceAt)
-  have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
+  have startBound := accepted.blocks
   have startScoped := verified_scoped code accepted fits edgesFit
-  have startUnique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
+  have startUnique := verified_unique_destinations accepted fits
   induction history with
   | initial =>
     rw [swept_self sourceAt]
@@ -212,7 +212,7 @@ theorem ProductionOptStage.ofSinkVerified {contract : ProgramPassContract} {p q 
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (entries : ReferenceExternalEntries p external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (readable : ∀ {World : Type} (runtime : Runtime World), contract runtime →
       SinkLayout.BoxReadable runtime source f (SinkLayout.historyBase sourceAt) (SinkLayout.entryParams f)

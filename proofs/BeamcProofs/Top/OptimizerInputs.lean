@@ -11,6 +11,10 @@ its field fails to build until the row is removed here too, which lowers `OPEN T
 same PR (rule R8). A premise that becomes derived while its field stays (the stage now proves
 it instead of assuming it) is removed here by the PR that derives it. A PR that replaces a field
 by a new premise must rename the row and say why the new premise is an obligation.
+
+Fields assumed only off the default chain are not rows: `Dce.StaticInput.verified` is still a
+hypothesis of `PipelineDriverFinish.DceSite.of_static`, which no stage of
+`OptimizerStaticRoute` uses (on the chain, `Cleanup.ofCleanupExecution` derives it).
 -/
 import BeamcProofs.Top.OptimizerRoute
 import BeamcProofs.Opt.Extracted.FinishStaticStage
@@ -49,8 +53,8 @@ def optimizerInputPremises : List InputPremise := [
     "gvn: the peephole output function passes verify_code"⟩,
   ⟨13, ``BeamcProofs.Opt.FullPassSound.Licm.HoistRoundDomain.checked,
     "licm: each round's input passes verify_code"⟩,
-  ⟨14, ``BeamcProofs.Opt.Extracted.ScalarPost.SinkChecks.verified,
-    "sink: the second cleanup output function passes verify_code"⟩,
+  ⟨14, ``BeamcProofs.Opt.Extracted.ScalarPost.StaticInput.second,
+    "second cleanup and sink: the LICM output function has VerifiedFacts and RowsFit (sink derives its facts by cleanup_preserves)"⟩,
   -- Rows 15–16 (#925, K2 02:48): uncounted while the default chain had to leave the code
   -- unchanged; with the resumable stage instances and Route B the forwarding and peephole
   -- rewrites run, and then these are real premises with no source yet.

@@ -77,11 +77,11 @@ private theorem scoped_raw_literal
     (defines : id ∈ verifierDestinations instruction)
     (lowered : CoreToFullSsa.instr f base code.entry.params.val instruction code.link =
       some (.prim ⟨.move, [.constant raw], [slot code.entry.params.val id], none⟩))
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (scope : ReferenceValueInScope code id s.frame.point.pc) :
     (operand code.entry.params.val id).read s.frame.regs = some raw := by
   obtain ⟨writer, site, dominates⟩ := scope
-  have atWriter := site.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits)
+  have atWriter := site.unique (verified_unique_destinations verified fits)
     (ReferenceWriteSite.instruction (base := base) atRow atInstr defines)
   subst writer
   have afterEntry := instruction_continuation_after_base (base := base) (index := column)
@@ -108,7 +108,7 @@ theorem RawLiteralBoxInputs.readable
     (fragment : RawLiteralBoxInputs f) (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (entries : ReferenceExternalEntries p external)
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
     BoxReadable runtime source f (historyBase selected) (entryParams f) (CoreToFullSsa.programLink p) := by
@@ -132,7 +132,7 @@ theorem RawLiteralBoxInputs.readable
         some (.prim ⟨.boxI64, [operand code.entry.params.val src], [slot code.entry.params.val dst], none⟩) := rfl
     rw [lowerBox] at compiled
     cases Option.some.inj compiled
-    have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstr lowerBox
+    have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstr lowerBox
       (id := src) (by simp [blockOperands])
     have observed := scoped_raw_literal code reached history rowAt literalAt
       (by simp [verifierDestinations]) (lower_raw_integer typed) verified fits (pcAt.symm ▸ scope)
@@ -145,7 +145,7 @@ theorem RawLiteralBoxInputs.readable
     rw [lowerBox] at compiled
     simp only [movedOperands, argument, List.map_cons, List.map_nil] at compiled
     cases Option.some.inj compiled
-    have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstr lowerBox
+    have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstr lowerBox
       (id := src) (by simp [blockOperands])
     have observed := scoped_raw_literal code reached history rowAt literalAt
       (by simp [verifierDestinations]) (lower_raw_float typed) verified fits (pcAt.symm ▸ scope)
@@ -157,7 +157,7 @@ theorem LiteralBoxInputs.readable
     (fragment : LiteralBoxInputs f) (selected : p.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program p external = some source)
     (entries : ReferenceExternalEntries p external)
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
     BoxReadable runtime source f (historyBase selected) (entryParams f) (CoreToFullSsa.programLink p) :=
@@ -181,7 +181,7 @@ theorem ProductionOptStage.ofSinkRawLiteralInputs {contract : ProgramPassContrac
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (entries : ReferenceExternalEntries p external)
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (fragment : SinkLayout.RawLiteralBoxInputs f) : ProductionOptStage contract source target :=
   .ofSinkVerified run selected replace before after entries verified fits edgesFit
@@ -198,7 +198,7 @@ theorem ProductionOptStage.ofSinkLiteralInputs {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (entries : ReferenceExternalEntries p external)
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (fragment : SinkLayout.LiteralBoxInputs f) : ProductionOptStage contract source target :=
   .ofSinkRawLiteralInputs run selected replace before after entries verified fits edgesFit fragment.raw
