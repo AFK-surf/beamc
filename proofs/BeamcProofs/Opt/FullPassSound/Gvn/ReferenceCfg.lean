@@ -11,11 +11,11 @@ open Extracted
 open Extracted.CoreToFullSsa (Link blockPc operand)
 open BeamcProofs.Ssa (edgeOf termTargets)
 
-private theorem instructionCount_cons (block : ssa.SsaBlock) (tail : List ssa.SsaBlock) :
+theorem instructionCount_cons (block : ssa.SsaBlock) (tail : List ssa.SsaBlock) :
     instructionCount (block :: tail) = block.instrs.val.length + instructionCount tail := by
   simp [instructionCount]
 
-private theorem fold_blockPc (blocks : List ssa.SsaBlock) (base : Nat) :
+theorem fold_blockPc (blocks : List ssa.SsaBlock) (base : Nat) :
     blocks.foldl (fun pc block => pc + block.instrs.val.length + 1) base =
       base + instructionCount blocks + blocks.length := by
   induction blocks generalizing base with
@@ -115,7 +115,7 @@ theorem lowered_function_block {f : ssa.SsaFunction} {base : Nat}
     rw [Nat.add_sub_cancel_left, List.getElem?_append_left inside]
 
 
-private theorem foreach_flatten_position {α β : Type} {R : α → List β → Prop}
+theorem foreach_flatten_position {α β : Type} {R : α → List β → Prop}
     {src : List α} {chunks : List (List β)} (related : List.Forall₂ R src chunks)
     {offset : Nat} {value : β} (atOffset : chunks.flatten[offset]? = some value) :
     ∃ (before after : List α) (item : α) (previous : List (List β))
@@ -138,7 +138,7 @@ private theorem foreach_flatten_position {α β : Type} {R : α → List β → 
       simp only [List.flatten_cons, List.length_append]
       omega
 
-private theorem forall₂_at_index {α β : Type} {R : α → β → Prop}
+theorem forall₂_at_index {α β : Type} {R : α → β → Prop}
     {src : List α} {dst : List β} (related : List.Forall₂ R src dst)
     {index : Nat} {value : β} (atIndex : dst[index]? = some value) :
     ∃ item : α, src[index]? = some item ∧ R item value := by

@@ -31,7 +31,7 @@ def checkFilter (check : RuntimeCheck) : RowFilter :=
 
 variable (policy : RowFilter)
 
-private def stripBlock (block : ssa.SsaBlock) : ssa.SsaBlock :=
+def stripBlock (block : ssa.SsaBlock) : ssa.SsaBlock :=
   let rows := alloc.vec.Vec.from (block.instrs.val.filter policy.keepInstruction)
     ((List.length_filter_le ..).trans block.instrs.slice.property)
   { block with instrs := rows }
@@ -48,7 +48,7 @@ theorem strip_rows (f : ssa.SsaFunction) :
   change (Slice.from _ _).val = _
   rw [Slice.from_val]
 
-private theorem strip_instrs (b : ssa.SsaBlock) :
+theorem strip_instrs (b : ssa.SsaBlock) :
     (stripBlock policy b).instrs.val = b.instrs.val.filter policy.keepInstruction := by
   change (Slice.from _ _).val = _
   rw [Slice.from_val]
@@ -82,7 +82,7 @@ theorem strip_of_layout {f output : ssa.SsaFunction}
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, _, rfl⟩ := header
   simpa only [strip, ssa.SsaFunction.mk.injEq, true_and, and_true] using shape
 
-private def retainRow (f : ssa.SsaFunction) (row column : Nat) : Bool :=
+def retainRow (f : ssa.SsaFunction) (row column : Nat) : Bool :=
   ((f.blocks.val[row]?.bind fun block => block.instrs.val[column]?).map policy.keepInstruction).getD true
 
 private theorem compact_filter (items : List α) (keep : α → Bool) (mask : Nat → Bool)
@@ -95,7 +95,7 @@ private theorem compact_filter (items : List α) (keep : α → Bool) (mask : Na
       ih (fun i => mask (i + 1)) (fun i item found => agrees (i + 1) item found)]
     simp only [List.filter_cons]
 
-private theorem strip_row {f : ssa.SsaFunction} {row : Nat} {b : ssa.SsaBlock}
+theorem strip_row {f : ssa.SsaFunction} {row : Nat} {b : ssa.SsaBlock}
     (read : f.blocks.val[row]? = some b) :
     (strip policy f).blocks.val[row]? = some (stripBlock policy b) := by
   rw [strip_rows, List.getElem?_map, read, Option.map_some]
@@ -248,7 +248,7 @@ local notation "normalized" => replaceFunction p slot (strip policy f)
 local notation "keepPc" => FunctionEdit.keepPc (stripEdit policy atSlot) (FunctionEdit.referenceBase (stripEdit policy atSlot))
 local notation "place" => FunctionEdit.pcLayout (stripEdit policy atSlot)
 
-private theorem member_of_placement {core : ssa.SsaProgram} {m base : Nat} {g : ssa.SsaFunction}
+theorem member_of_placement {core : ssa.SsaProgram} {m base : Nat} {g : ssa.SsaFunction}
     (found : (g, base) ∈ moduleLayout core m) : g ∈ core.functions.val ∧ g.mod_atom.val = m := by
   have inside {items : List ssa.SsaFunction} {start : Nat}
       (h : (g, base) ∈ placeFunctions items start) : g ∈ items := by
@@ -263,7 +263,7 @@ private theorem member_of_placement {core : ssa.SsaProgram} {m base : Nat} {g : 
   have member := List.mem_filter.mp (inside found)
   exact ⟨member.1, beq_iff_eq.mp member.2⟩
 
-private theorem pair_of_member {l r : List α} {rel : α → α → Prop}
+theorem pair_of_member {l r : List α} {rel : α → α → Prop}
     (paired : List.Forall₂ rel l r) {a : α} (member : a ∈ l) :
     ∃ b ∈ r, rel a b := by
   induction paired with
@@ -275,7 +275,7 @@ private theorem pair_of_member {l r : List α} {rel : α → α → Prop}
     · obtain ⟨b, found, h⟩ := ih tail
       exact ⟨b, List.mem_cons_of_mem _ found, h⟩
 
-private theorem linked_relocation {g g' : ssa.SsaFunction} {base base' : Nat}
+theorem linked_relocation {g g' : ssa.SsaFunction} {base base' : Nat}
     (paired : FunctionPlacement (edit).replacement (g, base) (g', base')) :
     ReferenceRelocation place g g' base base' (CoreToFullSsa.programLink p)
       (CoreToFullSsa.programLink normalized) := by
@@ -295,7 +295,7 @@ private theorem linked_relocation {g g' : ssa.SsaFunction} {base base' : Nat}
   · exact rule rfl
   · exact relocation policy atSlot
 
-private theorem entry_params {source target : FullSsa.Program}
+theorem entry_params {source target : FullSsa.Program}
     {g g' : ssa.SsaFunction} {base base' : Nat}
     (moved : ReferenceRelocation place g g' base base'
       (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink normalized))
@@ -307,7 +307,7 @@ private theorem entry_params {source target : FullSsa.Program}
 
 /-- Row correspondence in a linked function. The offset to the terminator
 is the number of retained instructions in the row. -/
-private structure RowProjection (mask : Nat → Nat → Bool) (layout : PcLayout)
+structure RowProjection (mask : Nat → Nat → Bool) (layout : PcLayout)
     (g g' : ssa.SsaFunction) (base base' n : Nat) (old new : ssa.SsaBlock) where
   bits : Nat → Bool
   term : new.term = old.term
@@ -323,21 +323,10 @@ local elab "referenceLemma%" file:ident helper:ident : term => do
   Lean.mkConstWithLevelParams
     (Lean.mkPrivateNameCore (ns.append file.getId) (ns.append helper.getId))
 
-private theorem terminator_inside {source : FullSsa.Program} {g : ssa.SsaFunction}
-    {base n : Nat} {b : ssa.SsaBlock} (code : ReferenceFunctionCode source g base)
-    (read : g.blocks.val[n]? = some b) :
-    blockPc g base n + b.instrs.val.length < base + code.compiled.size := by
-  obtain ⟨before, after, rows, row⟩ := (referenceLemma% ReferencePaths block_layout_for_lookup) read
-  have region := (referenceLemma% ReferencePaths reference_pc_inside) (base := base) rows
-    (Nat.le_refl b.instrs.val.length)
-  rw [row, ← lowered_function_size code.entryRead code.lowered] at region
-  exact region.2
-
-private theorem matched_row {source : FullSsa.Program}
+theorem matched_row
     {g g' : ssa.SsaFunction} {base base' n : Nat} {old : ssa.SsaBlock}
     (paired : FunctionPlacement (edit).replacement (g, base) (g', base'))
-    (selected : ReferenceFunctionCode source f (edit).referenceBase)
-    (code : ReferenceFunctionCode source g base)
+    (nonempty : 0 < f.blocks.val.length)
     (read : g.blocks.val[n]? = some old) :
     ∃ new, g'.blocks.val[n]? = some new ∧ Nonempty (RowProjection keepPc place g g' base base' n old new) := by
   have unchanged (same : g' = g)
@@ -349,8 +338,7 @@ private theorem matched_row {source : FullSsa.Program}
       omega
     have location (i : Nat) (inside : i ≤ old.instrs.val.length) :
         blockPc g base n + i < blockPc g base g.blocks.val.length := by
-      have size := terminator_inside code read
-      rw [code.end_pc]
+      have size := CoreToFullSsa.terminator_before_end (base := base) read
       omega
     have identity (i : Nat) : Compaction.position (fun _ => true) i = i :=
       RowCompaction.position_all_retained _ i (fun _ _ => rfl)
@@ -379,8 +367,7 @@ private theorem matched_row {source : FullSsa.Program}
   | before earlier =>
     change blockPc g base g.blocks.val.length ≤ (edit).referenceBase at earlier
     have strict : base < blockPc g base g.blocks.val.length := by
-      rw [code.end_pc]
-      have valid := terminator_inside code read
+      have valid := CoreToFullSsa.terminator_before_end (base := base) read
       have lower : base ≤ blockPc g base n := by
         rw [Opt.FullPassSound.reference_blockPc_add_base]
         omega
@@ -389,11 +376,10 @@ private theorem matched_row {source : FullSsa.Program}
   | after inModule later =>
     change blockPc f (edit).referenceBase f.blocks.val.length ≤ base at later
     have strict : (edit).referenceBase < blockPc f (edit).referenceBase f.blocks.val.length := by
-      rw [selected.end_pc]
-      have readFirst : f.blocks.val[0]? = some selected.entry := by
-        simpa only [List.head?_eq_getElem?] using selected.entryRead
-      have valid := terminator_inside selected readFirst
-      change (edit).referenceBase + _ < _ at valid
+      obtain ⟨first, readFirst⟩ : ∃ first, f.blocks.val[0]? = some first :=
+        ⟨_, List.getElem?_eq_getElem nonempty⟩
+      have valid := CoreToFullSsa.terminator_before_end (base := (edit).referenceBase) readFirst
+      have start : blockPc f (edit).referenceBase 0 = (edit).referenceBase := rfl
       omega
     exact unchanged rfl (.inr (by omega))
 
@@ -475,10 +461,14 @@ theorem relocated_read {m pc : Nat} {block : FullSsa.Block}
   have sameBlock : actual = block := Option.some.inj (originalRead.symm.trans (moduleEq.symm ▸ read))
   subst block
   obtain ⟨selected⟩ := selected_code policy atSlot before
+  have selectedNonempty : 0 < f.blocks.val.length := by
+    cases h : f.blocks.val with
+    | nil => have := selected.entryRead; rw [h] at this; cases this
+    | cons _ _ => simp
   have params := entry_params policy atSlot move old new
   cases origin with
   | instruction n i b instruction _ rowAt instrAt atPc translated =>
-    obtain ⟨row, rowRead, ⟨view⟩⟩ := matched_row policy atSlot paired selected old rowAt
+    obtain ⟨row, rowRead, ⟨view⟩⟩ := matched_row policy atSlot paired selectedNonempty rowAt
     have inside := (List.getElem?_eq_some_iff.mp instrAt).1
     have bit : view.bits i = true := by
       rw [← moduleEq, atPc, view.policy i inside.le, ite_eq_left inside] at keepHere
@@ -491,7 +481,7 @@ theorem relocated_read {m pc : Nat} {block : FullSsa.Block}
     rw [← moduleEq, ← same, atPc, view.position i inside.le]
     simpa only [targetModule, moduleEq] using arrived
   | terminator n b term rowAt atPc translated =>
-    obtain ⟨row, rowRead, ⟨view⟩⟩ := matched_row policy atSlot paired selected old rowAt
+    obtain ⟨row, rowRead, ⟨view⟩⟩ := matched_row policy atSlot paired selectedNonempty rowAt
     obtain ⟨next, arrived, lowered⟩ := new.terminator_at rowRead
     rw [newResolve, newLink, params, view.term] at lowered
     rw [oldResolve, oldLink] at translated
@@ -516,54 +506,9 @@ private abbrev functionsEnd := functionEnd%
 
 private theorem module_size {core : ssa.SsaProgram} {outside : Exports}
     {program : FullSsa.Program} (built : CoreToFullSsa.program core outside = some program) (m : Nat) :
-    (program.blocks m).size = functionsEnd (moduleFunctions core m) 0 := by
-  let funcs := moduleFunctions core m
-  by_cases member : m ∈ core.functions.val.map (·.mod_atom.val)
-  · have lowered := (referenceLemma% ReferenceLink reference_program_module) built member
-    let compile := fun (location : ssa.SsaFunction × Nat) =>
-      CoreToFullSsa.function location.1 location.2 (fun _ => none) (CoreToFullSsa.programLink core)
-    change (do
-      let rows ← (placeFunctions funcs 0).mapM compile
-      some (m, rows.foldl (· ++ ·) #[])) = some (m, program.blocks m) at lowered
-    cases encoded : (placeFunctions funcs 0).mapM compile with
-    | none => rw [encoded] at lowered; cases lowered
-    | some rows =>
-      rw [encoded] at lowered
-      have content : rows.foldl (· ++ ·) #[] = program.blocks m :=
-        congrArg Prod.snd (Option.some.inj (show
-          some (m, rows.foldl (· ++ ·) #[]) = some (m, program.blocks m) from lowered))
-      rw [← content]
-      have sizes (items : List ssa.SsaFunction) (base : Nat) {members : List (Array FullSsa.Block)}
-          (compiled : List.Forall₂ (fun point code => compile point = some code)
-            (placeFunctions items base) members) (prior : Array FullSsa.Block)
-          (atBase : prior.size = base) :
-          (members.foldl (· ++ ·) prior).size = functionsEnd items base := by
-        induction items generalizing base members prior with
-        | nil =>
-          change List.Forall₂ _ [] members at compiled
-          cases compiled
-          exact atBase
-        | cons g rest ih =>
-          change List.Forall₂ _ ((g, base) :: placeFunctions rest
-            (blockPc g base g.blocks.val.length)) members at compiled
-          cases compiled with
-          | cons compiledFirst remaining =>
-            rename_i code codes
-            have width := (referenceLemma% ReferenceLink reference_member_width)
-                (core := core) (f := g) (base := base) compiledFirst
-            change (codes.foldl (· ++ ·) (prior ++ code)).size =
-              functionsEnd rest (blockPc g base g.blocks.val.length)
-            exact ih _ remaining _ (by rw [Array.size_append, atBase, width])
-      exact sizes funcs 0 (List.mapM_eq_some_iff_forall₂.mp encoded) #[] rfl
-  · have empty : funcs = [] := by
-      apply List.eq_nil_iff_forall_not_mem.mpr
-      intro g present
-      obtain ⟨known, moduleEq⟩ := List.mem_filter.mp present
-      exact member (List.mem_map.mpr ⟨g, known, beq_iff_eq.mp moduleEq⟩)
-    rw [(referenceLemma% ReferenceLink reference_program_unlisted_module) built member]
-    change 0 = functionsEnd funcs 0
-    rw [empty]
-    rfl
+    (program.blocks m).size = functionsEnd (moduleFunctions core m) 0 :=
+  CoreToFullSsa.programWith_module_size CoreToFullSsa.referenceMember_sized
+    (member := CoreToFullSsa.referenceMember) built m
 
 private theorem functions_end_shift (functions : List ssa.SsaFunction) (base : Nat) :
     functionsEnd functions base = base + functionsEnd functions 0 := by
@@ -576,11 +521,17 @@ private theorem functions_end_shift (functions : List ssa.SsaFunction) (base : N
       Opt.FullPassSound.reference_blockPc_add_base g base]
     omega
 
-include before in
-private theorem relocated_size (after : CoreToFullSsa.program normalized
-      (PcLayout.exports place external) = some target) (m : Nat) :
+/-- The linked code of every module shrinks by exactly the omitted rows, for any member
+translation whose rows fill their function's PC range. -/
+theorem relocated_size_with {member : CoreToFullSsa.Member} (sized : member.Sized)
+    (before : CoreToFullSsa.programWith member p external = some source)
+    (after : CoreToFullSsa.programWith member normalized (PcLayout.exports place external) = some target)
+    (m : Nat) :
     (target.blocks m).size = place m (source.blocks m).size := by
-  rw [module_size after, module_size before]
+  rw [show (target.blocks m).size = functionsEnd (moduleFunctions normalized m) 0 from
+      CoreToFullSsa.programWith_module_size sized after m,
+    show (source.blocks m).size = functionsEnd (moduleFunctions p m) 0 from
+      CoreToFullSsa.programWith_module_size sized before m]
   obtain ⟨old, new⟩ := (edit).replacement.source_target_function_lists
   let suffix := (p.functions.val.drop (slot.val + 1)).filter (fun g => g.mod_atom.val == m)
   let prior := (p.functions.val.take slot.val).filter (fun g => g.mod_atom.val == m)
@@ -624,28 +575,36 @@ private theorem relocated_size (after : CoreToFullSsa.program normalized
     simp only [different, Bool.false_eq_true, ite_false, List.append_nil]
     exact ((edit).position_other_module _ _ _ same).symm
 
-include before in
-theorem keep_outside (m pc : Nat) (outside : (source.blocks m).size ≤ pc) : keepPc m pc = true := by
+theorem keep_outside_with
+    (omittedInside : ∀ m pc, keepPc m pc = false → pc < (source.blocks m).size)
+    (m pc : Nat) (outside : (source.blocks m).size ≤ pc) : keepPc m pc = true := by
   cases kept : keepPc m pc with
   | true => rfl
-  | false =>
-    obtain ⟨_, _, _, _, read, _, _, _⟩ := omitted_instruction policy atSlot before kept
-    exact (Nat.not_lt_of_ge outside (Array.getElem?_eq_some_iff.mp read).1).elim
+  | false => exact (Nat.not_lt_of_ge outside (omittedInside m pc kept)).elim
 
-include before in
-theorem strip_compact (after : CoreToFullSsa.program normalized
-      (PcLayout.exports place external) = some target) :
+/-- Compacting the source program by the strip edit gives the linked program of the
+stripped function, for any member translation: the rows it keeps move by `place`
+(`relocatedRead`), the rows it omits are inside the source code (`omittedInside`), and
+the tables move with the edit. -/
+theorem strip_compact_with {member : CoreToFullSsa.Member} (sized : member.Sized)
+    (before : CoreToFullSsa.programWith member p external = some source)
+    (after : CoreToFullSsa.programWith member normalized (PcLayout.exports place external) = some target)
+    (tables : target.exports = PcLayout.exports place source.exports ∧
+      target.funs = PcLayout.closures place source.funs ∧ target.atomTable = source.atomTable)
+    (relocatedRead : ∀ {m pc : Nat} {block : FullSsa.Block},
+      (source.blocks m)[pc]? = some block → keepPc m pc = true →
+        (target.blocks m)[place m pc]? = some (rewriteBlock (place m) id block))
+    (omittedInside : ∀ m pc, keepPc m pc = false → pc < (source.blocks m).size) :
     LowerRtReductionTrace.compact keepPc source = target := by
-  have tables := (edit).reference_tables (strip_closures policy atSlot) before after
   have blocks : (LowerRtReductionTrace.compact keepPc source).blocks = target.blocks := by
     funext m
     have size : ((LowerRtReductionTrace.compact keepPc source).blocks m).size =
         (target.blocks m).size := by
-      rw [relocated_size policy atSlot before after m]
+      rw [relocated_size_with policy atSlot sized before after m]
       simp [LowerRtReductionTrace.compact, Compaction.apply, Compaction.compact_length, FunctionEdit.pcLayout]
     apply Array.ext size
     intro pc one two
-    have outside := keep_outside policy atSlot before m
+    have outside := keep_outside_with policy atSlot omittedInside m
     obtain ⟨origin, kept, rfl⟩ := Compaction.retained_preimage (keepPc m) (source.blocks m).size outside pc
     have step := Compaction.apply_lookup keepPc (fun _ _ => id) source m origin kept
     cases read : (source.blocks m)[origin]? with
@@ -654,7 +613,7 @@ theorem strip_compact (after : CoreToFullSsa.program normalized
       have noPc := Array.getElem?_eq_none_iff.mp step
       exact False.elim (Nat.not_lt_of_ge noPc one)
     | some block =>
-      have matched := relocated_read policy atSlot before after read kept
+      have matched := relocatedRead read kept
       let pc := Compaction.position (keepPc m) origin
       have same : ((LowerRtReductionTrace.compact keepPc source).blocks m)[pc]? =
         (target.blocks m)[Compaction.position (keepPc m) origin]? := by
@@ -668,6 +627,58 @@ theorem strip_compact (after : CoreToFullSsa.program normalized
   cases target
   simp only [LowerRtReductionTrace.compact, Compaction.apply, FullSsa.Program.mk.injEq] at blocks tables ⊢
   exact ⟨blocks, tables.1.symm, tables.2.2.symm, tables.2.1.symm⟩
+
+include before in
+private theorem relocated_size (after : CoreToFullSsa.program normalized
+      (PcLayout.exports place external) = some target) (m : Nat) :
+    (target.blocks m).size = place m (source.blocks m).size :=
+  relocated_size_with policy atSlot CoreToFullSsa.referenceMember_sized
+    (member := CoreToFullSsa.referenceMember) before after m
+
+/-- A row the strip edit omits lies in the selected function's code, for any member
+translation whose rows fill their function's PC range. -/
+theorem omitted_inside_with {member : CoreToFullSsa.Member} (sized : member.Sized)
+    (before : CoreToFullSsa.programWith member p external = some source)
+    (m pc : Nat) (kept : keepPc m pc = false) : pc < (source.blocks m).size := by
+  have sameModule : m = f.mod_atom.val := by
+    by_contra different
+    rw [(edit).keepPc_other_module _ _ _ different] at kept
+    contradiction
+  subst m
+  have start : (edit).referenceBase ≤ pc := by
+    by_contra beyond
+    rw [(edit).keepPc_before _ _ _ (by omega)] at kept
+    contradiction
+  have finish : pc < blockPc f (edit).referenceBase f.blocks.val.length := by
+    by_contra beyond
+    have endAt := (edit).keepPc_after (edit).referenceBase f.mod_atom.val pc (Nat.le_of_not_gt beyond)
+    exact Bool.noConfusion (kept.symm.trans endAt)
+  obtain ⟨rows, lowered, codeRead⟩ := CoreToFullSsa.programWith_function_at sized before
+    (List.mem_of_getElem? atSlot) (edit).selected_locations.1
+  have width := sized _ _ _ _ _ lowered
+  have inside : pc - (edit).referenceBase < rows.size := by omega
+  have cell := codeRead (pc - (edit).referenceBase) inside
+  rw [Nat.add_sub_cancel' start, Array.getElem?_eq_getElem inside] at cell
+  exact (Array.getElem?_eq_some_iff.mp cell).1
+
+include before in
+private theorem omitted_inside (m pc : Nat) (kept : keepPc m pc = false) : pc < (source.blocks m).size :=
+  omitted_inside_with policy atSlot CoreToFullSsa.referenceMember_sized
+    (member := CoreToFullSsa.referenceMember) before m pc kept
+
+include before in
+theorem keep_outside (m pc : Nat) (outside : (source.blocks m).size ≤ pc) : keepPc m pc = true :=
+  keep_outside_with policy atSlot (omitted_inside policy atSlot before) m pc outside
+
+include before in
+theorem strip_compact (after : CoreToFullSsa.program normalized
+      (PcLayout.exports place external) = some target) :
+    LowerRtReductionTrace.compact keepPc source = target :=
+  strip_compact_with policy atSlot CoreToFullSsa.referenceMember_sized
+    (member := CoreToFullSsa.referenceMember) before after
+    ((edit).reference_tables (strip_closures policy atSlot) before after)
+    (fun read kept => relocated_read policy atSlot before after read kept)
+    (omitted_inside policy atSlot before)
 
 end Linked
 
