@@ -261,15 +261,13 @@ impl Int {
             r
         }
     }
+    /// The nearest float, ties to even, rounded once as OTP's `big_to_double` does
+    /// (`erts/emulator/beam/big.c:2412-2529`); `None` when that is not finite (2^1024 or
+    /// more after rounding).
     pub fn to_f64(&self) -> Option<f64> {
-        let mut f = 0f64;
-        for &l in self.mag.iter().rev() {
-            f = f * 18446744073709551616.0 + l as f64;
-        }
-        if !f.is_finite() {
-            return None;
-        }
-        Some(if self.neg { -f } else { f })
+        use crate::float_round::{round, Width};
+        let f = f64::from_bits(round(self.neg, &self.mag, 0, Width::F64));
+        f.is_finite().then_some(f)
     }
     /// Truncates a finite float toward zero.
     pub fn from_f64_trunc(f: f64) -> Int {
@@ -1256,6 +1254,45 @@ pub fn from_twos_complement_le<A: TermAlloc + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `2^a + 2^b + ... + small`, negated when `neg`.
+    fn pow2_sum(exps: &[u64], small: u64, neg: bool) -> Int {
+        let mut n = Int::from_u128(u128::from(small), false);
+        for &e in exps {
+            n = n.add(&Int::from_u128(1, false).shl(e));
+        }
+        if neg {
+            n.negated()
+        } else {
+            n
+        }
+    }
+
+    /// Expected bits from OTP 29: `<<B:64>> = <<(float(N))/float>>` in `erl` (`badarg` where
+    /// `None`). `float/1` rounds the integer once, to nearest, ties to even.
+    #[test]
+    fn integer_to_float_rounds_once_to_nearest_even() {
+        let cases: &[(&str, Int, Option<u64>)] = &[
+            // 2^117 + 2^64 + 1: just above half an ulp (2^65), rounds up. Rounding each
+            // limb on its own lost the 2^64 + 1 and gave 2^117.
+            ("above half", pow2_sum(&[117, 64], 1, false), Some(0x4740000000000001)),
+            ("tie, even mantissa", pow2_sum(&[117, 64], 0, false), Some(0x4740000000000000)),
+            ("tie, odd mantissa", pow2_sum(&[117, 65, 64], 0, false), Some(0x4740000000000002)),
+            ("negative", pow2_sum(&[117, 64], 1, true), Some(0xc740000000000001)),
+            ("sticky bit in a far limb", pow2_sum(&[600, 547], 1, false), Some(0x6570000000000001)),
+            ("two limbs, tie, even", pow2_sum(&[64, 11], 0, false), Some(0x43f0000000000000)),
+            ("two limbs, tie, odd", pow2_sum(&[64, 12, 11], 0, false), Some(0x43f0000000000002)),
+            ("carry into the next power", Int::from_u128(1, false).shl(200).sub(&Int::from_i64(1)), Some(0x4c70000000000000)),
+            ("largest finite", Int::from_u128(1, false).shl(1024).sub(&Int::from_u128(1, false).shl(971)), Some(0x7fefffffffffffff)),
+            ("just below the carry to 2^1024", Int::from_u128(1, false).shl(1024).sub(&Int::from_u128(1, false).shl(970)).sub(&Int::from_i64(1)), Some(0x7fefffffffffffff)),
+            ("rounds to 2^1024", Int::from_u128(1, false).shl(1024).sub(&Int::from_u128(1, false).shl(970)), None),
+            ("rounds to -2^1024", Int::from_u128(1, false).shl(1024).sub(&Int::from_u128(1, false).shl(970)).negated(), None),
+            ("1025 bits", Int::from_u128(1, false).shl(1024), None),
+        ];
+        for (name, n, bits) in cases {
+            assert_eq!(n.to_f64().map(f64::to_bits), *bits, "{name}");
+        }
+    }
 
     #[test]
     fn limb_products_match_wide_arithmetic_at_split_boundaries() {

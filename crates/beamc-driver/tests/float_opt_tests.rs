@@ -730,6 +730,16 @@ fn t11c_float_trunc_e2e_matches_otp() {
     assert_matches_otp("float_trunc", &out);
 }
 
+/// `float` segments (binary64, binary32, binary16, both endiannesses) and `float/1` print
+/// exactly what OTP 29 prints: integers and floats rounded once, to nearest, ties to even;
+/// bignums through binary64 first; infinity past a narrower width's largest finite value;
+/// `badarg` only for an integer past the largest double.
+#[test]
+fn float_segments_round_as_otp() {
+    let out = run_fixture("float_seg", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("float_seg", &out);
+}
+
 /// Track 12A: every `band`/`bor`/`bxor`/`bnot`/`bsl`/`bsr` of the fixture is an inline
 /// `PrimOp::Bif` (no `CallBif` left), `mandelbrot`'s pixel packing (`Bits bsl 1`) and
 /// `fannkuchredux`'s `Index band 1` are inline too, and the program prints exactly what OTP 29
@@ -779,7 +789,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web", "float_seg"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }

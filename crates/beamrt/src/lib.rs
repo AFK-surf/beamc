@@ -47,6 +47,7 @@ mod erts_debug;
 pub mod ets;
 pub mod exports;
 pub mod float_fmt;
+mod float_round;
 pub mod gc;
 pub mod heap;
 #[cfg(not(target_arch = "wasm32"))]
