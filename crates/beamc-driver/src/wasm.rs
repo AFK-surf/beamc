@@ -122,6 +122,17 @@ pub fn compile_beams(
             "Wasm compilation requires a Wasm target".into(),
         ));
     }
+    if crate::pipeline::verify_encoded_enabled() {
+        // `verify_encoded` checks native code only: with the switch on, an unvalidated Wasm
+        // module is an error, never a successful build.
+        return Err(CompileError::new(
+            "verify",
+            format!(
+                "verify_encoded validates native targets only; {} has no encoding validator (drop --verify-encoded / BEAMC_VERIFY_ENCODED)",
+                options.target
+            ),
+        ));
+    }
     let fbip_path = fbip_stats_path(cache.is_some())?;
     let key = cache.map(|cache| (cache, object_key(raw, options, func_masks)));
     if let Some((cache, key)) = &key {

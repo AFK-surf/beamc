@@ -742,8 +742,8 @@ pub fn br(n: u8) -> u32 {
     0xD61F_0000 | (r(n) << 5)
 }
 
-const FIX_B26: u8 = 0;
-const FIX_B19: u8 = 1;
+pub(in crate::encode) const FIX_B26: u8 = 0;
+pub(in crate::encode) const FIX_B19: u8 = 1;
 
 /// A relocation requested by `emit_ops`, named by `encode_function` (symbol names are
 /// strings, which stay out of the verified per-op emitter).
@@ -1114,7 +1114,7 @@ pub fn emit_ops(
     }
 }
 
-fn emit_primitive_id(
+pub(in crate::encode) fn emit_primitive_id(
     e: &mut A64Emitter,
     fixups: &mut Vec<super::PrimFixup>,
     dst: u8,
@@ -1247,7 +1247,7 @@ fn encode_function(
     f: &PhysMachFunction,
     outline: bool,
     wide_prim_ids: bool,
-) -> Result<(FuncLayout, super::OutlineInfo), CompileError> {
+) -> Result<(FuncLayout, super::OutlineInfo, Vec<super::verify::Step>), CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.w(BRK0);
     }
@@ -1286,6 +1286,7 @@ fn encode_function(
     let ops = &f.ops;
     let tables = &f.jump_tables;
     let mut table_offsets = Vec::with_capacity(tables.len());
+    let mut steps: Vec<super::verify::Step> = Vec::new();
     let mut i = 0;
     while i < ops.len() {
         if !cold && i >= cold_start {
@@ -1303,6 +1304,7 @@ fn encode_function(
         let fp0 = st.fix_pos.len();
         let tbz0 = tbz_fixups.len();
 
+        let mut kind = super::verify::STEP_GROW;
         let mut consumed = if let MachOp::GrowStack { frame } = ops[i] {
             // The growth site marks the start of the outlined cold blocks.
             if !cold {
@@ -1315,6 +1317,7 @@ fn encode_function(
             a64_setup::emit_grow_stack(&mut p.e, &mut p.relocs, frame);
             1
         } else if let Some((local, nargs, safepoint, c)) = a64_setup::prim_site(&ops[i..]) {
+            kind = super::verify::STEP_A64_PRIM_SITE;
             if let Some(opcode) = f
                 .prims
                 .get(local as usize)
@@ -1335,9 +1338,11 @@ fn encode_function(
             }
             c
         } else if let MachOp::PrimDesc { dst, local } = ops[i] {
+            kind = super::verify::STEP_PRIM;
             emit_primitive_id(&mut p.e, &mut p.prim_fixups, dst, local, wide_prim_ids);
             1
         } else {
+            kind = super::verify::STEP_A64_SETUP;
             let mut setup = 0;
             if cold && i + 3 == ops.len() {
                 setup = a64_setup::emit_propagate(&mut p.e, &mut p.relocs, &ops[i..], f.saved_csr_mask);
@@ -1352,12 +1357,14 @@ fn encode_function(
                 );
             }
             if setup == 0 {
+                kind = super::verify::STEP_SITES;
                 copies.emit(&mut p.e, &mut p.relocs, ops, i)
             } else {
                 setup
             }
         };
         if consumed == 0 {
+            kind = super::verify::STEP_A64_PAIR;
             consumed = super::native::a64_pairs::emit_pair(
                 &mut p.e,
                 &mut st,
@@ -1367,6 +1374,7 @@ fn encode_function(
             );
         }
         if consumed == 0 {
+            kind = super::verify::STEP_OP;
             match ops[i] {
                 MachOp::Label(label)
                     if tables
@@ -1384,17 +1392,22 @@ fn encode_function(
                     if matches!(ops.get(i + 2), Some(MachOp::Trap)) {
                         consumed += 1;
                     }
+                    kind = super::verify::STEP_TABLE;
                 }
                 MachOp::CallRt { sym, safepoint } => {
                     let lowered = [super::native::runtime_call(sym, safepoint)];
                     emit_op(&mut p.e, &mut st, &lowered, 0, 0);
                     consumed = 1;
+                    kind = super::verify::STEP_RT;
                 }
                 _ => {
                     consumed = emit_op(&mut p.e, &mut st, ops, i, 0);
                 }
             }
         }
+        let mut step = super::verify::Step::new(i, consumed, kind, b0 - start);
+        step.aux = u8::from(outline) | (u8::from(wide_prim_ids) << 1);
+        steps.push(step);
 
         if track_outline {
             let b1 = p.e.pos();
@@ -1655,10 +1668,11 @@ fn encode_function(
             safepoint_pcs: st.sp_pcs,
         },
         outline_info,
+        steps,
     ))
 }
 
-fn emit_switch_table(
+pub(in crate::encode) fn emit_switch_table(
     e: &mut A64Emitter,
     relocs: &mut Vec<Relocation>,
     base: u8,
@@ -1683,6 +1697,25 @@ fn emit_jump_table(e: &mut A64Emitter, base: u8, size: usize) -> u32 {
     e.patch(adr_pos, adr(base, (start - adr_pos) as i32));
     e.buf.resize(start as usize + 4 * size, 0);
     start
+}
+
+/// Bytes and function-call fields of an entry stub (`kind`: 0 C-ABI wrapper, 1 x-entry,
+/// 2 `beamc_xret`) emitted on its own (for the verifier).
+pub(in crate::encode) fn expected_entry(fi: usize, f: &PhysMachFunction, kind: u8) -> (Vec<u8>, Vec<FuncFixup>) {
+    let mut p = Prog {
+        e: A64Emitter::new(),
+        relocs: Vec::new(),
+        func_fixups: Vec::new(),
+        prim_fixups: Vec::new(),
+    };
+    if kind == 0 {
+        encode_wrapper(&mut p, fi, f);
+    } else if kind == 1 {
+        encode_xentry(&mut p, fi, f);
+    } else {
+        encode_xret(&mut p);
+    }
+    (p.e.buf, p.func_fixups)
 }
 
 /// C-ABI entry wrapper (see `x86_64::encode_wrapper`); saves x19–x30, installs x26/x27/x28.
@@ -1776,6 +1809,17 @@ fn encode_xret(p: &mut Prog) -> (u32, u32) {
 }
 
 pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram, CompileError> {
+    match encode_witness(prog, target) {
+        Ok((out, _)) => Ok(out),
+        Err(e) => Err(e),
+    }
+}
+
+/// `encode` plus the untrusted witness for `verify::verify_encoded`.
+pub fn encode_witness(
+    prog: &PhysMachProgram,
+    target: Target,
+) -> Result<(CompiledProgram, super::EncodeWitness), CompileError> {
     let ctx = crate::encode::encode_context(prog)?;
     let mut codes = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
@@ -1783,7 +1827,8 @@ pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram,
         codes.push(crate::encode::encode_function_code(prog, &ctx, i, target)?);
         i += 1;
     }
-    super::assemble_program(prog, ctx, target, codes)
+    ctx.prims.patch(target, &mut codes)?;
+    assemble_code_witness(prog, target, codes, ctx.prims, true, None)
 }
 
 /// One function on its own (see `crate::encode::FuncCode`).
@@ -1812,7 +1857,7 @@ fn encode_body(
         func_fixups: Vec::new(),
         prim_fixups: Vec::new(),
     };
-    let (layout, outline_info) =
+    let (layout, outline_info, steps) =
         encode_function(&mut p, prog, fi, &prog.functions[fi], outline, wide_prim_ids)?;
     let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxAArch64, 4) as u8;
     Ok(FuncCode {
@@ -1825,6 +1870,7 @@ fn encode_body(
         meta: crate::encode::empty_meta(),
         align,
         outline: outline_info,
+        steps,
     })
 }
 
@@ -1876,7 +1922,23 @@ pub(super) fn assemble_code_with_entries(
     emit_cabi_wrappers: bool,
     needed_xentries: Option<&[bool]>,
 ) -> Result<CompiledProgram, CompileError> {
-    assemble_code_with_reach(
+    match assemble_code_witness(prog, target, codes, prims, emit_cabi_wrappers, needed_xentries) {
+        Ok((out, _)) => Ok(out),
+        Err(e) => Err(e),
+    }
+}
+
+/// Assemble and return the untrusted encoding witness for `verify`.
+pub(super) fn assemble_code_witness(
+    prog: &PhysMachProgram,
+    target: Target,
+    codes: Vec<FuncCode>,
+    prims: super::PrimTable,
+    emit_cabi_wrappers: bool,
+    needed_xentries: Option<&[bool]>,
+) -> Result<(CompiledProgram, super::EncodeWitness), CompileError> {
+    let witness_prims = prims.clone();
+    let (out, steps) = assemble_code_with_reach(
         prog,
         target,
         codes,
@@ -1884,7 +1946,8 @@ pub(super) fn assemble_code_with_entries(
         emit_cabi_wrappers,
         needed_xentries,
         branch_islands::BRANCH_REACH,
-    )
+    )?;
+    Ok((out, super::EncodeWitness { steps, prims: witness_prims }))
 }
 
 fn assemble_code_with_reach(
@@ -1895,7 +1958,7 @@ fn assemble_code_with_reach(
     emit_cabi_wrappers: bool,
     needed_xentries: Option<&[bool]>,
     max_outline_reach: u64,
-) -> Result<CompiledProgram, CompileError> {
+) -> Result<(CompiledProgram, Vec<Vec<super::verify::Step>>), CompileError> {
     let mut raw_text_bytes: u64 = 0;
     let mut i = 0;
     while i < codes.len() {
@@ -1949,6 +2012,9 @@ fn assemble_code_with_reach(
     }
 }
 
+/// An assembled program and its per-function encoding steps.
+type Assembled = (CompiledProgram, Vec<Vec<super::verify::Step>>);
+
 fn assemble_code_inner(
     prog: &PhysMachProgram,
     target: Target,
@@ -1958,13 +2024,17 @@ fn assemble_code_inner(
     needed_xentries: Option<&[bool]>,
     enable_outline: bool,
     max_outline_reach: u64,
-) -> Result<Result<CompiledProgram, super::PrimTable>, CompileError> {
+) -> Result<Result<Assembled, super::PrimTable>, CompileError> {
     let b = BRK0.to_le_bytes();
     let outlined = if enable_outline {
         super::native::a64_outline::outline_program(&mut codes)?
     } else {
         super::native::a64_outline::OutlinedPool::default()
     };
+    let mut steps = Vec::with_capacity(codes.len());
+    for code in &mut codes {
+        steps.push(core::mem::take(&mut code.steps));
+    }
     let text_order = super::compute_text_order(&codes, prog);
     let cold_calls = cold_pool::append(&mut codes, &text_order)?;
     let a = super::assemble_functions_ordered(codes, b, &text_order);
@@ -2057,23 +2127,26 @@ fn assemble_code_inner(
         xret.0 = islands.shifted(xret.0);
     }
     cold_pool::patch(&mut p.e, &islands, cold_calls)?;
-    Ok(Ok(finish_program(
-        prog,
-        prims,
-        target,
-        p.e.buf,
-        p.relocs,
-        &layouts[..prog.functions.len()],
-        &wrappers,
-        &xentries,
-        xret,
-        metas,
-    )?))
+    Ok(Ok((
+        finish_program(
+            prog,
+            prims,
+            target,
+            p.e.buf,
+            p.relocs,
+            &layouts[..prog.functions.len()],
+            &wrappers,
+            &xentries,
+            xret,
+            metas,
+        )?,
+        steps,
+    )))
 }
 
-mod branch_islands;
-mod cold_moves;
-mod cold_pool;
+pub(in crate::encode) mod branch_islands;
+pub(in crate::encode) mod cold_moves;
+pub(in crate::encode) mod cold_pool;
 
 #[cfg(test)]
 mod outline_tests {
@@ -2312,7 +2385,8 @@ mod outline_tests {
             None,
             branch_islands::BRANCH_REACH,
         )
-        .expect("assemble outlined");
+        .expect("assemble outlined")
+        .0;
 
         // With a tight direct-reach budget (32 B < stub offset), closed-loop verification must
         // reject the outlined layout and fall back to the exact un-outlined bytes.
@@ -2325,7 +2399,8 @@ mod outline_tests {
             None,
             32,
         )
-        .expect("assemble fallback");
+        .expect("assemble fallback")
+        .0;
 
         let unoutlined_prog = match assemble_code_inner(
             &prog,
@@ -2339,7 +2414,7 @@ mod outline_tests {
         )
         .expect("assemble unoutlined")
         {
-            Ok(prog) => prog,
+            Ok(prog) => prog.0,
             Err(_) => panic!("unoutlined must succeed"),
         };
 

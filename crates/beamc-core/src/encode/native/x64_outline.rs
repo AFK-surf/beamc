@@ -745,6 +745,14 @@ fn sort_cands_deterministic(codes: &[FuncCode], cands: &mut [CandInfo]) {
     });
 }
 
+fn sites_ranges(sites: &[Site]) -> Vec<(u32, u32, bool)> {
+    let mut out = Vec::with_capacity(sites.len());
+    for s in sites {
+        out.push((s.start, s.end, s.is_tail));
+    }
+    out
+}
+
 fn rewrite_function(
     fi: usize,
     code: &mut FuncCode,
@@ -778,6 +786,8 @@ fn rewrite_function(
         let idx = sites.partition_point(|s| s.end <= pc);
         pc - removed[idx]
     };
+
+    super::super::verify::mark_outlined(&mut code.steps, &sites_ranges(sites));
 
     // Build rewritten text.
     let old_text = &code.text;
@@ -944,6 +954,7 @@ mod tests {
             meta,
             align: 16,
             outline,
+            steps: Vec::new(),
         }
     }
 

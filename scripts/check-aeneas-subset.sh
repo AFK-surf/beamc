@@ -115,6 +115,13 @@ then
   fail "Found a known extraction regression in a Mach or BIF kernel"
 fi
 
+# 8. The post-encoding validator (`encode/verify*`) must stay extractable until it is extracted
+#    (V1.7c). `scripts/check-verify-extractable.sh` runs Charon + Aeneas where the toolchain is
+#    installed; this cheap guard rejects the constructs Aeneas cannot translate there.
+VERIFY_SRC=("$CORE_SRC/encode/verify.rs" "$CORE_SRC"/encode/verify/*.rs)
+if grep -nE '(starts_with|strip_prefix|is_some_and|is_none_or|sort_by|sort_unstable|split_once)\(|\.(iter|into_iter|map|filter|any|all|position|find)\(|\bfor [a-z_(), ]+ in |\|[a-z_&][a-z_&, ]*\| ' "${VERIFY_SRC[@]}" | grep -v '^[^:]*:[0-9]*:\s*//'; then
+  fail "Found iterator / closure / str-pattern code in encode/verify (not extractable; see scripts/check-verify-extractable.sh)"
+fi
 if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi

@@ -107,3 +107,8 @@ pub const FUN_HDR_SUBTAG: i32 = crate::abi::HDR_FUN as i32;
 /// (no non-tail BEAM calls) may omit its prologue `GrowStack` check, relying on the
 /// runtime's `STACK_GUARD` margin above `STACK_LOW_WATER`.
 pub const LEAF_MAX_FRAME_NO_GROW: u32 = 512;
+
+/// `NativeThunk::func_symbol` as an owned name (no `'static` borrow in extracted callers).
+pub(crate) fn thunk_symbol(func: u32) -> Option<alloc::string::String> {
+    NativeThunk::func_symbol(func).map(alloc::string::String::from)
+}

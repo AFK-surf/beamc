@@ -726,6 +726,12 @@ fn rewrite_function(
         pc - removed[idx]
     };
 
+    let mut ranges = Vec::with_capacity(sites.len());
+    for s in sites.iter() {
+        ranges.push((s.start, s.end, s.is_tail));
+    }
+    super::super::verify::mark_outlined(&mut code.steps, &ranges);
+
     let old_text = &code.text;
     let mut new_text = Vec::with_capacity(old_text.len() - total_removed as usize);
     let mut cursor = 0usize;
@@ -924,6 +930,7 @@ mod tests {
             meta,
             align: 16,
             outline,
+            steps: Vec::new(),
         }
     }
 

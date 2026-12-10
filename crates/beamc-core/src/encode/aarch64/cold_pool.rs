@@ -9,7 +9,7 @@ use crate::CompileError;
 use super::branch_islands::{BranchIslands, BRANCH_REACH, ISLAND_SPAN, VENEER_SIZE};
 use super::{bl, A64Emitter, RET};
 
-const PREFIX: &str = "$beamc.a64.frame.v1.";
+pub(in crate::encode) const PREFIX: &str = "$beamc.a64.frame.v1.";
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const GROUP_LIMIT: u64 = 64 * 1024 * 1024;
 // Each ordinary branch fixup can add at most one veneer and alignment padding.
@@ -86,6 +86,14 @@ fn hex(value: u8) -> Option<u8> {
         b'0'..=b'9' => Some(value - b'0'),
         b'a'..=b'f' => Some(value - b'a' + 10),
         _ => None,
+    }
+}
+
+/// The pool body `append` places for the call site `symbol` (for the verifier).
+pub(in crate::encode) fn expected_body(text: &mut Vec<u8>, symbol: &str) -> bool {
+    match symbol.strip_prefix(PREFIX) {
+        Some(key) => emit_body(text, key.as_bytes()).is_ok(),
+        None => false,
     }
 }
 
@@ -215,6 +223,7 @@ mod tests {
             meta: empty_meta(),
             align: 16,
             outline: crate::encode::OutlineInfo::default(),
+            steps: Vec::new(),
         }
     }
 

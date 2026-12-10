@@ -10,7 +10,7 @@ use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{AluOp, MachOp, RegInfo, RtSym, A64_CSR, A64_REGS, FPR_BASE, X86_CSR, X86_REGS};
 
-pub(super) const PREFIX: &str = "$beamc.s2.";
+pub(in crate::encode) const PREFIX: &str = "$beamc.s2.";
 const MAX_PACKED_MFA: u64 = 0xFFFF_FFFF_FFFF;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

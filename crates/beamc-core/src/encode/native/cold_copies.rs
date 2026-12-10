@@ -13,7 +13,7 @@ use super::super::{enc_err, patch_u32, x86_64::X86Emitter, PrimFixup, RelocKind,
 
 // This name is local to FuncCode. Resolving it here lets cached fragments
 // carry their copy sequence through the existing relocation representation.
-const PREFIX: &str = "$beamc.x86.cold_copy.v3.";
+pub(in crate::encode) const PREFIX: &str = "$beamc.x86.cold_copy.v3.";
 const CALL_BYTES: usize = 8;
 const MIN_INLINE_BYTES: usize = 8;
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -101,29 +101,31 @@ impl Tail {
     }
 }
 
-pub(in crate::encode) struct Sites<'a> {
+/// Owns its relocations (no borrowed field: the verifier passes it to extracted code).
+pub(in crate::encode) struct Sites {
     frame: u32,
     saved_csr_mask: u8,
     in_cold: bool,
     cold_start: usize,
     label_pos: Vec<usize>,
-    relocs: &'a mut Vec<Relocation>,
+    relocs: Vec<Relocation>,
 }
 
-impl<'a> Sites<'a> {
-    pub(in crate::encode) fn new(
-        frame: u32,
-        saved_csr_mask: u8,
-        relocs: &'a mut Vec<Relocation>,
-    ) -> Self {
+impl Sites {
+    pub(in crate::encode) fn new(frame: u32, saved_csr_mask: u8) -> Self {
         Self {
             frame,
             saved_csr_mask,
             in_cold: false,
             cold_start: usize::MAX,
             label_pos: Vec::new(),
-            relocs,
+            relocs: Vec::new(),
         }
+    }
+
+    /// Move the relocations emitted so far to `out`.
+    pub(in crate::encode) fn take_relocs(&mut self, out: &mut Vec<Relocation>) {
+        out.append(&mut self.relocs);
     }
 
     #[inline]
@@ -140,6 +142,12 @@ impl<'a> Sites<'a> {
         i: usize,
         prims: &[crate::ssa::PrimOp],
     ) -> usize {
+        self.sync(ops, i);
+        self.emit_synced(e, prim_fixups, sp_pcs, ops, i, prims)
+    }
+
+    /// Update the label index and the cold-section flag for a step starting at `i`.
+    pub(in crate::encode) fn sync(&mut self, ops: &[MachOp], i: usize) {
         if i == 0 {
             self.label_pos.clear();
             for (idx, op) in ops.iter().enumerate() {
@@ -160,6 +168,33 @@ impl<'a> Sites<'a> {
                 self.in_cold = true;
             }
         }
+    }
+
+    /// `emit` for the verifier: the relocations of the step are moved to `relocs`.
+    pub(in crate::encode) fn emit_checked(
+        &mut self,
+        e: &mut X86Emitter,
+        relocs: &mut Vec<Relocation>,
+        prim_fixups: &mut Vec<PrimFixup>,
+        sp_pcs: &mut [u32],
+        ops: &[MachOp],
+        i: usize,
+        prims: &[crate::ssa::PrimOp],
+    ) -> usize {
+        let n = self.emit(e, prim_fixups, sp_pcs, ops, i, prims);
+        relocs.append(&mut self.relocs);
+        n
+    }
+
+    fn emit_synced(
+        &mut self,
+        e: &mut X86Emitter,
+        prim_fixups: &mut Vec<PrimFixup>,
+        sp_pcs: &mut [u32],
+        ops: &[MachOp],
+        i: usize,
+        prims: &[crate::ssa::PrimOp],
+    ) -> usize {
         if self.in_cold {
             let copied = self.emit_copies(e, sp_pcs, ops, i);
             if copied != 0 {
@@ -180,7 +215,7 @@ impl<'a> Sites<'a> {
         }
         let setup = super::x64_setup::emit(
             e,
-            self.relocs,
+            &mut self.relocs,
             prim_fixups,
             sp_pcs,
             &ops[i..],
@@ -364,6 +399,23 @@ fn emit_copy_body(
     tail.emit(e, relocs)
 }
 
+/// The body `resolve` places for the shared stub `symbol` (for the verifier).
+pub(in crate::encode) fn expected_stub(
+    e: &mut X86Emitter,
+    relocs: &mut Vec<Relocation>,
+    symbol: &str,
+) -> bool {
+    let Some(key) = symbol.strip_prefix(PREFIX) else { return false };
+    let load = match key.as_bytes().first() {
+        Some(b'l') => true,
+        Some(b's') => false,
+        _ => return false,
+    };
+    let Some((tail, moves)) = Tail::read_key(&key.as_bytes()[1..]) else { return false };
+    let mut entries = Vec::new();
+    emit_copy_body(e, moves, load, tail, &mut entries, relocs).is_ok()
+}
+
 pub(in crate::encode) fn resolve(
     e: &mut X86Emitter,
     relocs: &mut Vec<Relocation>,
@@ -440,7 +492,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 4];
-        let mut sites = Sites::new(16, 0, &mut relocs);
+        let mut sites = Sites::new(16, 0);
         let gc = MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 };
         let yield_site = [CTX_ARG, MachOp::CallRt { sym: RtSym::Yield, safepoint: 3 }];
         // First GrowStack flips `in_cold` (and is outlined via x64_setup).
@@ -463,6 +515,7 @@ mod tests {
         }
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &yield_site, 0, &[]), 2);
         assert_eq!(pcs, [10, 15, 20, 25]);
+        sites.take_relocs(&mut relocs);
         resolve(&mut emitter, &mut relocs).unwrap();
         let text = &emitter.buf;
         let targets = pcs.map(|pc| call_target(text, pc));
@@ -477,10 +530,9 @@ mod tests {
     #[test]
     fn leaf_function_and_hot_bif_div_cold_boundaries() {
         let mut emitter = X86Emitter::new();
-        let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 2];
-        let mut sites = Sites::new(16, 0, &mut relocs);
+        let mut sites = Sites::new(16, 0);
         let ops = [
             MachOp::FrameEnter { frame: 16 },
             MachOp::Label(0),
@@ -513,7 +565,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 2];
-        let mut sites = Sites::new(16, 0, &mut relocs);
+        let mut sites = Sites::new(16, 0);
         let ops = [
             MachOp::GrowStack { frame: 16 },
             MachOp::Store { src: 0, base: X86_REGS.sp, off: 0 },
@@ -527,6 +579,7 @@ mod tests {
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0, &[]), 1);
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1, &[]), 4);
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 5, &[]), 3);
+        sites.take_relocs(&mut relocs);
         resolve(&mut emitter, &mut relocs).unwrap();
         assert!(call_target(&emitter.buf, pcs[1]) > call_target(&emitter.buf, pcs[0]));
         assert_eq!(relocs.len(), 2);
@@ -538,7 +591,7 @@ mod tests {
         let mut relocs = Vec::new();
         let mut prims = Vec::new();
         let mut pcs = [u32::MAX; 1];
-        let mut sites = Sites::new(16, 0, &mut relocs);
+        let mut sites = Sites::new(16, 0);
         let ops = [
             MachOp::GrowStack { frame: 16 },
             MachOp::Store { src: 1, base: X86_REGS.ctx, off: 0x70 },
@@ -549,6 +602,7 @@ mod tests {
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 0, &[]), 1);
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 1, &[]), 2);
         assert_eq!(sites.emit(&mut emitter, &mut prims, &mut pcs, &ops, 3, &[]), 2);
+        sites.take_relocs(&mut relocs);
         // Both runs canonicalize to the exact same cold_copy symbol.
         assert_eq!(relocs[1].symbol, relocs[2].symbol);
         resolve(&mut emitter, &mut relocs).unwrap();

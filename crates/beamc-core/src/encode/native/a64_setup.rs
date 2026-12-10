@@ -316,6 +316,20 @@ pub(in crate::encode) fn emit(
     count + site.consumed
 }
 
+/// The stub `resolve` places for the setup relocation `symbol`/`addend` (for the verifier).
+pub(in crate::encode) fn expected_stub(
+    e: &mut A64Emitter,
+    relocs: &mut Vec<Relocation>,
+    symbol: &str,
+    addend: i64,
+    prims: &super::super::PrimTable,
+) -> bool {
+    match Setup::decode_reloc(symbol, addend, true) {
+        Some((setup, saves)) => Saves(saves).emit(e).is_ok() && emit_stub(setup, e, relocs, prims).is_ok(),
+        None => false,
+    }
+}
+
 pub(in crate::encode) fn resolve(
     e: &mut A64Emitter,
     relocs: &mut Vec<Relocation>,

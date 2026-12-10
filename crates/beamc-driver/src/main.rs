@@ -27,7 +27,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64|wasm32-wasip1|wasm32-unknown-unknown] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [-V|--version] <module.beam>...
+[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
@@ -89,6 +89,8 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --pack-relative-relocs       use DT_RELR on Linux (requires linker and loader support;
                                default with the native ld.lld on a glibc >= 2.36 host)
   --no-pack-relative-relocs    never use DT_RELR (executables for glibc < 2.36)
+  --verify-encoded             validate the final code and tables with verify_encoded (V1b;
+                               off by default; also BEAMC_VERIFY_ENCODED=1)
   --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
                                BEAMC_THREADS=N caps the worker threads)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
@@ -215,6 +217,10 @@ fn main() {
             }
             "--timings" => {
                 timings.enabled = true;
+                i += 1;
+            }
+            "--verify-encoded" => {
+                beamc_driver::set_verify_encoded(true);
                 i += 1;
             }
             "--no-opt" => {
@@ -534,7 +540,9 @@ fn main() {
                 strip_exec_symbols,
                 bundle: &bundle.cache_salt(),
             });
-            let cached = cas.get_checked(&key);
+            // With `verify_encoded` on, a cached object is not reused (it was not validated in this
+            // build); it is still written below.
+            let cached = cas.get_checked(&key).filter(|_| !beamc_driver::verify_encoded_enabled());
             timings.mark("cas.pre_treeshake_lookup");
             if let Some(bytes) = cached {
                 if has_entry && !target.is_wasm() {
@@ -674,7 +682,10 @@ fn main() {
                     let program_key =
                         program_cache_key(&slices, core_target, emit_cabi_wrappers, &exe_salt);
                     let exe_key = beamc_driver::cas::build_key(b"exe-object", &[&program_key.0]);
-                    let cached = cas.get_checked(&exe_key);
+                    // Not reused with `verify_encoded` on (see the pre-tree-shake lookup).
+                    let cached = cas
+                        .get_checked(&exe_key)
+                        .filter(|_| !beamc_driver::verify_encoded_enabled());
                     timings.mark("cas.exe_object_lookup");
                     if let Some((&flag, bytes)) = cached.as_deref().and_then(<[u8]>::split_first) {
                         if let Some(pre) = predecoded.take() {

@@ -136,14 +136,40 @@ pub struct CompiledProgram {
     pub reflection_atoms: Vec<String>,
 }
 
+/// Encode `prog` and validate the final `.text` and its metadata against `prog`
+/// (`verify::verify_encoded`, fail-closed). It validates **unconditionally**: only the driver
+/// has the off-by-default switch. A caller pays the validator's cost (+13 % to +20 % of a cold
+/// 4-thread build at the time of writing); `encode_program_witness` is the unvalidated form.
 pub fn encode_program(
     prog: &PhysMachProgram,
     target: Target,
 ) -> Result<CompiledProgram, CompileError> {
-    match target {
-        Target::LinuxX86_64 => x86_64::encode(prog),
-        Target::LinuxAArch64 | Target::MacOSAArch64 => aarch64::encode(prog, target),
+    match encode_program_witness(prog, target) {
+        Ok((out, w)) => match verify::verify_encoded(prog, &out, &w) {
+            Ok(_) => Ok(out),
+            Err(e) => Err(e),
+        },
+        Err(e) => Err(e),
     }
+}
+
+/// Encode `prog` without validation, returning the untrusted witness for
+/// `verify::verify_encoded` (tests and mutation checks).
+pub fn encode_program_witness(
+    prog: &PhysMachProgram,
+    target: Target,
+) -> Result<(CompiledProgram, EncodeWitness), CompileError> {
+    match target {
+        Target::LinuxX86_64 => x86_64::encode_witness(prog),
+        Target::LinuxAArch64 | Target::MacOSAArch64 => aarch64::encode_witness(prog, target),
+    }
+}
+
+/// How the encoder grouped each function's Mach ops (untrusted; see `verify`).
+#[derive(Clone)]
+pub struct EncodeWitness {
+    pub steps: Vec<Vec<verify::Step>>,
+    prims: PrimTable,
 }
 
 /// Straight-line outlineable instruction run inside a function's `text` (x86-64).
@@ -211,6 +237,8 @@ pub struct FuncCode {
     pub align: u8,
     /// Per-function outlining metadata (x86-64 and AArch64).
     pub outline: OutlineInfo,
+    /// Untrusted encoding witness for `verify`: how the encoder grouped the Mach ops.
+    pub steps: Vec<verify::Step>,
 }
 
 /// A function's symbol and its StackMap / Pcln entries (pcs relative to the function's
@@ -1961,6 +1989,7 @@ use core::mem::{offset_of, size_of};
 
 mod literals;
 mod native;
+pub mod verify;
 mod pcln;
 mod prim_table;
 mod stackmaps;
@@ -2008,7 +2037,10 @@ fn table_uses_flags(program: &CompiledProgram, symbol: &str, flags: u32) -> bool
 }
 
 mod entries;
-pub use entries::{assemble_program_with_options, AssemblyOptions};
+pub use entries::{
+    assemble_program_with_options, assemble_program_with_options_witness, unverified_functions,
+    AssemblyOptions,
+};
 
 #[cfg(test)]
 mod align_tests {
@@ -2216,6 +2248,7 @@ mod align_tests {
                 has_hot_loop: has_loop,
                 hot_fixup_count: hot_fx,
             },
+            steps: Vec::new(),
         };
         // f0 calls f3 on hot edge and f1 on cold edge; f2 has hot loop; f1 is cold.
         let codes = alloc::vec![

@@ -358,3 +358,59 @@ pub(in crate::encode) fn collect_hot_protected_funcs(codes: &[FuncCode]) -> Vec<
     }
     protect_hot
 }
+
+/// Kind of the shared-stub symbol `symbol` for `verify`: `0` none, `1` x86-64 frame copy,
+/// `2` cold setup, `3` switch helper, `4` AArch64 frame-move pool body, `5` x86-64 bare
+/// `Yield`/`GcAlloc` tail (a frame copy without moves).
+pub(in crate::encode) fn stub_kind(symbol: &str) -> u8 {
+    if let Some(key) = symbol.strip_prefix(cold_copies::PREFIX) {
+        let k = key.as_bytes();
+        let bare = (k.len() == 2 && k[1] == b'y') || (k.len() == 10 && k[1] == b'g');
+        if k.first() == Some(&b's') && bare { 5 } else { 1 }
+    } else if symbol.starts_with(setup::PREFIX) {
+        2
+    } else if symbol.starts_with(switch_stubs::PREFIX) {
+        3
+    } else if symbol.starts_with(super::aarch64::cold_pool::PREFIX) {
+        4
+    } else {
+        0
+    }
+}
+
+/// The body assembly places for the x86-64 shared stub `symbol` (for `verify`).
+pub(in crate::encode) fn expected_x64_stub(
+    e: &mut super::x86_64::X86Emitter,
+    relocs: &mut Vec<Relocation>,
+    symbol: &str,
+    addend: i64,
+    prims: &super::PrimTable,
+) -> bool {
+    match stub_kind(symbol) {
+        1 | 5 => cold_copies::expected_stub(e, relocs, symbol),
+        2 => x64_setup::expected_stub(e, relocs, symbol, addend, prims),
+        3 => switch_stubs::expected_x64_helper(e, symbol),
+        _ => false,
+    }
+}
+
+/// The body assembly places for the AArch64 shared stub `symbol` (for `verify`).
+pub(in crate::encode) fn expected_a64_stub(
+    e: &mut super::aarch64::A64Emitter,
+    relocs: &mut Vec<Relocation>,
+    symbol: &str,
+    addend: i64,
+    prims: &super::PrimTable,
+) -> bool {
+    match stub_kind(symbol) {
+        2 => a64_setup::expected_stub(e, relocs, symbol, addend, prims),
+        3 => switch_stubs::expected_a64_helper(e, symbol),
+        4 => super::aarch64::cold_pool::expected_body(&mut e.buf, symbol),
+        _ => false,
+    }
+}
+
+/// `find_cold_start` of AArch64 ops (for `verify`).
+pub(in crate::encode) fn a64_cold_start(ops: &[crate::mach::MachOp]) -> usize {
+    crate::mach::find_cold_start(ops, crate::mach::A64_REGS.rets[0], false)
+}
