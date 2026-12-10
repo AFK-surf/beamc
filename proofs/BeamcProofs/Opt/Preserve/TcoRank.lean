@@ -199,14 +199,14 @@ theorem tco_posCert (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original
       simp only [hins, List.getElem_append_left (show k < pre.length by omega)]
     rw [e2]; exact hpre k hk (by omega)
   have hglen : blk.instrs.val.length = pre.length +
-      (tailExtra edit.original.id ch (edit.original.blocks.val[b]'hbn).term).length := by
+      (tailExtra edit.original.id edit.fits ch (edit.original.blocks.val[b]'hbn).term).length := by
     simp only [hins, List.length_append]; rfl
   -- instructions after the input's are the appended charge
   have hextra : ∀ k (hk : k < blk.instrs.val.length), pre.length ≤ k →
-      blk.instrs.val[k]'hk ∈ tailExtra edit.original.id ch (edit.original.blocks.val[b]'hbn).term := by
+      blk.instrs.val[k]'hk ∈ tailExtra edit.original.id edit.fits ch (edit.original.blocks.val[b]'hbn).term := by
     intro k hk hpk
     have e2 : blk.instrs.val[k]'hk =
-        (tailExtra edit.original.id ch (edit.original.blocks.val[b]'hbn).term)[k - pre.length]'(by omega) := by
+        (tailExtra edit.original.id edit.fits ch (edit.original.blocks.val[b]'hbn).term)[k - pre.length]'(by omega) := by
       simp only [hins, List.getElem_append_right hpk]; rfl
     rw [e2]; exact List.getElem_mem _
   -- no-edge input instructions are unchanged
@@ -240,7 +240,7 @@ theorem tco_posCert (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original
       · rw [hchargeEdge _ hkc0] at hfe; cases hfe
   -- every other kept block
   refine ⟨s.filterMap (fun t => edit.map.deref.val[t.val]?) ++
-      (if selfTail edit.original.id (edit.original.blocks.val[b]'hbn).term && ch then [edit.header] else []),
+      (if selfTail edit.original.id edit.fits (edit.original.blocks.val[b]'hbn).term && ch then [edit.header] else []),
     ⟨first, by omega, fun hr => ?_, fun i hi hif t' he' => ?_, fun heq t' ht' => ?_⟩, ordOf _ (fun t' ht' _ => ?_)⟩
   · -- the charge at `first`
     by_cases hf : first < (edit.original.blocks.val[b]'hbn).instrs.val.length
@@ -257,13 +257,13 @@ theorem tco_posCert (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original
     · have := tailExtra_edge (hextra i hi (by omega))
       rw [this] at he'; cases he'
   · -- terminator targets when nothing charges
-    have hext : tailExtra edit.original.id ch (edit.original.blocks.val[b]'hbn).term = [] := by
-      have : (tailExtra edit.original.id ch (edit.original.blocks.val[b]'hbn).term).length = 0 := by omega
+    have hext : tailExtra edit.original.id edit.fits ch (edit.original.blocks.val[b]'hbn).term = [] := by
+      have : (tailExtra edit.original.id edit.fits ch (edit.original.blocks.val[b]'hbn).term).length = 0 := by omega
       exact List.length_eq_zero_iff.mp this
     have hfeq : first = (edit.original.blocks.val[b]'hbn).instrs.val.length := by omega
-    rcases hterm with ⟨args, hft, hgt⟩ | ⟨hns, hrun⟩
-    · have hst : selfTail edit.original.id (edit.original.blocks.val[b]'hbn).term = true := by
-        rw [hft]; simp [selfTail]
+    rcases hterm with ⟨args, hft, hfit, hgt⟩ | ⟨hns, hrun⟩
+    · have hst : selfTail edit.original.id edit.fits (edit.original.blocks.val[b]'hbn).term = true := by
+        rw [hft]; simp [selfTail, hfit]
       have hcht : ch = true := by
         by_contra hne
         have hcf : ch = false := by simpa using hne
@@ -298,8 +298,7 @@ theorem tco_posCert (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original
 
 /-- **The structural half of `opt.tco.tco` preserving `VerifiedFacts`.** -/
 theorem tco_shape (edit : TcoConcreteEdit p q fi) (h : VerifiedFacts edit.original)
-    (rows : RowsFit edit.original.blocks.val) (size : SizeOK edit.rewritten)
-    (fits : SelfTailsFit edit.original) :
+    (rows : RowsFit edit.original.blocks.val) (size : SizeOK edit.rewritten) :
     StructOK edit.rewritten ∧ edit.rewritten.blocks.val.length < 2 ^ 32 ∧
       (∃ pos, PosCert edit.rewritten pos) ∧ RowsFit edit.rewritten.blocks.val ∧
       (∃ G', ssa.verify.build_segments edit.rewritten = ok G') ∧
@@ -314,7 +313,7 @@ theorem tco_shape (edit : TcoConcreteEdit p q fi) (h : VerifiedFacts edit.origin
   have h0 : 0 < edit.original.blocks.val.length := h.struct.1.1
   obtain ⟨G, defs, runF, hcol, _, _⟩ := h.dom
   have small := build_segments_small runF
-  refine ⟨tco_struct edit h.struct fits, hlt32, ?_, rowsG, ?_, ?_⟩
+  refine ⟨tco_struct edit h.struct, hlt32, ?_, rowsG, ?_, ?_⟩
   · obtain ⟨pos, hp⟩ := h.reds
     exact ⟨_, tco_posCert edit h.struct hp (by omega)⟩
   · refine build_segments_exists rowsG hnbG htotG (fun j hj => ?_) slistG
@@ -329,7 +328,7 @@ theorem tco_shape (edit : TcoConcreteEdit p q fi) (h : VerifiedFacts edit.origin
       generalize tcoInv edit.original.blocks.val.length j = b at e hbn
       subst e
       obtain ⟨_, -, -, -, hterm⟩ := tco_block edit hbn
-      rcases hterm with ⟨args, _, hgt⟩ | ⟨_, hrun⟩
+      rcases hterm with ⟨args, _, _, hgt⟩ | ⟨_, hrun⟩
       · rw [hgt]; simp only [termTargets, List.length_singleton]
         have : 4294967295 ≤ Usize.max := by scalar_tac
         omega

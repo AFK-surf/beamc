@@ -68,11 +68,12 @@ theorem tco_body_term_step {World : Type} (runtime : Runtime World)
     (hstack : List.Forall₂ env.TcoContRel s.stack t.stack)
     (hproc : SameProcess s.process t.process) :
     TcoStepResult runtime env s t := by
-  by_cases hself : ∃ args, origBlk.term = .TailCallDirect edit.original.id args
-  · obtain ⟨args, htm⟩ := hself
+  by_cases hself : ∃ args, origBlk.term = .TailCallDirect edit.original.id args ∧
+      edit.fits args = true
+  · obtain ⟨args, htm, hfit⟩ := hself
     cases hch : edit.charges with
     | false =>
-      exact env.tco_charge_step runtime hb hrelB hrewB htm hch hsPt htPt hregs hhS hhT hcS hcT hstack hproc
+      exact env.tco_charge_step runtime hb hrelB hrewB htm hfit hch hsPt htPt hregs hhS hhT hcS hcT hstack hproc
     | true =>
       have hrelB' : edit.relocated.blocks.val[if b = 0 then edit.original.blocks.val.length else b]? = some relBlk := hrelB
       obtain ⟨relB', hrelB'', _, hrelILen, _, hrelT⟩ := edit.blockRel b origBlk hb
@@ -82,23 +83,25 @@ theorem tco_body_term_step {World : Type} (runtime : Runtime World)
       have hrelTm : relBlk.term = .TailCallDirect edit.original.id args := by
         rw [htm] at hrelT; simp [opt.ir.term_remap_blocks] at hrelT; exact hrelT.symm
       unfold TailRewrite at htr
-      simp only [hrelTm, ↓reduceIte, hch, List.append_nil] at htr
+      simp only [hrelTm, hfit, and_self, ↓reduceIte, hch, List.append_nil] at htr
       have hrewILen : rewBlk.instrs.val.length = origBlk.instrs.val.length := by
         rw [htr.2.2.2.2, hrelILen]
-      exact env.tco_tail_step runtime hb hrelB hrewB htm hsPt (by rw [hrewILen]; exact htPt)
+      exact env.tco_tail_step runtime hb hrelB hrewB htm hfit hsPt (by rw [hrewILen]; exact htPt)
         hregs hhS hhT hcS hcT hstack hproc
-  · have hnotSelf : ∀ args, origBlk.term ≠ .TailCallDirect edit.original.id args := fun args h => hself ⟨args, h⟩
+  · have hnotSelf : ∀ args, origBlk.term = .TailCallDirect edit.original.id args →
+        ¬ edit.fits args = true := fun args h hf => hself ⟨args, h, hf⟩
     have hrelB' : edit.relocated.blocks.val[if b = 0 then edit.original.blocks.val.length else b]? = some relBlk := hrelB
     obtain ⟨relB', hrelB'', _, hrelILen, _, hrelT⟩ := edit.blockRel b origBlk hb
     cases Option.some.inj (hrelB'.symm.trans hrelB'')
     obtain ⟨_, rewB', hrewB', htr⟩ := edit.blockRewrite (env.targetBlock b) relBlk hrelB
     cases Option.some.inj (hrewB.symm.trans hrewB')
-    have hrelNotSelf : ∀ args, relBlk.term ≠ .TailCallDirect edit.original.id args := by
-      intro args hrelEq
+    have hrelNotSelf : ∀ args, relBlk.term = .TailCallDirect edit.original.id args →
+        ¬ edit.fits args = true := by
+      intro args hrelEq hfit
       cases hbt : origBlk.term with
       | TailCallDirect callee _ =>
         rw [hbt] at hrelT; simp [opt.ir.term_remap_blocks] at hrelT
-        rw [← hrelT] at hrelEq; cases hrelEq; exact hnotSelf args hbt
+        rw [← hrelT] at hrelEq; cases hrelEq; exact hnotSelf args hbt hfit
       | Jump _ _ =>
         rw [hbt] at hrelT; unfold opt.ir.term_remap_blocks at hrelT
         simp only [lift, bind_ok] at hrelT
@@ -123,8 +126,9 @@ theorem tco_body_term_step {World : Type} (runtime : Runtime World)
       unfold TailRewrite at htr
       split at htr
       · rename_i callee args hrelTm
-        by_cases heq : callee = edit.original.id
-        · exact absurd (heq ▸ hrelTm) (hrelNotSelf args)
+        by_cases heq : callee = edit.original.id ∧
+            edit.fits args = true
+        · exact absurd heq.2 (hrelNotSelf args (heq.1 ▸ hrelTm))
         · simp only [heq, ↓reduceIte] at htr; exact htr.2
       · exact htr.2
     have hrewILen : rewBlk.instrs.val.length = origBlk.instrs.val.length := by rw [hrewEqRel]; exact hrelILen
@@ -452,7 +456,7 @@ theorem tco_step_site {World : Type} (runtime : Runtime World)
     · have hposEq : pos = origBlk.instrs.val.length := by omega
       subst hposEq
       exact env.tco_body_term_step runtime hb hrelB hrewB hsPt htPt hregs hhS hhT hcS hcT hstack hproc
-  | bodyAfterCharge b origBlk relBlk rewBlk args hb hrelB hrewB htm hch hsPt htPt hregs hhS hhT hcS hcT =>
+  | bodyAfterCharge b origBlk relBlk rewBlk args hb hrelB hrewB htm hfit hch hsPt htPt hregs hhS hhT hcS hcT =>
     have hrelB' : edit.relocated.blocks.val[if b = 0 then edit.original.blocks.val.length else b]? = some relBlk := hrelB
     obtain ⟨relB', hrelB'', _, hrelILen, _, hrelT⟩ := edit.blockRel b origBlk hb
     cases Option.some.inj (hrelB'.symm.trans hrelB'')
@@ -461,10 +465,10 @@ theorem tco_step_site {World : Type} (runtime : Runtime World)
     have hrelTm : relBlk.term = .TailCallDirect edit.original.id args := by
       rw [htm] at hrelT; simp [opt.ir.term_remap_blocks] at hrelT; exact hrelT.symm
     unfold TailRewrite at htr
-    simp only [hrelTm, ↓reduceIte, hch] at htr
+    simp only [hrelTm, hfit, and_self, ↓reduceIte, hch] at htr
     have hrewILen : rewBlk.instrs.val.length = origBlk.instrs.val.length + 1 := by
       simp only [htr.2.2.2.2, Bool.false_eq_true, ↓reduceIte, List.length_append, List.length_singleton, hrelILen]
-    exact env.tco_tail_step runtime hb hrelB hrewB htm hsPt (by rw [hrewILen]; exact htPt)
+    exact env.tco_tail_step runtime hb hrelB hrewB htm hfit hsPt (by rw [hrewILen]; exact htPt)
       hregs hhS hhT hcS hcT hstack hproc
   | ext hmod hok hpc hregs hhS hhT hcS hcT =>
     exact env.tco_ext_step runtime hmod hok hpc hregs hhS hhT hcS hcT hstack hproc

@@ -120,7 +120,7 @@ theorem witnessConst42_tco_run (fx : opt.facts.Facts) :
     rw [loop.eq_1]
     simp only [opt.tco.tco_loop0.body, w42_fn0, w42_blocks_len, w42_blk0,
       UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.zero_lt_one, ↓reduceIte,
-      witnessConst42Block, opt.tco.is_self_tail, Bool.false_or, usize_zero_add_one, bind_ok]
+      witnessConst42Block, opt.tco.is_fitting_self_tail, Bool.false_or, usize_zero_add_one, bind_ok]
     rw [loop.eq_1]
     simp only [UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
   unfold opt.tco.tco

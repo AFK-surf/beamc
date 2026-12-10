@@ -75,6 +75,7 @@ theorem tco_backedge_step (runtime : Runtime World) (target : Program)
     {values : List FullVal} (localEntry : ssa.FuncId → Option Nat)
     (blockAt : output.relocated.blocks.val[index]? = some old)
     (selfTail : old.term = .TailCallDirect output.original.id args)
+    (fits : headerFits output.relocated.blocks output.relocated.val_types output.header args = true)
     {header : ssa.SsaBlock}
     (headerAt : output.rewritten.blocks.val[output.header.val]? = some header)
     (arity : header.params.val.length = args.val.length)
@@ -86,7 +87,7 @@ theorem tco_backedge_step (runtime : Runtime World) (target : Program)
       (state.withRegs (((header.params.val.map (slot entry)).zip values).foldl
         (fun regs (dest, value) => regs.write dest value) state.frame.regs))
       (blockPc output.rewritten base output.header.val) := by
-  obtain ⟨out, rewrittenAt, jumpTerm, _⟩ := output.tail_charge blockAt selfTail
+  obtain ⟨out, rewrittenAt, jumpTerm, _⟩ := output.tail_charge blockAt selfTail fits
   exact translated_jump_step runtime target state localEntry headerAt arity evaluated
     (by simpa only [rewrittenAt, Option.bind_some, jumpTerm] using placed)
 
@@ -183,6 +184,7 @@ theorem tco_tail_steps (runtime : Runtime World) (source target : Program)
     (sourceRead : sourceArgs.mapM (Operand.read s.frame.regs) = some values)
     (blockAt : output.relocated.blocks.val[index]? = some old)
     (selfTail : old.term = .TailCallDirect output.original.id args)
+    (fits : headerFits output.relocated.blocks output.relocated.val_types output.header args = true)
     (headerAt : output.rewritten.blocks.val[output.header.val]? = some header)
     (arity : header.params.val.length = args.val.length)
     (targetRead : (args.val.map (operand entry)).mapM (Operand.read t.frame.regs) = some values)
@@ -204,7 +206,7 @@ theorem tco_tail_steps (runtime : Runtime World) (source target : Program)
   have oldStep : step runtime source s = callLocal runtime s sourcePc values .tail := by
     simp only [step, sourceCode, exec, execTerm, sourceRead]
   rw [oldStep, tco_backedge_step runtime target t output localEntry
-    blockAt selfTail headerAt arity targetRead targetCode]
+    blockAt selfTail fits headerAt arity targetRead targetCode]
   obtain ⟨st, tt, sn, tn, hSource, hTarget, erasedSource, erasedTarget, related⟩ :=
     tail_call_and_jump runtime s t sourcePc (blockPc output.rewritten base output.header.val)
       values (((header.params.val.map (slot entry)).zip values).foldl

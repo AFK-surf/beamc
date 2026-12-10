@@ -14,7 +14,7 @@ namespace BeamcProofs.Opt.Extracted.TcoConcrete
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok loop_ind add1_ok vidx_ok push_ok)
 open BeamcProofs.Opt.Escape (vidx_mut_ok)
-open BeamcProofs.Opt.Extracted (TailRewrite tco_rewrite_blocks EntryCharges entry_charges_all_edges_sound)
+open BeamcProofs.Opt.Extracted (TailRewrite tco_rewrite_blocks tco_fits_loop headerFits EntryCharges entry_charges_all_edges_sound)
 
 private theorem vec_eq {α : Type} {a b : alloc.vec.Vec α} (h : a.val = b.val) : a = b := by
   apply alloc.vec.Vec.ext; exact h
@@ -443,9 +443,14 @@ structure TcoConcreteEdit (p q : ssa.SsaProgram) (fi : Usize) where
         ∃ oi ri, origBlk.instrs.val[k]? = some oi ∧ relBlk.instrs.val[k]? = some ri ∧
           opt.ir.instr_remap_blocks oi map.deref = ok ri) ∧
       opt.ir.term_remap_blocks origBlk.term map.deref = ok relBlk.term
+  /-- The guard of `rewrite_tail`: a self tail call is rewritten iff its arguments fit the
+  header's parameters. -/
+  fits : alloc.vec.Vec ssa.ValId → Bool
+  fitsEq : fits = headerFits relocated.blocks relocated.val_types header
+  vtEq : rewritten.val_types = relocated.val_types
   blockRewrite : ∀ (j : Nat) (relBlk : ssa.SsaBlock), relocated.blocks.val[j]? = some relBlk →
     ∃ cnt rewBlk, rewritten.blocks.val[j]? = some rewBlk ∧
-      TailRewrite relBlk original.id header charges cnt rewBlk
+      TailRewrite relBlk original.id header charges fits cnt rewBlk
   /-- The relocated old entry takes id `n`; every other block keeps its id. -/
   relIds : ∀ (b : Nat) (origBlk relBlk : ssa.SsaBlock), original.blocks.val[b]? = some origBlk →
     relocated.blocks.val[if b = 0 then original.blocks.val.length else b]? = some relBlk →
@@ -505,52 +510,27 @@ theorem tco_concrete_output {p q : ssa.SsaProgram} {fi : Usize}
     rw [bind_eq_ok] at h; obtain ⟨charges, hcharges, h⟩ := h
     rw [val_ids_clone, bind_ok] at h
     rw [bind_eq_ok] at h; obtain ⟨⟨header, relocated⟩, hloc, h⟩ := h
-    change Std.bind (opt.tco.tco_loop2 src.id 0#usize relocated charges header 0#u32) _ = ok (count, q, fx') at h
+    change Std.bind (opt.tco.tco_loop2 src.id 0#usize relocated.blocks relocated.val_types header
+      (alloc.vec.Vec.with_capacity Bool relocated.blocks.len)) _ = ok (count, q, fx') at h
     rw [bind_eq_ok] at h
-    obtain ⟨⟨id, m, fn, ar, conv, pt, rt, blocks, types, n⟩, htail, h⟩ := h
-    let final : ssa.SsaFunction := ⟨id, m, fn, ar, conv, pt, rt, blocks, types⟩
+    obtain ⟨fv, hfvRun, h⟩ := h
+    rw [bind_eq_ok] at h
+    obtain ⟨⟨blocks, n⟩, htail, h⟩ := h
+    let final : ssa.SsaFunction := { relocated with blocks := blocks }
     have hqVal : q = { p with functions := grown.set fi final } :=
       (congrArg (fun r : U32 × ssa.SsaProgram × opt.facts.Facts => r.2.1) (Result.ok_injective h)).symm
     have hqEq : q = { p with functions := p.functions.set fi final } := by
       rw [hqVal]; congr 1; apply vec_eq
       rw [hgrownEq, alloc.vec.Vec.set_val_eq, alloc.vec.Vec.set_val_eq, alloc.vec.Vec.set_val_eq, List.set_set]
-    have hpieces := tco_rewrite_blocks _ _ _ _ _ _ _ _ _ _ _ _ _ _ htail
-    have htailMeta : id = relocated.id ∧ m = relocated.mod_atom ∧ fn = relocated.fun_atom ∧
-        ar = relocated.arity ∧ conv = relocated.conv ∧ pt = relocated.param_types ∧
-        rt = relocated.ret_types ∧ types = relocated.val_types := by
-      unfold opt.tco.tco_loop2 at htail
-      refine loop_ind _ (fun (k, cur, _) => cur.blocks.val.length - k.val)
-        (fun (_, cur, _) => cur.id = relocated.id ∧ cur.mod_atom = relocated.mod_atom ∧
-          cur.fun_atom = relocated.fun_atom ∧ cur.arity = relocated.arity ∧
-          cur.conv = relocated.conv ∧ cur.param_types = relocated.param_types ∧
-          cur.ret_types = relocated.ret_types ∧ cur.val_types = relocated.val_types)
-        (fun (id', m', fn', ar', conv', pt', rt', _, types', _) =>
-          id' = relocated.id ∧ m' = relocated.mod_atom ∧ fn' = relocated.fun_atom ∧
-          ar' = relocated.arity ∧ conv' = relocated.conv ∧ pt' = relocated.param_types ∧
-          rt' = relocated.ret_types ∧ types' = relocated.val_types)
-        ?_ _ _ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ htail
-      rintro ⟨k, cur, cnt⟩ hinv
-      constructor
-      · intro out hdone
-        simp only [opt.tco.tco_loop2.body] at hdone
-        split at hdone
-        · simp [bind_eq_ok] at hdone
-        · simp only [Result.ok.injEq, ControlFlow.done.injEq] at hdone; subst out; exact hinv
-      · intro next hn
-        simp only [opt.tco.tco_loop2.body] at hn
-        split at hn
-        · rename_i hlt
-          rw [bind_eq_ok] at hn; obtain ⟨⟨blk, put⟩, hr, hn⟩ := hn
-          obtain ⟨hkl, _, rfl⟩ := vidx_mut_ok _ _ _ _ hr
-          change Std.bind (opt.tco.rewrite_tail _ _ _ _) _ = _ at hn
-          rw [bind_eq_ok] at hn; obtain ⟨⟨_, _⟩, _, hn⟩ := hn
-          change Std.bind (_ + _) _ = _ at hn
-          rw [bind_eq_ok] at hn; obtain ⟨_, _, hn⟩ := hn
-          rw [bind_eq_ok] at hn; obtain ⟨k1, hk1, hn⟩ := hn
-          have hk1v := add1_ok _ _ hk1
-          simp only [Result.ok.injEq, ControlFlow.cont.injEq] at hn; subst next
-          exact ⟨hinv, by simp [alloc.vec.Vec.set_val_eq]; omega⟩
-        · simp at hn
+    have hfits := tco_fits_loop _ _ _ _ _ _ hfvRun
+    have hpieces := tco_rewrite_blocks src.id header charges
+      (headerFits relocated.blocks relocated.val_types header) relocated.blocks fv hfits.2 _ _ htail
+    have htailMeta : relocated.id = relocated.id ∧ relocated.mod_atom = relocated.mod_atom ∧
+        relocated.fun_atom = relocated.fun_atom ∧
+        relocated.arity = relocated.arity ∧ relocated.conv = relocated.conv ∧
+        relocated.param_types = relocated.param_types ∧
+        relocated.ret_types = relocated.ret_types ∧ relocated.val_types = relocated.val_types :=
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     have hloc' := hloc
     unfold opt.rewrite.prepend_entry at hloc'
     simp only [lift, bind_ok] at hloc'
@@ -624,6 +604,9 @@ theorem tco_concrete_output {p q : ssa.SsaProgram} {fi : Usize}
           rw [hrelBlocks, hv2Val, List.getElem?_append_left (by simp [alloc.vec.Vec.set_val_eq]; exact hbLt),
             alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (by simp; omega)]
           exact hvAt,
+      fits := headerFits relocated.blocks relocated.val_types header,
+      fitsEq := rfl,
+      vtEq := rfl,
       blockRewrite := hpieces.2
       relIds := fun b origBlk relBlk hbAt hrelAt => by
         obtain ⟨relBlk', hvAt, hrelId, _⟩ := hvSpec.2 b origBlk (by simpa [hblocksEq] using hbAt)

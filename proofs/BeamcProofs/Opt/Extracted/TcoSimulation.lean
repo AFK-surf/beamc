@@ -84,6 +84,7 @@ structure TailSite (source target : Program) {p q : ssa.SsaProgram} {fi : Std.Us
   sourceRead : sourceArgs.mapM (Operand.read s.frame.regs) = some values
   blockAt : output.relocated.blocks.val[index]? = some old
   selfTail : old.term = .TailCallDirect output.original.id args
+  fits : headerFits output.relocated.blocks output.relocated.val_types output.header args = true
   headerAt : output.rewritten.blocks.val[output.header.val]? = some header
   arity : header.params.val.length = args.val.length
   targetRead : (args.val.map (operand entry)).mapM (Operand.read t.frame.regs) = some values
@@ -108,12 +109,12 @@ theorem tail_match (runtime : Runtime World) {source target : Program}
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
   rcases site with ⟨index, old, originalEntry, header, args, sourceArgs, values, sourcePc,
-    base, entry, localEntry, sourceCode, sourceRead, blockAt, selfTail, headerAt, arity, targetRead,
+    base, entry, localEntry, sourceCode, sourceRead, blockAt, selfTail, fits, headerAt, arity, targetRead,
     targetCode, bound, entryAt, distinct, argumentArity, points, slots⟩
   obtain ⟨st, tt, sn, tn, oldStep, newStep, observations, oldStack, newStack,
     oldFrame, newFrame, oldProcess, newProcess⟩ :=
     tco_tail_steps runtime source target s t output localEntry sourceCode sourceRead blockAt
-      selfTail headerAt arity targetRead targetCode
+      selfTail fits headerAt arity targetRead targetCode
   rw [newStep]
   refine ⟨st, sn, ?_, observations, ?_⟩
   · simpa only [List.append_nil] using Steps.next oldStep (.refl sn)

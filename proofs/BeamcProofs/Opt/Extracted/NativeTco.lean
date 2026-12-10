@@ -12,13 +12,14 @@ theorem tail_rewrite_schedule {p q : ssa.SsaProgram} {fi : Usize}
     (output : TcoOutput p q fi) {index : Nat} {original : ssa.SsaBlock}
     {args : alloc.vec.Vec ssa.ValId}
     (row : output.relocated.blocks.val[index]? = some original)
-    (tail : original.term = .TailCallDirect output.original.id args) :
+    (tail : original.term = .TailCallDirect output.original.id args)
+    (fits : headerFits output.relocated.blocks output.relocated.val_types output.header args = true) :
     ∃ rewritten, output.rewritten.blocks.val[index]? = some rewritten ∧
       rewritten.term = .Jump output.header args ∧
       rewritten.instrs.val = original.instrs.val ++
         (if output.charges then [] else [.RedsCheck 1#u32]) := by
   obtain ⟨_, rewritten, placed, rewrite⟩ := output.blockRewrite index original row
-  simp only [TailRewrite, tail, ↓reduceIte] at rewrite
+  simp only [TailRewrite, tail, fits, and_self, ↓reduceIte] at rewrite
   exact ⟨rewritten, placed, rewrite.2.2.2⟩
 
 /-- Source correspondence for a newly inserted charge before the rewritten
@@ -33,6 +34,7 @@ structure ChargeSite (target : Program) {p q : ssa.SsaProgram} {fi : Usize}
   link : Link
   row : output.relocated.blocks.val[index]? = some original
   tail : original.term = .TailCallDirect output.original.id args
+  fits : headerFits output.relocated.blocks output.relocated.val_types output.header args = true
   inserted : output.charges = false
   pc : t.frame.point.pc = blockPc output.rewritten base index + original.instrs.val.length
   placed : codeAt target t = (output.rewritten.blocks.val[index]?.bind fun b =>
@@ -48,7 +50,7 @@ theorem tail_charge_match (runtime : Runtime World) (source : Program) {target :
     {layout : Relocation} {s t : State World}
     (related : StateAgreement layout s t) (site : ChargeSite target output layout s t) :
     MatchStep (step runtime source) (StateAgreement layout) s (step runtime target t) := by
-  obtain ⟨rewritten, rewrittenAt, _, body⟩ := tail_rewrite_schedule output site.row site.tail
+  obtain ⟨rewritten, rewrittenAt, _, body⟩ := tail_rewrite_schedule output site.row site.tail site.fits
   have index : rewritten.instrs.val[site.original.instrs.val.length]? =
       some (.RedsCheck 1#u32) := by
     rw [body, site.inserted]
