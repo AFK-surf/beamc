@@ -39,7 +39,7 @@ sub-obligation each goes to:
 * the certificates `Cert.WellFormed` and each `*RowOk`: hand-written mirrors of
   `mach_verify::linear` (`VERIFY-LINEAR-ROWS`).
 -/
-import BeamcProofs.Sim.MachRel
+import BeamcProofs.Sim.F0.Det
 import BeamcProofs.Sim.MachToIsa.SpillReadWrite
 
 open Aeneas Aeneas.Std
@@ -50,11 +50,14 @@ open beamc_core BeamcProofs.Spec MachEv
 
 variable {W : Type}
 
-/-- A finite `MachEv` run and its trace. -/
+/-- A finite **determined** `MachEv` run and its trace: each step is the only step from its
+state (`Det`), so the run is the only way on from its start. Runtime calls and `FrameEnter` are
+not determined; the template lemmas state them for every post-state, between runs. -/
 inductive Run (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) :
     MachEv.State W → Trace → MachEv.State W → Prop where
   | refl (s : MachEv.State W) : Run arch abi prog tbl runtime s [] s
   | step {s tr s' tr' s''} : MachEvStep arch abi prog tbl runtime s tr s' →
+      Det arch abi prog tbl runtime s tr s' →
       Run arch abi prog tbl runtime s' tr' s'' → Run arch abi prog tbl runtime s (tr ++ tr') s''
 
 namespace Run
@@ -66,11 +69,12 @@ theorem trans {s tr s' tr' s''} (a : Run arch abi prog tbl runtime s tr s')
     Run arch abi prog tbl runtime s (tr ++ tr') s'' := by
   induction a with
   | refl => simpa using b
-  | step e _ ih => rw [List.append_assoc]; exact .step e (ih b)
+  | step e d _ ih => rw [List.append_assoc]; exact .step e d (ih b)
 
-theorem single {s tr s'} (e : MachEvStep arch abi prog tbl runtime s tr s') :
+theorem single {s tr s'} (e : MachEvStep arch abi prog tbl runtime s tr s')
+    (d : Det arch abi prog tbl runtime s tr s') :
     Run arch abi prog tbl runtime s tr s' := by
-  simpa using Run.step e (.refl s')
+  simpa using Run.step e d (.refl s')
 
 end Run
 
@@ -638,7 +642,7 @@ view are kept, every untouched word is kept, and every certified location's fina
 initial word of its backward source. -/
 theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {ops : List mach.MachOp} {lim : Nat}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) :
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog) :
     ∀ (moves : List mach.MachOp) (s : MachEv.State W), s.outcome = .running →
       prog.funcs[s.func]? = some ops →
       (∀ i (h : i < moves.length), ops[s.m.pc + i]? = some moves[i]) →
@@ -669,7 +673,7 @@ theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     have env' : MoveEnv arch abi prog s1 lim :=
       env.with (keep1 _ spP) (keep1 _ ctxP) (keep1 _ heapP)
     obtain ⟨m', run', pc', envm', keep', view', untouched', words'⟩ :=
-      moves_run archOk abiOk hv rest s1 running hops
+      moves_run archOk abiOk hv pok rest s1 running hops
         (fun i h => by
           have := laid (i + 1) (by simp; omega)
           rw [List.getElem_cons_succ] at this
@@ -678,7 +682,7 @@ theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
           exact this)
         (fun o h => ok o (List.mem_cons_of_mem _ h)) env'
     refine ⟨m', ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · simpa using Run.step e1 run'
+    · simpa using Run.step e1 (step_local' pok running hops (moveEff_step okOp at0)) run'
     · rw [pc', show s1.m.pc = s.m.pc + 1 from pc1]; simp; omega
     · rw [envm']; exact env1
     · intro r hr; rw [keep' r hr]; exact keep1 r hr

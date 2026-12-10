@@ -134,7 +134,7 @@ theorem reds_next {runtime : Runtime W} (code : Program)
 
 /-- **`reds_check`, elided.** -/
 theorem reds_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
@@ -152,7 +152,7 @@ theorem reds_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   subst fc'
   obtain rfl : k = s.m.pc := Option.some.inj (ok.start.symm.trans hop)
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running ok.funcs
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running ok.funcs
       ok.laid ok.movesOk (machRel_moveEnv rel)
   obtain ⟨tr, t', step, htr, hpoint, hrel⟩ :=
     reds_next (runtime := runtime) code archOk abiOk fits rel hfc top row elided.2
@@ -176,7 +176,7 @@ moves and the decrement, then either falls through the `Jcc Le` and the rejoin l
 row's boundary, where `MachRel` holds, or takes it to the cold label (`RedsCold`; the cold
 fragment is `RedsCold.lean`). -/
 theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
@@ -202,11 +202,13 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   subst fc'
   obtain rfl : k = s.m.pc := Option.some.inj (ok.start.symm.trans hop)
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running ok.funcs
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running ok.funcs
       ok.laid ok.movesOk (machRel_moveEnv rel)
   let m2 := (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).adv
   have eSub : MachEvStep arch abi prog tbl runtime { s with m := m1 } [] { s with m := m2 } :=
     .localOp rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds)
+  have deSub : Det arch abi prog tbl runtime { s with m := m1 } [] { s with m := m2 } :=
+    step_local' (s := { s with m := m1 }) pok rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds)
   have regs2 : ∀ r, r ≠ reds.val → m2.regs r = m1.regs r := by
     intro r hr
     show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).regs r = _
@@ -232,8 +234,14 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     have eJcc : MachEvStep arch abi prog tbl runtime { s with m := m2 } [] { s with m := m3 } :=
       .localOp rel.running ok.funcs
         (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond)
+    have deJcc : Det arch abi prog tbl runtime { s with m := m2 } [] { s with m := m3 } :=
+      step_local' (s := { s with m := m2 }) pok rel.running ok.funcs
+        (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond)
     have eLabel : MachEvStep arch abi prog tbl runtime { s with m := m3 } [] { s with m := m4 } :=
       .localOp rel.running ok.funcs
+        (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback))
+    have deLabel : Det arch abi prog tbl runtime { s with m := m3 } [] { s with m := m4 } :=
+      step_local' (s := { s with m := m3 }) pok rel.running ok.funcs
         (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback))
     obtain ⟨tr', t'', step', htr', hpoint', hrel⟩ :=
       reds_next (runtime := runtime) code archOk abiOk fits rel hfc top row locs
@@ -241,14 +249,16 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         (fun r hr e => notPinned (e ▸ hr)) mem2 env2
         (by show _ = some (m2.pc + 1 + 1); rw [pc2, pc1]; exact hnext)
     refine ⟨tr', t'', step', htr', hpoint', .inl ⟨_, ?_, hrel⟩⟩
-    have := run1.trans ((Run.single eSub).trans ((Run.single eJcc).trans (Run.single eLabel)))
+    have := run1.trans ((Run.single eSub deSub).trans ((Run.single eJcc deJcc).trans (Run.single eLabel deLabel)))
     simpa only [List.nil_append] using this
   | true =>
     rw [hb] at hcond
     have eJcc : MachEvStep arch abi prog tbl runtime { s with m := m2 } [] { s with m := m2.goto kc } :=
       .localOp rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold)
+    have deJcc : Det arch abi prog tbl runtime { s with m := m2 } [] { s with m := m2.goto kc } :=
+      step_local' (s := { s with m := m2 }) pok rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold)
     refine ⟨tr, t', step, htr, hpoint, .inr ⟨m2.goto kc, ?_, rfl, ?_⟩⟩
-    · have := run1.trans ((Run.single eSub).trans (Run.single eJcc))
+    · have := run1.trans ((Run.single eSub deSub).trans (Run.single eJcc deJcc))
       simpa only [List.nil_append] using this
     · have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
       have spP : arch.spReg ∈ pinned arch := by simp [pinned]

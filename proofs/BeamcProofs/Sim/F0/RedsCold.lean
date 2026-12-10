@@ -142,7 +142,7 @@ the rejoin label, after which `MachRel` holds with the source's `RedsCheck` step
 theorem reds_cold (runtime : Runtime W) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {cost : Nat}
@@ -176,11 +176,13 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   -- The cold label and the moves before the call.
   have eLab : MachEvStep arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
     .localOp rel.running hops (.label (by rw [hkc]; exact hlc))
+  have deLab : Det arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
+    step_local' (s := { s with m := mc }) pok rel.running hops (.label (by rw [hkc]; exact hlc))
   have envL : MoveEnv arch abi prog ({ s with m := mc.adv } : MachEv.State W)
       (ctxWord abi s .heapLimit).toNat :=
     envS.with (cold.pinned _ spP) (cold.pinned _ ctxP) (cold.pinned _ heapP)
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv cm1
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm1
       ({ s with m := mc.adv } : MachEv.State W) rel.running hops
       (by intro i h; show ops[mc.pc + 1 + i]? = _; rw [hkc]; exact laid1 i h) ok1 envL
   have pin1 : ∀ r ∈ pinned arch, m1.regs r = s.m.regs r := fun r hr => by
@@ -204,7 +206,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have siteOk : CallSiteOk arch abi prog (tbl.row (.rt .Yield)) (.rt .Yield) sc :=
     machRel_callSiteOk rel parity (pin1 _ spP) (pin1 _ ctxP) (by rw [pcC]; exact hcc)
       (by intro fr h; rw [top] at h; cases h)
-  refine ⟨sc, by simpa only [List.nil_append] using (Run.single eLab).trans run1, callee, siteOk, ?_⟩
+  refine ⟨sc, by simpa only [List.nil_append] using (Run.single eLab deLab).trans run1, callee, siteOk, ?_⟩
   intro trY sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
@@ -232,7 +234,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       stackYoung := sepY.2.1
       ctxw := sepY.2.2 }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv cm2 sy cr.running
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm2 sy cr.running
       (by rw [funcY]; exact hops)
       (by intro i h; rw [cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact laid2 i h)
       (by rw [funcY]; exact ok2) envY
@@ -242,8 +244,14 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     .localOp cr.running (by rw [funcY]; exact hops)
       (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
         hgl)
+  have deJ : Det arch abi prog tbl runtime { sy with m := m2 } [] { sy with m := m2.goto p } :=
+    step_local' (s := { sy with m := m2 }) pok cr.running (by rw [funcY]; exact hops)
+      (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
+        hgl)
   have eB : MachEvStep arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
     .localOp cr.running (by rw [funcY]; exact hops) (.label hback)
+  have deB : Det arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
+    step_local' (s := { sy with m := m2.goto p }) pok cr.running (by rw [funcY]; exact hops) (.label hback)
   have eta : ({ sy with m := m3 } : MachEv.State W) = { s with m := m3, proc := sy.proc } :=
     state_eta funcY (by rw [cr.frames]) (by rw [cr.running]; exact rel.running.symm) cr.stackTop
       cr.stackLo cr.entered
@@ -282,7 +290,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   obtain ⟨ra, hra, raAbove, raBelow, raAl⟩ :=
     raLoc_slot (bootSp := bootSp) archOk fits rel top ok.raFrame
   have runF : Run arch abi prog tbl runtime sy [] { sy with m := m3 } := by
-    simpa only [List.nil_append] using run2.trans ((Run.single eJ).trans (Run.single eB))
+    simpa only [List.nil_append] using run2.trans ((Run.single eJ deJ).trans (Run.single eB deB))
   refine ⟨{ sy with m := m3 }, runF, ?_⟩
   rw [eta]
   apply machRel_rebuild rel top hfc

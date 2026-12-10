@@ -89,7 +89,7 @@ denote. -/
 theorem raise_top (runtime : Runtime W) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
@@ -130,7 +130,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
   have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pre s rel.running hops laidPre
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok pre s rel.running hops laidPre
       preOk (machRel_moveEnv rel)
   let sc : MachEv.State W := { s with m := m1 }
   have callAt : prog.opAt s.func m1.pc = some (.CallRt .Raise sym) :=
@@ -188,7 +188,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   have laidR : ∀ i (h : i < post.length), ops[sr.m.pc + i]? = some post[i] := by
     intro i h; rw [quiet.pc, show sc.m.pc = m1.pc from rfl, pc1]; exact laidPost i h
   obtain ⟨m2, run2, pc2, -, keep2, view2, untouched2, words2⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv post sr quiet.running hopsR laidR
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok post sr quiet.running hopsR laidR
       (by rw [funcR]; exact postOk) envR
   -- The frame exit and the return.
   have eta : ({ sr with m := m2 } : MachEv.State W) = { s with m := m2, proc := sr.proc } :=
@@ -257,7 +257,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   have outE : se.outcome = .returned theNonValue := by
     show MachEv.Outcome.returned (m3.regs arch.retReg) = _; rw [ret3]
   have run := (run2.trans (by rw [eta]; exact run3 : Run arch abi prog tbl runtime
-    { sr with m := m2 } [] u3)).trans (Run.single eRet)
+    { sr with m := m2 } [] u3)).trans (Run.single eRet (step_retTop rel.running (opAt_of hops (by show ops[m3.pc]? = _; rw [pc3]; exact hret)) top))
   refine ⟨se, by simpa only [List.nil_append] using run, outE, pendE, by rw [classE]; exact hw0,
     by rw [classE]; exact hcls, by rw [reasonE, viewE]; exact reprR, ?_⟩
   intro st trace
