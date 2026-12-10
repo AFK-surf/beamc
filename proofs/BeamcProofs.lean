@@ -19,6 +19,7 @@ import BeamcProofs.EncodeX86.Emitter
 import BeamcProofs.EncodeX86.Complete
 import BeamcProofs.EncodeX86.Float
 import BeamcProofs.EncodePatch
+import BeamcProofs.EncodeVerify
 import BeamcProofs.Opt.NothrowSound
 import BeamcProofs.Opt.FactsSound
 import BeamcProofs.Opt.FactsCheckSound
