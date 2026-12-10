@@ -2662,7 +2662,7 @@ pub(crate) fn process_flag_shared(p: &mut Process, flag: Eterm, value: Eterm) ->
 }
 fn b_register(p: &mut Process, a: &[Eterm]) -> BifResult {
     let _ = p;
-    if scheduler::register_name(a[0], a[1]) {
+    if crate::stdio::register(a[0], a[1]) {
         Ok(Eterm::TRUE)
     } else {
         Err(Exc::badarg())

@@ -1,4 +1,4 @@
-//! Group leaders and the native `user` I/O server (`standard_io`).
+//! Group leaders and the native `user` (`standard_io`) and `standard_error` I/O servers.
 //!
 //! Every process has a group leader (`erlang:group_leader/0,2`), inherited on spawn. The
 //! default one is `user`, a lazily started runtime *system* process (it never keeps a
@@ -14,6 +14,22 @@
 //!   -> stdin, read by an `{fd, 0, 1}` port (its reader thread blocks, no scheduler does);
 //!   `eof` at end of input; list mode by default, binaries after `setopts([binary])`;
 //! * `{setopts, Opts}`, `getopts`, `{requests, Rs}`; anything else `{error, request}`.
+//!
+//! `standard_error` is a second instance of the same server, so `io:format(standard_error,
+//! ...)` works without kernel's `standard_error` module, as `user` works without `user_drv`.
+//! Like OTP's, it writes `put_chars` to fd 2, keeps `getopts`/`setopts`, and answers any other
+//! request, input included, with `{error, {request, Request}}`.
+//!
+//! Unlike `user`, which starts on the first lookup of a group leader, `standard_error` is
+//! started and registered when the program is initialized, before any of its code runs: it is
+//! found by name, and a name lookup that started a server would race with every other first
+//! lookup. It is a system process (it never keeps an executable alive).
+//!
+//! The name belongs to the program once the program registers it (kernel's `standard_error`
+//! server does, from `register/2`): the program's process takes the name over in one step
+//! (`scheduler::register_name_over`). The runtime's server keeps running without a name and
+//! answers whatever is still sent to its pid, so no write in flight is lost. As in OTP,
+//! nothing answers under the name after the program's own server ends.
 
 use crate::bif::{self, BifResult, Exc};
 use crate::heap;
@@ -27,14 +43,38 @@ use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 static USER: OnceLock<Eterm> = OnceLock::new();
+/// The runtime's `standard_error` server, set before the program's code runs.
+static STANDARD_ERROR: OnceLock<Eterm> = OnceLock::new();
 
 /// The `user` I/O server (started on first use).
 pub fn user_pid() -> Eterm {
     *USER.get_or_init(|| {
-        let pid = scheduler::spawn_user_io();
+        let pid = scheduler::spawn_user_io(UserIo::new());
         scheduler::register_name(crate::atom!("user"), pid);
         pid
     })
+}
+
+/// Starts and registers the runtime's `standard_error` server. Called once, while the program
+/// is initialized and before any of its code runs.
+pub(crate) fn start_standard_error() {
+    STANDARD_ERROR.get_or_init(|| {
+        let pid = scheduler::spawn_user_io(UserIo::standard_error());
+        scheduler::register_name(crate::atom!("standard_error"), pid);
+        pid
+    });
+}
+
+/// `register(Name, Who)` from the program. For `standard_error`, `Who` takes the name over
+/// from the runtime's server in one step under the registry lock: the name is never
+/// unregistered in between, and a `Who` that cannot take a name leaves it as it was. The
+/// runtime's server keeps running without the name.
+pub(crate) fn register(name: Eterm, who: Eterm) -> bool {
+    let runtime = STANDARD_ERROR
+        .get()
+        .copied()
+        .filter(|&pid| name == crate::atom!("standard_error") && pid != who);
+    scheduler::register_name_over(name, who, runtime)
 }
 
 /// The group leader of `p` (`user` unless set).
@@ -107,6 +147,8 @@ pub fn printable_range(_: &mut Process, _: &[Eterm]) -> BifResult {
 /// are in `Process::roots` or the published x registers.
 #[doc(hidden)]
 pub struct UserIo {
+    /// `standard_error`: output on fd 2, no input.
+    stderr: bool,
     binary: bool,
     unicode: bool,
     /// Unconsumed input is `inbuf[inpos..]`. Drop the consumed prefix once per read.
@@ -155,6 +197,7 @@ enum Action {
 impl UserIo {
     pub(crate) fn new() -> Self {
         Self {
+            stderr: false,
             binary: false,
             unicode: true,
             inbuf: Vec::new(),
@@ -163,6 +206,14 @@ impl UserIo {
             stdin: None,
             reply_base: 0,
             continuation: Continuation::Idle,
+        }
+    }
+
+    pub(crate) fn standard_error() -> Self {
+        Self {
+            stderr: true,
+            eof: true,
+            ..Self::new()
         }
     }
 
@@ -291,6 +342,11 @@ impl UserIo {
     }
 
     fn request(&mut self, p: &mut Process, req: Eterm) -> Result<Eterm, Action> {
+        if self.stderr {
+            if let Some(reply) = standard_error_reply(p, req) {
+                return Ok(reply);
+            }
+        }
         if !req.is_tuple() {
             return Ok(if req == crate::atom!("getopts") {
                 self.getopts(p)
@@ -299,9 +355,11 @@ impl UserIo {
             });
         }
         Ok(match req.tuple_elems() {
-            [tag, enc, chars] if *tag == crate::atom!("put_chars") => put_chars(p, *enc, *chars),
+            [tag, enc, chars] if *tag == crate::atom!("put_chars") => {
+                put_chars(p, *enc, *chars, self.stderr)
+            }
             [tag, chars] if *tag == crate::atom!("put_chars") => {
-                put_chars(p, crate::atom!("latin1"), *chars)
+                put_chars(p, crate::atom!("latin1"), *chars, self.stderr)
             }
             [tag, enc, m, f, args] if *tag == crate::atom!("put_chars") => {
                 if let Some(action) = self.format(p, *enc, *m, *f, *args) {
@@ -375,7 +433,7 @@ impl UserIo {
 
     fn format_result(&self, p: &mut Process, encoding: Eterm, result: Option<Eterm>) -> Eterm {
         match result {
-            Some(chars) => put_chars(p, encoding, chars),
+            Some(chars) => put_chars(p, encoding, chars, self.stderr),
             None => error(p, "put_chars"),
         }
     }
@@ -634,14 +692,42 @@ fn output_bytes(enc: Eterm, chars: Eterm) -> Option<Vec<u8>> {
     }
 }
 
-fn put_chars(p: &mut Process, enc: Eterm, chars: Eterm) -> Eterm {
+fn put_chars(p: &mut Process, enc: Eterm, chars: Eterm, stderr: bool) -> Eterm {
     match output_bytes(enc, chars) {
         Some(b) => {
-            write_stdout(&b);
+            if stderr {
+                let _ = crate::sys::fd::write_fd_all(2, &b);
+            } else {
+                write_stdout(&b);
+            }
             crate::atom!("ok")
         }
         None => error(p, "put_chars"),
     }
+}
+
+/// `standard_error` answers what OTP's does not support, input included, with
+/// `{error, {request, Request}}`; `None` for the requests it shares with `user`.
+fn standard_error_reply(p: &mut Process, req: Eterm) -> Option<Eterm> {
+    let shared = if req.is_tuple() {
+        match req.tuple_elems() {
+            [tag, ..] => [
+                crate::atom!("put_chars"),
+                crate::atom!("setopts"),
+                crate::atom!("getopts"),
+                crate::atom!("requests"),
+            ]
+            .contains(tag),
+            [] => false,
+        }
+    } else {
+        req == crate::atom!("getopts")
+    };
+    if shared {
+        return None;
+    }
+    let reason = heap::make_tuple(p, &[crate::atom!("request"), req]);
+    Some(heap::make_tuple(p, &[crate::atom!("error"), reason]))
 }
 
 /// Writes to fd 1 (unbuffered, ordered with fd ports and display_string).
@@ -680,6 +766,50 @@ fn take_chars(buf: &[u8], n: usize, unicode: bool) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::scheduler::{spawn_and_wait, SpawnOpts};
+
+    /// Lookups racing with the program's `register(standard_error, Who)` always find a
+    /// holder: the runtime's server until the hand-over, the program's process after it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn standard_error_is_never_unregistered_while_the_program_takes_it() {
+        use std::sync::atomic::AtomicBool;
+        scheduler::runtime();
+        start_standard_error();
+        let name = crate::atom!("standard_error");
+        let runtime = scheduler::whereis(name).expect("registered at start");
+        let own = scheduler::spawn_rust(
+            |p| {
+                let _ = p.receive_any(None);
+            },
+            SpawnOpts::default(),
+            None,
+        );
+        let done = AtomicBool::new(false);
+        let missed = std::thread::scope(|s| {
+            let readers: Vec<_> = (0..4)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut missed = 0;
+                        while !done.load(Ordering::Acquire) {
+                            missed += usize::from(scheduler::whereis(name).is_none());
+                        }
+                        missed
+                    })
+                })
+                .collect();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(register(name, own));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            done.store(true, Ordering::Release);
+            readers.into_iter().map(|r| r.join().unwrap()).sum::<usize>()
+        });
+        assert_eq!(missed, 0);
+        assert_eq!(scheduler::whereis(name), Some(own));
+        assert_ne!(own, runtime);
+        // Not the program's process: refused, and the name stays where it is.
+        assert!(!register(name, runtime));
+        assert_eq!(scheduler::whereis(name), Some(own));
+    }
 
     #[test]
     fn nested_io_requests_use_rooted_cursors() {

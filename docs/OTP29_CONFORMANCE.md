@@ -147,6 +147,20 @@ For an `error` or a `throw`, the runtime also sends the `Error in process ~p wit
 
 Programs linked with `--keep-boot` run OTP's own `init`, which applies the same rule. A module whose on-load function needs a dynamic NIF library therefore stops a Wasm program from starting, and a native one when the library is not found. stdlib's `zstd` is such a module: its `on_load() -> ok = erlang:load_nif("zstd", zstd).` raises `badmatch`, so the program ends with `{on_load_function_failed,zstd,{{badmatch,{error,{load_failed,…}}},[…]}}`. It is kept when `raw_file_io_inflate` or `raw_file_io_deflate` from kernel is linked. Leave `zstd.beam` out of the input (the suites above do), or leave out those two kernel modules.
 
+## Runtime-provided I/O servers
+
+A program built without kernel still gets two I/O servers from `beamrt` (`crates/beamrt/src/stdio.rs`). They are a deliberate deviation, so that OTP's unmodified `io` module works: on a real BEAM without kernel there is no process behind either name. Both are system processes. Like every live process, they appear in `erlang:processes/0` once started, and they never keep an executable alive.
+
+| Name | Started | Writes | Without kernel on a real BEAM |
+| --- | --- | --- | --- |
+| `user` (`standard_io`) | On the first lookup of a process's group leader. OTP-boot programs set their own group leaders, so it does not start there. | fd 1; reads fd 0 | No `user` process |
+| `standard_error` | When the program is initialized, before any of its code runs. It is found by name, and starting it on a name lookup would race with concurrent first lookups. | fd 2; input requests answer `{error, {request, Request}}` | No `standard_error` process |
+
+`registered/0` therefore lists `standard_error` from the start. The name belongs to the program once the program registers it, as kernel's `standard_error:server/0` does with `register(standard_error, self())`:
+- The program's process takes the name over in one step.
+- The runtime's server keeps running without a name, an idle system process, and answers whatever is still sent to its pid, so no write in flight is lost. In a program that boots kernel, `processes/0` therefore lists it next to kernel's server.
+- As in OTP, nothing answers under the name after the program's own server ends.
+
 ## OTP BIF dispatch coverage
 
 The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime BIF registry, up from 331/556 (59.5%) on `c19ba2e5` and 528/556 (95.0%) on `e4f61d9b`. The compiler lowers `erlang:apply/2` and `erlang:apply/3` through the apply primitives. Including those two entries gives **556/556 (100.0%)** dispatch coverage for the inventory in `beamc_core::ssa::bifs::BIFS`. The suite results above measure semantic behavior separately.

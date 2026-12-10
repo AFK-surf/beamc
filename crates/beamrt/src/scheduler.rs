@@ -653,21 +653,34 @@ pub(crate) fn no_aux_work_threads(_: &mut Process, _: &[Eterm]) -> crate::bif::B
 
 /// `register(Name, PidOrPort)`; false if the name is taken or the process already has one.
 pub fn register_name(name: Eterm, who: Eterm) -> bool {
+    register_name_over(name, who, None)
+}
+
+/// `register(Name, Who)` that may also take the name over from `current`, its holder.
+/// Decided and done under one hold of the registry lock, so no other scheduler sees the
+/// name unregistered while it changes hands.
+///
+/// The previous holder keeps its `Process::name`: it is that process's to change, and its
+/// exit unregisters the name only while it still holds it (`unregister_name_of`);
+/// `process_info(Pid, registered_name)` reads the registry.
+pub(crate) fn register_name_over(name: Eterm, who: Eterm, current: Option<Eterm>) -> bool {
     if !name.is_atom() || name == crate::atom!("undefined") {
         return false;
     }
     let mut n = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
-    if n.contains_key(&name.atom_id()) || n.values().any(|v| *v == who) {
+    let holder = n.get(&name.atom_id()).copied();
+    if (holder.is_some() && holder != current) || n.values().any(|v| *v == who) {
         return false;
     }
     if who.is_local_pid() {
-        match lookup(who.pid_id()) {
-            Some(c) => unsafe { c.proc_mut().name = Some(name) },
-            None => return false,
-        }
+        let Some(c) = lookup(who.pid_id()) else { return false };
+        unsafe { c.proc_mut().name = Some(name) };
     }
     n.insert(name.atom_id(), who);
     drop(n);
+    if let Some(old) = holder {
+        crate::trace::procs::procs_of(old, "unregister", name);
+    }
     crate::trace::procs::procs_of(who, "register", name);
     true
 }
@@ -3031,13 +3044,13 @@ fn make_process(
 }
 
 /// Starts the standard I/O service with a process-owned continuation.
-pub(crate) fn spawn_user_io() -> Eterm {
+pub(crate) fn spawn_user_io(io: crate::stdio::UserIo) -> Eterm {
     let opts = SpawnOpts {
         stack_reserve: crate::exports::COMPILED_STACK_RESERVE,
         system: true,
         ..Default::default()
     };
-    let state = Entry::UserIo(Some(Box::new(crate::stdio::UserIo::new())));
+    let state = Entry::UserIo(Some(Box::new(io)));
     let (cell, _) = make_process(state, &opts, None);
     let pid = cell.pid();
     enqueue(cell);
