@@ -2,9 +2,7 @@
 
 use super::hot_path::boxed_word_offset;
 use super::*;
-use crate::abi::{IMMED2_SHIFT, TAG_ATOM, TAG_IMMED2_MASK};
 use crate::abi_names::term_layout::{SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE, SUB_BIN_WORDS};
-use crate::ssa::BsKind;
 
 // beamrt::binary::sub_of copies byte-aligned results of this size.
 pub(super) const COPY_BITS: u64 = 64 * 8;
@@ -18,8 +16,8 @@ pub(super) enum Size {
 
 impl Size {
     pub(super) fn of(s: &Sel, op: &PrimOp, args: &[ValId]) -> Option<Self> {
-        let (kind, unit) = match op {
-            PrimOp::BsGet { kind, unit, .. } | PrimOp::BsSkip { kind, unit, .. } => (*kind, *unit),
+        let unit = match op {
+            PrimOp::BsGet { unit, .. } | PrimOp::BsSkip { unit, .. } => *unit,
             _ => return None,
         };
         let bits = bs_const_bits(&s.plan.consts, op, args);
@@ -29,20 +27,8 @@ impl Size {
         if !bs_var_size_ok(op, args) {
             return None;
         }
-        let size = s.plan.consts[args[1].0 as usize];
-        if kind == BsKind::Binary
-            && size.is_some_and(|value| {
-                value & TAG_IMMED2_MASK == TAG_ATOM
-                    && s.prog
-                        .atom_table
-                        .get((value >> IMMED2_SHIFT) as usize)
-                        .is_some_and(|name| name == "all")
-            })
-        {
-            Some(Self::Rest(unit))
-        } else {
-            Some(Self::Variable(unit))
-        }
+        // `bs_var_size_ok` leaves the literal default size (the rest) to the generic primitive.
+        Some(Self::Variable(unit))
     }
 
     pub(super) fn always_copies(self) -> bool {

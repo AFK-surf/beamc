@@ -683,6 +683,45 @@ fn e2e_native_records_eep79() {
     );
 }
 
+/// A bit-syntax size that is the atom `all` / `undefined` at run time is an invalid size; only
+/// the literal operand means the default (whole binary, UTF). Expected lines are OTP 29.1.2's
+/// output for the same `.beam` (`e2e_bs_default_size.erl`).
+#[test]
+fn e2e_bs_default_size_is_the_literal_operand_only() {
+    let beam = e2e_fixture("e2e_bs_default_size.beam");
+    let exe = build_exe("e2e_bs_default_size", &[beam], "e2e_bs_default_size", true);
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        [
+            "{error,badarg}",
+            "{error,badarg}",
+            "<<1,2>>",
+            "{error,badarg}",
+            "{error,badarg}",
+            "<<\"hi!\">>",
+            "<<195,169,0,233,0,0,0,233>>",
+            "nomatch",
+            "{ok,<<1>>}",
+            "{ok,<<2,3>>}",
+            "nomatch",
+            "nomatch",
+        ]
+    );
+}
+
+/// `bs_get_binary2` with the literal size `all` (hand-written assembly, `erlc +from_asm`; no
+/// OTP 29 compiler emits it) takes the rest of a unit-aligned binary without moving the
+/// position, and `bs_skip_bits2` with `all` does not match. Expected lines are OTP 29.1.2's.
+#[test]
+fn e2e_bs_get_binary2_all_is_the_tail() {
+    let beam = e2e_fixture("e2e_bs_get_all.beam");
+    let exe = build_exe("e2e_bs_get_all", &[beam], "e2e_bs_get_all", true);
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        ["nomatch", "{ok,<<2,3>>}", "nomatch", "nomatch"]
+    );
+}
+
 #[test]
 fn e2e_system_logger_receives_emulator_process_errors() {
     let beam = e2e_fixture("system_logger_flag.beam");

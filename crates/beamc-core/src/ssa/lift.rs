@@ -18,7 +18,7 @@ use super::program::{
 use super::{
     BlockId, BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, LitNode, PrimOp, RecordRef,
     SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId,
-    ValType, BS_FLAG_LITTLE, BS_FLAG_NATIVE, BS_FLAG_SIGNED,
+    ValType, BS_FLAG_DEFAULT_SIZE, BS_FLAG_LITTLE, BS_FLAG_NATIVE, BS_FLAG_SIGNED,
 };
 use crate::abi;
 use crate::beam::opcodes::*;
@@ -1281,6 +1281,16 @@ impl FnLift {
             }
         }
         Ok(e)
+    }
+
+    /// `BS_FLAG_DEFAULT_SIZE` when a segment size operand is the literal `all` / `undefined`.
+    fn bs_default_size_flag(&self, input: LiftInput<'_>, a: &BeamArg) -> u32 {
+        let name = self.atom_name(input, a);
+        if name == "all" || name == "undefined" {
+            BS_FLAG_DEFAULT_SIZE
+        } else {
+            0
+        }
     }
 
     fn atom_name<'a>(&'a self, input: LiftInput<'a>, a: &BeamArg) -> &'a str {
@@ -3567,6 +3577,9 @@ impl FnLift {
                     idx,
                 )?;
             }
+            OP_BS_GET_BINARY2 if self.bs_default_size_flag(input, &a[3]) != 0 => {
+                self.lift_bs_get_binary_all(input, a, idx)?
+            }
             OP_BS_GET_INTEGER2 | OP_BS_GET_FLOAT2 | OP_BS_GET_BINARY2 => {
                 let kind = match op {
                     OP_BS_GET_INTEGER2 => BsKind::Integer,
@@ -3579,7 +3592,7 @@ impl FnLift {
                 let pop = PrimOp::BsGet {
                     kind,
                     unit: uval(&a[4]) as u32,
-                    flags: self.bs_flags(input, &a[5]),
+                    flags: self.bs_flags(input, &a[5]) | self.bs_default_size_flag(input, &a[3]),
                 };
                 let d = self.prim1(pop, alloc::vec![c, sz], ValType::Term, fail);
                 self.write(input, &a[6], d, idx)?;
@@ -3591,7 +3604,7 @@ impl FnLift {
                 let pop = PrimOp::BsSkip {
                     kind: BsKind::Integer,
                     unit: uval(&a[3]) as u32,
-                    flags: self.bs_flags(input, &a[4]),
+                    flags: self.bs_flags(input, &a[4]) | self.bs_default_size_flag(input, &a[2]),
                 };
                 self.prim0(pop, alloc::vec![c, sz], fail);
             }
@@ -4063,6 +4076,25 @@ impl FnLift {
         Ok(())
     }
 
+    /// `bs_get_binary2` with the literal size `all`: OTP 29.1.2 takes the rest when its size is
+    /// a multiple of the unit and leaves the position where it was, exactly `bs_get_tail` after
+    /// a `bs_test_unit` (a run-time `all` stays an invalid size).
+    fn lift_bs_get_binary_all(
+        &mut self,
+        input: LiftInput<'_>,
+        a: &[BeamArg],
+        idx: usize,
+    ) -> Result<(), CompileError> {
+        let c = self.read(input, &a[1], idx)?;
+        let unit = uval(&a[4]) as u32;
+        if unit > 1 {
+            self.test(input, PrimOp::BsTestUnit { unit }, alloc::vec![c], label_of(&a[0]), idx)?;
+        }
+        let d = self.prim1(PrimOp::BsGetTail, alloc::vec![c], ValType::Term, None);
+        self.write(input, &a[6], d, idx)?;
+        Ok(())
+    }
+
     fn lift_bs_match_command(
         &mut self,
         input: LiftInput<'_>,
@@ -4108,7 +4140,7 @@ impl FnLift {
             } else {
                 BsKind::Binary
             };
-            let flags = self.bs_flags(input, &l[k + 2]);
+            let flags = self.bs_flags(input, &l[k + 2]) | self.bs_default_size_flag(input, &l[k + 3]);
             let sz = self.read(input, &l[k + 3], idx)?;
             let unit = self.uarg(input, &l[k + 4], idx)? as u32;
             let d = self.prim1(
@@ -4124,7 +4156,7 @@ impl FnLift {
                 PrimOp::BsSkip {
                     kind: BsKind::Integer,
                     unit: 1,
-                    flags: 0,
+                    flags: self.bs_default_size_flag(input, &l[k + 1]),
                 },
                 alloc::vec![ctx_v, sz],
                 None,
@@ -4215,7 +4247,11 @@ impl FnLift {
             return Err(self.err(input, "unknown bs_create_bin segment type", idx));
         };
         let unit = self.uarg(input, &l[k + 2], idx)? as u32;
-        let flags = self.bs_flags(input, &l[k + 3]);
+        let mut flags = self.bs_flags(input, &l[k + 3]);
+        // An appended-to binary is always taken whole: its size operand carries no mark.
+        if kind != BsKind::String && kind != BsKind::Append && kind != BsKind::PrivateAppend {
+            flags |= self.bs_default_size_flag(input, &l[k + 5]);
+        }
         let mut bytes = Vec::new();
         if kind == BsKind::String {
             let off = self.uarg(input, &l[k + 4], idx)? as usize;

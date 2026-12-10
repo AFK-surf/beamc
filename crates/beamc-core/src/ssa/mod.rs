@@ -579,6 +579,11 @@ pub enum BsKind {
 pub const BS_FLAG_LITTLE: u32 = 0x02;
 pub const BS_FLAG_SIGNED: u32 = 0x04;
 pub const BS_FLAG_NATIVE: u32 = 0x10;
+/// Not a BEAM flag: the segment's size operand is the literal default size (`{atom,all}`
+/// of a whole `binary` segment, `{atom,undefined}` of `utf*` segments), set by the lifter
+/// from the operand itself. A run-time size value equal to those atoms is just an invalid
+/// size (OTP's loader resolves the literal; a register holding `all` is `badarg`).
+pub const BS_FLAG_DEFAULT_SIZE: u32 = 0x100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BsSegment {

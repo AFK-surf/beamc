@@ -209,6 +209,9 @@ pub(crate) fn rt_flags(f: u32) -> u32 {
     if f & beamc_core::ssa::BS_FLAG_NATIVE != 0 {
         r |= binary::BS_FLAG_NATIVE;
     }
+    if f & beamc_core::ssa::BS_FLAG_DEFAULT_SIZE != 0 {
+        r |= binary::BS_FLAG_DEFAULT_SIZE;
+    }
     r
 }
 
@@ -625,7 +628,7 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
         }
         BSK_BINARY => {
             let size = *args.get(1)?;
-            let n = if size == crate::atom!("all") {
+            let n = if fl & binary::BS_FLAG_DEFAULT_SIZE != 0 {
                 if unit > 1 && !rem.is_multiple_of(unit as u64) {
                     return None;
                 }
@@ -661,7 +664,7 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
             None => return false,
         },
         BSK_BINARY => match args.get(1) {
-            Some(&size) if size == crate::atom!("all") => {
+            Some(_) if flags & beamc_core::ssa::BS_FLAG_DEFAULT_SIZE != 0 => {
                 if unit > 1 && !rem.is_multiple_of(unit as u64) {
                     return false;
                 }
@@ -718,16 +721,19 @@ impl Iterator for BsInputs<'_> {
         } else {
             (self.proc.x(i), self.proc.x(i + 1))
         };
-        let (kind, size) = match kind {
-            BSK_APPEND | BSK_PRIVATE_APPEND => {
-                (binary::BS_BINARY, Eterm::from_atom(abi::ATOM_UNDEFINED))
-            }
-            BSK_INTEGER => (binary::BS_INTEGER, size),
-            BSK_FLOAT => (binary::BS_FLOAT, size),
-            BSK_BINARY => (binary::BS_BINARY, size),
-            BSK_UTF8 => (binary::BS_UTF8, size),
-            BSK_UTF16 => (binary::BS_UTF16, size),
-            BSK_UTF32 => (binary::BS_UTF32, size),
+        let (kind, size, flags) = match kind {
+            // The appended-to binary is taken whole.
+            BSK_APPEND | BSK_PRIVATE_APPEND => (
+                binary::BS_BINARY,
+                Eterm::from_atom(abi::ATOM_UNDEFINED),
+                flags | binary::BS_FLAG_DEFAULT_SIZE,
+            ),
+            BSK_INTEGER => (binary::BS_INTEGER, size, flags),
+            BSK_FLOAT => (binary::BS_FLOAT, size, flags),
+            BSK_BINARY => (binary::BS_BINARY, size, flags),
+            BSK_UTF8 => (binary::BS_UTF8, size, flags),
+            BSK_UTF16 => (binary::BS_UTF16, size, flags),
+            BSK_UTF32 => (binary::BS_UTF32, size, flags),
             _ => return Some(Err(BadArg.into())),
         };
         Some(EncodedSegment::parse(BsSegment {
@@ -792,9 +798,11 @@ fn bs_create_small_aligned(
             len += bytes.len();
             continue;
         }
-        if flags != 0 {
+        // Only the default-size mark is handled here (whole binaries).
+        if flags & !beamc_core::ssa::BS_FLAG_DEFAULT_SIZE != 0 {
             return None;
         }
+        let default_size = flags & beamc_core::ssa::BS_FLAG_DEFAULT_SIZE != 0;
         rd.skip_bytes();
         if next_arg + 2 > nargs {
             return None;
@@ -854,9 +862,7 @@ fn bs_create_small_aligned(
                 if (bit_off & 7) != 0 {
                     return None;
                 }
-                let want_bits = if size == Eterm::from_atom(abi::ATOM_UNDEFINED)
-                    || size == crate::atom!("all")
-                {
+                let want_bits = if default_size {
                     if (bit_len & 7) != 0 || bit_len % unit != 0 {
                         return None;
                     }
@@ -1866,7 +1872,8 @@ mod tests {
 
     /// Track 12B: an integer / float segment or a skip whose size operand is the atom `all`
     /// (only possible as a runtime value: no OTP 29 compiler emits it) does not match, as in
-    /// ERTS; a binary segment / skip with `all` still takes the rest.
+    /// ERTS; so does a binary segment / skip whose run-time size is `all`. Only the literal
+    /// default size takes the rest.
     #[test]
     fn seg_size_all_fails_integer_float_and_skip() {
         let stack = crate::asm_ctx::alloc_stack(64 * 1024);
@@ -1881,11 +1888,15 @@ mod tests {
         assert_eq!(bs_get(&mut p, BSK_INTEGER, 1, 0, &[mc, Eterm::small(8)]), Some(Eterm::small(1)));
         assert!(bs_skip(&mut p, BSK_INTEGER, 8, 0, &[mc, Eterm::small(2)]));
         assert_eq!(bs_get(&mut p, BSK_INTEGER, 8, 0, &[mc, Eterm::small(1)]), Some(Eterm::small(4)));
-        // Binary: `all` is the rest.
-        let rest = bs_get(&mut p, BSK_BINARY, 8, 0, &[mc, all]).unwrap();
+        // Binary: a run-time `all` is an invalid size; the literal default size (the
+        // compiler's `BS_FLAG_DEFAULT_SIZE` mark) is the rest.
+        let default = beamc_core::ssa::BS_FLAG_DEFAULT_SIZE;
+        assert!(bs_get(&mut p, BSK_BINARY, 8, 0, &[mc, all]).is_none());
+        assert!(!bs_skip(&mut p, BSK_BINARY, 8, 0, &[mc, all]));
+        let rest = bs_get(&mut p, BSK_BINARY, 8, default, &[mc, all]).unwrap();
         assert_eq!(binary::byte_size(rest), 4);
         let mc2 = start_match(&mut p, b).unwrap();
-        assert!(bs_skip(&mut p, BSK_BINARY, 8, 0, &[mc2, all]));
+        assert!(bs_skip(&mut p, BSK_BINARY, 8, default, &[mc2, all]));
         assert_eq!(mc_pos(mc2).1, 0);
         if let Some(s) = p.stack.take() {
             crate::asm_ctx::free_stack(s);

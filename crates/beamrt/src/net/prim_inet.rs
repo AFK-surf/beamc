@@ -5729,7 +5729,7 @@ mod tests {
         let segs = [
             crate::binary::BsSegment {
                 kind: crate::binary::BS_BINARY,
-                flags: 0,
+                flags: crate::binary::BS_FLAG_DEFAULT_SIZE,
                 value: recv_bin.0,
                 size: crate::atom!("all").0,
                 unit: 8,
