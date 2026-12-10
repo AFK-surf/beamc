@@ -1,4 +1,7 @@
 import BeamcProofs.Abi
+-- Keeps the `Spec/Value` ↔ `beamc_core::abi` guard in the default build: this file relies on
+-- the spec's fixnum range (`fixMin` / `fixMax`) agreeing with `abi::encode_small`.
+import BeamcProofs.Spec.ValueAbi
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeValues
 import BeamcProofs.Opt.FullPassSound.Fold.FactUpdates
 
