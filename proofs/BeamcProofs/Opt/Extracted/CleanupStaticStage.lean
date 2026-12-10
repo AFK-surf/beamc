@@ -87,17 +87,6 @@ theorem replace_twice (p : ssa.SsaProgram) (fi : Usize) (f g : ssa.SsaFunction) 
   apply alloc.vec.Vec.ext
   simp [alloc.vec.Vec.set_val_eq, List.set_set]
 
-structure MergeChecks (p : ssa.SsaProgram) (f : ssa.SsaFunction) (source : Program) : Prop where
-  verified : BeamcProofs.Opt.Preserve.VerifiedFacts f
-  instructionsFit : instructionCount f.blocks.val < 2 ^ 32
-  segmentsFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32
-  ids : FunctionIds p
-  exported : ExportArity p source f
-
-structure SweepChecks (p q : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction) (source : Program) : Prop where
-  entry : ∃ block, f.blocks.val[0]? = some block
-  input : ∀ run : DceExecution p q fi, Dce.StaticInput run source
-
 /-- The non-verifier facts a prune needs. -/
 structure PruneFrame (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Prop where
   ids : FunctionIds p
@@ -112,15 +101,10 @@ structure MergeFrame (p : ssa.SsaProgram) (f : ssa.SsaFunction) (source : Progra
 structure SweepFrame (p q : ssa.SsaProgram) (fi : Usize) (source : Program) : Prop where
   input : ∀ run : DceExecution p q fi, Dce.StaticFrame run source
 
-/-- Static data for the programs encountered by the actual cleanup run.
-The verifier facts are required of the cleanup's input only; every later phase gets them
-from the preservation lemmas (`prune_preserves`, `prune_reachable`, `merge_preserves`,
-`dce_preserves`). An unchanged phase needs only the corresponding lowering equality. -/
-structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunction}
+/-- The lowerings and per-phase frames of an actual cleanup run: everything but the verifier
+facts of its input. An unchanged phase needs only the corresponding lowering equality. -/
+structure StaticFrame (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunction}
     (stages : Execution f output) (external : Exports) (source : Program) where
-  facts : BeamcProofs.Opt.Preserve.VerifiedFacts f
-  /-- Not yet established at runtime: an open premise. -/
-  rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val
   prunedCode : Program
   mergedCode : Program
   prunedAgainCode : Program
@@ -143,6 +127,19 @@ structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
     SweepFrame (replaceFunction p fi stages.firstSweep) (replaceFunction p fi stages.secondSweep) fi
       firstSweepCode
   noSchedule : NoSchedulableArithmetic stages.secondSweep
+
+/-- Static data for the programs encountered by the actual cleanup run.
+The verifier facts are required of the cleanup's input only; every later phase gets them
+from the preservation lemmas (`prune_preserves`, `prune_reachable`, `merge_preserves`,
+`dce_preserves`). The facts are asked for even when no phase changes the function (the
+per-phase checks they replace were each conditional on their phase changing it); an
+unchanged run needs only the lowering equalities otherwise. -/
+structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunction}
+    (stages : Execution f output) (external : Exports) (source : Program)
+    extends StaticFrame p fi stages external source where
+  facts : BeamcProofs.Opt.Preserve.VerifiedFacts f
+  /-- Not yet established at runtime: an open premise. -/
+  rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val
 
 private theorem prune_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}

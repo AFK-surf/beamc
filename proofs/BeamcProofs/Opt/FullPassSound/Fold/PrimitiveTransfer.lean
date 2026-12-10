@@ -311,7 +311,7 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
     cases Option.some.inj selected
     cases Result.ok_injective outs
     obtain ⟨before, initial, args', callers, consumed, process, trace, _, _, _, read, eval⟩ :=
-      reference_slot_write verified fits atRow atInstruction writes ready rfl observed
+      reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction writes ready rfl observed
     cases consumed with
     | nil => cases eval
     | cons argument rest =>
@@ -327,7 +327,7 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
     case Float =>
       cases Option.some.inj selected
       obtain ⟨before, initial, args', callers, consumed, process, trace, _, _, _, read, eval⟩ :=
-        reference_slot_write verified fits atRow atInstruction writes ready rfl observed
+        reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction writes ready rfl observed
       have width := (List.mapM_eq_some_iff_forall₂.mp read).length_eq
       rw [List.length_map, floating_test_arity eval] at width
       obtain ⟨src, one⟩ := List.length_eq_one_iff.mp width

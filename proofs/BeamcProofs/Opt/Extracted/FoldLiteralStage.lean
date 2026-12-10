@@ -56,7 +56,7 @@ private theorem LiteralFoldInput.localChecks
       have sameDst : boxDst = dst := Option.some.inj defined
       subst dst
       have reads := SinkLayout.LiteralBoxInputs.readable literal.boxes linked.edit.sourceAt linked.linked.sourceTranslation
-        linked.linked.externalEntries verified codeFit edgesFit runtime
+        linked.linked.externalEntries (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit runtime
       change SinkLayout.BoxReadable runtime source linked.edit.original linked.edit.referenceBase
         (SinkLayout.entryParams linked.edit.original) (CoreToFullSsa.programLink p) at reads
       rw [← SinkLayout.code_entry_params linked.code.original] at reads

@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.FoldRemoveUnreachableRegion
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
+import BeamcProofs.Opt.Preserve.PruneUses
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -21,7 +22,12 @@ structure FoldRemoveMergeRegion (input output : ssa.SsaProgram) (fi : Usize)
   merge : opt.rewrite.merge_blocks foldRemove.compacted = ok (count, merged)
   installed : output = {pruned with functions := pruned.functions.set fi merged}
   targetLowered : CoreToFullSsa.program output external = some target
-  mergeChecks : Cleanup.MergeChecks pruned foldRemove.compacted prunedCode
+  /-- The verifier facts of the function `remove_unreachable` starts from; the merge input's
+  facts follow by `prune_preserves`. -/
+  selectedFacts : BeamcProofs.Opt.Preserve.VerifiedFacts foldRemove.selected
+  /-- Not yet established at runtime: an open premise. -/
+  selectedRows : BeamcProofs.Opt.Preserve.RowsFit foldRemove.selected.blocks.val
+  mergeFrame : Cleanup.MergeFrame pruned foldRemove.compacted prunedCode
 
 namespace FoldRemoveMergeRegion
 
@@ -33,11 +39,14 @@ theorem merge_stage (checked : FoldRemoveMergeRegion input output fi external so
   have selected : checked.pruned.functions.val[fi.val]? = some checked.foldRemove.compacted :=
     (congrArg (fun p : ssa.SsaProgram => p.functions.val[fi.val]?) checked.foldRemove.installed).trans
       (Cleanup.replace_selected checked.foldRemove.selectedAt checked.foldRemove.compacted)
+  obtain ⟨facts, rows⟩ := BeamcProofs.Opt.Preserve.prune_preserves checked.selectedFacts
+    checked.selectedRows checked.foldRemove.removal
   exact .ofMergeBlocksVerified checked.merge selected checked.installed checked.foldRemove.targetLowered
     checked.targetLowered
     (fun m n a pc found => (checked.foldRemove.externalOutside m n a pc found).elim)
-    checked.mergeChecks.verified checked.mergeChecks.instructionsFit checked.mergeChecks.segmentsFit
-    checked.mergeChecks.ids checked.mergeChecks.exported
+    facts (BeamcProofs.Opt.Preserve.so_instr_sum_lt rows)
+    (fun _ built => BeamcProofs.Opt.Preserve.build_segments_slist_lt built)
+    checked.mergeFrame.ids checked.mergeFrame.exported
 
 private theorem invocation_preserved {World : Type} {runtime : Runtime World}
     (checked : FoldRemoveMergeRegion input output fi external source target)

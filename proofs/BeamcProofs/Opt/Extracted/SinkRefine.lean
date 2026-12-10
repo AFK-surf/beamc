@@ -129,7 +129,7 @@ sweep's input. -/
 theorem sink_boxes_sweep_refines (sourceAt : input.functions.val[fi.val]? = some f) {external : Exports}
     {source : Program} (lowered : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g g' : ssa.SsaFunction} {count moves : U32} (history : Sweeps f g count) (sweep : Sweep g g' moves) :
     ∃ sourceN targetN, CoreToFullSsa.program (sweptProgram input fi g) external = some sourceN ∧
@@ -154,9 +154,9 @@ theorem sink_boxes_sweep_refines (sourceAt : input.functions.val[fi.val]? = some
   obtain ⟨codeT, resolveT, linkT⟩ := linked_reference_function_at afterN' (List.mem_of_getElem? outAt)
     run.selected_locations.2
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered (List.mem_of_getElem? sourceAt)
-  have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
+  have startBound := accepted.blocks
   obtain ⟨bound, inScope⟩ := history.scoped startBound (verified_scoped code accepted fits edgesFit)
-  have unique := history.uniqueDefs (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
+  have unique := history.uniqueDefs (verified_unique_destinations accepted fits)
   refine ⟨sourceN, targetN, loweredN, afterN, ?_⟩
   intro World runtime readable call process point point' valid sourceEntry targetEntry
   rw [← code_entry_params codeS, ← linkS] at readable

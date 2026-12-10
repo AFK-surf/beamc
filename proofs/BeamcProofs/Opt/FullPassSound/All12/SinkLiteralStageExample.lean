@@ -98,7 +98,7 @@ theorem literal_box_stage (contract : ProgramPassContract) :
   obtain ⟨source, sourceCode⟩ := lower_before
   obtain ⟨target, targetCode⟩ := lower_after
   refine ⟨source, target, sourceCode, targetCode, .ofSinkLiteralInputs sinks_box (fi := 0#usize)
-    rfl rfl sourceCode targetCode ?_ before_verified ?_ (fun _ => fits_edges) checked_inputs⟩
+    rfl rfl sourceCode targetCode ?_ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify before_verified) ?_ (fun _ => fits_edges) checked_inputs⟩
   · intro _ _ _ _ impossible
     cases impossible
   · change 2 < 2 ^ 32

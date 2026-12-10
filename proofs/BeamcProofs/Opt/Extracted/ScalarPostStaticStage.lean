@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.ScalarPostExecution
 import BeamcProofs.Opt.Extracted.CleanupStaticStage
+import BeamcProofs.Opt.Preserve.CleanupFacts
 import BeamcProofs.Opt.Extracted.GvnStage
 import BeamcProofs.Opt.Extracted.PeepholeStage
 import BeamcProofs.Opt.Extracted.LicmStage
@@ -43,10 +44,9 @@ structure PeepholeChecks (p q : ssa.SsaProgram) (fi : Usize)
   closures : Dce.checkClosureDeclarations p q = true
   input : ∀ run : PeepholeExecution p q fi facts next, run.original = f → PeepholeStaticInput run
 
+/-- The non-verifier premise of sink. Its verifier facts come from the second cleanup's input
+through `cleanup_preserves`. -/
 structure SinkChecks (f : ssa.SsaFunction) : Prop where
-  verified : ssa.verify.verify_code f = ok 0#u8
-  fits : instructionCount f.blocks.val < 2 ^ 32
-  edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32
   literals : SinkLayout.RawLiteralBoxInputs f
 
 /-- Structural checks and successful lowerings for the intermediate CoreSSA
@@ -73,9 +73,15 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   licm : replaceFunction phases.numbered fi phases.firstClean ≠ phases.hoisted →
     StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean) phases.peeledFacts
       (production_licm_rounds phases.licm)
+  /-- The verifier facts of the second cleanup's input (the LICM output), needed when the second
+  cleanup or sink changes the function; they serve both (sink through `cleanup_preserves`).
+  The `RowsFit` half is not yet established at runtime: an open premise. -/
+  second : phases.beforeSecond ≠ phases.secondClean ∨ phases.secondClean ≠ phases.sunk →
+    BeamcProofs.Opt.Preserve.VerifiedFacts phases.beforeSecond ∧
+      BeamcProofs.Opt.Preserve.RowsFit phases.beforeSecond.blocks.val
   cleanupSecond : phases.beforeSecond ≠ phases.secondClean →
     ∀ run : Cleanup.Execution phases.beforeSecond phases.secondClean,
-      Cleanup.StaticInput phases.hoisted fi run external hoistedCode
+      Cleanup.StaticFrame phases.hoisted fi run external hoistedCode
   sink : phases.secondClean ≠ phases.sunk → SinkChecks phases.secondClean
 
 private theorem peephole_stage {contract : ProgramPassContract}
@@ -149,14 +155,18 @@ private theorem sink_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (outside : ExternalWithoutCode external)
+    (verified : f ≠ g → BeamcProofs.Opt.Preserve.VerifiedFacts f ∧
+      BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
     (checked : f ≠ g → SinkChecks f) :
     ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     exact unchanged ((saved.trans (Cleanup.replace_self selected)).symm) before after
   · have checks := checked same
+    obtain ⟨facts, rows⟩ := verified same
     exact .ofSinkRawLiteralInputs run selected saved before after (external_entries outside)
-      checks.verified checks.fits checks.edgesFit checks.literals
+      facts (BeamcProofs.Opt.Preserve.so_instr_sum_lt rows)
+      (fun _ built => BeamcProofs.Opt.Preserve.build_segments_slist_lt built) checks.literals
 
 /-- The recorded post-pass writes the result of a positive GVN edit.
 The endpoints establish the net code of the phases surrounding GVN. -/
@@ -227,9 +237,14 @@ theorem stage {contract : ProgramPassContract}
       exact Option.some.inj (lowered.symm.trans checks.hoistedLowered) ▸ stage
   have cleanedSecond : ProductionOptStage contract checks.hoistedCode checks.secondCleanCode :=
     cleanup_stage phases.secondSelected phases.cleanupSecond checks.hoistedLowered
-      checks.secondCleanLowered outside checks.cleanupSecond
+      checks.secondCleanLowered outside fun same run =>
+        { toStaticFrame := checks.cleanupSecond same run
+          facts := (checks.second (.inl same)).1
+          rows := (checks.second (.inl same)).2 }
   have sunk : ProductionOptStage contract checks.secondCleanCode target :=
-    sink_stage phases.sinkSelected phases.sink phases.result checks.secondCleanLowered after outside checks.sink
+    sink_stage phases.sinkSelected phases.sink phases.result checks.secondCleanLowered after outside
+      (fun moved => BeamcProofs.Opt.Preserve.cleanup_preserves (checks.second (.inr moved)).1
+        (checks.second (.inr moved)).2 phases.cleanupSecond) checks.sink
   exact ⟨fun runtime valid => (peeled.sound runtime valid).trans ((numbered.sound runtime valid).trans
     ((cleanedFirst.sound runtime valid).trans ((hoisted.sound runtime valid).trans
       ((cleanedSecond.sound runtime valid).trans (sunk.sound runtime valid)))))⟩

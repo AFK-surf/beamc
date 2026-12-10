@@ -428,7 +428,7 @@ cursor the box read. -/
 theorem sink_boxes_window_value {input : ssa.SsaProgram} {external : Exports} {source : Program}
     {f : ssa.SsaFunction} (member : f ∈ input.functions.val)
     (lowered : CoreToFullSsa.program input external = some source)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {g g' : ssa.SsaFunction} {count moves : U32} (history : Sweeps f g count) (sweep : Sweep g g' moves)
     {target index : Nat} {prefixRow : Instructions} {instr : ssa.SsaInstr}
@@ -448,9 +448,9 @@ theorem sink_boxes_window_value {input : ssa.SsaProgram} {external : Exports} {s
           state.frame.regs (CoreToFullSsa.slot code.entry.params.val dst) = some value ∧
           SinkSimulation.ReadValue early op inputs value ∧ SinkSimulation.KeepsCursor early state.process inputs := by
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered member
-  have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
+  have startBound := accepted.blocks
   obtain ⟨_, inScope⟩ := history.scoped startBound (verified_scoped code accepted fits edgesFit)
-  have unique := history.uniqueDefs (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
+  have unique := history.uniqueDefs (verified_unique_destinations accepted fits)
   obtain ⟨bs, ks, original, dst, site, positionKeeps⟩ := sweep.inserted_site bucket inserted
   obtain ⟨operandsStable, resultStable⟩ := site.stable unique inScope reached
   refine ⟨bs, ks, original, dst, site, ?_⟩

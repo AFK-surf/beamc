@@ -22,7 +22,7 @@ variable {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
 /-- The fact table concerns a specific SSA destination. At a dominated read,
 its value came from that primitive's actual successful write. -/
 theorem reference_slot_write
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (atRow : f.blocks.val[row]? = some block) (atInstruction : block.instrs.val[index]? = some instruction)
     (defines : dst ∈ verifierDestinations instruction)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val instruction code.link = some (.prim body))
@@ -44,7 +44,7 @@ theorem reference_slot_write
 /-- A constant-producing reference operation has exactly the value it
 writes, even when the queried slot is read later in a loop iteration. -/
 theorem reference_constant_write {constant : FullVal}
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (atRow : f.blocks.val[row]? = some block) (atInstruction : block.instrs.val[index]? = some instruction)
     (defines : dst ∈ verifierDestinations instruction)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val instruction code.link =
@@ -95,7 +95,7 @@ theorem reference_transfer_const_small {number : I64}
     gamma (.SmallInt number number) (factValue value) := by
   obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
   obtain ⟨constant, rfl, known⟩ := const_small_fact typed lowered
-  have same := reference_constant_write verified fits atRow atInstruction List.mem_cons_self lowered realized
+  have same := reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self lowered realized
   exact same.symm ▸ known
 
 theorem reference_transfer_const_atom {atom : U32}
@@ -104,7 +104,7 @@ theorem reference_transfer_const_atom {atom : U32}
     (atInstruction : block.instrs.val[index]? = some (.ConstAtom dst atom))
     (realized : ReferenceSlotValues code runtime fi fi.val dst.val value) :
     value = .atom atom.val :=
-  reference_constant_write verified fits atRow atInstruction List.mem_cons_self rfl realized
+  reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self rfl realized
 
 theorem reference_transfer_const_nil
     (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
@@ -112,7 +112,7 @@ theorem reference_transfer_const_nil
     (atInstruction : block.instrs.val[index]? = some (.ConstNil dst))
     (realized : ReferenceSlotValues code runtime fi fi.val dst.val value) :
     value = .nil :=
-  reference_constant_write verified fits atRow atInstruction List.mem_cons_self rfl realized
+  reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self rfl realized
 
 private theorem reference_unary_write {facts : opt.facts.Facts} {table : alloc.vec.Vec witness.ValFact}
     {src : ssa.ValId} {op : Prim} {fail : Option Nat}
@@ -132,7 +132,7 @@ private theorem reference_unary_write {facts : opt.facts.Facts} {table : alloc.v
       op.eval runtime before.currentModule before.process [arg] = .values [value] process trace ∧
       ∀ fact, opt.facts.get table.deref src = ok fact → gamma fact (factValue arg) := by
   obtain ⟨before, initial, args, callers, operands, process, trace, reached, history, pc, read, done⟩ :=
-    reference_slot_write verified fits atRow atInstruction defines compiled rfl realized
+    reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction defines compiled rfl realized
   cases received : (operand code.entry.params.val src).read before.frame.regs with
   | none =>
     simp [received] at read
@@ -206,7 +206,7 @@ theorem reference_binary_write {facts : opt.facts.Facts} {table : alloc.vec.Vec 
       (∀ fact, opt.facts.get table.deref lhs = ok fact → gamma fact (factValue a)) ∧
       (∀ fact, opt.facts.get table.deref rhs = ok fact → gamma fact (factValue b)) := by
   obtain ⟨before, initial, args, callers, operands, process, trace, reached, history, pc, read, done⟩ :=
-    reference_slot_write verified fits atRow atInstruction defines compiled rfl realized
+    reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction defines compiled rfl realized
   cases first : (operand code.entry.params.val lhs).read before.frame.regs with
   | none => simp [first] at read
   | some a =>
@@ -262,7 +262,7 @@ theorem reference_transfer_literal {input : ssa.SsaProgram} {id : U32} {learned 
         change (code.link.literal id.val).bind _ = _
         rw [loaded]
         rfl
-      have same := reference_constant_write verified fits atRow atInstruction List.mem_cons_self compiled realized
+      have same := reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self compiled realized
       exact same.symm ▸ (reference_literal_fact lookup transfer tupleFits).1
 
 private theorem comparison_fact_value (equality boxed : Bool) (x y : Int64)

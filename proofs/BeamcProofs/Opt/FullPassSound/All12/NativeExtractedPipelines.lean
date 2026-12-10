@@ -175,7 +175,7 @@ theorem full_family_extracted_pipeline
   let stage₂ : ProductionOptStage contract mid₁ mid₂ :=
     .ofSroaVerified sroaRun lower₁ lower₂ sroaReady sroaIds sroaVerified none_ sroaRoom
   let stage₃ : ProductionOptStage contract mid₂ mid₃ :=
-    .ofSinkVerified sinkRun sinkOriginal sinkReplace lower₂ lower₃ (entries p₂) sinkVerified sinkFits sinkEdgesFit
+    .ofSinkVerified sinkRun sinkOriginal sinkReplace lower₂ lower₃ (entries p₂) (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify sinkVerified) sinkFits sinkEdgesFit
       sinkReadable
   let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
     .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify ruVerified) ruIds

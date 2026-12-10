@@ -50,7 +50,7 @@ private theorem PeepholeSlotFact.sound {program : Program} {f : ssa.SsaFunction}
     have defines : dst ∈ verifierDestinations (.Prim dsts .FloatBox args fail) := by
       simp [verifierDestinations, writes]
     obtain ⟨_, _, _, _, consumed, _, _, _, _, _, _, evaluated⟩ :=
-      reference_slot_write verified fits atRow atInstruction defines compiled rfl observed
+      reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction defines compiled rfl observed
     cases consumed with
     | nil => cases evaluated
     | cons first rest =>
