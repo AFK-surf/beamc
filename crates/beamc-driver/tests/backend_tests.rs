@@ -3009,6 +3009,35 @@ fn split_wide_map_get_elements_writes_no_destination_before_its_last_failure_poi
     lower_rt::lower_function(&orig).unwrap();
 }
 
+/// A wide `MapGetElements` whose destination aliases one of its own keys: `lower_function`
+/// refuses to split it (here `ssa::verify` already rejects the use before its definition).
+#[test]
+fn split_wide_map_get_elements_rejects_a_destination_aliasing_an_operand() {
+    let (mut f, b0, p) = Fb::new(0, 1, &[T], &[T], CallConv::Boxed);
+    let (b_fail, _) = f.block(&[]);
+    let mut args: Vec<ValId> = vec![p[0]];
+    let mut dsts: Vec<ValId> = Vec::new();
+    for i in 0..20 {
+        args.push(f.small(b0, T, 100 + i));
+        dsts.push(f.v(T));
+    }
+    // Key 5 is the instruction's own destination 3.
+    args[5] = dsts[3];
+    f.i(
+        b0,
+        SsaInstr::Prim {
+            dsts: dsts.clone(),
+            op: PrimOp::MapGetElements,
+            args,
+            fail: Some(b_fail),
+        },
+    );
+    f.t(b0, SsaTerm::Return(vec![dsts[19]]));
+    f.t(b_fail, SsaTerm::Return(vec![p[0]]));
+    let e = lower_rt::lower_function(&f.done()).unwrap_err();
+    assert!(e.message.contains("fails ssa::verify"), "{}", e.message);
+}
+
 #[test]
 fn split_wide_bs_create_bin_chains_with_append() {
     // BsCreateBin with 10 integer segments of (value, size) each → 20 args > CTX_X_REG_COUNT.

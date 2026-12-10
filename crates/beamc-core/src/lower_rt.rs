@@ -620,6 +620,27 @@ pub fn instr_forces_spill_w(f: &SsaFunction, webs: &BsWebs, i: &SsaInstr) -> boo
     }
 }
 
+/// Instructions inside whose *runtime call* the runtime may run the GC: the BIF / apply / fun
+/// resolver entries, and the primitives `beamrt::prim::prim_impl` collects before when the heap
+/// or the binary heap is due (`may_create_offheap_binary`: `BsCreateBin`, `GetException`; the
+/// two lists are kept equal by `beamrt`'s `collecting_prims_match_the_compiler` test). It only
+/// describes collection inside the runtime helper: the callee code of `CallDirect`, `Send` or
+/// `Recv*` may collect too, which the forces-spill rule covers for every call. Each of these
+/// instructions forces its live-across values into call-preserved locations
+/// (`instr_forces_spill_w`; proved in Lean as `instr_may_collect_forces_spill`), and the
+/// collection updates the callee-saved ones through `Process::cs_regs`, which the compiled entry
+/// thunk filled (README `R-RT-OSBODY`).
+pub fn instr_may_collect(i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::CallBif { .. } | SsaInstr::CallApply { .. } | SsaInstr::CallFun { .. } => true,
+        SsaInstr::Prim { op, .. } => match op {
+            PrimOp::BsCreateBin { .. } | PrimOp::GetException => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Safepoints of a terminator (runtime raise / dynamic tail-call resolution).
 pub fn term_safepoint_count(t: &SsaTerm) -> u32 {
     match t {
@@ -3077,6 +3098,61 @@ pub fn has_wide_ops(f: &SsaFunction) -> bool {
     found
 }
 
+/// `true` iff no wide `MapGetElements` of `f` names one of its own operands as a destination.
+/// `split_map_get_elements` reads the map and the keys again after it has written some
+/// destinations, so it is only sound when they are disjoint. `ssa::verify::verify_code` rejects
+/// such an instruction, but what its Lean model proves (path dominance of every use) says nothing
+/// about a use in an unreachable segment, and the destinations of an instruction with a failure
+/// edge are defined in the next segment; so the proof of `split_wide_ops` reads disjointness off
+/// this scan. Expects every `ValId` of `f` to be below `val_types.len()` (which `verify_code`
+/// checks).
+fn wide_map_gets_unaliased(f: &SsaFunction) -> bool {
+    let mut mark: Vec<u32> = Vec::new();
+    mark.resize(f.val_types.len(), 0);
+    let mut stamp: u32 = 0;
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut k = 0;
+        while k < f.blocks[b].instrs.len() {
+            if ok && instr_is_wide(&f.blocks[b].instrs[k]) {
+                stamp += 1;
+                ok = map_get_unaliased(&f.blocks[b].instrs[k], &mut mark, stamp);
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    ok
+}
+
+/// One instruction of `wide_map_gets_unaliased`: marks the operands with `stamp`, then checks
+/// that no destination carries it. Other instructions pass.
+fn map_get_unaliased(ins: &SsaInstr, mark: &mut [u32], stamp: u32) -> bool {
+    let mut ok = true;
+    if let SsaInstr::Prim {
+        dsts,
+        op: PrimOp::MapGetElements,
+        args,
+        ..
+    } = ins
+    {
+        let mut i = 0;
+        while i < args.len() {
+            mark[args[i].0 as usize] = stamp;
+            i += 1;
+        }
+        let mut j = 0;
+        while j < dsts.len() {
+            if mark[dsts[j].0 as usize] == stamp {
+                ok = false;
+            }
+            j += 1;
+        }
+    }
+    ok
+}
+
 fn instr_is_wide(ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::Prim { dsts, args, .. } => {
@@ -3189,6 +3265,15 @@ pub fn lower_function_with_atom(
     all_atom_id: u32,
 ) -> Result<LowFunction, CompileError> {
     if has_wide_ops(f) {
+        // The proof of `split_wide_ops` reads SSA well-formedness off the verifier: every
+        // `ValId` in range (so the new temporaries are fresh) and duplicate-free destinations;
+        // and off `wide_map_gets_unaliased`, operands disjoint from their own destinations.
+        if crate::ssa::verify::verify_code(f) != crate::ssa::verify::VERIFY_OK {
+            return Err(err("split_wide_ops: function fails ssa::verify"));
+        }
+        if !wide_map_gets_unaliased(f) {
+            return Err(err("split_wide_ops: MapGetElements destination aliases an operand"));
+        }
         let split = split_wide_ops(f, all_atom_id);
         lower_split_function(&split)
     } else {
@@ -3427,3 +3512,28 @@ pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, C
 mod stackmap_check;
 
 pub use stackmap_check::verify_lower_rt;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map_get(dsts: &[u32], args: &[u32]) -> SsaInstr {
+        SsaInstr::Prim {
+            dsts: dsts.iter().map(|&v| ValId(v)).collect(),
+            op: PrimOp::MapGetElements,
+            args: args.iter().map(|&v| ValId(v)).collect(),
+            fail: None,
+        }
+    }
+
+    #[test]
+    fn map_get_unaliased_rejects_a_destination_that_is_an_operand() {
+        let mut mark: Vec<u32> = Vec::new();
+        mark.resize(8, 0);
+        assert!(map_get_unaliased(&map_get(&[4, 5], &[0, 1, 2]), &mut mark, 1));
+        assert!(!map_get_unaliased(&map_get(&[4, 2], &[0, 1, 2]), &mut mark, 2));
+        assert!(!map_get_unaliased(&map_get(&[0], &[0, 1]), &mut mark, 3));
+        // A stale mark from an earlier instruction does not count.
+        assert!(map_get_unaliased(&map_get(&[1], &[3, 6]), &mut mark, 4));
+    }
+}

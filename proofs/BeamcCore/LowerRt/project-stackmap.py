@@ -32,6 +32,7 @@ EXTRA = [
     "lower_rt.has_wide_ops_loop0_loop0",
     "lower_rt.has_wide_ops_loop0_loop0.body",
     "lower_rt.instr_is_wide",
+    "lower_rt.instr_may_collect",
     "lower_rt.literal_placement.sink",
     "lower_rt.low_program_from",
     "lower_rt.low_program_from_loop",
@@ -84,6 +85,16 @@ EXTRA = [
     "lower_rt.split_wide_ops_loop0_loop0",
     "lower_rt.split_wide_ops_loop0_loop0.body",
     "lower_rt.term_safepoint_count",
+    "lower_rt.map_get_unaliased",
+    "lower_rt.map_get_unaliased_loop0",
+    "lower_rt.map_get_unaliased_loop0.body",
+    "lower_rt.map_get_unaliased_loop1",
+    "lower_rt.map_get_unaliased_loop1.body",
+    "lower_rt.wide_map_gets_unaliased",
+    "lower_rt.wide_map_gets_unaliased_loop0",
+    "lower_rt.wide_map_gets_unaliased_loop0.body",
+    "lower_rt.wide_map_gets_unaliased_loop0_loop0",
+    "lower_rt.wide_map_gets_unaliased_loop0_loop0.body",
 ]
 
 

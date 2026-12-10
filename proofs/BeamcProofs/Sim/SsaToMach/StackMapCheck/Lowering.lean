@@ -121,7 +121,15 @@ theorem lower_function_with_atom_stackmaps {f : ssa.SsaFunction} {all : U32}
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   split at run
   · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    exact lower_split_function_stackmaps run
+    split at run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      split at run
+      · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        exact lower_split_function_stackmaps run
+      · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases Result.ok_injective run
   · exact lower_split_function_stackmaps run
 
 /-- Every function of a program lowered by the extracted `lower_program` carries a sound
@@ -204,5 +212,22 @@ theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target}
       exact inv
   · intro i h
     simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at h
+
+/-- The runtime calls that may collect (`instr_may_collect`, the mirror of the runtime's list) force
+their live-across values into call-preserved locations: half (a) of README `R-RT-OSBODY`'s
+invariant, which the register allocator's validation then checks for every forces-spill
+instruction. -/
+theorem instr_may_collect_forces_spill (f : ssa.SsaFunction) (webs : lower_rt.BsWebs)
+    {i : ssa.SsaInstr} (collects : lower_rt.instr_may_collect i = ok true) :
+    lower_rt.instr_forces_spill_w f webs i = ok true := by
+  cases i
+  case Prim dsts op args fail =>
+    cases op <;> simp [lower_rt.instr_may_collect] at collects <;>
+      (unfold lower_rt.instr_forces_spill_w lower_rt.bs_inline_class
+       split <;> simp [lower_rt.is_bs_op, lower_rt.prim_is_call])
+  all_goals simp [lower_rt.instr_may_collect] at collects
+  all_goals
+    unfold lower_rt.instr_forces_spill_w lower_rt.bs_inline_class
+    split <;> simp
 
 end BeamcProofs.Sim.SsaToMach.StackMapCheck

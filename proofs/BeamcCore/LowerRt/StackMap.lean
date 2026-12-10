@@ -1393,6 +1393,98 @@ def lower_rt.gc_root_kind
   | ssa.ValType.Bool => ok none
   | ssa.ValType.RawHeapPtr => ok (some beamc_core.abi.GcRootKind.RawHeapPtr)
 
+/-- [beamc_core::lower_rt::instr_may_collect]:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+def lower_rt.instr_may_collect (i : ssa.SsaInstr) : Result Bool := do
+  match i with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok true
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok true
+  | ssa.SsaInstr.Prim _ op _ _ =>
+    match op with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok true
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok true
+    | ssa.PrimOp.NifStart => ok false
+
 /-- [beamc_core::lower_rt::rebuild_heap_checks]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
@@ -2645,6 +2737,267 @@ def lower_rt.has_wide_ops_loop0
 def lower_rt.has_wide_ops (f : ssa.SsaFunction) : Result Bool := do
   lower_rt.has_wide_ops_loop0 f false 0#usize
 
+/-- [beamc_core::lower_rt::map_get_unaliased]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_get_unaliased_loop0.body
+  (args : alloc.vec.Vec ssa.ValId) (stamp : Std.U32) (mark : Slice Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (Slice Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len args
+  if i < i1
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        args i
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let s ← Slice.update mark i2 stamp
+    let i3 ← i + 1#usize
+    ok (cont (s, i3))
+  else ok (done mark)
+
+/-- [beamc_core::lower_rt::map_get_unaliased]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_get_unaliased_loop0
+  (args : alloc.vec.Vec ssa.ValId) (mark : Slice Std.U32) (stamp : Std.U32)
+  (i : Std.Usize) :
+  Result (Slice Std.U32)
+  := do
+  loop
+    (fun (mark1, i1) => lower_rt.map_get_unaliased_loop0.body args stamp mark1
+      i1)
+    (mark, i)
+
+/-- [beamc_core::lower_rt::map_get_unaliased]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.map_get_unaliased_loop1.body
+  (dsts : alloc.vec.Vec ssa.ValId) (mark : Slice Std.U32) (stamp : Std.U32)
+  (ok1 : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len dsts
+  if j < i
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        dsts j
+    let i1 ← lift (UScalar.cast .Usize vi)
+    let i2 ← Slice.index_usize mark i1
+    let ok2 ← if i2 = stamp
+                then ok false
+                else ok ok1
+    let j1 ← j + 1#usize
+    ok (cont (ok2, j1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::map_get_unaliased]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.map_get_unaliased_loop1
+  (dsts : alloc.vec.Vec ssa.ValId) (mark : Slice Std.U32) (stamp : Std.U32)
+  (ok1 : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, j1) => lower_rt.map_get_unaliased_loop1.body dsts mark stamp ok2
+      j1)
+    (ok1, j)
+
+/-- [beamc_core::lower_rt::map_get_unaliased]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.map_get_unaliased
+  (ins : ssa.SsaInstr) (mark : Slice Std.U32) (stamp : Std.U32) :
+  Result (Bool × (Slice Std.U32))
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok (true, mark)
+  | ssa.SsaInstr.ConstAtom _ _ => ok (true, mark)
+  | ssa.SsaInstr.ConstNil _ => ok (true, mark)
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok (true, mark)
+  | ssa.SsaInstr.BoxI64 _ _ => ok (true, mark)
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.Add _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.Sub _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.Mul _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.CmpEq _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.CmpLt _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.TupleGet _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.MakeCons _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.ConsHead _ _ => ok (true, mark)
+  | ssa.SsaInstr.ConsTail _ _ => ok (true, mark)
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.Send _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.RecvPeek _ _ => ok (true, mark)
+  | ssa.SsaInstr.RecvWait _ _ => ok (true, mark)
+  | ssa.SsaInstr.RecvRemove => ok (true, mark)
+  | ssa.SsaInstr.RedsCheck _ => ok (true, mark)
+  | ssa.SsaInstr.HeapCheck _ => ok (true, mark)
+  | ssa.SsaInstr.Line _ => ok (true, mark)
+  | ssa.SsaInstr.ConstLiteral _ _ => ok (true, mark)
+  | ssa.SsaInstr.MakeFun _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok (true, mark)
+  | ssa.SsaInstr.Prim dsts po args _ =>
+    match po with
+    | ssa.PrimOp.TypeTest _ => ok (true, mark)
+    | ssa.PrimOp.IsFunctionArity => ok (true, mark)
+    | ssa.PrimOp.TestArity _ => ok (true, mark)
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok (true, mark)
+    | ssa.PrimOp.IsNativeRecord _ => ok (true, mark)
+    | ssa.PrimOp.IsRecordAccessible => ok (true, mark)
+    | ssa.PrimOp.Cmp _ => ok (true, mark)
+    | ssa.PrimOp.HasMapFields => ok (true, mark)
+    | ssa.PrimOp.TupleSetElement _ => ok (true, mark)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok (true, mark)
+    | ssa.PrimOp.MapGetElements =>
+      let mark1 ← lower_rt.map_get_unaliased_loop0 args mark stamp 0#usize
+      let ok1 ←
+        lower_rt.map_get_unaliased_loop1 dsts mark1 stamp true 0#usize
+      ok (ok1, mark1)
+    | ssa.PrimOp.MapPutAssoc => ok (true, mark)
+    | ssa.PrimOp.MapPutExact => ok (true, mark)
+    | ssa.PrimOp.PutRecord _ _ _ => ok (true, mark)
+    | ssa.PrimOp.GetRecordElements _ => ok (true, mark)
+    | ssa.PrimOp.GetRecordField _ _ => ok (true, mark)
+    | ssa.PrimOp.GetException => ok (true, mark)
+    | ssa.PrimOp.CatchValue => ok (true, mark)
+    | ssa.PrimOp.BuildStacktrace => ok (true, mark)
+    | ssa.PrimOp.RawRaise => ok (true, mark)
+    | ssa.PrimOp.ReRaise => ok (true, mark)
+    | ssa.PrimOp.Raise _ => ok (true, mark)
+    | ssa.PrimOp.FloatFromTerm => ok (true, mark)
+    | ssa.PrimOp.FloatUnbox => ok (true, mark)
+    | ssa.PrimOp.FloatBox => ok (true, mark)
+    | ssa.PrimOp.FloatArith _ => ok (true, mark)
+    | ssa.PrimOp.FloatArithUnchecked _ => ok (true, mark)
+    | ssa.PrimOp.FloatCmp _ => ok (true, mark)
+    | ssa.PrimOp.FloatTrunc _ _ => ok (true, mark)
+    | ssa.PrimOp.IntBitOp _ => ok (true, mark)
+    | ssa.PrimOp.Bif _ _ _ => ok (true, mark)
+    | ssa.PrimOp.CheckTimeout => ok (true, mark)
+    | ssa.PrimOp.RecvNext => ok (true, mark)
+    | ssa.PrimOp.RecvTimeout => ok (true, mark)
+    | ssa.PrimOp.RecvMarkerReserve => ok (true, mark)
+    | ssa.PrimOp.RecvMarkerBind => ok (true, mark)
+    | ssa.PrimOp.RecvMarkerUse => ok (true, mark)
+    | ssa.PrimOp.RecvMarkerClear => ok (true, mark)
+    | ssa.PrimOp.BsStartMatch => ok (true, mark)
+    | ssa.PrimOp.BsGetPosition => ok (true, mark)
+    | ssa.PrimOp.BsSetPosition => ok (true, mark)
+    | ssa.PrimOp.BsGetTail => ok (true, mark)
+    | ssa.PrimOp.BsTestTail _ => ok (true, mark)
+    | ssa.PrimOp.BsTestUnit _ => ok (true, mark)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (true, mark)
+    | ssa.PrimOp.BsEnsureExactly _ => ok (true, mark)
+    | ssa.PrimOp.BsMatchString _ _ => ok (true, mark)
+    | ssa.PrimOp.BsEqual _ _ => ok (true, mark)
+    | ssa.PrimOp.BsGet _ _ _ => ok (true, mark)
+    | ssa.PrimOp.BsSkip _ _ _ => ok (true, mark)
+    | ssa.PrimOp.BsInitWritable => ok (true, mark)
+    | ssa.PrimOp.BsCreateBin _ _ => ok (true, mark)
+    | ssa.PrimOp.NifStart => ok (true, mark)
+
+/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.wide_map_gets_unaliased_loop0_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
+  (mark : alloc.vec.Vec Std.U32) (stamp : Std.U32) (ok1 : Bool) (k : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Std.U32 × Bool))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i := alloc.vec.Vec.len sb.instrs
+  if k < i
+  then
+    let (mark1, stamp1, ok2) ←
+      if ok1
+      then
+        do
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) sb.instrs k
+        let b1 ← lower_rt.instr_is_wide si
+        if b1
+        then
+          let stamp2 ← stamp + 1#u32
+          let si1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaInstr) sb.instrs k
+          let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut mark)
+          let (ok3, s1) ← lower_rt.map_get_unaliased si1 s stamp2
+          let mark2 := deref_mut_back s1
+          ok (mark2, stamp2, ok3)
+        else ok (mark, stamp, ok1)
+      else ok (mark, stamp, ok1)
+    let k1 ← k + 1#usize
+    ok (cont (mark1, stamp1, ok2, k1))
+  else ok (done (mark, stamp, ok1))
+
+/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.wide_map_gets_unaliased_loop0_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (mark : alloc.vec.Vec Std.U32)
+  (stamp : Std.U32) (ok1 : Bool) (b : Std.Usize) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Std.U32 × Bool)
+  := do
+  loop
+    (fun (mark1, stamp1, ok2, k1) =>
+      lower_rt.wide_map_gets_unaliased_loop0_loop0.body v b mark1 stamp1 ok2
+      k1)
+    (mark, stamp, ok1, k)
+
+/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.wide_map_gets_unaliased_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (mark : alloc.vec.Vec Std.U32)
+  (stamp : Std.U32) (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Bool × Std.Usize)
+    Bool)
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    let (mark1, stamp1, ok2) ←
+      lower_rt.wide_map_gets_unaliased_loop0_loop0 v mark stamp ok1 b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (mark1, stamp1, ok2, b1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::wide_map_gets_unaliased]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.wide_map_gets_unaliased_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (mark : alloc.vec.Vec Std.U32)
+  (stamp : Std.U32) (ok1 : Bool) (b : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (mark1, stamp1, ok2, b1) =>
+      lower_rt.wide_map_gets_unaliased_loop0.body v mark1 stamp1 ok2 b1)
+    (mark, stamp, ok1, b)
+
+/-- [beamc_core::lower_rt::wide_map_gets_unaliased]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.wide_map_gets_unaliased (f : ssa.SsaFunction) : Result Bool := do
+  let i := alloc.vec.Vec.len f.val_types
+  let mark ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+      0#u32
+  lower_rt.wide_map_gets_unaliased_loop0 f.blocks mark 0#u32 true 0#usize
+
 /-- [beamc_core::lower_rt::split_wide_instr]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.split_wide_instr
@@ -3325,8 +3678,23 @@ def lower_rt.lower_function_with_atom
   let b ← lower_rt.has_wide_ops f
   if b
   then
-    let split ← lower_rt.split_wide_ops f all_atom_id
-    lower_rt.lower_split_function split
+    let i ← ssa.verify.verify_code f
+    if i != ssa.verify.VERIFY_OK
+    then
+      let ce ←
+        lower_rt.err (toStr "split_wide_ops: function fails ssa::verify")
+      ok (core.result.Result.Err ce)
+    else
+      let b1 ← lower_rt.wide_map_gets_unaliased f
+      if b1
+      then
+        let split ← lower_rt.split_wide_ops f all_atom_id
+        lower_rt.lower_split_function split
+      else
+        let ce ←
+          lower_rt.err (toStr
+            "split_wide_ops: MapGetElements destination aliases an operand")
+        ok (core.result.Result.Err ce)
   else lower_rt.lower_split_function f
 
 /-- [beamc_core::lower_rt::program_all_atom_id]:
