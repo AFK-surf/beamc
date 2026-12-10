@@ -9,7 +9,7 @@
 //! whatever its shape (destination count, exception edge).
 //! Usage: LISTS="name=path/to/list ..." (one .beam path per line, relative to the repo root).
 use beamc_core::beam::{decode_module, BeamProgram};
-use beamc_core::ssa::{BsKind, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, TypeTest, ValType};
+use beamc_core::ssa::{BsKind, FloatOp, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, TypeTest, ValType};
 use std::collections::BTreeMap;
 
 fn ty(f: &SsaFunction, v: beamc_core::ssa::ValId) -> ValType { f.val_types[v.0 as usize] }
@@ -34,6 +34,10 @@ fn ext_prim(op: &PrimOp, dsts: usize, args: usize, fail: bool) -> bool {
                 | TypeTest::Port | TypeTest::Binary | TypeTest::Bitstring | TypeTest::List | TypeTest::Function
                 | TypeTest::Boolean | TypeTest::AnyNativeRecord)
             | PrimOp::IsTaggedTuple { .. } | PrimOp::IsFunctionArity | PrimOp::IsNativeRecord(_))
+        || matches!(op, PrimOp::FloatArith(FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div | FloatOp::Neg)
+            | PrimOp::BsGet { kind: BsKind::Utf8 | BsKind::Utf16 | BsKind::Utf32, .. }
+            | PrimOp::BsSkip { kind: BsKind::Utf8 | BsKind::Utf16 | BsKind::Utf32, .. } | PrimOp::TupleSetElement { .. })
+        || matches!(op, PrimOp::BsGet { kind: BsKind::Float, flags, .. } if flags & beamc_core::ssa::BS_FLAG_DEFAULT_SIZE == 0)
         || (matches!(op, PrimOp::GetException | PrimOp::CatchValue) && args == 0 && !fail)
         || (matches!(op, PrimOp::NifStart) && args == 0 && dsts == 0 && !fail)
 }

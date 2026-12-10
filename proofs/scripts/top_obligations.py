@@ -250,18 +250,15 @@ LOWHOP_OPEN = [
 # (inputLinks is stated on programExt; D1 a-d, #1007 and #1019 cover the rest). One row per group; the spec owner
 # of the matching source-side group is in brackets (SCOPE-FRAGMENT counts the source side apart).
 OPT_IN_LINK_OPEN = [
-    "IsRecordAccessible (lift.rs:3138): the scope is a load-time literal in the source but a runtime operand in lift (N-A1, RC); the other type tests are in programExt (Prim.typeTest)",
-    "TupleSetElement (lift.rs:3245) [F-B F4]",
-    "GetRecordField / PutRecord incl. anonymous update (lift.rs:3670/3807) [F-B F4]",
-    "FloatArith Add/Sub/Mul/Div/Neg (lift.rs:3415, 3426) [F-B F3]",
-    "RecvTimeout (lift.rs:2982) [F-A F6]",
-    "BsGet / BsSkip Float and Utf8/16/32 (lift.rs:3579, 3607, 3627) [F-B F5]",
+    "IsRecordAccessible (lift.rs:3143): the scope is a load-time literal in the source but a runtime operand in lift (N-A1, RC); the other type tests are in programExt (Prim.typeTest)",
+    "GetRecordField / PutRecord incl. anonymous update (lift.rs:3677/3804) [F-B F4]",
+    "RecvTimeout (lift.rs:2992) [F-A F6]",
     "NifStart query [M,F,A]: needs a runtime oracle (Front C) (lift.rs:2625); the old marker [] is in programExt (#1007)",
 ]
 # P-LOWSEM-LINK (C3, D1): forms only lower_rt produces.
 LOWLINK_OPEN = [
     "FloatArithUnchecked (lower_rt.rs:3309) [spec: Front C]",
-    "PutRecord split (lower_rt.rs:2852) [spec: Front C; the opcode itself is OPT-IN-LINK row 5]",
+    "PutRecord split (lower_rt.rs:2852) [spec: Front C; the opcode itself is the OPT-IN-LINK GetRecordField / PutRecord row]",
 ]
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending; L2-L4 cover only the fragment the reference front end decodes today, and an L4b row is added when an F group of SCOPE-FRAGMENT lands; the L1 equivalence project = programExt ∘ lift is the separate field LIFT-PROJECT and not in this weight"),

@@ -80,8 +80,10 @@ theorem liftPrim_eq (names : List String) (op : ssa.PrimOp) :
     cases op
     case Cmp k => simp [ofExt, cmpOfExt_extCmp]
     case TypeTest t => cases t <;> rfl
-    case BsGet k u fl => cases k <;> rfl
+    case BsGet k u fl =>
+      cases k <;> first | rfl | simp [Option.map_map, Function.comp_def, ofExt]
     case BsSkip k u fl => cases k <;> rfl
+    case FloatArith f => cases f <;> rfl
     case Raise tag => simp [Option.map_map, Function.comp_def, ofExt]
     case BsCreateBin u segs => simp [Option.map_map, Function.comp_def, ofExt]
     all_goals rfl
