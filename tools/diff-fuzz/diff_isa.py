@@ -393,11 +393,14 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         amt = rng.choice([0, 1, 1, 1, 2, 3, 7, 15, 31, 32, 62, 63, 64, 65, 127, 255])
         code += x86_rex(1, 0, 0, d) + bytes([0xC1]) + x86_modrm_rr(dig, d) + bytes([amt])
     elif cat == 6:
-        # cmpRR / cmpRI + setCC (including forced REX for regs 4..7)
+        # cmpRR / testRR / cmpRI + setCC (including forced REX for regs 4..7)
         meta["kind"] = "isa_cmp_setcc"
         a, b = rng.randrange(16), rng.randrange(16)
         if rng.randint(0, 1) == 0:
             code += x86_rex(1, b, 0, a) + bytes([0x39]) + x86_modrm_rr(b, a)
+        elif rng.randint(0, 2) == 0:
+            # testRR (0x85 /r): `test rax, rax` is the CmpRI r0 0 setup-site encoding
+            code += x86_rex(1, b, 0, a) + bytes([0x85]) + x86_modrm_rr(b, a)
         elif rng.randint(0, 1) == 0:
             imm8 = rng.randint(-128, 127)
             code += x86_rex(1, 0, 0, a) + bytes([0x83]) + x86_modrm_rr(7, a) + struct.pack("<b", imm8)
