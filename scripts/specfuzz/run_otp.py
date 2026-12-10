@@ -37,7 +37,7 @@ def main():
         tmp = Path(tmp)
         (tmp / "sfcases.erl").write_text(src)
         (tmp / "in.txt").write_text("\n".join(rows) + "\n")
-        for m in ["sfcases.erl", str(HERE / "sfdrv.erl")]:
+        for m in ["sfcases.erl", str(HERE / "sfdrv.erl"), str(HERE / "sfrec.erl")]:
             subprocess.run([erlc, "-o", str(tmp), m], cwd=tmp, check=True)
         subprocess.run([erlc, "-S", "-o", str(tmp), "sfcases.erl"], cwd=tmp, check=True)
         asm = (tmp / "sfcases.S").read_text()

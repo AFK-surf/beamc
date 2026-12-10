@@ -884,32 +884,3 @@
 1617	mul	V F4340000000000001	X error A6261646172697468	V F4340000000000001	#2 float operands of erlang:+/-/* raise badarith in the spec
 1618	mul	V F47effffff0000002	X error A6261646172697468	V F47effffff0000002	#2 float operands of erlang:+/-/* raise badarith in the spec
 1619	mul	V F3ff0030000000001	X error A6261646172697468	V F3ff0030000000001	#2 float operands of erlang:+/-/* raise badarith in the spec
-4665	bsCreateBin float:1:little:var binary:8:var integer:1:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-4681	bsCreateBin float:1:little:var integer:16:big:var float:1:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-4684	bsCreateBin float:1:little:var integer:1:little:var	X error A626164617267	V B96:09e2ee56289a96a7d0fcffff	V B96:09e2ee56289a96a7d0fcffff	N2 runtime atom all accepted as a segment size
-4686	bsCreateBin integer:1:big:var integer:16:little:var float:1:big:var	V B81:321a4aa802a8e13cee9800	V B81:321a4aa802a8e13cee9780	V B81:321a4aa802a8e13cee9780	#4-#7 float segment encoding
-4687	bsCreateBin binary:1:var string:4565	X error A626164617267	V B35:4d5648aca0	V B35:4d5648aca0	N2 runtime atom all accepted as a segment size
-4688	bsCreateBin float:1:little:var integer:1:little:var integer:1:big:var	X error A626164617267	V B136:f5fd1f94c19d31c9172ca87d11c389bc01	V B136:f5fd1f94c19d31c9172ca87d11c389bc01	N2 runtime atom all accepted as a segment size
-4735	bsCreateBin integer:1:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-4746	bsCreateBin integer:16:big:var integer:16:big:var binary:1:var	X error A626164617267	V B1555:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000008000000000000001512db24a20	V B1555:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000008000000000000001512db24a20	N2 runtime atom all accepted as a segment size
-4787	bsCreateBin float:1:little:default	V B64:010000000000f047	V B64:000000000000f047	V B64:000000000000f047	#4-#7 float segment encoding
-4790	bsCreateBin integer:1:little:var float:1:little:var float:1:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-4810	bsCreateBin integer:3:big:var	X error A626164617267	V B8:ff	V B8:ff	N2 runtime atom all accepted as a segment size
-4835	bsCreateBin float:1:big:var	X error A626164617267	V B64:0010000000000000	V B64:0010000000000000	N2 runtime atom all accepted as a segment size
-4845	bsCreateBin float:1:big:var	V B32:7f800000	X error A626164617267	X error A626164617267	#4-#7 float segment encoding
-4853	bsCreateBin string:9e float:1:big:default float:1:big:var	X error A626164617267	V B136:9effe9e904a4f4ace8a8d7a5ebc90773e1	V B136:9effe9e904a4f4ace8a8d7a5ebc90773e1	N2 runtime atom all accepted as a segment size
-4854	bsCreateBin float:1:big:var	X error A626164617267	V B64:382a5caed59cc52c	V B64:382a5caed59cc52c	N2 runtime atom all accepted as a segment size
-4874	bsCreateBin float:1:little:var float:1:big:var binary:8:all	X error A626164617267	V B128:b391ddfa6e18e5cd62e9e8aad1c05679	V B128:b391ddfa6e18e5cd62e9e8aad1c05679	N2 runtime atom all accepted as a segment size
-4875	bsCreateBin float:1:little:var utf16:little	X error A626164617267	V B80:0000000000206340ffd7	V B80:0000000000206340ffd7	N2 runtime atom all accepted as a segment size
-4879	bsCreateBin float:1:big:var integer:1:big:default integer:1:little:var	V B102:7f80000011db9fb332606a6ccc	X error A626164617267	X error A626164617267	#4-#7 float segment encoding
-4893	bsCreateBin float:1:big:var	V B16:dc71	V B16:dc70	V B16:dc70	#4-#7 float segment encoding
-4957	bsCreateBin binary:1:all binary:8:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-4958	bsCreateBin binary:3:var utf32:little	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-4971	bsCreateBin float:1:little:var float:1:little:var binary:1:all	X error A626164617267	V B151:b946c61444f08259000000000000f0bf0f37fe	V B151:b946c61444f08259000000000000f0bf0f37fe	N2 runtime atom all accepted as a segment size
-4985	bsCreateBin binary:8:var binary:1:all binary:8:all	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-5004	bsCreateBin binary:1:var utf8	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-5013	bsCreateBin integer:3:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
-5026	bsCreateBin float:1:little:var string:0d binary:1:all	X error A626164617267	V B76:aa0c27a14858c9ec0d80	V B76:aa0c27a14858c9ec0d80	N2 runtime atom all accepted as a segment size
-5031	bsCreateBin float:1:little:var	X error A626164617267	V B64:62fa528afaca2bc5	V B64:62fa528afaca2bc5	N2 runtime atom all accepted as a segment size
-5157	bsMatch skip:1 ensure:0	V A6e6f6d61746368	V	V A6e6f6d61746368	N2' runtime atom all accepted as a match size
-5262	bsMatch int:1:big:unsigned int:1:big:signed skip:1 tail	V A6e6f6d61746368	V I207651453 I-106674125 B0:	V A6e6f6d61746368	N2' runtime atom all accepted as a match size

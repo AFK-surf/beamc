@@ -4,6 +4,7 @@
   A<hex>            atom (UTF-8 hex)   N                []
   L(h,t)            [h|t]              T(e1,...)        tuple
   M(k1,v1,...)      map                B<bits>:<hex>    bitstring, padded with zero bits
+  R(m,n,e,f1,v1,...) native record #m:n{f1 = v1, ...}; e is the atom true when exported
   Raw CoreSSA registers (Lean side only): i<dec> (i64), f<16 hex> (f64), b0 / b1 (bool).
 """
 
@@ -86,6 +87,30 @@ class Map(_Typed, frozenset):
         return super().__new__(cls, pairs)
 
 
+class Rec:
+    """A native record: module, name, exported flag and a field -> value map."""
+    __slots__ = ("mod", "name", "exported", "fields")
+
+    def __init__(self, mod, name, exported, fields):
+        self.mod, self.name, self.exported = Atom(mod), Atom(name), bool(exported)
+        fields = list(fields)
+        if len({k for k, _ in fields}) != len(fields):
+            raise ValueError(f"record with duplicate fields: {fields!r}")
+        self.fields = frozenset((Atom(k), v) for k, v in fields)
+
+    def _key(self):
+        return (self.mod, self.name, self.exported, self.fields)
+
+    def __eq__(self, o):
+        return isinstance(o, Rec) and o._key() == self._key()
+
+    def __hash__(self):
+        return hash(("R",) + self._key())
+
+    def __repr__(self):
+        return encode(self)
+
+
 class Bits:
     __slots__ = ("n", "data")
 
@@ -145,6 +170,11 @@ def encode(t):
         return "M(" + ",".join(f"{encode(k)},{encode(v)}" for k, v in sorted(t, key=lambda kv: encode(kv[0]))) + ")"
     if isinstance(t, Bits):
         return f"B{t.n}:{t.data.hex()}"
+    if isinstance(t, Rec):
+        items = [t.mod, t.name, Atom("true" if t.exported else "false")]
+        for k, v in sorted(t.fields, key=lambda kv: encode(kv[0])):
+            items += [k, v]
+        return "R(" + ",".join(encode(x) for x in items) + ")"
     if isinstance(t, Raw):
         if t.kind == "i":
             return f"i{t.v}"
@@ -225,6 +255,11 @@ def _dec(s, i):
         if len(es) % 2:
             raise ValueError(f"odd map entry list: {s!r}")
         return Map(zip(es[0::2], es[1::2])), j
+    if c == "R":
+        es, j = _args(s, i + 1)
+        if len(es) < 3 or len(es) % 2 == 0 or not all(isinstance(x, Atom) for x in es[:3] + es[3::2]):
+            raise ValueError(f"bad record: {s!r}")
+        return Rec(es[0], es[1], es[2] == Atom("true"), zip(es[3::2], es[4::2])), j
     if c == "B":
         n, j = _word(s, i + 1, "0123456789")
         assert s[j] == ":"
@@ -239,7 +274,8 @@ def _selftest():
     """Every pair of distinct term kinds compares unequal, also when the payloads coincide."""
     samples = [1, Float(0x3FF0000000000000), Atom("a"), NIL, Cons((1, NIL)), Tup([1, NIL]),
                Map([(1, NIL)]), Bits(8, b"\x01"), Raw("i", 1), Raw("f", 0x3FF0000000000000),
-               Raw("b", True), Tup([]), Map([]), Bits(0, b""), Atom("")]
+               Raw("b", True), Tup([]), Map([]), Bits(0, b""), Atom(""),
+               Rec("m", "r", True, [("x", 1)]), Rec("m", "r", False, [("x", 1)])]
     for i, a in enumerate(samples):
         assert decode(encode(a)) == a, a
         for j, b in enumerate(samples):
