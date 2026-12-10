@@ -146,8 +146,8 @@ INPUT_OWNERS = {
 # owner, the closing PR, as the lines reported them. A field without
 # an entry here fails the census.
 SCOPE_FRAGMENT_OWNERS = {
-    "frame": "F1 frame (13, 136, 172; 14/15 refused at decode, E1 DECODE row): reference semantics in #1051; LoaderShape => GroupLowers proved (Top/LoaderShape.lean shape_lowers); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
-    "typeTests": "F2 type tests: reference semantics in #1051; LoaderShape => GroupLowers proved (shape_lowers; 159 with arity 0 and 186/187/190 with a literal operand are outside LoaderShape, as OTP does not load them); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
+    "frame": "F1 frame (13, 136, 172; allocate_zero 14 / allocate_heap_zero 15 are obsolete and refused by beam::validate since #1063, and the lemma that a refused module has no CompileSpec belongs to E1's compile_program Ok => LoaderShape, open until then): reference semantics in #1051; LoaderShape => GroupLowers proved (Top/LoaderShape.lean shape_lowers); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
+    "typeTests": "F2 type tests: reference semantics in #1051; LoaderShape => GroupLowers proved (shape_lowers; 159 with arity 0 and 186/187/190 with a literal operand are outside LoaderShape, as the OTP 29.1.2 loader or validator does not accept them); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
     "floats": "F3 floats incl. FReg (96-102; 94/95 rejected by the OTP 29 loader): F-B 'float register opcodes'",
     "tupleRecord": "F4 set_tuple_element / get_record_field: F-B 'set_tuple_element, get_record_field and OTP record model'",
     "bits": "F5 bit syntax (118, 133, 138-143): F-B 'UTF, float and writable bitstring opcodes'",
