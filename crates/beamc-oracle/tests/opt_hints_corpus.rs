@@ -214,6 +214,84 @@ fn check_unroll(f: &SsaFunction, h: &Hints, g: &SsaFunction) -> bool {
 }
 
 // ---------------------------------------------------------------------------------
+// Mutants: `g` is untrusted on the Route B path, so deriving from a malformed output must not
+// panic (it may only give no hint).
+
+/// Deterministic mutants of `g`: a block deleted / duplicated, a terminator target, an
+/// instruction's uses or definitions pointed out of range, `val_types` truncated, a block's
+/// instructions truncated. `seed` picks the positions.
+fn mutants(g: &SsaFunction, seed: u64) -> Vec<SsaFunction> {
+    let mut x = seed | 1;
+    let mut rnd = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        if n == 0 { 0 } else { (x % n as u64) as usize }
+    };
+    let nb = g.blocks.len();
+    let mut out = Vec::new();
+    if nb == 0 {
+        return out;
+    }
+    let far = ValId(u32::MAX - 1);
+    let bad_vals = vec![far; g.val_types.len()];
+    let mut m = g.clone();
+    m.blocks.remove(rnd(nb));
+    out.push(m);
+    let mut m = g.clone();
+    let b = rnd(nb);
+    m.blocks.push(g.blocks[b].clone());
+    out.push(m);
+    let mut m = g.clone();
+    let b = rnd(nb);
+    let mut succ = Vec::new();
+    ir::term_succs(&m.blocks[b].term, &mut succ);
+    if let Some(&t) = succ.first() {
+        ir::term_retarget(&mut m.blocks[b].term, t, BlockId(1_000_000));
+    }
+    let mut ins: Vec<(usize, usize)> = Vec::new();
+    for (bi, blk) in g.blocks.iter().enumerate() {
+        for ii in 0..blk.instrs.len() {
+            ins.push((bi, ii));
+        }
+    }
+    if let Some(&(bi, ii)) = ins.get(rnd(ins.len())) {
+        ir::instr_retarget(&mut m.blocks[bi].instrs[ii], BlockId(0), BlockId(1_000_000));
+        if let Some(e) = ir::instr_side_exit(&m.blocks[bi].instrs[ii]) {
+            ir::instr_retarget(&mut m.blocks[bi].instrs[ii], e, BlockId(1_000_000));
+        }
+    }
+    out.push(m);
+    if let Some(&(bi, ii)) = ins.get(rnd(ins.len())) {
+        let mut m = g.clone();
+        ir::instr_subst_uses(&mut m.blocks[bi].instrs[ii], &bad_vals);
+        out.push(m);
+        let mut m = g.clone();
+        ir::instr_subst_defs(&mut m.blocks[bi].instrs[ii], &bad_vals);
+        out.push(m);
+    }
+    let mut m = g.clone();
+    let b = rnd(nb);
+    ir::term_subst_uses(&mut m.blocks[b].term, &bad_vals);
+    out.push(m);
+    let mut m = g.clone();
+    m.val_types.truncate(g.val_types.len() / 2);
+    out.push(m);
+    let mut m = g.clone();
+    let b = rnd(nb);
+    let half = m.blocks[b].instrs.len() / 2;
+    m.blocks[b].instrs.truncate(half);
+    m.blocks[b].params.clear();
+    out.push(m);
+    out
+}
+
+fn no_panic<T>(what: &str, run: impl FnOnce() -> T) {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+    assert!(r.is_ok(), "derive panicked on a malformed output: {what}");
+}
+
+// ---------------------------------------------------------------------------------
 // Reference appliers (test-only): what a hint claims `g` is, built from `f`.
 
 fn apply_remove_unreachable(f: &SsaFunction, h: &Hints) -> Option<SsaFunction> {
@@ -424,8 +502,12 @@ impl Ctx {
             return;
         }
         cov.changed += 1;
-        // Hints are untrusted input: deriving from a mismatched pair must not panic.
+        // Hints are untrusted input: deriving from a mismatched pair or a malformed output must
+        // not panic.
         let _ = derive(g, f);
+        for (k, m) in mutants(g, cov.changed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).iter().enumerate() {
+            no_panic(&format!("{} mutant {k} of {}", PASSES[pass], self.module), || derive(f, m));
+        }
         let h = derive(f, g);
         for u in &h.unroll {
             eprintln!(
@@ -453,6 +535,18 @@ impl Ctx {
         cov.changed += 1;
         let _ = derive::derive_spec_loops(g, f, created, first);
         let _ = derive::derive_spec_loops(f, g, &created[..created.len() - 1], first);
+        let seed = cov.changed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for (k, m) in mutants(g, seed).iter().enumerate() {
+            no_panic(&format!("spec_loops mutant {k} of {}", self.module), || derive::derive_spec_loops(f, m, created, first));
+        }
+        for (k, m) in mutants(&created[0], seed ^ 1).iter().enumerate() {
+            let mut c = created.to_vec();
+            c[0] = m.clone();
+            no_panic(&format!("spec_loops resume-fn mutant {k} of {}", self.module), || derive::derive_spec_loops(f, g, &c, first));
+        }
+        for wrong in [0, first.wrapping_add(1), u32::MAX] {
+            no_panic("spec_loops first_id", || derive::derive_spec_loops(f, g, created, wrong));
+        }
         let h = derive::derive_spec_loops(f, g, created, first);
         if check_spec(f, g, created, &h) {
             cov.complete += 1;

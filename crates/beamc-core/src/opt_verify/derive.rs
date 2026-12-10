@@ -462,8 +462,7 @@ fn clone_matches(
     true
 }
 
-fn i64_const_of(f: &SsaFunction, v: ValId) -> Option<i64> {
-    let site = instr_def_sites(f);
+fn i64_const_of(f: &SsaFunction, site: &[(u32, u32)], v: ValId) -> Option<i64> {
     if (v.0 as usize) >= site.len() {
         return None;
     }
@@ -535,12 +534,16 @@ pub fn derive_unroll(f: &SsaFunction, g: &SsaFunction) -> Hints {
         source.push(source.len() as u32);
         copy.push(0);
     }
+    // Shared by every group (no per-group O(|f|) work): the def sites of `f`, and one renaming
+    // that each group restores to the identity on the entries it bound.
+    let site = instr_def_sites(f);
+    let mut env = crate::opt::rewrite::identity_subst(f.val_types.len());
     let mut ok = true;
     let mut j = nf;
     let mut guard = 0;
     while j < ng && ok && guard < ng {
         guard += 1;
-        match unroll_group(f, g, j, &mut vm, &mut vc) {
+        match unroll_group(f, g, j, &site, &mut env, &mut vm, &mut vc) {
             Some((u, d4, hb, bb, db)) => {
                 let len = if d4 { 3 } else { 2 };
                 source.push(hb);
@@ -580,6 +583,8 @@ fn unroll_group(
     f: &SsaFunction,
     g: &SsaFunction,
     j: usize,
+    site: &[(u32, u32)],
+    env: &mut [ValId],
     vm: &mut [u32],
     vc: &mut [u32],
 ) -> Option<(UnrollHint, bool, u32, u32, u32)> {
@@ -651,7 +656,6 @@ fn unroll_group(
     let exit = if d4 { Some(BlockId((j + 2) as u32)) } else { None };
     // Header environment: H params -> H4 params, H's constants (and non-final position reads)
     // -> their clones at the start of H4.
-    let mut env = crate::opt::rewrite::identity_subst(f.val_types.len());
     let mut k = 0;
     while k < fh.params.len() {
         let p = fh.params[k].0 as usize;
@@ -672,15 +676,13 @@ fn unroll_group(
             _ => false,
         };
         if wanted {
-            if gp >= h4.instrs.len() || !clone_matches(&fh.instrs[q], &h4.instrs[gp], &mut env, None, vm, vc, 0) {
+            if gp >= h4.instrs.len() || !clone_matches(&fh.instrs[q], &h4.instrs[gp], env, None, vm, vc, 0) {
                 return None;
             }
             gp += 1;
         }
         q += 1;
     }
-    // D4 sees the group start: H params -> H4 params, H's constants -> their clones.
-    let env_h = env.clone();
     // K step constants `it * step`, then the guard.
     let kk = crate::opt::spec::UNROLL_K as usize;
     let mut step: i64 = 0;
@@ -737,9 +739,9 @@ fn unroll_group(
             SsaInstr::CmpEq { lhs, rhs, .. } => (*lhs, *rhs),
             _ => return None,
         };
-        let (n, c0) = match i64_const_of(f, y) {
+        let (n, c0) = match i64_const_of(f, site, y) {
             Some(c) => (x, c),
-            None => (y, i64_const_of(f, x)?),
+            None => (y, i64_const_of(f, site, x)?),
         };
         let limit = match h4.instrs.get(gp) {
             Some(SsaInstr::ConstSmall { dst, val }) => (*dst, *val),
@@ -793,7 +795,7 @@ fn unroll_group(
                     return None;
                 };
                 if at != usize::MAX {
-                    bind_step(&b4.instrs[at], ins, &mut env, vm, vc, iu as u32);
+                    bind_step(&b4.instrs[at], ins, env, vm, vc, iu as u32);
                 }
                 if u.step == 0 {
                     u.step = match ins {
@@ -801,7 +803,7 @@ fn unroll_group(
                         _ => step,
                     };
                 }
-            } else if gi < b4.instrs.len() && clone_matches(ins, &b4.instrs[gi], &mut env, exit, vm, vc, iu as u32) {
+            } else if gi < b4.instrs.len() && clone_matches(ins, &b4.instrs[gi], env, exit, vm, vc, iu as u32) {
                 gi += 1;
             } else {
                 // A reduction site `acc' = acc + x` (acc a header param, acc' its jump arg):
@@ -835,7 +837,7 @@ fn unroll_group(
         if last == 0 || last <= gi || !step_instr_ok(&b4.instrs[last - 1], &fb.instrs[deferred_step], h4.params[cj], steps[kk - 1]) {
             return None;
         }
-        bind_step(&b4.instrs[last - 1], &fb.instrs[deferred_step], &mut env, vm, vc, (kk - 1) as u32);
+        bind_step(&b4.instrs[last - 1], &fb.instrs[deferred_step], env, vm, vc, (kk - 1) as u32);
     }
     let gargs: &[ValId] = match &b4.term {
         SsaTerm::Jump { args, .. } => args,
@@ -872,16 +874,52 @@ fn unroll_group(
         if fdb.instrs.len() != gdb.instrs.len() {
             return None;
         }
-        let mut denv = env_h;
+        // D4 sees the group start: H params -> H4 params (H's constants -> their clones are
+        // still bound; D reads nothing defined in B, so B's bindings cannot match there).
+        k = 0;
+        while k < fh.params.len() {
+            env[fh.params[k].0 as usize] = h4.params[k];
+            k += 1;
+        }
         i = 0;
         while i < fdb.instrs.len() {
-            if !clone_matches(&fdb.instrs[i], &gdb.instrs[i], &mut denv, None, vm, vc, 0) {
+            if !clone_matches(&fdb.instrs[i], &gdb.instrs[i], env, None, vm, vc, 0) {
                 return None;
             }
             i += 1;
         }
     }
+    // Back to the identity on everything this group bound: H's params and the definitions of
+    // H, B and D.
+    reset_env(env, &fh.params);
+    reset_defs(env, fh);
+    reset_defs(env, fb);
+    if d4 {
+        reset_defs(env, &f.blocks[fd as usize]);
+    }
     Some((u, d4, hh as u32, bb as u32, fd))
+}
+
+fn reset_env(env: &mut [ValId], vals: &[ValId]) {
+    let mut k = 0;
+    while k < vals.len() {
+        let v = vals[k].0 as usize;
+        if v < env.len() {
+            env[v] = vals[k];
+        }
+        k += 1;
+    }
+}
+
+fn reset_defs(env: &mut [ValId], blk: &SsaBlock) {
+    let mut ds: Vec<ValId> = Vec::new();
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        ds.clear();
+        ir::instr_defs(&blk.instrs[i], &mut ds);
+        reset_env(env, &ds);
+        i += 1;
+    }
 }
 
 /// `g` instruction `gi` is the unrolled counter step of `f` step `fi`: same operation,
