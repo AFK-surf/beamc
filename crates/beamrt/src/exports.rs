@@ -850,13 +850,13 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         if p.pending_exit.is_some() {
             return scheduler::exit_helper(p);
         }
+        gc::take_injected_alloc_shortfall(p);
         if p.heap_free() < need {
             // The caller bump-allocates `need` words next: never let it write past the block.
-            eprintln!(
-                "beamrt: fatal: GC left {} < {need} free words",
-                p.heap_free()
-            );
-            std::process::abort();
+            // The collector sizes its spaces so that this does not happen; should it, only
+            // this process ends, as when the collector cannot allocate its spaces.
+            gc::gc_out_of_memory(p, need);
+            return scheduler::exit_helper(p);
         }
     }
     p.live_x = abi::CTX_X_REG_COUNT;

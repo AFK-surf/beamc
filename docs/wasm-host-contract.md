@@ -153,7 +153,9 @@ When linear memory cannot grow far enough:
   `error:system_limit` in the calling process.
 - When the collector cannot allocate its spaces, it retries at the exact size the
   collection needs, and if that fails too it ends the process with reason `killed`, as a
-  `max_heap_size` kill does, with a report to the system logger.
+  `max_heap_size` kill does, with a report to the system logger. A collection that would
+  leave fewer free words than the heap check that asked for it ends the process the same
+  way (the collector's sizing rules this out; it is checked anyway).
 - Any other failed allocation still aborts: treat the resulting Wasm trap as a failed
   instance. This includes two `term_to_binary/1,2` cases: a fun whose environment is
   large (its bytes grow in one buffer until the fun's size is written) and the

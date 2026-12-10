@@ -419,6 +419,12 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             "deallocations" | "thread_progress" | "timer_cancellations" => Ok(Eterm::OK),
             _ => Err(Exc::badarg()),
         },
+        // beamrt-specific fault injection: the caller's next collection in
+        // `beamrt_gc_alloc` leaves no free words, which ends it with reason `killed`.
+        "gc_alloc_shortfall" if value == Eterm::TRUE => {
+            crate::gc::inject_alloc_shortfall(p.pid());
+            Ok(Eterm::OK)
+        }
         "mbuf" => {
             let (copy, fragment) = heap::copy_to_frag(value);
             p.attach_frag(fragment);
