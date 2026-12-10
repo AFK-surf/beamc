@@ -5195,6 +5195,30 @@ mod tests {
         assert_eq!(wheel.held, 0);
     }
 
+    /// What the `live_timers` soft real-time mode measured on the wall clock, checked by
+    /// structure: with every pending timer live, the next deadline costs one look at the
+    /// front timer, with 10^3 timers as with 10^5 (a full scan before #937).
+    #[test]
+    fn timer_wheel_next_live_deadline_looks_at_one_live_timer_whatever_the_count() {
+        for count in [1_000u64, 100_000] {
+            let mut wheel = TimerWheel::new();
+            // Far deadlines spread over 20 minutes, as `soft_rt.erl` arms them.
+            for i in 0..count {
+                wheel.insert(receive_timer(600_000 + (i * 7_919) % 1_200_000, i));
+            }
+            let earliest = (0..count).map(|i| 600_000 + (i * 7_919) % 1_200_000).min();
+            let mut looked = 0;
+            let deadline = wheel.next_live_deadline(|_| {
+                looked += 1;
+                true
+            });
+            assert_eq!(deadline, earliest);
+            assert_eq!(looked, 1, "{count} live timers");
+            assert_eq!(wheel.next_deadline(), earliest);
+            assert_eq!(wheel.held, count as usize);
+        }
+    }
+
     #[test]
     fn timer_wheel_reused_node_rejects_a_reference_from_expiry() {
         let mut wheel = TimerWheel::new();
