@@ -27,8 +27,7 @@ noncomputable section
 namespace BeamcCore.Orch
 
 /-- [beamc_core::compile_program_with]: loop body 0:
-    Source: 'crates/beamc-core/src/lib.rs'
-    Visibility: public -/
+    Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop_body]
 def compile_program_with_loop.body
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
@@ -99,8 +98,7 @@ def compile_program_with_loop.body
       ok (done (r1, ends))
 
 /-- [beamc_core::compile_program_with]: loop 0:
-    Source: 'crates/beamc-core/src/lib.rs'
-    Visibility: public -/
+    Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop]
 def compile_program_with_loop
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
@@ -115,8 +113,7 @@ def compile_program_with_loop
     (ends, modules, i)
 
 /-- [beamc_core::compile_program_with]:
-    Source: 'crates/beamc-core/src/lib.rs'
-    Visibility: public -/
+    Source: 'crates/beamc-core/src/lib.rs' -/
 def compile_program_with
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
   (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)

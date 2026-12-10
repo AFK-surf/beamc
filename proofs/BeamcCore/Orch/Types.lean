@@ -23,15 +23,13 @@ set_option maxRecDepth 2048
 namespace BeamcCore.Orch
 
 /-- Trait declaration: [beamc_core::RawModules]
-    Source: 'crates/beamc-core/src/lib.rs'
-    Visibility: public -/
+    Source: 'crates/beamc-core/src/lib.rs' -/
 structure RawModules (Self : Type _) where
   count : Self → Result Std.Usize
   module : Self → Std.Usize → Result (Slice Std.U8)
 
 /-- Trait declaration: [beamc_core::PipelineEnds]
-    Source: 'crates/beamc-core/src/lib.rs'
-    Visibility: public -/
+    Source: 'crates/beamc-core/src/lib.rs' -/
 structure PipelineEnds (Self : Type _) (O : Type _) where
   record : Self → beamc_core.beam.BeamModule → alloc.vec.Vec Std.U8 → alloc.vec.Vec
     Std.U8 → Slice Std.U8 → Result Self

@@ -2,11 +2,13 @@
 The compiler, the source program and the native execution, as the top-level theorem
 (`BeamcProofs/Top.lean`) talks about them.
 
-* `CompileSpec` is `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs:41`) written as
-  the composition of the extracted stages it calls, up to instruction selection. The Rust
-  orchestration itself, `ModuleReflection` (but not `beam::take_reflection_chunks`, its only
-  change to a module), `encode_program` and `module_reflection::attach` are not extracted;
-  the obligations name what is missing (`Top/Obligations.lean`).
+* `CompileSpec` is the extracted orchestration `compile_program_with` (`crates/beamc-core/src/lib.rs`,
+  the `orch` slice; `Top/Orch.lean` proves a run is a `CompileSpec`) written as the composition
+  of the extracted stages it calls, up to instruction selection. What is not extracted: reading
+  the raw modules by index (`SliceModules`, `META-EXTRACT-ORCH`) and the production ends
+  (`ModuleReflection::from_parts`, `reflected_fun_ids_for_low`, `encode_program` and
+  `module_reflection::attach`, `META-EXTRACT-ENCODE`); the obligations name what is missing
+  (`Top/Obligations.lean`).
 * `SourceProgramOf` is the BEAM program the theorem is about: every decoded module projected
   by the reference front end (`LiftSourceNames.projectModules`, `FullBeam` semantics).
 * `NativeModel` is the trusted part: the event ABI of the runtime, the loader and the scheduler.
