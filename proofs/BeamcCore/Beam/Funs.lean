@@ -2932,6 +2932,629 @@ def beam.inflate.zlib_decompress
                   else ok (core.result.Result.Ok out1)
             | some ce => ok (core.result.Result.Err ce)
 
+/-- [beamc_core::beam::keys::cmp_bytes]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.cmp_bytes_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (n : Std.Usize) (i : Std.Usize)
+  (res : Std.I32) :
+  Result Std.I32
+  := do
+  if i < n
+  then
+    if res = 0#i32
+    then
+      let i1 ← Slice.index_usize a i
+      let i2 ← Slice.index_usize b i
+      let res1 ←
+        if i1 < i2
+        then ok (-1)#i32
+        else if i1 > i2
+             then ok 1#i32
+             else ok res
+      let i3 ← i + 1#usize
+      beam.keys.cmp_bytes_loop a b n i3 res1
+    else ok res
+  else ok res
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::cmp_bytes]:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+def beam.keys.cmp_bytes
+  (a : Slice Std.U8) (b : Slice Std.U8) : Result Std.I32 := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  let n ← if i < i1
+            then ok (Slice.len a)
+            else ok (Slice.len b)
+  let res ← beam.keys.cmp_bytes_loop a b n 0#usize 0#i32
+  if res != 0#i32
+  then ok res
+  else
+    let i2 := Slice.len a
+    let i3 := Slice.len b
+    if i2 < i3
+    then ok (-1)#i32
+    else
+      let i4 := Slice.len a
+      let i5 := Slice.len b
+      if i4 > i5
+      then ok 1#i32
+      else ok 0#i32
+
+/-- [beamc_core::beam::keys::merge_keyed]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+@[rust_loop]
+def beam.keys.merge_keyed_loop
+  (src : Slice (Std.U64 × Std.U32)) (dst : Slice (Std.U64 × Std.U32))
+  (mid : Std.Usize) (hi : Std.Usize) (i : Std.Usize) (j : Std.Usize)
+  (k : Std.Usize) :
+  Result (Slice (Std.U64 × Std.U32))
+  := do
+  if k < hi
+  then
+    let take_left ←
+      if i < mid
+      then
+        if j < hi
+        then
+          do
+          let (i1, _) ← Slice.index_usize src i
+          let (i2, _) ← Slice.index_usize src j
+          if i1 <= i2
+          then ok true
+          else ok false
+        else ok true
+      else ok false
+    let (dst1, i1, j1) ←
+      if take_left
+      then
+        do
+        let p ← Slice.index_usize src i
+        let s ← Slice.update dst k p
+        let i2 ← i + 1#usize
+        ok (s, i2, j)
+      else
+        do
+        let p ← Slice.index_usize src j
+        let s ← Slice.update dst k p
+        let j2 ← j + 1#usize
+        ok (s, i, j2)
+    let k1 ← k + 1#usize
+    beam.keys.merge_keyed_loop src dst1 mid hi i1 j1 k1
+  else ok dst
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::merge_keyed]:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+@[reducible]
+def beam.keys.merge_keyed
+  (src : Slice (Std.U64 × Std.U32)) (dst : Slice (Std.U64 × Std.U32))
+  (lo : Std.Usize) (mid : Std.Usize) (hi : Std.Usize) :
+  Result (Slice (Std.U64 × Std.U32))
+  := do
+  beam.keys.merge_keyed_loop src dst mid hi lo mid lo
+
+/-- [beamc_core::beam::keys::sort_keyed]: loop 1:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.sort_keyed_loop0_loop0
+  (v : Slice (Std.U64 × Std.U32)) (n : Std.Usize)
+  (buf : alloc.vec.Vec (Std.U64 × Std.U32)) (width : Std.Usize)
+  (lo : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U64 × Std.U32))
+  := do
+  if lo < n
+  then
+    let i ← lo + width
+    let mid ← if i < n
+                then ok i
+                else ok n
+    let i1 ← 2#usize * width
+    let i2 ← lo + i1
+    let hi ← if i2 < n
+               then lo + i1
+               else ok n
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut buf)
+    let s1 ← beam.keys.merge_keyed v s lo mid hi
+    let lo1 ← lo + i1
+    let buf1 := deref_mut_back s1
+    beam.keys.sort_keyed_loop0_loop0 v n buf1 width lo1
+  else ok buf
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::sort_keyed]: loop 2:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.sort_keyed_loop0_loop1
+  (v : Slice (Std.U64 × Std.U32)) (n : Std.Usize)
+  (buf : alloc.vec.Vec (Std.U64 × Std.U32)) (k : Std.Usize) :
+  Result (Slice (Std.U64 × Std.U32))
+  := do
+  if k < n
+  then
+    let p ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+        Std.U32)) buf k
+    let s ← Slice.update v k p
+    let k1 ← k + 1#usize
+    beam.keys.sort_keyed_loop0_loop1 s n buf k1
+  else ok v
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::sort_keyed]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.sort_keyed_loop0
+  (v : Slice (Std.U64 × Std.U32)) (n : Std.Usize)
+  (buf : alloc.vec.Vec (Std.U64 × Std.U32)) (width : Std.Usize) :
+  Result (Slice (Std.U64 × Std.U32))
+  := do
+  if width < n
+  then
+    let buf1 ← beam.keys.sort_keyed_loop0_loop0 v n buf width 0#usize
+    let v1 ← beam.keys.sort_keyed_loop0_loop1 v n buf1 0#usize
+    let width1 ← width * 2#usize
+    beam.keys.sort_keyed_loop0 v1 n buf1 width1
+  else ok v
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::sort_keyed]:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+def beam.keys.sort_keyed
+  (v : Slice (Std.U64 × Std.U32)) : Result (Slice (Std.U64 × Std.U32)) := do
+  let n := Slice.len v
+  let buf ←
+    alloc.vec.Vec.resize (BuiltinClone (Std.U64 × Std.U32)) (alloc.vec.Vec.new
+      (Std.U64 × Std.U32)) n (0#u64, 0#u32)
+  beam.keys.sort_keyed_loop0 v n buf 1#usize
+
+/-- [beamc_core::beam::keys::merge_by_name]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+@[rust_loop]
+def beam.keys.merge_by_name_loop
+  (src : Slice Std.U32) (dst : Slice Std.U32) (mid : Std.Usize)
+  (hi : Std.Usize) (names : Slice String) (i : Std.Usize) (j : Std.Usize)
+  (k : Std.Usize) :
+  Result (Slice Std.U32)
+  := do
+  if k < hi
+  then
+    let take_left ←
+      if i < mid
+      then
+        if j < hi
+        then
+          do
+          let i1 ← Slice.index_usize src i
+          let i2 ← lift (UScalar.cast .Usize i1)
+          let s ← Slice.index_usize names i2
+          let a ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+          let i3 ← Slice.index_usize src j
+          let i4 ← lift (UScalar.cast .Usize i3)
+          let s1 ← Slice.index_usize names i4
+          let b ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+          let s2 ← core.str.Str.as_bytes a
+          let s3 ← core.str.Str.as_bytes b
+          let i5 ← beam.keys.cmp_bytes s2 s3
+          if i5 <= 0#i32
+          then ok true
+          else ok false
+        else ok true
+      else ok false
+    let (dst1, i1, j1) ←
+      if take_left
+      then
+        do
+        let i2 ← Slice.index_usize src i
+        let s ← Slice.update dst k i2
+        let i3 ← i + 1#usize
+        ok (s, i3, j)
+      else
+        do
+        let i2 ← Slice.index_usize src j
+        let s ← Slice.update dst k i2
+        let j2 ← j + 1#usize
+        ok (s, i, j2)
+    let k1 ← k + 1#usize
+    beam.keys.merge_by_name_loop src dst1 mid hi names i1 j1 k1
+  else ok dst
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::merge_by_name]:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+@[reducible]
+def beam.keys.merge_by_name
+  (src : Slice Std.U32) (dst : Slice Std.U32) (lo : Std.Usize)
+  (mid : Std.Usize) (hi : Std.Usize) (names : Slice String) :
+  Result (Slice Std.U32)
+  := do
+  beam.keys.merge_by_name_loop src dst mid hi names lo mid lo
+
+/-- [beamc_core::beam::keys::sort_by_name]: loop 1:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.sort_by_name_loop0_loop0
+  (idx : Slice Std.U32) (names : Slice String) (n : Std.Usize)
+  (buf : alloc.vec.Vec Std.U32) (width : Std.Usize) (lo : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  if lo < n
+  then
+    let i ← lo + width
+    let mid ← if i < n
+                then ok i
+                else ok n
+    let i1 ← 2#usize * width
+    let i2 ← lo + i1
+    let hi ← if i2 < n
+               then lo + i1
+               else ok n
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut buf)
+    let s1 ← beam.keys.merge_by_name idx s lo mid hi names
+    let lo1 ← lo + i1
+    let buf1 := deref_mut_back s1
+    beam.keys.sort_by_name_loop0_loop0 idx names n buf1 width lo1
+  else ok buf
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::sort_by_name]: loop 2:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.sort_by_name_loop0_loop1
+  (idx : Slice Std.U32) (n : Std.Usize) (buf : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (Slice Std.U32)
+  := do
+  if k < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) buf k
+    let s ← Slice.update idx k i
+    let k1 ← k + 1#usize
+    beam.keys.sort_by_name_loop0_loop1 s n buf k1
+  else ok idx
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::sort_by_name]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.sort_by_name_loop0
+  (idx : Slice Std.U32) (names : Slice String) (n : Std.Usize)
+  (buf : alloc.vec.Vec Std.U32) (width : Std.Usize) :
+  Result (Slice Std.U32)
+  := do
+  if width < n
+  then
+    let buf1 ←
+      beam.keys.sort_by_name_loop0_loop0 idx names n buf width 0#usize
+    let idx1 ← beam.keys.sort_by_name_loop0_loop1 idx n buf1 0#usize
+    let width1 ← width * 2#usize
+    beam.keys.sort_by_name_loop0 idx1 names n buf1 width1
+  else ok idx
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::sort_by_name]:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+def beam.keys.sort_by_name
+  (idx : Slice Std.U32) (names : Slice String) : Result (Slice Std.U32) := do
+  let n := Slice.len idx
+  let buf ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  beam.keys.sort_by_name_loop0 idx names n buf 1#usize
+
+/-- [beamc_core::beam::keys::is_sorted_copy]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+@[rust_loop]
+def beam.keys.is_sorted_copy_loop
+  (keys : Slice (Std.U64 × Std.U32)) (sorted : Slice (Std.U64 × Std.U32))
+  (n : Std.Usize) (ok1 : Bool) (seen : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  if ok1
+  then
+    let i := Slice.len sorted
+    if k < i
+    then
+      let (i1, i2) ← Slice.index_usize sorted k
+      let p ← lift (UScalar.cast .Usize i2)
+      let (ok2, seen1) ←
+        if p >= n
+        then ok (false, seen)
+        else
+          do
+          let b ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+              seen p
+          if b
+          then ok (false, seen)
+          else
+            let (i3, _) ← Slice.index_usize keys p
+            if i3 != i1
+            then ok (false, seen)
+            else
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Bool) seen p
+              if k > 0#usize
+              then
+                let i4 ← k - 1#usize
+                let (i5, _) ← Slice.index_usize sorted i4
+                if i5 > i1
+                then let seen2 := index_mut_back true
+                     ok (false, seen2)
+                else let seen2 := index_mut_back true
+                     ok (ok1, seen2)
+              else let seen2 := index_mut_back true
+                   ok (ok1, seen2)
+      let k1 ← k + 1#usize
+      beam.keys.is_sorted_copy_loop keys sorted n ok2 seen1 k1
+    else ok ok1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::is_sorted_copy]:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+def beam.keys.is_sorted_copy
+  (keys : Slice (Std.U64 × Std.U32)) (sorted : Slice (Std.U64 × Std.U32)) :
+  Result Bool
+  := do
+  let n := Slice.len keys
+  let i := Slice.len sorted
+  let seen ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
+  beam.keys.is_sorted_copy_loop keys sorted n (i = n) seen 0#usize
+
+/-- [beamc_core::beam::keys::first_repeated_key]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.first_repeated_key_loop0
+  (keys : Slice Std.U64) (pairs : alloc.vec.Vec (Std.U64 × Std.U32))
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U64 × Std.U32))
+  := do
+  let i1 := Slice.len keys
+  if i < i1
+  then
+    let i2 ← Slice.index_usize keys i
+    let i3 ← lift (UScalar.cast .U32 i)
+    let pairs1 ← alloc.vec.Vec.push pairs (i2, i3)
+    let i4 ← i + 1#usize
+    beam.keys.first_repeated_key_loop0 keys pairs1 i4
+  else ok pairs
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::first_repeated_key]: loop 1:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.first_repeated_key_loop1
+  (sorted : alloc.vec.Vec (Std.U64 × Std.U32)) (found : Option Std.U32)
+  (k : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  let i := alloc.vec.Vec.len sorted
+  if k < i
+  then
+    let (i1, i2) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+        Std.U32)) sorted k
+    let i3 ← k - 1#usize
+    let (i4, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U64 ×
+        Std.U32)) sorted i3
+    if i1 = i4
+    then
+      let k1 := alloc.vec.Vec.len sorted
+      beam.keys.first_repeated_key_loop1 sorted (some i2) k1
+    else
+      let k1 ← k + 1#usize
+      beam.keys.first_repeated_key_loop1 sorted found k1
+  else ok found
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::first_repeated_key]:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+def beam.keys.first_repeated_key
+  (keys : Slice Std.U64) : Result (Option Std.U32) := do
+  let i := Slice.len keys
+  let pairs := alloc.vec.Vec.with_capacity (Std.U64 × Std.U32) i
+  let pairs1 ← beam.keys.first_repeated_key_loop0 keys pairs 0#usize
+  let sorted ←
+    alloc.vec.CloneVec.clone (BuiltinClone (Std.U64 × Std.U32)) pairs1
+  let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut sorted)
+  let s1 ← beam.keys.sort_keyed s
+  let s2 := alloc.vec.Vec.deref pairs1
+  let sorted1 := deref_mut_back s1
+  let s3 := alloc.vec.Vec.deref sorted1
+  let b ← beam.keys.is_sorted_copy s2 s3
+  if b
+  then beam.keys.first_repeated_key_loop1 sorted1 none 1#usize
+  else ok (some core.num.U32.MAX)
+
+/-- [beamc_core::beam::keys::is_name_order]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+@[rust_loop]
+def beam.keys.is_name_order_loop
+  (names : Slice String) (order : Slice Std.U32) (n : Std.Usize) (ok1 : Bool)
+  (seen : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  if ok1
+  then
+    let i := Slice.len order
+    if k < i
+    then
+      let i1 ← Slice.index_usize order k
+      let p ← lift (UScalar.cast .Usize i1)
+      let (ok2, seen1) ←
+        if p >= n
+        then ok (false, seen)
+        else
+          do
+          let b ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+              seen p
+          if b
+          then ok (false, seen)
+          else
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Bool) seen p
+            if k > 0#usize
+            then
+              let i2 ← k - 1#usize
+              let i3 ← Slice.index_usize order i2
+              let q ← lift (UScalar.cast .Usize i3)
+              let s ← Slice.index_usize names q
+              let a ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+              let s1 ← Slice.index_usize names p
+              let b1 ←
+                alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+              let s2 ← core.str.Str.as_bytes a
+              let s3 ← core.str.Str.as_bytes b1
+              let i4 ← beam.keys.cmp_bytes s2 s3
+              if i4 > 0#i32
+              then let seen2 := index_mut_back true
+                   ok (false, seen2)
+              else let seen2 := index_mut_back true
+                   ok (ok1, seen2)
+            else let seen2 := index_mut_back true
+                 ok (ok1, seen2)
+      let k1 ← k + 1#usize
+      beam.keys.is_name_order_loop names order n ok2 seen1 k1
+    else ok ok1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::is_name_order]:
+    Source: 'crates/beamc-core/src/beam/keys.rs' -/
+def beam.keys.is_name_order
+  (names : Slice String) (order : Slice Std.U32) : Result Bool := do
+  let n := Slice.len names
+  let i := Slice.len order
+  let seen ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
+  beam.keys.is_name_order_loop names order n (i = n) seen 0#usize
+
+/-- [beamc_core::beam::keys::name_ids]: loop 0:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.name_ids_loop0
+  (n : Std.Usize) (order : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  if i < n
+  then
+    let i1 ← lift (UScalar.cast .U32 i)
+    let order1 ← alloc.vec.Vec.push order i1
+    let i2 ← i + 1#usize
+    beam.keys.name_ids_loop0 n order1 i2
+  else ok order
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::name_ids]: loop 1:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.keys.name_ids_loop1
+  (names : Slice String) (order : alloc.vec.Vec Std.U32)
+  (ids : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let i := alloc.vec.Vec.len order
+  if k < i
+  then
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) order
+        k
+    let same ←
+      if k > 0#usize
+      then
+        do
+        let i1 ← k - 1#usize
+        let p ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            order i1
+        let i2 ← lift (UScalar.cast .Usize p)
+        let s ← Slice.index_usize names i2
+        let x ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+        let i3 ← lift (UScalar.cast .Usize a)
+        let s1 ← Slice.index_usize names i3
+        let y ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+        let s2 ← core.str.Str.as_bytes x
+        let s3 ← core.str.Str.as_bytes y
+        let i4 ← beam.keys.cmp_bytes s2 s3
+        if i4 = 0#i32
+        then ok true
+        else ok false
+      else ok false
+    let ids1 ←
+      if same
+      then
+        do
+        let i1 ← k - 1#usize
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            order i1
+        let i3 ← lift (UScalar.cast .Usize i2)
+        let i4 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            ids i3
+        let i5 ← lift (UScalar.cast .Usize a)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) ids i5
+        ok (index_mut_back i4)
+      else
+        do
+        let i1 ← lift (UScalar.cast .Usize a)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) ids i1
+        ok (index_mut_back a)
+    let k1 ← k + 1#usize
+    beam.keys.name_ids_loop1 names order ids1 k1
+  else ok ids
+partial_fixpoint
+
+/-- [beamc_core::beam::keys::name_ids]:
+    Source: 'crates/beamc-core/src/beam/keys.rs'
+    Visibility: public -/
+def beam.keys.name_ids
+  (names : Slice String) : Result (Option (alloc.vec.Vec Std.U32)) := do
+  let n := Slice.len names
+  let order := alloc.vec.Vec.with_capacity Std.U32 n
+  let order1 ← beam.keys.name_ids_loop0 n order 0#usize
+  let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut order1)
+  let s1 ← beam.keys.sort_by_name s names
+  let order2 := deref_mut_back s1
+  let s2 := alloc.vec.Vec.deref order2
+  let b ← beam.keys.is_name_order names s2
+  if b
+  then
+    let i := Slice.len names
+    let ids ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+        0#u32
+    let ids1 ← beam.keys.name_ids_loop1 names order2 ids 0#usize
+    ok (some ids1)
+  else ok none
+
 /-- [beamc_core::beam::MAX_REG]
     Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
@@ -6668,13 +7291,13 @@ def beam.opcodes.OPCODES : Array beam.opcodes.OpInfo 192#usize :=
        «name» := (toStr "allocate_zero"),
        arity := 2#u8,
        spec := (toStr "UU"),
-       obsolete := false
+       obsolete := true
      } : beam.opcodes.OpInfo),
     ({
        «name» := (toStr "allocate_heap_zero"),
        arity := 3#u8,
        spec := (toStr "UMU"),
-       obsolete := false
+       obsolete := true
      } : beam.opcodes.OpInfo),
     ({
        «name» := (toStr "test_heap"),
@@ -6686,7 +7309,7 @@ def beam.opcodes.OPCODES : Array beam.opcodes.OpInfo 192#usize :=
        «name» := (toStr "init"),
        arity := 1#u8,
        spec := (toStr "D"),
-       obsolete := false
+       obsolete := true
      } : beam.opcodes.OpInfo),
     ({
        «name» := (toStr "deallocate"),
@@ -7148,13 +7771,13 @@ def beam.opcodes.OPCODES : Array beam.opcodes.OpInfo 192#usize :=
        «name» := (toStr "fclearerror"),
        arity := 0#u8,
        spec := (toStr ""),
-       obsolete := false
+       obsolete := true
      } : beam.opcodes.OpInfo),
     ({
        «name» := (toStr "fcheckerror"),
        arity := 1#u8,
        spec := (toStr "L"),
-       obsolete := false
+       obsolete := true
      } : beam.opcodes.OpInfo),
     ({
        «name» := (toStr "fmove"),
@@ -7370,7 +7993,7 @@ def beam.opcodes.OPCODES : Array beam.opcodes.OpInfo 192#usize :=
        «name» := (toStr "bs_test_unit"),
        arity := 3#u8,
        spec := (toStr "LSU"),
-       obsolete := false
+       obsolete := true
      } : beam.opcodes.OpInfo),
     ({
        «name» := (toStr "bs_match_string"),
@@ -8411,160 +9034,449 @@ def beam.scan_attributes
         ((Option (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32)))
         (core.convert.FromSame CompileError) residual
 
-/-- [beamc_core::beam::validate::check_literals]: loop 0:
+/-- [beamc_core::beam::validate::record_keys]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
-def beam.validate.check_literals_loop
-  (m : beam.BeamModule) (err : Option CompileError) (t : Std.Usize) :
-  Result (Option CompileError)
+def beam.validate.record_keys_loop
+  (t : Slice beam.NativeRecordDef) (ids : Slice Std.U32)
+  (keys : alloc.vec.Vec Std.U64) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
   := do
-  let i := alloc.vec.Vec.len m.literals
-  if t < i
+  let i := Slice.len t
+  if k < i
   then
-    let v ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
-        Std.U8)) m.literals t
-    let s := alloc.vec.Vec.deref v
-    let r ← beam.etf.decode_etf s
-    match r with
-    | core.result.Result.Ok _ =>
-      let t1 ← t + 1#usize
-      beam.validate.check_literals_loop m err t1
-    | core.result.Result.Err ce =>
-      let t1 := alloc.vec.Vec.len m.literals
-      beam.validate.check_literals_loop m (some ce) t1
-  else ok err
+    let nrd ← Slice.index_usize t k
+    let a ← lift (UScalar.cast .Usize nrd.name_atom)
+    let i1 := Slice.len ids
+    let «name» ←
+      if a < i1
+      then do
+           let i2 ← Slice.index_usize ids a
+           ok (UScalar.cast .U64 i2)
+      else do
+           let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+           i2 + 1#u64
+    let keys1 ← alloc.vec.Vec.push keys «name»
+    let k1 ← k + 1#usize
+    beam.validate.record_keys_loop t ids keys1 k1
+  else ok keys
 partial_fixpoint
 
-/-- [beamc_core::beam::validate::check_literals]:
+/-- [beamc_core::beam::validate::record_keys]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.check_literals
-  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
-  let err ← beam.validate.check_literals_loop m none 0#usize
-  match err with
-  | none => ok (core.result.Result.Ok ())
-  | some ce => ok (core.result.Result.Err ce)
+def beam.validate.record_keys
+  (t : Slice beam.NativeRecordDef) (ids : Slice Std.U32) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len t
+  let keys := alloc.vec.Vec.with_capacity Std.U64 i
+  beam.validate.record_keys_loop t ids keys 0#usize
 
-/-- [beamc_core::beam::validate::check_record_defaults]: loop 0:
+/-- [beamc_core::beam::validate::fun_index_keys]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
-def beam.validate.check_record_defaults_loop
-  (m : beam.BeamModule) (r : beam.NativeRecordDef) (bad : Bool) (d : Std.Usize)
-  :
-  Result Bool
+def beam.validate.fun_index_keys_loop
+  (t : Slice beam.FunEntry) (keys : alloc.vec.Vec Std.U64) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
   := do
-  let i := alloc.vec.Vec.len r.field_defaults
-  if d < i
+  let i := Slice.len t
+  if k < i
   then
-    let o ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option
-        beam.BeamArg)) r.field_defaults d
-    match o with
-    | none =>
-      let d1 ← d + 1#usize
-      beam.validate.check_record_defaults_loop m r bad d1
-    | some ba =>
-      match ba with
-      | beam.BeamArg.LiteralInt _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.BigInt _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.Atom _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.XReg _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.YReg _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.FReg _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.Label _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.LiteralRef l =>
-        let i1 ← lift (UScalar.cast .Usize l)
-        let i2 := alloc.vec.Vec.len m.literals
-        if i1 >= i2
+    let fe ← Slice.index_usize t k
+    let i1 ← lift (UScalar.cast .U64 fe.index)
+    let keys1 ← alloc.vec.Vec.push keys i1
+    let k1 ← k + 1#usize
+    beam.validate.fun_index_keys_loop t keys1 k1
+  else ok keys
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::fun_index_keys]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.fun_index_keys
+  (t : Slice beam.FunEntry) : Result (alloc.vec.Vec Std.U64) := do
+  let i := Slice.len t
+  let keys := alloc.vec.Vec.with_capacity Std.U64 i
+  beam.validate.fun_index_keys_loop t keys 0#usize
+
+/-- [beamc_core::beam::validate::export_keys]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.export_keys_loop
+  (t : Slice beam.ExportEntry) (ids : Slice Std.U32)
+  (keys : alloc.vec.Vec Std.U64) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len t
+  if k < i
+  then
+    let ee ← Slice.index_usize t k
+    let a ← lift (UScalar.cast .Usize ee.fun_atom)
+    let i1 := Slice.len ids
+    let «name» ←
+      if a < i1
+      then do
+           let i2 ← Slice.index_usize ids a
+           ok (UScalar.cast .U64 i2)
+      else do
+           let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+           i2 + 1#u64
+    let i2 ← «name» <<< 32#i32
+    let i3 ← lift (UScalar.cast .U64 ee.arity)
+    let i4 ← lift (i2 ||| i3)
+    let keys1 ← alloc.vec.Vec.push keys i4
+    let k1 ← k + 1#usize
+    beam.validate.export_keys_loop t ids keys1 k1
+  else ok keys
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::export_keys]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.export_keys
+  (t : Slice beam.ExportEntry) (ids : Slice Std.U32) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len t
+  let keys := alloc.vec.Vec.with_capacity Std.U64 i
+  beam.validate.export_keys_loop t ids keys 0#usize
+
+/-- [beamc_core::beam::validate::first_misnamed_export]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.first_misnamed_export_loop
+  (t : Slice beam.ExportEntry) (names : Slice Std.U32) (ids : Slice Std.U32)
+  (bad : Std.Usize) (k : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i := Slice.len t
+  if k < i
+  then
+    let ee ← Slice.index_usize t k
+    let l ← lift (UScalar.cast .Usize ee.label)
+    let i1 := Slice.len names
+    let own ←
+      if l < i1
+      then Slice.index_usize names l
+      else ok core.num.U32.MAX
+    let i2 ← lift (UScalar.cast .Usize own)
+    let i3 := Slice.len ids
+    let same ←
+      if i2 < i3
+      then
+        do
+        let i4 ← lift (UScalar.cast .Usize ee.fun_atom)
+        let i5 := Slice.len ids
+        if i4 < i5
         then
-          let d1 := alloc.vec.Vec.len r.field_defaults
-          beam.validate.check_record_defaults_loop m r true d1
-        else
-          let d1 ← d + 1#usize
-          beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.FloatBits _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.List _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.AllocList _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.TypedReg _ _ _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.Unsigned _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.Nil =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
-      | beam.BeamArg.Char _ =>
-        let d1 ← d + 1#usize
-        beam.validate.check_record_defaults_loop m r bad d1
+          let i6 ← lift (UScalar.cast .Usize own)
+          let i7 ← Slice.index_usize ids i6
+          let i8 ← lift (UScalar.cast .Usize ee.fun_atom)
+          let i9 ← Slice.index_usize ids i8
+          ok (i7 = i9)
+        else ok false
+      else ok false
+    if same
+    then
+      let k1 ← k + 1#usize
+      beam.validate.first_misnamed_export_loop t names ids bad k1
+    else
+      let k1 := Slice.len t
+      beam.validate.first_misnamed_export_loop t names ids k k1
   else ok bad
 partial_fixpoint
 
-/-- [beamc_core::beam::validate::check_record_defaults]:
+/-- [beamc_core::beam::validate::first_misnamed_export]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.check_record_defaults
-  (m : beam.BeamModule) (r : beam.NativeRecordDef) :
-  Result (core.result.Result Unit CompileError)
+def beam.validate.first_misnamed_export
+  (t : Slice beam.ExportEntry) (names : Slice Std.U32) (ids : Slice Std.U32) :
+  Result Std.Usize
   := do
-  let bad ← beam.validate.check_record_defaults_loop m r false 0#usize
-  if bad
-  then
-    let ce ← beam.derr (toStr "record default literal out of range")
-    ok (core.result.Result.Err ce)
-  else ok (core.result.Result.Ok ())
+  let bad := Slice.len t
+  beam.validate.first_misnamed_export_loop t names ids bad 0#usize
 
-/-- [beamc_core::beam::validate::check_all_record_defaults]: loop 0:
+/-- [beamc_core::beam::opcodes::OP_LABEL]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_LABEL : Std.U16 := 1#u16
+
+/-- [beamc_core::beam::validate::label_of]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.label_of
+  (m : beam.BeamModule) (idx : Std.Usize) : Result (Option Std.U32) := do
+  let i := alloc.vec.Vec.len m.code
+  if idx < i
+  then
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.BeamInstr) m.code idx
+    if bi.opcode = beam.opcodes.OP_LABEL
+    then
+      let ba ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamArg) bi.args 0#usize
+      match ba with
+      | beam.BeamArg.LiteralInt _ => ok none
+      | beam.BeamArg.BigInt _ => ok none
+      | beam.BeamArg.Atom _ => ok none
+      | beam.BeamArg.XReg _ => ok none
+      | beam.BeamArg.YReg _ => ok none
+      | beam.BeamArg.FReg _ => ok none
+      | beam.BeamArg.Label _ => ok none
+      | beam.BeamArg.LiteralRef _ => ok none
+      | beam.BeamArg.FloatBits _ => ok none
+      | beam.BeamArg.List _ => ok none
+      | beam.BeamArg.AllocList _ => ok none
+      | beam.BeamArg.TypedReg _ _ _ => ok none
+      | beam.BeamArg.Unsigned l =>
+        let i1 ← lift (UScalar.cast .U32 l)
+        ok (some i1)
+      | beam.BeamArg.Nil => ok none
+      | beam.BeamArg.Char _ => ok none
+    else ok none
+  else ok none
+
+/-- [beamc_core::beam::opcodes::OP_FUNC_INFO]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FUNC_INFO : Std.U16 := 2#u16
+
+/-- [beamc_core::beam::validate::entry_names]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
-def beam.validate.check_all_record_defaults_loop
-  (m : beam.BeamModule) (err : Option CompileError) (t : Std.Usize) :
-  Result (Option CompileError)
+def beam.validate.entry_names_loop
+  (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
+  (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry)
+  (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry)
+  (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32)
+  (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry)
+  (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String)
+  (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8)
+  (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32)
+  (names : alloc.vec.Vec Std.U32) (i4 : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
   := do
-  let i := alloc.vec.Vec.len m.records
-  if t < i
+  let i5 ← i4 + 1#usize
+  let i6 := alloc.vec.Vec.len v8
+  if i5 < i6
   then
-    let nrd ←
+    let bi ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        beam.NativeRecordDef) m.records t
-    let r ← beam.validate.check_record_defaults m nrd
-    match r with
-    | core.result.Result.Ok _ =>
-      let t1 ← t + 1#usize
-      beam.validate.check_all_record_defaults_loop m err t1
-    | core.result.Result.Err ce =>
-      let t1 := alloc.vec.Vec.len m.records
-      beam.validate.check_all_record_defaults_loop m (some ce) t1
-  else ok err
+        beam.BeamInstr) v8 i4
+    let names1 ←
+      if bi.opcode = beam.opcodes.OP_FUNC_INFO
+      then
+        do
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) bi.args 1#usize
+        match ba with
+        | beam.BeamArg.LiteralInt _ => ok names
+        | beam.BeamArg.BigInt _ => ok names
+        | beam.BeamArg.Atom a =>
+          let o1 ←
+            beam.validate.label_of
+              {
+                «name» := s,
+                atoms := v,
+                exports := v1,
+                imports := v2,
+                funs := v3,
+                literals := v4,
+                records := v5,
+                lines := v6,
+                type_chunk := v7,
+                code := v8,
+                max_opcode := i,
+                label_count := i1,
+                function_count := i2,
+                locals := v9,
+                strings := v10,
+                line_files := v11,
+                meta_chunk := v12,
+                attr_chunk := v13,
+                cinf_chunk := v14,
+                on_load := o,
+                nifs := v15,
+                code_format := i3
+              } i5
+          match o1 with
+          | none => ok names
+          | some l =>
+            let i7 ← lift (UScalar.cast .Usize l)
+            let i8 := alloc.vec.Vec.len names
+            if i7 < i8
+            then
+              let i9 ← lift (UScalar.cast .Usize l)
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) names i9
+              ok (index_mut_back a)
+            else ok names
+        | beam.BeamArg.XReg _ => ok names
+        | beam.BeamArg.YReg _ => ok names
+        | beam.BeamArg.FReg _ => ok names
+        | beam.BeamArg.Label _ => ok names
+        | beam.BeamArg.LiteralRef _ => ok names
+        | beam.BeamArg.FloatBits _ => ok names
+        | beam.BeamArg.List _ => ok names
+        | beam.BeamArg.AllocList _ => ok names
+        | beam.BeamArg.TypedReg _ _ _ => ok names
+        | beam.BeamArg.Unsigned _ => ok names
+        | beam.BeamArg.Nil => ok names
+        | beam.BeamArg.Char _ => ok names
+      else ok names
+    beam.validate.entry_names_loop s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10
+      v11 v12 v13 v14 o v15 i3 names1 i5
+  else ok names
 partial_fixpoint
 
-/-- [beamc_core::beam::validate::check_all_record_defaults]:
+/-- [beamc_core::beam::validate::entry_names]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.check_all_record_defaults
+def beam.validate.entry_names
+  (m : beam.BeamModule) : Result (alloc.vec.Vec Std.U32) := do
+  let i ← lift (UScalar.cast .Usize m.label_count)
+  let names ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+      core.num.U32.MAX
+  beam.validate.entry_names_loop m.name m.atoms m.exports m.imports m.funs
+    m.literals m.records m.lines m.type_chunk m.code m.max_opcode m.label_count
+    m.function_count m.locals m.strings m.line_files m.meta_chunk m.attr_chunk
+    m.cinf_chunk m.on_load m.nifs m.code_format names 0#usize
+
+/-- [beamc_core::beam::validate::first_shared_fun_label]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.first_shared_fun_label_loop
+  (t : Slice beam.FunEntry) (seen : alloc.vec.Vec Bool) (bad : Std.Usize)
+  (k : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i := Slice.len t
+  if k < i
+  then
+    let fe ← Slice.index_usize t k
+    let l ← lift (UScalar.cast .Usize fe.label)
+    let i1 := alloc.vec.Vec.len seen
+    if l < i1
+    then
+      let b ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) seen l
+      if b
+      then
+        let k1 := Slice.len t
+        beam.validate.first_shared_fun_label_loop t seen k k1
+      else
+        let i2 := alloc.vec.Vec.len seen
+        let seen1 ←
+          if l < i2
+          then
+            do
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Bool) seen l
+            ok (index_mut_back true)
+          else ok seen
+        let k1 ← k + 1#usize
+        beam.validate.first_shared_fun_label_loop t seen1 bad k1
+    else
+      let i2 := alloc.vec.Vec.len seen
+      let seen1 ←
+        if l < i2
+        then
+          do
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Bool) seen l
+          ok (index_mut_back true)
+        else ok seen
+      let k1 ← k + 1#usize
+      beam.validate.first_shared_fun_label_loop t seen1 bad k1
+  else ok bad
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::first_shared_fun_label]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.first_shared_fun_label
+  (t : Slice beam.FunEntry) (label_count : Std.U32) : Result Std.Usize := do
+  let i ← lift (UScalar.cast .Usize label_count)
+  let seen ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
+  let bad := Slice.len t
+  beam.validate.first_shared_fun_label_loop t seen bad 0#usize
+
+/-- [beamc_core::beam::validate::check_conformance]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_conformance
   (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
-  let err ← beam.validate.check_all_record_defaults_loop m none 0#usize
-  match err with
-  | none => ok (core.result.Result.Ok ())
-  | some ce => ok (core.result.Result.Err ce)
+  let s := alloc.vec.Vec.deref m.atoms
+  let o ← beam.keys.name_ids s
+  match o with
+  | none =>
+    let ce ← beam.derr (toStr "atom table order check failed")
+    ok (core.result.Result.Err ce)
+  | some ids =>
+    let s1 := alloc.vec.Vec.deref m.exports
+    let v ← beam.validate.entry_names m
+    let s2 := alloc.vec.Vec.deref v
+    let s3 := alloc.vec.Vec.deref ids
+    let e ← beam.validate.first_misnamed_export s1 s2 s3
+    let i := alloc.vec.Vec.len m.exports
+    if e < i
+    then
+      let ee ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.ExportEntry) m.exports e
+      let i1 ← lift (UScalar.cast .U64 ee.label)
+      let ce ← beam.derr_n (toStr "export name differs from its function") i1
+      ok (core.result.Result.Err ce)
+    else
+      let s4 := alloc.vec.Vec.deref m.exports
+      let s5 := alloc.vec.Vec.deref ids
+      let v1 ← beam.validate.export_keys s4 s5
+      let s6 := alloc.vec.Vec.deref v1
+      let o1 ← beam.keys.first_repeated_key s6
+      match o1 with
+      | none =>
+        let s7 := alloc.vec.Vec.deref m.funs
+        let v2 ← beam.validate.fun_index_keys s7
+        let s8 := alloc.vec.Vec.deref v2
+        let o2 ← beam.keys.first_repeated_key s8
+        match o2 with
+        | none =>
+          let s9 := alloc.vec.Vec.deref m.records
+          let s10 := alloc.vec.Vec.deref ids
+          let v3 ← beam.validate.record_keys s9 s10
+          let s11 := alloc.vec.Vec.deref v3
+          let o3 ← beam.keys.first_repeated_key s11
+          match o3 with
+          | none =>
+            let s12 := alloc.vec.Vec.deref m.funs
+            let f ← beam.validate.first_shared_fun_label s12 m.label_count
+            let i1 := alloc.vec.Vec.len m.funs
+            if f < i1
+            then
+              let fe ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  beam.FunEntry) m.funs f
+              let i2 ← lift (UScalar.cast .U64 fe.label)
+              let ce ←
+                beam.derr_n (toStr
+                  "lambda label already used by another lambda") i2
+              ok (core.result.Result.Err ce)
+            else ok (core.result.Result.Ok ())
+          | some r =>
+            let i1 ← lift (UScalar.cast .U64 r)
+            let ce ← beam.derr_n (toStr "duplicate record name") i1
+            ok (core.result.Result.Err ce)
+        | some f =>
+          let i1 ← lift (UScalar.cast .U64 f)
+          let ce ← beam.derr_n (toStr "duplicate lambda index") i1
+          ok (core.result.Result.Err ce)
+      | some e1 =>
+        let i1 ← lift (UScalar.cast .U64 e1)
+        let ce ← beam.derr_n (toStr "duplicate export") i1
+        ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::validate::is_entry]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -8647,6 +9559,52 @@ def beam.validate.first_bad_export
   := do
   let bad := Slice.len t
   beam.validate.first_bad_export_loop t entry_arity bad 0#usize
+
+/-- [beamc_core::beam::validate::check_entry_tables]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_entry_tables
+  (m : beam.BeamModule) (entry_arity : Slice Std.U32) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let s := alloc.vec.Vec.deref m.exports
+  let e ← beam.validate.first_bad_export s entry_arity
+  let i := alloc.vec.Vec.len m.exports
+  if e < i
+  then
+    let ee ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.ExportEntry) m.exports e
+    let i1 ← lift (UScalar.cast .U64 ee.label)
+    let ce ←
+      beam.derr_n (toStr "export does not point to a function entry") i1
+    ok (core.result.Result.Err ce)
+  else
+    let s1 := alloc.vec.Vec.deref m.locals
+    let e1 ← beam.validate.first_bad_export s1 entry_arity
+    let i1 := alloc.vec.Vec.len m.locals
+    if e1 < i1
+    then
+      let ee ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.ExportEntry) m.locals e1
+      let i2 ← lift (UScalar.cast .U64 ee.label)
+      let ce ←
+        beam.derr_n (toStr "local does not point to a function entry") i2
+      ok (core.result.Result.Err ce)
+    else
+      let s2 := alloc.vec.Vec.deref m.funs
+      let f ← beam.validate.first_bad_fun s2 entry_arity
+      let i2 := alloc.vec.Vec.len m.funs
+      if f < i2
+      then
+        let fe ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.FunEntry) m.funs f
+        let i3 ← lift (UScalar.cast .U64 fe.label)
+        let ce ←
+          beam.derr_n (toStr "lambda does not point to a function entry") i3
+        ok (core.result.Result.Err ce)
+      else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::beam::validate::arg_u]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -11191,11 +12149,6 @@ def beam.opcodes.OP_EXECUTABLE_LINE : Std.U16 := 183#u16
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_LINE : Std.U16 := 153#u16
 
-/-- [beamc_core::beam::opcodes::OP_LABEL]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def beam.opcodes.OP_LABEL : Std.U16 := 1#u16
-
 /-- [beamc_core::beam::validate::preceded_by_label]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
@@ -11236,42 +12189,6 @@ partial_fixpoint
 def beam.validate.preceded_by_label
   (m : beam.BeamModule) (i : Std.Usize) : Result Bool := do
   beam.validate.preceded_by_label_loop m i false false
-
-/-- [beamc_core::beam::validate::label_of]:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.label_of
-  (m : beam.BeamModule) (idx : Std.Usize) : Result (Option Std.U32) := do
-  let i := alloc.vec.Vec.len m.code
-  if idx < i
-  then
-    let bi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        beam.BeamInstr) m.code idx
-    if bi.opcode = beam.opcodes.OP_LABEL
-    then
-      let ba ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          beam.BeamArg) bi.args 0#usize
-      match ba with
-      | beam.BeamArg.LiteralInt _ => ok none
-      | beam.BeamArg.BigInt _ => ok none
-      | beam.BeamArg.Atom _ => ok none
-      | beam.BeamArg.XReg _ => ok none
-      | beam.BeamArg.YReg _ => ok none
-      | beam.BeamArg.FReg _ => ok none
-      | beam.BeamArg.Label _ => ok none
-      | beam.BeamArg.LiteralRef _ => ok none
-      | beam.BeamArg.FloatBits _ => ok none
-      | beam.BeamArg.List _ => ok none
-      | beam.BeamArg.AllocList _ => ok none
-      | beam.BeamArg.TypedReg _ _ _ => ok none
-      | beam.BeamArg.Unsigned l =>
-        let i1 ← lift (UScalar.cast .U32 l)
-        ok (some i1)
-      | beam.BeamArg.Nil => ok none
-      | beam.BeamArg.Char _ => ok none
-    else ok none
-  else ok none
 
 /-- [beamc_core::beam::opcodes::OP_TRY]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
@@ -11831,11 +12748,6 @@ partial_fixpoint
 
 end
 
-/-- [beamc_core::beam::opcodes::OP_FUNC_INFO]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def beam.opcodes.OP_FUNC_INFO : Std.U16 := 2#u16
-
 /-- [beamc_core::beam::validate::check_instr]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_instr
@@ -11854,33 +12766,225 @@ def beam.validate.check_instr
     let ce ← beam.derr_n (toStr "unknown opcode") i2
     ok (core.result.Result.Err ce, entry_arity)
   | some oi =>
-    let i2 := alloc.vec.Vec.len ins.args
-    let i3 ← lift (UScalar.cast .Usize oi.arity)
-    if i2 != i3
+    if oi.obsolete
     then
-      let i4 ← lift (UScalar.cast .U64 ins.opcode)
-      let ce ← beam.derr_n (toStr "operand count mismatch for opcode") i4
+      let i2 ← lift (UScalar.cast .U64 ins.opcode)
+      let ce ← beam.derr_n (toStr "opcode is not loadable by OTP 29") i2
       ok (core.result.Result.Err ce, entry_arity)
     else
-      let s ← core.str.Str.as_bytes oi.spec
-      let s1 := alloc.vec.Vec.deref ins.args
-      let r ← beam.validate.check_spec m ins.opcode s s1
-      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-      match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        let s2 := alloc.vec.Vec.deref ins.args
-        let r1 ← beam.validate.check_args_ranges m defined s2 0#u32
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
+      let i2 := alloc.vec.Vec.len ins.args
+      let i3 ← lift (UScalar.cast .Usize oi.arity)
+      if i2 != i3
+      then
+        let i4 ← lift (UScalar.cast .U64 ins.opcode)
+        let ce ← beam.derr_n (toStr "operand count mismatch for opcode") i4
+        ok (core.result.Result.Err ce, entry_arity)
+      else
+        let s ← core.str.Str.as_bytes oi.spec
+        let s1 := alloc.vec.Vec.deref ins.args
+        let r ← beam.validate.check_spec m ins.opcode s s1
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          if ins.opcode = beam.opcodes.OP_INT_CODE_END
-          then
-            let i4 ← i + 1#usize
-            let i5 := alloc.vec.Vec.len m.code
-            if i4 != i5
+          let s2 := alloc.vec.Vec.deref ins.args
+          let r1 ← beam.validate.check_args_ranges m defined s2 0#u32
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            if ins.opcode = beam.opcodes.OP_INT_CODE_END
             then
-              let ce ← beam.derr (toStr "int_code_end before end of code")
-              ok (core.result.Result.Err ce, entry_arity)
+              let i4 ← i + 1#usize
+              let i5 := alloc.vec.Vec.len m.code
+              if i4 != i5
+              then
+                let ce ← beam.derr (toStr "int_code_end before end of code")
+                ok (core.result.Result.Err ce, entry_arity)
+              else
+                let r2 ← beam.validate.check_bounds ins
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  if ins.opcode != beam.opcodes.OP_FUNC_INFO
+                  then ok (core.result.Result.Ok false, entry_arity)
+                  else
+                    let ba ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+                        ins.args 0#usize
+                    match ba with
+                    | beam.BeamArg.LiteralInt _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.BigInt _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.Atom i6 =>
+                      match i6 with
+                      | 0#uscalar =>
+                        let ba1 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            beam.BeamArg) ins.args 2#usize
+                        match ba1 with
+                        | beam.BeamArg.LiteralInt _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.BigInt _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.Atom _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.XReg _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.YReg _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.FReg _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.Label _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.LiteralRef _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.FloatBits _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.List _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.AllocList _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.TypedReg _ _ _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.Unsigned a =>
+                          if a <= 255#u64
+                          then
+                            let arity ← lift (UScalar.cast .U32 a)
+                            let b ← beam.validate.preceded_by_label m i
+                            if b
+                            then
+                              let o1 ← beam.validate.label_of m i4
+                              match o1 with
+                              | none =>
+                                let ce ←
+                                  beam.derr (toStr
+                                    "func_info is not followed by an entry label")
+                                ok (core.result.Result.Err ce, entry_arity)
+                              | some l =>
+                                let i7 ← arity + 1#u32
+                                let i8 ← lift (UScalar.cast .Usize l)
+                                let entry_arity1 ←
+                                  Slice.update entry_arity i8 i7
+                                ok (core.result.Result.Ok true, entry_arity1)
+                            else
+                              let ce ←
+                                beam.derr (toStr
+                                  "func_info is not preceded by a label")
+                              ok (core.result.Result.Err ce, entry_arity)
+                          else
+                            let ce ←
+                              beam.derr (toStr "func_info arity out of range")
+                            ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.Nil =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                        | beam.BeamArg.Char _ =>
+                          let ce ←
+                            beam.derr (toStr "func_info arity out of range")
+                          ok (core.result.Result.Err ce, entry_arity)
+                      | _ =>
+                        let ce ←
+                          beam.derr (toStr
+                            "func_info module is not the module name")
+                        ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.XReg _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.YReg _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.FReg _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.Label _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.LiteralRef _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.FloatBits _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.List _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.AllocList _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.TypedReg _ _ _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.Unsigned _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.Nil =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | beam.BeamArg.Char _ =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info module is not the module name")
+                      ok (core.result.Result.Err ce, entry_arity)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Bool (core.convert.FromSame CompileError) residual
+                  ok (r3, entry_arity)
             else
               let r2 ← beam.validate.check_bounds ins
               let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
@@ -11903,8 +13007,8 @@ def beam.validate.check_instr
                       beam.derr (toStr
                         "func_info module is not the module name")
                     ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.Atom i6 =>
-                    match i6 with
+                  | beam.BeamArg.Atom i4 =>
+                    match i4 with
                     | 0#uscalar =>
                       let ba1 ←
                         alloc.vec.Vec.index
@@ -11966,7 +13070,8 @@ def beam.validate.check_instr
                           let b ← beam.validate.preceded_by_label m i
                           if b
                           then
-                            let o1 ← beam.validate.label_of m i4
+                            let i5 ← i + 1#usize
+                            let o1 ← beam.validate.label_of m i5
                             match o1 with
                             | none =>
                               let ce ←
@@ -11974,10 +13079,10 @@ def beam.validate.check_instr
                                   "func_info is not followed by an entry label")
                               ok (core.result.Result.Err ce, entry_arity)
                             | some l =>
-                              let i7 ← arity + 1#u32
-                              let i8 ← lift (UScalar.cast .Usize l)
+                              let i6 ← arity + 1#u32
+                              let i7 ← lift (UScalar.cast .Usize l)
                               let entry_arity1 ←
-                                Slice.update entry_arity i8 i7
+                                Slice.update entry_arity i7 i6
                               ok (core.result.Result.Ok true, entry_arity1)
                           else
                             let ce ←
@@ -12066,187 +13171,16 @@ def beam.validate.check_instr
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Bool (core.convert.FromSame CompileError) residual
                 ok (r3, entry_arity)
-          else
-            let r2 ← beam.validate.check_bounds ins
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              if ins.opcode != beam.opcodes.OP_FUNC_INFO
-              then ok (core.result.Result.Ok false, entry_arity)
-              else
-                let ba ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    beam.BeamArg) ins.args 0#usize
-                match ba with
-                | beam.BeamArg.LiteralInt _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.BigInt _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.Atom i4 =>
-                  match i4 with
-                  | 0#uscalar =>
-                    let ba1 ←
-                      alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
-                        ins.args 2#usize
-                    match ba1 with
-                    | beam.BeamArg.LiteralInt _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.BigInt _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Atom _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.XReg _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.YReg _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.FReg _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Label _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.LiteralRef _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.FloatBits _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.List _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.AllocList _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.TypedReg _ _ _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Unsigned a =>
-                      if a <= 255#u64
-                      then
-                        let arity ← lift (UScalar.cast .U32 a)
-                        let b ← beam.validate.preceded_by_label m i
-                        if b
-                        then
-                          let i5 ← i + 1#usize
-                          let o1 ← beam.validate.label_of m i5
-                          match o1 with
-                          | none =>
-                            let ce ←
-                              beam.derr (toStr
-                                "func_info is not followed by an entry label")
-                            ok (core.result.Result.Err ce, entry_arity)
-                          | some l =>
-                            let i6 ← arity + 1#u32
-                            let i7 ← lift (UScalar.cast .Usize l)
-                            let entry_arity1 ← Slice.update entry_arity i7 i6
-                            ok (core.result.Result.Ok true, entry_arity1)
-                        else
-                          let ce ←
-                            beam.derr (toStr
-                              "func_info is not preceded by a label")
-                          ok (core.result.Result.Err ce, entry_arity)
-                      else
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Nil =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Char _ =>
-                      let ce ←
-                        beam.derr (toStr "func_info arity out of range")
-                      ok (core.result.Result.Err ce, entry_arity)
-                  | _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.XReg _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.YReg _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.FReg _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.Label _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.LiteralRef _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.FloatBits _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.List _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.AllocList _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.TypedReg _ _ _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.Unsigned _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.Nil =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-                | beam.BeamArg.Char _ =>
-                  let ce ←
-                    beam.derr (toStr "func_info module is not the module name")
-                  ok (core.result.Result.Err ce, entry_arity)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Bool (core.convert.FromSame CompileError) residual
-              ok (r3, entry_arity)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r2 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Bool (core.convert.FromSame CompileError) residual
+            ok (r2, entry_arity)
         | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
+          let r1 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Bool (core.convert.FromSame CompileError) residual
-          ok (r2, entry_arity)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r1 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Bool (core.convert.FromSame CompileError) residual
-        ok (r1, entry_arity)
+          ok (r1, entry_arity)
 
 /-- [beamc_core::beam::validate::check_instrs]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -12402,11 +13336,12 @@ def beam.validate.define_labels
   | none => ok (core.result.Result.Ok (), defined1)
   | some ce => ok (core.result.Result.Err ce, defined1)
 
-/-- [beamc_core::beam::validate::validate_module]:
-    Source: 'crates/beamc-core/src/beam/validate.rs'
-    Visibility: public -/
-def beam.validate.validate_module
-  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
+/-- [beamc_core::beam::validate::check_code]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_code
+  (m : beam.BeamModule) :
+  Result (core.result.Result (alloc.vec.Vec Std.U32) CompileError)
+  := do
   let b ← alloc.vec.Vec.is_empty m.atoms
   if b
   then
@@ -12477,74 +13412,210 @@ def beam.validate.validate_module
                     let i6 ← lift (UScalar.cast .U64 val)
                     let ce ← beam.derr_n (toStr "function count mismatch") i6
                     ok (core.result.Result.Err ce)
-                  else
-                    let s6 := alloc.vec.Vec.deref m.exports
-                    let s7 := alloc.vec.Vec.deref entry_arity1
-                    let e ← beam.validate.first_bad_export s6 s7
-                    let i6 := alloc.vec.Vec.len m.exports
-                    if e < i6
-                    then
-                      let ee ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice
-                          beam.ExportEntry) m.exports e
-                      let i7 ← lift (UScalar.cast .U64 ee.label)
-                      let ce ←
-                        beam.derr_n (toStr
-                          "export does not point to a function entry") i7
-                      ok (core.result.Result.Err ce)
-                    else
-                      let s8 := alloc.vec.Vec.deref m.locals
-                      let s9 := alloc.vec.Vec.deref entry_arity1
-                      let e1 ← beam.validate.first_bad_export s8 s9
-                      let i7 := alloc.vec.Vec.len m.locals
-                      if e1 < i7
-                      then
-                        let ee ←
-                          alloc.vec.Vec.index
-                            (core.slice.index.SliceIndexUsizeSlice
-                            beam.ExportEntry) m.locals e1
-                        let i8 ← lift (UScalar.cast .U64 ee.label)
-                        let ce ←
-                          beam.derr_n (toStr
-                            "local does not point to a function entry") i8
-                        ok (core.result.Result.Err ce)
-                      else
-                        let s10 := alloc.vec.Vec.deref m.funs
-                        let s11 := alloc.vec.Vec.deref entry_arity1
-                        let f ← beam.validate.first_bad_fun s10 s11
-                        let i8 := alloc.vec.Vec.len m.funs
-                        if f < i8
-                        then
-                          let fe ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice
-                              beam.FunEntry) m.funs f
-                          let i9 ← lift (UScalar.cast .U64 fe.label)
-                          let ce ←
-                            beam.derr_n (toStr
-                              "lambda does not point to a function entry") i9
-                          ok (core.result.Result.Err ce)
-                        else
-                          let r3 ← beam.validate.check_all_record_defaults m
-                          let cf3 ←
-                            core.result.Result.Insts.CoreOpsTry.branch r3
-                          match cf3 with
-                          | core.ops.control_flow.ControlFlow.Continue _ =>
-                            beam.validate.check_literals m
-                          | core.ops.control_flow.ControlFlow.Break residual =>
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              Unit (core.convert.FromSame CompileError)
-                              residual
+                  else ok (core.result.Result.Ok entry_arity1)
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame CompileError) residual
+                (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError)
+                residual
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame CompileError) residual
+              (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError)
+              residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError)
+            residual
+
+/-- [beamc_core::beam::validate::check_literals]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.check_literals_loop
+  (m : beam.BeamModule) (err : Option CompileError) (t : Std.Usize) :
+  Result (Option CompileError)
+  := do
+  let i := alloc.vec.Vec.len m.literals
+  if t < i
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U8)) m.literals t
+    let s := alloc.vec.Vec.deref v
+    let r ← beam.etf.decode_etf s
+    match r with
+    | core.result.Result.Ok _ =>
+      let t1 ← t + 1#usize
+      beam.validate.check_literals_loop m err t1
+    | core.result.Result.Err ce =>
+      let t1 := alloc.vec.Vec.len m.literals
+      beam.validate.check_literals_loop m (some ce) t1
+  else ok err
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::check_literals]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_literals
+  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
+  let err ← beam.validate.check_literals_loop m none 0#usize
+  match err with
+  | none => ok (core.result.Result.Ok ())
+  | some ce => ok (core.result.Result.Err ce)
+
+/-- [beamc_core::beam::validate::check_record_defaults]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.check_record_defaults_loop
+  (m : beam.BeamModule) (r : beam.NativeRecordDef) (bad : Bool) (d : Std.Usize)
+  :
+  Result Bool
+  := do
+  let i := alloc.vec.Vec.len r.field_defaults
+  if d < i
+  then
+    let o ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option
+        beam.BeamArg)) r.field_defaults d
+    match o with
+    | none =>
+      let d1 ← d + 1#usize
+      beam.validate.check_record_defaults_loop m r bad d1
+    | some ba =>
+      match ba with
+      | beam.BeamArg.LiteralInt _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.BigInt _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.Atom _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.XReg _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.YReg _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.FReg _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.Label _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.LiteralRef l =>
+        let i1 ← lift (UScalar.cast .Usize l)
+        let i2 := alloc.vec.Vec.len m.literals
+        if i1 >= i2
+        then
+          let d1 := alloc.vec.Vec.len r.field_defaults
+          beam.validate.check_record_defaults_loop m r true d1
+        else
+          let d1 ← d + 1#usize
+          beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.FloatBits _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.List _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.AllocList _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.TypedReg _ _ _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.Unsigned _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.Nil =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+      | beam.BeamArg.Char _ =>
+        let d1 ← d + 1#usize
+        beam.validate.check_record_defaults_loop m r bad d1
+  else ok bad
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::check_record_defaults]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_record_defaults
+  (m : beam.BeamModule) (r : beam.NativeRecordDef) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let bad ← beam.validate.check_record_defaults_loop m r false 0#usize
+  if bad
+  then
+    let ce ← beam.derr (toStr "record default literal out of range")
+    ok (core.result.Result.Err ce)
+  else ok (core.result.Result.Ok ())
+
+/-- [beamc_core::beam::validate::check_all_record_defaults]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.check_all_record_defaults_loop
+  (m : beam.BeamModule) (err : Option CompileError) (t : Std.Usize) :
+  Result (Option CompileError)
+  := do
+  let i := alloc.vec.Vec.len m.records
+  if t < i
+  then
+    let nrd ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.NativeRecordDef) m.records t
+    let r ← beam.validate.check_record_defaults m nrd
+    match r with
+    | core.result.Result.Ok _ =>
+      let t1 ← t + 1#usize
+      beam.validate.check_all_record_defaults_loop m err t1
+    | core.result.Result.Err ce =>
+      let t1 := alloc.vec.Vec.len m.records
+      beam.validate.check_all_record_defaults_loop m (some ce) t1
+  else ok err
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::check_all_record_defaults]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_all_record_defaults
+  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
+  let err ← beam.validate.check_all_record_defaults_loop m none 0#usize
+  match err with
+  | none => ok (core.result.Result.Ok ())
+  | some ce => ok (core.result.Result.Err ce)
+
+/-- [beamc_core::beam::validate::validate_module]:
+    Source: 'crates/beamc-core/src/beam/validate.rs'
+    Visibility: public -/
+def beam.validate.validate_module
+  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
+  let r ← beam.validate.check_code m
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let s := alloc.vec.Vec.deref val
+    let r1 ← beam.validate.check_entry_tables m s
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let r2 ← beam.validate.check_conformance m
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r3 ← beam.validate.check_all_record_defaults m
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          beam.validate.check_literals m
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame CompileError) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::opcodes::OP_ON_LOAD]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
@@ -12635,10 +13706,9 @@ def beam.code_on_load
     | beam.BeamArg.Char _ => ok none
   else ok none
 
-/-- [beamc_core::beam::decode_module]:
-    Source: 'crates/beamc-core/src/beam/mod.rs'
-    Visibility: public -/
-def beam.decode_module
+/-- [beamc_core::beam::decode_module_raw]:
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
+def beam.decode_module_raw
   (bytes : Slice Std.U8) :
   Result (core.result.Result beam.BeamModule CompileError)
   := do
@@ -12761,68 +13831,31 @@ def beam.decode_module
                                   let v ← beam.to_vec o11
                                   let o12 ← beam.chunk_data bytes val.strt
                                   let v1 ← beam.to_vec o12
-                                  let r11 ←
-                                    beam.validate.validate_module
-                                      {
-                                        «name» := s9,
-                                        atoms := val1,
-                                        exports := val3,
-                                        imports := val5,
-                                        funs := val6,
-                                        literals := val7,
-                                        records := val9,
-                                        lines,
-                                        type_chunk := v,
-                                        code,
-                                        max_opcode,
-                                        label_count,
-                                        function_count,
-                                        locals := val4,
-                                        strings := v1,
-                                        line_files,
-                                        meta_chunk,
-                                        attr_chunk,
-                                        cinf_chunk,
-                                        on_load := on_load1,
-                                        nifs,
-                                        code_format
-                                      }
-                                  let cf11 ←
-                                    core.result.Result.Insts.CoreOpsTry.branch
-                                      r11
-                                  match cf11 with
-                                  | core.ops.control_flow.ControlFlow.Continue
-                                    _ =>
-                                    ok (core.result.Result.Ok
-                                      {
-                                        «name» := s9,
-                                        atoms := val1,
-                                        exports := val3,
-                                        imports := val5,
-                                        funs := val6,
-                                        literals := val7,
-                                        records := val9,
-                                        lines,
-                                        type_chunk := v,
-                                        code,
-                                        max_opcode,
-                                        label_count,
-                                        function_count,
-                                        locals := val4,
-                                        strings := v1,
-                                        line_files,
-                                        meta_chunk,
-                                        attr_chunk,
-                                        cinf_chunk,
-                                        on_load := on_load1,
-                                        nifs,
-                                        code_format
-                                      })
-                                  | core.ops.control_flow.ControlFlow.Break
-                                    residual =>
-                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                      beam.BeamModule (core.convert.FromSame
-                                      CompileError) residual
+                                  ok (core.result.Result.Ok
+                                    {
+                                      «name» := s9,
+                                      atoms := val1,
+                                      exports := val3,
+                                      imports := val5,
+                                      funs := val6,
+                                      literals := val7,
+                                      records := val9,
+                                      lines,
+                                      type_chunk := v,
+                                      code,
+                                      max_opcode,
+                                      label_count,
+                                      function_count,
+                                      locals := val4,
+                                      strings := v1,
+                                      line_files,
+                                      meta_chunk,
+                                      attr_chunk,
+                                      cinf_chunk,
+                                      on_load := on_load1,
+                                      nifs,
+                                      code_format
+                                    })
                                 | core.ops.control_flow.ControlFlow.Break
                                   residual =>
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -12860,69 +13893,31 @@ def beam.decode_module
                                     let v ← beam.to_vec o11
                                     let o12 ← beam.chunk_data bytes val.strt
                                     let v1 ← beam.to_vec o12
-                                    let r12 ←
-                                      beam.validate.validate_module
-                                        {
-                                          «name» := s10,
-                                          atoms := val1,
-                                          exports := val3,
-                                          imports := val5,
-                                          funs := val6,
-                                          literals := val7,
-                                          records := val9,
-                                          lines,
-                                          type_chunk := v,
-                                          code,
-                                          max_opcode,
-                                          label_count,
-                                          function_count,
-                                          locals := val4,
-                                          strings := v1,
-                                          line_files,
-                                          meta_chunk,
-                                          attr_chunk,
-                                          cinf_chunk,
-                                          on_load := on_load1,
-                                          nifs,
-                                          code_format
-                                        }
-                                    let cf12 ←
-                                      core.result.Result.Insts.CoreOpsTry.branch
-                                        r12
-                                    match cf12 with
-                                    |
-                                      core.ops.control_flow.ControlFlow.Continue
-                                      _ =>
-                                      ok (core.result.Result.Ok
-                                        {
-                                          «name» := s10,
-                                          atoms := val1,
-                                          exports := val3,
-                                          imports := val5,
-                                          funs := val6,
-                                          literals := val7,
-                                          records := val9,
-                                          lines,
-                                          type_chunk := v,
-                                          code,
-                                          max_opcode,
-                                          label_count,
-                                          function_count,
-                                          locals := val4,
-                                          strings := v1,
-                                          line_files,
-                                          meta_chunk,
-                                          attr_chunk,
-                                          cinf_chunk,
-                                          on_load := on_load1,
-                                          nifs,
-                                          code_format
-                                        })
-                                    | core.ops.control_flow.ControlFlow.Break
-                                      residual =>
-                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                        beam.BeamModule (core.convert.FromSame
-                                        CompileError) residual
+                                    ok (core.result.Result.Ok
+                                      {
+                                        «name» := s10,
+                                        atoms := val1,
+                                        exports := val3,
+                                        imports := val5,
+                                        funs := val6,
+                                        literals := val7,
+                                        records := val9,
+                                        lines,
+                                        type_chunk := v,
+                                        code,
+                                        max_opcode,
+                                        label_count,
+                                        function_count,
+                                        locals := val4,
+                                        strings := v1,
+                                        line_files,
+                                        meta_chunk,
+                                        attr_chunk,
+                                        cinf_chunk,
+                                        on_load := on_load1,
+                                        nifs,
+                                        code_format
+                                      })
                                   | core.ops.control_flow.ControlFlow.Break
                                     residual =>
                                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -12966,69 +13961,31 @@ def beam.decode_module
                                     let v ← beam.to_vec o11
                                     let o12 ← beam.chunk_data bytes val.strt
                                     let v1 ← beam.to_vec o12
-                                    let r12 ←
-                                      beam.validate.validate_module
-                                        {
-                                          «name» := s10,
-                                          atoms := val1,
-                                          exports := val3,
-                                          imports := val5,
-                                          funs := val6,
-                                          literals := val7,
-                                          records := val9,
-                                          lines,
-                                          type_chunk := v,
-                                          code,
-                                          max_opcode,
-                                          label_count,
-                                          function_count,
-                                          locals := val4,
-                                          strings := v1,
-                                          line_files,
-                                          meta_chunk,
-                                          attr_chunk,
-                                          cinf_chunk,
-                                          on_load := on_load1,
-                                          nifs,
-                                          code_format
-                                        }
-                                    let cf12 ←
-                                      core.result.Result.Insts.CoreOpsTry.branch
-                                        r12
-                                    match cf12 with
-                                    |
-                                      core.ops.control_flow.ControlFlow.Continue
-                                      _ =>
-                                      ok (core.result.Result.Ok
-                                        {
-                                          «name» := s10,
-                                          atoms := val1,
-                                          exports := val3,
-                                          imports := val5,
-                                          funs := val6,
-                                          literals := val7,
-                                          records := val9,
-                                          lines,
-                                          type_chunk := v,
-                                          code,
-                                          max_opcode,
-                                          label_count,
-                                          function_count,
-                                          locals := val4,
-                                          strings := v1,
-                                          line_files,
-                                          meta_chunk,
-                                          attr_chunk,
-                                          cinf_chunk,
-                                          on_load := on_load1,
-                                          nifs,
-                                          code_format
-                                        })
-                                    | core.ops.control_flow.ControlFlow.Break
-                                      residual =>
-                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                        beam.BeamModule (core.convert.FromSame
-                                        CompileError) residual
+                                    ok (core.result.Result.Ok
+                                      {
+                                        «name» := s10,
+                                        atoms := val1,
+                                        exports := val3,
+                                        imports := val5,
+                                        funs := val6,
+                                        literals := val7,
+                                        records := val9,
+                                        lines,
+                                        type_chunk := v,
+                                        code,
+                                        max_opcode,
+                                        label_count,
+                                        function_count,
+                                        locals := val4,
+                                        strings := v1,
+                                        line_files,
+                                        meta_chunk,
+                                        attr_chunk,
+                                        cinf_chunk,
+                                        on_load := on_load1,
+                                        nifs,
+                                        code_format
+                                      })
                                   | core.ops.control_flow.ControlFlow.Break
                                     residual =>
                                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -13069,70 +14026,31 @@ def beam.decode_module
                                       let o12 ←
                                         beam.chunk_data bytes val.strt
                                       let v1 ← beam.to_vec o12
-                                      let r13 ←
-                                        beam.validate.validate_module
-                                          {
-                                            «name» := s11,
-                                            atoms := val1,
-                                            exports := val3,
-                                            imports := val5,
-                                            funs := val6,
-                                            literals := val7,
-                                            records := val9,
-                                            lines,
-                                            type_chunk := v,
-                                            code,
-                                            max_opcode,
-                                            label_count,
-                                            function_count,
-                                            locals := val4,
-                                            strings := v1,
-                                            line_files,
-                                            meta_chunk,
-                                            attr_chunk,
-                                            cinf_chunk,
-                                            on_load := on_load1,
-                                            nifs,
-                                            code_format
-                                          }
-                                      let cf13 ←
-                                        core.result.Result.Insts.CoreOpsTry.branch
-                                          r13
-                                      match cf13 with
-                                      |
-                                        core.ops.control_flow.ControlFlow.Continue
-                                        _ =>
-                                        ok (core.result.Result.Ok
-                                          {
-                                            «name» := s11,
-                                            atoms := val1,
-                                            exports := val3,
-                                            imports := val5,
-                                            funs := val6,
-                                            literals := val7,
-                                            records := val9,
-                                            lines,
-                                            type_chunk := v,
-                                            code,
-                                            max_opcode,
-                                            label_count,
-                                            function_count,
-                                            locals := val4,
-                                            strings := v1,
-                                            line_files,
-                                            meta_chunk,
-                                            attr_chunk,
-                                            cinf_chunk,
-                                            on_load := on_load1,
-                                            nifs,
-                                            code_format
-                                          })
-                                      | core.ops.control_flow.ControlFlow.Break
-                                        residual =>
-                                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                          beam.BeamModule
-                                          (core.convert.FromSame CompileError)
-                                          residual
+                                      ok (core.result.Result.Ok
+                                        {
+                                          «name» := s11,
+                                          atoms := val1,
+                                          exports := val3,
+                                          imports := val5,
+                                          funs := val6,
+                                          literals := val7,
+                                          records := val9,
+                                          lines,
+                                          type_chunk := v,
+                                          code,
+                                          max_opcode,
+                                          label_count,
+                                          function_count,
+                                          locals := val4,
+                                          strings := v1,
+                                          line_files,
+                                          meta_chunk,
+                                          attr_chunk,
+                                          cinf_chunk,
+                                          on_load := on_load1,
+                                          nifs,
+                                          code_format
+                                        })
                                     | core.ops.control_flow.ControlFlow.Break
                                       residual =>
                                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -13178,6 +14096,29 @@ def beam.decode_module
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 beam.BeamModule (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        beam.BeamModule (core.convert.FromSame CompileError) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      beam.BeamModule (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::beam::decode_module]:
+    Source: 'crates/beamc-core/src/beam/mod.rs'
+    Visibility: public -/
+def beam.decode_module
+  (bytes : Slice Std.U8) :
+  Result (core.result.Result beam.BeamModule CompileError)
+  := do
+  let r ← beam.decode_module_raw bytes
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let r1 ← beam.validate.validate_module val
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      ok (core.result.Result.Ok val)
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         beam.BeamModule (core.convert.FromSame CompileError) residual

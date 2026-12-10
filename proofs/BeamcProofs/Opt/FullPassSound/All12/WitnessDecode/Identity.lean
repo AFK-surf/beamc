@@ -74,7 +74,7 @@ theorem identityBeamBytes_decode :
   have hasExports : core.option.Option.is_none identityChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some identityChunks.line = false := rfl
   have valid := identityValid
-  simp only [beam.decode_module, identitySplit, identityAtoms, identityReadCode,
+  simp only [beam.decode_module, beam.decode_module_raw, identitySplit, identityAtoms, identityReadCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false, identityCode,
     identityReadExports, identityExports, identityReadImports, identityImports,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]

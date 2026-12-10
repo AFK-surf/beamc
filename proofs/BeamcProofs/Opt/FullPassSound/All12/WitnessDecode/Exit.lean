@@ -111,7 +111,7 @@ theorem exitBeamBytes_decode :
   have hasExports : core.option.Option.is_none exitChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some exitChunks.line = false := rfl
   have valid := exitValid
-  simp only [beam.decode_module, exitSplit, exitAtoms, exitReadCode,
+  simp only [beam.decode_module, beam.decode_module_raw, exitSplit, exitAtoms, exitReadCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false, exitCode,
     exitReadExports, exitExports, exitReadImports, exitImports, exitReadStrings,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]

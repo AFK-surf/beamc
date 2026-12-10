@@ -261,12 +261,15 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
     (st : Stages) (plan : witness.ProgramWitness) (img obj : Image) : Type where
   -- Front end and lifter (Front C, lifter line)
-  /-- [O] `DECODE-LIT` (Front C): the extracted ETF decoder accepts every literal table. A
-  non-vacuity obligation: the proof does not use it, but without it a rejected table becomes `[]`,
-  the source program gets stuck at its first literal and `SafeFrom` fails, so the theorem would
-  say nothing about that program. -/
-  literalsDecode : ∀ m ∈ st.beam.modules.val, ∃ values,
-    Frontend.literalValues model.link m.literals.val = ok values
+  /-- [O] `DECODE-LIT-TOTAL` (E1): every literal of every module converts to a value. A
+  non-vacuity obligation: the proof does not use it, but a literal that converts to `none` is a
+  source operand the program gets stuck on, so `SafeFrom` fails and the theorem says nothing about
+  that program. The decoder itself accepts every table (`CompileSpec.literals_decode`, formerly
+  `DECODE-LIT`); `Frontend.etfValue` still gives `none` for an atom missing from `link.names`, a
+  native record with flags > 1, and a map whose key and value counts differ. Close by showing
+  that the production decoder rejects these, or by moving them to `SCOPE-FRAGMENT`. -/
+  literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
+    Frontend.literalValues model.link m.literals.val = ok values → ∀ v ∈ values, v.isSome
   /-- [O] `DECODE-PROJ` (E1): the reference front end accepts every module **inside the modelled
   fragment** (`Fragment.InFragment`, one field per `SCOPE-FRAGMENT` row), so the source program
   exists. What remains here is the totality of `projectModules` on that fragment; the fragment

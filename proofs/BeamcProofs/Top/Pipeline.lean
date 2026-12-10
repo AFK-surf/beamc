@@ -21,7 +21,7 @@ import BeamcProofs.Sim.SsaToMach.StackMapCheck.Lowering
 import BeamcProofs.Sim.SsaToMach.MachLowerStackMap
 import BeamcProofs.Sim.MachToIsa.X86EmitOp
 import BeamcProofs.Sim.MachToIsa.A64EmitOp
-import BeamcProofs.Frontend.DecodeValues
+import BeamcProofs.Frontend.DecodeLiterals
 import BeamcProofs.Frontend.StripReflection
 import BeamcCore.Orch.Funs
 
@@ -74,6 +74,33 @@ structure CompileSpec (raw : List (Slice Std.U8)) (target : Target)
   lowered : lower_rt.lower_program st.optimized target = ok (.Ok st.low)
   selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
     ok (.Ok st.mach)
+
+/-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
+`compile_program` lifts, since `decode_module` validated each of them with the same decoder
+(`Frontend.decode_module_literalValues`). Consumed by `moduleLiterals`, whose fallback `[]` is
+therefore never taken on a compiled program. -/
+theorem CompileSpec.literals_decode {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec raw target witness extra st) (link : Frontend.Linkage) :
+    ∀ m ∈ st.beam.modules.val, ∃ values, Frontend.literalValues link m.literals.val = ok values := by
+  intro m member
+  rw [compiled.program] at member
+  have related : ∀ {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule},
+      List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+        m = stripReflection decoded) rs ms →
+      ∀ m ∈ ms, ∃ decoded, (∃ r, beamc_core.beam.decode_module r = ok (.Ok decoded)) ∧
+        m = stripReflection decoded := by
+    intro rs ms h
+    induction h with
+    | nil => simp
+    | cons head _ ih =>
+      intro m inside
+      rcases List.mem_cons.mp inside with rfl | later
+      · obtain ⟨decoded, ok, rfl⟩ := head
+        exact ⟨decoded, ⟨_, ok⟩, rfl⟩
+      · exact ih m later
+  obtain ⟨d, ⟨_, ok⟩, rfl⟩ := related compiled.decoded m member
+  exact Frontend.decode_module_literalValues (m := d) link ok
 
 /-- The SSA program `lower_rt` hands to instruction selection: the lowered function bodies
 with the optimizer output's tables. -/
@@ -150,8 +177,8 @@ def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
 
 open Classical in
 /-- The literal values of module `i`, decoded from its `LitT` table by the extracted ETF decoder
-(`Frontend.literalValues`). A table the decoder rejects gives `[]`; obligation `DECODE-LIT`
-excludes that case. -/
+(`Frontend.literalValues`). A table the decoder rejects gives `[]`; on a compiled program that
+case does not occur (`CompileSpec.literals_decode`). -/
 noncomputable def moduleLiterals (link : Frontend.Linkage) (modules : List beamc_core.beam.BeamModule)
     (i : Nat) : List (Option FullVal) :=
   match modules[i]? with

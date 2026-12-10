@@ -14,6 +14,7 @@
 use super::opcodes::{self, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE};
 use super::{derr, derr_n, etf, BeamArg, BeamModule, MAX_REG};
 use crate::CompileError;
+use super::keys::{first_repeated_key, name_ids};
 use alloc::vec::Vec;
 
 fn is_reg(a: &BeamArg) -> bool {
@@ -323,6 +324,9 @@ fn check_instr(
         Some(x) => x,
         None => return Err(derr_n("unknown opcode", ins.opcode as u64)),
     };
+    if info.obsolete {
+        return Err(derr_n("opcode is not loadable by OTP 29", ins.opcode as u64));
+    }
     if ins.args.len() != info.arity as usize {
         return Err(derr_n(
             "operand count mismatch for opcode",
@@ -506,6 +510,108 @@ fn first_bad_fun(t: &[super::FunEntry], entry_arity: &[u32]) -> usize {
     bad
 }
 
+/// Index of the first lambda entry whose label an earlier entry already names (`len` if
+/// none). The OTP 29 loader rejects such a module ("lambda already defined for label").
+/// `label_count` is bounded by the code length before this runs (`validate_module`'s
+/// `label_count > code.len() + 1` check, the same bound the `defined` table relies on).
+fn first_shared_fun_label(t: &[super::FunEntry], label_count: u32) -> usize {
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(label_count as usize, false);
+    let mut bad = t.len();
+    let mut k = 0;
+    while k < t.len() {
+        let l = t[k].label as usize;
+        if l < seen.len() && seen[l] {
+            bad = k;
+            k = t.len();
+        } else {
+            if l < seen.len() {
+                seen[l] = true;
+            }
+            k += 1;
+        }
+    }
+    bad
+}
+
+/// Function name atom of every entry label (`u32::MAX`: not an entry).
+fn entry_names(m: &BeamModule) -> Vec<u32> {
+    let mut names: Vec<u32> = Vec::new();
+    names.resize(m.label_count as usize, u32::MAX);
+    let mut i = 0;
+    while i + 1 < m.code.len() {
+        if m.code[i].opcode == OP_FUNC_INFO {
+            if let BeamArg::Atom(a) = m.code[i].args[1] {
+                if let Some(l) = label_of(m, i + 1) {
+                    if (l as usize) < names.len() {
+                        names[l as usize] = a;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    names
+}
+
+/// Index of the first export whose name differs from the name in the `func_info` of the
+/// function it points at (`len` if none).
+fn first_misnamed_export(t: &[super::ExportEntry], names: &[u32], ids: &[u32]) -> usize {
+    let mut bad = t.len();
+    let mut k = 0;
+    while k < t.len() {
+        let l = t[k].label as usize;
+        let own = if l < names.len() { names[l] } else { u32::MAX };
+        let same = (own as usize) < ids.len()
+            && (t[k].fun_atom as usize) < ids.len()
+            && ids[own as usize] == ids[t[k].fun_atom as usize];
+        if same {
+            k += 1;
+        } else {
+            bad = k;
+            k = t.len();
+        }
+    }
+    bad
+}
+
+/// Export keys `(name id, arity)`, by ExpT position.
+fn export_keys(t: &[super::ExportEntry], ids: &[u32]) -> Vec<u64> {
+    let mut keys = Vec::with_capacity(t.len());
+    let mut k = 0;
+    while k < t.len() {
+        let a = t[k].fun_atom as usize;
+        let name = if a < ids.len() { ids[a] as u64 } else { u32::MAX as u64 + 1 };
+        keys.push((name << 32) | t[k].arity as u64);
+        k += 1;
+    }
+    keys
+}
+
+/// FunT `index` fields, by FunT position.
+fn fun_index_keys(t: &[super::FunEntry]) -> Vec<u64> {
+    let mut keys = Vec::with_capacity(t.len());
+    let mut k = 0;
+    while k < t.len() {
+        keys.push(t[k].index as u64);
+        k += 1;
+    }
+    keys
+}
+
+/// Native record name ids, by Recs position.
+fn record_keys(t: &[super::NativeRecordDef], ids: &[u32]) -> Vec<u64> {
+    let mut keys = Vec::with_capacity(t.len());
+    let mut k = 0;
+    while k < t.len() {
+        let a = t[k].name_atom as usize;
+        let name = if a < ids.len() { ids[a] as u64 } else { u32::MAX as u64 + 1 };
+        keys.push(name);
+        k += 1;
+    }
+    keys
+}
+
 fn check_all_record_defaults(m: &BeamModule) -> Result<(), CompileError> {
     let mut err: Option<CompileError> = None;
     let mut t = 0;
@@ -542,7 +648,19 @@ fn check_literals(m: &BeamModule) -> Result<(), CompileError> {
     }
 }
 
+/// The structural validator: one `?` step per group of checks, so that "validated" implies
+/// each group's result by one bind (the Lean proofs rely on this shape).
 pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
+    let entry_arity = check_code(m)?;
+    check_entry_tables(m, &entry_arity)?;
+    check_conformance(m)?;
+    check_all_record_defaults(m)?;
+    check_literals(m)
+}
+
+/// Labels, instructions, call arities and function count; returns `entry_arity`
+/// (`entry_arity[l]` = arity + 1 if label `l` is a function entry, else 0).
+fn check_code(m: &BeamModule) -> Result<Vec<u32>, CompileError> {
     if m.atoms.is_empty() {
         return Err(derr("empty atom table"));
     }
@@ -555,7 +673,6 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     let mut defined: Vec<bool> = Vec::new();
     defined.resize(m.label_count as usize, false);
     define_labels(m, &mut defined)?;
-    // `entry_arity[l]` = arity + 1 if label `l` is a function entry, else 0.
     let mut entry_arity: Vec<u32> = Vec::new();
     entry_arity.resize(m.label_count as usize, 0);
     // Pass 2: operands and function structure.
@@ -569,30 +686,69 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     if func_count != m.function_count {
         return Err(derr_n("function count mismatch", func_count as u64));
     }
-    // Tables.
-    let e = first_bad_export(&m.exports, &entry_arity);
+    Ok(entry_arity)
+}
+
+/// ExpT, LocT and FunT entries point at function entries of their arity.
+fn check_entry_tables(m: &BeamModule, entry_arity: &[u32]) -> Result<(), CompileError> {
+    let e = first_bad_export(&m.exports, entry_arity);
     if e < m.exports.len() {
         return Err(derr_n(
             "export does not point to a function entry",
             m.exports[e].label as u64,
         ));
     }
-    let e = first_bad_export(&m.locals, &entry_arity);
+    let e = first_bad_export(&m.locals, entry_arity);
     if e < m.locals.len() {
         return Err(derr_n(
             "local does not point to a function entry",
             m.locals[e].label as u64,
         ));
     }
-    let f = first_bad_fun(&m.funs, &entry_arity);
+    let f = first_bad_fun(&m.funs, entry_arity);
     if f < m.funs.len() {
         return Err(derr_n(
             "lambda does not point to a function entry",
             m.funs[f].label as u64,
         ));
     }
-    check_all_record_defaults(m)?;
-    check_literals(m)
+    Ok(())
+}
+
+/// Tables the OTP 29 loader rejects (two lambdas on one label) or that beamc rejects although
+/// the loader accepts them (OTP29_CONFORMANCE.md, "Load-time differences"): an export named
+/// differently from its function, a repeated export key, a repeated FunT index, a repeated
+/// record name. Names are compared as names (`keys::name_ids`). Runs after `check_entry_tables`:
+/// every label below is a function entry, below `label_count`.
+fn check_conformance(m: &BeamModule) -> Result<(), CompileError> {
+    let ids = match name_ids(&m.atoms) {
+        Some(ids) => ids,
+        None => return Err(derr("atom table order check failed")),
+    };
+    let e = first_misnamed_export(&m.exports, &entry_names(m), &ids);
+    if e < m.exports.len() {
+        return Err(derr_n(
+            "export name differs from its function",
+            m.exports[e].label as u64,
+        ));
+    }
+    if let Some(e) = first_repeated_key(&export_keys(&m.exports, &ids)) {
+        return Err(derr_n("duplicate export", e as u64));
+    }
+    if let Some(f) = first_repeated_key(&fun_index_keys(&m.funs)) {
+        return Err(derr_n("duplicate lambda index", f as u64));
+    }
+    if let Some(r) = first_repeated_key(&record_keys(&m.records, &ids)) {
+        return Err(derr_n("duplicate record name", r as u64));
+    }
+    let f = first_shared_fun_label(&m.funs, m.label_count);
+    if f < m.funs.len() {
+        return Err(derr_n(
+            "lambda label already used by another lambda",
+            m.funs[f].label as u64,
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -619,5 +775,88 @@ mod tests {
             label: l,
         };
         assert!(validate_module(&m).is_err());
+    }
+
+    fn rejected_with(m: &BeamModule, needle: &str) -> bool {
+        match validate_module(m) {
+            Ok(()) => false,
+            Err(e) => e.message.contains(needle),
+        }
+    }
+
+    /// `probe`: `a() -> fun(X) -> X + 1 end`, `b() -> fun(X) -> X + 2 end`, `f(X) -> {X}`.
+    fn lambdas() -> BeamModule {
+        let m = decode_module(include_bytes!("../../tests/fixtures/lambdas.beam")).expect("decodes");
+        assert_eq!(m.funs.len(), 2);
+        m
+    }
+
+    /// Index of the export named `name` with arity 0.
+    fn export_named(m: &BeamModule, name: &str) -> usize {
+        let mut k = 0;
+        while m.atoms[m.exports[k].fun_atom as usize] != name || m.exports[k].arity != 0 {
+            k += 1;
+        }
+        k
+    }
+
+    // Each test below is a table the OTP 29 loader rejects or that beamc rejects on purpose
+    // although the loader accepts it (CONFORMANCE.md, "Load-time differences").
+
+    #[test]
+    fn otp29_unloadable_opcode_is_rejected() {
+        let mut m = lambdas();
+        let i = m.code.iter().position(|ins| ins.opcode == OP_LINE).expect("a line instruction");
+        m.code[i] = super::super::BeamInstr { opcode: 94, args: Vec::new() };
+        assert!(rejected_with(&m, "not loadable by OTP 29"));
+    }
+
+    #[test]
+    fn shared_lambda_label_is_rejected() {
+        let mut m = lambdas();
+        m.funs[1].label = m.funs[0].label;
+        assert!(rejected_with(&m, "lambda label already used"));
+    }
+
+    #[test]
+    fn repeated_lambda_index_is_rejected() {
+        let mut m = lambdas();
+        m.funs[1].index = m.funs[0].index;
+        assert!(rejected_with(&m, "duplicate lambda index"));
+    }
+
+    #[test]
+    fn repeated_export_is_rejected() {
+        let mut m = lambdas();
+        let a = m.exports[export_named(&m, "a")];
+        m.exports.push(a);
+        assert!(rejected_with(&m, "duplicate export"));
+    }
+
+    #[test]
+    fn export_named_after_another_function_is_rejected() {
+        let mut m = lambdas();
+        let a = export_named(&m, "a");
+        let b = export_named(&m, "b");
+        m.exports[a].label = m.exports[b].label;
+        assert!(rejected_with(&m, "export name differs from its function"));
+    }
+
+    #[test]
+    fn repeated_record_name_is_rejected() {
+        let mut m =
+            decode_module(include_bytes!("../../tests/fixtures/records2.beam")).expect("decodes");
+        assert_eq!(m.records.len(), 2);
+        m.records[1].name_atom = m.records[0].name_atom;
+        assert!(rejected_with(&m, "duplicate record name"));
+    }
+
+    #[test]
+    fn repeated_atom_name_is_accepted() {
+        // The loader identifies atoms by name; a repeated AtU8 name changes nothing.
+        let mut m = lambdas();
+        let last = m.atoms[m.atoms.len() - 1].clone();
+        m.atoms.push(last);
+        assert!(validate_module(&m).is_ok());
     }
 }

@@ -308,3 +308,23 @@ Two more differences concern a `Port ! {Owner, {command, Data}}` sender:
   message to another destination can leave before the port took the command, which Erlang's
   ordering, kept per pair of sender and receiver, allows.
 - Its `process_info(Pid, status)` is `runnable`, not `suspended`.
+
+## Load-time differences
+
+`beam::validate::validate_module` rejects every opcode the OTP 29 loader rejects: an opcode is
+refused exactly when its `OpInfo.obsolete` flag is set (`beam/opcodes.rs`), which includes
+`allocate_zero`, `allocate_heap_zero`, `init`, `fclearerror`, `fcheckerror` and `bs_test_unit`.
+Two lambdas (FunT entries) sharing an entry label are rejected, as the loader does.
+
+beamc also rejects four table shapes that the OTP 29 loader accepts. The OTP compiler never
+emits them; they only occur in hand-built `.beam` files:
+
+| Input | OTP 29.1.2 | beamc |
+|---|---|---|
+| Two ExpT entries with the same name and arity | loads; the last entry wins | `duplicate export` |
+| An ExpT entry whose name differs from the `func_info` name of the function at its label | loads; the export runs that function under the ExpT name | `export name differs from its function` |
+| Two FunT entries with the same `index` | loads; both funs become the last one | `duplicate lambda index` |
+| Two native records (`Recs`) with the same name | loads; the first definition is used | `duplicate record name` |
+
+Atom names are compared as names: an AtU8 table that repeats a name is accepted, as by the
+loader. The unit tests in `beam/validate.rs` build one counterexample for each row.

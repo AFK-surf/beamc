@@ -65,7 +65,7 @@ theorem branchBeamBytes_decode :
   have hasExports : core.option.Option.is_none branchChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some branchChunks.line = false := rfl
   have valid := branchValid
-  simp only [beam.decode_module, branchSplit, branchAtoms, branchReadCode,
+  simp only [beam.decode_module, beam.decode_module_raw, branchSplit, branchAtoms, branchReadCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false, branchCode,
     branchReadExports, branchExports, branchReadImports, branchImports,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
