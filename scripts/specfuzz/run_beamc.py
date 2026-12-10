@@ -51,7 +51,7 @@ def main():
     tmp = (Path(a.keep) if a.keep else Path(tmpctx.name)).resolve()
     tmp.mkdir(parents=True, exist_ok=True)
     (tmp / "sfcases.erl").write_text(src)
-    for m in ["sfcases.erl", str(HERE / "sfdrv.erl")]:
+    for m in ["sfcases.erl", str(HERE / "sfdrv.erl"), str(HERE / "sfrec.erl")]:
         subprocess.run([erlc, "-o", str(tmp), m], cwd=tmp, check=True, stderr=subprocess.DEVNULL)
     chunks = [rows] if a.chunk <= 0 else [rows[i:i + a.chunk] for i in range(0, len(rows), a.chunk)]
     results = []
@@ -66,7 +66,7 @@ def main():
         flags = ["--target", a.target] if a.target else []
         subprocess.run([build / "beamc", *flags, "--emit", "exe", "--tree-shake", "--entry", "sfmain:main/0",
                         "--runtime", a.runtime, "--cache-dir", tmp / "cas", "-o", exe,
-                        tmp / "sfmain.beam", tmp / "sfcases.beam", tmp / "sfdrv.beam", *stdlib],
+                        tmp / "sfmain.beam", tmp / "sfcases.beam", tmp / "sfdrv.beam", tmp / "sfrec.beam", *stdlib],
                        check=True, stdout=subprocess.DEVNULL)
         run = subprocess.run([exe], capture_output=True, timeout=600, env={**os.environ, "BEAMRT_SCHEDULERS": "1"})
         out = run.stdout.decode()

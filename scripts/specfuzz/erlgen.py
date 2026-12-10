@@ -79,6 +79,15 @@ def _match_cmd(tok, i):
         return f"_:{s}/binary-unit:{parts[1]}", [s], []
     if parts[0] == "tail":
         return f"{v}/bits", [], [v]
+    if parts[0] in ("utf8", "utf16", "utf32"):
+        flags = "" if parts[0] == "utf8" else f"-{parts[1]}"
+        return f"{v}/{parts[0]}{flags}", [], [v]
+    if parts[0] == "skiputf8":
+        return "_/utf8", [], []
+    if parts[0] == "float":
+        return f"{v}:{s}/float-unit:{parts[1]}-{parts[2]}", [s], [v]
+    if parts[0] == "binall":  # final segment with the literal size all
+        return (f"{v}/binary" if parts[1] == "8" else f"{v}/bits"), [], [v]
     if parts[0] == "ensure":  # the end of a pattern without a tail segment
         return None, [], []
     raise KeyError(tok)
@@ -100,7 +109,12 @@ INTERNAL = {
     "unboxI64": "P([A]) -> {values, [A]}.",
     "floatBox": "P([A]) -> {values, [A]}.",
     "floatUnbox": "P([A]) -> {values, [A]}.",
+    "floatLoad": "P([A]) -> {values, [A]}.",
+    "floatNegate": "P([A]) when is_float(A) -> {values, [-A]}.",
 }
+for _op, _sym in (("add", "+"), ("sub", "-"), ("mul", "*"), ("div", "/")):
+    INTERNAL[f"floatArith {_op}"] = (
+        f"P([A, B]) when is_float(A), is_float(B) -> {{values, [A {_sym} B]}}.")
 
 
 def clauses(key, name):
@@ -191,6 +205,30 @@ def clauses(key, name):
         else:
             raise KeyError(key)
         return src, "{test,"
+    if head == "getRecordField":
+        ref, field = toks[1].split(":"), toks[2]
+        acc = {"any": "_", "local": ref[-1], "remote": ":".join(ref[1:])}[ref[0]]
+        return f"{name}([R]) -> {{values, [R#{acc}.{field}]}}.", "{bif,get_record_field,"
+    if head in ("putRecordNew", "putRecordUpd", "updateNativeRecord"):
+        if head == "updateNativeRecord":
+            rec, fields = "_", toks[1:]
+        else:
+            mod, rname = toks[1].split(":")
+            rec, fields = (rname if mod == "sfcases" else f"{mod}:{rname}"), toks[2:]
+        vs = _vars("V", len(fields))
+        body = ", ".join(f"{f} = {v}" for f, v in zip(fields, vs))
+        if head == "putRecordNew":
+            return f"{name}([{', '.join(vs)}]) -> {{values, [#{rec}{{{body}}}]}}.", "{put_record,"
+        return f"{name}([R{''.join(', ' + v for v in vs)}]) -> {{values, [R#{rec}{{{body}}}]}}.", "{put_record,"
+    if head == "getRecordElements":
+        fields = toks[1:]
+        vs = _vars("X", len(fields))
+        pat = ", ".join(f"{f} = {v}" for f, v in zip(fields, vs))
+        return (f"{name}([R]) -> case R of #pt{{{pat}}} -> {{values, [{', '.join(vs)}]}}; "
+                f"_ -> {{values, [nomatch]}} end.", "{get_record_elements,")
+    if head == "tupleSet":
+        i = int(toks[1])
+        return f"{name}([T, V]) -> {{values, [setelement({i + 1}, T, V)]}}.", "{"
     if head == "bif":
         # Oracle BIFs (lowered to `.callBif`): the spec gives them no semantics; only OTP
         # and beamc are compared. Body position compiles to `bif`/`gc_bif`/`call_ext`.
@@ -206,7 +244,9 @@ def clauses(key, name):
 
 
 def module(keys):
-    out = ["-module(sfcases).", "-export([run/2]).", "-compile([nowarn_unused_vars]).",
+    out = ["-module(sfcases).", "-export([run/2]).", "-compile([nowarn_unused_vars, nowarn_unused_function]).",
+           # Native record layouts that SpecFuzz/Main.lean mirrors (`recordLayouts`).
+           "-export_record([pt]).", "-record #pt{x, y = 0}.", "-record #hid{a = 1}.",
            "sfcases_id(X) -> X."]
     expects = {}
     for i, key in enumerate(keys):

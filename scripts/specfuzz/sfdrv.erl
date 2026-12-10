@@ -11,6 +11,9 @@ main([In, Out]) ->
 
 %% Also the entry for beamc-compiled programs, which embed the cases as a literal.
 run_lines(Bin) ->
+    %% Remote native record creation needs the defining module loaded; OTP does not
+    %% load it on demand. A closed-world beamc program has every module loaded.
+    {module, sfrec} = code:ensure_loaded(sfrec),
     [line(L) || L <- binary:split(Bin, <<"\n">>, [global]), L =/= <<>>].
 
 line(L) ->
@@ -28,6 +31,11 @@ enc(F) when is_float(F) -> <<B:64>> = <<F:64/float>>, io_lib:format("F~16.16.0b"
 enc(A) when is_atom(A) -> [$A, string:lowercase(binary:encode_hex(atom_to_binary(A, utf8)))];
 enc([]) -> "N";
 enc([H | T]) -> [$L, $(, enc(H), $,, enc(T), $)];
+enc(R) when is_record(R) ->
+    Fs = lists:sort([{lists:flatten(io_lib:format("~s", [enc(F)])), records:get(F, R)}
+                     || F <- records:get_field_names(R)]),
+    [$R, $(, lists:join($,, [enc(records:get_module(R)), enc(records:get_name(R)),
+                             enc(records:is_exported(R)) | [[K, $,, enc(V)] || {K, V} <- Fs]]), $)];
 enc(T) when is_tuple(T) -> [$T, $(, lists:join($,, [enc(E) || E <- tuple_to_list(T)]), $)];
 enc(M) when is_map(M) ->
     Ps = lists:sort([{lists:flatten(io_lib:format("~s", [enc(K)])), V} || K := V <- M]),
@@ -64,6 +72,9 @@ d(<<$N, R/binary>>) -> {[], R};
 d(<<$L, R/binary>>) -> {[H, T], R2} = args(R), {[H | T], R2};
 d(<<$T, R/binary>>) -> {Es, R2} = args(R), {list_to_tuple(Es), R2};
 d(<<$M, R/binary>>) -> {Es, R2} = args(R), {maps:from_list(pairs(Es)), R2};
+d(<<$R, R/binary>>) ->
+    {[M, N, E | Fs], R2} = args(R),
+    {records:create(M, N, pairs(Fs), #{is_exported => E}), R2};
 d(<<$B, R/binary>>) ->
     {N, <<$:, R2/binary>>} = word(R, "0123456789"),
     {W, R3} = word(R2, ?HEX),
