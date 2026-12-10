@@ -1395,7 +1395,7 @@ fn encode_function(
                     kind = super::verify::STEP_TABLE;
                 }
                 MachOp::CallRt { sym, safepoint } => {
-                    let lowered = [super::native::runtime_call(sym, safepoint)];
+                    let lowered = [super::thunk_calls::runtime_call(sym, safepoint)];
                     emit_op(&mut p.e, &mut st, &lowered, 0, 0);
                     consumed = 1;
                     kind = super::verify::STEP_RT;

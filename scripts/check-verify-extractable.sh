@@ -9,8 +9,10 @@
 #   bash scripts/check-verify-extractable.sh
 #   bash scripts/check-verify-extractable.sh --list   # the opaque rules, one per line (no toolchain needed)
 #
-# Needs `proofs/.deps/bin/{charon,aeneas}`; prints a notice and exits 0 when they are missing
-# (CI does not install the Lean/Aeneas toolchain). Peak memory about 3 GiB, about 15 minutes
+# Needs `proofs/.deps/bin/{charon,aeneas}`. Without them it prints `SKIPPED` and exits 0:
+# CI does not install the Lean/Aeneas toolchain, so a green CI check does NOT mean this ran.
+# Extraction consistency is guaranteed by `proofs/scripts/extract.sh --check` (run by the
+# submitter, evidence in the PR) and the extraction consistency gate that follows it. Peak memory about 3 GiB, about 15 minutes
 # on one core.
 set -euo pipefail
 
@@ -23,11 +25,7 @@ OPAQUE=(
   crate::encode::native
   crate::encode::aarch64::cold_moves
   crate::encode::aarch64::cold_pool
-  crate::encode::serialize_prim
   crate::encode::sym_ref_name
-  crate::abi_names::native_thunk
-  crate::encode::payload_free_prim_opcode
-  crate::encode::export_index
 )
 # What the opaque items cover, one row per step kind / rule the validator checks by calling
 # production code with no Lean definition:
@@ -41,16 +39,13 @@ OPAQUE_RULES=(
   "x64-sites|x86-64 cold-copy call sites and frame setup (STEP_SITES)|encode.native.cold_copies.Sites encode.native.cold_copies.Sites.new encode.native.cold_copies.Sites.sync encode.native.cold_copies.Sites.emit_checked encode.native.switch_stubs.emit_x64_site|crate::encode::native"
   "a64-sites|AArch64 cold-copy call sites (STEP_SITES)|encode.aarch64.cold_moves.Sites encode.aarch64.cold_moves.Sites.new encode.aarch64.cold_moves.Sites.emit_cold encode.native.switch_stubs.emit_a64_site encode.native.a64_cold_start|crate::encode::native crate::encode::aarch64::cold_moves"
   "a64-setup|AArch64 frame setup groups (STEP_A64_SETUP)|encode.native.a64_setup.emit|crate::encode::native"
+  "grow|AArch64 stack growth GrowStack (STEP_GROW; x86-64 records none)|encode.native.a64_setup.emit_grow_stack|crate::encode::native"
   "a64-pair|AArch64 fused pairs incl. cbz/tbz (STEP_A64_PAIR)|encode.native.a64_pairs.emit_pair|crate::encode::native"
   "a64-prim-site|AArch64 primitive call sites (STEP_A64_PRIM_SITE)|encode.native.a64_setup.prim_site encode.native.a64_setup.emit_prim encode.native.a64_setup.emit_prim_opcode|crate::encode::native"
-  "rt-thunk|runtime calls CallRt (STEP_RT) and thunk names|encode.native.runtime_call abi_names.native_thunk.thunk_symbol|crate::encode::native crate::abi_names::native_thunk"
-  "grow|stack growth GrowStack (STEP_GROW)|encode.native.x86_grow_stack encode.native.a64_setup.emit_grow_stack|crate::encode::native"
-  "prim|primitive descriptors (STEP_PRIM IDs, .rodata primitive rows)|encode.serialize_prim encode.payload_free_prim_opcode|crate::encode::serialize_prim crate::encode::payload_free_prim_opcode"
   "x64-shared-stubs|x86-64 shared stubs (cold copies, setup, switch helpers)|encode.native.stub_kind encode.native.expected_x64_stub|crate::encode::native"
   "a64-shared-stubs|AArch64 shared stubs (cold copies, setup, switch helpers, cold moves, cold pool)|encode.native.stub_kind encode.native.expected_a64_stub|crate::encode::native crate::encode::aarch64::cold_pool"
-  "witness-prims|shared-stub primitive IDs from the witness's PrimTable, not checked against the Mach program or .rodata|encode.native.expected_x64_stub encode.native.expected_a64_stub|crate::encode::native"
   "sym-names|relocation symbol names of Mach symbol references|encode.sym_ref_name|crate::encode::sym_ref_name"
-  "export-index|export table row order|encode.export_index|crate::encode::export_index"
+  "witness-prims|shared-stub primitive IDs from the witness's PrimTable, not checked against the Mach program or .rodata|encode.native.expected_x64_stub encode.native.expected_a64_stub|crate::encode::native"
 )
 for p in "${OPAQUE[@]}"; do
   used=0
@@ -71,7 +66,7 @@ fi
 
 BIN="$ROOT/proofs/.deps/bin"
 if [ ! -x "$BIN/charon" ] || [ ! -x "$BIN/aeneas" ]; then
-  echo "check-verify-extractable: no Aeneas toolchain (run proofs/scripts/setup-aeneas.sh); skipped"
+  echo "check-verify-extractable: SKIPPED: no Aeneas toolchain in proofs/.deps/bin (run proofs/scripts/setup-aeneas.sh); nothing was extracted or checked"
   exit 0
 fi
 export PATH="$BIN:$HOME/.cargo/bin:$PATH"

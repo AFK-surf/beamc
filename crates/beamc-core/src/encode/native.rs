@@ -5,8 +5,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::abi_names::native_thunk::{NativeThunk, X86_GROW_FRAME};
-use crate::mach::{MachOp, RtSym, NO_SAFEPOINT};
+use crate::abi_names::native_thunk::NativeThunk;
+use crate::mach::MachOp;
 
 use super::{enc_err, patch_u32, FuncCode, FuncFixup, RelocKind, Relocation};
 use crate::CompileError;
@@ -31,24 +31,6 @@ pub(super) mod a64_outline;
 pub(super) mod a64_pairs;
 pub(super) mod a64_setup;
 pub(super) mod a64_relax;
-
-fn thunk_call(sym: NativeThunk, safepoint: u32) -> MachOp {
-    MachOp::CallFunc {
-        func: sym.func_id(),
-        safepoint,
-    }
-}
-
-pub(super) fn runtime_call(sym: RtSym, safepoint: u32) -> MachOp {
-    thunk_call(NativeThunk::from_rt(sym), safepoint)
-}
-
-pub(super) fn x86_grow_stack(frame: u32) -> [MachOp; 2] {
-    [
-        MachOp::MovRI { dst: X86_GROW_FRAME, imm: u64::from(frame) },
-        thunk_call(NativeThunk::GrowStack, NO_SAFEPOINT),
-    ]
-}
 
 /// Identify hot-section ops inside a backedge loop or self-recursive function so outliners avoid
 /// call-outlining hot loops. Returns `(in_loop_per_op, has_hot_loop)`.

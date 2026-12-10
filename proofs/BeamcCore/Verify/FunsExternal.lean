@@ -70,10 +70,6 @@ def core.num.Usize.next_multiple_of (x rhs : Std.Usize) : Result Std.Usize :=
 def alloc.string.String.Insts.CoreCmpPartialEqString.eq (s t : String) : Result Bool :=
   ok (s == t)
 
-/-- [beamc_core::abi_names::native_thunk::thunk_symbol]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 112:0-114:1 -/
-opaque abi_names.native_thunk.thunk_symbol : Std.U32 → Result (Option String)
-
 /-- [beamc_core::encode::aarch64::cold_moves::{beamc_core::encode::aarch64::cold_moves::Sites}::new]:
     Source: 'crates/beamc-core/src/encode/aarch64/cold_moves.rs', lines 90:4-92:5 -/
 opaque encode.aarch64.cold_moves.Sites.new
@@ -96,30 +92,11 @@ opaque encode.native.switch_stubs.emit_a64_site
     mach.JumpTable → Result (Std.U32 × encode.aarch64.A64Emitter ×
     (alloc.vec.Vec encode.Relocation))
 
-/-- [beamc_core::encode::export_index]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 808:0-820:1 -/
-opaque encode.export_index
-  :
-  Std.Usize → Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId) → Result
-    (alloc.vec.Vec Std.U32)
-
 /-- [beamc_core::encode::sym_ref_name]:
     Source: 'crates/beamc-core/src/encode/mod.rs', lines 1362:0-1368:1
     Visibility: public -/
 opaque encode.sym_ref_name
   : mach.PhysMachProgram → mach.SymRef → Result String
-
-/-- [beamc_core::encode::serialize_prim]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 1647:0-1817:1
-    Visibility: public -/
-opaque encode.serialize_prim
-  :
-  ssa.PrimOp → alloc.vec.Vec Std.U8 → Result (Std.U32 × (alloc.vec.Vec
-    Std.U8))
-
-/-- [beamc_core::encode::payload_free_prim_opcode]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 1821:0-1829:1 -/
-opaque encode.payload_free_prim_opcode : ssa.PrimOp → Result (Option Std.U32)
 
 /-- [beamc_core::encode::native::a64_pairs::emit_pair]:
     Source: 'crates/beamc-core/src/encode/native/a64_pairs.rs', lines 84:0-287:1 -/
@@ -203,16 +180,6 @@ opaque encode.native.switch_stubs.emit_x64_site
   encode.x86_64.X86Emitter → alloc.vec.Vec encode.Relocation →
     mach.JumpTable → Result (Std.U32 × encode.x86_64.X86Emitter ×
     (alloc.vec.Vec encode.Relocation))
-
-/-- [beamc_core::encode::native::runtime_call]:
-    Source: 'crates/beamc-core/src/encode/native.rs', lines 42:0-44:1 -/
-opaque encode.native.runtime_call
-  : mach.RtSym → Std.U32 → Result mach.MachOp
-
-/-- [beamc_core::encode::native::x86_grow_stack]:
-    Source: 'crates/beamc-core/src/encode/native.rs', lines 46:0-51:1 -/
-opaque encode.native.x86_grow_stack
-  : Std.U32 → Result (Array mach.MachOp 2#usize)
 
 /-- [beamc_core::encode::native::stub_kind]:
     Source: 'crates/beamc-core/src/encode/native.rs', lines 365:0-379:1 -/

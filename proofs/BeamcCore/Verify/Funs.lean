@@ -367,6 +367,170 @@ def abi_names.desc_mode.pcln_form
             then ok (some (abi_names.desc_mode.PclnForm.Compact has_paged))
             else ok (some abi_names.desc_mode.PclnForm.Flat)
 
+/-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+def abi_names.native_thunk.NativeThunk.from_rt
+  (sym : mach.RtSym) : Result abi_names.native_thunk.NativeThunk := do
+  match sym with
+  | mach.RtSym.Yield => ok abi_names.native_thunk.NativeThunk.Yield
+  | mach.RtSym.GcAlloc => ok abi_names.native_thunk.NativeThunk.GcAlloc
+  | mach.RtSym.GrowStack => ok abi_names.native_thunk.NativeThunk.GrowStack
+  | mach.RtSym.Raise => ok abi_names.native_thunk.NativeThunk.Raise
+  | mach.RtSym.ApplyMfa => ok abi_names.native_thunk.NativeThunk.ApplyMfa
+  | mach.RtSym.Send => ok abi_names.native_thunk.NativeThunk.Send
+  | mach.RtSym.RecvPeek => ok abi_names.native_thunk.NativeThunk.RecvPeek
+  | mach.RtSym.RecvWait => ok abi_names.native_thunk.NativeThunk.RecvWait
+  | mach.RtSym.RecvRemove => ok abi_names.native_thunk.NativeThunk.RecvRemove
+  | mach.RtSym.BifAdd => ok abi_names.native_thunk.NativeThunk.BifAdd
+  | mach.RtSym.BifSub => ok abi_names.native_thunk.NativeThunk.BifSub
+  | mach.RtSym.BifMul => ok abi_names.native_thunk.NativeThunk.BifMul
+  | mach.RtSym.BifDiv => ok abi_names.native_thunk.NativeThunk.BifDiv
+  | mach.RtSym.BifRem => ok abi_names.native_thunk.NativeThunk.BifRem
+  | mach.RtSym.BifCmp => ok abi_names.native_thunk.NativeThunk.BifCmp
+  | mach.RtSym.ApplyFun => ok abi_names.native_thunk.NativeThunk.ApplyFun
+  | mach.RtSym.MakeFun => ok abi_names.native_thunk.NativeThunk.MakeFun
+  | mach.RtSym.Prim => ok abi_names.native_thunk.NativeThunk.Prim
+  | mach.RtSym.BsStartMatch =>
+    ok abi_names.native_thunk.NativeThunk.BsStartMatch
+  | mach.RtSym.BsMatch => ok abi_names.native_thunk.NativeThunk.BsMatch
+
+/-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_symbol]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+def abi_names.native_thunk.NativeThunk.func_symbol
+  (func : Std.U32) : Result (Option Str) := do
+  let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
+  if func < i
+  then ok none
+  else
+    let index ← func - i
+    if index = 0#u32
+    then ok (some (toStr "beamrt_grow_stack_thunk"))
+    else
+      let i1 ← 0#u32 + 1#u32
+      if index = i1
+      then ok (some (toStr "beamrt_yield_thunk"))
+      else
+        let i2 ← i1 + 1#u32
+        if index = i2
+        then ok (some (toStr "beamrt_gc_alloc_thunk"))
+        else
+          let i3 ← i2 + 1#u32
+          if index = i3
+          then ok (some (toStr "beamrt_raise_thunk"))
+          else
+            let i4 ← i3 + 1#u32
+            if index = i4
+            then ok (some (toStr "beamrt_apply_mfa_thunk"))
+            else
+              let i5 ← i4 + 1#u32
+              if index = i5
+              then ok (some (toStr "beamrt_send_thunk"))
+              else
+                let i6 ← i5 + 1#u32
+                if index = i6
+                then ok (some (toStr "beamrt_recv_peek_thunk"))
+                else
+                  let i7 ← i6 + 1#u32
+                  if index = i7
+                  then ok (some (toStr "beamrt_recv_wait_thunk"))
+                  else
+                    let i8 ← i7 + 1#u32
+                    if index = i8
+                    then ok (some (toStr "beamrt_recv_remove_thunk"))
+                    else
+                      let i9 ← i8 + 1#u32
+                      if index = i9
+                      then ok (some (toStr "beamrt_bif_add_thunk"))
+                      else
+                        let i10 ← i9 + 1#u32
+                        if index = i10
+                        then ok (some (toStr "beamrt_bif_sub_thunk"))
+                        else
+                          let i11 ← i10 + 1#u32
+                          if index = i11
+                          then ok (some (toStr "beamrt_bif_mul_thunk"))
+                          else
+                            let i12 ← i11 + 1#u32
+                            if index = i12
+                            then ok (some (toStr "beamrt_bif_int_div_thunk"))
+                            else
+                              let i13 ← i12 + 1#u32
+                              if index = i13
+                              then ok (some (toStr "beamrt_bif_rem_thunk"))
+                              else
+                                let i14 ← i13 + 1#u32
+                                if index = i14
+                                then ok (some (toStr "beamrt_bif_cmp_thunk"))
+                                else
+                                  let i15 ← i14 + 1#u32
+                                  if index = i15
+                                  then
+                                    ok (some (toStr "beamrt_apply_fun_thunk"))
+                                  else
+                                    let i16 ← i15 + 1#u32
+                                    if index = i16
+                                    then
+                                      ok (some (toStr "beamrt_make_fun_thunk"))
+                                    else
+                                      let i17 ← i16 + 1#u32
+                                      if index = i17
+                                      then
+                                        ok (some (toStr "beamrt_prim_thunk"))
+                                      else
+                                        let i18 ← i17 + 1#u32
+                                        if index = i18
+                                        then
+                                          ok (some (toStr
+                                            "beamrt_bs_start_match_thunk"))
+                                        else
+                                          let i19 ← i18 + 1#u32
+                                          if index = i19
+                                          then
+                                            ok (some (toStr
+                                              "beamrt_bs_match_thunk"))
+                                          else
+                                            let i20 ← i19 + 1#u32
+                                            if index = i20
+                                            then
+                                              ok (some (toStr
+                                                "beamrt_call_bif_direct"))
+                                            else
+                                              let i21 ← i20 + 1#u32
+                                              if index = i21
+                                              then
+                                                ok (some (toStr
+                                                  "beamrt_apply_mfa_packed_thunk"))
+                                              else
+                                                let i22 ← i21 + 1#u32
+                                                if index = i22
+                                                then
+                                                  ok (some (toStr
+                                                    "beamrt_recv_next_thunk"))
+                                                else
+                                                  let i23 ← i22 + 1#u32
+                                                  if index = i23
+                                                  then
+                                                    ok (some (toStr
+                                                      "beamrt_flatmap_put1_thunk"))
+                                                  else
+                                                    let i24 ← i23 + 1#u32
+                                                    if index = i24
+                                                    then
+                                                      ok (some (toStr
+                                                        "beamrt_flatmap_get1_thunk"))
+                                                    else ok none
+
+/-- [beamc_core::abi_names::native_thunk::thunk_symbol]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+def abi_names.native_thunk.thunk_symbol
+  (func : Std.U32) : Result (Option String) := do
+  let o ← abi_names.native_thunk.NativeThunk.func_symbol func
+  match o with
+  | none => ok none
+  | some «name» =>
+    let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from «name»
+    ok (some s)
+
 /-- [beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_BUNDLE]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
@@ -1180,6 +1344,475 @@ impl_def encode.SymSection.Insts.CoreCmpPartialEqSymSection :
   ne := core.cmp.PartialEq.ne.trait_default
     encode.SymSection.Insts.CoreCmpPartialEqSymSection
 }
+
+/-- [beamc_core::encode::export_index]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.export_index_loop.body
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := Slice.len exports
+  if i < i1
+  then
+    let (_, _, _, fi) ← Slice.index_usize exports i
+    let f ← lift (UScalar.cast .Usize fi)
+    let i2 := alloc.vec.Vec.len out
+    let out1 ←
+      if f < i2
+      then
+        do
+        let i3 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            out f
+        if i3 = core.num.U32.MAX
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) out f
+          let i4 ← lift (UScalar.cast .U32 i)
+          ok (index_mut_back i4)
+        else ok out
+      else ok out
+    let i3 ← i + 1#usize
+    ok (cont (out1, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::export_index]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.export_index_loop
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (out1, i1) => encode.export_index_loop.body exports out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::export_index]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.export_index
+  (n : Std.Usize)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let out ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      core.num.U32.MAX
+  encode.export_index_loop exports out 0#usize
+
+/-- [beamc_core::encode::put_vec_u32]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.put_vec_u32_loop.body
+  (vs : Slice Std.U32) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  let i1 := Slice.len vs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize vs i
+    let out1 ← encode.put_u32 out i2
+    let i3 ← i + 1#usize
+    ok (cont (out1, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::put_vec_u32]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.put_vec_u32_loop
+  (out : alloc.vec.Vec Std.U8) (vs : Slice Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, i1) => encode.put_vec_u32_loop.body vs out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::put_vec_u32]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.put_vec_u32
+  (out : alloc.vec.Vec Std.U8) (vs : Slice Std.U32) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len vs
+  let i1 ← lift (UScalar.cast .U32 i)
+  let out1 ← encode.put_u32 out i1
+  encode.put_vec_u32_loop out1 vs 0#usize
+
+/-- [beamc_core::encode::put_bytes_padded]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.put_bytes_padded_loop0.body
+  (bs : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  let i1 := Slice.len bs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bs i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    ok (cont (out1, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::put_bytes_padded]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.put_bytes_padded_loop0
+  (out : alloc.vec.Vec Std.U8) (bs : Slice Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, i1) => encode.put_bytes_padded_loop0.body bs out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::put_bytes_padded]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop_body]
+def encode.put_bytes_padded_loop1.body
+  (out : alloc.vec.Vec Std.U8) :
+  Result (ControlFlow (alloc.vec.Vec Std.U8) (alloc.vec.Vec Std.U8))
+  := do
+  let i := alloc.vec.Vec.len out
+  let i1 ← i % 4#usize
+  if i1 != 0#usize
+  then let out1 ← alloc.vec.Vec.push out 0#u8
+       ok (cont out1)
+  else ok (done out)
+
+/-- [beamc_core::encode::put_bytes_padded]: loop 1:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+@[rust_loop]
+def encode.put_bytes_padded_loop1
+  (out : alloc.vec.Vec Std.U8) : Result (alloc.vec.Vec Std.U8) := do
+  loop
+    (fun out1 => encode.put_bytes_padded_loop1.body out1)
+    out
+
+/-- [beamc_core::encode::put_bytes_padded]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.put_bytes_padded
+  (out : alloc.vec.Vec Std.U8) (bs : Slice Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len bs
+  let i1 ← lift (UScalar.cast .U32 i)
+  let out1 ← encode.put_u32 out i1
+  let out2 ← encode.put_bytes_padded_loop0 out1 bs 0#usize
+  encode.put_bytes_padded_loop1 out2
+
+/-- [beamc_core::encode::put_record_ref]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.put_record_ref
+  (out : alloc.vec.Vec Std.U8) (r : Option ssa.RecordRef) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  match r with
+  | none =>
+    let out1 ← encode.put_u32 out 0#u32
+    let out2 ← encode.put_u32 out1 0#u32
+    encode.put_u32 out2 0#u32
+  | some x =>
+    let out1 ← encode.put_u32 out 1#u32
+    let out2 ← encode.put_u32 out1 x.mod_atom
+    encode.put_u32 out2 x.name_atom
+
+/-- [beamc_core::encode::type_test_code]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.type_test_code (t : ssa.TypeTest) : Result Std.U32 := do
+  match t with
+  | ssa.TypeTest.Integer => ok 0#u32
+  | ssa.TypeTest.Float => ok 1#u32
+  | ssa.TypeTest.Number => ok 2#u32
+  | ssa.TypeTest.Atom => ok 3#u32
+  | ssa.TypeTest.Pid => ok 4#u32
+  | ssa.TypeTest.Reference => ok 5#u32
+  | ssa.TypeTest.Port => ok 6#u32
+  | ssa.TypeTest.Nil => ok 7#u32
+  | ssa.TypeTest.Binary => ok 8#u32
+  | ssa.TypeTest.Bitstring => ok 9#u32
+  | ssa.TypeTest.List => ok 10#u32
+  | ssa.TypeTest.NonEmptyList => ok 11#u32
+  | ssa.TypeTest.Tuple => ok 12#u32
+  | ssa.TypeTest.Map => ok 13#u32
+  | ssa.TypeTest.Function => ok 14#u32
+  | ssa.TypeTest.Boolean => ok 15#u32
+  | ssa.TypeTest.AnyNativeRecord => ok 16#u32
+
+/-- [beamc_core::encode::bs_kind_code]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.bs_kind_code (k : ssa.BsKind) : Result Std.U32 := do
+  match k with
+  | ssa.BsKind.Integer => ok 0#u32
+  | ssa.BsKind.Float => ok 1#u32
+  | ssa.BsKind.Binary => ok 2#u32
+  | ssa.BsKind.Utf8 => ok 3#u32
+  | ssa.BsKind.Utf16 => ok 4#u32
+  | ssa.BsKind.Utf32 => ok 5#u32
+  | ssa.BsKind.String => ok 6#u32
+  | ssa.BsKind.Append => ok 7#u32
+  | ssa.BsKind.PrivateAppend => ok 8#u32
+
+/-- [beamc_core::encode::PRIM_GET_EXCEPTION]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.PRIM_GET_EXCEPTION : Std.U32 := 18#u32
+
+/-- [beamc_core::encode::PRIM_CATCH_VALUE]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.PRIM_CATCH_VALUE : Std.U32 := 19#u32
+
+/-- [beamc_core::encode::PRIM_OP_CORE_ONLY]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def encode.PRIM_OP_CORE_ONLY : Std.U32 := 4294967295#u32
+
+/-- [beamc_core::encode::serialize_prim]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.serialize_prim_loop.body
+  (segments : alloc.vec.Vec ssa.BsSegment) (out : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  let i1 := alloc.vec.Vec.len segments
+  if i < i1
+  then
+    let bs ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.BsSegment)
+        segments i
+    let i2 ← encode.bs_kind_code bs.kind
+    let out1 ← encode.put_u32 out i2
+    let out2 ← encode.put_u32 out1 bs.unit
+    let out3 ← encode.put_u32 out2 bs.flags
+    let s := alloc.vec.Vec.deref bs.bytes
+    let out4 ← encode.put_bytes_padded out3 s
+    let i3 ← i + 1#usize
+    ok (cont (out4, i3))
+  else ok (done out)
+
+/-- [beamc_core::encode::serialize_prim]: loop 0:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.serialize_prim_loop
+  (segments : alloc.vec.Vec ssa.BsSegment) (out : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, i1) => encode.serialize_prim_loop.body segments out1 i1)
+    (out, i)
+
+/-- [beamc_core::encode::serialize_prim]:
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+def encode.serialize_prim
+  (op : ssa.PrimOp) (out : alloc.vec.Vec Std.U8) :
+  Result (Std.U32 × (alloc.vec.Vec Std.U8))
+  := do
+  match op with
+  | ssa.PrimOp.TypeTest t =>
+    let i ← encode.type_test_code t
+    let out1 ← encode.put_u32 out i
+    ok (1#u32, out1)
+  | ssa.PrimOp.IsFunctionArity => ok (2#u32, out)
+  | ssa.PrimOp.TestArity n =>
+    let out1 ← encode.put_u32 out n
+    ok (3#u32, out1)
+  | ssa.PrimOp.IsTaggedTuple arity tag_atom =>
+    let out1 ← encode.put_u32 out arity
+    let out2 ← encode.put_u32 out1 tag_atom
+    ok (4#u32, out2)
+  | ssa.PrimOp.IsNativeRecord r =>
+    let out1 ← encode.put_u32 out r.mod_atom
+    let out2 ← encode.put_u32 out1 r.name_atom
+    ok (5#u32, out2)
+  | ssa.PrimOp.IsRecordAccessible => ok (6#u32, out)
+  | ssa.PrimOp.Cmp c =>
+    let code ←
+      match c with
+      | ssa.CmpOp.EqExact => ok 0#u32
+      | ssa.CmpOp.NeExact => ok 1#u32
+      | ssa.CmpOp.Eq => ok 2#u32
+      | ssa.CmpOp.Ne => ok 3#u32
+      | ssa.CmpOp.Lt => ok 4#u32
+      | ssa.CmpOp.Ge => ok 5#u32
+    let out1 ← encode.put_u32 out code
+    ok (7#u32, out1)
+  | ssa.PrimOp.HasMapFields => ok (8#u32, out)
+  | ssa.PrimOp.TupleSetElement idx =>
+    let out1 ← encode.put_u32 out idx
+    ok (9#u32, out1)
+  | ssa.PrimOp.UpdateRecord size idxs inplace =>
+    let out1 ← encode.put_u32 out size
+    if inplace
+    then
+      let out2 ← encode.put_u32 out1 1#u32
+      let s := alloc.vec.Vec.deref idxs
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (10#u32, out3)
+    else
+      let out2 ← encode.put_u32 out1 0#u32
+      let s := alloc.vec.Vec.deref idxs
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (10#u32, out3)
+  | ssa.PrimOp.MapGetElements => ok (11#u32, out)
+  | ssa.PrimOp.MapPutAssoc => ok (12#u32, out)
+  | ssa.PrimOp.MapPutExact => ok (13#u32, out)
+  | ssa.PrimOp.PutRecord record create keys =>
+    let out1 ← encode.put_record_ref out record
+    if create
+    then
+      let out2 ← encode.put_u32 out1 1#u32
+      let s := alloc.vec.Vec.deref keys
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (14#u32, out3)
+    else
+      let out2 ← encode.put_u32 out1 0#u32
+      let s := alloc.vec.Vec.deref keys
+      let out3 ← encode.put_vec_u32 out2 s
+      ok (14#u32, out3)
+  | ssa.PrimOp.GetRecordElements keys =>
+    let s := alloc.vec.Vec.deref keys
+    let out1 ← encode.put_vec_u32 out s
+    ok (15#u32, out1)
+  | ssa.PrimOp.GetRecordField record field =>
+    let out1 ← encode.put_record_ref out record
+    let out2 ← encode.put_u32 out1 field
+    ok (16#u32, out2)
+  | ssa.PrimOp.GetException => ok (encode.PRIM_GET_EXCEPTION, out)
+  | ssa.PrimOp.CatchValue => ok (encode.PRIM_CATCH_VALUE, out)
+  | ssa.PrimOp.BuildStacktrace => ok (20#u32, out)
+  | ssa.PrimOp.RawRaise => ok (21#u32, out)
+  | ssa.PrimOp.ReRaise => ok (22#u32, out)
+  | ssa.PrimOp.Raise «class» =>
+    let out1 ← encode.put_u64 out «class»
+    ok (23#u32, out1)
+  | ssa.PrimOp.FloatFromTerm => ok (24#u32, out)
+  | ssa.PrimOp.FloatUnbox => ok (25#u32, out)
+  | ssa.PrimOp.FloatBox => ok (26#u32, out)
+  | ssa.PrimOp.FloatArith fo =>
+    match fo with
+    | ssa.FloatOp.Add =>
+      let out1 ← encode.put_u32 out 0#u32
+      ok (27#u32, out1)
+    | ssa.FloatOp.Sub =>
+      let out1 ← encode.put_u32 out 1#u32
+      ok (27#u32, out1)
+    | ssa.FloatOp.Mul =>
+      let out1 ← encode.put_u32 out 2#u32
+      ok (27#u32, out1)
+    | ssa.FloatOp.Div =>
+      let out1 ← encode.put_u32 out 3#u32
+      ok (27#u32, out1)
+    | ssa.FloatOp.Neg =>
+      let out1 ← encode.put_u32 out 4#u32
+      ok (27#u32, out1)
+    | ssa.FloatOp.Sqrt => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | ssa.PrimOp.FloatArithUnchecked _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | ssa.PrimOp.FloatCmp _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | ssa.PrimOp.FloatTrunc _ _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | ssa.PrimOp.IntBitOp _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | ssa.PrimOp.Bif _ _ _ => ok (encode.PRIM_OP_CORE_ONLY, out)
+  | ssa.PrimOp.CheckTimeout => ok (28#u32, out)
+  | ssa.PrimOp.RecvNext => ok (29#u32, out)
+  | ssa.PrimOp.RecvTimeout => ok (30#u32, out)
+  | ssa.PrimOp.RecvMarkerReserve => ok (31#u32, out)
+  | ssa.PrimOp.RecvMarkerBind => ok (32#u32, out)
+  | ssa.PrimOp.RecvMarkerUse => ok (33#u32, out)
+  | ssa.PrimOp.RecvMarkerClear => ok (34#u32, out)
+  | ssa.PrimOp.BsStartMatch => ok (35#u32, out)
+  | ssa.PrimOp.BsGetPosition => ok (36#u32, out)
+  | ssa.PrimOp.BsSetPosition => ok (37#u32, out)
+  | ssa.PrimOp.BsGetTail => ok (38#u32, out)
+  | ssa.PrimOp.BsTestTail bits =>
+    let out1 ← encode.put_u64 out bits
+    ok (39#u32, out1)
+  | ssa.PrimOp.BsTestUnit unit =>
+    let out1 ← encode.put_u32 out unit
+    ok (40#u32, out1)
+  | ssa.PrimOp.BsEnsureAtLeast bits unit =>
+    let out1 ← encode.put_u64 out bits
+    let out2 ← encode.put_u32 out1 unit
+    ok (41#u32, out2)
+  | ssa.PrimOp.BsEnsureExactly bits =>
+    let out1 ← encode.put_u64 out bits
+    ok (42#u32, out1)
+  | ssa.PrimOp.BsMatchString bits bytes =>
+    let out1 ← encode.put_u64 out bits
+    let s := alloc.vec.Vec.deref bytes
+    let out2 ← encode.put_bytes_padded out1 s
+    ok (43#u32, out2)
+  | ssa.PrimOp.BsEqual bits value =>
+    let out1 ← encode.put_u32 out bits
+    let out2 ← encode.put_u64 out1 value
+    ok (44#u32, out2)
+  | ssa.PrimOp.BsGet kind unit flags =>
+    let i ← encode.bs_kind_code kind
+    let out1 ← encode.put_u32 out i
+    let out2 ← encode.put_u32 out1 unit
+    let out3 ← encode.put_u32 out2 flags
+    ok (45#u32, out3)
+  | ssa.PrimOp.BsSkip kind unit flags =>
+    let i ← encode.bs_kind_code kind
+    let out1 ← encode.put_u32 out i
+    let out2 ← encode.put_u32 out1 unit
+    let out3 ← encode.put_u32 out2 flags
+    ok (46#u32, out3)
+  | ssa.PrimOp.BsInitWritable => ok (47#u32, out)
+  | ssa.PrimOp.BsCreateBin unit segments =>
+    let out1 ← encode.put_u32 out unit
+    let i := alloc.vec.Vec.len segments
+    let i1 ← lift (UScalar.cast .U32 i)
+    let out2 ← encode.put_u32 out1 i1
+    let out3 ← encode.serialize_prim_loop segments out2 0#usize
+    ok (48#u32, out3)
+  | ssa.PrimOp.NifStart => ok (49#u32, out)
+
+/-- [beamc_core::encode::payload_free_prim_opcode]:
+    Source: 'crates/beamc-core/src/encode/mod.rs' -/
+def encode.payload_free_prim_opcode
+  (op : ssa.PrimOp) : Result (Option Std.U32) := do
+  let (opcode, buf) ← encode.serialize_prim op (alloc.vec.Vec.new Std.U8)
+  let b ← alloc.vec.Vec.is_empty buf
+  if b
+  then
+    if opcode != encode.PRIM_OP_CORE_ONLY
+    then
+      let i ← lift (core.convert.num.FromU32U16.from core.num.U16.MAX)
+      if opcode <= i
+      then ok (some opcode)
+      else ok none
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::thunk_calls::thunk_call]:
+    Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
+def encode.thunk_calls.thunk_call
+  (sym : abi_names.native_thunk.NativeThunk) (safepoint : Std.U32) :
+  Result mach.MachOp
+  := do
+  let i ← abi_names.native_thunk.NativeThunk.func_id sym
+  ok (mach.MachOp.CallFunc i safepoint)
+
+/-- [beamc_core::encode::thunk_calls::runtime_call]:
+    Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
+def encode.thunk_calls.runtime_call
+  (sym : mach.RtSym) (safepoint : Std.U32) : Result mach.MachOp := do
+  let nt ← abi_names.native_thunk.NativeThunk.from_rt sym
+  encode.thunk_calls.thunk_call nt safepoint
 
 /-- [beamc_core::encode::verify::a64::W26]
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -2516,7 +3149,7 @@ def encode.verify.a64.rule_rt
   | mach.MachOp.DivRem _ => ok (core.result.Result.Ok 0#usize, em, state)
   | mach.MachOp.CallFunc _ _ => ok (core.result.Result.Ok 0#usize, em, state)
   | mach.MachOp.CallRt sym safepoint =>
-    let mo1 ← encode.native.runtime_call sym safepoint
+    let mo1 ← encode.thunk_calls.runtime_call sym safepoint
     let s ← lift (Array.to_slice (Array.make 1#usize [ mo1 ]))
     let (i1, ae, os) ← encode.aarch64.emit_op em.e em.st s 0#usize 0#u32
     ok (core.result.Result.Ok i1, { em with e := ae, st := os }, state)
@@ -20929,124 +21562,6 @@ def encode.verify.x86_rule_table
       encode.verify.expect_x86_table f step em.e em.st relocs em.table_fields
     ok (r, { em with e := xe, st := os, table_fields := v }, sites, relocs1)
 
-/-- [beamc_core::encode::verify::x86_rule_grow]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[rust_loop_body]
-def encode.verify.x86_rule_grow_loop.body
-  (expanded : Array mach.MachOp 2#usize) (em : encode.verify.X86Em)
-  (j : Std.Usize) :
-  Result (ControlFlow (encode.verify.X86Em × Std.Usize) encode.verify.X86Em)
-  := do
-  let s ← lift (Array.to_slice expanded)
-  let i := Slice.len s
-  if j < i
-  then
-    let s1 ← lift (Array.to_slice expanded)
-    let (i1, xe, os) ← encode.x86_64.emit_op em.e em.st s1 j 0#u32
-    let j1 ← j + i1
-    ok (cont ({ em with e := xe, st := os }, j1))
-  else ok (done em)
-
-/-- [beamc_core::encode::verify::x86_rule_grow]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[rust_loop]
-def encode.verify.x86_rule_grow_loop
-  (em : encode.verify.X86Em) (expanded : Array mach.MachOp 2#usize)
-  (j : Std.Usize) :
-  Result encode.verify.X86Em
-  := do
-  loop
-    (fun (em1, j1) => encode.verify.x86_rule_grow_loop.body expanded em1 j1)
-    (em, j)
-
-/-- [beamc_core::encode::verify::x86_rule_grow]:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-def encode.verify.x86_rule_grow
-  (f : mach.PhysMachFunction) (step : encode.verify.Step)
-  (em : encode.verify.X86Em) (sites : encode.native.cold_copies.Sites)
-  (relocs : alloc.vec.Vec encode.Relocation) (rsp_shift : Bool) :
-  Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) × encode.verify.X86Em ×
-    encode.native.cold_copies.Sites × (alloc.vec.Vec encode.Relocation))
-  := do
-  let i ← lift (UScalar.cast .Usize step.first)
-  let mo ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
-      f.ops i
-  match mo with
-  | mach.MachOp.Label _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.MovRR _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.MovRI _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Load _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Store _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Lea _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.AluRR _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.AluRI _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.MulOvf _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Shift _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.CmpRR _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.CmpRI _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.SetCC _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Jmp _ => ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Jcc _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.DivRem _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.CallFunc _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.CallRt _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.TailJmpFunc _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.GrowStack frame =>
-    let expanded ← encode.native.x86_grow_stack frame
-    let em1 ← encode.verify.x86_rule_grow_loop em expanded 0#usize
-    ok (core.result.Result.Ok 1#usize, em1, sites, relocs)
-  | mach.MachOp.FrameEnter _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.FrameExit _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Ret => ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Trap => ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.LeaSym _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.PrimDesc _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.CallInd _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.TailJmpInd _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.LoadIdx _ _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.Bswap _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.RorRI _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.FloatBin _ _ _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.FloatSqrt _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.FloatNeg _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.IntToFloat _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.FloatToInt _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-  | mach.MachOp.FloatCmp _ _ =>
-    ok (core.result.Result.Ok 0#usize, em, sites, relocs)
-
 /-- [beamc_core::encode::verify::x86_rule_rt]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.x86_rule_rt
@@ -21095,7 +21610,7 @@ def encode.verify.x86_rule_rt
   | mach.MachOp.CallFunc _ _ =>
     ok (core.result.Result.Ok 0#usize, em, sites, relocs)
   | mach.MachOp.CallRt sym safepoint =>
-    let mo1 ← encode.native.runtime_call sym safepoint
+    let mo1 ← encode.thunk_calls.runtime_call sym safepoint
     let s ← lift (Array.to_slice (Array.make 1#usize [ mo1 ]))
     let (i1, xe, os) ← encode.x86_64.emit_op em.e em.st s 0#usize 0#u32
     ok (core.result.Result.Ok i1, { em with e := xe, st := os }, sites, relocs)
@@ -21488,12 +22003,9 @@ def encode.verify.x86_rule
         if step.kind = encode.verify.STEP_RT
         then encode.verify.x86_rule_rt f step em sites relocs rsp_shift
         else
-          if step.kind = encode.verify.STEP_GROW
-          then encode.verify.x86_rule_grow f step em sites relocs rsp_shift
-          else
-            if step.kind = encode.verify.STEP_TABLE
-            then encode.verify.x86_rule_table f step em sites relocs rsp_shift
-            else ok (core.result.Result.Ok 0#usize, em, sites, relocs)
+          if step.kind = encode.verify.STEP_TABLE
+          then encode.verify.x86_rule_table f step em sites relocs rsp_shift
+          else ok (core.result.Result.Ok 0#usize, em, sites, relocs)
 
 /-- [beamc_core::encode::verify::expect_x86]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
