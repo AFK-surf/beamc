@@ -235,10 +235,13 @@ def encodeAtom (id : Nat) : UInt64 := UInt64.ofNat (id * 64 + 0x0B)
 /-- `abi::TERM_NIL`. -/
 def termNil : UInt64 := 0x1B
 
-/-- Local pid immediate: `(n << 4) | 0x3` (`abi::TAG_PID`). -/
-def encodePid (n : Nat) : UInt64 := UInt64.ofNat (n * 16 + 0x3)
+/-- Local pid immediate: `(n << IMMED2_SHIFT) | TAG_PID` = `(n << 6) | 0x3`
+(`beamrt::term::Eterm::from_pid`). -/
+def encodePid (n : Nat) : UInt64 := UInt64.ofNat (n * 64 + 0x3)
 
-/-- `abi::make_header(subtag, arity)`. -/
+/-- `abi::make_header(subtag, arity)`. The arity field is the 58 bits above
+`HDR_ARITY_SHIFT = 6`; the refinement only uses arities below `2 ^ 58`, where the encoding is
+injective (`makeHeader` itself wraps modulo `2 ^ 64`, like the Rust shift). -/
 def makeHeader (subtag arity : Nat) : UInt64 := UInt64.ofNat (arity * 64 + subtag)
 
 def hdrTuple : Nat := 0x00
@@ -265,14 +268,14 @@ inductive RefinesVal (mem : Mem) : UInt64 → Val → Prop where
   | small {n : Int} : IsFixnum n → RefinesVal mem (encodeSmall n) (.int n)
   | atom {id : Nat} : id < 2 ^ 32 → RefinesVal mem (encodeAtom id) (.atom id)
   | nil : RefinesVal mem termNil .nil
-  | pid {n : Nat} : n < 2 ^ 60 → RefinesVal mem (encodePid n) (.pid n)
+  | pid {n : Nat} : n < 2 ^ 58 → RefinesVal mem (encodePid n) (.pid n)
   | cons {p : Nat} {hw tw : UInt64} {h t : Val} :
       p % 8 = 0 → p < 2 ^ 64 →
       mem p = some hw → mem (p + 8) = some tw →
       RefinesVal mem hw h → RefinesVal mem tw t →
       RefinesVal mem (UInt64.ofNat (p + 1)) (.cons h t)
   | tuple {p : Nat} {es : List Val} :
-      p % 8 = 0 → p < 2 ^ 64 →
+      p % 8 = 0 → p < 2 ^ 64 → es.length < 2 ^ 58 →
       mem p = some (makeHeader hdrTuple es.length) →
       RefinesElems mem (p + 8) es →
       RefinesVal mem (UInt64.ofNat (p + 2)) (.tuple es)
@@ -281,7 +284,7 @@ inductive RefinesVal (mem : Mem) : UInt64 → Val → Prop where
       mem p = some (makeHeader hdrFloat 1) → mem (p + 8) = some bits →
       RefinesVal mem (UInt64.ofNat (p + 2)) (.floatBits bits)
   | bignum {p : Nat} {n : Int} {limbs : List UInt64} :
-      p % 8 = 0 → p < 2 ^ 64 → ¬ IsFixnum n →
+      p % 8 = 0 → p < 2 ^ 64 → ¬ IsFixnum n → limbs.length < 2 ^ 58 →
       mem p = some (makeHeader (if n < 0 then hdrBignumNeg else hdrBignumPos) limbs.length) →
       RefinesLimbs mem (p + 8) limbs → limbsVal limbs = n.natAbs →
       RefinesVal mem (UInt64.ofNat (p + 2)) (.int n)
@@ -310,8 +313,8 @@ theorem encodeAtom_toNat (id : Nat) (h : id < 2 ^ 32) :
   apply Nat.mod_eq_of_lt
   omega
 
-theorem encodePid_toNat (n : Nat) (h : n < 2 ^ 60) :
-    (encodePid n).toNat = n * 16 + 3 := by
+theorem encodePid_toNat (n : Nat) (h : n < 2 ^ 58) :
+    (encodePid n).toNat = n * 64 + 3 := by
   unfold encodePid
   rw [UInt64.toNat_ofNat']
   apply Nat.mod_eq_of_lt
@@ -324,9 +327,9 @@ theorem encodeAtom_tags (id : Nat) (h : id < 2 ^ 32) :
   rw [encodeAtom_toNat id h]
   omega
 
-/-- Local pids are immediates with sub-tag `0x3` (`abi::TAG_PID`). -/
-theorem encodePid_tags (n : Nat) (h : n < 2 ^ 60) :
-    primaryTag (encodePid n) = 3 ∧ (encodePid n).toNat % 16 = 3 := by
+/-- Local pids are immediates with immediate-2 sub-tag `0x3` (`abi::TAG_PID`). -/
+theorem encodePid_tags (n : Nat) (h : n < 2 ^ 58) :
+    primaryTag (encodePid n) = 3 ∧ (encodePid n).toNat % 64 = 3 := by
   unfold primaryTag
   rw [encodePid_toNat n h]
   omega
@@ -345,12 +348,343 @@ theorem encodeAtom_ne_nil (a : Nat) (ha : a < 2 ^ 32) : encodeAtom a ≠ termNil
   simp [termNil] at this
   omega
 
-theorem encodeAtom_ne_pid (a n : Nat) (ha : a < 2 ^ 32) (hn : n < 2 ^ 60) :
+theorem encodeAtom_ne_pid (a n : Nat) (ha : a < 2 ^ 32) (hn : n < 2 ^ 58) :
     encodeAtom a ≠ encodePid n := by
   intro h
   have := congrArg UInt64.toNat h
   rw [encodeAtom_toNat a ha, encodePid_toNat n hn] at this
   omega
+
+/-- Pid words are injective, and neither pids nor atoms are `THE_NON_VALUE` (`0x13`). -/
+theorem encodePid_injective (a b : Nat) (ha : a < 2 ^ 58) (hb : b < 2 ^ 58)
+    (h : encodePid a = encodePid b) : a = b := by
+  have := congrArg UInt64.toNat h
+  rw [encodePid_toNat a ha, encodePid_toNat b hb] at this
+  omega
+
+/-- `abi::TERM_THE_NON_VALUE`: the "no value" marker of a raised exception. -/
+def termTheNonValue : UInt64 := 0x13
+
+theorem encodePid_ne_theNonValue (n : Nat) (hn : n < 2 ^ 58) :
+    encodePid n ≠ termTheNonValue := by
+  intro h
+  have := congrArg UInt64.toNat h
+  rw [encodePid_toNat n hn] at this
+  simp [termTheNonValue] at this
+  omega
+
+theorem encodeAtom_ne_theNonValue (a : Nat) (ha : a < 2 ^ 32) :
+    encodeAtom a ≠ termTheNonValue := by
+  intro h
+  have := congrArg UInt64.toNat h
+  rw [encodeAtom_toNat a ha] at this
+  simp [termTheNonValue] at this
+  omega
+
+/-- Small integers carry the small tag `0xF` in their low 4 bits. -/
+theorem encodeSmall_toNat_mod (n : Int) : (encodeSmall n).toNat % 16 = 15 := by
+  unfold encodeSmall UInt64.ofInt
+  rw [UInt64.toNat_ofNat']
+  have h0 : 0 ≤ (n * 16 + 15) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+  have h1 : (n * 16 + 15) % 2 ^ 64 < 2 ^ 64 := Int.emod_lt_of_pos _ (by decide)
+  have e : (((n * 16 + 15) % 2 ^ 64).toNat : Int) = (n * 16 + 15) % 2 ^ 64 :=
+    Int.toNat_of_nonneg h0
+  generalize hm : ((n * 16 + 15) % 2 ^ 64).toNat = m at e ⊢
+  have lt : m < 2 ^ 64 := by omega
+  rw [Nat.mod_eq_of_lt lt]
+  omega
+
+theorem encodeSmall_ne_theNonValue (n : Int) : encodeSmall n ≠ termTheNonValue := by
+  intro h
+  have := encodeSmall_toNat_mod n
+  rw [h] at this
+  simp [termTheNonValue] at this
+
+theorem termNil_ne_theNonValue : termNil ≠ termTheNonValue := by
+  decide
+
+/-- Below `2 ^ 58` the header word determines subtag and arity. -/
+theorem makeHeader_toNat (subtag arity : Nat) (hs : subtag < 64) (ha : arity < 2 ^ 58) :
+    (makeHeader subtag arity).toNat = arity * 64 + subtag := by
+  unfold makeHeader
+  rw [UInt64.toNat_ofNat']
+  apply Nat.mod_eq_of_lt
+  omega
+
+theorem makeHeader_injective {s1 a1 s2 a2 : Nat} (hs1 : s1 < 64) (hs2 : s2 < 64)
+    (ha1 : a1 < 2 ^ 58) (ha2 : a2 < 2 ^ 58) (h : makeHeader s1 a1 = makeHeader s2 a2) :
+    s1 = s2 ∧ a1 = a2 := by
+  have := congrArg UInt64.toNat h
+  rw [makeHeader_toNat s1 a1 hs1 ha1, makeHeader_toNat s2 a2 hs2 ha2] at this
+  omega
+
+/-! ## Functionality: a word represents at most one term
+
+A word's class (`wordClass`) tells small integers, list pointers, boxed pointers and the
+immediate-2 kinds apart; boxed objects are then told apart by their header subtag, which
+`makeHeader_injective` recovers because every refined arity is below `2 ^ 58`. -/
+
+/-- The tag class of a word: `0` small, `1` list pointer, `2` boxed pointer, otherwise the
+immediate-2 sub-tag (`0x03` pid, `0x0B` atom, `0x1B` = `[]`, `0x13` = `THE_NON_VALUE`). -/
+def wordClass (w : UInt64) : Nat :=
+  if w.toNat % 16 = 15 then 0
+  else if w.toNat % 4 = 1 then 1
+  else if w.toNat % 4 = 2 then 2
+  else w.toNat % 64
+
+theorem wordClass_small (n : Int) : wordClass (encodeSmall n) = 0 := by
+  unfold wordClass
+  simp [encodeSmall_toNat_mod n]
+
+theorem wordClass_atom {id : Nat} (h : id < 2 ^ 32) : wordClass (encodeAtom id) = 0x0B := by
+  unfold wordClass
+  rw [encodeAtom_toNat id h]
+  split <;> (try split) <;> (try split) <;> omega
+
+theorem wordClass_pid {n : Nat} (h : n < 2 ^ 58) : wordClass (encodePid n) = 0x03 := by
+  unfold wordClass
+  rw [encodePid_toNat n h]
+  split <;> (try split) <;> (try split) <;> omega
+
+theorem wordClass_nil : wordClass termNil = 0x1B := by decide
+
+theorem wordClass_theNonValue : wordClass termTheNonValue = 0x13 := by decide
+
+theorem ptr_toNat {p k : Nat} (hp : p % 8 = 0) (hlt : p < 2 ^ 64) (hk : k < 8) :
+    (UInt64.ofNat (p + k)).toNat = p + k := by
+  rw [UInt64.toNat_ofNat']
+  exact Nat.mod_eq_of_lt (by omega)
+
+theorem wordClass_list {p : Nat} (hp : p % 8 = 0) (hlt : p < 2 ^ 64) :
+    wordClass (UInt64.ofNat (p + 1)) = 1 := by
+  unfold wordClass
+  rw [ptr_toNat hp hlt (by decide)]
+  split <;> (try split) <;> omega
+
+theorem wordClass_boxed {p : Nat} (hp : p % 8 = 0) (hlt : p < 2 ^ 64) :
+    wordClass (UInt64.ofNat (p + 2)) = 2 := by
+  unfold wordClass
+  rw [ptr_toNat hp hlt (by decide)]
+  split <;> (try split) <;> (try split) <;> omega
+
+/-- Two pointers with the same tag and the same word are the same address. -/
+theorem ptr_inj {p q k : Nat} (hp : p % 8 = 0) (hpl : p < 2 ^ 64) (hq : q % 8 = 0)
+    (hql : q < 2 ^ 64) (hk : k < 8) (e : UInt64.ofNat (p + k) = UInt64.ofNat (q + k)) :
+    p = q := by
+  have := congrArg UInt64.toNat e
+  rw [ptr_toNat hp hpl hk, ptr_toNat hq hql hk] at this
+  omega
+
+theorem encodeSmall_inj {m n : Int} (hm : IsFixnum m) (hn : IsFixnum n)
+    (e : encodeSmall m = encodeSmall n) : m = n := by
+  have := congrArg UInt64.toNat e
+  unfold encodeSmall UInt64.ofInt at this
+  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat'] at this
+  unfold IsFixnum fixMin fixMax at hm hn
+  have hm0 : 0 ≤ (m * 16 + 15) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+  have hn0 : 0 ≤ (n * 16 + 15) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+  have hm1 : (m * 16 + 15) % 2 ^ 64 < 2 ^ 64 := Int.emod_lt_of_pos _ (by decide)
+  have hn1 : (n * 16 + 15) % 2 ^ 64 < 2 ^ 64 := Int.emod_lt_of_pos _ (by decide)
+  have em : (((m * 16 + 15) % 2 ^ 64).toNat : Int) = (m * 16 + 15) % 2 ^ 64 :=
+    Int.toNat_of_nonneg hm0
+  have en : (((n * 16 + 15) % 2 ^ 64).toNat : Int) = (n * 16 + 15) % 2 ^ 64 :=
+    Int.toNat_of_nonneg hn0
+  generalize ((m * 16 + 15) % 2 ^ 64).toNat = a at em this
+  generalize ((n * 16 + 15) % 2 ^ 64).toNat = b at en this
+  rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at this
+  omega
+
+/-- No refined word is `THE_NON_VALUE`. -/
+theorem RefinesVal.ne_theNonValue {mem : Mem} {w : UInt64} {v : Val} (h : RefinesVal mem w v) :
+    w ≠ termTheNonValue := by
+  intro e
+  have c := congrArg wordClass e
+  rw [wordClass_theNonValue] at c
+  cases h with
+  | small => rw [wordClass_small] at c; omega
+  | atom ha => rw [wordClass_atom ha] at c; omega
+  | nil => rw [wordClass_nil] at c; omega
+  | pid hn => rw [wordClass_pid hn] at c; omega
+  | cons al lt => rw [wordClass_list al lt] at c; omega
+  | tuple al lt => rw [wordClass_boxed al lt] at c; omega
+  | float al lt => rw [wordClass_boxed al lt] at c; omega
+  | bignum al lt => rw [wordClass_boxed al lt] at c; omega
+
+private theorem hdr_ne {s1 a1 s2 a2 : Nat} (hs1 : s1 < 64) (hs2 : s2 < 64) (ha1 : a1 < 2 ^ 58)
+    (ha2 : a2 < 2 ^ 58) (hne : s1 ≠ s2) : makeHeader s1 a1 ≠ makeHeader s2 a2 :=
+  fun e => hne (makeHeader_injective hs1 hs2 ha1 ha2 e).1
+
+private theorem some_inj {a b : UInt64} {x : Option UInt64} (ha : x = some a) (hb : x = some b) :
+    a = b := by
+  rw [ha] at hb; exact Option.some.inj hb
+
+mutual
+/-- **Functionality.** In a fixed heap, a word represents at most one term. -/
+theorem RefinesVal.functional {mem : Mem} :
+    ∀ {w w' : UInt64} {v v' : Val}, RefinesVal mem w v → RefinesVal mem w' v' → w = w' → v = v'
+  | _, _, _, _, .small hn, h2, e => by
+    cases h2 with
+    | small hn' => rw [encodeSmall_inj hn hn' e]
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_small, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_small, wordClass_nil] at c; omega)
+      | (rw [wordClass_small, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_small, wordClass_list ‹_› ‹_›] at c; omega)
+      | (rw [wordClass_small, wordClass_boxed ‹_› ‹_›] at c; omega)
+  | _, _, _, _, .atom ha, h2, e => by
+    cases h2 with
+    | atom ha' =>
+      have := congrArg UInt64.toNat e
+      rw [encodeAtom_toNat _ ha, encodeAtom_toNat _ ha'] at this
+      congr 1; omega
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_atom ha, wordClass_small] at c; omega)
+      | (rw [wordClass_atom ha, wordClass_nil] at c; omega)
+      | (rw [wordClass_atom ha, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_atom ha, wordClass_list ‹_› ‹_›] at c; omega)
+      | (rw [wordClass_atom ha, wordClass_boxed ‹_› ‹_›] at c; omega)
+  | _, _, _, _, .nil, h2, e => by
+    cases h2 with
+    | nil => rfl
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_nil, wordClass_small] at c; omega)
+      | (rw [wordClass_nil, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_nil, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_nil, wordClass_list ‹_› ‹_›] at c; omega)
+      | (rw [wordClass_nil, wordClass_boxed ‹_› ‹_›] at c; omega)
+  | _, _, _, _, .pid hn, h2, e => by
+    cases h2 with
+    | pid hn' =>
+      have := congrArg UInt64.toNat e
+      rw [encodePid_toNat _ hn, encodePid_toNat _ hn'] at this
+      congr 1; omega
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_pid hn, wordClass_small] at c; omega)
+      | (rw [wordClass_pid hn, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_pid hn, wordClass_nil] at c; omega)
+      | (rw [wordClass_pid hn, wordClass_list ‹_› ‹_›] at c; omega)
+      | (rw [wordClass_pid hn, wordClass_boxed ‹_› ‹_›] at c; omega)
+  | _, _, _, _, .cons al lt hh ht rh rt, h2, e => by
+    cases h2 with
+    | cons al' lt' hh' ht' rh' rt' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      have eh := some_inj hh hh'
+      have et := some_inj ht ht'
+      rw [RefinesVal.functional rh rh' eh, RefinesVal.functional rt rt' et]
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_list al lt, wordClass_small] at c; omega)
+      | (rw [wordClass_list al lt, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_list al lt, wordClass_nil] at c; omega)
+      | (rw [wordClass_list al lt, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_list al lt, wordClass_boxed ‹_› ‹_›] at c; omega)
+  | _, _, _, _, .tuple al lt ln hd re, h2, e => by
+    cases h2 with
+    | tuple al' lt' ln' hd' re' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      have := (makeHeader_injective (by decide) (by decide) ln ln' (some_inj hd hd')).2
+      rw [RefinesElems.functional re re' this]
+    | float al' lt' hd' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      exact absurd (some_inj hd hd') (hdr_ne (by decide) (by decide) ln (by decide) (by decide))
+    | bignum al' lt' _ ln' hd' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      exact absurd (some_inj hd hd')
+        (hdr_ne (by decide) (by split <;> decide) ln ln' (by split <;> decide))
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_boxed al lt, wordClass_small] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_nil] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_list ‹_› ‹_›] at c; omega)
+  | _, _, _, _, .float al lt hd hb, h2, e => by
+    cases h2 with
+    | float al' lt' hd' hb' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      rw [some_inj hb hb']
+    | tuple al' lt' ln' hd' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      exact absurd (some_inj hd hd') (hdr_ne (by decide) (by decide) (by decide) ln' (by decide))
+    | bignum al' lt' _ ln' hd' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      exact absurd (some_inj hd hd')
+        (hdr_ne (by decide) (by split <;> decide) (by decide) ln' (by split <;> decide))
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_boxed al lt, wordClass_small] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_nil] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_list ‹_› ‹_›] at c; omega)
+  | _, _, _, _, @RefinesVal.bignum _ p n ls al lt nf ln hd rl lv, h2, e => by
+    cases h2 with
+    | @bignum p' n' ls' al' lt' nf' ln' hd' rl' lv' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      have hh := makeHeader_injective (by split <;> decide) (by split <;> decide) ln ln'
+        (some_inj hd hd')
+      have ll := RefinesLimbs.functional rl rl' hh.2
+      subst ll
+      have sign : (n < 0) = (n' < 0) := by
+        by_cases a : n < 0 <;> by_cases b : n' < 0 <;> simp [a, b, hdrBignumNeg, hdrBignumPos] at hh ⊢
+      have abs : n.natAbs = n'.natAbs := lv.symm.trans lv'
+      congr 1
+      by_cases a : n < 0
+      · have b : n' < 0 := sign ▸ a
+        omega
+      · have b : ¬ n' < 0 := sign ▸ a
+        omega
+    | tuple al' lt' ln' hd' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      exact absurd (some_inj hd hd')
+        (hdr_ne (by split <;> decide) (by decide) ln ln' (by split <;> decide))
+    | float al' lt' hd' =>
+      cases ptr_inj al lt al' lt' (by decide) e
+      exact absurd (some_inj hd hd')
+        (hdr_ne (by split <;> decide) (by decide) ln (by decide) (by split <;> decide))
+    | small hn' =>
+      have c := congrArg wordClass e
+      rw [wordClass_boxed al lt, wordClass_small] at c; omega
+    | _ =>
+      have c := congrArg wordClass e
+      first
+      | (rw [wordClass_boxed al lt, wordClass_atom ‹_›] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_nil] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_pid ‹_›] at c; omega)
+      | (rw [wordClass_boxed al lt, wordClass_list ‹_› ‹_›] at c; omega)
+
+/-- Elements read from the same address with the same count are the same. -/
+theorem RefinesElems.functional {mem : Mem} :
+    ∀ {a : Nat} {es es' : List Val}, RefinesElems mem a es → RefinesElems mem a es' →
+      es.length = es'.length → es = es'
+  | _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, .nil, .cons .., h => by simp at h
+  | _, _, _, .cons .., .nil, h => by simp at h
+  | _, _, _, .cons hw re rs, .cons hw' re' rs', h => by
+    rw [RefinesVal.functional re re' (some_inj hw hw'),
+      RefinesElems.functional rs rs' (by simpa using h)]
+
+/-- Limbs read from the same address with the same count are the same. -/
+theorem RefinesLimbs.functional {mem : Mem} :
+    ∀ {a : Nat} {ls ls' : List UInt64}, RefinesLimbs mem a ls → RefinesLimbs mem a ls' →
+      ls.length = ls'.length → ls = ls'
+  | _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, .nil, .cons .., h => by simp at h
+  | _, _, _, .cons .., .nil, h => by simp at h
+  | _, _, _, .cons hw rs, .cons hw' rs', h => by
+    rw [some_inj hw hw', RefinesLimbs.functional rs rs' (by simpa using h)]
+end
 
 /-- Boxed pointers carry primary tag 2, list pointers tag 1. -/
 theorem boxed_tag (p : Nat) (hp : p % 8 = 0) (hlt : p < 2 ^ 64 - 8) :
