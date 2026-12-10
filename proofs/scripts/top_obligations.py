@@ -1,0 +1,214 @@
+"""Census of what the top-level theorem (`BeamcProofs/Top.lean`) still assumes.
+
+Run through `proofs/scripts/top-obligations.sh`. Two parts:
+
+1. Lean census (mechanical). Each field of `EndToEndObligations`, `OpenObligations`,
+   `OptimizerParts`, `BackendParts` and `BackendSim` (`BeamcProofs/Top/Obligations.lean`) must
+   start its docstring with a tag:
+     [O] obligation   [G] sub-goal (only feeds `BACKEND-COMPOSE`; does not lower what remains)
+     [W] witness      [S] sub-structure (must name a registered structure)
+     [D] deliverable of `BACKEND-COMPOSE` (only in `BackendSim`)
+   An untagged or unparsable field, `extends`, a misplaced `[D]` or an unregistered `[S]` fails.
+
+2. Layered count of open items (the scoreboard number). Lean fields are expanded where one field
+   stands for many items; rows marked `non-mechanical` come from the explicit lists below
+   (agreed with the lead, 2026-12-10), not from Lean.
+"""
+import re
+import sys
+
+GROUPS = ["EndToEndObligations", "OpenObligations", "OptimizerParts", "BackendParts"]
+ALL = GROUPS + ["BackendSim"]
+
+# Layer 1: BACKEND-COMPOSE = the BackendSim deliverables (Lean) + these premises (non-mechanical).
+COMPOSE_PREMISES = [
+    "P-REPR: FullVal -> heap word representation (V2 gap G2)",
+    "P-SPREL: root locations hold the current values (SafepointRelFull; value part of P-RA-LIVE)",
+    "P-OPND: operands of a safepoint call are not roots",
+    "MachEv: Mach event semantics with calls / runtime / frames / Ret (G1), and the ISA meaning of control and call ops",
+    "binding the GC witnesses (spAt, place, frameRA, frames) to native states",
+    "binding the ENCODE witness opAddr to the image layout the selection's groups run over",
+    "using gc_preserves_full with the coverage GcCovered hands over",
+]
+# Layer 3: optimizer stages expanded (non-mechanical; K2 table 01:40 UTC, Front K route audit).
+OPTIMIZER_ITEMS = (
+    ["K2 row %d: verify_code / VerifiedFacts source of a proved pass's input" % i for i in range(1, 15)]
+    + ["Route B validator soundness: " + p for p in
+       ["schedule", "inline", "dual_abi + redirect_all", "spec_loops", "spec_return", "remat", "unroll"]]
+    + ["forward: wire ForwardAlias.forward_sound into the default finish stage"]
+)
+# Layer 4: DRIVER expanded (non-mechanical).
+DRIVER_ITEMS = [
+    "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
+    "cache-key argument for v3_cache",
+    "cache-key argument for backend_cache",
+]
+# Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
+LARGE = {
+    "lowSem": "C2: liveness simulation + one simulation per lower_rt rewrite family (count: C2)",
+    "liftCoverage": "lifter / Front C: one site lemma per lifted BEAM instruction family (count: Front C)",
+}
+LIVENESS = "LIVENESS: native divergence / blocking matches the source (no backend counterpart of ProgramPipelineSound.infinite)"
+META_REMOVABLE = [
+    ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90"),
+    ("META-EXTRACT-ENCODE", "Production.encodeProgram is the extraction of encode_program + module_reflection::attach"),
+    ("META-REFLECT", "stripReflection is ModuleReflection::from_module's effect on the module (take Attr / CInf)"),
+    ("META-IMAGE", "an Image is a CompiledProgram as loaded: text with relocations applied, tables by address"),
+]
+TCB = [
+    ("META-DRIVER", "Production.driver is what beamc-driver writes, after the system linker and the runtime loader"),
+    ("META-LOAD", "NativeModel.boot covers exactly every beamrt spawn (non-empty)"),
+    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
+]
+
+
+def fail(msg):
+    sys.exit("top-obligations: " + msg)
+
+
+def fields(src, struct):
+    m = re.search(r"^structure %s\b(.*?)where\n(.*?)(?=^\S)" % struct, src, re.S | re.M)
+    if not m:
+        fail("structure %s not found" % struct)
+    if re.search(r"\bextends\b", m.group(1)):
+        fail("%s uses extends; inherited fields would be uncounted" % struct)
+    body = m.group(2)
+    lines = body.split("\n")
+    out, doc = [], None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("  /--"):
+            j = i
+            while "-/" not in lines[j]:
+                j += 1
+            doc = " ".join(l.strip() for l in lines[i:j + 1])[4:-2].strip()
+            i = j + 1
+            continue
+        if line.startswith("  --") or not line.strip():
+            i += 1
+            continue
+        if re.match(r"^  \S", line):
+            fm = re.match(r"^  ([A-Za-z_][A-Za-z_0-9']*)\s*(?=[:({\[])", line)
+            if not fm:
+                fail("%s: cannot parse field line: %s" % (struct, line.strip()))
+            name = fm.group(1)
+            if not doc or not re.match(r"\[[OGWSD]\]", doc):
+                fail("%s.%s has no [O]/[G]/[W]/[S]/[D] tag" % (struct, name))
+            tag = doc[1]
+            if tag == "D" and struct != "BackendSim":
+                fail("%s.%s: [D] outside BackendSim" % (struct, name))
+            if struct == "BackendSim" and tag != "D":
+                fail("BackendSim.%s must be [D]" % name)
+            if tag == "S":
+                j = i + 1
+                text = line
+                while j < len(lines) and lines[j].startswith("    "):
+                    text += " " + lines[j].strip()
+                    j += 1
+                typ = text.split(":", 1)[1]
+                used = [g for g in GROUPS if re.search(r"\b%s\b" % g, typ)]
+                if len(used) != 1:
+                    fail("%s.%s: [S] must have exactly one registered structure in its type" % (struct, name))
+            ident = re.search(r"`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)`", doc)
+            out.append((struct, name, tag, ident.group(1) if ident else "-", doc[:150]))
+            doc = None
+        i += 1
+    return out
+
+
+def mach_ops(root):
+    types = open(root + "/BeamcCore/Encode/Types.lean").read()
+    body = re.search(r"^inductive mach\.MachOp where\n(.*?)\n\n", types, re.S | re.M).group(1)
+    ctors = re.findall(r"^\| (\w+)", body, re.M)
+    covered = {}
+    for isa, path, name in [("x86_64", "/BeamcProofs/Sim/MachToIsa/X86EmitOp.lean", "FragX86"),
+                            ("aarch64", "/BeamcProofs/Sim/MachToIsa/A64EmitOp.lean", "FragA64")]:
+        src = open(root + path).read()
+        d = re.search(r"^def %s : .*?\n(.*?)\n\n" % name, src, re.S | re.M).group(1)
+        names = set()
+        for arm in re.findall(r"^  \|(.*?)=>\s*(.*)$", d, re.M):
+            if arm[1].strip() == "False":
+                continue
+            names.update(re.findall(r"\.(\w+)", arm[0]))
+        covered[isa] = [c for c in ctors if c in names]
+    return ctors, covered
+
+
+def main(obligations_file):
+    src = open(obligations_file).read()
+    root = obligations_file.rsplit("/BeamcProofs/", 1)[0]
+    census = {g: fields(src, g) for g in ALL}
+    flat = [f for g in GROUPS for f in census[g]]
+    count = lambda t: [f for f in flat if f[2] == t]
+    obl, sub, wit = count("O"), count("G"), count("W")
+    deliver = census["BackendSim"]
+
+    print("== Lean census (mechanical) ==")
+    print("obligation fields [O]: %d   sub-goals [G]: %d   witnesses [W]: %d   compose deliverables [D]: %d"
+          % (len(obl), len(sub), len(wit), len(deliver)))
+    for g in GROUPS:
+        fs = census[g]
+        print("  %-20s [O] %2d  [G] %2d  [W] %2d" % (
+            g, sum(f[2] == "O" for f in fs), sum(f[2] == "G" for f in fs), sum(f[2] == "W" for f in fs)))
+    for f in obl:
+        print("  O %-20s %-18s %-24s %s" % (f[0], f[1], f[3], f[4]))
+    for f in sub:
+        print("  G %-20s %-18s %-24s %s" % (f[0], f[1], f[3], f[4]))
+    for f in deliver:
+        print("  D %-20s %-18s %s" % (f[0], f[1], f[4]))
+    for f in wit:
+        print("  W %-20s %-18s %s" % (f[0], f[1], f[4]))
+
+    ctors, covered = mach_ops(root)
+    machop_open = {isa: len(ctors) - len(c) for isa, c in covered.items()}
+
+    expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
+    plain = [f for f in obl if f[1] not in expanded]
+    layers = [
+        ("top-level [O] fields (not expanded below)", len(plain), "mechanical"),
+        ("BACKEND-COMPOSE: [D] deliverables", len(deliver), "mechanical"),
+        ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
+        ("Mach->ISA ops x ISA without a per-op lemma (%s)" % ", ".join(
+            "%s %d/%d" % (isa, len(c), len(ctors)) for isa, c in covered.items()),
+         sum(machop_open.values()), "mechanical (parsed from FragX86 / FragA64)"),
+        ("optimizer: 14 input premises + 7 Route B + forward", len(OPTIMIZER_ITEMS), "non-mechanical"),
+        ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
+        ("LIVENESS (not in the conclusion)", 1, "non-mechanical"),
+        ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
+    ]
+    total = sum(n for _, n, _ in layers)
+    print("\n== Open items, layered (scoreboard) ==")
+    print("OPEN TOTAL: %d   (TCB, not counted: %d   sub-goals, not counted: %d)" % (total, len(TCB), len(sub)))
+    for label, n, kind in layers:
+        print("  %3d  %-70s [%s]" % (n, label, kind))
+    print("\n  top-level [O] fields:")
+    for f in plain:
+        big = LARGE.get(f[1])
+        print("    %-18s %-24s%s" % (f[1], f[3], ("  LARGE: " + big) if big else ""))
+    print("  BACKEND-COMPOSE premises:")
+    for p in COMPOSE_PREMISES:
+        print("    " + p)
+    print("  Mach ops without a per-op ISA lemma:")
+    for isa, c in covered.items():
+        print("    %-8s %s" % (isa, " ".join(x for x in ctors if x not in c)))
+    print("  optimizer items:")
+    for p in OPTIMIZER_ITEMS:
+        print("    " + p)
+    print("  DRIVER items:")
+    for p in DRIVER_ITEMS:
+        print("    " + p)
+    print("  " + LIVENESS)
+    print("  META removable:")
+    for i, d in META_REMOVABLE:
+        print("    %-20s %s" % (i, d))
+    print("\n== TCB (trusted, permanent, not counted) ==")
+    for i, d in TCB:
+        print("  %-20s %s" % (i, d))
+
+    print("\nreference only: OptimizerStaticRoute.refines (proved) is the default optimizer chain; its"
+          " premises are false whenever one of eight passes changes reachable code.")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
