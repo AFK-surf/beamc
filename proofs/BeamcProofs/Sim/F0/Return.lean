@@ -14,19 +14,16 @@ frames, the source step is `.done [.evReturn x] (.returned x)`, and `s` runs wit
 state `s'` with `outcome = returned w`, the process part unchanged, `w` representing `x`, and
 `Ends s' [.evReturn x] (.returned x)`.
 
-**Every end of `s'` is that one** (`ends_returned_unique`), given two facts about `FullRepr` that
-do not hold for today's `RefinesVal` and are therefore named premises:
+**Every end of `s'` is that one** (`ends_returned_unique`), given two facts about `FullRepr`,
+taken here as named premises:
 
-* `FullReprFunctional`: `RefinesVal.tuple` / `.bignum` (`Spec/Value.lean:274-288`) do not bound
-  the arity, and `makeHeader` wraps modulo `2^64`, so one header word decodes to two arities;
-* `FullReprNotNonValue`: `encodePid n = n * 16 + 3` (`Spec/Value.lean:239`) makes
-  `encodePid 1 = 0x13 = THE_NON_VALUE`; the runtime's pid word is `id << 6 | 0x3`
-  (`crates/beamrt/src/term.rs:304-305`).
+* `FullReprFunctional`: a word represents at most one value;
+* `FullReprNotNonValue`: no value is represented by `THE_NON_VALUE` (`0x13`).
 
-Both become theorems once `Spec/Value.lean` is fixed (bounded arities, pid shift 6): B3's
-`FullRepr.functional` and `FullRepr.not_theNonValue` (`Sim/FullReprFacts.lean`, branch
-`feat/b3-value-abi`) have exactly these shapes, so each premise is discharged by
-`fun _ _ _ _ => FullRepr.functional` / `fun _ _ => FullRepr.not_theNonValue`.
+Both are proved, with exactly these shapes, in `Sim/FullReprFacts.lean` (`FullRepr.functional`,
+`FullRepr.not_theNonValue`), now that `Spec/Value.lean` bounds tuple and bignum arities below
+`2 ^ 58` and encodes pids as `(n << 6) | 0x3`. Discharging the premises
+(`fun _ _ _ _ => FullRepr.functional` / `fun _ _ => FullRepr.not_theNonValue`) is a follow-up.
 
 The architecture facts are `ArchOk`, proved for both targets. That the frame has been entered
 (or is zero) is `MachRel.entered`.

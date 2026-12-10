@@ -54,9 +54,10 @@ theorem heapView_congr {arch : Arch} {prog : Prog} {s s' : State W}
   unfold heapView
   rw [mem, proc, heap]
 
-/-- A store of 8 bytes at `a` that lies below the young generation or at least 7 bytes above
-the heap register (so it misses every aligned young word, `b + 8 ≤ heap reg` not being assumed)
-and does not wrap around the address space leaves the heap view unchanged. -/
+/-- A store of 8 bytes at `a` that does not wrap around the address space and lies either
+entirely below the young generation (`a + 8 ≤ youngLo`) or at or above the heap register
+(`heap reg ≤ a`) misses every young word `[b, b + 8)` with `youngLo ≤ b` and
+`b + 8 ≤ heap reg`, so it leaves the heap view unchanged. -/
 theorem heapView_write_outside {arch : Arch} {prog : Prog} {s s' : State W} {a w : BitVec 64}
     (mem : s'.m.mem = s.m.mem.write64 a w) (proc : s'.proc = s.proc)
     (heap : s'.m.regs arch.heapReg = s.m.regs arch.heapReg)

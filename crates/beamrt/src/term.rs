@@ -225,6 +225,12 @@ pub const fn is_header_word(w: u64) -> bool {
     w & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_HEADER
 }
 
+// `proofs/BeamcProofs/Spec/Value.lean` models a local pid word as `(n << IMMED2_SHIFT) |
+// TAG_PID` and `Spec/ValueAbi.lean` ties only the constants to `beamc_core::abi`; these
+// assertions tie the assembly formula of `from_pid` / `from_port` to the same constants.
+const _: () = assert!(Eterm::from_pid(1).0 == (1 << abi::IMMED2_SHIFT) | abi::TAG_PID);
+const _: () = assert!(Eterm::from_port(1).0 == (1 << abi::IMMED2_SHIFT) | abi::TAG_PORT);
+
 impl Eterm {
     pub const NIL: Self = Self(abi::TERM_NIL);
     pub const THE_NON_VALUE: Self = Self(abi::TERM_THE_NON_VALUE);
