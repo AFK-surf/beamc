@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use beamc_core::Target;
 
@@ -343,17 +344,118 @@ pub fn build_key(kind: &[u8], parts: &[&[u8]]) -> CacheKey {
 // Store.
 // ---------------------------------------------------------------------------------------------
 
+/// Contents of `<root>/LAYOUT`: the on-disk layout of a cache directory (sharded loose
+/// entries, `packs/`, `usage/`). A directory without the file has this layout (it predates
+/// the file), and gets the file on open. A build ignores a directory of another layout, and
+/// `beamc cache gc` refuses to touch it.
+pub const LAYOUT: &[u8] = b"beamc-cache-layout 1\n";
+pub const LAYOUT_FILE: &str = "LAYOUT";
+
+/// Write `bytes` to `dir/name` through a temp file (`.tmp-<name>-<pid>`) and a rename.
+pub(crate) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(dir, name, bytes, false)
+}
+
+/// `write_atomic`, with `sync`: the file's contents reach the disk before the rename.
+pub(crate) fn write_atomic_with(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    sync: bool,
+) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".tmp-{name}-{}", std::process::id()));
+    let res = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        if sync {
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, dir.join(name))
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// Check the `LAYOUT` file of the cache directory `root`; when it is absent, write it
+/// (`write`) and accept the directory as the current layout. `Err(Unsupported)`: another
+/// layout.
+pub(crate) fn check_layout(root: &Path, write: bool) -> std::io::Result<()> {
+    match fs::read(root.join(LAYOUT_FILE)) {
+        Ok(b) if b == LAYOUT => Ok(()),
+        Ok(b) => Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "{}: unknown cache layout {:?} (written by another beamc version)",
+                root.display(),
+                String::from_utf8_lossy(&b).trim_end()
+            ),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if write {
+                // Best effort: a read-only directory is still usable.
+                let _ = write_atomic(root, LAYOUT_FILE, LAYOUT);
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Nanoseconds since the Unix epoch.
+pub(crate) fn now_nanos() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Clone)]
 pub struct Cas {
     root: PathBuf,
+    /// Loose entries this process read or wrote (`flush_usage` records them).
+    used: Arc<Mutex<Vec<CacheKey>>>,
 }
 
 impl Cas {
+    /// Open (creating it if needed) the cache directory `root`. `Err` of kind `Unsupported`:
+    /// the directory has another layout (`LAYOUT`), so it must not be used.
     pub fn open(root: impl AsRef<Path>) -> std::io::Result<Self> {
         fs::create_dir_all(root.as_ref())?;
+        check_layout(root.as_ref(), true)?;
         Ok(Cas {
             root: root.as_ref().to_path_buf(),
+            used: Arc::default(),
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn mark_used(&self, key: &CacheKey) {
+        self.used.lock().unwrap().push(*key);
+    }
+
+    /// Write a usage record of the loose entries this process read or wrote so far
+    /// (`usage`), for `beamc cache gc`; nothing when there are none. Reads never write.
+    pub fn flush_usage(&self) -> std::io::Result<()> {
+        let mut keys = std::mem::take(&mut *self.used.lock().unwrap());
+        keys.sort();
+        keys.dedup();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let time = now_nanos();
+        let record = crate::usage::Record {
+            time,
+            sections: vec![crate::usage::Section::Loose(
+                keys.into_iter().map(|k| (k, time)).collect(),
+            )],
+        };
+        crate::usage::write(&self.root, &record)
     }
 
     pub fn path_of(&self, key: &CacheKey) -> PathBuf {
@@ -362,7 +464,9 @@ impl Cas {
     }
 
     pub fn get(&self, key: &CacheKey) -> Option<Vec<u8>> {
-        fs::read(self.path_of(key)).ok()
+        let v = fs::read(self.path_of(key)).ok()?;
+        self.mark_used(key);
+        Some(v)
     }
 
     pub fn contains(&self, key: &CacheKey) -> bool {
@@ -384,6 +488,7 @@ impl Cas {
     }
 
     fn put_with(&self, key: &CacheKey, bytes: &[u8], sync: bool) -> std::io::Result<PathBuf> {
+        self.mark_used(key);
         let dst = self.path_of(key);
         if dst.is_file() {
             return Ok(dst);
@@ -417,7 +522,8 @@ impl Cas {
 
     /// The entry `put_checked` stored under `key`, if present and intact.
     pub fn get_checked(&self, key: &CacheKey) -> Option<Vec<u8>> {
-        let mut v = self.get(key)?;
+        // Only an intact entry counts as used (`flush_usage`): a damaged one is collected.
+        let mut v = fs::read(self.path_of(key)).ok()?;
         let body = v.len().checked_sub(PACK_SUM)?;
         if pack_sum(&v[..body]) != v[body..] {
             return None;
@@ -427,6 +533,7 @@ impl Cas {
             return None;
         }
         v.truncate(data);
+        self.mark_used(key);
         Some(v)
     }
 
@@ -460,10 +567,10 @@ impl Cas {
 const PACK_MAGIC: &[u8] = b"beamc-pack-v2\0";
 /// Trailer magic of `Cas::put_checked` entries (before the checksum).
 const CHECKED_MAGIC: &[u8] = b"beamc-checked-v1";
-const PACK_SUM: usize = 16;
+pub(crate) const PACK_SUM: usize = 16;
 
 /// Corruption checksum of a pack segment: two multiply-rotate lanes over 8-byte words.
-fn pack_sum(data: &[u8]) -> [u8; PACK_SUM] {
+pub(crate) fn pack_sum(data: &[u8]) -> [u8; PACK_SUM] {
     const K1: u64 = 0x9E37_79B9_7F4A_7C15;
     const K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
     let mut a: u64 = 0x243F_6A88_85A3_08D3 ^ data.len() as u64;
@@ -540,11 +647,16 @@ impl std::hash::BuildHasher for CacheKeyBuildHasher {
 }
 
 pub struct Pack {
+    root: PathBuf,
     dir: PathBuf,
     ns: String,
     data: Vec<Vec<u8>>,
-    index: HashMap<CacheKey, (u32, u32, u32), CacheKeyBuildHasher>,
+    /// Key -> (segment, offset, length, ordinal of the entry in its segment).
+    index: HashMap<CacheKey, (u32, u32, u32, u32), CacheKeyBuildHasher>,
     loaded: Vec<PathBuf>,
+    /// Per loaded segment: its entry count and which entries this build read (`get`).
+    counts: Vec<u32>,
+    used: Vec<Box<[AtomicU64]>>,
     damaged: Vec<PathBuf>,
     added: Mutex<Vec<(CacheKey, Vec<u8>)>>,
 }
@@ -557,7 +669,7 @@ pub struct PackFlush {
     pub compacted: bool,
 }
 
-fn parse_segment(bytes: &[u8]) -> Option<Vec<(CacheKey, u32, u32)>> {
+pub(crate) fn parse_segment(bytes: &[u8]) -> Option<Vec<(CacheKey, u32, u32)>> {
     if bytes.len() < PACK_MAGIC.len() + 4 + PACK_SUM || &bytes[..PACK_MAGIC.len()] != PACK_MAGIC {
         return None;
     }
@@ -585,7 +697,7 @@ fn parse_segment(bytes: &[u8]) -> Option<Vec<(CacheKey, u32, u32)>> {
     (at == body).then_some(out)
 }
 
-fn segment_bytes<'a>(entries: impl Iterator<Item = (&'a CacheKey, &'a [u8])>, count: usize) -> Vec<u8> {
+pub(crate) fn segment_bytes<'a>(entries: impl Iterator<Item = (&'a CacheKey, &'a [u8])>, count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(PACK_MAGIC);
     out.extend_from_slice(&(count as u32).to_le_bytes());
@@ -617,11 +729,14 @@ impl Pack {
             .collect();
         names.sort();
         let mut pack = Pack {
+            root: cas.root.clone(),
             dir,
             ns: ns.to_string(),
             data: Vec::new(),
             index: HashMap::with_hasher(CacheKeyBuildHasher),
             loaded: Vec::new(),
+            counts: Vec::new(),
+            used: Vec::new(),
             damaged: Vec::new(),
             added: Mutex::new(Vec::new()),
         };
@@ -635,9 +750,12 @@ impl Pack {
             };
             let seg = pack.data.len() as u32;
             pack.index.reserve(entries.len());
-            for (k, off, len) in entries {
-                pack.index.entry(k).or_insert((seg, off, len));
+            let count = entries.len();
+            for (ord, (k, off, len)) in entries.into_iter().enumerate() {
+                pack.index.entry(k).or_insert((seg, off, len, ord as u32));
             }
+            pack.counts.push(count as u32);
+            pack.used.push((0..count.div_ceil(64)).map(|_| AtomicU64::new(0)).collect());
             pack.data.push(bytes);
             pack.loaded.push(p);
         }
@@ -657,8 +775,35 @@ impl Pack {
     }
 
     pub fn get(&self, key: &CacheKey) -> Option<&[u8]> {
-        self.index.get(key).map(|&(s, off, len)| {
+        self.index.get(key).map(|&(s, off, len, ord)| {
+            let word = &self.used[s as usize][ord as usize / 64];
+            let bit = 1u64 << (ord % 64);
+            if word.load(Ordering::Relaxed) & bit == 0 {
+                word.fetch_or(bit, Ordering::Relaxed);
+            }
             &self.data[s as usize][off as usize..off as usize + len as usize]
+        })
+    }
+
+    fn is_used(&self, seg: u32, ord: u32) -> bool {
+        self.used[seg as usize][ord as usize / 64].load(Ordering::Relaxed) & (1u64 << (ord % 64)) != 0
+    }
+
+    /// Usage section of loaded segment `seg` (`None`: no entry of it was read).
+    fn used_section(&self, seg: usize) -> Option<crate::usage::Section> {
+        let words = &self.used[seg];
+        if words.iter().all(|w| w.load(Ordering::Relaxed) == 0) {
+            return None;
+        }
+        let n = self.counts[seg];
+        let mut bits = vec![0u8; (n as usize).div_ceil(8)];
+        for (i, b) in bits.iter_mut().enumerate() {
+            *b = (words[i / 8].load(Ordering::Relaxed) >> (8 * (i % 8))) as u8;
+        }
+        Some(crate::usage::Section::Bits {
+            segment: file_name(&self.loaded[seg]),
+            count: n,
+            bits,
         })
     }
 
@@ -671,8 +816,8 @@ impl Pack {
 
     /// Write this build's new entries as one segment (atomically), compacting the namespace
     /// into a single segment when it reaches `PACK_MAX_SEGMENTS`.
-    pub fn flush(self) -> std::io::Result<PackFlush> {
-        let mut added = self.added.into_inner().unwrap();
+    pub fn flush(mut self) -> std::io::Result<PackFlush> {
+        let mut added = std::mem::take(self.added.get_mut().unwrap());
         // Several workers may add the same key (equal functions): keep the first.
         let mut seen = std::collections::HashSet::new();
         added.retain(|(k, _)| seen.insert(*k));
@@ -680,7 +825,14 @@ impl Pack {
             new_entries: added.len(),
             ..Default::default()
         };
+        // The usage record of this build (`beamc cache gc`): the entries it read, and those
+        // it added.
+        let mut sections = Vec::new();
         if added.is_empty() {
+            sections.extend((0..self.loaded.len()).filter_map(|s| self.used_section(s)));
+            if !sections.is_empty() {
+                let _ = crate::usage::write(&self.root, &crate::usage::Record { time: now_nanos(), sections });
+            }
             return Ok(r);
         }
         fs::create_dir_all(&self.dir)?;
@@ -703,29 +855,36 @@ impl Pack {
         } else {
             None
         };
+        // Which entries of the new segment this build used: the added ones, and the carried
+        // ones it read.
+        let mut new_used: Vec<bool> = Vec::new();
         let bytes = if compact {
-            let mut old: Vec<(&CacheKey, &[u8])> = self
+            let mut old: Vec<(&CacheKey, &[u8], bool)> = self
                 .index
                 .iter()
-                .filter(|(_, &(s, _, _))| Some(s) != keep)
-                .map(|(k, &(s, off, len))| {
-                    (k, &self.data[s as usize][off as usize..off as usize + len as usize])
+                .filter(|(_, &(s, _, _, _))| Some(s) != keep)
+                .map(|(k, &(s, off, len, ord))| {
+                    (
+                        k,
+                        &self.data[s as usize][off as usize..off as usize + len as usize],
+                        self.is_used(s, ord),
+                    )
                 })
                 .collect();
-            old.sort_by_key(|(k, _)| **k);
+            old.sort_by_key(|(k, _, _)| **k);
             let n = old.len() + added.len();
+            new_used.extend(old.iter().map(|e| e.2));
             segment_bytes(
                 old.into_iter()
+                    .map(|(k, v, _)| (k, v))
                     .chain(added.iter().map(|(k, v)| (k, v.as_slice()))),
                 n,
             )
         } else {
             segment_bytes(added.iter().map(|(k, v)| (k, v.as_slice())), added.len())
         };
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        new_used.resize(new_used.len() + added.len(), true);
+        let nanos = now_nanos();
         let name = format!("{}-{nanos:032}-{}.pack", self.ns, std::process::id());
         let tmp = self.dir.join(format!(".tmp-{name}"));
         {
@@ -748,8 +907,28 @@ impl Pack {
             }
             r.compacted = true;
         }
+        for s in 0..self.loaded.len() {
+            if !compact || Some(s as u32) == keep {
+                sections.extend(self.used_section(s));
+            }
+        }
+        let mut bits = vec![0u8; new_used.len().div_ceil(8)];
+        for (i, _) in new_used.iter().enumerate().filter(|(_, u)| **u) {
+            bits[i / 8] |= 1 << (i % 8);
+        }
+        sections.push(crate::usage::Section::Bits {
+            segment: name,
+            count: new_used.len() as u32,
+            bits,
+        });
+        // A lost record only lets `gc` drop entries this build used (later misses).
+        let _ = crate::usage::write(&self.root, &crate::usage::Record { time: now_nanos(), sections });
         Ok(r)
     }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 #[cfg(test)]

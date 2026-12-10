@@ -112,6 +112,15 @@ Useful CLI flags:
 - `--entry mod:fun[/1]` — entry MFA for standalone executables (`BEAMRT_LIB` env var can supply `libbeamrt.a`)
 - Input order — the compiler numbers modules by name, so the order and directory of the `.beam` inputs do not change the output. The command line orders only two things: without `--entry`, the first input module's exported `main/1` or `main/0` is the entry, and the `-on_load` functions of the inputs run in command-line order (with `--entry init:boot/1`, OTP's boot script orders them instead)
 - `--cache-dir DIR` — enable content-addressed caching for per-function V3/IRC/backend stages and whole-program objects
+- `beamc cache gc --cache-dir DIR --used-since UNIX_SECONDS [--dry-run] [--json] [--force]` — trim a cache directory to what builds used since a given time. Every cache key names its inputs by content (the compiler by the bytes of its executable, linker inputs by their bytes, an `ar` archive by its members' names and bytes), so a reinstalled compiler or a rebuilt but identical NIF archive still hits. Builds record which entries they read or wrote (`DIR/usage`, never on a read); gc keeps those used at or after the given time, plus entries written since then by a build whose record it cannot see yet, rewrites each pack namespace into one segment, and removes the rest (damaged segments and temp files older than an hour too). Builds may run meanwhile; only one gc runs at a time (`DIR/gc.lock`). A directory whose `DIR/LAYOUT` names another layout is ignored by builds and refused by gc; gc also refuses a directory without `DIR/LAYOUT` (a build writes it when it opens the cache), and refuses when no build recorded a use since the given time (pass `--force` to collect anyway), so run it only after the builds succeeded. In CI, so that a cache restored and saved on every run keeps only the working set:
+
+  ```sh
+  # restore DIR from the CI cache, then
+  T0=$(date +%s)
+  beamc --cache-dir DIR ...            # every build of the job
+  beamc cache gc --cache-dir DIR --used-since "$T0"   # only after the builds succeeded
+  # save DIR
+  ```
 - `--timings` — print per-stage wall-time breakdown on `stderr` (or set `BEAMC_TIMINGS=1`; `BEAMC_THREADS=N` caps worker threads)
 - `--no-opt` — skip `beamc-oracle` witnesses (A/B baseline and debugging)
 - `--link-extra FILE` — pass extra static archives / object files (e.g. static NIF `.a` libraries) to the linker. A static NIF library among them (an `.o` or `.a` built with `-DSTATIC_ERLANG_NIF`: a global `<name>_nif_init`) needs no registration code: `--emit exe` lists it in the executable's bundle, `erlang:load_nif/2` finds it by module name, and `code:lib_dir/1` / `code:priv_dir/1` of an application compiled in (its `.app` beside an input `.beam` and listing one of the input modules, or `--keep-app`) answer `/__beamrt__/lib/<app>[/priv]` when no release on disk has the application

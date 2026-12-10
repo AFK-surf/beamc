@@ -1230,7 +1230,7 @@ mod tests {
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let key = || link_cache_key_at(&opts, &config, b"object", Some(&cas), later).unwrap();
         let before = key();
-        let memos = || std::fs::read_dir(dir.0.join("cache")).unwrap().count();
+        let memos = || std::fs::read_dir(cas.root()).unwrap().flatten().filter(|e| e.path().is_dir()).count();
         assert!(memos() > 0, "the digest was remembered");
         assert_eq!(key(), before, "remembered digest");
 
