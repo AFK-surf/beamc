@@ -5,6 +5,8 @@ use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
 
+mod f0_trace;
+
 struct Rng(u64);
 impl Rng {
     fn new(seed: u64) -> Self {
@@ -990,7 +992,7 @@ fn decode_beam_stdin() {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam");
+        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path]");
         std::process::exit(2);
     }
     match args[1].as_str() {
@@ -1005,6 +1007,9 @@ fn main() {
             emit_a64_slices(count, seed);
         }
         "decode-beam" => decode_beam_stdin(),
+        "f0-trace" => {
+            f0_trace::f0_trace(args.get(2).map_or("tests/fixtures/f0/f0.beam", String::as_str))
+        }
         other => {
             eprintln!("unknown subcommand: {}", other);
             std::process::exit(2);

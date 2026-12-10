@@ -1,0 +1,20 @@
+EXTRA 
+TEXT 184,175,2,0,0,195,15,11,72,131,236,8,73,131,238,1,126,27,184,203,7,0,0,73,137,71,104,232,80,1,0,0,72,133,192,116,15,72,131,196,8,255,224,15,11,232,40,1,0,0,235,222,233,43,1,0,0,72,131,236,8,72,137,248,73,131,238,1,126,31,185,203,7,0,0,73,137,79,104,73,137,71,112,232,41,1,0,0,72,133,192,116,19,72,131,196,8,255,224,15,11,232,235,0,0,0,72,139,4,36,235,214,233,239,0,0,0,204,204,204,204,204,204,204,204,204,204,204,83,85,65,84,65,85,65,86,65,87,72,131,236,8,73,137,255,77,139,119,32,77,139,47,232,99,255,255,255,77,137,119,32,77,137,47,72,131,196,8,65,95,65,94,65,93,65,92,93,91,195,204,204,204,204,204,204,204,204,204,204,204,204,204,83,85,65,84,65,85,65,86,65,87,72,131,236,8,73,137,255,77,139,119,32,77,139,47,232,43,255,255,255,77,137,119,32,77,137,47,72,131,196,8,65,95,65,94,65,93,65,92,93,91,195,204,204,204,204,204,204,204,204,204,204,204,204,204,83,85,65,84,65,85,65,86,65,87,72,131,236,8,73,137,255,77,139,119,32,77,139,47,72,137,247,232,25,255,255,255,77,137,119,32,77,137,47,72,131,196,8,65,95,65,94,65,93,65,92,93,91,195,233,197,254,255,255,233,200,254,255,255,73,139,127,104,233,240,254,255,255,204,204,204,204,204,204,204,73,139,71,104,195,72,137,68,36,8,76,137,255,233,0,0,0,0,15,11,184,19,0,0,0,72,131,196,8,195,15,11,72,190,25,0,34,0,1,0,0,0,233,0,0,0,0,15,11,72,190,25,0,34,0,2,0,0,0,233,0,0,0,0,15,11
+FUNC 31 32 0 0 8 310
+FUNC 31 33 0 8 49 315
+FUNC 31 33 1 57 60 320
+STACKMAP StackMapEntry { pc_offset: 32, frame_size: 8, roots: [] }
+STACKMAP StackMapEntry { pc_offset: 50, frame_size: 8, roots: [] }
+STACKMAP StackMapEntry { pc_offset: 88, frame_size: 8, roots: [] }
+STACKMAP StackMapEntry { pc_offset: 106, frame_size: 8, roots: [StackMapRoot { loc_kind: StackSlot, root_kind: TaggedTerm, reg_or_slot: 0 }] }
+PCLN PclnEntry { pc_offset: 0, mod_atom: 31, fun_atom: 32, arity: 0, line: 0, inline_parent: -1 }
+PCLN PclnEntry { pc_offset: 8, mod_atom: 31, fun_atom: 33, arity: 0, line: 0, inline_parent: -1 }
+PCLN PclnEntry { pc_offset: 32, mod_atom: 31, fun_atom: 33, arity: 0, line: 0, inline_parent: -1 }
+PCLN PclnEntry { pc_offset: 50, mod_atom: 31, fun_atom: 33, arity: 0, line: 0, inline_parent: -1 }
+PCLN PclnEntry { pc_offset: 57, mod_atom: 31, fun_atom: 33, arity: 1, line: 0, inline_parent: -1 }
+PCLN PclnEntry { pc_offset: 88, mod_atom: 31, fun_atom: 33, arity: 1, line: 0, inline_parent: -1 }
+PCLN PclnEntry { pc_offset: 106, mod_atom: 31, fun_atom: 33, arity: 1, line: 0, inline_parent: -1 }
+RELOC Relocation { offset: 350, symbol: "beamrt_yield_thunk", kind: X86PcRel32, addend: -4 }
+RELOC Relocation { offset: 379, symbol: "beamrt_apply_mfa_packed_thunk", kind: X86PcRel32, addend: -4 }
+RELOC Relocation { offset: 396, symbol: "beamrt_apply_mfa_packed_thunk", kind: X86PcRel32, addend: -4 }
+ATOMS "false","true","ok","error","undefined","badarg","badarith","badmatch","function_clause","case_clause","if_clause","undef","badarity","badfun","badmap","badkey","badrecord","system_limit","normal","kill","killed","exit","throw","nil","dynamic_code_loading_disabled","erlang","!","try_clause","all","error_handler","undefined_function","f0","f","module_info","get_module_info"

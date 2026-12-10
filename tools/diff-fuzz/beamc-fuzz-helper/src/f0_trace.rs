@@ -1,0 +1,57 @@
+//! `f0-trace <path>`: the parts of a certified-build run (`compile_program_certified`, x86-64,
+//! default witness) that are not extracted, for `proofs/scripts/f0-rundata.sh`:
+//! * `EXTRA <ids>`: `reflected_fun_ids_for_low` of the lowered program (`extra_external`);
+//! * the `CompiledProgram` the production ends' `finish` returns: `TEXT`, `FUNC`, `STACKMAP`,
+//!   `PCLN`, `RELOC`, `ATOMS` lines.
+
+use beamc_core::beam::{self, BeamProgram};
+use beamc_core::witness::ProgramWitness;
+use beamc_core::{lower_rt, module_reflection, opt, ssa, Target};
+use std::fs;
+
+fn join<T: ToString>(xs: impl IntoIterator<Item = T>) -> String {
+    xs.into_iter()
+        .map(|x| x.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub fn f0_trace(path: &str) {
+    let bytes = fs::read(path).expect("read");
+    let target = Target::LinuxX86_64;
+    let witness = ProgramWitness::default();
+    let mut module = beam::decode_module(&bytes).expect("decode");
+    let (attributes, compile) = beam::take_reflection_chunks(&mut module);
+    let reflection = vec![module_reflection::ModuleReflection::from_parts(
+        &module, attributes, compile, &bytes,
+    )];
+    let core = ssa::lift_program(&BeamProgram {
+        modules: vec![module],
+    })
+    .expect("lift");
+    opt::wf::check_program(&core).expect("wf");
+    let low = lower_rt::lower_program(&core, target).expect("lower");
+    let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
+    println!("EXTRA {}", join(extra.iter().map(|f| f.0)));
+    let out = beamc_core::compile_program_certified(&[&bytes], target, &witness).expect("compile");
+    println!("TEXT {}", join(out.text.iter()));
+    for f in &out.funcs {
+        println!(
+            "FUNC {} {} {} {} {} {}",
+            f.mod_atom, f.fun_atom, f.arity, f.text_offset, f.text_len, f.xentry
+        );
+    }
+    for s in &out.stack_maps {
+        println!("STACKMAP {s:?}");
+    }
+    for p in &out.pcln {
+        println!("PCLN {p:?}");
+    }
+    for r in &out.relocs {
+        println!("RELOC {r:?}");
+    }
+    println!(
+        "ATOMS {}",
+        join(out.atom_table.iter().map(|a| format!("{a:?}")))
+    );
+}
