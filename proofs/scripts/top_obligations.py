@@ -460,7 +460,7 @@ TCB = [
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress (since Front B V1.2 the x86 CF is an Option Bool and reading it undefined, after idiv, is stuck: that this stuck state counts relies on this clause); abi.failStopAt marks exactly the states at which beamrt ends the instance and nothing else: the FatalBlock exits (fatal::out_of_memory: native _exit(75), Wasm FatalBlock kind 1, from the allocator, heap-block, stack-slab, mailbox-node, GC-space and NIF-binary failures; fatal::collection_short and the explicit runtime aborts: native abort(), Wasm kind 2) and the runtime panics on every target (a panic hook ends the instance before any unwinding: native abort(), Wasm FatalBlock kind 2, #1025; the linked runtime archive is panic = abort on every target, #1035); the list is the runtime line's audit of the fail-stop exits at the #972 merge. A fail-stop can cut a runtime primitive in the middle: the trace keeps the events emitted before it, and effects of that primitive outside the instance (data a host port already accepted, a prim_file offset already advanced, a message already queued to one of several receivers) are not events and are not covered; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4); R-GROW is also stated at the ISA level as X86GrowThunk / A64GrowThunk (Sim/MachToIsa/X86GrowSite.lean, A64GrowMachEv.lean; Front B V1.6b), from which RowSat (.grow) is proved: not instantiated (beamrt's naked_asm thunk, asm_ctx.rs:3721-3790, is outside the extracted code), consistency witnesses x86GrowThunk_consistent / a64GrowThunk_consistent"),
     ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits; V1.4 adds one AArch64 rule, ExecA64.pair (STP/LDP, Arm ARM C6.2; writeback only with an SP base, LDP rt1 = rt2 and STNP/LDNP excluded), covered by the DiffFuzz executable step (execA64Step sound and complete); V1.5 adds ExecA64.blr (BLR, Arm ARM C6.2) and ExecX86.callReg (CALL r/m64 register form, Intel SDM vol. 2A), both covered by the DiffFuzz executable steps; F0 (ENC-STUB-BYTES) adds ExecX86.testRR (TEST r/m64, r64 register form, opcode 0x85, Intel SDM vol. 2B; flags as AND, operands unchanged), covered by a new execX86Step arm (execX86Step_sound and _complete, now 50/50 ExecX86 rules) and fuzzed against hardware in tools/diff-fuzz/diff_isa.py's cmp/setCC category; SP alignment checks (AArch64 SP-based accesses with a misaligned SP fault on hardware) are not modelled"),
-    ("TCB-REFSEM", "the reference semantics (FullBeam / LiftGuard.sourceStep, FullPrim, Runtime) is faithful to OTP 29.1.2: the north star the conclusion is stated against; the evidence today is only SpecFuzz's Prim.eval-level differential (known disagreements are the SPEC-OTP rows), no module-level differential yet"),
+    ("TCB-REFSEM", "the reference semantics (FullBeam / LiftGuard.sourceStep, FullPrim, Runtime) is faithful to OTP 29.1.2: the north star the conclusion is stated against; the evidence is SpecFuzz's Prim.eval-level differential and the module-level differential (tools/diff-fuzz/diff_beam.py over the top-level theorem's source pipeline: v0 on main, v1 with OTP answering BIFs in #1119); known disagreements are the SPEC-OTP rows. With #1118 the spec agrees with OTP on the 1080 v0 programs, given BIF answers from the runner's evalBif and a test linkage (Linkage.builtin is not the runtime's registry there)"),
     ("TCB-AENEAS", "Charon / Aeneas extraction: the extracted Lean functions (BeamcCore/*) behave as the Rust functions of beamc-core they are extracted from"),
     ("TCB-LEAN", "the Lean 4 kernel (4.36) and the three standard axioms propext, Classical.choice, Quot.sound"),
     ("TCB-RT-INFLATE", "beamrt's zlib decoding (zlib_rs 0.6.9, Cargo.lock) of the object's compressed tables: soundness relies on it decoding by RFC 1950/1951 (for any input, a successful decode equals the RFC decoding with the Adler-32 checked; a failure makes loading fail), since a decoder that returned other rows would make beamrt use tables other than the validated ones. At compile time, verify_object_tables decodes every block with the extracted core decoder (encode::verify::inflate) and checks it yields the validated bytes, so the compiler's writer and compressor are not trusted. Runtime code, not extracted, of the same kind as META-RT. Sites: crates/beamrt/src/lazy_blocks.rs:12 (inflate_zlib: compact stack-map chunks, reflection blocks), crates/beamrt/src/pcln.rs:118 (packed line-table blocks). Using the core decoder at run time measured +33% OTP start-up (#1071, bit-serial) and 3.5-5.2x per block table-driven: parked"),
@@ -694,6 +694,10 @@ def known_classes(root):
             if not line.strip() or line.startswith("#"):
                 continue
             cols = line.split("\t")
+            # Module-level lists (id, OTP, Lean, beamc, label): a row where Lean agrees with
+            # OTP is a beamc-only discrepancy, counted by runtime_classes (RT-OTP).
+            if f != path and len(cols) == 5 and cols[1] == cols[2]:
+                continue
             if f == path and len(cols) != 6:
                 fail("%s: expected 6 tab-separated columns: %r" % (KNOWN_TSV, line[:80]))
             if len(cols) < 2 or not cols[-1].strip():
@@ -706,6 +710,24 @@ def known_classes(root):
     for cls, _ in SPEC_OTP_PENDING:
         if cls in landed:
             fail("SPEC_OTP_PENDING class %r is now in a known*.tsv: drop the hand row" % cls)
+    return sorted(counts.items(), key=lambda kv: -kv[1])
+
+
+def runtime_classes(root):
+    """RT-OTP: rows of the module-level known*.tsv lists (id, OTP, Lean, beamc, label) where
+    Lean agrees with OTP and beamc does not: the compiled program or the runtime is wrong, so
+    for these programs an obligation of the top theorem is false or META-RT does not hold."""
+    import glob
+    path = root + "/" + KNOWN_TSV
+    counts = {}
+    for f in sorted(p for p in glob.glob(os.path.join(os.path.dirname(path), "known*.tsv")) if p != path):
+        for line in open(f).read().splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) == 5 and cols[1] == cols[2]:
+                key = os.path.basename(f) + ": " + cols[-1]
+                counts[key] = counts.get(key, 0) + 1
     return sorted(counts.items(), key=lambda kv: -kv[1])
 
 
@@ -771,6 +793,7 @@ def main(obligations_file):
     opaque_rules = encode_opaque_rules(root)
     malformed = spec_malformed(root)
     known = known_classes(root)
+    runtime_known = runtime_classes(root)
 
     expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
     plain = [f for f in obl if f[1] not in expanded]
@@ -817,6 +840,9 @@ def main(obligations_file):
         ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known*.tsv, %d cases)" % sum(n for _, n in known),
          len(known) + len(SPEC_OTP_PENDING),
          "mechanical (classes of known*.tsv) + %d pending (by hand)" % len(SPEC_OTP_PENDING)),
+        ("RT-OTP: beamc disagrees with both the spec and OTP (runtime / compiler bug; owner RC, #1001) "
+         "(module-level known*.tsv rows with Lean = OTP, %d cases)" % sum(n for _, n in runtime_known),
+         len(runtime_known), "mechanical (classes of the Lean = OTP != beamc rows of known*.tsv)"),
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
          % sum(n for _, n in malformed), 1, "mechanical count, one row"),
         ("IMAGE-DATA: compiler data sections outside Image", 1, "non-mechanical"),
@@ -948,6 +974,9 @@ def main(obligations_file):
         print("    %4d  %s" % (n, cls))
     for _, p in SPEC_OTP_PENDING:
         print("     pending  " + p)
+    print("  RT-OTP classes (owner RC, #1001; a class closes when no known*.tsv row of it is left):")
+    for cls, n in runtime_known:
+        print("    %4d  %s" % (n, cls))
     print("  SPEC-UNMODELED (textual .malformed occurrences per file, not producing sites; see SPEC_MALFORMED_DIR):")
     for rel, n in malformed:
         print("    %4d  %s" % (n, rel))
