@@ -14,6 +14,7 @@ Run through `proofs/scripts/top-obligations.sh`. Two parts:
    stands for many items; rows marked `non-mechanical` come from the explicit lists below
    (agreed across the lines), not from Lean.
 """
+import os
 import re
 import sys
 
@@ -85,7 +86,6 @@ LIFT_BRIDGE = "LIFT-CAUGHTCALL-BRIDGE: relate LiftSsaExt's caughtCall encoding (
 # Layer 4: DRIVER expanded (non-mechanical).
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
-    "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
 ]
 # Mach -> ISA (the ENCODE scope). MachOp constructors split five ways (EffectOp and EnvEffectOp
 # are read from Top/Obligations.lean); the script checks the split is a partition of the
@@ -146,15 +146,20 @@ SCOPE_FRAGMENT_OWNERS = {
     "funLabelUnique": "U4 FunT label distinct: compiler fail-closed check (R1), unscheduled",
     "recordsUnique": "U5 record and field names distinct: beamc and OTP differ; pending the lead",
 }
-# Scope: one row per translation validator the conclusion relies on that does not run in a default
+# Scope: the conclusion covers the certified build only (Top.lean, "The certified build"): validators
+# and checkers on, no caches, optimizer in proof mode, all set by one mode of compile_program. One
+# row per switch of that mode the default build does not set; per validator: one row per
+# translation validator the conclusion relies on that does not run in a default
 # build. The conclusion covers only builds in which it ran. A row is deleted when the
 # validator is on by default and covers the cache path; it goes on by default once its cost is
 # within budget (cold build <= 7 %) or the project owner decides so. Same class, to be added when they
 # land if off by default: Route B (an off-by-default validation beyond --strict-opt-verify's
 # keep-input fallback, which is inside the theorem) and V2 verify_selection.
 SCOPE_VERIFY = [
+    "SCOPE-PROOFMODE (scope choice, certified build): the optimizer runs in proof mode, only the passes in PassSet::PROVEN (passes that hand over a hop; Front K / P2, not on main yet); a build that runs another pass is outside the conclusion. Closes when the default build's pass set equals PROVEN",
+    "SCOPE-NOCACHE (scope choice, certified build): no build cache is read or written (the --cache-dir store: IRC regalloc witnesses, whole-program and pre-tree-shake objects, the link cache; v3_cache; backend_cache; the Wasm module store); a build that uses a cache hit is outside the conclusion. Closes when the default build uses no cache, or when caches are brought back into the theorem; then the items this scope choice removed come back unchanged: TCB-COMPILER-ID, TCB-CACHE-DIR, TCB-SHA256, the assertions META-V3-SER, META-V3-RUNNER, META-V3-BIND and the DRIVER cache-key argument (a cached regalloc witness may stay inside if its O(N) check is stated)",
     "SCOPE-VERIFY-SELECTION (V2): verify_selection (#973) is off by default (BEAMC_VERIFY_SELECTION=report|on|strict); it covers about 31% of stdlib functions and 9% of ops so far (stdlib, 98 modules), so turning it on by default also needs coverage; cold build cost +1.9..2.7% wall",
-    "SCOPE-VERIFY-ENCODED (B2): verify_encoded (V1.7a) is off by default (--verify-encoded / BEAMC_VERIFY_ENCODED=1; README R-CACHE-0); with it on, cache hits for encoded code are not used until V1.7b covers the cache path",
+    "SCOPE-VERIFY-ENCODED (B2): verify_encoded (V1.7a) is off by default (--verify-encoded / BEAMC_VERIFY_ENCODED=1; README R-CACHE-0)",
 ]
 # Fail-stop model gaps (non-mechanical): where the fail-stop clause of the conclusion (EventABI.failStopAt)
 # says less than it seems to, or more than the runtime does.
@@ -267,12 +272,6 @@ ASSUMED_DRIVER = [
      "extract beamc-driver's build path (main.rs / build.rs) up to the linker invocation"),
     ("META-DRIVER-ORDER", "Production.canonicalOrder is beamc-driver's canonical_module_order / CanonicalInputs::new (#916): after decoding, the input modules sorted by name, on_load modules keeping their input order; the top theorems speak about the source program of that order",
      "move canonical_module_order into beamc-core (extracted, P3 with ORCH) and prove it is that permutation"),
-    ("META-V3-SER", "v3_cache::KeyedContext::serialize is injective: tagged, length-prefixed, exhaustive destructuring; left inverse KeyedContext::decode (tests keyed_context_round_trips, keyed_context_every_field_changes_key, corpus v3_scalar_steps_read_only_keyed_context); unextracted driver code",
-     "move KeyedContext and its serializer into beamc-core (extracted) and prove decode ∘ serialize = some"),
-    ("META-V3-RUNNER", "a V3 cache entry is run_local(ctx): the runner reads only its KeyedContext. Its neutral shell is materialized from ctx alone, including the function table's length (ctx.table_len(), one past the largest id ctx names; this replaces the program's function count n of the earlier design, so the length is in the key too). Release builds check once per worker that the shell is all placeholders again after its batch, else none of that worker's results is used. Residual: the shell's atom table / literal pool lengths are not from ctx, read only as bounds of ids ctx names (audit_keyed_context runs the minimal, production-length and padded tables). Functions that append clones run globally and are never cached as bodies",
-     "extract run_local and the neutral-shell materialization (or move the runner into beamc-core) and prove its result depends only on the context"),
-    ("META-V3-BIND", "a V3 hit is used only if its bytes end in SHA-256(tag || key || entry), else a counted miss (v3_entry_bound_to_key_rejects_altered_entries). The digest has no secret: it catches torn, truncated or misplaced bytes, not a writer of the cache directory. Premise TCB-CACHE-DIR: the cache directory is written only by beamc processes. With it and TCB-SHA256: hit => the entry bytes are R(ctx) for the same ctx",
-     "extract decode_outcome's digest check (SHA-256 itself stays TCB-SHA256)"),
 ]
 # Explicit binders of the top theorems (read from Top.lean): every one must be classified here.
 # "premise" rows are what a user of the theorem must guarantee separately; they are counted in
@@ -299,13 +298,10 @@ TCB = [
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress (since Front B V1.2 the x86 CF is an Option Bool and reading it undefined, after idiv, is stuck: that this stuck state counts relies on this clause); abi.failStopAt marks exactly the states at which beamrt ends the instance and nothing else: the FatalBlock exits (fatal::out_of_memory: native _exit(75), Wasm FatalBlock kind 1, from the allocator, heap-block, stack-slab, mailbox-node, GC-space and NIF-binary failures; fatal::collection_short and the explicit runtime aborts: native abort(), Wasm kind 2) and the runtime panics on every target (a panic hook ends the instance before any unwinding: native abort(), Wasm FatalBlock kind 2, #1025); the list is the runtime line's audit of the fail-stop exits at the #972 merge. A fail-stop can cut a runtime primitive in the middle: the trace keeps the events emitted before it, and effects of that primitive outside the instance (data a host port already accepted, a prim_file offset already advanced, a message already queued to one of several receivers) are not events and are not covered; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4)"),
-    ("TCB-COMPILER-ID", "the V3 key's compiler identity compiler_id::compiler_digest() (SHA-256 of the running image's bytes: Linux /proc/self/exe; other Unix the own path with (dev, ino, size, mtime) checked before and after hashing, else no cache; OpenBSD no cache) is the binary actually running; residual on non-Linux: a replacement between exec and the first digest request (was META-V3-ID; not provable in Lean; backend_cache::build_id: B2 V1.7b)"),
-    ("TCB-CACHE-DIR", "the v3_cache / backend_cache directories are written only by beamc processes (premise of META-V3-BIND: the entry digest has no secret, so it does not stop another writer)"),
     ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits"),
     ("TCB-REFSEM", "the reference semantics (FullBeam / LiftGuard.sourceStep, FullPrim, Runtime) is faithful to OTP 29.1.2: the north star the conclusion is stated against; the evidence today is only SpecFuzz's Prim.eval-level differential (known disagreements are the SPEC-OTP rows), no module-level differential yet"),
     ("TCB-AENEAS", "Charon / Aeneas extraction: the extracted Lean functions (BeamcCore/*) behave as the Rust functions of beamc-core they are extracted from"),
     ("TCB-LEAN", "the Lean 4 kernel (4.36) and the three standard axioms propext, Classical.choice, Quot.sound"),
-    ("TCB-SHA256", "SHA-256 collision resistance: content-addressed backend_cache (B2 V1.7b) and v3_cache (Front K Route B §9b) keys"),
 ]
 
 
@@ -527,6 +523,7 @@ def known_classes(root):
 
 
 def main(obligations_file):
+    obligations_file = os.path.abspath(obligations_file)
     src = open(obligations_file).read()
     root = obligations_file.rsplit("/BeamcProofs/", 1)[0]
     census = {g: fields(src, g) for g in ALL}

@@ -18,10 +18,35 @@ which re-polls the runtime as the scheduler does. Processes are started at expor
 (`NativeModel.boot`); one spawned with a closure is not covered (`BOOT-CLOSURE`). Everything
 outside the process (other processes, message arrival, links, ETS) is the trusted oracle
 `Runtime` (TCB item `TCB-ORACLE`), and the native model's message events must agree with it
-(`NativeModel.Coherent`, an explicit premise). The conclusion covers only builds in which the
-translation validators it relies on actually ran: a validator that is off by default (today
-`verify_encoded`, V1.7a: `--verify-encoded`) leaves the default build outside it
-(`SCOPE-VERIFY-*`, printed by `top-obligations.sh`).
+(`NativeModel.Coherent`, an explicit premise).
+
+**The certified build.** The conclusion covers one build mode only, the certified build:
+* every translation validator and checker the proof relies on runs (`verify_selection`,
+  `verify_encoded`, the lowering checks);
+* no build cache is read or written: the `--cache-dir` content-addressed store and everything
+  keyed through it (IRC register-allocation witnesses, `incremental.rs`; whole-program and
+  pre-tree-shake objects; the link cache, `link_cache_key`, whose hit supplies the final artifact),
+  `v3_cache`, `backend_cache`, and the Wasm module store (`wasm.rs`);
+* the optimizer runs in proof mode, only the passes that hand over a hop.
+
+The default production build is outside the conclusion until it coincides with the certified
+build; each switch the default build does not set is a scope row (`SCOPE-VERIFY-*`,
+`SCOPE-NOCACHE`, `SCOPE-PROOFMODE`, printed by `top-obligations.sh`).
+
+**Today the certified build is a scope statement, not a parameter.** The single mode of
+`compile_program` that sets the three switches, the proof-mode pass set (`PassSet::PROVEN`,
+Front K / P2) and the per-stage switches behind it (Front K's `pass_enabled`, C2's lowering
+checks, V2's `linear_check`, B2's encoding route) are not on `main`, and no binder of the top
+theorems names a mode. What exists: omitting `--cache-dir` turns every cache above off (they all
+go through `cas::Cas`); `BEAMC_VERIFY_SELECTION=strict` and `BEAMC_VERIFY_ENCODED=1` turn the two
+validators on. What cannot be set yet: the optimizer runs its default pass set, including passes
+without a hop. The mode enters the statement as a parameter of `compile_program` when the
+orchestration becomes a definition (`Production.compileProgram`, ORCH): the certified build is
+then one value of that parameter, not a claim about the build outside Lean.
+
+Progress is measured on two axes next to `OPEN TOTAL`: coverage (the share of functions and
+modules of the OTP corpus the certified build accepts) and cost (the certified build's compile
+time against the default build's).
 
 **The modelled fragment.** The conclusion is non-vacuous only for programs inside the fragment
 the reference semantics models; for any other program the source side does not exist or gets
