@@ -401,3 +401,4 @@ import BeamcProofs.Sim.BeamToSsa.LiftMarkerReceive
 import BeamcProofs.Opt.Preserve.Invariant
 import BeamcProofs.Opt.Preserve.DceFacts
 import BeamcProofs.Opt.Preserve.ScheduleStep
+import BeamcProofs.Opt.Preserve.PruneUses
