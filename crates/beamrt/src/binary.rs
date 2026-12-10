@@ -312,6 +312,9 @@ impl RcBinary {
     /// Allocates a single-allocation inline binary (`[RcBinary | payload]`) with `len`
     /// uninitialized payload bytes. Payloads `<= 448 B` use the bounded thread-local slab pool
     /// (avoiding cross-thread allocator contention); larger payloads allocate directly.
+    /// `None` only when `len` is beyond what can be allocated at all (the size overflows):
+    /// memory that is not there ends the instance in the global allocator
+    /// (`fatal::FailStop`).
     pub fn try_alloc_inline_uninit(len: usize) -> Option<*mut RcBinary> {
         let header_size = size_of::<RcBinary>();
         let (raw, cap, destroy): (*mut u8, usize, unsafe fn(*mut OffHeapHeader)) =
@@ -1238,6 +1241,7 @@ fn integer_chunks(t: Eterm, size: u64, little: bool, mut emit: impl FnMut(u64, u
         emit(word(0), size as u32);
         return;
     }
+    // `size` is an integer segment's, whose byte count `parse` checked fits `usize`.
     let full_words = (size / 64) as usize;
     let tail_bytes = (size % 64 / 8) as u32;
     let partial = (size % 8) as u32;
@@ -1419,11 +1423,6 @@ impl From<BadArg> for BsError {
     }
 }
 
-/// Spare capacity `copy_append` reserves after a binary it copies so later appends grow it
-/// in place: as much again (amortized doubling), but on Wasm, whose linear memory never
-/// shrinks, at most this much.
-const WASM_BS_APPEND_SLACK: usize = 4 << 20;
-
 /// Builds a bitstring from segments.
 pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BsError> {
     let input = segs.iter().copied().map(EncodedSegment::parse);
@@ -1454,7 +1453,8 @@ pub(crate) fn bs_prepare(
     // then write directly into a stack buffer (<= 64 B) or single inline/pooled `RcBinary`
     // (> 64 B) with zero intermediate `Vec` / `Box` allocations.
     if first.bits().is_multiple_of(8) {
-        let mut total_bytes = (first.bits() / 8) as usize;
+        let first_len = first.len_bytes();
+        let mut total_bits = first.bits();
         let mut all_aligned = true;
         for input in inputs.clone() {
             let seg = input?;
@@ -1463,19 +1463,17 @@ pub(crate) fn bs_prepare(
                 all_aligned = false;
                 break;
             }
-            total_bytes = total_bytes
-                .checked_add((bits / 8) as usize)
-                .ok_or(BadArg)?;
+            total_bits = total_bits.checked_add(bits).ok_or(BsError::SystemLimit)?;
         }
         if all_aligned {
-            let first_len = (first.bits() / 8) as usize;
+            let total_bytes = byte_len(total_bits)?;
             if total_bytes <= crate::term::HEAP_BIN_LIMIT {
                 let mut buf = [MaybeUninit::uninit(); crate::term::HEAP_BIN_LIMIT];
                 first.write_bytes(&mut buf[..first_len]);
                 let mut off = first_len;
                 for input in inputs {
                     let seg = input?;
-                    let n = (seg.bits() / 8) as usize;
+                    let n = seg.len_bytes();
                     seg.write_bytes(&mut buf[off..off + n]);
                     off += n;
                 }
@@ -1496,7 +1494,7 @@ pub(crate) fn bs_prepare(
                 let mut off = first_len;
                 for input in inputs {
                     let seg = input?;
-                    let n = (seg.bits() / 8) as usize;
+                    let n = seg.len_bytes();
                     seg.write_bytes(&mut dst[off..off + n]);
                     off += n;
                 }
@@ -1506,7 +1504,16 @@ pub(crate) fn bs_prepare(
             return Err(BsError::SystemLimit);
         }
     }
+    // Not byte-aligned: size the whole result first and allocate it once, as OTP does, so a
+    // huge construction fails (or ends the instance) before writing anything.
+    let mut total_bits = first.bits();
+    for input in inputs.clone() {
+        total_bits = total_bits.checked_add(input?.bits()).ok_or(BsError::SystemLimit)?;
+    }
     let mut w = BitWriter::default();
+    w.bytes
+        .try_reserve_exact(byte_len(total_bits)?)
+        .map_err(|_| BsError::SystemLimit)?;
     first.write_bits(&mut w);
     for input in inputs {
         input?.write_bits(&mut w);
@@ -1554,19 +1561,26 @@ fn copy_append(
     for input in tail.clone() {
         let bits = input?.bits();
         all_aligned &= bits.is_multiple_of(8);
-        tail_bits = tail_bits.checked_add(bits).ok_or(BadArg)?;
+        tail_bits = tail_bits.checked_add(bits).ok_or(BsError::SystemLimit)?;
     }
     if !tail_bits.is_multiple_of(8) {
         return Ok(None);
     }
-    let extra = (tail_bits / 8) as usize;
-    let total = size.checked_add(extra).ok_or(BadArg)?;
-    let bits = (total as u64).checked_mul(8).ok_or(BadArg)?;
+    let extra = byte_len(tail_bits)?;
+    let bits = (size as u64)
+        .checked_mul(8)
+        .and_then(|b| b.checked_add(tail_bits))
+        .ok_or(BsError::SystemLimit)?;
+    let total = byte_len(bits)?;
     let packed = if all_aligned {
         None
     } else {
         // An unaligned intermediate segment may still end the tail on a byte boundary.
         let mut packed = BitWriter::default();
+        packed
+            .bytes
+            .try_reserve_exact(extra)
+            .map_err(|_| BsError::SystemLimit)?;
         for input in tail.clone() {
             input?.write_bits(&mut packed);
         }
@@ -1577,8 +1591,12 @@ fn copy_append(
     };
     let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
     let mut bytes = Vec::new();
-    let slack = if cfg!(target_arch = "wasm32") { total.min(WASM_BS_APPEND_SLACK) } else { total };
-    let roomy = total.saturating_add(slack).clamp(256, isize::MAX as usize);
+    // Room for later appends to grow in place: twice the result, on every target (amortized
+    // doubling, as native targets always had; Wasm's former 4 MiB cap copied the whole binary
+    // every 4 MiB, and reached no larger a binary in 128 MiB of linear memory). OTP grows by
+    // 1.2x past 16 MiB (`GROW_PROC_BIN_SIZE`, `erl_bits.c:72-73`), which measured about 2.2x
+    // slower natively; the factor is not observable.
+    let roomy = total.saturating_mul(2).clamp(256, isize::MAX as usize);
     let roomy_reserved = {
         let _trying = crate::fatal::TryAlloc::begin();
         bytes.try_reserve_exact(roomy)
@@ -1638,7 +1656,7 @@ fn write_aligned_tail(
         if !bits.is_multiple_of(8) {
             return Ok(None);
         }
-        let len = (bits / 8) as usize;
+        let len = segment.len_bytes();
         let end = offset.checked_add(len).ok_or(BadArg)?;
         let Some(out) = dst.get_mut(offset..end) else {
             return Ok(None);
@@ -1655,6 +1673,25 @@ fn is_default_size(t: Eterm) -> bool {
     t == Eterm::from_atom(abi::ATOM_UNDEFINED) || t == crate::atom!("all")
 }
 
+/// Bytes that hold `bits`, when this target can address that many: `system_limit` otherwise
+/// (a binary that large cannot exist here, whatever the memory). The one check behind every
+/// length a construction derives from bit counts, before anything is allocated; on 64-bit
+/// targets a size past a signed 64-bit bit count is already `system_limit` (`parse`).
+#[inline]
+fn byte_len(bits: u64) -> Result<usize, BsError> {
+    byte_len_within(bits, isize::MAX as u64)
+}
+
+/// [`byte_len`] against an explicit limit, so that tests can check a 32-bit target's.
+#[inline]
+fn byte_len_within(bits: u64, max_bytes: u64) -> Result<usize, BsError> {
+    let bytes = bits.div_ceil(8);
+    if bytes > max_bytes {
+        return Err(BsError::SystemLimit);
+    }
+    usize::try_from(bytes).map_err(|_| BsError::SystemLimit)
+}
+
 #[inline(always)]
 fn whole_binary_size(bits: u64, unit: u64) -> Result<u64, BadArg> {
     if bits.is_multiple_of(unit) {
@@ -1663,9 +1700,6 @@ fn whole_binary_size(bits: u64, unit: u64) -> Result<u64, BadArg> {
         Err(BadArg)
     }
 }
-
-/// Maximum single integer segment size in bytes (1 GiB) to prevent OOM aborts on huge sizes.
-const MAX_INT_SEG_BYTES: usize = 1 << 30;
 
 #[derive(Clone, Copy)]
 pub(crate) enum EncodedSegment {
@@ -1691,8 +1725,11 @@ impl EncodedSegment {
             if let Some(x) = size_t.as_small() {
                 let ux = u64::try_from(x).map_err(|_| BsError::BadArg)?;
                 // A size in bits that is not a non-negative signed 64-bit number is
-                // `system_limit`, as OTP raises when a segment size overflows; it is checked
-                // before anything is allocated.
+                // `system_limit`, checked before anything is allocated; any smaller size is
+                // allocated. OTP's own boundary depends on its JIT: x86-64 checks only that
+                // the bit count fits a signed 64-bit number (`x86/instr_bs.cpp`), as here,
+                // while arm64 also raises it for a size of 2^52 and up when the unit is not 1
+                // (`arm/instr_bs.cpp`), where beamc allocates (docs/OTP29_CONFORMANCE.md).
                 Some(
                     ux.checked_mul(unit)
                         .filter(|&bits| bits <= i64::MAX as u64)
@@ -1731,9 +1768,7 @@ impl EncodedSegment {
                 } else if !v.is_bignum() {
                     return Err(BsError::BadArg);
                 }
-                if bits.div_ceil(8) > MAX_INT_SEG_BYTES as u64 {
-                    return Err(BsError::BadArg);
-                }
+                byte_len(bits)?;
                 Self::Integer(v, bits, little)
             }
             BS_FLOAT => {
@@ -1813,6 +1848,15 @@ impl EncodedSegment {
             _ => return Err(BadArg),
         };
         Ok(Self::Binary(base, off, take))
+    }
+
+    /// Whole bytes of this segment. `parse` checked that every segment's byte count fits
+    /// this target's `usize` (`byte_len`), so the conversion cannot truncate.
+    #[inline(always)]
+    fn len_bytes(&self) -> usize {
+        let bytes = self.bits() / 8;
+        debug_assert!(usize::try_from(bytes).is_ok());
+        bytes as usize
     }
 
     #[inline(always)]
@@ -2369,6 +2413,20 @@ mod tests {
         assert_eq!(as_bytes(out).unwrap(), &want[..]);
         let rc = out.word(REFC_BIN_BLOB - 1) as *const RcBinary;
         assert_eq!(unsafe { (*rc).cap() }, 126);
+    }
+
+    /// A construction's byte count must fit the target: on a 32-bit target (Wasm) a size like
+    /// `(1 bsl 38) + 64` bits is `system_limit`, not a length truncated to its low bits.
+    #[test]
+    fn byte_lengths_past_the_target_are_system_limit() {
+        let wasm = i32::MAX as u64;
+        let native = i64::MAX as u64;
+        assert_eq!(byte_len_within((1 << 38) + 64, wasm), Err(BsError::SystemLimit));
+        assert_eq!(byte_len_within(wasm * 8, wasm), Ok(wasm as usize));
+        assert_eq!(byte_len_within(wasm * 8 + 1, wasm), Err(BsError::SystemLimit));
+        assert_eq!(byte_len_within((1 << 38) + 64, native), Ok((1 << 35) + 8));
+        assert_eq!(byte_len_within(u64::MAX, native), Ok(1 << 61));
+        assert_eq!(byte_len_within(13, native), Ok(2));
     }
 
     use crate::heap::HeapFrag;

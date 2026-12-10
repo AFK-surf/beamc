@@ -602,15 +602,9 @@ fn binary_bs_create_checked_arithmetic_no_panic() {
             unit: 256,
             _pad: 0,
         },
-        // Huge non-overflowing bit size that would OOM
-        BsSegment {
-            kind: BS_INTEGER,
-            flags: 0,
-            value: Eterm::small(1).0,
-            size: Eterm::small(1 << 40).0,
-            unit: 8,
-            _pad: 0,
-        },
+        // A representable size that memory cannot hold (`<<1:(1 bsl 43)>>`, say) is not an
+        // error here: as in OTP, it is allocated, and memory that is not there ends the
+        // instance. So no such case belongs in this list.
     ];
     for seg in bad_cases {
         // A positive size whose bits with the unit are not a signed 64-bit number is

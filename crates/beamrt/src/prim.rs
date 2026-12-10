@@ -1610,10 +1610,12 @@ fn recv_timeout(p: &mut Process) {
 
 /// The primitives that may create an off-heap binary: a collection the process asked for runs
 /// before them (`gc::collect_wanted_at_call`). Their operands are all tagged terms.
-/// `bs_create_bin` (and `bs_append` / `bs_private_append`, which it carries), a writable
-/// binary, and the raw stacktrace binary of an exception (up to 512 bytes).
+/// `bs_create_bin` (and `bs_append` / `bs_private_append`, which it carries), and the raw
+/// stacktrace binary of an exception, which is a refc binary when it has more than 8 return
+/// addresses (over 64 bytes; at most 512). `bs_init_writable` creates an empty binary, which
+/// is always on the heap.
 const fn may_create_offheap_binary(op: u32) -> bool {
-    matches!(op, OP_BS_CREATE_BIN | OP_BS_INIT_WRITABLE | OP_GET_EXCEPTION)
+    matches!(op, OP_BS_CREATE_BIN | OP_GET_EXCEPTION)
 }
 
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
