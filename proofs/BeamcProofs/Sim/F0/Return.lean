@@ -88,7 +88,7 @@ theorem notLr_of {arch : Arch} (archOk : ArchOk arch) {r : Nat}
 /-- **`return`, top level.** The source returns `x`; the Mach state runs the template without
 events to a returned state whose word represents `x` and which ends with the same result. -/
 theorem return_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) {v : ssa.ValId}
@@ -117,7 +117,7 @@ theorem return_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   subst fc'
   obtain rfl : k = s.m.pc := Option.some.inj (hk.symm.trans hop)
   obtain ⟨m1, run1, pc1, -, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running hops laid
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running hops laid
       movesOk (machRel_moveEnv rel)
   have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
   have hw : m1.regs arch.retReg = vlocWord arch s l := by
@@ -155,7 +155,7 @@ theorem return_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
       heapView arch prog s :=
     (heapView_eq (arch := arch) (prog := prog) (s := { s with m := m1 })
       (s' := { s2 with outcome := .returned (s2.m.regs arch.retReg) }) rfl heap2 mem2).trans view1
-  have run := run1.trans (run2.trans (Run.single eRet))
+  have run := run1.trans (run2.trans (Run.single eRet (step_retTop rel.running (opAt_of hops (by show ops[m2.pc]? = _; rw [pc2]; exact hret)) top)))
   refine ⟨{ s2 with outcome := .returned (s2.m.regs arch.retReg) }, m2.regs arch.retReg,
     by simpa only [List.nil_append] using run, rfl, rfl, ?_, ?_⟩
   · rw [hvFinal, ret2, hw]; exact lane
