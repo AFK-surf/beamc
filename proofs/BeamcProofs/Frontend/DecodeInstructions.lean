@@ -230,9 +230,10 @@ def Context.recordLayout (ctx : Context) (arg : BeamArg) : Option RecordLayout :
   let defaults ← (record.field_atoms.val.zip record.field_defaults.val).mapM
     fun (key, value) => do
       let field ← atomId ctx.link ctx.module key.val
+      -- A field without a default must be set at creation (OTP `novalue`).
       let value ← match value with
-        | none => some (.atom atomUndefined)
-        | some value => immediate ctx.link ctx.module ctx.literals value
+        | none => some none
+        | some value => (immediate ctx.link ctx.module ctx.literals value).map some
       return (field, value)
   return ⟨ctx.modAtom, nameAtom, if record.exported then .exportedFields else .privateFields,
     defaults⟩
@@ -457,6 +458,40 @@ private def lowerBitsExtra (ctx : Context) (op : Nat) (args : List BeamArg) :
     return .exec .move [← ctx.src src] [← register dst]
   | _, _ => none
 
+-- F-B: tuple and record group.
+
+/-- OTP 29.1.2 `ops.tab`: `set_tuple_element s S P` stores into the tuple
+held in an X/Y register; `get_record_field Fail Src Id Field Dst` with an
+atom id (`_` or a local record name) or a `{Module, Name}` literal; and the
+updating `put_record` with the wildcard id, which ignores the id
+(`erl_update_native_record`). -/
+private def lowerRecords (ctx : Context) (op : Nat) (args : List BeamArg) :
+    Option FullBeam.Instr :=
+  match op, args with
+  | 67, [src, tuple, .Unsigned index] => do
+    let slot ← register tuple
+    return .exec (.tupleSet index.val) [.reg slot, ← ctx.src src] [slot]
+  | 191, [fail, src, id, field, dst] => do
+    let ref ← match id with
+      | .Atom i =>
+        if ctx.module.atoms.val[i.val]? = some "_" then some .any
+        else (ctx.atom id).map .name
+      | .LiteralRef i => do
+        let .tuple [.atom modAtom, .atom nameAtom] ← ctx.literals[i.val]?.join | none
+        some (.remote modAtom nameAtom)
+      | _ => none
+    return .exec (.getRecordField ref (← ctx.atom field)) [← ctx.src src]
+      [← register dst] (← ctx.failTarget fail)
+  | 189, [fail, .Atom i, record, dst, .Unsigned _, .List fields] => do
+    if ctx.module.atoms.val[i.val]? ≠ some "_" then none else
+    let source ← register record
+    let fields ← pairs fields.val
+    let keys ← fields.mapM (ctx.atom ∘ Prod.fst)
+    let values ← fields.mapM (ctx.src ∘ Prod.snd)
+    return .exec (.updateNativeRecord keys) (.reg source :: values)
+      [← register dst] (← ctx.failTarget fail)
+  | _, _ => none
+
 private def comparison : Nat → Option Comparison
   | 39 => some .lt
   | 40 => some .ge
@@ -644,7 +679,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
   | _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
       <|> lowerFrameAndTypes ctx op args
-      <|> lowerFloat ctx op args <|> lowerBitsExtra ctx op args
+      <|> lowerFloat ctx op args <|> lowerBitsExtra ctx op args <|> lowerRecords ctx op args
 
 private inductive MatchCommand where
   | ensure (width : Nat) (unit : Option Nat)
