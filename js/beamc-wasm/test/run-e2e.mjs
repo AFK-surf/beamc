@@ -1,7 +1,7 @@
 // End-to-end HTTP tests of the ingress app (js_host_suite.erl, SCENARIO=ingress) over real
 // sockets: a Node server (toNodeListener), a Bun server (Bun.serve), or workerd with a
-// BeamDurableObject and handleRequest. Samples the server process's RSS during the 100 MB
-// transfers.
+// BeamDurableObject and handleRequest. Samples the server process's RSS, and on Node and Bun
+// its live memory, during 700 MB uploads and downloads.
 // node test/run-e2e.mjs SUITE.wasm --server node|bun|workerd [--runtime PATH]
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -88,7 +88,9 @@ const app :Workerd.Worker = (
     child.stderr.on('data', data => process.stderr.write(data));
     return { child, base: `http://127.0.0.1:${port}` };
   }
-  const child = start(runtime, [new URL('./serve.mjs', import.meta.url).pathname, wasmPath]);
+  // --expose-gc: the live-memory baseline is taken after a full collection (test/serve.mjs).
+  const flags = kind === 'node' ? ['--expose-gc'] : [];
+  const child = start(runtime, [...flags, new URL('./serve.mjs', import.meta.url).pathname, wasmPath]);
   child.stderr.on('data', data => process.stderr.write(data));
   const port = await new Promise((resolve, reject) => {
     let out = '';
@@ -167,39 +169,68 @@ try {
     }
     check(response.status === 200 && got === total && crc === expected, `download ${got} bytes`);
   };
-  // Bounded memory means the peak stops rising while data keeps flowing: after the 100 MB
-  // transfer, two more of 300 MB each; the second may raise the peak by at most 48 MiB, and
-  // the whole 700 MB by at most 160 MiB.
-  // (What a transfer adds at first is garbage-collector lag: copies awaiting collection.)
-  const plateau = async (record, transfer) => {
+  // Bounded memory: 700 MB through the server must not hold memory in proportion. The real
+  // fault is one request holding its whole body: one 300 MB transfer adds 286 MiB.
+  // - RSS, on every server: the peak over the 700 MB may exceed the baseline by at most
+  //   160 MiB. The RSS counts what the allocator keeps after freeing, and when it grows varies
+  //   (on Linux Node a step of some 70 MiB in any of the 300 MB transfers), so only this
+  //   total is checked, not the growth between two transfers.
+  // - Live memory, on Node and Bun (test/serve.mjs; workerd has nothing finer than the RSS):
+  //   its peak may exceed its baseline by at most 192 MiB. Buffering is a level that lasts
+  //   until the transfer ends, so sampling cannot miss it; garbage awaiting collection is
+  //   bounded by the collector's thresholds, not by the bytes moved. On Node it includes the
+  //   Wasm linear memory, which memory.grow never gives back: growth in the window stays.
+  //   A positive control first holds 64 MiB on the server: the measure must see 48 of them.
+  // Both bounds are set for the default 100 MB (E2E_BYTES): with less, they catch less.
+  const memory = async query => (kind === 'workerd' ? undefined : (await fetch(`${base}/__memory${query}`)).json());
+  const mib = bytes => +(bytes / 2 ** 20).toFixed(1);
+  if (kind !== 'workerd') {
+    const hold = async mb => (await (await fetch(`${base}/__hold?mb=${mb}`)).json()).live;
+    const before = await hold(0);
+    const seen = mib((await hold(64)) - before);
+    await hold(0);
+    results.live_control_64mib_seen_mib = seen;
+    console.error(`${kind} live memory saw ${seen} MiB of a 64 MiB buffer`);
+    check(seen >= 48, `the live memory saw ${seen} MiB of a 64 MiB buffer`);
+  }
+  const measure = async () => {
+    rss.reset();
+    const live = await memory('?reset');
+    return { rss: rss.now(), live: live?.live };
+  };
+  const bounded = async (name, record, baseline, transfer) => {
     await transfer();
-    record.rss_peak_after_400mb_mib = +(rss.peak() / 2 ** 20).toFixed(1);
+    record.rss_peak_after_400mb_mib = mib(rss.peak());
     await transfer();
-    record.rss_peak_after_700mb_mib = +(rss.peak() / 2 ** 20).toFixed(1);
-    const rise = record.rss_peak_after_700mb_mib - record.rss_peak_after_400mb_mib;
-    // V8 grows its heap in steps, so on Node one step can land in the last 300 MB; buffering
-    // them would add about 286 MiB.
-    check(rise < 48, `300 MB more raised the peak by ${rise.toFixed(1)} MiB`);
-    // And a ceiling on the constant part, the garbage-collector lag.
-    const total = record.rss_peak_after_700mb_mib - record.rss_baseline_mib;
-    check(total < 160, `700 MB raised the peak by ${total.toFixed(1)} MiB in all`);
+    record.rss_peak_after_700mb_mib = mib(rss.peak());
+    const live = await memory('');
+    if (live) {
+      record.live_baseline_mib = mib(baseline.live);
+      record.live_peak_mib = mib(live.peak);
+    }
+    console.error(`${kind} ${name} memory (MiB): RSS ${record.rss_baseline_mib} -> ${record.rss_peak_mib}/`
+      + `${record.rss_peak_after_400mb_mib}/${record.rss_peak_after_700mb_mib} at 100/400/700 MB`
+      + (live ? `; live ${record.live_baseline_mib} -> ${record.live_peak_mib} at most` : ''));
+    const rise = record.rss_peak_after_700mb_mib - record.rss_baseline_mib;
+    check(rise < 160, `700 MB raised the RSS peak by ${rise.toFixed(1)} MiB`);
+    if (!live) return;
+    const held = record.live_peak_mib - record.live_baseline_mib;
+    check(held < 192, `700 MB raised the live memory peak by ${held.toFixed(1)} MiB`);
   };
   await upload(20e6);
   await download(20e6);
-  rss.reset();
-  const uploadBaseline = rss.now();
+  const uploadBaseline = await measure();
   let started = performance.now();
   await upload(HUNDRED_MB);
   const uploadMs = performance.now() - started;
   results.upload = {
     bytes: HUNDRED_MB, ms: Math.round(uploadMs),
-    rss_baseline_mib: +(uploadBaseline / 2 ** 20).toFixed(1), rss_peak_mib: +(rss.peak() / 2 ** 20).toFixed(1),
+    rss_baseline_mib: mib(uploadBaseline.rss), rss_peak_mib: mib(rss.peak()),
   };
-  await plateau(results.upload, () => upload(3 * HUNDRED_MB));
+  await bounded('upload', results.upload, uploadBaseline, () => upload(3 * HUNDRED_MB));
 
   // 100 MB download, then a Range request into it.
-  rss.reset();
-  const downloadBaseline = rss.now();
+  const downloadBaseline = await measure();
   started = performance.now();
   await download(HUNDRED_MB);
   const downloadMs = performance.now() - started;
@@ -212,9 +243,9 @@ try {
   check(range.status === 206 && part.length === 1000000 && partCrc === wantCrc, `range ${range.status} ${part.length}`);
   results.download = {
     bytes: HUNDRED_MB, ms: Math.round(downloadMs), range_status: range.status,
-    rss_baseline_mib: +(downloadBaseline / 2 ** 20).toFixed(1), rss_peak_mib: +(rss.peak() / 2 ** 20).toFixed(1),
+    rss_baseline_mib: mib(downloadBaseline.rss), rss_peak_mib: mib(rss.peak()),
   };
-  await plateau(results.download, () => download(3 * HUNDRED_MB));
+  await bounded('download', results.download, downloadBaseline, () => download(3 * HUNDRED_MB));
   rss.stop();
 
   // A handler that answers before reading a 1 MiB body: the client gets the answer.

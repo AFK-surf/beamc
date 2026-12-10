@@ -1,5 +1,13 @@
 // The ingress app (js_host_suite.erl, SCENARIO=ingress) behind a real HTTP server: node:http
 // through toNodeListener on Node, Bun.serve on Bun. Prints "listening PORT".
+// GET /__memory answers the peak, since the last GET /__memory?reset, of the server's live
+// memory, sampled every 10 ms: where request and response bodies would queue. On Node the V8
+// heap in use plus its external memory (ArrayBuffers, Buffers and the Wasm linear memory, which
+// memory.grow never gives back); on Bun the bytes allocated through its malloc (ArrayBuffers,
+// Buffers and Bun's own native buffers), as bun:jsc reports at once: process.memoryUsage() on
+// Bun changes only at a garbage collection. ?reset first collects garbage (Node needs
+// --expose-gc), so that the baseline is what is live. GET /__hold?mb=N holds N MiB more until
+// /__hold?mb=0, to show that the measure sees a buffer.
 // node|bun test/serve.mjs SUITE.wasm
 import { createReactor } from '@beamc/wasm';
 import { httpDriver, ingressDriver } from '@beamc/wasm/net';
@@ -15,7 +23,34 @@ await createReactor(await loadWasm(process.argv[2]), {
     process.exit(1);
   },
 });
-const handle = request => ingress.handle(request);
+const live = typeof Bun !== 'undefined'
+  ? (({ memoryUsage }) => () => memoryUsage().current)(await import('bun:jsc'))
+  : () => {
+    const usage = process.memoryUsage();
+    return usage.heapUsed + usage.external;
+  };
+let held;
+const collect = () => (typeof Bun !== 'undefined' ? Bun.gc(true) : globalThis.gc?.());
+let peak = live();
+setInterval(() => {
+  peak = Math.max(peak, live());
+}, 10).unref();
+const handle = request => {
+  const url = new URL(request.url);
+  if (url.pathname === '/__hold') {
+    const mb = Number(url.searchParams.get('mb'));
+    held = mb > 0 ? new Uint8Array(mb * 2 ** 20).fill(1) : undefined;
+    return Response.json({ live: live() });
+  }
+  if (url.pathname !== '/__memory') return ingress.handle(request);
+  const reset = url.searchParams.has('reset');
+  if (reset) collect();
+  const now = live();
+  peak = Math.max(peak, now);
+  const answer = Response.json({ live: now, peak, rss: process.memoryUsage().rss });
+  if (reset) peak = now;
+  return answer;
+};
 if (typeof Bun !== 'undefined') {
   // Bun refuses request bodies over 128 MB by default; the guest reads them as they stream.
   const server = Bun.serve({
