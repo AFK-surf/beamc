@@ -77,7 +77,7 @@ slice_dir() {
 }
 
 # Lean namespace of a slice. Slices are imported together by the health-check build
-# (`BeamcProofs` + `BeamcProofsExtra`), so two
+# (`BeamcProofsExtra` builds every module), so two
 # slices must not translate the same Rust type (Aeneas' generated instance names are global).
 slice_ns() {
   case "$1" in

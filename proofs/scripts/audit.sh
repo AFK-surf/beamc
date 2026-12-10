@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Mechanical audit of the Lean proofs (`proofs/BeamcProofs.lean`, `proofs/BeamcProofsExtra.lean`,
-# `proofs/BeamcProofs/**`).
+# Mechanical audit of the Lean proofs (`proofs/BeamcProofs.lean`, `proofs/BeamcProofs/**`).
 #
 #   bash proofs/scripts/audit.sh            # static scan + build + `#print axioms` audit
 #   bash proofs/scripts/audit.sh --static [Module...] # no build; cap heartbeat settings in the proof tree or listed modules
@@ -11,9 +10,9 @@
 #    `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
 #    `#eval`, `ofReduceBool`, `sorryAx`, `trustCompiler`, or `decide +native`. Generated
 #    models in `proofs/BeamcCore/**` also forbid those constructs except `#eval`.
-# 2. Every proof module must be reachable from one of the two roots (`BeamcProofs`, the default
-#    target = import closure of `BeamcProofs.Top`, and the generated `BeamcProofsExtra`, which
-#    `scripts/split-roots.py --check` keeps up to date). Static and full audits
+# 2. The default root `BeamcProofs` imports exactly `BeamcProofs.Top` (`scripts/split-roots.py
+#    --check`); `BeamcProofsExtra` globs every proof module, so all of them are built and the full
+#    audit loads them all. Static and full audits
 #    cap explicit heartbeat settings at 3,000,000 for the proof tree or selected modules.
 # 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
@@ -81,7 +80,7 @@ proof_bad = re.compile(banned + r'|#eval')
 model_bad = re.compile(banned)
 mach_model = root / 'BeamcCore/Mach/FunsExternal.lean'
 mach_model_bad = re.compile(banned + r'|(?<![\w.])opaque(?![\w])')
-files = [root / 'BeamcProofs.lean', root / 'BeamcProofsExtra.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
+files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
 proof_files = set(files)
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
 runners = sorted((root / 'DiffFuzzMain').rglob('*.lean')) + sorted((root / 'SpecFuzz').rglob('*.lean'))
@@ -127,7 +126,9 @@ for module in sorted(heartbeat_modules):
     bad += 1
 print(f'audit: static scan of {len(files)} proof files + {len(models)} model files + {len(runners)} runner files: '
       f'{"OK" if bad == 0 else f"{bad} violation(s)"}')
-reachable, pending = set(), ['BeamcProofs', 'BeamcProofsExtra']
+# `BeamcProofsExtra` globs every proof module, so each one is built and loaded by the full audit;
+# the default root `BeamcProofs` must import exactly `BeamcProofs.Top` (`split-roots.py --check`).
+reachable, pending = set(), ['BeamcProofs'] + [m for m in imports if m.startswith('BeamcProofs.')]
 while pending:
     module = pending.pop()
     if module in imports and module not in reachable:
@@ -145,8 +146,13 @@ python3 "$HERE/scripts/split-roots.py" --check
 
 [ "$MODE" = static ] && exit 0
 
-if [ "${#modules[@]}" -eq 0 ]; then modules=(BeamcProofs BeamcProofsExtra); fi
-if [ "$MODE" = full ]; then lake build "${modules[@]}" >/dev/null; fi
+if [ "${#modules[@]}" -eq 0 ]; then
+  # Every proof module: the default root plus everything `BeamcProofsExtra` globs.
+  if [ "$MODE" = full ]; then lake build BeamcProofs BeamcProofsExtra >/dev/null; fi
+  modules=(BeamcProofs $(cd "$HERE" && find BeamcProofs -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort))
+elif [ "$MODE" = full ]; then
+  lake build "${modules[@]}" >/dev/null
+fi
 mkdir -p .lake/audit
 audit_file=$(mktemp .lake/audit/Audit.XXXXXX.lean)
 trap 'rm -f -- "$audit_file"' EXIT
