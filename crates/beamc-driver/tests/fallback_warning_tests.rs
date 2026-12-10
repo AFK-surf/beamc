@@ -31,20 +31,34 @@ fn build(dir: &Path, cache: bool) -> (bool, String) {
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
+fn assert_reported(err: &str, what: &str) {
+    assert!(
+        err.contains("beamc: warning: optimizer falls back for the whole program (IR contract after inline/tco: binary match context escapes to non-match use"),
+        "no fallback warning ({what}): {err}"
+    );
+    assert!(err.contains("xmerl_sax_parser_latin1:parse_doctype_decl/2"), "function not named ({what}): {err}");
+}
+
 #[test]
 fn whole_program_fallback_is_reported() {
-    for cache in [false, true] {
-        let dir = work(if cache { "cas" } else { "plain" });
-        let (ok, err) = build(&dir, cache);
-        assert!(ok, "build failed: {err}");
-        assert!(
-            err.contains("beamc: warning: optimizer falls back for the whole program (IR contract after inline/tco: binary match context escapes to non-match use"),
-            "no fallback warning (cache {cache}): {err}"
-        );
-        assert!(err.contains("xmerl_sax_parser_latin1:parse_doctype_decl/2"), "function not named: {err}");
-        if cache {
-            assert!(err.contains("OPTIMIZER FELL BACK: program compiled unoptimized"), "summary not marked: {err}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+    let dir = work("plain");
+    let (ok, err) = build(&dir, false);
+    assert!(ok, "build failed: {err}");
+    assert_reported(&err, "no cache");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With `--cache-dir` the fallen-back object is not cached as a whole: a second build in the
+/// same directory runs the optimizer again (no program hit) and warns again.
+#[test]
+fn whole_program_fallback_is_not_cached() {
+    let dir = work("cas");
+    for round in 0..2 {
+        let (ok, err) = build(&dir, true);
+        assert!(ok, "build {round} failed: {err}");
+        assert_reported(&err, &format!("cached build {round}"));
+        assert!(err.contains("OPTIMIZER FELL BACK: program compiled unoptimized"), "summary not marked (build {round}): {err}");
+        assert!(!err.contains("program-hit"), "build {round} served from the whole-program cache: {err}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
