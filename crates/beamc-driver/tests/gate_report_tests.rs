@@ -1,6 +1,6 @@
 //! Per-function gate report (`BEAMC_GATE_REPORT=<path>`): one TSV row per selected function
-//! with the linear checker's and `verify_selection`'s verdicts, `cached` rows for code reused
-//! from the backend cache, and one `*` row for a whole object served from the cache.
+//! with the linear checker's verdict, `cached` rows for code reused from the backend cache,
+//! and one `*` row for a whole object served from the cache.
 //!
 //! The report path and the gate modes are read once per process, so each case runs in a child
 //! process of this test binary with its own environment.
@@ -33,7 +33,7 @@ fn rows(path: &Path) -> Vec<Vec<String>> {
     lines
         .map(|l| {
             let f: Vec<String> = l.split('\t').map(str::to_owned).collect();
-            assert_eq!(f.len(), 7, "row {l:?}");
+            assert_eq!(f.len(), 6, "row {l:?}");
             f
         })
         .collect()
@@ -52,8 +52,7 @@ fn child(case: &str, env: &[(&str, &str)]) -> PathBuf {
         .env(CHILD, case)
         .env("BEAMC_GATE_REPORT", &report)
         .env("BEAMC_GATE_REPORT_TEST_DIR", &dir)
-        .env_remove("BEAMC_LINEAR_CHECK")
-        .env_remove("BEAMC_VERIFY_SELECTION");
+        .env_remove("BEAMC_LINEAR_CHECK");
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -99,8 +98,8 @@ fn gate_report_rows() {
         return;
     }
 
-    // Both gates in report mode: every selected function has a verdict from each.
-    let report = child("uncached", &[("BEAMC_VERIFY_SELECTION", "report")]);
+    // Every selected function has a linear verdict (the checker runs for the report).
+    let report = child("uncached", &[]);
     let rs = rows(&report);
     for target in ["x86_64-linux", "aarch64-linux"] {
         let of: Vec<&Vec<String>> = rs.iter().filter(|r| r[2] == target).collect();
@@ -111,9 +110,9 @@ fn gate_report_rows() {
                 r[1].starts_with("binarytrees:") && r[1].contains('/'),
                 "{r:?}"
             );
-            assert!(verdict_ok(&r[3]) && verdict_ok(&r[4]), "{r:?}");
+            assert!(verdict_ok(&r[3]), "{r:?}");
             let mi = r[1] == "binarytrees:module_info/0" || r[1] == "binarytrees:module_info/1";
-            assert_eq!(r[5], if mi { "1" } else { "0" }, "{r:?}");
+            assert_eq!(r[4], if mi { "1" } else { "0" }, "{r:?}");
         }
         // `module_info/0,1` are tail calls of F0 builtins: inside the linear fragment.
         for name in ["binarytrees:module_info/0", "binarytrees:module_info/1"] {
@@ -124,7 +123,7 @@ fn gate_report_rows() {
         // indices of one target are 0..n.
         let mut keys: Vec<(&str, usize)> = of
             .iter()
-            .map(|r| (r[1].as_str(), r[6].parse::<usize>().expect("index")))
+            .map(|r| (r[1].as_str(), r[5].parse::<usize>().expect("index")))
             .collect();
         keys.sort_unstable();
         keys.dedup();
@@ -134,8 +133,8 @@ fn gate_report_rows() {
         assert_eq!(idx, (0..of.len()).collect::<Vec<_>>());
     }
 
-    // Gates off: the linear checker still labels every function, `verify_selection` did not
-    // run; reused backend code is `cached`, a whole cached object one `*` row.
+    // Gate off: the linear checker still labels every function; reused backend code is
+    // `cached`, a whole cached object one `*` row.
     let report = child("cached", &[]);
     let rs = rows(&report);
     let checked: Vec<_> = rs
@@ -149,15 +148,11 @@ fn gate_report_rows() {
     assert!(!checked.is_empty() && !cached.is_empty(), "{rs:?}");
     for r in &checked {
         assert!(verdict_ok(&r[3]), "{r:?}");
-        assert_eq!(r[4], "-", "{r:?}");
-    }
-    for r in &cached {
-        assert_eq!(r[4], "cached", "{r:?}");
     }
     let mut seeded: Vec<&str> = checked.iter().map(|r| r[1].as_str()).collect();
     let mut reused: Vec<&str> = cached.iter().map(|r| r[1].as_str()).collect();
     for r in &cached {
-        assert!(r[6].parse::<usize>().is_ok(), "{r:?}");
+        assert!(r[5].parse::<usize>().is_ok(), "{r:?}");
     }
     seeded.sort_unstable();
     reused.sort_unstable();
@@ -170,14 +165,7 @@ fn gate_report_rows() {
     assert_eq!(whole.len(), 1, "{rs:?}");
     assert_eq!(
         whole[0][1..],
-        [
-            "*",
-            "x86_64-linux",
-            "cached:program",
-            "cached:program",
-            "-",
-            "-"
-        ]
+        ["*", "x86_64-linux", "cached:program", "-", "-"]
         .map(String::from)
     );
 }
@@ -192,7 +180,6 @@ fn beamc_cli(dir: &Path, report: &Path, extra: &[&str]) -> (bool, String) {
         .arg(beam)
         .env("BEAMC_GATE_REPORT", report)
         .env_remove("BEAMC_LINEAR_CHECK")
-        .env_remove("BEAMC_VERIFY_SELECTION")
         .output()
         .unwrap();
     (

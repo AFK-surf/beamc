@@ -1,17 +1,18 @@
-//! V2 `verify_selection` corpus runner: compiles the given `.beam` files as one closed-world
-//! program for the three native targets, runs instruction selection and the selection
-//! validator per function, and reports coverage, mismatches, mutation detection and cost.
+//! Selection-checker corpus runner: compiles the given `.beam` files as one closed-world
+//! program for the three native targets, runs instruction selection and the single-pass F0
+//! checker (`mach_verify::linear`) per function, and reports coverage, mismatches, mutation
+//! detection and cost.
 //!
 //! usage: verify-selection [--linear] [--mutate N] [--threads T] <file.beam>...
 //!
-//! `--linear` runs the single-pass F0 checker (`mach_verify::linear`) instead of the
-//! symbolic validator. `DUMP_NAME=mod:fun/arity[,..]` selects functions to dump by name.
+//! `--linear` is accepted for compatibility; the linear checker is the only mode (the symbolic
+//! validator `verify_selection` is retired). `DUMP_NAME=mod:fun/arity[,..]` selects functions
+//! to dump by name.
 
 #![allow(clippy::all)] // corpus tool; formatting-oriented code
 
 use beamc_core::beam::{decode_module, BeamProgram};
 use beamc_core::mach::{self, MachOp, PhysMachFunction};
-use beamc_core::mach_verify::{form_name, verify_selection_fn, FORM_COUNT, RULE_COUNT};
 use beamc_core::Target;
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -190,11 +191,10 @@ fn main() {
     let mut files = Vec::new();
     let mut mutate_n = 0u64;
     let mut threads = 4usize;
-    let mut linear = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--linear" {
-            linear = true;
+            // The only mode now; accepted for compatibility.
         } else if a == "--mutate" {
             mutate_n = args.next().unwrap().parse().unwrap();
         } else if a == "--threads" {
@@ -227,7 +227,6 @@ fn main() {
         let mctx = mach::compute_match_ctx_params_with_external(&low, &[]);
         let nf = low.functions.len();
         // Selection and verification, per function, on `threads` workers.
-        let t_sel = Instant::now();
         let selected: Vec<PhysMachFunction> = {
             let chunks: Vec<Vec<usize>> = (0..threads)
                 .map(|t| (t..nf).step_by(threads).collect())
@@ -268,7 +267,6 @@ fn main() {
             });
             out.into_iter().map(|x| x.unwrap()).collect()
         };
-        let sel_wall = t_sel.elapsed();
         let sel_cpu = SEL_NS.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / 1e9;
         if std::env::var("PRIM_HIST").is_ok() && target == Target::LinuxX86_64 {
             let mut h: BTreeMap<String, (u32, u32)> = BTreeMap::new();
@@ -413,221 +411,7 @@ fn main() {
             }
             dump_list = Some(idx.join(","));
         }
-        if linear {
-            run_linear(&low, target, &selected, &mctx, sel_cpu, threads, mutate_n, dump_list.as_deref());
-            continue;
-        }
-        if let Some(dl) = dump_list.as_deref().filter(|d| !d.is_empty()) {
-            let want_t = std::env::var("DUMP_TGT").unwrap_or_else(|_| "x86_64-linux".into());
-            for d in dl.split(',') {
-                let i: usize = d.parse().unwrap();
-                println!(
-                    "linear: {:?}",
-                    beamc_core::mach_verify::linear::linear_check(&low, i, target, &selected[i], mctx[i])
-                );
-                if tname(target) == want_t {
-                    println!("### DUMP fn {} target {}", i, tname(target));
-                    println!("{:#?}", low.functions[i].ssa.blocks);
-                    println!("types {:?}", low.functions[i].ssa.val_types);
-                    for (j, op) in selected[i].ops.iter().enumerate() {
-                        println!("  {} {:?}", j, op);
-                    }
-                    match verify_selection_fn(&low, i, target, &selected[i], &nothrow, mctx[i]) {
-                        Err(e) => println!("{}", e.message),
-                        Ok(v) => println!("{:?}", v),
-                    }
-                }
-            }
-        }
-        let t_ver = Instant::now();
-        let results: Vec<(
-            usize,
-            Result<beamc_core::mach_verify::FnVerdict, beamc_core::CompileError>,
-            f64,
-        )> = {
-            let chunks: Vec<Vec<usize>> = (0..threads)
-                .map(|t| (t..nf).step_by(threads).collect())
-                .collect();
-            let mut out = Vec::new();
-            std::thread::scope(|s| {
-                let hs: Vec<_> = chunks
-                    .iter()
-                    .map(|c| {
-                        let low = &low;
-                        let selected = &selected;
-                        let nothrow = &nothrow;
-                        let mctx = &mctx;
-                        s.spawn(move || {
-                            c.iter()
-                                .map(|&i| {
-                                    let t0 = Instant::now();
-                                    let r = verify_selection_fn(
-                                        low,
-                                        i,
-                                        target,
-                                        &selected[i],
-                                        nothrow,
-                                        mctx[i],
-                                    );
-                                    (i, r, t0.elapsed().as_secs_f64())
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .collect();
-                for h in hs {
-                    out.extend(h.join().unwrap());
-                }
-            });
-            out
-        };
-        let ver_wall = t_ver.elapsed();
-        let mut covered = 0;
-        let mut uncovered = [0u32; FORM_COUNT];
-        let mut rules = [0u64; RULE_COUNT];
-        let mut errs: BTreeMap<String, (u32, String)> = BTreeMap::new();
-        let mut ver_cpu = 0.0;
-        let mut ops_cov = 0u64;
-        let mut ops_all = 0u64;
-        let mut covered_ids = Vec::new();
-        let mut present = [0u32; FORM_COUNT];
-        let mut only = [0u32; FORM_COUNT];
-        for (i, r, dt) in &results {
-            ver_cpu += dt;
-            ops_all += selected[*i].ops.len() as u64;
-            match r {
-                Ok(v) if v.covered => {
-                    covered += 1;
-                    ops_cov += v.ops as u64;
-                    covered_ids.push(*i);
-                    for k in 0..RULE_COUNT {
-                        rules[k] += v.rules[k] as u64;
-                    }
-                }
-                Ok(v) => {
-                    uncovered[v.form as usize] += 1;
-                    for k in 0..FORM_COUNT {
-                        if v.missing & (1u64 << k) != 0 {
-                            present[k] += 1;
-                            if v.missing == 1u64 << k {
-                                only[k] += 1;
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    let key = e.message.split(" (fun").next().unwrap_or("").to_string();
-                    let ent = errs.entry(key).or_insert((0, e.message.clone()));
-                    ent.0 += 1;
-                }
-            }
-        }
-        let nerr: u32 = errs.values().map(|v| v.0).sum();
-        println!(
-            "== {} functions={} covered={} ({:.1}%) mismatch(false-reject candidates)={} uncovered={} ops_covered={}/{} ({:.1}%)",
-            tname(target),
-            nf,
-            covered,
-            100.0 * covered as f64 / nf as f64,
-            nerr,
-            nf as u32 - covered - nerr,
-            ops_cov,
-            ops_all,
-            100.0 * ops_cov as f64 / ops_all.max(1) as f64
-        );
-        println!(
-            "   cost: select wall {:.3}s cpu {:.3}s, verify wall {:.3}s cpu {:.3}s ({:.1}% of select cpu)",
-            sel_wall.as_secs_f64(),
-            sel_cpu,
-            ver_wall.as_secs_f64(),
-            ver_cpu,
-            100.0 * ver_cpu / sel_cpu
-        );
-        let mut forms: Vec<(u32, usize)> = (0..FORM_COUNT)
-            .map(|i| (uncovered[i], i))
-            .filter(|x| x.0 > 0)
-            .collect();
-        forms.sort_by(|a, b| b.cmp(a));
-        print!("   uncovered by first form:");
-        for (n, i) in &forms {
-            print!(" {}={}", form_name(*i as u16), n);
-        }
-        println!();
-        let mut pf: Vec<(u32, usize)> = (0..FORM_COUNT)
-            .map(|i| (present[i], i))
-            .filter(|x| x.0 > 0)
-            .collect();
-        pf.sort_by(|a, b| b.cmp(a));
-        print!("   uncovered forms (fns containing / fns blocked only by it):");
-        for (n, i) in &pf {
-            print!(" {}={}/{}", form_name(*i as u16), n, only[*i]);
-        }
-        println!();
-        print!("   rule uses:");
-        for k in 0..RULE_COUNT {
-            print!(" r{}={}", k, rules[k]);
-        }
-        println!();
-        for (k, (n, ex)) in &errs {
-            println!("   MISMATCH x{}: {} | e.g. {}", n, k, ex);
-        }
-        if mutate_n > 0 && !covered_ids.is_empty() {
-            let mut tried = 0u64;
-            let mut caught = 0u64;
-            let mut missed: BTreeMap<&str, u64> = BTreeMap::new();
-            let mut kinds: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
-            let mut seed = 1u64;
-            while tried < mutate_n && seed < mutate_n * 20 {
-                let fi = covered_ids[(seed as usize * 7919) % covered_ids.len()];
-                seed += 1;
-                if let Some((g, what, at)) = mutate(&selected[fi], seed) {
-                    tried += 1;
-                    let e = kinds.entry(what).or_insert((0, 0));
-                    e.0 += 1;
-                    match verify_selection_fn(&low, fi, target, &g, &nothrow, mctx[fi]) {
-                        Err(_) => {
-                            caught += 1;
-                            e.1 += 1;
-                        }
-                        Ok(v) if !v.covered => {
-                            caught += 1;
-                            e.1 += 1;
-                        }
-                        Ok(_) => {
-                            *missed.entry(what).or_default() += 1;
-                            if std::env::var("SHOW_ACCEPTED").is_ok() {
-                                let w: usize = std::env::var("MUT_CTX")
-                                    .ok()
-                                    .and_then(|x| x.parse().ok())
-                                    .unwrap_or(4);
-                                let lo = at.saturating_sub(w);
-                                let hi = (at + w).min(selected[fi].ops.len());
-                                println!(
-                                    "     ACCEPTED {} fn={} op={} orig={:?} mut={:?}",
-                                    what,
-                                    fi,
-                                    at,
-                                    selected[fi].ops.get(at),
-                                    g.ops.get(at)
-                                );
-                                for j in lo..hi {
-                                    println!("        {} {:?}", j, selected[fi].ops[j]);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            println!(
-                "   mutations: {} tried, {} rejected, {} accepted",
-                tried,
-                caught,
-                tried - caught
-            );
-            for (k, (t, c)) in &kinds {
-                println!("     {}: {}/{} rejected", k, c, t);
-            }
-        }
+        run_linear(&low, target, &selected, &mctx, sel_cpu, threads, mutate_n, dump_list.as_deref());
     }
 }
 

@@ -1980,7 +1980,7 @@ fn run_backend_v4_v5(
             compact_cold[i],
             match_ctx_params[i],
         );
-        crate::pipeline::gate_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
+        crate::pipeline::gate_selected_function(low, i, target, f, match_ctx_params[i])
     };
     let selected = par_map(&need, |_, &i| select(&low, i));
     let mut selected = selected.into_iter();
