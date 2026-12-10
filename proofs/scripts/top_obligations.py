@@ -698,6 +698,9 @@ def known_classes(root):
             # OTP is a beamc-only discrepancy, counted by runtime_classes (RT-OTP).
             if f != path and len(cols) == 5 and cols[1] == cols[2]:
                 continue
+            if f != path and len(cols) != 5:
+                fail("%s: a module-level list row has 5 tab-separated columns (id, OTP, Lean, beamc, label): %r"
+                     % (f, line[:80]))
             if f == path and len(cols) != 6:
                 fail("%s: expected 6 tab-separated columns: %r" % (KNOWN_TSV, line[:80]))
             if len(cols) < 2 or not cols[-1].strip():
@@ -726,6 +729,8 @@ def runtime_classes(root):
                 continue
             cols = line.split("\t")
             if len(cols) == 5 and cols[1] == cols[2]:
+                if cols[3] == cols[1]:
+                    fail("%s: beamc, Lean and OTP agree, which is no discrepancy: %r" % (f, line[:80]))
                 key = os.path.basename(f) + ": " + cols[-1]
                 counts[key] = counts.get(key, 0) + 1
     return sorted(counts.items(), key=lambda kv: -kv[1])
