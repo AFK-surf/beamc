@@ -11,7 +11,8 @@
    workerd as a stateless Worker and a Durable Object (--workerd), and browsers through
    Playwright (--browser NAME=PLAYWRIGHT_CORE_DIR, on the main thread and in a Worker).
 4. Runs the ingress app over real HTTP (test/run-e2e.mjs) on Node, Bun and workerd, sampling
-   the server's RSS during 100 MB transfers.
+   the server's RSS (and on Node and Bun its live memory) during 700 MB of uploads and of
+   downloads.
 5. Runs examples/wasm-workers on Node and, with workerd, as a Durable Object.
 
 A runtime that is not available is skipped with a message, unless --require names it
@@ -244,20 +245,26 @@ def main():
             print(f"ok {name} {json.loads(out.stdout)['version']}: suite passed on the main thread and in a Worker")
             passed.add(name)
 
-        # Real HTTP: 100 concurrent requests, 100 MB upload and download with the server's RSS
-        # sampled, Range, SSE disconnect, set-cookie (and handleRequest on workerd).
+        # Real HTTP: 100 concurrent requests, 700 MB of uploads and of downloads with the
+        # server's RSS (and live memory) sampled, Range, SSE disconnect, set-cookie (and
+        # handleRequest on workerd).
         servers = [("node", nodes[0])] + ([("bun", bun)] if bun else []) + ([("workerd", workerd)] if workerd else [])
         for server, binary in servers:
             out = run(["node", PACKAGE / "test/run-e2e.mjs", wasm, "--server", server, "--runtime", binary],
                       timeout=900, stream=True)
             report = json.loads(out.stdout.decode().strip().splitlines()[-1])
-            upload, download = report["results"]["upload"], report["results"]["download"]
-            print(f"ok {server} end to end: 100 concurrent requests on distinct processes; RSS peak "
-                  f"(MiB) at 100/400/700 MB: upload {upload['rss_baseline_mib']} -> {upload['rss_peak_mib']}/"
-                  f"{upload['rss_peak_after_400mb_mib']}/{upload['rss_peak_after_700mb_mib']}, download "
+            results = report["results"]
+            upload, download = results["upload"], results["download"]
+            live = "".join(f", {name} live {r['live_baseline_mib']} -> {r['live_peak_mib']}"
+                           for name, r in (("upload", upload), ("download", download)) if "live_peak_mib" in r)
+            control = (f"; the live measure saw {results['live_control_64mib_seen_mib']} MiB of a 64 MiB buffer"
+                       if "live_control_64mib_seen_mib" in results else "")
+            print(f"ok {server} end to end: 100 concurrent requests on distinct processes; memory peaks "
+                  f"(MiB) at 100/400/700 MB: upload RSS {upload['rss_baseline_mib']} -> {upload['rss_peak_mib']}/"
+                  f"{upload['rss_peak_after_400mb_mib']}/{upload['rss_peak_after_700mb_mib']}, download RSS "
                   f"{download['rss_baseline_mib']} -> {download['rss_peak_mib']}/"
-                  f"{download['rss_peak_after_400mb_mib']}/{download['rss_peak_after_700mb_mib']}; 413 before the "
-                  f"body; Range 206, "
+                  f"{download['rss_peak_after_400mb_mib']}/{download['rss_peak_after_700mb_mib']}{live}{control}; "
+                  f"413 before the body; Range 206, "
                   f"SSE handler ended with econnreset within {report['results']['sse_handler_exit']['observed_within_ms']} ms"
                   + (", handleRequest" if server == "workerd" else ""))
             passed.add(f"e2e-{server}")
