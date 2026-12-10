@@ -34,8 +34,10 @@ open BeamcProofs.Sim.SsaToMach.StackMapCheck (LiveAt newVals newBlocks)
 /- The projections below describe the blocks `CoreToFullSsa` emits. They are not total over
 `FullSsa.Block`: they ignore the jump targets of `.branch`, `.installHandler`, `.recvWait` and
 `.landingPad`, which `CoreToFullSsa` never emits. Extended rows (`.ext`, also never emitted) are
-projected by `ExtBlock.operands`, the slots they write and their failure or handler point; extending
-the translation to them must keep these exact (select and wait edges included). -/
+projected by `extReads` (a protected call reads its call's operands), `extWrites`, `failTarget`
+(failure or handler exit), `extEdges` (select / wait edges with their parameter writes) and
+`extExits` (every non-fall-through target, ⊆ `ExtBlock.targets`); extending the translation to
+them must keep these exact. -/
 namespace FullSsaShape
 
 /-- Operands a control block reads (edge arguments included). -/
@@ -75,10 +77,16 @@ def termEdges : Term → List Edge
   | .condBr _ yes no => [yes, no]
   | _ => []
 
+/-- Operands an extended row reads. A protected call reads the operands of the call it wraps
+(`ExtBlock.operands` lists none for it; compare `Layout.extOperands`). -/
+def extReads : ExtBlock → List Operand
+  | .caughtCall call _ => termReads call
+  | b => b.operands
+
 def reads : Block → List Operand
   | .prim b => b.args
   | .control t => termReads t
-  | .ext b => b.operands
+  | .ext b => extReads b
 
 def extWrites : ExtBlock → List Nat
   | .primitive _ _ writes _ | .landing _ writes | .caughtPrimitive _ _ writes _ => writes
@@ -91,12 +99,40 @@ def writes : Block → List Nat
   | .control t => termWrites t
   | .ext b => extWrites b
 
+/-- The failure or handler exit of a block (the side exit of `instr_side_exit`). Wait timeouts
+and select / wait edges are not failure exits: they are in `extExits` / `extEdges`. -/
 def failTarget : Block → Option Nat
   | .prim b => b.failBlock
   | .control _ => none
   | .ext (.primitive _ _ _ failure) => failure
   | .ext (.caughtPrimitive _ _ _ handler) | .ext (.caughtCall _ handler) => some handler.pc
   | .ext _ => none
+
+/-- The in-function edges of an extended row that write target parameters (`Edge.arguments`):
+select cases and fallback, a wait's resume edge. -/
+def extEdges : ExtBlock → List Edge
+  | .select _ _ cases fallback => fallback :: cases.map Prod.snd
+  | .recvWait _ _ resume | .recvWaitForever resume => [resume]
+  | _ => []
+
+/-- Every control target of an extended row other than the next row: its failure or handler
+exit, a wait's timeout, and the targets of `extEdges`. Together with the next row this is
+`ExtBlock.targets`. -/
+def extExits : ExtBlock → List Nat
+  | .primitive _ _ _ failure => failure.toList
+  | .caughtPrimitive _ _ _ handler | .caughtCall _ handler => [handler.pc]
+  | .recvWait _ timedOut resume => [timedOut, resume.target]
+  | b => (extEdges b).map (·.target)
+
+theorem extExits_targets (pc : Nat) (b : ExtBlock) :
+    ∀ t ∈ extExits b, t ∈ b.targets pc := by
+  intro t mem
+  cases b <;> simp_all [extExits, extEdges, ExtBlock.targets]
+
+theorem targets_extExits (pc : Nat) (b : ExtBlock) :
+    ∀ t ∈ b.targets pc, t = pc + 1 ∨ t ∈ extExits b := by
+  intro t mem
+  cases b <;> simp_all [extExits, extEdges, ExtBlock.targets] <;> omega
 
 end FullSsaShape
 
