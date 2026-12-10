@@ -242,6 +242,67 @@ SPEC_OTP_PENDING = [
 IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites and the export entries (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
 RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is a runtime call with no EventEdge of its own; that it agrees with runtime.wait (message arrival while waiting) is assumed, not stated. Close by fixing its ABI and adding the edge plus a NativeModel.Coherent clause"
 # Spine vs leaf (reporting only): the items every end-to-end instance needs, whatever the program.
+# Evidence of proved rows (R10 / R11). The scoreboard counts what is still open; a row leaves it when
+# a lemma with its name exists. That says nothing about whether the lemma is about anything: its
+# premises may be unsatisfiable (R10) or the function / branch it is about may not be on the
+# production path (R11). For every proved row (below) and every spine row, EVIDENCE records
+#   witnessed: the name of a Lean theorem instantiating the lemma's premises on an object taken from
+#              a real compilation (or a `decide` / `rfl` evaluation), or None;
+#   on-path:   the call chain from compile_program_certified to the function / branch, as
+#              "path:line -> path:line -> ...", or None.
+# The script checks mechanically that a witness is a `theorem` in proofs/ and that every file:line of
+# a chain exists; it cannot check that the chain is the right one, which the owner's R11 report says.
+# Keys: "ENCODE <isa> <op>", "ENCODE-ENV <isa> <op>", "MACHEV <isa> <op>", "FIELD <name>" (proved
+# top-level field), "SPINE <name>" (open spine item). A missing key counts as (None, None).
+EVIDENCE = {
+    # ENCODE straight ops (V5, from the source): compile_program_certified -> compile_program_with ->
+    # encode_program -> encode_witness -> encode_function's default arm -> emit_op's arm for the op.
+    # Witnesses (real compiled ops satisfying the Encoded* premises) are Front B's to supply.
+    "ENCODE x86_64 MovRR": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:565"),
+    "ENCODE x86_64 MovRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:566"),
+    "ENCODE x86_64 Load": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:567"),
+    "ENCODE x86_64 Store": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:574"),
+    "ENCODE x86_64 Lea": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:581"),
+    "ENCODE x86_64 AluRR": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:582"),
+    "ENCODE x86_64 AluRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:583"),
+    "ENCODE x86_64 MulOvf": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:584"),
+    "ENCODE x86_64 Shift": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:585"),
+    "ENCODE x86_64 Bswap": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:722"),
+    "ENCODE x86_64 RorRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:723"),
+    "ENCODE x86_64 FloatBin": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:724"),
+    "ENCODE x86_64 FloatSqrt": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:725"),
+    "ENCODE x86_64 IntToFloat": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:740"),
+    "ENCODE x86_64 FloatToInt": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:744"),
+    "ENCODE x86_64 CmpRR": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:586"),
+    "ENCODE x86_64 CmpRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:587"),
+    "ENCODE x86_64 SetCC": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:588"),
+    "ENCODE x86_64 LoadIdx": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:716"),
+    "ENCODE x86_64 FloatCmp": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:745"),
+    "ENCODE aarch64 MovRR": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:849"),
+    "ENCODE aarch64 MovRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:867"),
+    "ENCODE aarch64 Load": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:868"),
+    "ENCODE aarch64 Store": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:869"),
+    "ENCODE aarch64 Lea": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:870"),
+    "ENCODE aarch64 AluRR": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:871"),
+    "ENCODE aarch64 AluRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:872"),
+    "ENCODE aarch64 MulOvf": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:873"),
+    "ENCODE aarch64 Shift": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:879"),
+    "ENCODE aarch64 Bswap": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1043"),
+    "ENCODE aarch64 RorRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1044"),
+    "ENCODE aarch64 FloatBin": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1045"),
+    "ENCODE aarch64 FloatSqrt": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1046"),
+    "ENCODE aarch64 IntToFloat": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1048"),
+    "ENCODE aarch64 FloatToInt": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1049"),
+    "ENCODE aarch64 CmpRR": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:880"),
+    "ENCODE aarch64 CmpRI": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:881"),
+    "ENCODE aarch64 SetCC": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:882"),
+    "ENCODE aarch64 LoadIdx": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1037"),
+    "ENCODE aarch64 FloatCmp": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1050"),
+    "FIELD orchestration": (None, "crates/beamc-core/src/lib.rs:157"),
+}
+# Top-level fields proved and deleted (each a former [O] row); evidence keys "FIELD <name>".
+# prepareStage (an identity stage) is default-build only: the certified build does not run the optimizer.
+PROVED_FIELDS = ["orchestration"]
 SPINE_FIELDS = ["simulates", "progress", "liftHop", "lowHop"]
 SPINE_LAYERS = ["BACKEND-COMPOSE: premises", "MachEv (G1)"]
 # Layers owed only by a build that runs the optimizer (the certified build bypasses it,
@@ -604,6 +665,29 @@ def known_classes(root):
     return sorted(counts.items(), key=lambda kv: -kv[1])
 
 
+def evidence_check(root):
+    import glob
+    repo = root.rsplit("/", 1)[0]
+    theorems = set()
+    for path in glob.glob(root + "/BeamcProofs/**/*.lean", recursive=True):
+        theorems.update(re.findall(r"^(?:private |protected )?theorem ([\w.'?!]+)", open(path).read(), re.M))
+    bad = []
+    for key, (wit, path) in EVIDENCE.items():
+        if wit is not None and wit.split(".")[-1] not in {t.split(".")[-1] for t in theorems}:
+            bad.append("%s: witness %s is not a theorem in proofs/" % (key, wit))
+        if path is not None:
+            for hop in path.split("->"):
+                m = re.match(r"\s*([\w./-]+):(\d+)\s*$", hop)
+                if m is None:
+                    bad.append("%s: on-path hop %r is not path:line" % (key, hop))
+                    continue
+                f = repo + "/" + m.group(1)
+                if not os.path.exists(f) or int(m.group(2)) > len(open(f).read().splitlines()):
+                    bad.append("%s: on-path hop %s does not exist" % (key, hop.strip()))
+    if bad:
+        fail("EVIDENCE: " + "; ".join(bad))
+
+
 def main(obligations_file):
     obligations_file = os.path.abspath(obligations_file)
     src = open(obligations_file).read()
@@ -721,6 +805,18 @@ def main(obligations_file):
           % (len(ASSUMED_DRIVER), len(TCB)))
     print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
+    evidence_check(root)
+    proved = (["ENCODE %s %s" % (isa, o) for isa, c in covered.items() for o in effect if o in c]
+              + ["ENCODE-ENV %s %s" % (isa, o) for isa in covered for o in env_ops if o in PATCHED.get(isa, [])]
+              + ["MACHEV %s %s" % (isa, o) for isa in covered for o in EV_COVERED.get(isa, [])]
+              + ["FIELD %s" % f for f in PROVED_FIELDS])
+    stale_ev = sorted(k for k in EVIDENCE if not k.startswith("SPINE ") and k not in proved)
+    if stale_ev:
+        fail("EVIDENCE names rows that are not proved rows: %s" % ", ".join(stale_ev))
+    ev = lambda k: EVIDENCE.get(k, (None, None))
+    full = [k for k in proved if ev(k)[0] is not None and ev(k)[1] is not None]
+    print("PROVED ROWS witnessed and on-path (R10 / R11): %d / %d   (witnessed %d, on-path %d)"
+          % (len(full), len(proved), sum(ev(k)[0] is not None for k in proved), sum(ev(k)[1] is not None for k in proved)))
     print("(sub-goals, not counted: %d)" % len(sub))
     for label, n, kind in layers:
         print("  %3d  %-70s [%s]" % (n, label, kind))
@@ -747,6 +843,10 @@ def main(obligations_file):
         w, why = WEIGHTS.get(f[1], (1, ""))
         print("    %-18s %-24s weight %d%s%s" % (f[1], f[3], w, (" (" + why + ")") if why else "",
                                                 ("  LARGE: " + big) if big else ""))
+    print("  evidence (witnessed / on-path; 'no' = not shown):")
+    for k in [("SPINE %s" % f) for f in SPINE_FIELDS] + proved:
+        w, p_ = ev(k)
+        print("    %-34s witnessed: %-40s on-path: %s" % (k, w or "no", p_ or "no"))
     print("  BACKEND-COMPOSE premises:")
     for p in COMPOSE_PREMISES:
         print("    " + p)
