@@ -95,6 +95,7 @@ def primExt (_names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
   | some old => some (.reference old)
   | none =>
     match op with
+    | .TestArity n => some (.tupleArity n.val)
     | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
@@ -166,10 +167,44 @@ def termExt (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     return .throwException cls (operand entry reason) (.constant .nil)
   | _ => term f base entry (fun _ => none) control link
 
-/-- The row of a terminator at program point `_pc` (`LiftSsaExt.termBlock`). -/
+def selectKind : ssa.SwitchKind → SelectKind
+  | .Exact => .exact
+  | .TupleArity => .tupleArity
+
+def switchKey : ssa.SwitchKey → FullVal
+  | .Small n => .int n.val
+  | .Atom n => .atom n.val
+
+/-- Lower a select row at program point `pc` the way `LiftVertical.lowerBlock`
+does. A constant selector becomes an unconditional edge. An exact test with
+one key, edges without arguments, and one edge falling through to the next
+row becomes a guard. Any other select stays an extended row. -/
+def lowerSelect (kind : SelectKind) (value : Operand) (cases : List (FullVal × Edge))
+    (fallback : Edge) (pc : Nat) : Block :=
+  match value, kind, cases with
+  | .constant v, kind, cases =>
+    let e := selectDestination kind v cases fallback
+    .control (.condBr (.constant (.bool true)) e e)
+  | operand, .exact, [(key, yes)] =>
+    if yes.arguments = [] ∧ fallback.arguments = [] then
+      if yes.target = pc + 1 then
+        .prim ⟨.requireExact, [operand, .constant key], [], some fallback.target⟩
+      else if fallback.target = pc + 1 then
+        .prim ⟨.requireComparison .neExact [], [operand, .constant key], [], some yes.target⟩
+      else .ext (.select .exact operand [(key, yes)] fallback)
+    else .ext (.select .exact operand [(key, yes)] fallback)
+  | operand, kind, cases => .ext (.select kind operand cases fallback)
+
+/-- The row of a terminator at program point `pc` (`LiftSsaExt.termBlock`). -/
 def termBlockExt (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (control : ssa.SsaTerm) (link : Link) (_pc : Nat) : Option Block :=
-  (termExt f base entry control link).map .control
+    (control : ssa.SsaTerm) (link : Link) (pc : Nat) : Option Block :=
+  match control with
+  | .Switch value kind cases target args => do
+    let lowered ← cases.val.mapM fun c =>
+      (edge f base entry c.target c.args.val).map (switchKey c.key, ·)
+    let fallback ← edge f base entry target args.val
+    return lowerSelect (selectKind kind) (operand entry value) lowered fallback pc
+  | _ => (termExt f base entry control link).map .control
 
 /-- The edge a wait at the end of a block resumes along: the block's `Jump`. -/
 def resumeEdge (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
