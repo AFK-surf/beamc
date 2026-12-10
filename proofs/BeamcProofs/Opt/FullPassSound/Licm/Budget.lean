@@ -27,6 +27,9 @@ private abbrev divRem := primitiveHelper% divRem
 private abbrev mapGetMany := primitiveHelper% mapGetMany
 private abbrev mapPutMany := primitiveHelper% mapPutMany
 private abbrev evalIndependent := primitiveHelper% evalIndependent
+private abbrev floatArith := primitiveHelper% floatArith
+private abbrev consumeDecoded := primitiveHelper% consumeDecoded
+private abbrev bsGetFloatAt := primitiveHelper% bsGetFloatAt
 
 private theorem getCtx_budget (process : Process World) (budget : Nat) (arg : FullVal) :
     (primitiveHelper% getCtx) { process with reds := budget } arg =
@@ -89,6 +92,36 @@ private theorem mapPut_budget (process : Process World) (budget : Nat) (exactKey
       · exact mapPut_budget process budget exactKeys _ tail
 termination_by args.length
 
+private theorem floatArith_budget (process : Process World) (budget : Nat) (op : FloatOp)
+    (a b : UInt64) :
+    floatArith op { process with reds := budget } a b =
+      outcomeBudget budget (floatArith op process a b) := by
+  unfold floatArith
+  unfoldPrimitive floatArith
+  dsimp only
+  repeat' (first | rfl | split)
+
+private theorem consumeDecoded_budget (process : Process World) (budget : Nat) (ref : FullVal)
+    (decode : List Bool → Option (List FullVal × Nat)) :
+    consumeDecoded { process with reds := budget } ref decode =
+      outcomeBudget budget (consumeDecoded process ref decode) := by
+  unfold consumeDecoded
+  unfoldPrimitive consumeDecoded
+  rw [getCtx_budget]
+  repeat' (first | rfl | split)
+
+private theorem bsGetFloatAt_budget (process : Process World) (budget : Nat) (ref size : FullVal)
+    (unit : Nat) (endian : Endian) :
+    bsGetFloatAt { process with reds := budget } ref size unit endian =
+      outcomeBudget budget (bsGetFloatAt process ref size unit endian) := by
+  unfold bsGetFloatAt
+  unfoldPrimitive bsGetFloatAt
+  split
+  · split
+    · exact consumeDecoded_budget process budget ref _
+    · rfl
+  · rfl
+
 private theorem independent_budget (runtime : Runtime World) (process : Process World)
     (budget : Nat) (op : Prim) (args : List FullVal) :
     evalIndependent runtime { process with reds := budget } op args =
@@ -105,6 +138,9 @@ private theorem independent_budget (runtime : Runtime World) (process : Process 
     | apply mapGet_budget
     | apply mapPut_budget
     | apply consume_budget
+    | apply floatArith_budget
+    | apply consumeDecoded_budget
+    | apply bsGetFloatAt_budget
     | repeat' (first | rfl | split)
 
 /-- The primitive machine cannot observe the scheduler's remaining budget.

@@ -94,11 +94,11 @@ theorem compiles (table : ssa.atoms.AtomTable) (preparedPlan : lift_prepare beam
     obtain rfl := Option.some.inj pool.symm
     exact planned table names
 
-/-- In `all` mode the payload must be byte-aligned after the header and padding. -/
+/-- A size operand held in a register must be an integer: the atom `all`
+there is rejected (OTP 29.1.2; only a literal `all` reads the rest). -/
 theorem expected_all (bits : BitSlice) :
-    expected (.bitstring bits) (.atom 28) =
-      if 11 ≤ bits.bits.length ∧ (bits.bits.length - 11) % 8 = 0 then acceptedValue bits else rejectedValue := by
-  by_cases aligned : (bits.bits.length - 11) % 8 = 0 <;> simp [expected, payloadWidth, aligned]
+    expected (.bitstring bits) (.atom 28) = rejectedValue := by
+  simp [expected, payloadWidth, segmentWidth]
 
 /-- With an explicit legal byte count, the tail test requires the payload to
 end exactly at the packet boundary. -/
