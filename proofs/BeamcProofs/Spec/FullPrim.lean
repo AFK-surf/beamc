@@ -172,6 +172,17 @@ def TypeTest.check : TypeTest → List FullVal → Option Bool
     | .functionArity, _ => none
     | _, _ => some false
   | _, _ => none
+-- F-B: float group (OTP 29.1.2 `fadd`/`fsub`/`fmul`/`fdiv`).
+/-- Binary operations on float registers. -/
+inductive FloatOp where
+  | add | sub | mul | div
+  deriving Repr, DecidableEq
+
+def FloatOp.bin : FloatOp → beamc_core.mach.FloatBin
+  | .add => .Add
+  | .sub => .Sub
+  | .mul => .Mul
+  | .div => .Div
 
 /-- Primitive arguments are resolved before evaluation. The enclosing machine determines
 guard and exception control and binds the results. -/
@@ -240,6 +251,13 @@ inductive Prim where
   resets the receive cursor to the first message. Tracing and timer flags have
   no counterpart here. -/
   | recvTimeout
+  -- F-B: float group.
+  /-- `fmove` from an X/Y register or literal into a float register (`fload`). -/
+  | floatLoad
+  /-- IEEE binary64 arithmetic on float registers with OTP's finiteness check. -/
+  | floatArith (op : FloatOp)
+  /-- `fnegate`: flip the sign bit of a float register. -/
+  | floatNegate
   deriving Repr
 
 inductive PrimOutcome (World : Type) where
@@ -392,6 +410,25 @@ private def integerFloatBits (value : Int) : Option UInt64 :=
   else
     let bits := Sim.F64.rounded (Rat.ofInt value) false
     if Sim.F64.exponent bits < 2047 then some (UInt64.ofNat bits.toNat) else none
+
+/-- OTP 29.1.2 `FLOAT_OP` (`erts/emulator/beam/emu/float_instrs.tab`) and
+the JIT `emit_float_instr` + `check_float_error`
+(`erts/emulator/beam/jit/x86/instr_float.cpp`): compute the IEEE binary64
+result with round-to-nearest, ties-to-even, then raise `badarith` unless it
+is finite. Float registers hold only finite values, so division by a zero
+divisor (an infinite or NaN quotient) also raises `badarith`. -/
+private def floatArith (op : FloatOp) (process : Process World) (a b : UInt64) :
+    PrimOutcome World :=
+  let x : BitVec 64 := BitVec.ofNat 64 a.toNat
+  let y : BitVec 64 := BitVec.ofNat 64 b.toNat
+  if Sim.F64.exponent x < 2047 ∧ Sim.F64.exponent y < 2047 then
+    if op = .div ∧ Sim.F64.decoded y = 0 then
+      .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+    else
+      let r := Sim.F64.binWord op.bin x y
+      if Sim.F64.exponent r < 2047 then .values [.f64 (UInt64.ofNat r.toNat)] process
+      else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+  else .malformed
 
 @[simp] private def evalIndependent (runtime : Runtime World) (process : Process World) :
     Prim → List FullVal → PrimOutcome World
@@ -560,6 +597,12 @@ private def integerFloatBits (value : Int) : Option UInt64 :=
     | none => .malformed
   | .nilFill count, [] => .values (List.replicate count .nil) process
   | .recvTimeout, [] => .values [] { process with mailbox := process.mailbox.reset }
+  -- F-B: float group. `fload` reads the double of a float term; the loader
+  -- relies on `beam_validator` for the operand type, so other terms are stuck.
+  | .floatLoad, [.floatBits bits] => .values [.f64 bits] process
+  | .floatArith op, [.f64 a, .f64 b] => floatArith op process a b
+  -- `i_fnegate` cannot fail: negating a finite double is finite.
+  | .floatNegate, [.f64 a] => .values [.f64 (a ^^^ 0x8000000000000000)] process
   | _, _ => .malformed
 
 /-- Module identity is observable only to caller-sensitive BIF dispatch and
@@ -789,6 +832,16 @@ private theorem mapPutMany_heap_mono (exactOnly : Bool) (proc : Process World)
     · exact mapPutMany_heap_mono exactOnly proc _ tail
   termination_by args.length
 
+private theorem floatArith_heap_mono (op : FloatOp) (proc : Process World) (a b : UInt64) :
+    outcomeHeapMono proc.heap.size (floatArith op proc a b) := by
+  unfold floatArith
+  dsimp only
+  split
+  · split
+    · simp [outcomeHeapMono]
+    · split <;> simp [outcomeHeapMono]
+  · trivial
+
 private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (proc : Process World)
     (op : Prim) (args : List FullVal) :
     outcomeHeapMono proc.heap.size (evalIndependent runtime proc op args) := by
@@ -802,6 +855,7 @@ private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (pro
     | exact divRem_heap_mono _ _ proc _
     | exact mapGetMany_heap_mono _ proc _
     | exact mapPutMany_heap_mono _ proc _ _
+    | exact floatArith_heap_mono _ proc _ _
     | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp [outcomeHeapMono])
 
 /-- Every `Prim.eval` outcome preserves or grows `process.heap.size`. -/
