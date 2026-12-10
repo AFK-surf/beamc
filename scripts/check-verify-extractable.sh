@@ -77,7 +77,7 @@ fi
 export PATH="$BIN:$HOME/.cargo/bin:$PATH"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-args=(--start-from crate::encode::verify::verify_encoded)
+args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
 for p in "${OPAQUE[@]}"; do args+=(--opaque "$p"); done
 
 ( cd "$ROOT/crates/beamc-core" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \

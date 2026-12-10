@@ -144,10 +144,17 @@ fn beam_bytes(raw: &[u8]) -> Result<Cow<'_, [u8]>, CompileError> {
 
 /// Serialize a compiled program in the target's native relocatable object format.
 pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
-    match p.target {
+    let obj = match p.target {
         Target::LinuxX86_64 | Target::LinuxAArch64 => obj_elf::write_elf(p),
         Target::MacOSAArch64 => obj_macho::write_macho(p),
+    }?;
+    // With `verify_encoded` on, the tables the runtime reads from the written object (after
+    // `obj_stackmap` / `obj_pcln` repacked them) must decode to the validated ones (V1.7d).
+    if pipeline::verify_encoded_enabled() {
+        beamc_core::encode::verify::objtab::verify_object_tables(p, &obj)
+            .map_err(|e| format!("[{}] {}", e.stage, e.message))?;
     }
+    Ok(obj)
 }
 
 fn standalone_metadata_compression(standalone: bool) -> flate2::Compression {

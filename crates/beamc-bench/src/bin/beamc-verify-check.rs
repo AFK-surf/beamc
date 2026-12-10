@@ -423,6 +423,7 @@ fn main() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut files: Vec<PathBuf> = Vec::new();
     let mut each = false;
+    let mut distinct = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -430,6 +431,7 @@ fn main() {
             "--mutations" => mutations = args.next().expect("n").parse().expect("n"),
             "--seed" => seed = args.next().expect("seed").parse().expect("seed"),
             "--each" => each = true,
+            "--distinct" => distinct = true,
             _ => {
                 let p = PathBuf::from(&a);
                 if p.is_dir() {
@@ -475,6 +477,32 @@ fn main() {
         let back = t_back.elapsed().as_secs_f64();
         let t0 = Instant::now();
         let (out, wit) = encode_program_witness(&mach, target).expect("encode");
+        if distinct {
+            // Dedup potential of re-emission: distinct (step kind, op group) keys over all
+            // steps. The emitter state is ignored, so this is an upper bound on the hit rate.
+            let mut keys: std::collections::HashSet<String> = Default::default();
+            let mut op_keys: std::collections::HashSet<String> = Default::default();
+            let (mut steps, mut op_steps) = (0usize, 0usize);
+            for (fi, fs) in wit.steps.iter().enumerate() {
+                let f = &mach.functions[fi];
+                for st in fs {
+                    let ops = &f.ops[st.first as usize..(st.first + st.count) as usize];
+                    let k = format!("{}{:?}", st.kind, ops);
+                    steps += 1;
+                    if st.kind == 0 {
+                        op_steps += 1;
+                        op_keys.insert(k.clone());
+                    }
+                    keys.insert(k);
+                }
+            }
+            println!(
+                "{}: distinct step keys {} of {} steps ({:.1}% repeats); op steps {} of {} ({:.1}% repeats)",
+                label(target), keys.len(), steps, 100.0 * (1.0 - keys.len() as f64 / steps.max(1) as f64),
+                op_keys.len(), op_steps, 100.0 * (1.0 - op_keys.len() as f64 / op_steps.max(1) as f64)
+            );
+            continue;
+        }
         let t_enc = t0.elapsed();
         let t1 = Instant::now();
         let res = verify_encoded_coverage(&mach, &out, &wit);
@@ -637,6 +665,33 @@ mod tests {
             assert!(rb.mach_escapes.is_empty(), "{}: Mach mutations accepted: {:?}", label(target), rb.mach_escapes);
             assert!(rb.witness_panics.is_empty(), "{}: witness mutations panicked: {:?}", label(target), rb.witness_panics);
             assert!(rb.malformed_panics.is_empty(), "{}: malformed outputs panicked: {:?}", label(target), rb.malformed_panics);
+            // REDS-SITE: every reported site is a `reds_left -= cost` instruction at that address.
+            let sites = beamc_core::encode::verify::verify_encoded_sites(&mach, &out, &wit).expect("sites");
+            assert!(!sites.is_empty(), "{}: no reduction-check sites", label(target));
+            let reds = if target == Target::LinuxX86_64 { beamc_core::mach::X86_REGS.reds } else { beamc_core::mach::A64_REGS.reds };
+            let pattern = mach
+                .functions
+                .iter()
+                .flat_map(|f| f.ops.windows(2))
+                .filter(|w| {
+                    matches!(w[0], MachOp::AluRI { op: beamc_core::mach::AluOp::Sub, dst, imm } if dst == reds && imm > 0)
+                        && matches!(w[1], MachOp::Jcc { cond: beamc_core::mach::Cond::Le, .. })
+                })
+                .count();
+            assert_eq!(sites.len(), pattern, "{}: every reduction check must be a reported site", label(target));
+            for &(at, cost) in &sites {
+                let b = &out.text[at as usize..];
+                let ok = if target == Target::LinuxX86_64 {
+                    // sub r14, imm8 / imm32 (REX.WB 83 /5 ib or 81 /5 id).
+                    (b[..3] == [0x49, 0x83, 0xEE] && u32::from(b[3]) == cost)
+                        || (b[..3] == [0x49, 0x81, 0xEE] && u32::from_le_bytes(b[3..7].try_into().unwrap()) == cost)
+                } else {
+                    // sub / subs x27, x27, #cost (subs when fused with its b.le).
+                    let w = u32::from_le_bytes(b[..4].try_into().unwrap());
+                    w & 0xDFC0_03FF == 0xD100_037B && (w >> 10) & 0xFFF == cost
+                };
+                assert!(ok, "{}: site {at:#x} (cost {cost}) is not a reductions decrement", label(target));
+            }
             assert!(rb.alloc_ratio <= 4.0, "{}: allocation on malformed input {:.1}x the valid one", label(target), rb.alloc_ratio);
         }
     }

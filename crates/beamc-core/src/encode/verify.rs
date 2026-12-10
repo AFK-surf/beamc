@@ -40,6 +40,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 mod a64;
+pub mod inflate;
+pub mod objfile;
+pub mod objtab;
 mod lits;
 mod meta;
 
@@ -333,6 +336,8 @@ struct Walk {
     prim_base: usize,
     /// AArch64: `(end of the last step, end of the function)` regions holding pool bodies.
     tails: Vec<(u32, u32)>,
+    /// Reduction-check sites found by the walk: `(address of the `reds_left -= cost` op, cost)`.
+    reds: Vec<(u32, u32)>,
     /// Shared stubs already checked: an open-addressing table of `(t + 1, key index)` slots
     /// (a power-of-two length, at most half full) over `stub_keys`.
     stub_at: Vec<(u32, u32)>,
@@ -1527,6 +1532,10 @@ fn x86_step(
     let cur_at = c.cur;
     let at = sel_u32(outlined, stub_at, cur_at);
     bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
+    let cost = reds_cost(f, s, crate::mach::X86_REGS.reds);
+    if cost != 0 {
+        w.reds.push((at, cost));
+    }
     let is_branch = (s.kind == STEP_OP) & op_is_branch(&f.ops[s.first as usize]);
     let len = match ex {
         None => {
@@ -1635,6 +1644,66 @@ pub fn verify_encoded_coverage(
         fi += 1;
     }
     verify_prepared(prog, out, w, &pre)
+}
+
+/// `verify_encoded`, returning the reduction-check sites of the validated layout
+/// (`REDS-SITE`): `(address, cost)` sorted by address.
+#[allow(clippy::vec_init_then_push)]
+pub fn verify_encoded_sites(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<Vec<(u32, u32)>, CompileError> {
+    let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        pre.push(prepare_function(prog, w, out.target, fi)?);
+        fi += 1;
+    }
+    let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
+    let mut chunks = Vec::with_capacity(1);
+    chunks.push(chunk);
+    match finish_walk_sites(prog, out, w, chunks) {
+        Ok((_, _, reds)) => Ok(reds),
+        Err(e) => Err(e),
+    }
+}
+
+/// Sites sorted by address (stable merge sort of the walk order by address).
+fn sort_sites(v: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut keys: Vec<u64> = Vec::with_capacity(v.len());
+    let mut i = 0;
+    while i < v.len() {
+        keys.push(u64::from(v[i].0));
+        i += 1;
+    }
+    let order = meta::sort_idx(&keys);
+    let mut out: Vec<(u32, u32)> = Vec::with_capacity(v.len());
+    i = 0;
+    while i < order.len() {
+        out.push(v[order[i] as usize]);
+        i += 1;
+    }
+    out
+}
+
+/// The cost of a reduction check starting at step `s` of `f` (`reds_left -= cost` on the
+/// pinned reductions register, then `jle` to the yield path), or 0.
+fn reds_cost(f: &PhysMachFunction, s: &Step, reds: u8) -> u32 {
+    let k = s.first as usize;
+    if k + 1 >= f.ops.len() {
+        return 0;
+    }
+    match (&f.ops[k], &f.ops[k + 1]) {
+        (MachOp::AluRI { op: crate::mach::AluOp::Sub, dst, imm }, MachOp::Jcc { cond: crate::mach::Cond::Le, .. }) => {
+            if *dst == reds && *imm > 0 {
+                *imm as u32
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
 }
 
 /// Re-emitted expectations of one function (see `prepare_function`).
@@ -1757,6 +1826,7 @@ pub fn walk_chunk(
         prim_rows,
         prim_base,
         tails: Vec::new(),
+        reds: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -1803,6 +1873,24 @@ pub fn finish_walk(
     wit: &super::EncodeWitness,
     chunks: Vec<WalkChunk>,
 ) -> Result<([u64; STATS], Vec<u8>), CompileError> {
+    match finish_walk_sites(prog, out, wit, chunks) {
+        Ok((stats, cov, _)) => Ok((stats, cov)),
+        Err(e) => Err(e),
+    }
+}
+
+/// A checked walk: statistics, per-byte coverage and the reduction-check sites.
+pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>);
+
+/// `finish_walk`, also returning the reduction-check sites of the validated layout
+/// (`REDS-SITE`): `(address, cost)` of every `reds_left -= cost` op followed by its
+/// `jle yield` branch, sorted by address.
+pub fn finish_walk_sites(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    wit: &super::EncodeWitness,
+    chunks: Vec<WalkChunk>,
+) -> Result<Checked, CompileError> {
     let n = prog.functions.len();
     let prims = &wit.prims;
     let is_a64 = out.target != crate::Target::LinuxX86_64;
@@ -1842,7 +1930,8 @@ pub fn finish_walk(
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
-    Ok((w.stats, w.cov))
+    let reds = sort_sites(&w.reds);
+    Ok((w.stats, w.cov, reds))
 }
 
 fn mark_range(seen: &mut [bool], lo: usize, hi: usize) -> bool {
@@ -1901,6 +1990,7 @@ fn empty_walk() -> Walk {
         prim_rows: 0,
         prim_base: 0,
         tails: Vec::new(),
+        reds: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -1932,6 +2022,7 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     a.pend.branches.extend_from_slice(&b.pend.branches);
     a.pend.tables.extend_from_slice(&b.pend.tables);
     a.tails.extend_from_slice(&b.tails);
+    a.reds.extend_from_slice(&b.reds);
     i = 0;
     while i < STATS {
         a.stats[i] += b.stats[i];

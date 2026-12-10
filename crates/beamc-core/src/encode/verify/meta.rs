@@ -87,7 +87,7 @@ fn is_sorted_u64(v: &[u64]) -> bool {
 }
 
 /// Stable order of `keys` (bottom-up merge sort over indices; identity when already sorted).
-fn sort_idx(keys: &[u64]) -> Vec<u32> {
+pub(super) fn sort_idx(keys: &[u64]) -> Vec<u32> {
     let n = keys.len();
     let mut a: Vec<u32> = Vec::with_capacity(n);
     let mut i = 0;

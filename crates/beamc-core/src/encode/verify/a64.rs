@@ -887,6 +887,10 @@ fn a64_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode
     let cur_at = c.cur;
     let at = super::sel_u32(outlined, stub_at, cur_at);
     bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
+    let cost = super::reds_cost(f, s, crate::mach::A64_REGS.reds);
+    if cost != 0 {
+        w.reds.push((at, cost));
+    }
     let ex = match pre {
         Some(e) => e,
         None => return Err(verr("aarch64: step without expectation")),

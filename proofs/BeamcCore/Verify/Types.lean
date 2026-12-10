@@ -26,6 +26,39 @@ namespace BeamcCore.Verify
 
 open beamc_core BeamcCore.Opt BeamcCore.LowerRt BeamcCore.Mach
 
+/-- [beamc_core::abi_names::desc_mode::DescMode]
+    Source: 'crates/beamc-core/src/abi_names/desc_mode.rs'
+    Visibility: public -/
+structure abi_names.desc_mode.DescMode where
+  delta_pcln : Bool
+  compact_stack_maps : Bool
+  compact_metadata : Bool
+  packed_startup : Bool
+  paged_pcln : Bool
+
+/-- [beamc_core::abi_names::desc_mode::PclnForm]
+    Source: 'crates/beamc-core/src/abi_names/desc_mode.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive abi_names.desc_mode.PclnForm where
+| Packed : Bool → abi_names.desc_mode.PclnForm
+| Compact : Bool → abi_names.desc_mode.PclnForm
+| Flat : abi_names.desc_mode.PclnForm
+
+/-- [beamc_core::abi_names::tables::StackMapDescriptor]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 160:0-164:2
+    Visibility: public -/
+structure abi_names.tables.StackMapDescriptor where
+  first_root : Std.U32
+  frame_size : Std.U16
+  root_count : Std.U16
+
+/-- [beamc_core::abi_names::tables::CompactStackMapDescriptor]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 204:0-206:2
+    Visibility: public -/
+structure abi_names.tables.CompactStackMapDescriptor where
+  bits : Std.U32
+
 /-- [beamc_core::abi_names::tables::PrimTableEntry]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 509:0-514:2
     Visibility: public -/
@@ -199,6 +232,7 @@ structure encode.verify.Walk where
   prim_rows : Std.U32
   prim_base : Std.Usize
   tails : alloc.vec.Vec (Std.U32 × Std.U32)
+  reds : alloc.vec.Vec (Std.U32 × Std.U32)
   stub_at : alloc.vec.Vec (Std.U32 × Std.U32)
   stub_keys : alloc.vec.Vec (String × Std.I64)
   stats : Array Std.U64 32#usize
@@ -234,6 +268,19 @@ structure encode.verify.Entries where
   wrappers : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32)
   xentries : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32)
   xret : (Std.U32 × Std.U32)
+
+/-- [beamc_core::encode::verify::inflate::Bits]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+structure encode.verify.inflate.Bits where
+  pos : Std.Usize
+  ok : Bool
+  window : Std.Usize
+
+/-- [beamc_core::encode::verify::inflate::Huffman]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+structure encode.verify.inflate.Huffman where
+  count : alloc.vec.Vec Std.U16
+  symbol : alloc.vec.Vec Std.U16
 
 /-- [beamc_core::encode::verify::lits::Place]
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -302,6 +349,83 @@ structure encode.verify.meta.LnLayout where
   funs : Std.Usize
   nmods : Std.Usize
   mods : Std.Usize
+
+/-- [beamc_core::encode::verify::objfile::Located]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs'
+    Visibility: public -/
+structure encode.verify.objfile.Located where
+  «section» : alloc.vec.Vec Std.U8
+  offset : Std.Usize
+
+/-- [beamc_core::encode::verify::objfile::Find]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive encode.verify.objfile.Find where
+| Absent : encode.verify.objfile.Find
+| Found : encode.verify.objfile.Located → encode.verify.objfile.Find
+| Malformed : encode.verify.objfile.Find
+
+/-- [beamc_core::encode::verify::objfile::MachSection]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+structure encode.verify.objfile.MachSection where
+  addr : Std.Usize
+  size : Std.Usize
+  off : Std.Usize
+  kind : Std.Usize
+
+/-- [beamc_core::encode::verify::objfile::ElfHits]
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+structure encode.verify.objfile.ElfHits where
+  globals : Std.Usize
+  others : Std.Usize
+  shndx : Std.Usize
+  value : Std.Usize
+
+/-- [beamc_core::encode::verify::objtab::Row]
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+structure encode.verify.objtab.Row where
+  pc : Std.U32
+  frame_size : Std.U16
+  roots : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)
+
+/-- [beamc_core::encode::verify::objtab::Packed]
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+structure encode.verify.objtab.Packed where
+  pages : Std.Usize
+  page_count : Std.Usize
+  blocks : Std.Usize
+  block_count : Std.Usize
+  stream : alloc.vec.Vec Std.U8
+  spans : alloc.vec.Vec (Std.Usize × Std.Usize)
+  pc_scale : Std.U32
+  max_rows : Std.Usize
+
+/-- [beamc_core::encode::verify::objtab::Compact]
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+structure encode.verify.objtab.Compact where
+  descs : Std.Usize
+  desc_count : Std.Usize
+  overflow : Std.Usize
+  overflow_count : Std.Usize
+  wide : Std.Usize
+  wide_count : Std.Usize
+  scaled : Std.Usize
+  scaled_count : Std.Usize
+  frame_scale : Std.U16
+  v2 : Bool
+
+/-- [beamc_core::encode::verify::objtab::PackedLines]
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+structure encode.verify.objtab.PackedLines where
+  arrays : alloc.vec.Vec Std.U8
+  modules : alloc.vec.Vec Std.U8
+  owners : alloc.vec.Vec (Std.U32 × Std.U32)
+  count : Std.U32
+  pages : Std.U32
+  functions : Std.U32
+  parents : Std.U32
 
 /-- [beamc_core::encode::verify::Field]
     Source: 'crates/beamc-core/src/encode/verify.rs' -/

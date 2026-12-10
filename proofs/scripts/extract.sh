@@ -542,7 +542,7 @@ extract_mach() {
 extract_verify() {
   local raw="$WORK/out-verify" llbc="$WORK/verify.llbc" log="$WORK/verify.log"
   local generated="$WORK/verify" dst="$HERE/BeamcCore/Verify" item
-  local -a args=(--start-from crate::encode::verify::verify_encoded)
+  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
   while IFS= read -r item; do args+=(--opaque "$item"); done < <(
     awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
       "$REPO/scripts/check-verify-extractable.sh")
