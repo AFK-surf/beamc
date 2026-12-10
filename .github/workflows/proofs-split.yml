@@ -1,0 +1,21 @@
+name: Proofs split
+
+# Static check only (Python, no Lean / lake: Lean never runs in CI). The default target
+# `lake build BeamcProofs` is the import closure of `BeamcProofs.Top`; every other module is in
+# the generated `BeamcProofsExtra`. The two are disjoint and cover every module.
+on:
+  push:
+    branches: [main]
+    paths: ['proofs/**']
+  pull_request:
+    paths: ['proofs/**']
+  workflow_dispatch:
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Default library = closure of BeamcProofs.Top, BeamcProofsExtra = the rest
+        run: python3 proofs/scripts/split-roots.py --check

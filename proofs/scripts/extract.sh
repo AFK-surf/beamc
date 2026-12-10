@@ -71,7 +71,8 @@ slice_dir() {
   esac
 }
 
-# Lean namespace of a slice. Slices are imported together by `BeamcProofs.lean`, so two
+# Lean namespace of a slice. Slices are imported together by the health-check build
+# (`BeamcProofs` + `BeamcProofsExtra`), so two
 # slices must not translate the same Rust type (Aeneas' generated instance names are global).
 slice_ns() {
   case "$1" in
