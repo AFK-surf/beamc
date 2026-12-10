@@ -238,7 +238,6 @@ KNOWN_TSV = "SpecFuzz/corpus/known.tsv"
 # Classes found by a differential whose known file has not landed yet (one row each, by hand; a
 # row moves to its file's mechanical count when the file lands).
 SPEC_OTP_PENDING = [
-    ("selective receive: after 0 never polls the world (spec, Front C)", "module level (SF, LiftGuard.projectSource / sourceStep): selective receive - a message the process sent itself is not seen by receive ... after 0, since FullMachine.waitTimeout does not call runtime.wait for a zero timeout (84 cases once F-A's timeout opcode runs them; spec error, Front C)"),
 ]
 # Outside the theorem: compiler output not in Image (owner open).
 IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites and the export entries (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
