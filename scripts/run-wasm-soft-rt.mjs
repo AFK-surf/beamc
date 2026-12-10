@@ -168,9 +168,8 @@ if (mode === "bulk" || mode === "oom") {
   assert(stats.size > 0);
   console.log(JSON.stringify({ mode, initialBytes, peak }));
 } else if (mode === "recv_timers") {
-  // Steps must not get slower as receive ... after waits that ended accumulate: the mean step
-  // of recv_late, after 100,000 such waits, is at most twice that of recv_early (plus 50 us,
-  // for steps of a few microseconds).
+  // Recorded only: that ended waits leave no timer behind is checked by the guest
+  // (timer_wheel_len and stale_recv_timers), not by step times.
   const mean = group => {
     const { samples } = stats.get(group);
     assert(samples.length >= 50, `${group} ran in ${samples.length} steps`);
@@ -179,9 +178,9 @@ if (mode === "bulk" || mode === "oom") {
   const [early, late] = [mean("recv_early"), mean("recv_late")];
   console.log(JSON.stringify({ mode, earlyStepMs: Number(early.toFixed(4)), lateStepMs: Number(late.toFixed(4)),
     steps: [stats.get("recv_early").samples.length, stats.get("recv_late").samples.length], initialBytes, peak }));
-  assert(late <= 2 * early + 0.05, `recv_late steps took ${late.toFixed(4)} ms, recv_early ${early.toFixed(4)} ms`);
 } else if (mode === "live_timers") {
-  // With 10^5 timers pending a step costs at most twice what it does with 10^3 (plus 50 us).
+  // Recorded only: that the next deadline costs the same with 10^3 and 10^5 live timers is
+  // checked by a unit test of the wheel (scheduler.rs), not by step times.
   const mean = group => {
     const { samples } = stats.get(group);
     assert(samples.length >= 50, `${group} ran in ${samples.length} steps`);
@@ -189,7 +188,6 @@ if (mode === "bulk" || mode === "oom") {
   };
   const levels = ["live_1000", "live_10000", "live_100000"].map(mean);
   console.log(JSON.stringify({ mode, stepMs: levels.map(ms => Number(ms.toFixed(4))), initialBytes, peak }));
-  assert(levels[2] <= 2 * levels[0] + 0.05, `steps took ${levels[2].toFixed(4)} ms with 10^5 timers, ${levels[0].toFixed(4)} ms with 10^3`);
 } else if (mode === "frozen") {
   assert(more > 0);
   assert.equal(frozenWaits, 4);
