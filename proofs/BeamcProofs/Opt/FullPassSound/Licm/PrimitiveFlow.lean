@@ -37,7 +37,7 @@ theorem RoundActivation.take_primitive {insertion : LinkedInsertion linked}
       RoundStep insertion runtime old new) :
     RoundStep insertion runtime old new := by
   let sampled := withBudget new old.process.reds
-  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   have paired := match_primitive runtime old sampled body move same.moduleAtom same.process valid
     (same.empty_handlers valid) reads
   have sourceStep : FullSsa.step runtime source old = execPrim runtime old body := by
@@ -92,7 +92,7 @@ theorem RoundActivation.primitive_step {insertion : LinkedInsertion linked}
     (atSource : (source.blocks old.currentModule)[old.frame.point.pc]? = some (.prim body)) :
     RoundStep insertion runtime old new := by
   have valid := empty_reference_handlers linked.lowerSource oldReached
-  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   have success : (old.frame.point.pc + 1, body.replacements) ∈ referenceSuccessors old.frame.point.pc (.prim body) :=
     List.mem_cons_self
   by_cases selected : active.start = selectedEntry linked

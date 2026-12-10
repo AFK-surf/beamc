@@ -31,12 +31,6 @@ inductive ExportInvocation (runtime : Runtime World) (exports : Exports)
       returnValues { before with process } [value] = .next trace after →
       ExportInvocation runtime exports before modAtom funAtom args mode after
 
-/-- An entered call carries no trace. -/
-theorem enterCall_next_nil {s after : State World} {point : Point} {args : List FullVal}
-    {mode : CallMode} {trace : Trace} (run : enterCall s point args mode = .next trace after) :
-    enterCall s point args mode = .next [] after := by
-  cases mode <;> simp_all [enterCall]
-
 /-- Without handlers, an invocation of the step classification (`FullSsa.Steps.Invocation`) does
 not raise. -/
 theorem ExportInvocation.of_steps {runtime : Runtime World} {exports : Exports} {before after : State World}
@@ -45,7 +39,7 @@ theorem ExportInvocation.of_steps {runtime : Runtime World} {exports : Exports} 
     (invoked : FullSsa.Steps.Invocation runtime exports before modAtom funAtom args mode after) :
     ExportInvocation runtime exports before modAtom funAtom args mode after := by
   cases invoked with
-  | enter resolved run => exact .enter resolved (enterCall_next_nil run)
+  | enter resolved run => exact .enter resolved (FullSsa.Steps.enterCall_next_nil run)
   | write resolved called slot =>
     exact .write resolved called (by rcases slot with rfl | rfl <;> rfl)
   | tail resolved called tail run => exact .tail resolved called tail run
@@ -105,7 +99,7 @@ theorem ClosureInvocation.of_steps {runtime : Runtime World} {exports : Exports}
     ClosureInvocation runtime exports funs before closure args mode after := by
   cases invoked with
   | localFunction shape count found signature run =>
-    exact .localFunction shape count found signature (enterCall_next_nil run)
+    exact .localFunction shape count found signature (FullSsa.Steps.enterCall_next_nil run)
   | exported shape invoked => exact .exported shape (.of_steps handlers invoked)
   | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 

@@ -436,7 +436,7 @@ private theorem fixtureSource_progress {before after : State (Fin 4)} {trace : T
     | have move := fixtureSend_progress (dest := 9) (out := 10)
         (by omega) (.inr rfl) (by decide) full sameStack
       exact ⟨move.1.le, fun _ => move.2⟩
-    | simp [ssaLocalPoint, source_blocks, reference, atModule, atPc, instructions, ssaLocalBlock] at localAt
+    | simp [ssaLocalPoint, source_blocks, reference, atModule, atPc, instructions, ssaLocalBlock, Spec.FullSsa.Block.isLocal] at localAt
   all_goals
     first
     | have here : before.frame.point.pc = 4 := atPc

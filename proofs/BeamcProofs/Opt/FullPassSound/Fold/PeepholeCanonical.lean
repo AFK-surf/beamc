@@ -822,7 +822,7 @@ theorem PairedPeephole.replay_branch
   obtain ⟨blockTerm, loaded, translated⟩ := linked.original.terminator_at rowAt
   have read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control (.condBr condition yes no)) := by
     rw [moduleAt, pc, loaded, Option.some.inj (translated.symm.trans lowered)]
-  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   refine matched.mapBoth ?_ ?_
   · intro trace after next ran ranTarget agreed _
     obtain ⟨writes, arm, sourceWrites, targetWrites, sourceStack, moduleSame, targetStack, targetEdge⟩ := effects ran ranTarget
@@ -881,7 +881,7 @@ theorem PairedPeephole.replay_branch
     exact (slot_injective _ exactSlot) ▸ (Gvn.collect_defs_layout (Gvn.verifier_definition_nodes_fit numbered codeFit) collected).2
       param (List.mem_flatMap.mpr ⟨targetBlock, List.mem_of_getElem? targetAt, List.mem_append_left _ appears⟩)
   · intro trace after next blocked _ _
-    exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
+    exact (Licm.reference_step_unblocked linked.sourceTranslation blocked).elim
 
 /-- Writes to hidden fresh slots preserve both the active register relation
 and the linked caller stack. Keep the PC anchored at the chunk start
@@ -965,7 +965,7 @@ theorem PairedPeephole.replay_retained_at_end
   obtain ⟨body, loaded, translated⟩ := linked.original.instruction_at rowAt instructionAt
   have read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim primitive) := by
     rw [moduleAt, pc, loaded, Option.some.inj (translated.symm.trans lowered)]
-  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   have nonempty : cursor.output ≠ after.output := by
     intro same
     have lengths := congrArg List.length (same ▸ written)
@@ -1044,7 +1044,7 @@ theorem PairedPeephole.replay_retained_at_end
     exact (slot_injective _ exactSlot) ▸ Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? rowAt)
       (List.mem_of_getElem? instructionAt) actual defines
   · intro trace after next blocked _ _
-    exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
+    exact (Licm.reference_step_unblocked linked.sourceTranslation blocked).elim
 
 /-- A retained primitive with one emitted instruction uses the verified
 source destinations on success and writes nothing on its failure edge. -/
@@ -1189,7 +1189,7 @@ theorem PairedPeephole.erase_primitive
   change step runtime source before = .next [] after at takes
   have localStep : ssaLocalStep runtime source before = .next [] after := by
     apply scopedStep_next.mpr
-    exact ⟨takes, by simp [ssaLocalPoint, loaded, ssaLocalBlock], rfl, rfl⟩
+    exact ⟨takes, by simp [ssaLocalPoint, loaded, ssaLocalBlock, Spec.FullSsa.Block.isLocal], rfl, rfl⟩
   refine ⟨after, takes, rfl, rfl, PairedPeephole.take_local active reachable callers localStep rfl agreement ?_ registers.2⟩
   intro _
   have nextPc : after.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + (column + 1) := by
@@ -1283,7 +1283,7 @@ theorem PairedPeephole.replay_reductions
   obtain ⟨sameTrace, agreement⟩ := nextAgreement matched
   have localStep : ssaLocalStep runtime source before = .next charged.1 after := by
     apply scopedStep_next.mpr
-    exact ⟨ran, by simp [ssaLocalPoint, atSource, ssaLocalBlock], rfl, rfl⟩
+    exact ⟨ran, by simp [ssaLocalPoint, atSource, ssaLocalBlock, Spec.FullSsa.Block.isLocal], rfl, rfl⟩
   refine ⟨charged.1, after, next, ran, sameTrace.symm ▸ ranTarget,
     PairedPeephole.take_local active reachable callers localStep rfl agreement ?_ ?_⟩
   swap

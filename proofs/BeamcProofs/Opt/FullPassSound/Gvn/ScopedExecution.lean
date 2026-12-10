@@ -271,7 +271,7 @@ theorem selected_duplicate_step {input optimized : ssa.SsaProgram}
       (slot code.entry.params.val actual) (slot code.entry.params.val representative) :=
     ⟨fetched, eligible, writes, available, notKept, deletedSlot_eq_true _ dropped⟩
   refine ⟨after, site.execute.1, ?_, rfl, rfl, rfl, rfl, site.execute.2⟩
-  exact scopedStep_next.mpr ⟨site.execute.1, by simp [ssaLocalPoint, fetched, ssaLocalBlock], rfl, rfl⟩
+  exact scopedStep_next.mpr ⟨site.execute.1, by simp [ssaLocalPoint, fetched, ssaLocalBlock, Spec.FullSsa.Block.isLocal], rfl, rfl⟩
 
 private theorem selected_operand_live {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32} (run : GvnExecution input optimized fi removed)

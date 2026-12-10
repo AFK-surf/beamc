@@ -198,7 +198,7 @@ private theorem threadForwardBranches_localPoint (program : Program) (state : St
     | none => simp only [Option.map_some, lowered, Option.elim]
     | some destination =>
       obtain ⟨_, rfl, _, _, _⟩ := threadDestination_sound lowered
-      simp only [Option.map_some, lowered, Option.elim, Option.any_some, ssaLocalBlock]
+      simp only [Option.map_some, lowered, Option.elim, Option.any_some, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
 
 /-- Replaying a threaded local branch stays within the current activation.
 The scheduler scope is preserved even for the skipped intermediate point. -/

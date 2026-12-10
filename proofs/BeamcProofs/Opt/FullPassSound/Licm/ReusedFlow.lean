@@ -131,7 +131,7 @@ theorem ReusedPreheader.advance {insertion : LinkedInsertion linked} (reused : R
     have takes : ssaLocalStep runtime source old = .next trace oldAfter := by
       apply scopedStep_next.mpr
       refine ⟨sourceExec, ?_, oldStack.symm, ?_⟩
-      · simp [ssaLocalPoint, sourceAt, ssaLocalBlock]
+      · simp [ssaLocalPoint, sourceAt, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
       · exact (congrArg (fun f : Frame => f.point.modAtom) oldFrame).symm
     have matched : RegistersAgree (insertion.maskAt active.start) old.frame.regs inserted.frame.regs := by
       intro physical visible

@@ -99,6 +99,6 @@ theorem installed_execution_reachable {external : Exports} {state : State World}
   | next beforeReached taken ih =>
     obtain ⟨running⟩ := ih
     exact running.step built closed indexed installed (checks running.active) beforeReached taken
-  | blocked beforeReached taken _ => exact (Licm.reference_step_unblocked built beforeReached taken).elim
+  | blocked _ taken _ => exact (Licm.reference_step_unblocked built taken).elim
 
 end BeamcProofs.Opt.FullPassSound.Fold

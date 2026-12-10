@@ -1728,8 +1728,8 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
       exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
     · have finish := peephole_matched_done (replay.primitive_matches ready reached primitive) done
       exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
-  · intro t s t' trace ready after
-    exact (Licm.reference_step_unblocked linked.targetTranslation ready.1 after).elim
+  · intro t s t' trace _ after
+    exact (Licm.reference_step_unblocked linked.targetTranslation after).elim
 
 /-- Package the replay for the exact linked production result. -/
 theorem LinkedPeephole.soundUnder

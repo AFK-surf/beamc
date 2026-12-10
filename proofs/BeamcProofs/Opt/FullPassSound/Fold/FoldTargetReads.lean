@@ -39,8 +39,8 @@ theorem LinkedFold.source_of_reachable_target (linked : LinkedFold run source ta
     generalize took : step runtime source before = result at matched
     cases matched with
     | next advanced => exact ⟨_, .next related.1 took, advanced⟩
-  | blocked beforeReached nextStep _ =>
-    exact (Licm.reference_step_unblocked linked.linked.targetTranslation beforeReached nextStep).elim
+  | blocked _ nextStep _ =>
+    exact (Licm.reference_step_unblocked linked.linked.targetTranslation nextStep).elim
 
 theorem LinkedFold.related_reads (linked : LinkedFold run source target)
     {before after : State World} (related : RelatedExecution linked.linked runtime before after)

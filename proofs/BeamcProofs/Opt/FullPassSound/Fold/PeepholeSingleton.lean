@@ -72,7 +72,7 @@ theorem PairedPeephole.replay_chunk_write
   have primitiveAt : actual = .prim primitive := Option.some.inj (compiled.symm.trans lowered)
   have read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim primitive) := by
     rwa [moduleAt, pc, ← primitiveAt]
-  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside.le⟩
   have pointAt : point.pc run.replacement.referenceBase = before.frame.point.pc := pc.symm
   let physical := slot linked.original.entry.params.val dst

@@ -80,7 +80,7 @@ theorem RoundActivation.take_reductions {insertion : LinkedInsertion linked}
       new.frame.point.pc + 1)
     (coordinates : LinearCoordinates active []) :
     RoundStep insertion runtime old new := by
-  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   obtain ⟨costTrace, charged⟩ := same.charge runtime cost
   apply active.take_linear conditions callers same facts empty localPoint adjacent (old.charge runtime cost).2.process
     (old.charge runtime cost).1 (RegisterEffect.nil _) (RegisterEffect.nil _) same.frame.registers
