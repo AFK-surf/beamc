@@ -96,12 +96,13 @@ SPEC_MISMATCH = [
 # that count (raised or lowered only by the owner's PR, with the reason). Fields not listed weigh 1.
 # lowHop (C2): one entry per open sub-task; a PR that discharges one deletes its line.
 # Discharged: L2 insert_cycle_reductions, L3 rebuild_heap_checks (LowerRtResumable.inserted_stage /
-# rebuilt_stage, per replaced function).
+# rebuilt_stage), L5 literal_placement (LowerRtLiteralTrace.apply_moves_stage); per replaced function.
 LOWHOP_OPEN = [
     "L1 split_wide_ops",
     "L4 elide_float_checks",
-    "L5 literal_placement sink",
-    "L6 composition (per-function stages chained by StageResumable.trans, all families)",
+    "L6 composition (per-function stages chained by StageResumable.trans, all functions and families)",
+    "L6a ExternalOutside (hypothesis of inserted_stage / rebuilt_stage / apply_moves_stage, review of #940): the fallback resolver points into no lowered module; discharged by a lemma about the production resolver",
+    "L6b literal_placement::sink unfolding (review of #940/#944): split `sink input = ok output` into its extracted plan/apply_moves case (has_large_pool = true, covered by apply_moves_stage) and the small-pool identity case (has_large_pool = false => plan empty => apply_moves identity); plus the model <-> extraction equation LowerRtPlacement.rebuildHeapChecks = extracted lower_rt.rebuild_heap_checks (removable by extraction)",
 ]
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition after 06:30"),
@@ -112,7 +113,7 @@ WEIGHTS = {
 OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
 
 LARGE = {
-    "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3 discharged); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
+    "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3, L5 discharged); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
     "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (after 06:30)",
 }
 META_REMOVABLE = [

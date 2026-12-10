@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.SsaToMach.LowerRtLiteralRelocation
 import BeamcProofs.Opt.FullPassSound.Gvn.WholeExecution
+import BeamcProofs.Refine.Stage
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtLiteralTrace
 
@@ -552,5 +553,221 @@ theorem apply_moves_finite (runtime : Runtime World)
     (fun trace => ∃ fuel, (TracedStep.run (takeRestored finalEdit moves.val runtime normal) fuel _).1 = trace) at lowered
   rw [commonStep] at lowered
   exact fun _ trace => sourceSim.finite sourceStart _ (lowered _ trace)
+
+
+/-! ### Resumable hops (`P-LOWSEM` L5) -/
+
+section Hops
+
+open BeamcProofs.Top (ResumableHop resumeStep StageResumable SafeHop)
+
+variable {p normalized : ssa.SsaProgram} {index : Usize} {edit : FunctionEdit p normalized index}
+  {source normal : FullSsa.Program} {runtime : Runtime World}
+  {linked : LinkedReference edit source normal} {moves : List Move}
+
+private theorem to_stuck (erase : EraseStep linked runtime) (retain : RetainedStep linked runtime moves)
+    {a b : FullMachine.State World} (rel : RelatedExecution linked runtime a b)
+    (stuck : FullSsa.step runtime source a = .stuck) :
+    takeRestored edit moves runtime normal b = .stuck := by
+  cases flag : compactor edit a.currentModule a.frame.point.pc with
+  | false =>
+    obtain ⟨_, silent, _⟩ := erase rel flag
+    rw [stuck] at silent
+    cases silent
+  | true =>
+    have m := retain rel flag
+    rw [stuck] at m
+    generalize ran : takeRestored edit moves runtime normal b = r at m
+    cases m
+    rfl
+
+private theorem from_stuck (erase : EraseStep linked runtime) (retain : RetainedStep linked runtime moves)
+    {a b : FullMachine.State World} (rel : RelatedExecution linked runtime a b)
+    (stuck : takeRestored edit moves runtime normal b = .stuck) :
+    ∃ n trace s', Segment (resumeStep (FullSsa.step runtime source)) a n trace s' ∧
+      FullSsa.step runtime source s' = .stuck := by
+  obtain ⟨steps, ready, path, still, kept⟩ := replay_to_kept erase rel
+  have m := retain still kept
+  rw [stuck] at m
+  generalize stepAt : FullSsa.step runtime source ready = r at m
+  cases m
+  exact ⟨steps, [], ready, path.resume, stepAt⟩
+
+end Hops
+
+open BeamcProofs.Top (ResumableHop StageResumable SafeHop)
+
+/-- **L5.** Production literal placement refines the function it rewrites, resumably, from the
+two linked entries of any exported call. -/
+theorem apply_moves_hop (runtime : Runtime World)
+    {p : ssa.SsaProgram} {index : Usize} {input output : ssa.SsaFunction}
+    (atSlot : p.functions.val[index.val]? = some input)
+    {moves : alloc.vec.Vec Move} {flags : alloc.vec.Vec Bool}
+    (large : BeamcCore.LowerRt.lower_rt.literal_placement.has_large_pool input = ok true)
+    (plan : BeamcCore.LowerRt.lower_rt.literal_placement.plan input = ok (moves, flags))
+    (applied : BeamcCore.LowerRt.lower_rt.literal_placement.apply_moves input moves.deref flags.deref = ok output)
+    (checked : ssa.verify.verify_code input = ok 0#u8)
+    (rowsFit : input.blocks.val.length ≤ 2 ^ 32)
+    (fits : instructionCount input.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments input = ok graph → graph.slist.val.length < 2 ^ 32)
+    {external : Exports} (outside : ExternalOutside external input.mod_atom.val)
+    (sourceEntries : ReferenceExternalEntries p external)
+    (targetEntries : ReferenceExternalEntries (replaceFunction p index output) external)
+    {source target : FullSsa.Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p index output) external = some target)
+    (call : ExportedCall) (process : Process World)
+    {original placed : FullMachine.Point}
+    (validSource : call.ValidFor source) (validTarget : call.ValidFor target)
+    (sourceEntry : call.entry source = some original) (targetEntry : call.entry target = some placed) :
+    Nonempty (ResumableHop (FullSsa.step runtime target) (FullSsa.step runtime source)
+      (FullMachine.State.initial placed process call.args)
+      (FullMachine.State.initial original process call.args)) := by
+  obtain ⟨_, _, _, bitmap, _⟩ := LowerRtLiteralPlan.plan_moves large plan
+  let policy := literalFilter flags.val
+  have layout : functionHeader output = functionHeader input ∧
+      output.blocks.val.map policy.block = input.blocks.val.map policy.block := by
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using LowerRtLiteralWriteback.apply_moves_erased_layout
+      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using bitmap) applied
+  have modEq := congrArg ssa.SsaFunction.mod_atom layout.1
+  change output.mod_atom = input.mod_atom at modEq
+  have finalOutside : ExternalOutside external output.mod_atom.val := by rwa [modEq]
+  have newSlot := replacement_at atSlot output
+  let edit := stripEdit policy atSlot
+  let finalEdit := stripEdit policy newSlot
+  have sameFunc := strip_of_layout policy layout
+  have sameCore : replaceFunction (replaceFunction p index output) index (strip policy output) =
+      replaceFunction p index (strip policy input) := by
+    rw [replace_twice, sameFunc]
+  obtain ⟨normal, sourceRun⟩ := strip_reference policy atSlot before
+  have targetRun : CoreToFullSsa.program (replaceFunction (replaceFunction p index output) index
+      (strip policy output)) (finalEdit.pcLayout.exports external) = some normal := by
+    have finalExternal : finalEdit.pcLayout.exports external = external :=
+      fixed_externals policy newSlot finalOutside
+    rw [finalExternal, sameCore, ← fixed_externals policy atSlot outside]
+    exact sourceRun
+  let fromSource := literalLink atSlot moves.val flags.val before sourceRun sourceEntries
+  let fromTarget := literalLink newSlot moves.val flags.val after targetRun targetEntries
+  have sourceSound : PlannedReads runtime source input moves.val := by
+    intro _ code _ _ _ _ _ reached read move present used
+    exact LowerRtLiteralEntry.planned_literal_at_linked_read code checked rowsFit fits edgesFit
+      large plan present reached read used
+  have targetSound : PlannedReads runtime target output moves.val := by
+    intro _ code _ _ _ _ _ reached read move present used
+    exact LowerRtLiteralRelocation.placed_literal_at_linked_read code checked fits large plan applied present reached read used
+  let sourceSim := fromCompacted (linked := fromSource)
+    (omitted_literal_preserves atSlot bitmap before sourceRun sourceEntries)
+    (retained_literals_match atSlot before sourceRun sourceEntries sourceSound)
+  let targetSim := toCompacted (linked := fromTarget)
+    (omitted_literal_preserves newSlot bitmap after targetRun targetEntries)
+    (retained_literals_match newSlot after targetRun targetEntries targetSound)
+  have commonStep : takeRestored finalEdit moves.val runtime normal = takeRestored edit moves.val runtime normal := by
+    funext state
+    unfold takeRestored restoreFor
+    change FullSsa.step runtime normal
+      (restore output.mod_atom.val finalEdit.referenceBase
+        (blockPc (strip policy output) finalEdit.referenceBase (strip policy output).blocks.val.length)
+        moves.val (paramsAtEntry (strip policy output))
+        (CoreToFullSsa.programLink (replaceFunction (replaceFunction p index output) index (strip policy output))).literal
+        state) = _
+    rw [modEq, replacement_reference_base atSlot modEq flags.val, sameCore, sameFunc]
+    rfl
+  have sourceExports := (edit.reference_tables fromSource.closureRelocation before sourceRun).1
+  have targetExports := (finalEdit.reference_tables fromTarget.closureRelocation after targetRun).1
+  have normalSource := edit.pcLayout.exportedCall_entry call sourceExports
+  have normalTarget := finalEdit.pcLayout.exportedCall_entry call targetExports
+  rw [sourceEntry] at normalSource
+  rw [targetEntry] at normalTarget
+  have sourceStart : sourceSim.related
+      (FullMachine.State.initial (edit.pcLayout.point original) process call.args)
+      (FullMachine.State.initial original process call.args) :=
+    fromSource.initial call process validSource sourceEntry normalSource
+  have targetStart : targetSim.related
+      (FullMachine.State.initial placed process call.args)
+      (FullMachine.State.initial (edit.pcLayout.point original) process call.args) := by
+    have relocated : finalEdit.pcLayout.point placed = edit.pcLayout.point original :=
+      Option.some.inj (normalTarget.symm.trans normalSource)
+    rw [← relocated]
+    exact fromTarget.initial call process validTarget targetEntry normalTarget
+  have targetHop := ResumableHop.ofStuttering targetSim targetStart
+    (fun rel stuck => ⟨0, [], _, .nil _, to_stuck
+      (omitted_literal_preserves newSlot bitmap after targetRun targetEntries)
+      (retained_literals_match newSlot after targetRun targetEntries targetSound) rel stuck⟩)
+  rw [commonStep] at targetHop
+  have sourceHop := ResumableHop.ofStuttering sourceSim sourceStart
+    (fun rel stuck => from_stuck
+      (omitted_literal_preserves atSlot bitmap before sourceRun sourceEntries)
+      (retained_literals_match atSlot before sourceRun sourceEntries sourceSound) rel stuck)
+  exact ⟨ResumableHop.trans sourceHop targetHop⟩
+
+private theorem closures_signatures (layout : PcLayout) (funs : FunEntries) :
+    funSignatures (layout.closures funs) = funSignatures funs := by
+  funext m i
+  simp only [funSignatures, PcLayout.closures]
+  cases funs m i <;> rfl
+
+/-- **L5** at the program level: production literal placement on one function is a resumable
+stage of the linked program (`StageResumable`). -/
+theorem apply_moves_stage (runtime : Runtime World)
+    {p : ssa.SsaProgram} {index : Usize} {input output : ssa.SsaFunction}
+    (atSlot : p.functions.val[index.val]? = some input)
+    {moves : alloc.vec.Vec Move} {flags : alloc.vec.Vec Bool}
+    (large : BeamcCore.LowerRt.lower_rt.literal_placement.has_large_pool input = ok true)
+    (plan : BeamcCore.LowerRt.lower_rt.literal_placement.plan input = ok (moves, flags))
+    (applied : BeamcCore.LowerRt.lower_rt.literal_placement.apply_moves input moves.deref flags.deref = ok output)
+    (checked : ssa.verify.verify_code input = ok 0#u8)
+    (rowsFit : input.blocks.val.length ≤ 2 ^ 32)
+    (fits : instructionCount input.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments input = ok graph → graph.slist.val.length < 2 ^ 32)
+    {external : Exports} (outside : ExternalOutside external input.mod_atom.val)
+    (sourceEntries : ReferenceExternalEntries p external)
+    (targetEntries : ReferenceExternalEntries (replaceFunction p index output) external)
+    {source target : FullSsa.Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p index output) external = some target) :
+    StageResumable runtime external p (replaceFunction p index output) := by
+  obtain ⟨_, _, _, bitmap, _⟩ := LowerRtLiteralPlan.plan_moves large plan
+  let policy := literalFilter flags.val
+  have layout : functionHeader output = functionHeader input ∧
+      output.blocks.val.map policy.block = input.blocks.val.map policy.block := by
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using LowerRtLiteralWriteback.apply_moves_erased_layout
+      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using bitmap) applied
+  have modEq := congrArg ssa.SsaFunction.mod_atom layout.1
+  change output.mod_atom = input.mod_atom at modEq
+  have finalOutside : ExternalOutside external output.mod_atom.val := by rwa [modEq]
+  have newSlot := replacement_at atSlot output
+  let edit := stripEdit policy atSlot
+  let finalEdit := stripEdit policy newSlot
+  have sameFunc := strip_of_layout policy layout
+  have sameCore : replaceFunction (replaceFunction p index output) index (strip policy output) =
+      replaceFunction p index (strip policy input) := by
+    rw [replace_twice, sameFunc]
+  obtain ⟨normal, sourceRun⟩ := strip_reference policy atSlot before
+  have targetRun : CoreToFullSsa.program (replaceFunction (replaceFunction p index output) index
+      (strip policy output)) (finalEdit.pcLayout.exports external) = some normal := by
+    have finalExternal : finalEdit.pcLayout.exports external = external :=
+      fixed_externals policy newSlot finalOutside
+    rw [finalExternal, sameCore, ← fixed_externals policy atSlot outside]
+    exact sourceRun
+  let fromSource := literalLink atSlot moves.val flags.val before sourceRun sourceEntries
+  let fromTarget := literalLink newSlot moves.val flags.val after targetRun targetEntries
+  have srcT := edit.reference_tables fromSource.closureRelocation before sourceRun
+  have tgtT := finalEdit.reference_tables fromTarget.closureRelocation after targetRun
+  have sigs : funSignatures target.funs = funSignatures source.funs := by
+    have h := congrArg funSignatures (tgtT.2.1.symm.trans srcT.2.1)
+    simpa only [closures_signatures] using h
+  refine ⟨source, target, before, after, tgtT.2.2.symm.trans srcT.2.2, sigs, ?_, ?_⟩
+  · intro call
+    have h := congrArg Option.isSome
+      ((finalEdit.pcLayout.exportedCall_entry call tgtT.1).symm.trans
+        (edit.pcLayout.exportedCall_entry call srcT.1))
+    simpa only [Option.isSome_map] using h
+  · intro call process s t _ valid hs ht _
+    have validT : call.ValidFor target := by
+      intro v mem
+      rw [sigs]
+      exact valid v mem
+    exact apply_moves_hop runtime atSlot large plan applied checked rowsFit fits edgesFit outside
+      sourceEntries targetEntries before after call process valid validT hs ht
 
 end BeamcProofs.Sim.SsaToMach.LowerRtLiteralTrace
