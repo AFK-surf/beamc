@@ -224,7 +224,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from hterm))
       have word : ctxWord abi sc (.xReg i) = vlocWord arch s l := by
         have := words1 (.ctxw (BitVec.ofNat 64 (abi.ctxOff (.xReg i))))
-          ⟨i, hix, by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := abiOk.small (.xReg i); omega)]⟩
+          ⟨i, hix, by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := abiOk.small (.xReg i) hix; omega)]⟩
           (by rw [hsrc]; exact ofVLoc_ne_none l)
         rw [hsrc, srcWord_ofVLoc] at this
         show m1.mem.read64 _ = _

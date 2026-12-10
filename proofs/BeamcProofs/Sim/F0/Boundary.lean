@@ -22,16 +22,16 @@ variable {W : Type}
 theorem untouched_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W} {lim : Nat}
     (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim) {f : CtxField}
     (notX : ∀ i, f ≠ .xReg i) : Untouched arch abi prog s (ctxA abi s f) := by
-  obtain ⟨fits, -, outside⟩ := env.ctxw f
+  obtain ⟨fits, -, outside⟩ := env.ctxw f (ctxReal_of_notX notX)
   have lo := env.lo
   have room := env.room
-  refine ⟨fits, ?_, fun i _ => ?_⟩
+  refine ⟨fits, ?_, fun i hi => ?_⟩
   · omega
-  · have ap := abiOk.apart f (.xReg i) (notX i)
-    have small1 := abiOk.small f
-    have small2 := abiOk.small (.xReg i)
+  · have ap := abiOk.apart f (.xReg i) (notX i) (ctxReal_of_notX notX) hi
+    have small1 := abiOk.small f (ctxReal_of_notX notX)
+    have small2 := abiOk.small (.xReg i) hi
     have c := s.proc.ctxAddr.isLt
-    obtain ⟨fits2, -, -⟩ := env.ctxw (.xReg i)
+    obtain ⟨fits2, -, -⟩ := env.ctxw (.xReg i) hi
     simp only [ctxA, BitVec.toNat_add, BitVec.toNat_ofNat] at fits fits2 ⊢
     rw [Nat.mod_eq_of_lt (show abi.ctxOff f < 2 ^ 64 by omega),
       Nat.mod_eq_of_lt (show abi.ctxOff (.xReg i) < 2 ^ 64 by omega)] at *
@@ -115,8 +115,8 @@ theorem sep_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp 
   · show (m'.regs arch.heapReg).toNat ≤ _
     rw [pinned' _ heapP, hlKept]; exact s1
   · rw [hlKept]; exact s2
-  · intro f
-    obtain ⟨f1, f2, f3⟩ := s3 f
+  · intro f hf
+    obtain ⟨f1, f2, f3⟩ := s3 f hf
     exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
 
 /-- Separation survives moves that keep the pinned registers and the untouched words (any start
@@ -135,8 +135,8 @@ theorem sep_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W} {l
   · show (m'.regs arch.heapReg).toNat ≤ _
     rw [pinned' _ heapP, hlKept]; exact s1
   · rw [hlKept]; exact s2
-  · intro f
-    obtain ⟨f1, f2, f3⟩ := s3 f
+  · intro f hf
+    obtain ⟨f1, f2, f3⟩ := s3 f hf
     exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
 
 /-- Where `MachRel` keeps the entry function's return address, when the function has a frame on
@@ -241,8 +241,8 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
         · show (m'.regs arch.heapReg).toNat ≤ _
           rw [pinned' _ heapP, hlKept]; exact s1
         · rw [hlKept]; exact s2
-        · intro f
-          obtain ⟨f1, f2, f3⟩ := s3 f
+        · intro f hf
+          obtain ⟨f1, f2, f3⟩ := s3 f hf
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
       plain := by rw [handlers', caught']; exact rel.plain
       world := by rw [world']; exact rel.world

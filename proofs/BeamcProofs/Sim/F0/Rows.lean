@@ -67,7 +67,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
         exact absurd rfl h4 | exact absurd rfl h5 | exact absurd rfl (notX _) |
         simpa [osBodyRow] using notW
-    rcases ctxFrame f hw with h | ⟨h, -⟩
+    rcases ctxFrame f (ctxReal_of_notX notX) hw with h | ⟨h, -⟩
     · exact h
     · cases h
   · intro a inStack aligned
@@ -124,7 +124,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
         exact absurd rfl h4 | exact absurd rfl h5 | exact absurd rfl (notX _) |
         simpa [osBodyRow] using notW
-    rcases ctxFrame f hw with h | ⟨-, h⟩
+    rcases ctxFrame f (ctxReal_of_notX notX) hw with h | ⟨-, h⟩
     · exact h
     · rcases h with h | h | ⟨i, h⟩
       · exact absurd h h6
