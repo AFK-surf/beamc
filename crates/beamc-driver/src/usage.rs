@@ -224,10 +224,33 @@ pub const MAX_RECORDS: usize = 64;
 /// `gc` merges them) and remove them. Sections of segments and loose entries that no longer
 /// exist are dropped, so the merged record holds at most one time per entry of a live
 /// segment plus the live loose keys. A damaged record is left alone (`gc` reports it).
-/// Concurrent builds or a `gc` may merge the same records: the copies only duplicate
-/// information.
+/// It takes `gc.lock` without waiting and skips the merge when a `gc` or another merge holds
+/// it; the merged record is synced to the disk before the records it replaces are removed.
 pub fn compact(root: &Path) {
     let dir = root.join(DIR);
+    let Ok(rd) = fs::read_dir(&dir) else { return };
+    let records = rd.flatten().filter(|e| {
+        let p = e.path();
+        p.extension().is_some_and(|x| x == EXT)
+            && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".tmp-"))
+    });
+    if records.count() <= MAX_RECORDS {
+        return;
+    }
+    // Not while a `gc` runs (it holds `gc.lock` from before it lists the records until it is
+    // done: removing a record it listed would make it fail), nor beside another merge.
+    let Ok(lock) = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("gc.lock"))
+    else {
+        return;
+    };
+    if lock.try_lock().is_err() {
+        return;
+    }
+    // Records written meanwhile are not in this merge; list again under the lock.
     let Ok(rd) = fs::read_dir(&dir) else { return };
     let mut paths: Vec<std::path::PathBuf> = rd
         .flatten()
@@ -237,9 +260,6 @@ pub fn compact(root: &Path) {
                 && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".tmp-"))
         })
         .collect();
-    if paths.len() <= MAX_RECORDS {
-        return;
-    }
     paths.sort();
     let live = |segment: &str| root.join("packs").join(segment).is_file();
     let loose_live = |k: &CacheKey| {
@@ -290,7 +310,10 @@ pub fn compact(root: &Path) {
     if !loose.is_empty() {
         sections.push(Section::Loose(loose.into_iter().collect()));
     }
-    if write(root, &Record { time, sections }).is_ok() {
+    // The merged record on the disk (contents and rename) before its sources go.
+    let synced = write_with(root, &Record { time, sections }, true).is_ok()
+        && fs::File::open(&dir).and_then(|d| d.sync_all()).is_ok();
+    if synced {
         for p in merged {
             let _ = fs::remove_file(p);
         }
@@ -323,6 +346,13 @@ mod tests {
         }
         let count = || fs::read_dir(d.join(DIR)).unwrap().count();
         assert!(count() > MAX_RECORDS);
+        // Not while a gc holds the lock.
+        let lock = fs::File::options().create(true).truncate(false).write(true).open(d.join("gc.lock")).unwrap();
+        lock.lock().unwrap();
+        let before = count();
+        cas.flush_usage().unwrap();
+        assert_eq!(count(), before, "no merge under a gc");
+        drop(lock);
         cas.flush_usage().unwrap();
         assert_eq!(count(), 1, "merged into one record");
         // Entries 0..3 were used, entry 3 only when written: gc after the first build keeps
