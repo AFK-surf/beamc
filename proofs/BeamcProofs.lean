@@ -404,3 +404,4 @@ import BeamcProofs.Opt.Preserve.DceFacts
 import BeamcProofs.Opt.Preserve.ScheduleStep
 import BeamcProofs.Opt.Preserve.PruneUses
 import BeamcProofs.Opt.Preserve.CleanupFacts
+import BeamcProofs.Opt.Preserve.TcoFacts
