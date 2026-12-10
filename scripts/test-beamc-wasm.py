@@ -452,6 +452,8 @@ EMITTER_CASES = (
          modes=("normal", "cps")),
     Case("wasm", "wasm_emitter_call_protocol", "wasm_call_protocol:main/0", (),
          modes=(*MODES, "liftoff")),
+    Case("wasm", "wasm_emitter_exact_eq", "wasm_exact_eq:main/0", (),
+         modes=(*MODES, "liftoff")),
 )
 
 

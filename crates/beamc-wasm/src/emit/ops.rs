@@ -654,42 +654,71 @@ impl Emitter<'_, '_> {
             return;
         }
 
-        let inline = !matches!(op, CmpOp::EqExact | CmpOp::NeExact);
         let comparison = match op {
-            CmpOp::Eq | CmpOp::EqExact => 0x51, // i64.eq
-            CmpOp::Ne | CmpOp::NeExact => 0x52, // i64.ne
-            CmpOp::Lt => 0x53,                  // i64.lt_s
-            CmpOp::Ge => 0x59,                  // i64.ge_s
+            CmpOp::EqExact | CmpOp::NeExact => {
+                self.exact_equality(lhs, rhs);
+                if op == CmpOp::NeExact {
+                    self.b.byte(0x45); // i32.eqz
+                }
+                return;
+            }
+            CmpOp::Eq => 0x51, // i64.eq
+            CmpOp::Ne => 0x52, // i64.ne
+            CmpOp::Lt => 0x53, // i64.lt_s
+            CmpOp::Ge => 0x59, // i64.ge_s
         };
-        if inline {
-            self.both_small(lhs, rhs);
-            self.b.raw(&[0x04, I32 as u8]); // if (result i32)
-            self.get(lhs);
-            self.get(rhs);
-            self.b.byte(comparison);
-            self.b.byte(0x05); // else
-        }
-
+        self.both_small(lhs, rhs);
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        self.get(lhs);
+        self.get(rhs);
+        self.b.byte(comparison);
+        self.b.byte(0x05); // else
         self.b.get(CTX);
         self.get(lhs);
         self.get(rhs);
-        if matches!(op, CmpOp::EqExact | CmpOp::NeExact) {
-            let call = self.helper(Helper::EqExact, SYM_BIF_EQ_EXACT, &[I32, I64, I64]);
-            self.b.call(call);
-            self.b.byte(0xa7); // i32.wrap_i64 (0 or 1)
-            if op == CmpOp::NeExact {
-                self.b.byte(0x45);
-            }
-        } else {
-            let call = self.helper(Helper::Compare, SYM_BIF_CMP, &[I32, I64, I64, I64]);
-            self.b.const_i64(0);
-            self.b.call(call);
-            self.b.const_i64(0);
-            self.b.byte(comparison);
-        }
-        if inline {
-            self.b.byte(0x0b);
-        }
+        let call = self.helper(Helper::Compare, SYM_BIF_CMP, &[I32, I64, I64, I64]);
+        self.b.const_i64(0);
+        self.b.call(call);
+        self.b.const_i64(0);
+        self.b.byte(comparison);
+        self.b.byte(0x0b);
+    }
+
+    /// Pushes `lhs =:= rhs` as an i32. The word tests are the native ones in
+    /// `equality_tests` (`beamc-core` `mach.rs`, `TermCmp::Exact`), and the two
+    /// must stay the same: identical words are exactly equal; words with
+    /// different primary tags, or two different immediates, are not. Only two
+    /// boxed terms or two lists reach the runtime.
+    fn exact_equality(&mut self, lhs: ValId, rhs: ValId) {
+        self.get(lhs);
+        self.get(rhs);
+        self.b.byte(0x51); // i64.eq
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        self.b.const_i32(1);
+        self.b.byte(0x05); // else
+        self.get(lhs);
+        self.get(rhs);
+        self.b.byte(0x85); // i64.xor
+        self.b.const_i64(TAG_PRIMARY_MASK);
+        self.b.byte(0x83); // i64.and
+        self.b.byte(0x50); // i64.eqz: same primary tag
+        self.get(lhs);
+        self.b.const_i64(TAG_PRIMARY_MASK);
+        self.b.byte(0x83); // i64.and
+        self.b.const_i64(TAG_PRIMARY_IMMED);
+        self.b.byte(0x52); // i64.ne: not an immediate
+        self.b.byte(0x71); // i32.and
+        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        self.b.get(CTX);
+        self.get(lhs);
+        self.get(rhs);
+        let call = self.helper(Helper::EqExact, SYM_BIF_EQ_EXACT, &[I32, I64, I64]);
+        self.b.call(call);
+        self.b.byte(0xa7); // i32.wrap_i64 (0 or 1)
+        self.b.byte(0x05); // else
+        self.b.const_i32(0);
+        self.b.byte(0x0b);
+        self.b.byte(0x0b);
     }
 
     pub(super) fn header_test(&mut self, value: ValId, mask: u64, headers: &[u64]) {
@@ -1679,4 +1708,121 @@ pub(super) fn nothrow(low: &LowProgram, frames: impl ExactSizeIterator<Item = u3
         }
     }
     nothrow
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::ssa::{CallConv, SsaBlock};
+
+    /// `f(A, B) -> A =:= B` (or `=/=`) on two terms of unknown type, compiled
+    /// in both tiers. The word tests of `exact_equality` run before the
+    /// runtime call, which only the branch for two boxed terms or two lists
+    /// reaches.
+    #[test]
+    fn exact_equality_tests_the_words_before_calling_the_runtime() {
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        atoms.extend(["exact".into(), "f".into()]);
+        for op in [CmpOp::EqExact, CmpOp::NeExact] {
+            let f = LowFunction {
+                ssa: SsaFunction {
+                    id: FuncId(0),
+                    mod_atom: module,
+                    fun_atom: module + 1,
+                    arity: 2,
+                    conv: CallConv::Boxed,
+                    param_types: vec![ssa::ValType::Term; 2],
+                    ret_types: vec![ssa::ValType::Term],
+                    val_types: vec![ssa::ValType::Term; 3],
+                    blocks: vec![SsaBlock {
+                        id: BlockId(0),
+                        params: vec![ValId(0), ValId(1)],
+                        instrs: vec![SsaInstr::Prim {
+                            dsts: vec![ValId(2)],
+                            op: PrimOp::Cmp(op),
+                            args: vec![ValId(0), ValId(1)],
+                            fail: None,
+                        }],
+                        term: SsaTerm::Return(vec![ValId(2)]),
+                    }],
+                },
+                safepoints: vec![],
+            };
+            let program = LowProgram {
+                atom_table: atoms.clone(),
+                functions: vec![f],
+                exports: vec![],
+                literals: vec![],
+                on_load: vec![],
+                records: vec![],
+            };
+            // The whole inline sequence, up to the runtime call. `None` matches
+            // the local index of a `local.get`.
+            let get = |n: usize| [Some(0x20), None].repeat(n);
+            let mut sequence = get(2);
+            // i64.eq; if (result i32); i32.const 1; else
+            sequence.extend([0x51, 0x04, I32 as u8, 0x41, 0x01, 0x05].map(Some));
+            sequence.extend(get(2));
+            // i64.xor; i64.const 3; i64.and; i64.eqz
+            sequence.extend([0x85, 0x42, TAG_PRIMARY_MASK as u8, 0x83, 0x50].map(Some));
+            sequence.extend(get(1));
+            // i64.const 3; i64.and; i64.const 3; i64.ne; i32.and; if (result i32)
+            let not_immediate = [
+                0x42,
+                TAG_PRIMARY_MASK as u8,
+                0x83,
+                0x42,
+                TAG_PRIMARY_IMMED as u8,
+                0x52,
+                0x71,
+                0x04,
+                I32 as u8,
+            ];
+            sequence.extend(not_immediate.map(Some));
+            // ctx, lhs, rhs; call
+            sequence.extend(get(3));
+            sequence.push(Some(0x10));
+            // i32.wrap_i64; else; i32.const 0; end; end
+            let after_call = [0xa7, 0x05, 0x41, 0x00, 0x0b, 0x0b];
+            for (name, tier) in [("direct", Tier::Direct), ("cps", Tier::CpsOnly)] {
+                let object = super::super::compile(
+                    &program,
+                    vec![],
+                    &CompileOptions {
+                        tier,
+                        ..CompileOptions::default()
+                    },
+                )
+                .unwrap();
+                let starts: Vec<usize> = object
+                    .windows(sequence.len())
+                    .enumerate()
+                    .filter(|(_, w)| {
+                        sequence
+                            .iter()
+                            .zip(*w)
+                            .all(|(p, b)| p.is_none_or(|p| p == *b))
+                    })
+                    .map(|(at, _)| at)
+                    .collect();
+                // The module has one comparison, so the sequence occurs once.
+                assert_eq!(starts.len(), 1, "{op:?} {name}: {starts:?}");
+                // Skip the LEB128 function index of the call.
+                let mut at = starts[0] + sequence.len();
+                while object[at] & 0x80 != 0 {
+                    at += 1;
+                }
+                at += 1;
+                assert_eq!(
+                    object[at..at + after_call.len()],
+                    after_call,
+                    "{op:?} {name}"
+                );
+            }
+        }
+    }
 }
