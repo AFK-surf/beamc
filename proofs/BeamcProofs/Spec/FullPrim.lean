@@ -907,7 +907,10 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
         | .ok fields =>
           .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
         | .error exception => .failed exception process
-      else .failed badarg process
+      -- Source decoding creates through `putRecord` only by an atom id of the caller's own
+      -- module, where the layout is always accessible. OTP's local creation checks no
+      -- accessibility, so this branch has no OTP counterpart: stuck, as `tupleSet` is out of range.
+      else .malformed
     -- OTP 29.1.2 `erl_update_native_record` (`erl_record.c:381`) ignores the id.
     | false, .record modAtom nameAtom visibility fields :: vals =>
       if vals.length ≠ keys.length then .malformed
