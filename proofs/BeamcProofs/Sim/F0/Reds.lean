@@ -16,7 +16,8 @@ counter, so both machine paths are matched by the same source step.
   `Yield`.
 -/
 import BeamcProofs.Sim.F0.Boundary
-import BeamcProofs.Sim.F0.Jump
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
+import BeamcProofs.Opt.FullPassSound.Trace
 
 open Aeneas Aeneas.Std
 
@@ -30,6 +31,13 @@ open MachEv MachRel
 
 variable {W : Type}
 
+/-- Charging reductions emits at most `evYield`, which `eraseRuntimeEvents` drops. (Kept here
+rather than imported from `Jump.lean`, so that this file does not depend on the jump template.) -/
+theorem reds_charge_spec (slice budget cost : Nat) :
+    ∃ tr reds, Spec.charge slice budget cost = (tr, reds) ∧ eraseRuntimeEvents tr = [] := by
+  unfold Spec.charge
+  split <;> simp [yieldTrace, eraseRuntimeEvents]
+
 /-- The step of a lowered `RedsCheck` row: the next row, the same frame and process up to the
 reduction counter, no language-level events. -/
 theorem step_reds (runtime : Runtime W) (code : Program) (t : FullMachine.State W) {cost : Nat}
@@ -40,9 +48,9 @@ theorem step_reds (runtime : Runtime W) (code : Program) (t : FullMachine.State 
       t'.frame.regs = t.frame.regs ∧ t'.frame.handlers = t.frame.handlers ∧
       t'.frame.caught = t.frame.caught ∧ t'.stack = t.stack ∧
       t'.process.world = t.process.world ∧ t'.process.mailbox = t.process.mailbox := by
-  obtain ⟨tr, reds, hc, htr⟩ := charge_spec runtime.sliceReds t.process.reds cost
-  refine ⟨tr, _, ?_, htr, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨tr, reds, hc, htr⟩ := reds_charge_spec runtime.sliceReds t.process.reds cost
   simp only [FullSsa.step, State.currentModule, row, exec, execTerm, State.charge, hc]
+  exact ⟨_, _, rfl, htr, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The locations at the next row come, through the moves, from the locations at this row. -/
 def MovesLocs (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc pc' : Nat)
@@ -75,7 +83,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 
 /-- `MachRel` at the next row from words that the moves (and, besides, a register outside the
 locations) produced. -/
-theorem reds_next {tbl : AbiTable W} {runtime : Runtime W} (code : Program)
+theorem reds_next {runtime : Runtime W} (code : Program)
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (fits : prog.FrameFits arch)
     (rel : MachRel arch abi prog cert bootSp s t) (hfc : cert.funcs s.func = some fc)
     (top : s.frames = []) {cost : Nat}
@@ -118,7 +126,7 @@ theorem reds_next {tbl : AbiTable W} {runtime : Runtime W} (code : Program)
       have : srcWord arch m' (Src.ofVLoc l') = srcWord arch m1 (Src.ofVLoc l') := by
         rcases l' with (r | off) | w
         · exact regs' r (notAvoid r rfl)
-        · simp only [Src.ofVLoc, srcWord, mem', regs' _ (pinnedNot _ (by simp [pinned]))]
+        · simp only [Src.ofVLoc, srcWord, mem', regs' arch.spReg (pinnedNot arch.spReg (by simp [pinned]))]
         · rfl
       show srcWord arch m' _ = _
       rw [this, words1 _ srcOk (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc]
@@ -149,7 +157,7 @@ theorem reds_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running ok.funcs
       ok.laid ok.movesOk (machRel_moveEnv rel)
   obtain ⟨tr, t', step, htr, hpoint, hrel⟩ :=
-    reds_next (tbl := tbl) (runtime := runtime) code archOk abiOk fits rel hfc top row elided.2
+    reds_next (runtime := runtime) code archOk abiOk fits rel hfc top row elided.2
       keep1 view1 untouched1 env1 words1 (m' := m1) (fun _ _ => rfl) (fun _ _ h => h) rfl rfl
       (by rw [pc1]; exact elided.1)
   exact ⟨tr, t', step, htr, hpoint, _, run1, hrel⟩
@@ -203,16 +211,16 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     .localOp rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds)
   have regs2 : ∀ r, r ≠ reds.val → m2.regs r = m1.regs r := by
     intro r hr
-    show (m1.alu .Sub reds.val _ _).regs r = _
+    show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).regs r = _
     simp [MState.alu, MState.set, MState.setFlags, Function.update_of_ne hr]
   have mem2 : m2.mem = m1.mem := by
-    show (m1.alu .Sub reds.val _ _).mem = _; simp [MState.alu, MState.set, MState.setFlags]
+    show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).mem = _; simp [MState.alu, MState.set, MState.setFlags]
   have env2 : m2.env = m1.env := by
-    show (m1.alu .Sub reds.val _ _).env = _; exact MState.alu_env _ _ _ _ _
+    show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).env = _; exact MState.alu_env _ _ _ _ _
   have pc2 : m2.pc = m1.pc + 1 := by
-    show (m1.alu .Sub reds.val _ _).pc + 1 = _; rw [MState.alu_pc]
+    show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).pc + 1 = _; rw [MState.alu_pc]
   have flags2 : m2.flags = some (m1.regs reds.val, imm.bv.signExtend 64) ∧ m2.xflags = none := by
-    show (m1.alu .Sub reds.val _ _).flags = _ ∧ (m1.alu .Sub reds.val _ _).xflags = _
+    show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).flags = _ ∧ (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).xflags = _
     simp [MState.alu, MState.set, MState.setFlags, aluFlags]
   have hcond : m2.condition .Le = some ((m1.regs reds.val).sle (imm.bv.signExtend 64)) := by
     simp [MState.condition, flags2.1, cmpCond]
@@ -230,7 +238,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
       .localOp rel.running ok.funcs
         (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback))
     obtain ⟨tr', t'', step', htr', hpoint', hrel⟩ :=
-      reds_next (tbl := tbl) (runtime := runtime) code archOk abiOk fits rel hfc top row locs
+      reds_next (runtime := runtime) code archOk abiOk fits rel hfc top row locs
         keep1 view1 untouched1 env1 words1 (m' := m4) (fun r hr => regs2 r hr)
         (fun r hr e => notPinned (e ▸ hr)) mem2 env2
         (by show _ = some (m2.pc + 1 + 1); rw [pc2, pc1]; exact hnext)

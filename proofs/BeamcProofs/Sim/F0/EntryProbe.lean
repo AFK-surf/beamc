@@ -11,10 +11,9 @@ From the boot state (`MachEv.Init`) to `PreFrame` (`Sim/F0/Entry.lean`):
   is below SP). When the reservation is exhausted, `MachEv.StackExit` holds at the `GrowStack`
   instead (the allowed middle terminal; nothing to prove here).
 -/
-import BeamcProofs.Sim.F0.Entry
+import BeamcProofs.Sim.F0.Shared
 import BeamcProofs.Sim.F0.Guard
 import BeamcProofs.Sim.F0.Rows
-import BeamcProofs.Sim.F0.Raise
 
 open Aeneas Aeneas.Std
 
@@ -33,10 +32,13 @@ theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi p
     PreFrame arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
-  exact { func := rfl, frames, running, notEntered := entered, stackTop := rfl, stackLo := rfl,
-    env := by rw [hf]; exact env, sp := rfl, ctx, args := fun _ _ => rfl, ra,
-    repr := fun _ _ h => h, world := rfl, mailbox := rfl, pending, sep, aligned, lo, hi,
-    limitLo := limLo, limitHi := limHi, bigLo := big, fits := fit }
+  exact
+    { func := rfl, frames := frames, running := running, notEntered := entered,
+      stackTop := rfl, stackLo := rfl,
+      env := (by rw [hf]; exact env), sp := rfl, ctx := ctx, args := fun _ _ => rfl, ra := ra,
+      repr := fun _ _ h => h, world := rfl, mailbox := rfl, pending := pending, sep := sep,
+      aligned := aligned, lo := lo, hi := hi,
+      limitLo := limLo, limitHi := limHi, bigLo := big, fits := fit }
 
 /-- **Leaf entry**: the stack check is elided because the frame is within the guard. -/
 theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
@@ -64,7 +66,7 @@ structure ProbeOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (g 
     s0r.val ∉ arch.cArgs ∧ s1r.val ∉ arch.cArgs ∧ s0r.val ≠ s1r.val
 
 /-- `PreFrame` after local ops that change two scratch registers, the flags and the op only. -/
-theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W} (archOk : ArchOk arch)
+theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
     (pre : PreCheck arch abi prog s0 u) {m' : MState} (x y : Nat)
     (hx : x ∉ pinned arch) (hy : y ∉ pinned arch) (hxa : x ∉ arch.cArgs) (hya : y ∉ arch.cArgs)
     (regs' : ∀ r, r ≠ x → r ≠ y → m'.regs r = u.m.regs r) (mem' : m'.mem = u.m.mem)
@@ -116,10 +118,13 @@ theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi p
     PreCheck arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
-  exact { func := rfl, frames, running, notEntered := entered, stackTop := rfl, stackLo := rfl,
-    env := by rw [hf]; exact env, sp := rfl, ctx, args := fun _ _ => rfl, ra,
-    repr := fun _ _ h => h, world := rfl, mailbox := rfl, pending, sep, aligned, lo, hi,
-    limitLo := limLo, limitHi := limHi, bigLo := big }
+  exact
+    { func := rfl, frames := frames, running := running, notEntered := entered,
+      stackTop := rfl, stackLo := rfl,
+      env := (by rw [hf]; exact env), sp := rfl, ctx := ctx, args := fun _ _ => rfl, ra := ra,
+      repr := fun _ _ h => h, world := rfl, mailbox := rfl, pending := pending, sep := sep,
+      aligned := aligned, lo := lo, hi := hi,
+      limitLo := limLo, limitHi := limHi, bigLo := big }
 
 /-- **The stack check of `entry`.** From the boot state at op 0: if the check passes, the run
 reaches op 5 with `PreFrame`; if not, it reaches `GrowStack` with `CallSiteOk`, and for every step
@@ -196,7 +201,7 @@ theorem entry_probe (runtime : Runtime W)
       .localOp pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3)
     have e5 : MachEvStep arch abi prog tbl runtime { s0 with m := m3.adv } [] { s0 with m := m5 } :=
       .localOp pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4))
-    have check := preCheck_scratch archOk pre0 (m' := m5) s0r.val s1r.val p0 p1 a0 a1
+    have check := preCheck_scratch pre0 (m' := m5) s0r.val s1r.val p0 p1 a0 a1
       (fun r hr0 hr1 => regs3 r hr0 hr1) mem3 env3
     have le : (ctxWord abi s0 .stackLimit).toNat ≤ (s0.m.regs arch.spReg).toNat - nn := by
       rw [← s0Nat]; simpa [BitVec.ult] using hb
@@ -219,11 +224,11 @@ theorem entry_probe (runtime : Runtime W)
       .localOp pre0.running hops (.label hcold)
     have pcg : mg.pc = kc + 1 := rfl
     have growAt : prog.opAt s0.func mg.pc = some (.GrowStack gs) := opAt_of hops (by rw [pcg]; exact hg)
-    have checkG := preCheck_scratch archOk pre0 (m' := mg) s0r.val s1r.val p0 p1 a0 a1
+    have checkG := preCheck_scratch pre0 (m' := mg) s0r.val s1r.val p0 p1 a0 a1
       (fun r hr0 hr1 => regs3 r hr0 hr1) mem3 env3
     have spG : mg.regs arch.spReg = s0.m.regs arch.spReg :=
       regs3 _ sp0.symm (fun e => p1 (e ▸ spP))
-    refine .inr ⟨mg, ?_, by simp [tbl, AbiTable.calleeAt, growAt], ?_, ?_⟩
+    refine .inr ⟨mg, ?_, by simp [AbiTable.calleeAt, growAt], ?_, ?_⟩
     · have := (Run.single e1).trans ((Run.single e2).trans ((Run.single e3).trans
         ((Run.single e4).trans (Run.single e5))))
       simpa only [List.nil_append] using this
@@ -231,7 +236,7 @@ theorem entry_probe (runtime : Runtime W)
       obtain ⟨ra16, ca16⟩ := archOk.grow_align
       refine ⟨?_, ?_, ?_, ?_, trivial, fun h => by simp [tbl, abiTable] at h⟩
       · show _ ≤ (mg.regs _).toNat; rw [spG]; exact pre0.lo
-      · show (mg.regs _).toNat ≤ _; rw [spG]; have := pre0.hi; omega
+      · show (mg.regs arch.spReg).toNat ≤ s0.stackTop.toNat; rw [spG]; have := pre0.hi; omega
       · show (mg.regs _).toNat % _ = 0
         rw [spG]
         apply Nat.mod_eq_zero_of_dvd
@@ -239,7 +244,7 @@ theorem entry_probe (runtime : Runtime W)
           Nat.dvd_of_mod_eq_zero pre0.aligned
         exact (Nat.dvd_add_left (Nat.dvd_of_mod_eq_zero ra16)).mp
           (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero ca16) h16)
-      · show mg.regs _ = _; rw [regs3 _ ctx0.symm (fun e => p1 (e ▸ ctxP))]; exact pre0.ctx
+      · exact (regs3 arch.ctxReg ctx0.symm (fun e => p1 (e ▸ ctxP))).trans pre0.ctx
     · intro tr sr sat
       obtain ⟨gr, htr⟩ := grow_row sat
       refine ⟨htr, ?_⟩
@@ -247,7 +252,9 @@ theorem entry_probe (runtime : Runtime W)
       have hfr : frame = gs := by
         rw [show ({ s0 with m := mg } : MachEv.State W).func = s0.func from rfl,
           show ({ s0 with m := mg } : MachEv.State W).m.pc = mg.pc from rfl, growAt] at hgrow
-        injection hgrow with e; exact e.symm
+        injection hgrow with e
+        injection e with e'
+        exact e'.symm
       subst hfr
       let mu := (sr.m.goto 4).adv
       have funcR : sr.func = s0.func := gr.func
@@ -257,8 +264,9 @@ theorem entry_probe (runtime : Runtime W)
       have eL : MachEvStep arch abi prog tbl runtime { sr with m := sr.m.goto 4 } []
           { sr with m := mu } :=
         .localOp gr.running (by rw [funcR]; exact hops) (.label h4)
-      refine ⟨{ sr with m := mu }, by simpa only [List.nil_append] using
-        (Run.single eJ).trans (Run.single eL), rfl, ?_⟩
+      have runU : Run arch abi prog tbl runtime sr [] { sr with m := mu } := by
+        simpa only [List.nil_append] using (Run.single eJ).trans (Run.single eL)
+      refine ⟨{ sr with m := mu }, runU, rfl, ?_⟩
       -- `PreFrame` after the grow.
       have spU : sr.m.regs arch.spReg = s0.m.regs arch.spReg := by rw [gr.sp]; exact spG
       have viewU : ∀ w v, FullRepr (heapView arch prog s0) w v →
@@ -271,11 +279,16 @@ theorem entry_probe (runtime : Runtime W)
       rw [ctxG] at hlim
       have hiG := pre0.hi
       have topLt := s0.stackTop.isLt
+      have hlimLo' : s0.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi sr .stackLimit).toNat := hlimLo
+      have stLo : sr.stackLo = s0.stackLo := gr.stackLo
+      have stTop : sr.stackTop = s0.stackTop := gr.stackTop
       exact
         { func := funcR, frames := by rw [gr.frames]; exact pre0.frames,
           running := gr.running, notEntered := by rw [gr.entered]; exact pre0.notEntered,
           stackTop := gr.stackTop, stackLo := gr.stackLo, env := gr.env, sp := spU,
-          ctx := by rw [gr.ctxReg, gr.ctxAddr]; exact checkG.ctx,
+          ctx := by
+            show sr.m.regs arch.ctxReg = sr.proc.ctxAddr
+            rw [gr.ctxReg, gr.ctxAddr]; exact checkG.ctx,
           args := fun r hr => by
             show sr.m.regs r = _; rw [gr.kept r (archOk.args_grow r hr)]; exact checkG.args r hr,
           ra := by
@@ -303,19 +316,21 @@ theorem entry_probe (runtime : Runtime W)
               rw [bv_ofNat_toNat] at this
               rw [spU, ← spG, this]; exact ra,
           repr := viewU,
-          world := by rw [gr.world]; exact checkG.world,
-          mailbox := by rw [gr.mailbox]; exact checkG.mailbox,
+          world := by rw [gr.world],
+          mailbox := by rw [gr.mailbox],
           pending := by rw [gr.pending]; exact checkG.pending,
           sep := gr.sep checkG.sep,
           aligned := by show ((sr.m.regs _).toNat + _) % 16 = 0; rw [spU]; exact pre0.aligned,
-          lo := by show _ ≤ (sr.m.regs _).toNat; rw [spU, gr.stackLo]; exact pre0.lo,
-          hi := by show (sr.m.regs _).toNat + _ ≤ _; rw [spU, gr.stackTop]; exact pre0.hi,
-          limitLo := by rw [gr.stackLo]; exact hlimLo,
-          limitHi := by show _ ≤ (sr.m.regs _).toNat; rw [spU]; omega,
-          bigLo := by rw [gr.stackLo]; exact pre0.bigLo,
+          lo := by show sr.stackLo.toNat ≤ (sr.m.regs _).toNat; rw [spU, stLo]; exact pre0.lo,
+          hi := by show (sr.m.regs _).toNat + _ ≤ sr.stackTop.toNat; rw [spU, stTop]; exact pre0.hi,
+          limitLo := by show sr.stackLo.toNat + _ ≤ (ctxWord abi sr .stackLimit).toNat; rw [stLo]; exact hlimLo',
+          limitHi := by
+            show (ctxWord abi sr .stackLimit).toNat ≤ (sr.m.regs arch.spReg).toNat
+            rw [spU]; omega,
+          bigLo := by show _ ≤ sr.stackLo.toNat; rw [stLo]; exact pre0.bigLo,
           fits := by
-            show _ ≤ (sr.m.regs _).toNat
-            rw [spU, gr.stackLo, funcR]
+            show sr.stackLo.toNat + prog.frameSize sr.func ≤ (sr.m.regs arch.spReg).toNat
+            rw [spU, stLo, funcR]
             have : frame.val ≤ (frame.val + 15) / 16 * 16 := by omega
             omega }
 

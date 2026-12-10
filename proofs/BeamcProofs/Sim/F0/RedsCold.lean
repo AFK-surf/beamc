@@ -15,7 +15,9 @@ for every step the row allows, the call emits `[.evYield]` (erased by `eraseRunt
 run continues to the next row's boundary, where `MachRel` holds with the source's `RedsCheck` step.
 -/
 import BeamcProofs.Sim.F0.Reds
-import BeamcProofs.Sim.F0.TailMfa
+import BeamcProofs.Sim.F0.Shared
+import BeamcProofs.Sim.F0.Guard
+import BeamcProofs.Sim.F0.Rows
 
 open Aeneas Aeneas.Std
 
@@ -182,7 +184,10 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have untL : ∀ a, Untouched arch abi prog s a →
       Untouched arch abi prog ({ s with m := mc.adv } : MachEv.State W) a := by
     intro a ⟨f1, f2, f3⟩
-    exact ⟨f1, by show _ ∨ (mc.regs arch.spReg).toNat + _ ≤ _; rw [cold.pinned _ spP]; exact f2, f3⟩
+    refine ⟨f1, ?_, f3⟩
+    show a.toNat + 8 ≤ (mc.regs arch.spReg).toNat ∨
+      (mc.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤ a.toNat
+    rw [cold.pinned _ spP]; exact f2
   have unt1 : ∀ a, Untouched arch abi prog s a → m1.mem.read64 a = s.m.mem.read64 a :=
     fun a ua => by rw [untouched1 a (untL a ua)]; exact cold.untouched a ua
   let sc : MachEv.State W := { s with m := m1 }
@@ -206,7 +211,8 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
     envS.with (pin1 _ spP) (pin1 _ ctxP) (pin1 _ heapP)
   have viewC : heapView arch prog sc = heapView arch prog s :=
-    view1.trans ((heapView_eq rfl (cold.pinned _ heapP) rfl).trans cold.view)
+    view1.trans ((heapView_eq (arch := arch) (prog := prog) (s := ({ s with m := mc } : MachEv.State W))
+      (s' := ({ s with m := mc.adv } : MachEv.State W)) rfl rfl rfl).trans cold.view)
   have hrsC : prog.stackRoots sc.func (sc.m.pc + 1) = some rs := by
     show prog.stackRoots s.func (m1.pc + 1) = _; rw [pcC]; exact hrs
   -- After the call.
@@ -214,13 +220,13 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have spY : sy.m.regs arch.spReg = s.m.regs arch.spReg := by rw [cr.sp]; exact pin1 _ spP
   have sepC : Separated arch abi sc := sep_after abiOk rel pin1 unt1
   have sepY : Separated arch abi sy := cr.sep sepC
-  have envY : MoveEnv arch abi prog sy (ctxWord abi sy .heapLimit).toNat where
-    ctx := by rw [cr.ctxReg, cr.ctxAddr]; exact envC.ctx
-    lo := by rw [spY, cr.stackLo]; exact envS.lo
-    room := by rw [spY, cr.stackTop, funcY]; exact envS.room
-    heap := sepY.1
-    stackYoung := sepY.2.1
-    ctxw := sepY.2.2
+  have envY : MoveEnv arch abi prog sy (ctxWord abi sy .heapLimit).toNat :=
+    { ctx := by rw [cr.ctxReg, cr.ctxAddr]; exact envC.ctx
+      lo := by rw [spY, cr.stackLo]; exact envS.lo
+      room := by rw [spY, cr.stackTop, funcY]; exact envS.room
+      heap := sepY.1
+      stackYoung := sepY.2.1
+      ctxw := sepY.2.2 }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv cm2 sy cr.running
       (by rw [funcY]; exact hops)
@@ -271,8 +277,9 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       (s' := { s with m := m3, proc := sy.proc }) rfl rfl rfl).trans view2
   obtain ⟨ra, hra, raAbove, raBelow, raAl⟩ :=
     raLoc_slot (bootSp := bootSp) archOk fits rel top ok.raFrame
-  refine ⟨{ sy with m := m3 }, by simpa only [List.nil_append] using
-    run2.trans ((Run.single eJ).trans (Run.single eB)), ?_⟩
+  have runF : Run arch abi prog tbl runtime sy [] { sy with m := m3 } := by
+    simpa only [List.nil_append] using run2.trans ((Run.single eJ).trans (Run.single eB))
+  refine ⟨{ sy with m := m3 }, runF, ?_⟩
   rw [eta]
   apply machRel_rebuild rel top hfc
     (by show m2.regs _ = _; rw [keep2 _ spP]; exact spY)
@@ -285,15 +292,16 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       exact stackWord ra ua (by omega) raBelow raAl)
     (fun r h => by rw [hra] at h; cases h)
     (by
-      show m2.mem.read64 _ = _
+      show m2.mem.read64 (ctxA abi sy .stackLimit) = _
       rw [untouched2 _ (untouched_ctx abiOk envY notXsl)]
       exact limitY)
     (by
       have := sep_kept abiOk envY sepY keep2 untouched2
+      rw [← eta]
       exact this)
     (by show m2.env = _; rw [env2, cr.env, funcY]; exact henv.symm)
     (by rw [hpoint]) hstack hhand hcaught
-    (by rw [hworld, ← rel.world, hw, hw₁]; rfl)
+    (by rw [hworld, ← rel.world, hw, hw₁])
     ?_ (by rw [cr.pending]; exact rel.noExit)
     (by rw [hpoint]; show fc.opAt (t.frame.point.pc + 1) = some ((m2.goto p).pc + 1)
         exact hnext)
