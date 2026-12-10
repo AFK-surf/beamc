@@ -256,7 +256,7 @@ theorem frame_lowers (h : frameShape ins) (mem : ins.opcode.val ∈ Fragment.fra
   rcases ins with ⟨opcode, args⟩
   simp only at h mem ⊢
   generalize hargs : args.val = a at h
-  rcases mem with op | op | op | op | op <;>
+  rcases mem with op | op | op <;>
     rw [op] at h <;> split at h <;> try contradiction
   case h_1 =>
     exact lowerSource_of_lowerInstruction
