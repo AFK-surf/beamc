@@ -268,7 +268,9 @@ Any other signal a process sends the port while one of its own ops is queued (`c
 `connect`, `exit/2`, its exit as the owner or a linked process) waits behind that op, as OTP
 moves a signal behind its caller's tasks in the busy queue (`check_sig_dep_move_to_busy_queue`,
 `erts/emulator/beam/erl_port_task.c`). With `nosuspend`, `port_command/3` returns `false` and
-`erlang:send/3` returns `nosuspend`, and nothing is queued.
+`erlang:send/3` returns `nosuspend`, and nothing is queued. A program whose last process
+ends normally exits only after the queued commands are sent. `erlang:halt/0,1,2` exits at once
+and drops them: the reactor's `halt` flushes no host port, whatever its `flush` option.
 
 Only commands, `close`, `connect`, `exit/2` and a link's or owner's exit wait in the queue.
 `port_info/1,2`, `link/1`, `unlink/1` and `monitor/2` take effect at once. In OTP `port_info`

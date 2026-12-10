@@ -36,6 +36,13 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             return StepResult::exited(code);
         }
         if runtime.user_processes.load(Ordering::Relaxed) == 0 {
+            // The program ended normally: what its processes queued at busy host ports, and
+            // the closes queued behind it, are sent first (each step sends at least one), as a
+            // port keeps the commands it scheduled. A `halt` (above) drops them.
+            #[cfg(not(target_os = "wasi"))]
+            if crate::port::host_ports_pending() {
+                return StepResult::more_work();
+            }
             return StepResult::exited(0);
         }
         sched.run_controls();
