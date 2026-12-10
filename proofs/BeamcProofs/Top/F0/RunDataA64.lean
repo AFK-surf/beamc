@@ -9,7 +9,7 @@ namespace BeamcProofs.Top.F0.RunData
 open Aeneas Aeneas.Std BeamcCore.Opt
 
 set_option maxRecDepth 100000
-set_option maxHeartbeats 0
+set_option maxHeartbeats 3000000
 
 /-- The stages on AArch64: those of x86-64 up to `lower_rt` (target-independent, checked
 when generated), then AArch64 selection. -/
