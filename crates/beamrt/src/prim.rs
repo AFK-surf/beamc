@@ -11,7 +11,7 @@
 //! are created per `bs_start_match` and advanced in place.
 
 use crate::bif::Exc;
-use crate::binary::{self, BadArg, BsMatchState, BsSegment, EncodedSegment};
+use crate::binary::{self, BadArg, BsMatchState, BsSegment};
 use crate::exports::fail;
 use crate::heap;
 use crate::process::{from_ctx, Process, ProcessCtx};
@@ -695,7 +695,7 @@ struct BsInputs<'a> {
 }
 
 impl Iterator for BsInputs<'_> {
-    type Item = Result<EncodedSegment, crate::binary::BsError>;
+    type Item = Result<binary::RawSegment, crate::binary::BsError>;
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
@@ -707,7 +707,7 @@ impl Iterator for BsInputs<'_> {
         let unit = self.rd.u32();
         let flags = rt_flags(self.rd.u32());
         if kind == BSK_STRING {
-            return Some(EncodedSegment::literal(self.rd.bytes(), unit).map_err(Into::into));
+            return Some(Ok(binary::RawSegment::Literal(self.rd.bytes(), unit)));
         }
         self.rd.skip_bytes();
         let i = self.next_arg;
@@ -721,6 +721,7 @@ impl Iterator for BsInputs<'_> {
         } else {
             (self.proc.x(i), self.proc.x(i + 1))
         };
+        let raw_kind = kind;
         let (kind, size, flags) = match kind {
             // The appended-to binary is taken whole.
             BSK_APPEND | BSK_PRIVATE_APPEND => (
@@ -736,13 +737,17 @@ impl Iterator for BsInputs<'_> {
             BSK_UTF32 => (binary::BS_UTF32, size, flags),
             _ => return Some(Err(BadArg.into())),
         };
-        Some(EncodedSegment::parse(BsSegment {
+        let seg = BsSegment {
             kind,
             flags,
             value: value.0,
             size: size.0,
             unit,
             _pad: 0,
+        };
+        Some(Ok(match raw_kind {
+            BSK_APPEND | BSK_PRIVATE_APPEND => binary::RawSegment::Append(seg),
+            _ => binary::RawSegment::Term(seg),
         }))
     }
 }

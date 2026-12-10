@@ -1429,15 +1429,89 @@ impl From<BadArg> for BsError {
 
 /// Builds a bitstring from segments.
 pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BsError> {
-    let input = segs.iter().copied().map(EncodedSegment::parse);
-    Ok(bs_prepare(input)?.finish(a))
+    Ok(bs_prepare(segs.iter().copied().map(|s| Ok(RawSegment::Term(s))))?.finish(a))
 }
 
-/// Reads and validates immutable inputs before allocating the result on the process heap.
+/// A construction segment as the caller hands it over, before any of it is read: a term
+/// segment, or a string literal of compiled code (with its unit).
+#[derive(Clone, Copy)]
+pub(crate) enum RawSegment {
+    Term(BsSegment),
+    Literal(&'static [u8], u32),
+    /// The binary an `append` / `private_append` construction extends, taken whole.
+    Append(BsSegment),
+}
+
+/// OTP's size pass of a construction (`emit_i_bs_create_bin`, `jit/x86/instr_bs.cpp`): the size
+/// of every segment is computed, in order, before any segment is written. An error found there
+/// is the construction's error even when an earlier segment's value is wrong too:
+/// - a size operand that is not a non-negative small (`system_limit` for a positive bignum and
+///   for a bit count past a signed 64-bit number, `badarg` otherwise);
+/// - a whole binary (`all`) that is not a bitstring (whether it is a multiple of its unit is
+///   checked as it is written, `beam_jit_bs_put_binary_all`);
+/// - a UTF-8 or UTF-32 value that is not a code point (UTF-16 values are checked as they are
+///   written, as in OTP);
+/// - a total size past `u64` (`system_limit`; OTP adds the sizes unchecked, see
+///   `docs/OTP29_CONFORMANCE.md`).
+///
+/// The binary an append extends is not sized there: OTP checks it when it appends. Value errors
+/// (a float size other than 16 / 32 / 64, an integer or float value of the wrong type, a binary
+/// shorter than its size or not a multiple of its unit) come after, from
+/// [`EncodedSegment::parse`].
+fn bs_size_pass(segs: impl Iterator<Item = Result<RawSegment, BsError>>) -> Result<(), BsError> {
+    let mut total: u64 = 0;
+    for s in segs {
+        let s = match s? {
+            RawSegment::Term(s) => s,
+            RawSegment::Append(_) => continue,
+            RawSegment::Literal(bytes, _) => {
+                let bits = (bytes.len() as u64).checked_mul(8).ok_or(BsError::BadArg)?;
+                total = total.checked_add(bits).ok_or(BsError::SystemLimit)?;
+                continue;
+            }
+        };
+        let explicit = EncodedSegment::explicit_bits(&s)?;
+        let bits = match s.kind {
+            BS_BINARY if explicit.is_none() => {
+                let v = Eterm(s.value);
+                if !v.is_bitstring() {
+                    return Err(BsError::BadArg);
+                }
+                bit_size(v)
+            }
+            BS_UTF8 | BS_UTF32 => {
+                code_point(Eterm(s.value))?;
+                0
+            }
+            _ => explicit.unwrap_or(0),
+        };
+        total = total.checked_add(bits).ok_or(BsError::SystemLimit)?;
+    }
+    Ok(())
+}
+
+fn code_point(v: Eterm) -> Result<char, BadArg> {
+    v.as_small()
+        .and_then(|n| u32::try_from(n).ok())
+        .and_then(char::from_u32)
+        .ok_or(BadArg)
+}
+
+fn parse_segment(s: Result<RawSegment, BsError>) -> Result<EncodedSegment, BsError> {
+    match s? {
+        RawSegment::Term(s) | RawSegment::Append(s) => EncodedSegment::parse(s),
+        RawSegment::Literal(bytes, unit) => Ok(EncodedSegment::literal(bytes, unit)?),
+    }
+}
+
+/// Reads and validates immutable inputs before allocating the result on the process heap:
+/// first OTP's size pass over every segment ([`bs_size_pass`]), then each segment's value.
 #[inline(always)]
 pub(crate) fn bs_prepare(
-    mut inputs: impl Iterator<Item = Result<EncodedSegment, BsError>> + Clone,
+    segs: impl Iterator<Item = Result<RawSegment, BsError>> + Clone,
 ) -> Result<BsOutput, BsError> {
+    bs_size_pass(segs.clone())?;
+    let mut inputs = segs.map(parse_segment);
     let first = match inputs.next() {
         Some(first) => first?,
         None => {
@@ -1713,13 +1787,13 @@ impl EncodedSegment {
         Self::binary(bytes.as_ptr(), 0, bits, None, unit.max(1) as u64)
     }
 
+    /// The size in bits an integer, float or binary segment gives explicitly (`None`: the
+    /// segment's default, and for every other kind).
     #[inline(always)]
-    pub(crate) fn parse(s: BsSegment) -> Result<Self, BsError> {
-        let v = Eterm(s.value);
-        let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
+    fn explicit_bits(s: &BsSegment) -> Result<Option<u64>, BsError> {
         let size_t = Eterm(s.size);
         let unit = s.unit.max(1) as u64;
-        let explicit = if s.flags & BS_FLAG_DEFAULT_SIZE != 0 {
+        Ok(if s.flags & BS_FLAG_DEFAULT_SIZE != 0 {
             None
         } else if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY) {
             if let Some(x) = size_t.as_small() {
@@ -1748,7 +1822,15 @@ impl EncodedSegment {
             }
         } else {
             None
-        };
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn parse(s: BsSegment) -> Result<Self, BsError> {
+        let v = Eterm(s.value);
+        let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
+        let unit = s.unit.max(1) as u64;
+        let explicit = Self::explicit_bits(&s)?;
 
         Ok(match s.kind {
             BS_INTEGER => {
@@ -1808,11 +1890,8 @@ impl EncodedSegment {
                 return Ok(Self::binary(base, off, bits, explicit, unit)?);
             }
             BS_UTF8 | BS_UTF16 | BS_UTF32 => {
-                let codepoint = v
-                    .as_small()
-                    .and_then(|n| u32::try_from(n).ok())
-                    .ok_or(BadArg)?;
-                let c = char::from_u32(codepoint).ok_or(BadArg)?;
+                let c = code_point(v)?;
+                let codepoint = c as u32;
                 let (value, bits) = match s.kind {
                     BS_UTF8 => utf8_bits(c),
                     BS_UTF16 => utf16_bits(c, little),
@@ -2367,6 +2446,82 @@ mod tests {
                 ..byte(1)
             };
             assert_eq!(bs_create(&mut f, &[int]), Err(err));
+        }
+    }
+
+    /// Every segment is sized before any is written, as in OTP's size pass: a size error of a
+    /// later segment is the construction's error even when an earlier segment's value is wrong
+    /// too. OTP 29.1.2: `<<6044272727842071529:128/float, B:(1 bsl 64)/binary, ...>>` is
+    /// `system_limit` (the float size 128 is a value error, found later), and so is
+    /// `<<F:8/float, X:(1 bsl 59)/integer-unit:16, ...>>` (a bignum size).
+    #[test]
+    fn size_errors_of_any_segment_come_before_value_errors() {
+        let mut f = crate::heap::HeapFrag::new();
+        let float = |value: Eterm, size: i64| BsSegment {
+            kind: BS_FLOAT,
+            flags: 0,
+            value: value.0,
+            size: Eterm::small(size).0,
+            unit: 1,
+            _pad: 0,
+        };
+        let bin = crate::heap::make_binary(&mut f, b"/");
+        let pos_big = crate::heap::make_bignum(&mut f, false, &[0, 1]); // 1 bsl 64
+        let neg_big = crate::heap::make_bignum(&mut f, true, &[0, 1]);
+        let sized = |size: Eterm| BsSegment {
+            flags: 0,
+            size: size.0,
+            ..whole(bin)
+        };
+        let bad_float = float(Eterm::small(6044), 128);
+        assert_eq!(bs_create(&mut f, &[bad_float, byte(1)]), Err(BsError::BadArg));
+        assert_eq!(bs_create(&mut f, &[bad_float, sized(pos_big)]), Err(BsError::SystemLimit));
+        assert_eq!(bs_create(&mut f, &[bad_float, sized(neg_big)]), Err(BsError::BadArg));
+        // 1 bsl 59 is past the largest small integer, as in OTP.
+        let wide = BsSegment {
+            size: crate::heap::make_bignum(&mut f, false, &[1 << 59]).0,
+            unit: 16,
+            ..byte(1)
+        };
+        let short_float = float(Eterm::small(1), 8);
+        assert_eq!(bs_create(&mut f, &[short_float, wide]), Err(BsError::SystemLimit));
+        // A UTF-8 value that is not a code point is a size-pass error too; a UTF-16 one is not.
+        let utf = |kind: u32| BsSegment {
+            kind,
+            flags: 0,
+            value: Eterm::small(0xD800).0,
+            size: crate::atom!("undefined").0,
+            unit: 1,
+            _pad: 0,
+        };
+        assert_eq!(bs_create(&mut f, &[utf(BS_UTF8), sized(pos_big)]), Err(BsError::BadArg));
+        assert_eq!(
+            bs_create(&mut f, &[utf(BS_UTF16), sized(pos_big)]),
+            Err(BsError::SystemLimit)
+        );
+        // OTP 29.1.2, `c(B, X, S) -> <<1, B/binary, X:S/binary>>` with `S = 1 bsl 64`: a whole
+        // binary that is not a bitstring is a size-pass error (`c(foo, ..)` is `badarg`), one
+        // that misses its unit is not (`c(<<1:3>>, ..)` is `system_limit`).
+        let three_bits = BsSegment {
+            size: Eterm::small(3).0,
+            ..byte(1)
+        };
+        let odd = bs_create(&mut f, &[three_bits]).unwrap();
+        let foo = crate::atom!("foo");
+        assert_eq!(
+            bs_create(&mut f, &[byte(1), whole(odd), sized(pos_big)]),
+            Err(BsError::SystemLimit)
+        );
+        assert_eq!(bs_create(&mut f, &[byte(1), whole(foo), sized(pos_big)]), Err(BsError::BadArg));
+        assert_eq!(bs_create(&mut f, &[byte(1), whole(odd)]), Err(BsError::BadArg));
+        // The binary an append extends is not sized at all: `<<B/binary, X:S/binary>>` (an
+        // append) is `system_limit` for `B = <<1:3>>` and for `B = foo` alike.
+        for acc in [odd, foo] {
+            let segs = [RawSegment::Append(whole(acc)), RawSegment::Term(sized(pos_big))];
+            let err = bs_prepare(segs.iter().copied().map(Ok)).err();
+            assert_eq!(err, Some(BsError::SystemLimit));
+            let alone = [RawSegment::Append(whole(acc))];
+            assert_eq!(bs_prepare(alone.iter().copied().map(Ok)).err(), Some(BsError::BadArg));
         }
     }
 

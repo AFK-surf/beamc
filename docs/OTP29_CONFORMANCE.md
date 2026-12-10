@@ -227,6 +227,10 @@ target cannot hold that many bytes (a wasm32 binary of 2^31 bytes or more is
 therefore differs from OTP on arm64: OTP raises a catchable `system_limit`, beamc allocates,
 and memory that is not there ends the instance.
 
+Like OTP, a construction sizes every segment before it writes any, so a size error of a later
+segment wins over a value error of an earlier one. Where the segment sizes add up past 2^64
+bits, beamc raises `system_limit` in that size pass; OTP adds them without a check there.
+
 Where the boundary lies:
 - **The runtime's own allocations** end the instance. This covers the process heaps, messages, ETS, ports, runtime modules such as `prim_file` and `zlib`, and Rust's `Vec` and `Box` inside the runtime.
 - **The `erl_nif` allocation functions** keep OTP's contract. As in OTP 29 (`enif_alloc` and `enif_realloc` are `erts_alloc_fnf`, `erl_nif.c`), `enif_alloc` and `enif_realloc` return `NULL`, and `enif_alloc_binary` and `enif_realloc_binary` return 0, when the memory is not there; the NIF must act on it.
