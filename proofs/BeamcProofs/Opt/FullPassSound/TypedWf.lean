@@ -603,9 +603,84 @@ theorem terms_one_ok {self : opt.wf.Ctx} {ds : Slice ssa.ValId}
   obtain ⟨d, hd⟩ := slice_one (eq_of_not_bne len)
   exact ⟨d, hd, want_all_ok h d (by simp [hd])⟩
 
--- A `Prim` row with no rule on its results.
-macro "prim_free" : tactic => `(tactic| (
-  simp [RowTyped, PrimTyped, PrimArgsTyped, primResultTypes]))
+/-- `want_type` checks the value's type. -/
+theorem want_type_ok {self : opt.wf.Ctx} {v : ssa.ValId} {t : ssa.ValType} {message : Str}
+    (h : opt.wf.Ctx.want_type self v t message = ok (.Ok ())) : TyIs self.f v t := by
+  unfold opt.wf.Ctx.want_type at h
+  peel_try vt hvt
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp at h
+  · cases valType_eq_true hb
+    exact ty_ok hvt
+
+/-- `terms dsts n`: exactly `n` destinations, all of type `Term`. -/
+theorem terms_ok {self : opt.wf.Ctx} {ds : Slice ssa.ValId} {n : Usize}
+    (h : opt.wf.Ctx.terms self ds n = ok (.Ok ())) :
+    ds.val.length = n.val ∧ AllTy self.f ds.val .Term := by
+  unfold opt.wf.Ctx.terms at h
+  dsimp only at h
+  split at h
+  · simp [bind_eq_ok] at h
+  rename_i len
+  refine ⟨?_, want_all_ok h⟩
+  have := congrArg UScalar.val (eq_of_not_bne len)
+  simpa using this
+
+/-- `one_result dsts t`: exactly one destination, of type `t`. -/
+theorem one_result_ok {self : opt.wf.Ctx} {ds : Slice ssa.ValId} {t : ssa.ValType}
+    (h : opt.wf.Ctx.one_result self ds t = ok (.Ok ())) :
+    ∃ d, ds.val = [d] ∧ TyIs self.f d t := by
+  unfold opt.wf.Ctx.one_result at h
+  dsimp only at h
+  split at h
+  · simp [bind_eq_ok] at h
+  rename_i len
+  obtain ⟨d, hd⟩ := slice_one (eq_of_not_bne len)
+  obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := sidx_ok _ _ _ hvi
+  refine ⟨d, hd, ?_⟩
+  simp only [hd] at h
+  exact want_type_ok h
+
+/-- `prim_results` (complete since M1b) is `primRule`. The `MapGetElements` count
+(`args.length - 1`) is not needed by the typing and not restated. -/
+theorem prim_results_ok {self : opt.wf.Ctx} {op : ssa.PrimOp} {ds xs : Slice ssa.ValId}
+    (h : opt.wf.Ctx.prim_results self op ds xs = ok (.Ok ())) :
+    (primRule op).Typed self.f xs.val ds.val := by
+  cases op <;> simp only [opt.wf.Ctx.prim_results] at h <;> simp only [primRule, ResultRule.Typed]
+  case MapGetElements =>
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b
+    · simp only [Bool.false_eq_true, ite_false] at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      refine ⟨?_, (terms_ok h).2⟩
+      simp only [core.slice.Slice.is_empty] at hb
+      intro empty
+      simp [empty] at hb
+    · simp only [ite_true] at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp at h
+  case NifStart =>
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [core.slice.Slice.is_empty] at hb
+    cases b
+    · simp only [Bool.false_eq_true, ite_false] at h
+      have nonempty : xs.val ≠ [] := by
+        intro empty
+        simp [empty] at hb
+      simp only [nonempty, ite_false]
+      exact one_truth_ok h
+    · simp only [ite_true] at h
+      have empty : xs.val = [] := by simpa using hb
+      simp only [empty, ite_true]
+      exact List.eq_nil_of_length_eq_zero (by simpa using (terms_ok h).1)
+  all_goals first
+    | exact guard_result_ok h
+    | exact one_result_ok h
+    | (obtain ⟨len, all⟩ := terms_ok h
+       exact ⟨by simpa using len, all⟩)
 
 /-! ## The row rules -/
 
@@ -824,40 +899,6 @@ theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins 
       peel_try u1 hd
       peel_try u2 hx
       cases op <;> dsimp only at h
-      case TypeTest tt =>
-        peel_try r hr
-        show PrimTyped _ _ _ _
-        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-        refine ⟨trivial, ?_⟩
-        simp only [opt.wf.Ctx.prim_results] at hr
-        rcases guard_result_ok hr with hd | ⟨d, hd, ty⟩
-        · simp [alloc.vec.Vec.deref] at hd; simp [hd]
-        · simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
-      case Cmp c =>
-        peel_try r hr
-        show PrimTyped _ _ _ _
-        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-        refine ⟨trivial, ?_⟩
-        simp only [opt.wf.Ctx.prim_results] at hr
-        rcases guard_result_ok hr with hd | ⟨d, hd, ty⟩
-        · simp [alloc.vec.Vec.deref] at hd; simp [hd]
-        · simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
-      case FloatBox =>
-        peel_try r hr
-        show PrimTyped _ _ _ _
-        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-        refine ⟨trivial, ?_⟩
-        simp only [opt.wf.Ctx.prim_results] at hr
-        obtain ⟨d, hd, ty⟩ := terms_one_ok hr
-        simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
-      case BsGet a1 a2 a3 =>
-        peel_try r hr
-        show PrimTyped _ _ _ _
-        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-        refine ⟨trivial, ?_⟩
-        simp only [opt.wf.Ctx.prim_results] at hr
-        obtain ⟨d, hd, ty⟩ := terms_one_ok hr
-        simp [alloc.vec.Vec.deref] at hd; simpa [hd] using ty
       case IntBitOp bop =>
         split at h
         · simp [bind_eq_ok] at h
@@ -902,8 +943,16 @@ theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins 
           show PrimTyped _ _ _ _
           simp only [PrimTyped, PrimArgsTyped, primResultTypes, single]
           exact ⟨by simpa using want_all_ok hwa, .cons (want_ok hw) .nil⟩
-        all_goals prim_free
-      all_goals prim_free
+        all_goals
+          peel_try r hr
+          show PrimTyped _ _ _ _
+          simp only [PrimTyped, PrimArgsTyped, primResultTypes]
+          exact ⟨trivial, by simpa [alloc.vec.Vec.deref] using prim_results_ok hr⟩
+      all_goals
+        peel_try r hr
+        show PrimTyped _ _ _ _
+        simp only [PrimTyped, PrimArgsTyped, primResultTypes]
+        exact ⟨trivial, by simpa [alloc.vec.Vec.deref] using prim_results_ok hr⟩
   | RecvWait _ _ | RecvRemove | RedsCheck _ | HeapCheck _ | Line _ => trivial
 
 /-! ## The terminator rule -/

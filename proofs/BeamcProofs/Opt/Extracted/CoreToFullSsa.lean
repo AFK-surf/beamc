@@ -559,7 +559,7 @@ def programLink (p : ssa.SsaProgram) : Link :=
   ⟨callee p, exportId p, closureEntries p, fun id => literals[id]?.join⟩
 
 /-- A value that is not a raw machine word (`.i64` / `.f64`): the shape of every literal. -/
-def NotRaw (v : FullVal) : Prop := (∀ n, v ≠ .i64 n) ∧ ∀ b, v ≠ .f64 b
+abbrev NotRaw (v : FullVal) : Prop := v.NotRaw
 
 private theorem literalNode_ne_i64 {records : List ssa.SsaRecordDef}
     {earlier : Array (Option FullVal)} {node : ssa.LitNode} {n : Int64} :

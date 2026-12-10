@@ -237,19 +237,71 @@ theorem prim_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {body
     cases Block.prim.inj (Option.some.inj built)
     exact ⟨p, hp, rfl⟩
 
-/-- A row the `Prim` rule fixes and that lowers to a primitive is a float type test or
-`FloatBox` with one destination. -/
-theorem prim_fixed {op : ssa.PrimOp} {dsts : List ssa.ValId} {p : Prim}
-    (lowers : CoreToFullSsa.prim op = some p) (fixed : ¬ PrimPending op dsts) :
-    ∃ d, dsts = [d] ∧ ((op = .TypeTest .Float ∧ p = .isFloat) ∨ (op = .FloatBox ∧ p = .floatBox)) := by
-  cases op <;>
-    simp [PrimPending, primResultTypes] at fixed <;>
-    (try (rename_i t; cases t <;> simp [CoreToFullSsa.prim] at lowers)) <;>
-    (rcases dsts with _ | ⟨d, _ | ⟨e, rest⟩⟩ <;> simp_all)
-  exact (Option.some.inj lowers).symm
+private theorem typed_of_terms {dsts : List ssa.ValId} {results : List FullVal}
+    (all : AllTy f dsts .Term) (notRaw : ∀ v ∈ results, v.NotRaw)
+    {index : Nat} {id : ssa.ValId} {value : FullVal}
+    (atDst : dsts[index]? = some id) (atResult : results[index]? = some value) : TypedVal f id value := by
+  refine ⟨.Term, all id (List.mem_of_getElem? atDst), ?_⟩
+  obtain ⟨notI, notF⟩ := notRaw value (List.mem_of_getElem? atResult)
+  cases value <;> first | trivial | exact notI _ rfl | exact notF _ rfl
 
-/-- **F1: `Prim` rows.** The float type test (`Bool`/`Term` result) and `FloatBox` (`Term`) keep
-the typing; every other lowered `Prim` row is pending and covered by `PrimPendingSound`. -/
+private theorem typed_of_single {dsts : List ssa.ValId} {results : List FullVal} {d : ssa.ValId}
+    {t : ssa.ValType} {v : FullVal} (single : dsts = [d]) (ty : TyIs f d t) (one : results = [v])
+    (rep : ReprOf t v) {index : Nat} {id : ssa.ValId} {value : FullVal}
+    (atDst : dsts[index]? = some id) (atResult : results[index]? = some value) : TypedVal f id value := by
+  subst single one
+  cases index with
+  | zero =>
+    cases Option.some.inj atDst
+    cases Option.some.inj atResult
+    exact ⟨t, ty, rep⟩
+  | succ i => simp at atDst
+
+-- One closer list over every `PrimOp`; not every step applies to every operation.
+set_option linter.unusedTactic false in
+/-- **The lowered `Prim` rows' results are typed**, from the `wf` row rule (complete since M1b),
+except the rows that read a value out of a term (`PrimPending`). -/
+theorem prim_eval_typed {op : ssa.PrimOp} {dsts args : List ssa.ValId} {p : Prim}
+    {runtime : Runtime World} {caller : Nat} {process process' : Process World}
+    {vals results : List FullVal} {trace : Trace}
+    (typed : PrimTyped f op dsts args) (lowers : CoreToFullSsa.prim op = some p)
+    (settled : ¬ PrimPending op)
+    (run : Prim.eval runtime caller process p vals = .values results process' trace)
+    {index : Nat} {id : ssa.ValId} {value : FullVal}
+    (atDst : dsts[index]? = some id) (atResult : results[index]? = some value) : TypedVal f id value := by
+  obtain ⟨-, rule⟩ := typed
+  cases op
+  all_goals try (rename_i t; cases t)
+  all_goals (try simp only [CoreToFullSsa.prim, reduceCtorEq] at lowers)
+  all_goals first
+    | (cases lowers; done)
+    | skip
+  all_goals (try cases Option.some.inj lowers)
+  all_goals (try simp only [primResultTypes, primRule, ResultRule.Typed] at rule)
+  all_goals first
+    | exact (settled (.inl rfl)).elim
+    | exact (settled (.inr (.inl ⟨_, rfl⟩))).elim
+    | exact (settled (.inr (.inr rfl))).elim
+    | exact typed_of_terms rule.2 (Prim.eval_termResults rfl run) atDst atResult
+    | exact (Prim.eval_floatResult (by simp) run).elim fun _ one =>
+        rule.elim fun _ h => typed_of_single h.1 h.2 one trivial atDst atResult
+    | exact (Prim.eval_truthResult (by simp) run).elim fun _ one =>
+        rule.elim (fun empty => absurd atDst (by simp [empty]))
+          (fun ⟨_, single, ty⟩ => ty.elim
+            (fun t => typed_of_single single t one trivial atDst atResult)
+            (fun t => typed_of_single single t one trivial atDst atResult))
+
+/-- `PrimPendingSound` holds for every function without a pending row (`MapGetElements`,
+`GetRecordElements`, `BuildStacktrace`): a syntactic check of the function. -/
+theorem primPendingSound_of_none
+    (none : ∀ blk ∈ f.blocks.val, ∀ dsts op args fail,
+      ssa.SsaInstr.Prim dsts op args fail ∈ blk.instrs.val → ¬ PrimPending op) :
+    PrimPendingSound f := by
+  intro blk member dsts op args fail row pending
+  exact (none blk member dsts op args fail row pending).elim
+
+/-- **F1: `Prim` rows** keep the typing: `prim_eval_typed`, and `PrimPendingSound` for the rows
+that read a value out of a term. -/
 theorem RegsTyped.commit_prim_row {sigs : Sigs} {site : SourcePoint f}
     {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId}
     {body : PrimBlock} {before after : State World}
@@ -272,36 +324,10 @@ theorem RegsTyped.commit_prim_row {sigs : Sigs} {site : SourcePoint f}
   intro vals results process trace _ evaluated index id value hd hv
   change dsts.val[index]? = some id at hd
   rw [hop] at evaluated
-  by_cases pend : PrimPending op dsts.val
+  by_cases pend : PrimPending op
   · exact forall₂_getElem? (pending site.block (List.mem_of_getElem? site.atRow) dsts op args fail
       (List.mem_of_getElem? found) pend p runtime _ _ _ _ _ _ hp evaluated) hd hv
-  · obtain ⟨d, hd1, kind⟩ := prim_fixed hp pend
-    rw [hd1] at hd
-    cases index with
-    | succ i => simp at hd
-    | zero =>
-      cases Option.some.inj hd
-      have rowTy := row.2
-      rw [hd1] at rowTy
-      rcases kind with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-      · have ty : TyIs f id .Bool ∨ TyIs f id .Term := by simpa [PrimTyped, primResultTypes] using rowTy
-        rcases vals with _ | ⟨a, _ | ⟨b, rest⟩⟩
-        · cases evaluated
-        · cases a <;>
-            (cases (PrimOutcome.values.inj evaluated).1
-             cases Option.some.inj hv
-             rcases ty with t | t
-             · exact ⟨_, t, trivial⟩
-             · exact ⟨_, t, trivial⟩)
-        · cases a <;> cases evaluated
-      · have ty : TyIs f id .Term := by simpa [PrimTyped, primResultTypes] using rowTy
-        rcases vals with _ | ⟨a, _ | ⟨b, rest⟩⟩
-        · cases evaluated
-        · cases a <;> try solve | cases evaluated
-          cases (PrimOutcome.values.inj evaluated).1
-          cases Option.some.inj hv
-          exact ⟨_, ty, trivial⟩
-        · cases a <;> cases evaluated
+  · exact prim_eval_typed row hp pend evaluated hd hv
 
 
 /-- A successful division's result: boxed for the boxed primitive, raw for the raw one. -/
