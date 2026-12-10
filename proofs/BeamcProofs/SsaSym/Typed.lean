@@ -30,8 +30,10 @@ result types, fail-closed. Until then, the core theorem takes `PrimPendingSound`
 premise: the results of pending rows have the representation of their destinations' types.
 
 **What uses it.**
-* The core theorem (in progress): `WfTyped` + `verify_code` + `PrimPendingSound` ⇒ `RegsTyped`
-  at every reachable reference state.
+* The core theorem: `WfTyped` + `verify_code` + `PrimPendingSound` ⇒ `RegsTyped` at every
+  reachable reference state (`Opt/FullPassSound/TypedRegs.lean`: `typed_history`, and
+  `typed_reachable_f0` for the F0 rows; `Opt/FullPassSound/TypedNumeric.lean`:
+  `typed_reachable_f1a` for the numeric rows).
 * P1's `settled_of_typed` (`SsaSym/Commute.lean`, `Settled`).
 * LV's `SettledSym`.
 * Route B's `TypedEnv` (`RouteB/NormFact.lean`, `typedEnv_of_regsTyped`).

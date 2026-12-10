@@ -617,6 +617,67 @@ theorem instr_term_small {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Va
       some (.prim ⟨.move, [.constant (.int integer.val)], [slot entry dst], none⟩) := by
   simp [instr, smallValue, valueType, typed, operation]
 
+/-- `ConstSmall` into an `I64` destination is a `move` of the raw integer. -/
+theorem instr_i64_small {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst : ssa.ValId} {integer : I64} {link : Link}
+    (typed : f.val_types.val[dst.val]? = some .I64) :
+    instr f base entry (.ConstSmall dst integer) link =
+      some (.prim ⟨.move, [.constant (.i64 (Int64.ofInt integer.val))], [slot entry dst], none⟩) := by
+  simp [instr, smallValue, valueType, typed, operation]
+
+/-- `ConstFloatBits` lowers to a `move` of the boxed float for a `Term` destination and of the
+raw float for an `F64` one. -/
+theorem instr_floatBits_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst : ssa.ValId} {bits : U64} {link : Link} {actual : Block}
+    (h : instr f base entry (.ConstFloatBits dst bits) link = some actual) :
+    (f.val_types.val[dst.val]? = some .Term ∧ actual =
+        .prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [slot entry dst], none⟩) ∨
+      (f.val_types.val[dst.val]? = some .F64 ∧ actual =
+        .prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))], [slot entry dst], none⟩) := by
+  simp only [instr] at h
+  unfold valueType at h
+  split at h
+  · rename_i hd
+    exact .inl ⟨hd, (Option.some.inj h).symm⟩
+  · rename_i hd
+    exact .inr ⟨hd, (Option.some.inj h).symm⟩
+  · cases h
+
+/-- An integer comparison lowers to the primitive `intComparison` selects for the destination's
+type. -/
+theorem instr_cmp_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {equality : Bool} {link : Link} {actual : Block}
+    (h : instr f base entry (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) link =
+      some actual) :
+    ∃ op, intComparison equality f.val_types.val[dst.val]? = some op ∧
+      actual = .prim ⟨op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩ := by
+  cases equality <;> simp only [instr, Bool.false_eq_true, ↓reduceIte] at h <;> split at h
+  all_goals first
+    | (solve | cases h)
+    | (obtain ⟨op, hop, built⟩ := Option.map_eq_some_iff.mp h
+       exact ⟨op, hop, built.symm⟩)
+
+/-- `IntDiv` / `IntRem` lower to the boxed primitive for a `Term` destination and the raw one
+for an `I64` destination. -/
+theorem instr_divide_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {fail : ssa.BlockId} {rem : Bool} {link : Link} {actual : Block}
+    (h : instr f base entry (if rem then .IntRem dst lhs rhs fail else .IntDiv dst lhs rhs fail)
+      link = some actual) :
+    ∃ raw exit, actual = .prim ⟨if rem then Prim.intRem raw else Prim.intDiv raw,
+        [operand entry lhs, operand entry rhs], [slot entry dst], exit⟩ ∧
+      f.val_types.val[dst.val]? = some (if raw then .I64 else .Term) := by
+  have h' : divide f base entry rem dst lhs rhs fail = some actual := by
+    cases rem <;> exact h
+  simp only [divide] at h'
+  split at h'
+  all_goals first
+    | (obtain ⟨raw, hraw, rest⟩ := Option.bind_eq_some_iff.mp h'
+       cases Option.some.inj hraw
+       obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp rest
+       exact ⟨_, exit, (Option.some.inj built).symm, by simpa [valueType] using ‹valueType f dst = _›⟩)
+    | (obtain ⟨raw, hraw, _⟩ := Option.bind_eq_some_iff.mp h'
+       cases hraw)
+
 private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
     Option (Nat × Array Block) := do
   let layout := moduleLayout p modAtom
@@ -1057,6 +1118,24 @@ theorem arith_i64_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
       Option.some.injEq, operation] at lowered
     cases lowered
     rfl
+
+/-- A boxed arithmetic row (non-`I64` destination) lowers to the boxed primitive. -/
+theorem arith_boxed_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {op : I64Op}
+    {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {pb : PrimBlock}
+    (notI64 : f.val_types.val[dst.val]? ≠ some .I64)
+    (lowered : arith f base entry op dst lhs rhs fail = some (.prim pb)) :
+    pb.op = .add ∨ pb.op = .sub ∨ pb.op = .mul := by
+  have notRaw : isI64 f dst = false := by
+    unfold isI64 valueType
+    split <;> simp_all
+  unfold arith at lowered
+  cases exit : continuation f base fail with
+  | none => simp [exit] at lowered
+  | some exitPc =>
+    simp only [exit, notRaw, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind, Option.bind_some,
+      Option.pure_def, Option.some.injEq, operation] at lowered
+    cases lowered
+    cases op <;> simp
 
 /-- `instr` on a raw I64 `Add` / `Sub` / `Mul` row: the counter-row form used by unroll. -/
 theorem instr_i64_arith_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}

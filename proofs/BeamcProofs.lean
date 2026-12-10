@@ -461,3 +461,4 @@ import BeamcProofs.SsaSym.Commute
 import BeamcProofs.SsaSym.ExecCongr
 import BeamcProofs.SsaSym.Typed
 import BeamcProofs.Opt.FullPassSound.TypedRegs
+import BeamcProofs.Opt.FullPassSound.TypedNumeric
