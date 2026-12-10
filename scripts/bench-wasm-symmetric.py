@@ -26,8 +26,9 @@ Usage:
       [--beamc target/release/beamc] [--rounds 8] [--json-out result.json]
 
 Build the compiler and both runtimes first:
-  cargo build --release -p beamc-driver -p beamrt-static
-  cargo build --release -p beamrt-static --target wasm32-unknown-unknown
+  cargo build --release -p beamc-driver
+  cargo build --profile runtime -p beamrt-static
+  cargo build --profile runtime -p beamrt-static --target wasm32-unknown-unknown
 """
 
 from __future__ import annotations
@@ -139,15 +140,15 @@ def beams(task):
 
 def runtimes():
     target = ROOT / "target"
-    return {"native": target / "release/libbeamrt.a",
-            "wasm": target / "wasm32-unknown-unknown/release/libbeamrt.a"}
+    return {"native": target / "runtime/libbeamrt.a",
+            "wasm": target / "wasm32-unknown-unknown/runtime/libbeamrt.a"}
 
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-# Workspace files that change every build: the release profile, the locked
+# Workspace files that change every build: the Cargo profiles, the locked
 # dependencies and the compiler flags. The toolchain is not a file here (no
 # rust-toolchain file); `rustc --version` goes into the report instead, as the
 # toolchain on PATH when the benchmark runs, which need not be the one that built

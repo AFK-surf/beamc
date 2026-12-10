@@ -120,7 +120,7 @@ pub struct Tools {
 pub struct BeamcCompile {
     /// The `beamc` driver (default: `<workspace>/target/release/beamc`, built on demand).
     pub beamc: Option<PathBuf>,
-    /// `libbeamrt.a` (default: `<workspace>/target/release/libbeamrt.a`, built on demand).
+    /// `libbeamrt.a` (default: `<workspace>/target/runtime/libbeamrt.a`, built on demand).
     pub runtime: Option<PathBuf>,
     /// OTP modules compiled into the closed world next to `beamc_bench` (default `lists`).
     pub with: Vec<String>,
@@ -335,19 +335,29 @@ pub fn build_beamc_exe(
     out: &Path,
     bench_beam: &Path,
 ) -> Result<PathBuf, String> {
-    let rel = workspace_root().join("target/release");
-    let beamc = cfg.beamc.clone().unwrap_or_else(|| rel.join("beamc"));
+    let target = workspace_root().join("target");
+    let beamc = cfg
+        .beamc
+        .clone()
+        .unwrap_or_else(|| target.join("release/beamc"));
     let runtime = cfg
         .runtime
         .clone()
-        .unwrap_or_else(|| rel.join("libbeamrt.a"));
-    if (cfg.beamc.is_none() && !beamc.is_file()) || (cfg.runtime.is_none() && !runtime.is_file()) {
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        run(Command::new(cargo).current_dir(workspace_root()).args([
+        .unwrap_or_else(|| target.join("runtime/libbeamrt.a"));
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    if cfg.beamc.is_none() && !beamc.is_file() {
+        run(Command::new(&cargo).current_dir(workspace_root()).args([
             "build",
             "--release",
             "-p",
             "beamc-driver",
+        ]))?;
+    }
+    if cfg.runtime.is_none() && !runtime.is_file() {
+        run(Command::new(&cargo).current_dir(workspace_root()).args([
+            "build",
+            "--profile",
+            "runtime",
             "-p",
             "beamrt-static",
         ]))?;

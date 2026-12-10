@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run with no arguments for the full fixture, or with 1–6 for one scenario.
-# --release --no-build reuses the release Wasm archives.
+# --release --no-build reuses the `runtime` profile's Wasm archives (`release` with
+# `panic = "abort"`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,11 +26,15 @@ fi
 
 profile=debug
 cargo_profile=dev
+runtime_profile=dev
+runtime_dir=debug
 rustc_lto=off
 if [ "${1:-}" = --release ]; then
     shift
     profile=release
     cargo_profile=release
+    runtime_profile=runtime
+    runtime_dir=runtime
     rustc_lto=thin
 fi
 
@@ -55,8 +60,8 @@ fi
 if [ "${1:-}" = --no-build ]; then
     shift
 else
-    cargo build --profile "$cargo_profile" -p beamrt-static --target wasm32-wasip1
-    cargo build --profile "$cargo_profile" -p beamrt-static --target wasm32-unknown-unknown
+    cargo build --profile "$runtime_profile" -p beamrt-static --target wasm32-wasip1
+    cargo build --profile "$runtime_profile" -p beamrt-static --target wasm32-unknown-unknown
 fi
 
 # Echo the complete invocation as reproducing the link is part of this test.
@@ -66,7 +71,7 @@ fi
         --export=fixture_failure_line --export=fixture_phase \
         -o "$out/wasip1-command.wasm" "$wasi_lib/crt1-command.o" \
         "$out/wasm32-wasip1.fixture.o" "$out/wasm32-wasip1.xret.o" \
-        "$target_dir/wasm32-wasip1/$profile/libbeamrt.a" "$wasi_lib/libc.a" "$wasi_lib/libunwind.a"
+        "$target_dir/wasm32-wasip1/$runtime_dir/libbeamrt.a" "$wasi_lib/libc.a" "$wasi_lib/libunwind.a"
 
     "$wasm_ld" --fatal-warnings --gc-sections --strip-debug --no-entry --export-memory \
         --export=beamrt_wasm_init --export=beamrt_wasm_step --export=beamrt_wasm_alloc \
@@ -77,6 +82,6 @@ fi
         --export=fixture_failure_line --export=fixture_tail_calls --export=fixture_deep_links \
         --export=fixture_owner --export=fixture_name --export=fixture_port \
         -o "$out/unknown-reactor.wasm" "$out/wasm32-unknown-unknown.fixture.o" \
-        "$out/wasm32-unknown-unknown.xret.o" "$target_dir/wasm32-unknown-unknown/$profile/libbeamrt.a"
+        "$out/wasm32-unknown-unknown.xret.o" "$target_dir/wasm32-unknown-unknown/$runtime_dir/libbeamrt.a"
 )
 node --no-warnings "$fixture_dir/run.mjs" "$out" "$@"

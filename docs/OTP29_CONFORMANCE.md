@@ -10,6 +10,8 @@ This report compares stock Erlang/OTP 29.1.2 with Linux x86-64 executables built
 - All reported runs use strict mode with the `erts_debug` init shim disabled. Tests that launch OTP peers are excluded in both paths. Additional cases requiring dynamic BEAM loading are listed in `tools/otp_suites/closed_world.json`.
 
 ```sh
+# The test builds the debug runtime it links (`beamrt-static` is a dev-dependency); a debug
+# archive unwinds, and the panic hook ends the instance all the same.
 cargo build -p beamc-driver -p beamrt-static
 cargo test -p beamc-driver --test otp_suites_tests
 BEAMC_OTP_BIN=/path/to/otp-29.1.2/bin cargo test -p beamc-driver --test otp_suites_tests otp29_unblock_differential
@@ -232,7 +234,7 @@ Where the boundary lies:
 
 A broken invariant of the runtime is reported the same way, as an internal error, not as memory running out. A collection that leaves fewer free words than its heap check needs is one. Natively it calls `abort()`, leaving a core dump as OTP's `ERTS_ABORT_EXIT` does; on Wasm it traps with kind 2.
 
-`libbeamrt.a`, the archive every program links, carries the runtime's global allocator. The archive is built by `crates/beamrt-static` (`cargo build -p beamrt-static`). The runtime library itself (`crates/beamrt`, a Rust library) defines none, so Rust hosts that link it keep their own allocator. Those hosts are the compiler's tests and the benchmarks, and in them a failed allocation is Rust's default abort.
+`libbeamrt.a`, the archive every program links, carries the runtime's global allocator. The archive is built by `crates/beamrt-static` (`cargo build --profile runtime -p beamrt-static`). The runtime library itself (`crates/beamrt`, a Rust library) defines none, so Rust hosts that link it keep their own allocator. Those hosts are the compiler's tests and the benchmarks, and in them a failed allocation is Rust's default abort.
 
 
 ## Runtime failures (panics, stack overflow)
@@ -244,7 +246,9 @@ ends the node:
   `beamrt: fatal: internal error: panic at <file>:<line>: <message>` on stderr (`SIGABRT`, a
   core dump), or on Wasm records `FATAL_INTERNAL_ERROR` and traps. Every program installs this
   panic hook at start, so the ending does not depend on the build's panic strategy or on which
-  thread panicked. A Rust host's `Proc` body that panics no longer exits its process with
+  thread panicked. The `runtime` archive (Cargo profile `runtime`, what programs link) is built
+  with `panic = "abort"` on every target; the `debug` and test archives still unwind, and the
+  panic hook ends the instance there all the same. A Rust host's `Proc` body that panics no longer exits its process with
   `{rust_panic, Message}`: it ends the instance too.
 - **A fatal line is best effort**: it is written only when stderr can take it at once; when
   stderr is not writable (a full pipe nobody reads, for one) it is skipped and the instance

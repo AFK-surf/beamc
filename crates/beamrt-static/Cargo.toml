@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 # `libbeamrt.a`: the runtime (`crates/beamrt`) with its global allocator, the archive every
-# program beamc links. `cargo build -p beamrt-static` builds it.
+# program beamc links. `cargo build --profile runtime -p beamrt-static` builds it (`panic = "abort"`,
+# the workspace `Cargo.toml`).
 [lib]
 name = "beamrt"
 # `rlib` too, as `beamrt` had before this crate existed: with a crate type that is not linked,

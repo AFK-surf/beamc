@@ -30,20 +30,20 @@ jobs:
           targets: wasm32-wasip1, wasm32-unknown-unknown
 
       - name: Build Wasm runtime archives
-        run: cargo build --locked --release --lib -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
+        run: cargo build --locked --profile runtime --lib -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
 
       - name: Upload WASI runtime archive
         uses: actions/upload-artifact@v4
         with:
           name: runtime-wasm32-wasip1
-          path: target/wasm32-wasip1/release/libbeamrt.a
+          path: target/wasm32-wasip1/runtime/libbeamrt.a
           if-no-files-found: error
 
       - name: Upload bare Wasm runtime archive
         uses: actions/upload-artifact@v4
         with:
           name: runtime-wasm32-unknown-unknown
-          path: target/wasm32-unknown-unknown/release/libbeamrt.a
+          path: target/wasm32-unknown-unknown/runtime/libbeamrt.a
           if-no-files-found: error
 
   wasm-js:
@@ -279,7 +279,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --release --bin beamc --target "${{ matrix.triple }}"
-          cargo build --locked --release --lib -p beamrt-static --target "${{ matrix.triple }}"
+          cargo build --locked --profile runtime --lib -p beamrt-static --target "${{ matrix.triple }}"
 
       - name: Build beamc and libbeamrt.a (OpenBSD cross)
         if: ${{ matrix.cross_openbsd }}
@@ -314,7 +314,7 @@ jobs:
           mkdir -p "${STAGE}/bin" "${STAGE}/lib/beamc/${{ matrix.target }}" "${STAGE}/docs"
 
           cp "target/${{ matrix.triple }}/release/beamc" "${STAGE}/bin/beamc"
-          cp "target/${{ matrix.triple }}/release/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          cp "target/${{ matrix.triple }}/runtime/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
           for wasm_target in wasm32-wasip1 wasm32-unknown-unknown; do
             mkdir -p "${STAGE}/lib/beamc/${wasm_target}"
             cp "wasm-runtimes/runtime-${wasm_target}/libbeamrt.a" "${STAGE}/lib/beamc/${wasm_target}/libbeamrt.a"

@@ -32,10 +32,10 @@ for target do
             printf 'Install rust-src in the selected Rust toolchain before building %s.\n' "$target" >&2
             exit 1
         fi
-        RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP:-1} CARGO_PROFILE_RELEASE_PANIC=abort \
-            cargo build --locked --release --lib -p beamrt-static --target "$triple" "${std[@]}"
+        RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP:-1} \
+            cargo build --locked --profile runtime --lib -p beamrt-static --target "$triple" "${std[@]}"
     else
-        cargo build --locked --release --lib -p beamrt-static --target "$triple"
+        cargo build --locked --profile runtime --lib -p beamrt-static --target "$triple"
     fi
-    printf '%s %s/%s/release/libbeamrt.a\n' "$target" "$target_dir" "$triple"
+    printf '%s %s/%s/runtime/libbeamrt.a\n' "$target" "$target_dir" "$triple"
 done

@@ -7,7 +7,7 @@ the truth baseline — the BEAM counterpart of `rust-lang/crater`.
 python3 crater/run_crater.py validate
 python3 crater/run_crater.py plan --tier smoke --shards 2 --output out/plan.json
 python3 crater/run_crater.py run --plan out/plan.json --shard 0 \
-  --beamc target/release/beamc --runtime target/release/libbeamrt.a \
+  --beamc target/release/beamc --runtime target/runtime/libbeamrt.a \
   --work /tmp/crater-work --output out/shard-0.json [--baseline-beamc B --baseline-runtime R]
 python3 crater/report.py --plan out/plan.json --shard-dir out   # exit 3 = INCOMPLETE
 #   --fail-on-regression (off by default): exit 4 when ab-compare has a regressed package

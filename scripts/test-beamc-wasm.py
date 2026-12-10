@@ -285,12 +285,26 @@ def checked(command, **kwargs):
     return subprocess.run(command, cwd=ROOT, check=True, **kwargs)
 
 
+def runtime_profile(profile):
+    """The Cargo profile of the `libbeamrt.a` that goes with a `profile` compiler: a `release`
+    compiler links the `runtime` archive (`release` with `panic = "abort"`, `Cargo.toml`)."""
+    return "runtime" if profile == "release" else profile
+
+
+def runtime_archive(target_dir, target, profile):
+    """`libbeamrt.a` of `target` (`native` or `host`: the host's) for a `profile` compiler."""
+    under = target_dir if target in ("native", "host") else target_dir / target
+    return under / runtime_profile(profile) / "libbeamrt.a"
+
+
 def build(profile):
     flags = ["--release"] if profile == "release" else []
-    checked(["cargo", "build", *flags, "-p", "beamc-driver", "-p", "beamrt-static",
-             "-p", "beamc-core", "-p", "beamc-wasm-abi"])
-    for target in WASM_TARGETS:
-        checked(["cargo", "build", *flags, "-p", "beamrt-static", "--target", target])
+    archive = ["--profile", "runtime"] if profile == "release" else []
+    checked(["cargo", "build", *flags, "-p", "beamc-driver", "-p", "beamc-core",
+             "-p", "beamc-wasm-abi"])
+    for target in ("native", *WASM_TARGETS):
+        triple = [] if target == "native" else ["--target", target]
+        checked(["cargo", "build", *archive, "-p", "beamrt-static", *triple])
 
 
 def generate_abi(scratch, host_build):
@@ -351,7 +365,7 @@ def run_case(case, args, root, abi, target_dir):
         env["BEAMC_WASM_REPORT_MEMORY"] = "1"
     for target in targets:
         exe = out / ("native" if target == "native" else f"{target}.wasm")
-        runtime = (host_build if target == "native" else target_dir / target / args.profile) / "libbeamrt.a"
+        runtime = runtime_archive(target_dir, target, args.profile)
         target_flags = [] if target == "native" else ["--target", target]
         builds = [("normal", exe, False, None)]
         if target != "native" and {"gc", "triple"}.intersection(case.modes):
@@ -552,7 +566,7 @@ def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier",
     beamc = target_dir / args.profile / "beamc"
     for target in WASM_TARGETS:
         outputs = {"normal": [], "reds": []}
-        runtime = target_dir / target / args.profile / "libbeamrt.a"
+        runtime = runtime_archive(target_dir, target, args.profile)
         for tier in tiers:
             artifact = scratch / f"reductions-{module}-{target}-{tier}.wasm"
             env = os.environ.copy()
@@ -587,11 +601,11 @@ def check_input_order(args, scratch, abi, target_dir):
 
     def build(target, out, beams, entry, cwd=ROOT):
         out.parent.mkdir(parents=True, exist_ok=True)
-        runtime = (host_build if target == "native" else target_dir / target / args.profile)
+        runtime = runtime_archive(target_dir, target, args.profile)
         flags = [] if target == "native" else ["--target", target]
         flags += ["--entry", entry] if entry else []
         result = subprocess.run([beamc, *flags, "--emit", "exe", "--runtime",
-                                 runtime / "libbeamrt.a", "-o", out, *beams], cwd=cwd,
+                                 runtime, "-o", out, *beams], cwd=cwd,
                                 timeout=args.timeout, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check_status(result, 0, b"")

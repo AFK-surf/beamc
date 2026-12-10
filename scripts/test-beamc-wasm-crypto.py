@@ -114,7 +114,7 @@ def main():
 
         def link(beams, entry, target, output):
             out = run([host / "beamc", "--target", target, "--emit", "exe", "--entry", entry,
-                       "--runtime", target_dir / target / "release/libbeamrt.a",
+                       "--runtime", corpus.runtime_archive(target_dir, target, "release"),
                        "--cache-dir", scratch / "cas", "-o", output, *beams], env=env)
             return out.stderr.decode()
 

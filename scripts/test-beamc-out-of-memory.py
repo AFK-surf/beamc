@@ -65,7 +65,7 @@ def main():
 
         for target in ("wasm32-unknown-unknown", "wasm32-wasip1"):
             wasm = scratch / f"{target}.wasm"
-            link(["--target", target], target_dir / target / "release/libbeamrt.a", wasm,
+            link(["--target", target], corpus.runtime_archive(target_dir, target, "release"), wasm,
                  {"BEAMC_WASM_MAX_MEMORY": str(WASM_MEMORY)})
             out = subprocess.run(["node", "--no-warnings", CORPUS_HOST, abi, target, "normal", wasm],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)

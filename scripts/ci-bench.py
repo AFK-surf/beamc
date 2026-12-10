@@ -16,7 +16,7 @@ Measures three dimensions using deterministic, in-repo OTP 29.1.2 `.beam` fixtur
        then timed on calibrated CI workloads with output-hash equivalence checks
 
 Usage (single baseline):
-  python3 scripts/ci-bench.py --beamc target/release/beamc --beamrt target/release/libbeamrt.a
+  python3 scripts/ci-bench.py --beamc target/release/beamc --beamrt target/runtime/libbeamrt.a
 
 Usage (PR A/B regression gate on the same runner):
   python3 scripts/ci-bench.py \

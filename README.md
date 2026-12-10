@@ -75,10 +75,12 @@ It compiles standard OTP 29 `.beam` files produced by Erlang (`erlc`), Elixir (`
 ### Build
 
 ```sh
-cargo build --release -p beamc-driver -p beamrt-static
+cargo build --release -p beamc-driver
+cargo build --profile runtime -p beamrt-static
 ```
 
-This produces `target/release/beamc` and `target/release/libbeamrt.a`.
+This produces `target/release/beamc` and `target/runtime/libbeamrt.a` (the `runtime` profile is
+`release` with `panic = "abort"`: any panic of the runtime ends the program).
 
 ### Compile `.beam` Modules
 
@@ -97,7 +99,7 @@ Compile and link a standalone native executable running `mod:main/1` (passing CL
 ./target/release/beamc \
   --emit exe \
   --entry mod:main/1 \
-  --runtime target/release/libbeamrt.a \
+  --runtime target/runtime/libbeamrt.a \
   --cache-dir .beamc-cache \
   -o app \
   mod.beam /path/to/otp/stdlib/ebin/lists.beam

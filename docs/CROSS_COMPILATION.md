@@ -32,9 +32,10 @@ cargo build --release --bin beamc
 ```
 
 Pass canonical target names to the script. With no arguments it builds all five
-archives. The archives are under `target/<rust-triple>/release/libbeamrt.a` or
-the corresponding path under `CARGO_TARGET_DIR`. For Tier 3 OpenBSD, the script
-builds Rust's standard library and uses an aborting panic strategy. The
+archives. The archives are under `target/<rust-triple>/runtime/libbeamrt.a` or
+the corresponding path under `CARGO_TARGET_DIR`: the Cargo profile `runtime` is
+`release` with `panic = "abort"`, the panic strategy of the runtime on every
+target. For Tier 3 OpenBSD, the script also builds Rust's standard library. The
 cross-build of the archive requires `rust-src`; the final link uses the target's
 system libraries.
 
@@ -61,9 +62,10 @@ beamc searches for the runtime archive in this order.
 1. `--runtime PATH`, then `BEAMRT_LIB_<TARGET>`, then `BEAMRT_LIB`.
 2. `--runtime-dir DIR`, searching `DIR/<target>/libbeamrt.a`.
 3. `../lib/beamc/<target>/libbeamrt.a` relative to the compiler's directory.
-4. `target/<rust-triple>/release/libbeamrt.a`, followed by `debug`.
-   `CARGO_TARGET_DIR` overrides the `target` directory.
-5. The Cargo `release` and `debug` archives without a triple, for native
+4. `target/<rust-triple>/runtime/libbeamrt.a`, followed by `debug`.
+   `CARGO_TARGET_DIR` overrides the `target` directory. A `release` archive is
+   not searched: it unwinds.
+5. The Cargo `runtime` and `debug` archives without a triple, for native
    builds only.
 
 For the sysroot, specify `--sysroot DIR`, `BEAMC_SYSROOT_<TARGET>`, or

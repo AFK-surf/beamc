@@ -32,10 +32,10 @@ def main():
         source = root / "crates/beamrt/tests/wasm/soft_rt.erl"
         subprocess.run([erlc, "-o", scratch, source], check=True)
         reactor = ["--target", "wasm32-unknown-unknown"]
-        reactor_runtime = target_dir / "wasm32-unknown-unknown/release/libbeamrt.a"
+        reactor_runtime = corpus.runtime_archive(target_dir, "wasm32-unknown-unknown", "release")
         # The out-of-memory groups run on a 96 MiB reactor, as on Cloudflare Workers.
         targets = {
-            "native": ([], host / "libbeamrt.a", {}),
+            "native": ([], corpus.runtime_archive(target_dir, "native", "release"), {}),
             "reactor.wasm": (reactor, reactor_runtime, {}),
             "reactor96.wasm": (reactor, reactor_runtime, {"BEAMC_WASM_MAX_MEMORY": str(96 << 20)}),
         }
