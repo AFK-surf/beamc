@@ -278,9 +278,8 @@ LARGE = {
     "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (pending)",
 }
 META_REMOVABLE = [
-    ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90"),
+    ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90; this includes that compile_program changes a decoded module only through beam::take_reflection_chunks (whose effect is stripReflection, proved: Top.take_reflection_chunks_strip, closing META-REFLECT)"),
     ("META-EXTRACT-ENCODE", "Production.encodeProgram is the extraction of encode_program + module_reflection::attach"),
-    ("META-REFLECT", "stripReflection is ModuleReflection::from_module's effect on the module (take Attr / CInf)"),
     ("META-IMAGE", "an Image is a CompiledProgram as loaded: text with relocations applied, tables by address"),
 ]
 # ASSUMED-DRIVER: assertions about driver code that is not extracted. Each has a

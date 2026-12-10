@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::mem::{offset_of, take};
+use core::mem::offset_of;
 
 use crate::abi::SYM_EXPORT_TABLE;
 use crate::abi_names::tables::{
@@ -33,8 +33,16 @@ struct OriginalFun {
 }
 
 impl ModuleReflection {
-    /// Preserve the original metadata before the lifted program discards BEAM chunks.
+    /// Preserve the original metadata before the lifted program discards BEAM chunks:
+    /// `beam::take_reflection_chunks`, then `from_parts`.
     pub fn from_module(module: &mut BeamModule, original: &[u8]) -> Self {
+        let (attributes, compile) = crate::beam::take_reflection_chunks(module);
+        Self::from_parts(module, attributes, compile, original)
+    }
+
+    /// The reflection of `module` given its `Attr` / `CInf` chunks, already taken out of it
+    /// (`beam::take_reflection_chunks`). Reads the module only.
+    pub fn from_parts(module: &BeamModule, attributes: Vec<u8>, compile: Vec<u8>, original: &[u8]) -> Self {
         let mut funs = Vec::with_capacity(module.funs.len());
         for (position, entry) in module.funs.iter().enumerate() {
             funs.push(OriginalFun {
@@ -49,8 +57,8 @@ impl ModuleReflection {
         funs.sort_unstable_by(|a, b| (&a.name, a.arity).cmp(&(&b.name, b.arity)));
         Self {
             name: module.name.clone(),
-            attributes: take(&mut module.attr_chunk),
-            compile: take(&mut module.cinf_chunk),
+            attributes,
+            compile,
             // Some compiler-only fixtures omit the BEAM import or export chunk.
             md5: module_digest(original).unwrap_or_default(),
             funs,
