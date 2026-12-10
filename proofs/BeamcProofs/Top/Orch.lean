@@ -300,8 +300,8 @@ modules, and its result is a `CompileSpec` run of the extracted stages over them
 ends' `extra_external` and `finish` (at the ends' state after recording every module). -/
 theorem compile_program_with_spec {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
     (ends : BeamcCore.Orch.PipelineEnds E O) (inputs : I) (target : Target)
-    (w : witness.ProgramWitness) (e0 e1 : E) (img : O)
-    (h : BeamcCore.Orch.compile_program_with inp ends inputs target w e0 = ok (.Ok img, e1)) :
+    (w : witness.ProgramWitness) (mode : Std.U64) (e0 e1 : E) (img : O)
+    (h : BeamcCore.Orch.compile_program_with inp ends inputs target w mode e0 = ok (.Ok img, e1)) :
     ∃ (n : Std.Usize) (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
       (extra : alloc.vec.Vec ssa.FuncId),
       inp.count inputs = ok n ∧ Decoded inp inputs n.val raw st.modules ∧
@@ -361,9 +361,10 @@ theorem listModules_raw (l : List (Slice Std.U8)) (n : Std.Usize) (raw : List (S
 /-- **ORCH**, discharged: a `compile_program` result (`Production.compileProgram`, the extracted
 orchestration at the production ends) is a `CompileSpec` run of the extracted stages over the
 same raw modules followed by the production ends' `extra_external` and `finish`. -/
-theorem compileProgram_spec (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Slice Std.U8))
+    (target : Target)
     (witness : witness.ProgramWitness) (img : Image)
-    (h : prod.compileProgram raw target witness = some img) :
+    (h : prod.compileProgram mode raw target witness = some img) :
     ∃ (st : Stages) (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec raw target witness (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
@@ -374,7 +375,7 @@ theorem compileProgram_spec (prod : Production) (raw : List (Slice Std.U8)) (tar
     cases h
     obtain ⟨e1, hrun⟩ := hex.choose_spec
     obtain ⟨n, raw', st, eR, extra, hn, hd, hs, hx, hf⟩ :=
-      compile_program_with_spec listModules prod.ends raw target witness prod.ends0 e1 _ hrun
+      compile_program_with_spec listModules prod.ends raw target witness mode prod.ends0 e1 _ hrun
     have := listModules_raw raw n raw' st.modules hn hd
     subst this
     exact ⟨st, eR, extra, e1, hs, hx, hf⟩

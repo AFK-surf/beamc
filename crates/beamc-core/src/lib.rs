@@ -60,11 +60,14 @@ pub trait PipelineEnds<O> {
 
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
-/// select and validate, then the ends' `finish`.
+/// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
+/// `0` production, `CERTIFIED | OPT_VERIFY` the certified build the top theorems speak about);
+/// no stage reads it yet.
 pub fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     inputs: &I,
     target: Target,
     program_witness: &witness::ProgramWitness,
+    _mode: u64,
     ends: &mut E,
 ) -> Result<O, CompileError> {
     let n = inputs.count();
@@ -130,14 +133,33 @@ impl PipelineEnds<encode::CompiledProgram> for ProductionEnds {
 }
 
 /// Top-level verified compilation pipeline (V1 -> V7) for a closed-world program:
-/// `compile_program_with` with the production ends.
+/// `compile_program_with` with the production ends, in production mode (`mode = 0`).
 pub fn compile_program(
     raw_modules: &[&[u8]],
     target: Target,
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
     let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
-    compile_program_with(&SliceModules(raw_modules), target, program_witness, &mut ends)
+    compile_program_with(&SliceModules(raw_modules), target, program_witness, 0, &mut ends)
+}
+
+/// The certified build (the mode the top theorems are stated at, `certifiedMode` in
+/// `proofs/BeamcProofs/Top/Pipeline.lean`): `compile_program_with` with the production ends in
+/// mode `CERTIFIED | OPT_VERIFY`. The driver's certified path calls this; the ends stay private so
+/// that it cannot substitute others.
+pub fn compile_program_certified(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    compile_program_with(
+        &SliceModules(raw_modules),
+        target,
+        program_witness,
+        build_mode::CERTIFIED | build_mode::OPT_VERIFY,
+        &mut ends,
+    )
 }
 
 pub mod abi_names;

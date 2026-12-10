@@ -41,10 +41,11 @@ theorems names a mode. What exists: omitting `--cache-dir` turns every cache abo
 go through `cas::Cas`); `BEAMC_VERIFY_SELECTION=strict` and `BEAMC_VERIFY_ENCODED=1` turn the two
 validators on. What cannot be set yet: the optimizer runs its default pass set, including passes
 without a hop. The orchestration is a definition (`Production.compileProgram` is the extracted
-`compile_program_with`, ORCH); the mode enters it as a parameter with Front K's
-`build_mode` (`mode : u64`, passed by `compile_program_with` to the optimizer and `lower_rt`):
-the certified build is then one value of that parameter, not a claim about the build outside
-Lean.
+`compile_program_with`, ORCH) and takes the build mode (`build_mode`, `mode : u64`); the top
+theorems are stated at `certifiedMode` (`CERTIFIED | OPT_VERIFY`), so the certified build is one
+value of that parameter, not a claim about the build outside Lean. No stage reads the mode yet:
+the optimizer bypass (P2) and the per-stage switches (Front K's `stage_proven`, C2) read it when
+they land.
 
 Progress is measured on two axes next to `OPEN TOTAL`: coverage (the share of functions and
 modules of the OTP corpus the certified build accepts) and cost (the certified build's compile
@@ -221,7 +222,7 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
       EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
-    Orch.compileProgram_spec prod (prod.canonicalOrder raw) target witness img compiledImg
+    Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
     (fragment _ st spec) (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩

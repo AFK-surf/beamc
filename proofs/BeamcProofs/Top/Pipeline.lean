@@ -125,13 +125,20 @@ def listModules : BeamcCore.Orch.RawModules (List (Slice Std.U8)) where
     | some m => ok m
     | none => fail .arrayOutOfBounds
 
-/-- `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs`): the extracted orchestration
-`compile_program_with` (`BeamcCore/Orch`) at the production ends; `Ok` image or `none`. -/
-noncomputable def Production.compileProgram (prod : Production) (raw : List (Slice Std.U8))
-    (target : Target) (witness : witness.ProgramWitness) : Option Image :=
+/-- The certified build mode, `build_mode::CERTIFIED | build_mode::OPT_VERIFY`
+(`crates/beamc-core/src/build_mode.rs`): the one value of `compile_program_with`'s `mode` the
+top theorems speak about (Top.lean, "The certified build"). -/
+def certifiedMode : Std.U64 := 3#u64
+
+/-- The extracted orchestration `compile_program_with` (`BeamcCore/Orch`) in build mode `mode` at
+the production ends; `Ok` image or `none` (`beamc_core::compile_program` is the production mode,
+`0`). -/
+noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : witness.ProgramWitness) :
+    Option Image :=
   open Classical in
   if h : ∃ img e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
-      prod.ends0 = ok (.Ok img, e) then some h.choose else none
+      mode prod.ends0 = ok (.Ok img, e) then some h.choose else none
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
 def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
