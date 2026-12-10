@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace beamc_core
 
 /-- [beamc_core::mach::Cond]
-    Source: 'crates/beamc-core/src/mach.rs', lines 79:0-99:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.Cond where
@@ -42,7 +42,7 @@ inductive mach.Cond where
 | Ord : mach.Cond
 
 /-- [beamc_core::mach::FloatBin]
-    Source: 'crates/beamc-core/src/mach.rs', lines 134:0-139:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.FloatBin where
@@ -52,13 +52,13 @@ inductive mach.FloatBin where
 | Div : mach.FloatBin
 
 /-- [beamc_core::encode::aarch64::A64Emitter]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 446:0-448:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 structure encode.aarch64.A64Emitter where
   buf : alloc.vec.Vec Std.U8
 
 /-- [beamc_core::mach::AluOp]
-    Source: 'crates/beamc-core/src/mach.rs', lines 122:0-130:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.AluOp where
@@ -70,7 +70,7 @@ inductive mach.AluOp where
 | Mul : mach.AluOp
 
 /-- [beamc_core::mach::ShiftOp]
-    Source: 'crates/beamc-core/src/mach.rs', lines 142:0-146:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.ShiftOp where
@@ -79,7 +79,7 @@ inductive mach.ShiftOp where
 | Shr : mach.ShiftOp
 
 /-- [beamc_core::mach::SymRef]
-    Source: 'crates/beamc-core/src/mach.rs', lines 394:0-400:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.SymRef where
@@ -88,7 +88,7 @@ inductive mach.SymRef where
 | XRet : mach.SymRef
 
 /-- [beamc_core::mach::RtSym]
-    Source: 'crates/beamc-core/src/mach.rs', lines 150:0-173:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.RtSym where
@@ -114,7 +114,7 @@ inductive mach.RtSym where
 | BsMatch : mach.RtSym
 
 /-- [beamc_core::mach::MachOp]
-    Source: 'crates/beamc-core/src/mach.rs', lines 217:0-390:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach.MachOp where
@@ -157,7 +157,7 @@ inductive mach.MachOp where
 | FloatCmp : Std.U8 → Std.U8 → mach.MachOp
 
 /-- [beamc_core::encode::aarch64::RelocReq]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 750:0-759:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive encode.aarch64.RelocReq where
@@ -167,14 +167,14 @@ inductive encode.aarch64.RelocReq where
 | SymLo12 : Std.U32 → mach.SymRef → encode.aarch64.RelocReq
 
 /-- [beamc_core::encode::FuncFixup]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 904:0-907:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 structure encode.FuncFixup where
   pos : Std.U32
   func : Std.U32
 
 /-- [beamc_core::encode::aarch64::OpsOut]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 762:0-769:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 structure encode.aarch64.OpsOut where
   safepoint_pcs : alloc.vec.Vec Std.U32
@@ -183,7 +183,7 @@ structure encode.aarch64.OpsOut where
   bad : Bool
 
 /-- [beamc_core::encode::aarch64::OpsState]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 772:0-782:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs'
     Visibility: public -/
 structure encode.aarch64.OpsState where
   labels : alloc.vec.Vec Std.U32
@@ -197,13 +197,13 @@ structure encode.aarch64.OpsState where
   bad : Bool
 
 /-- [beamc_core::encode::x86_64::X86Emitter]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 86:0-88:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 structure encode.x86_64.X86Emitter where
   buf : alloc.vec.Vec Std.U8
 
 /-- [beamc_core::encode::x86_64::RelocReq]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 495:0-502:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive encode.x86_64.RelocReq where
@@ -212,7 +212,7 @@ inductive encode.x86_64.RelocReq where
 | SymLit : Std.U32 → mach.SymRef → encode.x86_64.RelocReq
 
 /-- [beamc_core::encode::x86_64::OpsOut]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 505:0-514:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 structure encode.x86_64.OpsOut where
   safepoint_pcs : alloc.vec.Vec Std.U32
@@ -222,7 +222,7 @@ structure encode.x86_64.OpsOut where
   bad : Bool
 
 /-- [beamc_core::encode::x86_64::OpsState]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 517:0-527:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
     Visibility: public -/
 structure encode.x86_64.OpsState where
   labels : alloc.vec.Vec Std.U32

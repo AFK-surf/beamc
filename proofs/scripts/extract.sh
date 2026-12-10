@@ -17,6 +17,11 @@
 # `FunsExternal.lean` / `TypesExternal.lean` models of the Rust std functions/types Aeneas does not
 # model yet, and every symbol Aeneas asks for must be *defined* there (no `axiom`; `audit.sh`
 # also rejects `axiom`/`sorry` in `BeamcCore/**`). The generated files are never edited by hand.
+#
+# `Source:` comments keep the Rust file but not its line numbers (`aeneas-normalize.sh`), so an
+# unrelated edit elsewhere in a file does not make the slices that extract from it stale. Every
+# run ends with `check-slice-collisions.py`: no name may be emitted by two slices that a module
+# opens together (that is an "Ambiguous term" in Lean).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -517,13 +522,24 @@ fi
 CHANNEL="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$DEPS/rust-toolchain")"
 export RUSTUP_TOOLCHAIN="$CHANNEL"
 export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
+# shellcheck source=aeneas-normalize.sh
+source "$HERE/scripts/aeneas-normalize.sh"
 
 mkdir -p "$WORK"
 STATUS=0
+# A sub-extractor that succeeded either regenerated its files or, with --check, found them
+# identical (a difference makes it fail).
+report() {
+  if [ "$CHECK" -eq 1 ]; then
+    echo "extract.sh: $1 up to date"
+  else
+    echo "extract.sh: $1 -> $2"
+  fi
+}
 for s in "${SLICES[@]}"; do
   if [ "$s" = regcheck-ext ]; then
     if extract_regcheck_ext; then
-      echo "extract.sh: regcheck-ext -> proofs/BeamcCore/Opt/RegCheckExt.lean"
+      report regcheck-ext proofs/BeamcCore/Opt/RegCheckExt.lean
     else
       STATUS=1
     fi
@@ -531,7 +547,7 @@ for s in "${SLICES[@]}"; do
   fi
   if [ "$s" = bsm-ext ]; then
     if extract_bsm_ext; then
-      echo "extract.sh: bsm-ext -> proofs/BeamcCore/Opt/BsmExt.lean"
+      report bsm-ext proofs/BeamcCore/Opt/BsmExt.lean
     else
       STATUS=1
     fi
@@ -539,7 +555,7 @@ for s in "${SLICES[@]}"; do
   fi
   if [ "$s" = mach ]; then
     if extract_mach; then
-      echo "extract.sh: mach -> proofs/BeamcCore/Mach"
+      report mach proofs/BeamcCore/Mach
     else
       STATUS=1
     fi
@@ -547,7 +563,7 @@ for s in "${SLICES[@]}"; do
   fi
   if [ "$s" = lift ]; then
     if extract_lift; then
-      echo "extract.sh: lift -> proofs/BeamcCore/Lift"
+      report lift proofs/BeamcCore/Lift
     else
       STATUS=1
     fi
@@ -557,7 +573,7 @@ for s in "${SLICES[@]}"; do
     lower_args=()
     if [ "$CHECK" -eq 1 ]; then lower_args+=(--check); fi
     if bash "$HERE/BeamcCore/LowerRt/extract.sh" "${lower_args[@]}"; then
-      echo "extract.sh: lower-rt -> proofs/BeamcCore/LowerRt"
+      report lower-rt proofs/BeamcCore/LowerRt
     else
       STATUS=1
     fi
@@ -667,4 +683,12 @@ for s in "${SLICES[@]}"; do
     printf 'extract.sh: %-7s -> proofs/BeamcCore/%s (%.1fs)\n' "$s" "$dir" "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print b-a}')"
   fi
 done
+# Two slices must not both emit a name that some module sees through both namespaces.
+if ! python3 "$HERE/scripts/check-slice-collisions.py" "$HERE" >"$WORK/collisions.log"; then
+  grep -A20 AMBIGUOUS "$WORK/collisions.log" >&2
+  echo "extract.sh: generated declarations collide across slices (see above)" >&2
+  STATUS=1
+else
+  tail -n 1 "$WORK/collisions.log"
+fi
 exit $STATUS

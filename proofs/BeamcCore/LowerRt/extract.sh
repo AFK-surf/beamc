@@ -19,6 +19,8 @@ export RUSTUP_TOOLCHAIN="$toolchain"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export PATH="$deps/bin:$HOME/.cargo/bin:$PATH"
+# shellcheck source=../../scripts/aeneas-normalize.sh
+source "$repo/proofs/scripts/aeneas-normalize.sh"
 export CARGO_TARGET_DIR="$work/target"
 
 (cd "$repo/crates/beamc-core" &&

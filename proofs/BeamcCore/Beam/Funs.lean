@@ -26,7 +26,7 @@ noncomputable section
 namespace beamc_core
 
 /-- Trait implementation: [alloc::string::{impl core::cmp::PartialEq<str> for alloc::string::String}]
-    Source: '/rustc/library/alloc/src/string.rs', lines 2788:8-2788:37; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2813:0-2813:24
+    Source: '/rustc/library/alloc/src/string.rs'; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2813:0-2813:24
     Name pattern: [core::cmp::PartialEq<alloc::string::String, str>] -/
 @[reducible, rust_trait_impl
   "core::cmp::PartialEq<alloc::string::String, str>"]
@@ -36,25 +36,25 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq String
 }
 
 /-- [beamc_core::beam::etf::MAX_ETF_DEPTH]
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 17:0-17:36
+    Source: 'crates/beamc-core/src/beam/etf.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.etf.MAX_ETF_DEPTH : Std.U32 := 4096#u32
 
 /-- [beamc_core::{beamc_core::CompileError}::new]:
-    Source: 'crates/beamc-core/src/lib.rs', lines 35:4-37:5
+    Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
 def CompileError.new
   (stage : Str) (message : String) : Result CompileError := do
   ok { stage, message }
 
 /-- [beamc_core::beam::etf::etf_err]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 69:0-71:1 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.etf_err (msg : Str) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   CompileError.new (toStr "beam_etf") s
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::u8]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 80:4-87:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.u8
   (self : beam.etf.EtfReader) :
   Result ((core.result.Result Std.U8 CompileError) × beam.etf.EtfReader)
@@ -70,7 +70,7 @@ def beam.etf.EtfReader.u8
     ok (core.result.Result.Ok b, { self with pos := i1 })
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::u16]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 89:4-93:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.u16
   (self : beam.etf.EtfReader) :
   Result ((core.result.Result Std.U32 CompileError) × beam.etf.EtfReader)
@@ -100,7 +100,7 @@ def beam.etf.EtfReader.u16
     ok (r1, self1)
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::u32]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 95:4-99:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.u32
   (self : beam.etf.EtfReader) :
   Result ((core.result.Result Std.U32 CompileError) × beam.etf.EtfReader)
@@ -128,7 +128,7 @@ def beam.etf.EtfReader.u32
     ok (r1, self1)
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::take]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 107:8-110:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.take_loop
   (s : Slice Std.U8) (i : Std.Usize) (n : Std.Usize) (v : alloc.vec.Vec Std.U8)
@@ -146,7 +146,7 @@ def beam.etf.EtfReader.take_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::take]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 101:4-113:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.take
   (self : beam.etf.EtfReader) (n : Std.Usize) :
   Result ((core.result.Result (alloc.vec.Vec Std.U8) CompileError) ×
@@ -165,7 +165,7 @@ def beam.etf.EtfReader.take
     ok (core.result.Result.Ok v1, { self with pos := i2 })
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::push]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 115:4-118:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.push
   (self : beam.etf.EtfReader) (node : beam.etf.EtfNode) :
   Result (Std.U32 × beam.etf.EtfReader)
@@ -177,7 +177,7 @@ def beam.etf.EtfReader.push
   ok (i2, { self with nodes := v })
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::check_count]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 121:4-127:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.check_count
   (self : beam.etf.EtfReader) (n : Std.U64) :
   Result (core.result.Result Unit CompileError)
@@ -192,7 +192,7 @@ def beam.etf.EtfReader.check_count
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::beam::etf::latin1_to_string]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 418:4-422:5
+    Source: 'crates/beamc-core/src/beam/etf.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.etf.latin1_to_string_loop
@@ -209,7 +209,7 @@ def beam.etf.latin1_to_string_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::latin1_to_string]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 415:0-424:1
+    Source: 'crates/beamc-core/src/beam/etf.rs'
     Visibility: public -/
 def beam.etf.latin1_to_string (raw : Slice Std.U8) : Result String := do
   let i := Slice.len raw
@@ -217,7 +217,7 @@ def beam.etf.latin1_to_string (raw : Slice Std.U8) : Result String := do
   beam.etf.latin1_to_string_loop raw s 0#usize
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::atom_text]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 129:4-139:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.atom_text
   (self : beam.etf.EtfReader) (len : Std.Usize) (latin1 : Bool) :
   Result ((core.result.Result String CompileError) × beam.etf.EtfReader)
@@ -245,7 +245,7 @@ def beam.etf.EtfReader.atom_text
     ok (r1, self1)
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 148:8-150:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop0
   (self : beam.etf.EtfReader) (mag : alloc.vec.Vec Std.U8) (len : Std.Usize) :
@@ -264,7 +264,7 @@ def beam.etf.EtfReader.big_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 1:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 155:12-158:13 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop1
   (mag : alloc.vec.Vec Std.U8) (v : Std.U64) (i : Std.Usize) :
@@ -283,7 +283,7 @@ def beam.etf.EtfReader.big_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 2:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 173:8-176:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop2
   (mag : alloc.vec.Vec Std.U8) (len : Std.Usize)
@@ -301,7 +301,7 @@ def beam.etf.EtfReader.big_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 3:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 173:8-176:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop3
   (mag : alloc.vec.Vec Std.U8) (len : Std.Usize)
@@ -319,7 +319,7 @@ def beam.etf.EtfReader.big_loop3
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 4:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 173:8-176:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop4
   (mag : alloc.vec.Vec Std.U8) (len : Std.Usize)
@@ -337,7 +337,7 @@ def beam.etf.EtfReader.big_loop4
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 5:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 173:8-176:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop5
   (mag : alloc.vec.Vec Std.U8) (len : Std.Usize)
@@ -355,7 +355,7 @@ def beam.etf.EtfReader.big_loop5
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]: loop 6:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 173:8-176:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.big_loop6
   (mag : alloc.vec.Vec Std.U8) (len : Std.Usize)
@@ -373,7 +373,7 @@ def beam.etf.EtfReader.big_loop6
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::big]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 141:4-181:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.big
   (self : beam.etf.EtfReader) (n : Std.Usize) :
   Result ((core.result.Result Std.U32 CompileError) × beam.etf.EtfReader)
@@ -496,7 +496,7 @@ def beam.etf.EtfReader.big
     ok (r1, self1)
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::term]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 315:16-319:17 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.term_loop0
   (self : beam.etf.EtfReader) (bytes : alloc.vec.Vec Std.U8) (tail : Std.U32)
@@ -519,7 +519,7 @@ def beam.etf.EtfReader.term_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::term]: loop 1:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 328:16-334:17 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.term_loop1
   (self : beam.etf.EtfReader) (elems : alloc.vec.Vec Std.U32) (tail : Std.U32)
@@ -542,7 +542,7 @@ partial_fixpoint
 mutual
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::atom_node]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 183:4-189:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.atom_node
   (self : beam.etf.EtfReader) (depth : Std.U32) :
   Result ((core.result.Result Std.U32 CompileError) × beam.etf.EtfReader)
@@ -595,7 +595,7 @@ def beam.etf.EtfReader.atom_node
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::terms]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 196:8-207:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.terms_loop
   (self : beam.etf.EtfReader) (n : Std.U32) (depth : Std.U32)
@@ -617,7 +617,7 @@ def beam.etf.EtfReader.terms_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::terms]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 192:4-212:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.terms
   (self : beam.etf.EtfReader) (n : Std.U32) (depth : Std.U32) :
   Result ((core.result.Result (alloc.vec.Vec Std.U32) CompileError) ×
@@ -635,7 +635,7 @@ def beam.etf.EtfReader.terms
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::atom_nodes]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 219:8-230:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.atom_nodes_loop
   (self : beam.etf.EtfReader) (n : Std.U32) (depth : Std.U32)
@@ -657,7 +657,7 @@ def beam.etf.EtfReader.atom_nodes_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::atom_nodes]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 215:4-235:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.atom_nodes
   (self : beam.etf.EtfReader) (n : Std.U32) (depth : Std.U32) :
   Result ((core.result.Result (alloc.vec.Vec Std.U32) CompileError) ×
@@ -675,7 +675,7 @@ def beam.etf.EtfReader.atom_nodes
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::map_pairs]: loop 0:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 243:8-263:9 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 @[rust_loop]
 def beam.etf.EtfReader.map_pairs_loop
   (self : beam.etf.EtfReader) (n : Std.U32) (depth : Std.U32)
@@ -706,7 +706,7 @@ def beam.etf.EtfReader.map_pairs_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::map_pairs]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 238:4-268:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.map_pairs
   (self : beam.etf.EtfReader) (n : Std.U32) (depth : Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
@@ -727,7 +727,7 @@ def beam.etf.EtfReader.map_pairs
 partial_fixpoint
 
 /-- [beamc_core::beam::etf::{beamc_core::beam::etf::EtfReader<'a>}::term]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 270:4-412:5 -/
+    Source: 'crates/beamc-core/src/beam/etf.rs' -/
 def beam.etf.EtfReader.term
   (self : beam.etf.EtfReader) (depth : Std.U32) :
   Result ((core.result.Result Std.U32 CompileError) × beam.etf.EtfReader)
@@ -1446,7 +1446,7 @@ partial_fixpoint
 end
 
 /-- [beamc_core::beam::etf::decode_etf]:
-    Source: 'crates/beamc-core/src/beam/etf.rs', lines 428:0-445:1
+    Source: 'crates/beamc-core/src/beam/etf.rs'
     Visibility: public -/
 def beam.etf.decode_etf
   (bytes : Slice Std.U8) :
@@ -1485,20 +1485,20 @@ def beam.etf.decode_etf
           beam.etf.EtfTerm (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::inflate::MAXBITS]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 12:0-12:26 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible] def beam.inflate.MAXBITS : Std.Usize := 15#usize
 
 /-- [beamc_core::beam::inflate::MAXLCODES]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 13:0-13:29 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible]
 def beam.inflate.MAXLCODES : Std.Usize := 288#usize
 
 /-- [beamc_core::beam::inflate::MAXDCODES]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 14:0-14:28 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible] def beam.inflate.MAXDCODES : Std.Usize := 30#usize
 
 /-- [beamc_core::beam::inflate::LBASE]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 16:0-19:2 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible]
 def beam.inflate.LBASE : Array Std.U16 29#usize :=
   Array.make 29#usize [
@@ -1509,7 +1509,7 @@ def beam.inflate.LBASE : Array Std.U16 29#usize :=
     ]
 
 /-- [beamc_core::beam::inflate::LEXT]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 20:0-22:2 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible]
 def beam.inflate.LEXT : Array Std.U8 29#usize :=
   Array.make 29#usize [
@@ -1519,7 +1519,7 @@ def beam.inflate.LEXT : Array Std.U8 29#usize :=
     ]
 
 /-- [beamc_core::beam::inflate::DBASE]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 23:0-26:2 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible]
 def beam.inflate.DBASE : Array Std.U16 30#usize :=
   Array.make 30#usize [
@@ -1530,7 +1530,7 @@ def beam.inflate.DBASE : Array Std.U16 30#usize :=
     ]
 
 /-- [beamc_core::beam::inflate::DEXT]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 27:0-30:2 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible]
 def beam.inflate.DEXT : Array Std.U8 30#usize :=
   Array.make 30#usize [
@@ -1540,7 +1540,7 @@ def beam.inflate.DEXT : Array Std.U8 30#usize :=
     ]
 
 /-- [beamc_core::beam::inflate::CLEN_ORDER]
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 31:0-33:2 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[global_simps, irreducible]
 def beam.inflate.CLEN_ORDER : Array Std.U8 19#usize :=
   Array.make 19#usize [
@@ -1549,13 +1549,13 @@ def beam.inflate.CLEN_ORDER : Array Std.U8 19#usize :=
     ]
 
 /-- [beamc_core::beam::inflate::inflate_err]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 35:0-37:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_err (msg : Str) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   CompileError.new (toStr "beam_inflate") s
 
 /-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::BitReader<'a>}::bits]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 51:8-59:9 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.BitReader.bits_loop
   (s : Slice Std.U8) (i : Std.Usize) (i1 : Std.U32) (need : Std.U32)
@@ -1582,7 +1582,7 @@ def beam.inflate.BitReader.bits_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::BitReader<'a>}::bits]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 47:4-72:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.BitReader.bits
   (self : beam.inflate.BitReader) (need : Std.U32) :
   Result ((core.result.Result Std.U32 CompileError) × beam.inflate.BitReader)
@@ -1611,20 +1611,20 @@ def beam.inflate.BitReader.bits
       { self with pos := i, bitbuf := next_buf, bitcnt := i2 })
 
 /-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::BitReader<'a>}::align_to_byte]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 74:4-77:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.BitReader.align_to_byte
   (self : beam.inflate.BitReader) : Result beam.inflate.BitReader := do
   ok { self with bitbuf := 0#u32, bitcnt := 0#u32 }
 
 /-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::Huffman}::new]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 86:4-91:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.Huffman.new : Result beam.inflate.Huffman := do
   let a := Array.repeat 16#usize 0#u16
   let a1 := Array.repeat 288#usize 0#u16
   ok { count := a, symbol := a1 }
 
 /-- [beamc_core::beam::inflate::construct]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 97:4-100:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.construct_loop0
   (h : beam.inflate.Huffman) (len : Std.Usize) :
@@ -1639,7 +1639,7 @@ def beam.inflate.construct_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::construct]: loop 1:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 103:4-111:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.construct_loop1
   (h : beam.inflate.Huffman) (lengths : Slice Std.U8) (n : Std.Usize)
@@ -1665,7 +1665,7 @@ def beam.inflate.construct_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::construct]: loop 2:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 120:4-128:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.construct_loop2
   (a : Array Std.U16 16#usize) (len : Std.Usize) (bad : Bool) (left : Std.I32)
@@ -1690,7 +1690,7 @@ def beam.inflate.construct_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::construct]: loop 3:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 134:4-137:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.construct_loop3
   (a : Array Std.U16 16#usize) (len : Std.Usize)
@@ -1709,7 +1709,7 @@ def beam.inflate.construct_loop3
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::construct]: loop 4:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 139:4-146:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.construct_loop4
   (a : Array Std.U16 288#usize) (lengths : Slice Std.U8) (n : Std.Usize)
@@ -1738,7 +1738,7 @@ def beam.inflate.construct_loop4
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::construct]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 95:0-148:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.construct
   (h : beam.inflate.Huffman) (lengths : Slice Std.U8) (n : Std.Usize) :
   Result ((core.result.Result Std.I32 CompileError) × beam.inflate.Huffman)
@@ -1770,7 +1770,7 @@ def beam.inflate.construct
         ok (core.result.Result.Ok left, { h2 with symbol := a })
 
 /-- [beamc_core::beam::inflate::decode_sym]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 158:4-179:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.decode_sym_loop
   (br : beam.inflate.BitReader) (h : beam.inflate.Huffman) (code : Std.I32)
@@ -1815,7 +1815,7 @@ def beam.inflate.decode_sym_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::decode_sym]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 150:0-187:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.decode_sym
   (br : beam.inflate.BitReader) (h : beam.inflate.Huffman) :
   Result ((core.result.Result Std.U16 CompileError) × beam.inflate.BitReader)
@@ -1837,7 +1837,7 @@ def beam.inflate.decode_sym
       { data := s, pos := i, bitbuf := i1, bitcnt := i2 })
 
 /-- [beamc_core::beam::inflate::inflate_code]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 224:8-228:9 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_code_loop
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8) (len : Std.Usize)
@@ -1858,7 +1858,7 @@ def beam.inflate.inflate_code_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_code]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 190:0-231:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_code
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
   (limit : Std.Usize) (lencode : beam.inflate.Huffman)
@@ -1968,7 +1968,7 @@ def beam.inflate.inflate_code
     ok (r1, br1, out)
 
 /-- [beamc_core::beam::inflate::inflate_codes]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 242:4-250:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_codes_loop
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
@@ -1993,7 +1993,7 @@ def beam.inflate.inflate_codes_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_codes]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 233:0-255:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_codes
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
   (limit : Std.Usize) (lencode : beam.inflate.Huffman)
@@ -2012,7 +2012,7 @@ def beam.inflate.inflate_codes
       { data := s, pos := i, bitbuf := i1, bitcnt := i2 }, out1)
 
 /-- [beamc_core::beam::inflate::inflate_stored]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 275:4-278:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_stored_loop
   (s : Slice Std.U8) (i : Std.Usize) (out : alloc.vec.Vec Std.U8)
@@ -2030,7 +2030,7 @@ def beam.inflate.inflate_stored_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_stored]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 257:0-281:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_stored
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
   (limit : Std.Usize) :
@@ -2090,7 +2090,7 @@ def beam.inflate.inflate_stored
           ok (core.result.Result.Ok (), { br1 with pos := i21 }, out1)
 
 /-- [beamc_core::beam::inflate::inflate_fixed]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 286:4-297:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_fixed_loop
   (lengths : Array Std.U8 288#usize) (sym : Std.Usize) :
@@ -2114,7 +2114,7 @@ def beam.inflate.inflate_fixed_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_fixed]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 283:0-304:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_fixed
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
   (limit : Std.Usize) :
@@ -2149,7 +2149,7 @@ def beam.inflate.inflate_fixed
     ok (r1, br, out)
 
 /-- [beamc_core::beam::inflate::code_lengths_step]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 341:4-345:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.code_lengths_step_loop0
   (br : beam.inflate.BitReader) (lengths : alloc.vec.Vec Std.U8)
@@ -2170,7 +2170,7 @@ def beam.inflate.code_lengths_step_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::code_lengths_step]: loop 1:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 341:4-345:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.code_lengths_step_loop1
   (br : beam.inflate.BitReader) (lengths : alloc.vec.Vec Std.U8)
@@ -2191,7 +2191,7 @@ def beam.inflate.code_lengths_step_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::code_lengths_step]: loop 2:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 341:4-345:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.code_lengths_step_loop2
   (br : beam.inflate.BitReader) (lengths : alloc.vec.Vec Std.U8)
@@ -2212,7 +2212,7 @@ def beam.inflate.code_lengths_step_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::code_lengths_step]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 311:0-347:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.code_lengths_step
   (br : beam.inflate.BitReader) (lencode : beam.inflate.Huffman)
   (lengths : alloc.vec.Vec Std.U8) (index : Std.Usize) (total : Std.Usize) :
@@ -2325,7 +2325,7 @@ def beam.inflate.code_lengths_step
     ok (r1, br1, lengths)
 
 /-- [beamc_core::beam::inflate::inflate_dynamic]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 364:4-375:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_dynamic_loop0
   (br : beam.inflate.BitReader) (ncode : Std.Usize)
@@ -2354,7 +2354,7 @@ def beam.inflate.inflate_dynamic_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_dynamic]: loop 1:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 385:4-393:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_dynamic_loop1
   (br : beam.inflate.BitReader) (nlen : Std.Usize) (ndist : Std.Usize)
@@ -2379,7 +2379,7 @@ def beam.inflate.inflate_dynamic_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_dynamic]: loop 2:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 406:4-409:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_dynamic_loop2
   (nlen : Std.Usize) (ndist : Std.Usize) (lengths : alloc.vec.Vec Std.U8)
@@ -2399,7 +2399,7 @@ def beam.inflate.inflate_dynamic_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_dynamic]: loop 3:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 406:4-409:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.inflate_dynamic_loop3
   (nlen : Std.Usize) (ndist : Std.Usize) (lengths : alloc.vec.Vec Std.U8)
@@ -2419,7 +2419,7 @@ def beam.inflate.inflate_dynamic_loop3
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::inflate_dynamic]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 349:0-416:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_dynamic
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
   (limit : Std.Usize) :
@@ -2713,7 +2713,7 @@ def beam.inflate.inflate_dynamic
     ok (r1, br1, out)
 
 /-- [beamc_core::beam::inflate::adler32]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 422:4-426:5 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 @[rust_loop]
 def beam.inflate.adler32_loop
   (data : Slice Std.U8) (a : Std.U32) (b : Std.U32) (i : Std.Usize) :
@@ -2734,14 +2734,14 @@ def beam.inflate.adler32_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::adler32]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 418:0-428:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.adler32 (data : Slice Std.U8) : Result Std.U32 := do
   let (a, b) ← beam.inflate.adler32_loop data 1#u32 0#u32 0#usize
   let i ← b <<< 16#i32
   ok (i ||| a)
 
 /-- [beamc_core::beam::inflate::inflate_block]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 431:0-448:1 -/
+    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
 def beam.inflate.inflate_block
   (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
   (limit : Std.Usize) :
@@ -2810,7 +2810,7 @@ def beam.inflate.inflate_block
     ok (r1, br1, out)
 
 /-- [beamc_core::beam::inflate::zlib_decompress]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 478:4-486:5
+    Source: 'crates/beamc-core/src/beam/inflate.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.inflate.zlib_decompress_loop
@@ -2831,7 +2831,7 @@ def beam.inflate.zlib_decompress_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::inflate::zlib_decompress]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs', lines 451:0-505:1
+    Source: 'crates/beamc-core/src/beam/inflate.rs'
     Visibility: public -/
 def beam.inflate.zlib_decompress
   (data : Slice Std.U8) (expected_len : Std.Usize) :
@@ -2933,18 +2933,18 @@ def beam.inflate.zlib_decompress
             | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::MAX_REG]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 164:0-164:30
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.MAX_REG : Std.U32 := 1024#u32
 
 /-- [beamc_core::beam::derr]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 166:0-168:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.derr (msg : Str) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   CompileError.new (toStr "beam_decode") s
 
 /-- [beamc_core::beam::reader::digit_char]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 57:0-70:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 def beam.reader.digit_char (d : Std.U8) : Result Char := do
   match d with
   | 0#uscalar => ok '0'
@@ -2959,7 +2959,7 @@ def beam.reader.digit_char (d : Std.U8) : Result Char := do
   | _ => ok '9'
 
 /-- [beamc_core::beam::reader::push_u64]: loop 0:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 44:4-48:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.reader.push_u64_loop0
@@ -2978,7 +2978,7 @@ def beam.reader.push_u64_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::push_u64]: loop 1:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 49:4-52:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.reader.push_u64_loop1
@@ -2996,7 +2996,7 @@ def beam.reader.push_u64_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::push_u64]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 36:0-53:1
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.push_u64 (s : String) (v : Std.U64) : Result String := do
   let digits := Array.repeat 20#usize 0#u8
@@ -3007,7 +3007,7 @@ def beam.reader.push_u64 (s : String) (v : Std.U64) : Result String := do
     beam.reader.push_u64_loop1 s digits1 n
 
 /-- [beamc_core::beam::derr_n]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 170:0-176:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.derr_n (msg : Str) (n : Std.U64) : Result CompileError := do
   let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
   let s1 ← alloc.string.String.push_str s (toStr " (")
@@ -3016,7 +3016,7 @@ def beam.derr_n (msg : Str) (n : Std.U64) : Result CompileError := do
   CompileError.new (toStr "beam_decode") s3
 
 /-- [beamc_core::beam::chunk_data]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 199:0-204:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.chunk_data
   (bytes : Slice Std.U8) (c : Option (Std.Usize × Std.Usize)) :
   Result (Option (Slice Std.U8))
@@ -3032,7 +3032,7 @@ def beam.chunk_data
     ok (some s)
 
 /-- [beamc_core::beam::set_chunk]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 206:0-216:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.set_chunk
   (slot : Option (Std.Usize × Std.Usize)) (start : Std.Usize)
   (len : Std.Usize) :
@@ -3047,7 +3047,7 @@ def beam.set_chunk
   else ok (core.result.Result.Ok (), some (start, len))
 
 /-- [beamc_core::beam::be32]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 219:0-224:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.be32 (bytes : Slice Std.U8) (pos : Std.Usize) : Result Std.U32 := do
   let i ← Slice.index_usize bytes pos
   let i1 ← lift (UScalar.cast .U32 i)
@@ -3068,75 +3068,75 @@ def beam.be32 (bytes : Slice Std.U8) (pos : Std.Usize) : Result Std.U32 := do
   ok (i12 ||| i15)
 
 /-- [beamc_core::beam::ID_FOR1]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 227:0-227:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_FOR1 : Std.U32 := 1179603505#u32
 
 /-- [beamc_core::beam::ID_BEAM]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 228:0-228:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_BEAM : Std.U32 := 1111834957#u32
 
 /-- [beamc_core::beam::ID_ATU8]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 229:0-229:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_ATU8 : Std.U32 := 1098143032#u32
 
 /-- [beamc_core::beam::ID_ATOM]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 230:0-230:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_ATOM : Std.U32 := 1098149741#u32
 
 /-- [beamc_core::beam::ID_CODE]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 231:0-231:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_CODE : Std.U32 := 1131373669#u32
 
 /-- [beamc_core::beam::ID_IMPT]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 232:0-232:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_IMPT : Std.U32 := 1231908948#u32
 
 /-- [beamc_core::beam::ID_EXPT]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 233:0-233:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_EXPT : Std.U32 := 1165520980#u32
 
 /-- [beamc_core::beam::ID_LOCT]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 234:0-234:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_LOCT : Std.U32 := 1282368340#u32
 
 /-- [beamc_core::beam::ID_FUNT]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 235:0-235:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_FUNT : Std.U32 := 1182101076#u32
 
 /-- [beamc_core::beam::ID_STRT]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 236:0-236:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_STRT : Std.U32 := 1400140372#u32
 
 /-- [beamc_core::beam::ID_LITT]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 237:0-237:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_LITT : Std.U32 := 1281979476#u32
 
 /-- [beamc_core::beam::ID_LINE]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 238:0-238:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_LINE : Std.U32 := 1281977957#u32
 
 /-- [beamc_core::beam::ID_RECS]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 239:0-239:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_RECS : Std.U32 := 1382376307#u32
 
 /-- [beamc_core::beam::ID_META]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 240:0-240:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_META : Std.U32 := 1298494561#u32
 
 /-- [beamc_core::beam::ID_ATTR]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 241:0-241:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_ATTR : Std.U32 := 1098151026#u32
 
 /-- [beamc_core::beam::ID_CINF]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 242:0-242:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_CINF : Std.U32 := 1128885862#u32
 
 /-- [beamc_core::beam::ID_TYPE]
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 243:0-243:33 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[global_simps, irreducible] def beam.ID_TYPE : Std.U32 := 1417244773#u32
 
 /-- [beamc_core::beam::reader::rd_err]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 29:0-34:1
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.rd_err
   (msg : Str) («at» : Std.Usize) : Result CompileError := do
@@ -3147,7 +3147,7 @@ def beam.reader.rd_err
   CompileError.new (toStr "beam_decode") s2
 
 /-- [beamc_core::beam::split_chunk_at]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 246:0-296:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.split_chunk_at
   (bytes : Slice Std.U8) («end» : Std.Usize) (pos : Std.Usize)
   (chunks : beam.RawChunks) :
@@ -3546,7 +3546,7 @@ def beam.split_chunk_at
                                       ok (core.result.Result.Ok next, chunks)
 
 /-- [beamc_core::beam::split_chunks]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 328:4-336:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.split_chunks_loop
   (bytes : Slice Std.U8) («end» : Std.Usize) (chunks : beam.RawChunks)
@@ -3565,7 +3565,7 @@ def beam.split_chunks_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::split_chunks]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 298:0-341:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.split_chunks
   (bytes : Slice Std.U8) :
   Result (core.result.Result beam.RawChunks CompileError)
@@ -3627,7 +3627,7 @@ def beam.split_chunks
             | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::reader::to_u32]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 265:0-271:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 def beam.reader.to_u32
   (v : Std.U64) («at» : Std.Usize) :
   Result (core.result.Result Std.U32 CompileError)
@@ -3641,7 +3641,7 @@ def beam.reader.to_u32
        ok (core.result.Result.Ok i1)
 
 /-- [beamc_core::beam::reader::wide_integer]: loop 0:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 139:4-142:5 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.wide_integer_loop
   (bytes : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
@@ -3658,7 +3658,7 @@ def beam.reader.wide_integer_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::wide_integer]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 131:0-144:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 def beam.reader.wide_integer
   (bytes : Slice Std.U8) (first : Std.Usize) (unsigned : Bool) :
   Result beam.reader.RawVal
@@ -3684,7 +3684,7 @@ def beam.reader.wide_integer
   ok (beam.reader.RawVal.Big out2)
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::remaining]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 86:4-88:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.remaining
   (self : beam.reader.Reader) : Result Std.Usize := do
@@ -3692,7 +3692,7 @@ def beam.reader.Reader.remaining
   i - self.pos
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::take]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 111:4-118:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.take
   (self : beam.reader.Reader) (n : Std.Usize) :
@@ -3712,7 +3712,7 @@ def beam.reader.Reader.take
     ok (core.result.Result.Ok s, { self with pos := i1 })
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::u8]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 90:4-97:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.u8
   (self : beam.reader.Reader) :
@@ -3729,17 +3729,17 @@ def beam.reader.Reader.u8
     ok (core.result.Result.Ok b, { self with pos := i1 })
 
 /-- [beamc_core::beam::reader::TAG_I]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 18:0-18:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_I : Std.U8 := 1#u8
 
 /-- [beamc_core::beam::reader::TAG_U]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 17:0-17:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_U : Std.U8 := 0#u8
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 0:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 207:8-218:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop0
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (neg : Bool)
@@ -3777,7 +3777,7 @@ def beam.reader.read_int_payload_at_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 1:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 223:12-226:13 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop1
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -3794,7 +3794,7 @@ def beam.reader.read_int_payload_at_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 2:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 234:8-236:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop2
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (first : Std.Usize) :
@@ -3813,7 +3813,7 @@ def beam.reader.read_int_payload_at_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 3:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 245:8-248:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop3
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -3830,7 +3830,7 @@ def beam.reader.read_int_payload_at_loop3
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 4:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 207:8-218:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop4
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (neg : Bool)
@@ -3868,7 +3868,7 @@ def beam.reader.read_int_payload_at_loop4
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 5:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 223:12-226:13 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop5
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -3885,7 +3885,7 @@ def beam.reader.read_int_payload_at_loop5
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 6:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 234:8-236:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop6
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (first : Std.Usize) :
@@ -3904,7 +3904,7 @@ def beam.reader.read_int_payload_at_loop6
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 7:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 245:8-248:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop7
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -3921,7 +3921,7 @@ def beam.reader.read_int_payload_at_loop7
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 155:0-251:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 def beam.reader.read_int_payload_at
   (r : beam.reader.Reader) (b : Std.U8) (tag : Std.U8) (nested : Bool) :
   Result ((core.result.Result beam.reader.RawVal CompileError) ×
@@ -4131,7 +4131,7 @@ def beam.reader.read_int_payload_at
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 147:0-149:1
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.read_int_payload
   (r : beam.reader.Reader) (b : Std.U8) (tag : Std.U8) :
@@ -4141,7 +4141,7 @@ def beam.reader.read_int_payload
   beam.reader.read_int_payload_at r b tag false
 
 /-- [beamc_core::beam::reader::read_u_small]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 253:0-263:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 def beam.reader.read_u_small
   (r : beam.reader.Reader) :
   Result ((core.result.Result Std.U64 CompileError) × beam.reader.Reader)
@@ -4182,7 +4182,7 @@ def beam.reader.read_u_small
     ok (r3, r2)
 
 /-- [beamc_core::beam::reader::read_alloc_item]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 274:0-281:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 def beam.reader.read_alloc_item
   (r : beam.reader.Reader) («at» : Std.Usize) :
   Result ((core.result.Result (Std.U32 × Std.U32) CompileError) ×
@@ -4226,16 +4226,16 @@ def beam.reader.read_alloc_item
     ok (r3, r2)
 
 /-- [beamc_core::beam::reader::MAX_ARG_DEPTH]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 27:0-27:29 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs' -/
 @[global_simps, irreducible] def beam.reader.MAX_ARG_DEPTH : Std.U32 := 4#u32
 
 /-- [beamc_core::beam::reader::TAG_Z]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 24:0-24:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_Z : Std.U8 := 7#u8
 
 /-- [beamc_core::beam::reader::read_arg]: loop 0:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 299:16-302:17
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.reader.read_arg_loop0
@@ -4255,7 +4255,7 @@ def beam.reader.read_arg_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_arg]: loop 2:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 347:16-358:17
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.reader.read_arg_loop2
@@ -4281,7 +4281,7 @@ partial_fixpoint
 mutual
 
 /-- [beamc_core::beam::reader::read_arg]: loop 1:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 318:16-329:17
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[rust_loop]
 def beam.reader.read_arg_loop1
@@ -4306,7 +4306,7 @@ def beam.reader.read_arg_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_arg]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 285:0-422:1
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.read_arg
   (r : beam.reader.Reader) (depth : Std.U32) :
@@ -4665,7 +4665,7 @@ partial_fixpoint
 end
 
 /-- [beamc_core::beam::to_vec]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1182:8-1185:9 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.to_vec_loop
   (s : Slice Std.U8) (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
@@ -4682,7 +4682,7 @@ def beam.to_vec_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::to_vec]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1178:0-1188:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.to_vec
   (d : Option (Slice Std.U8)) : Result (alloc.vec.Vec Std.U8) := do
   match d with
@@ -4690,7 +4690,7 @@ def beam.to_vec
   | some s => beam.to_vec_loop s (alloc.vec.Vec.new Std.U8) 0#usize
 
 /-- [beamc_core::beam::parse_atom]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 344:0-366:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_atom
   (r : beam.reader.Reader) (compact : Bool) (utf8 : Bool) :
   Result ((core.result.Result String CompileError) × beam.reader.Reader)
@@ -4834,7 +4834,7 @@ def beam.parse_atom
       ok (r3, r2)
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::u16]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 99:4-103:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.u16
   (self : beam.reader.Reader) :
@@ -4865,7 +4865,7 @@ def beam.reader.Reader.u16
     ok (r1, self1)
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::u32]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 105:4-109:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.u32
   (self : beam.reader.Reader) :
@@ -4894,14 +4894,14 @@ def beam.reader.Reader.u32
     ok (r1, self1)
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::new]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 78:4-80:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.new
   (data : Slice Std.U8) : Result beam.reader.Reader := do
   ok { data, pos := 0#usize }
 
 /-- [beamc_core::beam::parse_atoms]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 395:4-406:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_atoms_loop0
   (r : beam.reader.Reader) (compact : Bool) (count : Std.U64)
@@ -4922,7 +4922,7 @@ def beam.parse_atoms_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_atoms]: loop 1:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 395:4-406:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_atoms_loop1
   (r : beam.reader.Reader) (compact : Bool) (count : Std.U64)
@@ -4943,7 +4943,7 @@ def beam.parse_atoms_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_atoms]: loop 2:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 395:4-406:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_atoms_loop2
   (r : beam.reader.Reader) (compact : Bool) (count : Std.U64)
@@ -4964,7 +4964,7 @@ def beam.parse_atoms_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_atoms]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 368:0-411:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_atoms
   (bytes : Slice Std.U8) (chunks : beam.RawChunks) :
   Result (core.result.Result (alloc.vec.Vec String) CompileError)
@@ -5091,7 +5091,7 @@ def beam.parse_atoms
         (alloc.vec.Vec String) (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::atom_ref]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 413:0-418:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.atom_ref
   (raw : Std.U32) (atoms : Slice String) :
   Result (core.result.Result Std.U32 CompileError)
@@ -5113,7 +5113,7 @@ def beam.atom_ref
          ok (core.result.Result.Ok i2)
 
 /-- [beamc_core::beam::read_triple]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 420:0-425:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.read_triple
   (r : beam.reader.Reader) :
   Result ((core.result.Result (Std.U32 × Std.U32 × Std.U32) CompileError) ×
@@ -5152,7 +5152,7 @@ def beam.read_triple
     ok (r3, r2)
 
 /-- [beamc_core::beam::parse_triples]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 436:4-447:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_triples_loop
   (r : beam.reader.Reader) (n : Std.Usize)
@@ -5174,7 +5174,7 @@ def beam.parse_triples_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_triples]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 427:0-452:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_triples
   (data : Slice Std.U8) :
   Result (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
@@ -5204,7 +5204,7 @@ def beam.parse_triples
       CompileError) residual
 
 /-- [beamc_core::beam::export_entry]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 454:0-460:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.export_entry
   (t : (Std.U32 × Std.U32 × Std.U32)) (atoms : Slice String) :
   Result (core.result.Result beam.ExportEntry CompileError)
@@ -5220,7 +5220,7 @@ def beam.export_entry
       beam.ExportEntry (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::parse_exports]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 468:8-479:9 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_exports_loop
   (atoms : Slice String) (out : alloc.vec.Vec beam.ExportEntry)
@@ -5247,7 +5247,7 @@ def beam.parse_exports_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_exports]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 462:0-485:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_exports
   (data : Option (Slice Std.U8)) (atoms : Slice String) :
   Result (core.result.Result (alloc.vec.Vec beam.ExportEntry) CompileError)
@@ -5271,7 +5271,7 @@ def beam.parse_exports
         residual
 
 /-- [beamc_core::beam::import_entry]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 487:0-493:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.import_entry
   (t : (Std.U32 × Std.U32 × Std.U32)) (atoms : Slice String) :
   Result (core.result.Result beam.ImportEntry CompileError)
@@ -5295,7 +5295,7 @@ def beam.import_entry
       beam.ImportEntry (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::parse_imports]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 501:8-512:9 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_imports_loop
   (atoms : Slice String) (out : alloc.vec.Vec beam.ImportEntry)
@@ -5322,7 +5322,7 @@ def beam.parse_imports_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_imports]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 495:0-518:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_imports
   (data : Option (Slice Std.U8)) (atoms : Slice String) :
   Result (core.result.Result (alloc.vec.Vec beam.ImportEntry) CompileError)
@@ -5346,7 +5346,7 @@ def beam.parse_imports
         residual
 
 /-- [beamc_core::beam::read_fun_entry]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 520:0-538:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.read_fun_entry
   (r : beam.reader.Reader) (atoms : Slice String) :
   Result ((core.result.Result beam.FunEntry CompileError) ×
@@ -5434,7 +5434,7 @@ def beam.read_fun_entry
     ok (r3, r2)
 
 /-- [beamc_core::beam::parse_funs]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 550:8-561:9 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_funs_loop
   (atoms : Slice String) (out : alloc.vec.Vec beam.FunEntry)
@@ -5456,7 +5456,7 @@ def beam.parse_funs_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_funs]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 540:0-567:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_funs
   (data : Option (Slice Std.U8)) (atoms : Slice String) :
   Result (core.result.Result (alloc.vec.Vec beam.FunEntry) CompileError)
@@ -5489,7 +5489,7 @@ def beam.parse_funs
         residual
 
 /-- [beamc_core::beam::read_literal]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 569:0-573:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.read_literal
   (t : beam.reader.Reader) :
   Result ((core.result.Result (alloc.vec.Vec Std.U8) CompileError) ×
@@ -5518,14 +5518,14 @@ def beam.read_literal
     ok (r1, t1)
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::at_end]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 82:4-84:5
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 def beam.reader.Reader.at_end (self : beam.reader.Reader) : Result Bool := do
   let i := Slice.len self.data
   ok (self.pos >= i)
 
 /-- [beamc_core::beam::parse_literal_table]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 585:4-596:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_literal_table_loop
   (out : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (t : beam.reader.Reader)
@@ -5547,7 +5547,7 @@ def beam.parse_literal_table_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_literal_table]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 576:0-604:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_literal_table
   (table : Slice Std.U8) :
   Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -5584,7 +5584,7 @@ def beam.parse_literal_table
       CompileError) residual
 
 /-- [beamc_core::beam::parse_literals]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 606:0-623:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_literals
   (data : Option (Slice Std.U8)) :
   Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -5634,7 +5634,7 @@ def beam.parse_literals
         CompileError) residual
 
 /-- [beamc_core::beam::line_item]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 626:0-654:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.line_item
   (r : beam.reader.Reader) (cur_file : Std.U32)
   (lines : alloc.vec.Vec beam.LineEntry) :
@@ -5710,7 +5710,7 @@ def beam.line_item
     ok (r3, r2, cur_file, lines)
 
 /-- [beamc_core::beam::line_file_name]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 656:0-663:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.line_file_name
   (r : beam.reader.Reader) :
   Result ((core.result.Result String CompileError) × beam.reader.Reader)
@@ -5743,7 +5743,7 @@ def beam.line_file_name
     ok (r3, r2)
 
 /-- [beamc_core::beam::parse_lines]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 697:4-706:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_lines_loop0
   (lines : alloc.vec.Vec beam.LineEntry) (r : beam.reader.Reader)
@@ -5768,7 +5768,7 @@ def beam.parse_lines_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_lines]: loop 1:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 711:4-722:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_lines_loop1
   (files : alloc.vec.Vec String) (r : beam.reader.Reader)
@@ -5789,7 +5789,7 @@ def beam.parse_lines_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_lines]: loop 2:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 728:4-735:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_lines_loop2
   (lines : alloc.vec.Vec beam.LineEntry) (files : alloc.vec.Vec String)
@@ -5814,7 +5814,7 @@ def beam.parse_lines_loop2
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_lines]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 665:0-740:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_lines
   (data : Option (Slice Std.U8)) (module : Str) :
   Result (core.result.Result ((alloc.vec.Vec beam.LineEntry) × (alloc.vec.Vec
@@ -5916,7 +5916,7 @@ def beam.parse_lines
         (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::record_field]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 745:0-783:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.record_field
   (list : Slice beam.BeamArg) (j : Std.Usize) (atoms : Slice String)
   («at» : Std.Usize) :
@@ -6050,7 +6050,7 @@ def beam.record_field
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::parse_record_fields]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 795:4-807:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_record_fields_loop
   (list : Slice beam.BeamArg) (atoms : Slice String) («at» : Std.Usize)
@@ -6081,7 +6081,7 @@ def beam.parse_record_fields_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_record_fields]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 786:0-812:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_record_fields
   (list : Slice beam.BeamArg) (atoms : Slice String) («at» : Std.Usize) :
   Result (core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Option
@@ -6101,7 +6101,7 @@ def beam.parse_record_fields
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::record_exported_flag]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 815:0-827:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.record_exported_flag
   (a : beam.BeamArg) (atoms : Slice String) («at» : Std.Usize) :
   Result (core.result.Result Bool CompileError)
@@ -6195,12 +6195,12 @@ def beam.record_exported_flag
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::opcodes::OP_CALL_LAST]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 41:0-41:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CALL_LAST : Std.U16 := 5#u16
 
 /-- [beamc_core::beam::parse_record]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 832:0-866:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_record
   (r : beam.reader.Reader) (atoms : Slice String) :
   Result ((core.result.Result beam.NativeRecordDef CompileError) ×
@@ -6447,7 +6447,7 @@ def beam.parse_record
     ok (r3, r2)
 
 /-- [beamc_core::beam::parse_records]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 890:4-902:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_records_loop
   (atoms : Slice String) (out : alloc.vec.Vec beam.NativeRecordDef)
@@ -6473,7 +6473,7 @@ def beam.parse_records_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_records]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 868:0-910:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_records
   (data : Option (Slice Std.U8)) (atoms : Slice String) :
   Result (core.result.Result (alloc.vec.Vec beam.NativeRecordDef) CompileError)
@@ -6540,7 +6540,7 @@ def beam.parse_records
         CompileError) residual
 
 /-- [beamc_core::beam::read_args]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 917:4-928:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.read_args_loop
   (r : beam.reader.Reader) (n : Std.U8) (args : alloc.vec.Vec beam.BeamArg)
@@ -6561,7 +6561,7 @@ def beam.read_args_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::read_args]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 913:0-933:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.read_args
   (r : beam.reader.Reader) (n : Std.U8) :
   Result ((core.result.Result (alloc.vec.Vec beam.BeamArg) CompileError) ×
@@ -6575,7 +6575,7 @@ def beam.read_args
   | some ce => ok (core.result.Result.Err ce, { data := s, pos := i1 })
 
 /-- [beamc_core::beam::opcodes::OPCODES]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 187:0-1340:2
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OPCODES : Array beam.opcodes.OpInfo 192#usize :=
@@ -7735,13 +7735,13 @@ def beam.opcodes.OPCODES : Array beam.opcodes.OpInfo 192#usize :=
     ]
 
 /-- [beamc_core::beam::opcodes::MAX_GENERIC_OPCODE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 35:0-35:40
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.MAX_GENERIC_OPCODE : Std.U32 := 191#u32
 
 /-- [beamc_core::beam::opcodes::op_info]:
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 1343:0-1349:1
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 def beam.opcodes.op_info
   (opcode : Std.U32) : Result (Option beam.opcodes.OpInfo) := do
@@ -7756,7 +7756,7 @@ def beam.opcodes.op_info
       ok (some oi)
 
 /-- [beamc_core::beam::parse_instr]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 955:8-960:9 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_instr_loop
   (r : beam.reader.Reader) (args : alloc.vec.Vec beam.BeamArg)
@@ -7805,7 +7805,7 @@ def beam.parse_instr_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_instr]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 936:0-966:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_instr
   (r : beam.reader.Reader) (max_opcode : Std.U32) (has_line_table : Bool) :
   Result ((core.result.Result beam.BeamInstr CompileError) ×
@@ -7855,13 +7855,13 @@ def beam.parse_instr
     ok (r3, r2)
 
 /-- [beamc_core::beam::opcodes::OP_INT_CODE_END]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 39:0-39:35
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_INT_CODE_END : Std.U16 := 3#u16
 
 /-- [beamc_core::beam::parse_code_step]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 969:0-982:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_code_step
   (r : beam.reader.Reader) (max_opcode : Std.U32) (has_line_table : Bool)
   (code : alloc.vec.Vec beam.BeamInstr) :
@@ -7888,7 +7888,7 @@ def beam.parse_code_step
       ok (r3, r2, code)
 
 /-- [beamc_core::beam::parse_code]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1010:4-1018:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_code_loop0
   (has_line_table : Bool) (r : beam.reader.Reader) (max_opcode : Std.U32)
@@ -7910,7 +7910,7 @@ def beam.parse_code_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_code]: loop 1:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1025:4-1030:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.parse_code_loop1
   (s : Slice Std.U8) (i : Std.Usize) (bad : Bool) :
@@ -7932,7 +7932,7 @@ def beam.parse_code_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_code]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 984:0-1035:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.parse_code
   (data : Slice Std.U8) (has_line_table : Bool) :
   Result (core.result.Result ((alloc.vec.Vec beam.BeamInstr) × Std.U32 ×
@@ -8028,7 +8028,7 @@ def beam.parse_code
       Std.U32) (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::find_atom]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1040:4-1047:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.find_atom_loop
   (atoms : Slice String) («name» : Str) (found : Option Std.U32)
@@ -8052,14 +8052,14 @@ def beam.find_atom_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::find_atom]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1037:0-1049:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[reducible]
 def beam.find_atom
   (atoms : Slice String) («name» : Str) : Result (Option Std.U32) := do
   beam.find_atom_loop atoms «name» none 0#usize
 
 /-- [beamc_core::beam::fa_pair]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1052:0-1067:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.fa_pair
   (t : beam.etf.EtfTerm) (node : Std.U32) (atoms : Slice String) :
   Result (Option (Std.U32 × Std.U32))
@@ -8137,7 +8137,7 @@ def beam.fa_pair
   | beam.etf.EtfNode.NativeRecord _ _ _ _ _ => ok none
 
 /-- [beamc_core::beam::fa_list]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1080:4-1100:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.fa_list_loop
   (t : beam.etf.EtfTerm) (atoms : Slice String)
@@ -8188,7 +8188,7 @@ def beam.fa_list_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::fa_list]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1070:0-1105:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.fa_list
   (t : beam.etf.EtfTerm) (list : Std.U32) (atoms : Slice String)
   (out : alloc.vec.Vec (Std.U32 × Std.U32)) :
@@ -8203,7 +8203,7 @@ def beam.fa_list
   else ok (core.result.Result.Ok (), out1)
 
 /-- [beamc_core::beam::scan_attribute]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1111:0-1134:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.scan_attribute
   (t : beam.etf.EtfTerm) (node : Std.U32) (atoms : Slice String)
   (on_load : Option (Std.U32 × Std.U32))
@@ -8307,7 +8307,7 @@ def beam.scan_attribute
     ok (core.result.Result.Ok (), on_load, nifs)
 
 /-- [beamc_core::beam::scan_attributes]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1148:4-1171:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.scan_attributes_loop
   (atoms : Slice String) (on_load : Option (Std.U32 × Std.U32))
@@ -8385,7 +8385,7 @@ def beam.scan_attributes_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::scan_attributes]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1137:0-1176:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.scan_attributes
   (attr : Slice Std.U8) (atoms : Slice String) :
   Result (core.result.Result ((Option (Std.U32 × Std.U32)) × (alloc.vec.Vec
@@ -8412,7 +8412,7 @@ def beam.scan_attributes
         (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::validate::check_literals]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 530:4-538:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_literals_loop
   (m : beam.BeamModule) (err : Option CompileError) (t : Std.Usize) :
@@ -8437,7 +8437,7 @@ def beam.validate.check_literals_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_literals]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 527:0-543:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_literals
   (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
   let err ← beam.validate.check_literals_loop m none 0#usize
@@ -8446,7 +8446,7 @@ def beam.validate.check_literals
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::validate::check_record_defaults]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 362:4-373:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_record_defaults_loop
   (m : beam.BeamModule) (r : beam.NativeRecordDef) (bad : Bool) (d : Std.Usize)
@@ -8521,7 +8521,7 @@ def beam.validate.check_record_defaults_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_record_defaults]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 359:0-378:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_record_defaults
   (m : beam.BeamModule) (r : beam.NativeRecordDef) :
   Result (core.result.Result Unit CompileError)
@@ -8534,7 +8534,7 @@ def beam.validate.check_record_defaults
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::beam::validate::check_all_record_defaults]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 512:4-520:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_all_record_defaults_loop
   (m : beam.BeamModule) (err : Option CompileError) (t : Std.Usize) :
@@ -8558,7 +8558,7 @@ def beam.validate.check_all_record_defaults_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_all_record_defaults]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 509:0-525:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_all_record_defaults
   (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
   let err ← beam.validate.check_all_record_defaults_loop m none 0#usize
@@ -8567,7 +8567,7 @@ def beam.validate.check_all_record_defaults
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::validate::is_entry]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 475:0-477:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.is_entry
   (entry_arity : Slice Std.U32) (label : Std.U32) (arity : Std.U32) :
   Result Bool
@@ -8585,7 +8585,7 @@ def beam.validate.is_entry
   else ok false
 
 /-- [beamc_core::beam::validate::first_bad_fun]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 498:4-505:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.first_bad_fun_loop
   (t : Slice beam.FunEntry) (entry_arity : Slice Std.U32) (bad : Std.Usize)
@@ -8608,7 +8608,7 @@ def beam.validate.first_bad_fun_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::first_bad_fun]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 495:0-507:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.first_bad_fun
   (t : Slice beam.FunEntry) (entry_arity : Slice Std.U32) :
   Result Std.Usize
@@ -8617,7 +8617,7 @@ def beam.validate.first_bad_fun
   beam.validate.first_bad_fun_loop t entry_arity bad 0#usize
 
 /-- [beamc_core::beam::validate::first_bad_export]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 483:4-490:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.first_bad_export_loop
   (t : Slice beam.ExportEntry) (entry_arity : Slice Std.U32) (bad : Std.Usize)
@@ -8640,7 +8640,7 @@ def beam.validate.first_bad_export_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::first_bad_export]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 480:0-492:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.first_bad_export
   (t : Slice beam.ExportEntry) (entry_arity : Slice Std.U32) :
   Result Std.Usize
@@ -8649,7 +8649,7 @@ def beam.validate.first_bad_export
   beam.validate.first_bad_export_loop t entry_arity bad 0#usize
 
 /-- [beamc_core::beam::validate::arg_u]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 254:0-259:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.arg_u (a : beam.BeamArg) : Result Std.U64 := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok core.num.U64.MAX
@@ -8669,69 +8669,69 @@ def beam.validate.arg_u (a : beam.BeamArg) : Result Std.U64 := do
   | beam.BeamArg.Char _ => ok core.num.U64.MAX
 
 /-- [beamc_core::beam::opcodes::OP_BIF3]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 178:0-178:29
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_BIF3 : Std.U16 := 185#u16
 
 /-- [beamc_core::beam::opcodes::OP_GC_BIF3]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 145:0-145:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_GC_BIF3 : Std.U16 := 152#u16
 
 /-- [beamc_core::beam::opcodes::OP_GC_BIF2]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 124:0-124:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_GC_BIF2 : Std.U16 := 125#u16
 
 /-- [beamc_core::beam::opcodes::OP_GC_BIF1]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 123:0-123:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_GC_BIF1 : Std.U16 := 124#u16
 
 /-- [beamc_core::beam::opcodes::OP_CALL_EXT_ONLY]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 97:0-97:37
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_CALL_EXT_ONLY : Std.U16 := 78#u16
 
 /-- [beamc_core::beam::opcodes::OP_BIF2]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 47:0-47:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_BIF2 : Std.U16 := 11#u16
 
 /-- [beamc_core::beam::opcodes::OP_BIF1]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 46:0-46:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_BIF1 : Std.U16 := 10#u16
 
 /-- [beamc_core::beam::opcodes::OP_BIF0]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 45:0-45:27
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_BIF0 : Std.U16 := 9#u16
 
 /-- [beamc_core::beam::opcodes::OP_CALL_EXT_LAST]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 44:0-44:36
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_CALL_EXT_LAST : Std.U16 := 8#u16
 
 /-- [beamc_core::beam::opcodes::OP_CALL_EXT]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 43:0-43:31
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CALL_EXT : Std.U16 := 7#u16
 
 /-- [beamc_core::beam::opcodes::OP_CALL_ONLY]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 42:0-42:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CALL_ONLY : Std.U16 := 6#u16
 
 /-- [beamc_core::beam::opcodes::OP_CALL]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 40:0-40:27
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CALL : Std.U16 := 4#u16
 
 /-- [beamc_core::beam::validate::check_call_arity]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 261:0-312:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_call_arity
   (m : beam.BeamModule) (ins : beam.BeamInstr) (entry_arity : Slice Std.U32) :
   Result (core.result.Result Unit CompileError)
@@ -9327,7 +9327,7 @@ def beam.validate.check_call_arity
                           else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::beam::validate::check_call_arities]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 458:4-466:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_call_arities_loop
   (m : beam.BeamModule) (entry_arity : Slice Std.U32)
@@ -9352,7 +9352,7 @@ def beam.validate.check_call_arities_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_call_arities]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 455:0-471:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_call_arities
   (m : beam.BeamModule) (entry_arity : Slice Std.U32) :
   Result (core.result.Result Unit CompileError)
@@ -9363,61 +9363,61 @@ def beam.validate.check_call_arities
   | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::opcodes::OP_CALL_FUN2]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 171:0-171:34
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CALL_FUN2 : Std.U16 := 178#u16
 
 /-- [beamc_core::beam::opcodes::OP_TRIM]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 131:0-131:29
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_TRIM : Std.U16 := 136#u16
 
 /-- [beamc_core::beam::opcodes::OP_APPLY_LAST]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 115:0-115:35
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_APPLY_LAST : Std.U16 := 113#u16
 
 /-- [beamc_core::beam::opcodes::OP_APPLY]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 114:0-114:30
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_APPLY : Std.U16 := 112#u16
 
 /-- [beamc_core::beam::opcodes::OP_CALL_FUN]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 95:0-95:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CALL_FUN : Std.U16 := 75#u16
 
 /-- [beamc_core::beam::opcodes::OP_DEALLOCATE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 54:0-54:34
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_DEALLOCATE : Std.U16 := 18#u16
 
 /-- [beamc_core::beam::opcodes::OP_ALLOCATE_HEAP_ZERO]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 51:0-51:42
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_ALLOCATE_HEAP_ZERO : Std.U16 := 15#u16
 
 /-- [beamc_core::beam::opcodes::OP_ALLOCATE_ZERO]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 50:0-50:37
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_ALLOCATE_ZERO : Std.U16 := 14#u16
 
 /-- [beamc_core::beam::opcodes::OP_ALLOCATE_HEAP]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 49:0-49:37
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_ALLOCATE_HEAP : Std.U16 := 13#u16
 
 /-- [beamc_core::beam::opcodes::OP_ALLOCATE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 48:0-48:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_ALLOCATE : Std.U16 := 12#u16
 
 /-- [beamc_core::beam::validate::check_bounds]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 219:0-252:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_bounds
   (ins : beam.BeamInstr) : Result (core.result.Result Unit CompileError) := do
   if ins.opcode = beam.opcodes.OP_CALL
@@ -11175,29 +11175,29 @@ def beam.validate.check_bounds
                                 else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::beam::opcodes::OP_DEBUG_LINE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 177:0-177:35
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_DEBUG_LINE : Std.U16 := 184#u16
 
 /-- [beamc_core::beam::opcodes::OP_EXECUTABLE_LINE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 176:0-176:40
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_EXECUTABLE_LINE : Std.U16 := 183#u16
 
 /-- [beamc_core::beam::opcodes::OP_LINE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 146:0-146:29
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_LINE : Std.U16 := 153#u16
 
 /-- [beamc_core::beam::opcodes::OP_LABEL]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 37:0-37:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_LABEL : Std.U16 := 1#u16
 
 /-- [beamc_core::beam::validate::preceded_by_label]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 205:4-214:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.preceded_by_label_loop
   (m : beam.BeamModule) (j : Std.Usize) (found : Bool) (stop : Bool) :
@@ -11231,14 +11231,14 @@ def beam.validate.preceded_by_label_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::preceded_by_label]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 201:0-216:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[reducible]
 def beam.validate.preceded_by_label
   (m : beam.BeamModule) (i : Std.Usize) : Result Bool := do
   beam.validate.preceded_by_label_loop m i false false
 
 /-- [beamc_core::beam::validate::label_of]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 191:0-198:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.label_of
   (m : beam.BeamModule) (idx : Std.Usize) : Result (Option Std.U32) := do
   let i := alloc.vec.Vec.len m.code
@@ -11274,55 +11274,55 @@ def beam.validate.label_of
   else ok none
 
 /-- [beamc_core::beam::opcodes::OP_TRY]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 107:0-107:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_TRY : Std.U16 := 104#u16
 
 /-- [beamc_core::beam::opcodes::OP_CATCH]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 85:0-85:29
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_CATCH : Std.U16 := 62#u16
 
 /-- [beamc_core::beam::opcodes::OP_JUMP]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 84:0-84:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_JUMP : Std.U16 := 61#u16
 
 /-- [beamc_core::beam::opcodes::OP_SELECT_TUPLE_ARITY]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 83:0-83:42
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_SELECT_TUPLE_ARITY : Std.U16 := 60#u16
 
 /-- [beamc_core::beam::opcodes::OP_SELECT_VAL]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 82:0-82:34
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_SELECT_VAL : Std.U16 := 59#u16
 
 /-- [beamc_core::beam::opcodes::OP_WAIT_TIMEOUT]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 62:0-62:36
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_WAIT_TIMEOUT : Std.U16 := 26#u16
 
 /-- [beamc_core::beam::opcodes::OP_WAIT]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 61:0-61:28
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_WAIT : Std.U16 := 25#u16
 
 /-- [beamc_core::beam::opcodes::OP_LOOP_REC_END]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 60:0-60:36
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_LOOP_REC_END : Std.U16 := 24#u16
 
 /-- [beamc_core::beam::opcodes::OP_LOOP_REC]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 59:0-59:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_LOOP_REC : Std.U16 := 23#u16
 
 /-- [beamc_core::beam::validate::label_required]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 120:0-133:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.label_required (opcode : Std.U16) : Result Bool := do
   if opcode = beam.opcodes.OP_CALL
   then ok true
@@ -11359,7 +11359,7 @@ def beam.validate.label_required (opcode : Std.U16) : Result Bool := do
                       else ok (opcode = beam.opcodes.OP_SELECT_TUPLE_ARITY)
 
 /-- [beamc_core::beam::validate::unsigned_below]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 42:0-47:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.unsigned_below
   (a : beam.BeamArg) (bound : Std.U64) : Result Bool := do
   match a with
@@ -11380,7 +11380,7 @@ def beam.validate.unsigned_below
   | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::beam::validate::is_source]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 26:0-40:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.is_source (a : beam.BeamArg) : Result Bool := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok true
@@ -11400,7 +11400,7 @@ def beam.validate.is_source (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Char _ => ok true
 
 /-- [beamc_core::beam::validate::is_reg]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 19:0-24:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.is_reg (a : beam.BeamArg) : Result Bool := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok false
@@ -11420,7 +11420,7 @@ def beam.validate.is_reg (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::beam::validate::operand_kind_ok]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 136:0-162:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.operand_kind_ok
   (m : beam.BeamModule) (opcode : Std.U16) (kind : Std.U8) (a : beam.BeamArg) :
   Result Bool
@@ -11650,7 +11650,7 @@ def beam.validate.operand_kind_ok
   | _ => ok true
 
 /-- [beamc_core::beam::validate::check_spec]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 173:4-180:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_spec_loop
   (m : beam.BeamModule) (opcode : Std.U16) (spec : Slice Std.U8)
@@ -11674,7 +11674,7 @@ def beam.validate.check_spec_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_spec]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 164:0-189:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_spec
   (m : beam.BeamModule) (opcode : Std.U16) (spec : Slice Std.U8)
   (args : Slice beam.BeamArg) :
@@ -11701,7 +11701,7 @@ def beam.validate.check_spec
 mutual
 
 /-- [beamc_core::beam::validate::check_arg_ranges]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 51:0-92:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_arg_ranges
   (m : beam.BeamModule) (defined : Slice Bool) (a : beam.BeamArg)
   (depth : Std.U32) :
@@ -11793,7 +11793,7 @@ def beam.validate.check_arg_ranges
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_args_ranges]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 104:4-112:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_args_ranges_loop
   (m : beam.BeamModule) (defined : Slice Bool) (args : Slice beam.BeamArg)
@@ -11816,7 +11816,7 @@ def beam.validate.check_args_ranges_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_args_ranges]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 96:0-117:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_args_ranges
   (m : beam.BeamModule) (defined : Slice Bool) (args : Slice beam.BeamArg)
   (depth : Std.U32) :
@@ -11832,12 +11832,12 @@ partial_fixpoint
 end
 
 /-- [beamc_core::beam::opcodes::OP_FUNC_INFO]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 38:0-38:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_FUNC_INFO : Std.U16 := 2#u16
 
 /-- [beamc_core::beam::validate::check_instr]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 315:0-357:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_instr
   (m : beam.BeamModule) (defined : Slice Bool) (i : Std.Usize)
   (entry_arity : Slice Std.U32) :
@@ -12249,7 +12249,7 @@ def beam.validate.check_instr
         ok (r1, entry_arity)
 
 /-- [beamc_core::beam::validate::check_instrs]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 434:4-447:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.check_instrs_loop
   (m : beam.BeamModule) (defined : Slice Bool) (entry_arity : Slice Std.U32)
@@ -12275,7 +12275,7 @@ def beam.validate.check_instrs_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::check_instrs]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 426:0-452:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_instrs
   (m : beam.BeamModule) (defined : Slice Bool) (entry_arity : Slice Std.U32) :
   Result ((core.result.Result Std.U32 CompileError) × (Slice Std.U32))
@@ -12287,7 +12287,7 @@ def beam.validate.check_instrs
   | some ce => ok (core.result.Result.Err ce, entry_arity1)
 
 /-- [beamc_core::beam::validate::label_def]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 381:0-397:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.label_def
   (ins : beam.BeamInstr) (label_count : Std.U32) (defined : Slice Bool) :
   Result (core.result.Result Std.U64 CompileError)
@@ -12359,7 +12359,7 @@ def beam.validate.label_def
     ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::validate::define_labels]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 403:4-418:5 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
 def beam.validate.define_labels_loop
   (m : beam.BeamModule) (defined : Slice Bool) (err : Option CompileError)
@@ -12391,7 +12391,7 @@ def beam.validate.define_labels_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::define_labels]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 400:0-423:1 -/
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.define_labels
   (m : beam.BeamModule) (defined : Slice Bool) :
   Result ((core.result.Result Unit CompileError) × (Slice Bool))
@@ -12403,7 +12403,7 @@ def beam.validate.define_labels
   | some ce => ok (core.result.Result.Err ce, defined1)
 
 /-- [beamc_core::beam::validate::validate_module]:
-    Source: 'crates/beamc-core/src/beam/validate.rs', lines 545:0-596:1
+    Source: 'crates/beamc-core/src/beam/validate.rs'
     Visibility: public -/
 def beam.validate.validate_module
   (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
@@ -12547,12 +12547,12 @@ def beam.validate.validate_module
             Unit (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::opcodes::OP_ON_LOAD]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 144:0-144:32
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_ON_LOAD : Std.U16 := 149#u16
 
 /-- [beamc_core::beam::code_on_load]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1257:4-1265:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 @[rust_loop]
 def beam.code_on_load_loop
   (code : Slice beam.BeamInstr) (func_info : Std.Usize) (found : Bool)
@@ -12584,7 +12584,7 @@ def beam.code_on_load_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::code_on_load]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1253:0-1274:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
 def beam.code_on_load
   (code : Slice beam.BeamInstr) : Result (Option (Std.U32 × Std.U32)) := do
   let func_info := Slice.len code
@@ -12636,7 +12636,7 @@ def beam.code_on_load
   else ok none
 
 /-- [beamc_core::beam::decode_module]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1191:0-1250:1
+    Source: 'crates/beamc-core/src/beam/mod.rs'
     Visibility: public -/
 def beam.decode_module
   (bytes : Slice Std.U8) :
@@ -13186,27 +13186,27 @@ def beam.decode_module
       beam.BeamModule (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::reader::TAG_A]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 19:0-19:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_A : Std.U8 := 2#u8
 
 /-- [beamc_core::beam::reader::TAG_X]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 20:0-20:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_X : Std.U8 := 3#u8
 
 /-- [beamc_core::beam::reader::TAG_Y]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 21:0-21:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_Y : Std.U8 := 4#u8
 
 /-- [beamc_core::beam::reader::TAG_F]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 22:0-22:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_F : Std.U8 := 5#u8
 
 /-- [beamc_core::beam::reader::TAG_H]
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 23:0-23:24
+    Source: 'crates/beamc-core/src/beam/reader.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.reader.TAG_H : Std.U8 := 6#u8
 

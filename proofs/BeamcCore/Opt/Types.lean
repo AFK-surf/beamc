@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace BeamcCore.Opt
 
 /-- [beamc_core::Target]
-    Source: 'crates/beamc-core/src/lib.rs', lines 22:0-26:1
+    Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive Target where
@@ -30,7 +30,7 @@ inductive Target where
 | MacOSAArch64 : Target
 
 /-- [beamc_core::ssa::SwitchKey]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 437:0-440:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.SwitchKey where
@@ -38,19 +38,19 @@ inductive ssa.SwitchKey where
 | Atom : Std.U32 → ssa.SwitchKey
 
 /-- [beamc_core::ssa::ValId]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 54:0-54:26
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[reducible]
 def ssa.ValId := Std.U32
 
 /-- [beamc_core::ssa::BlockId]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 51:0-51:28
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[reducible]
 def ssa.BlockId := Std.U32
 
 /-- [beamc_core::ssa::SwitchCase]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 443:0-447:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.SwitchCase where
   key : ssa.SwitchKey
@@ -58,7 +58,7 @@ structure ssa.SwitchCase where
   args : alloc.vec.Vec ssa.ValId
 
 /-- [beamc_core::ssa::SwitchKind]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 429:0-434:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.SwitchKind where
@@ -66,13 +66,13 @@ inductive ssa.SwitchKind where
 | TupleArity : ssa.SwitchKind
 
 /-- [beamc_core::ssa::FuncId]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 48:0-48:27
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[reducible]
 def ssa.FuncId := Std.U32
 
 /-- [beamc_core::ssa::SsaTerm]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 377:0-426:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.SsaTerm where
@@ -104,14 +104,14 @@ inductive ssa.SsaTerm where
 | TailCallBif : Std.U32 → Std.U32 → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
 
 /-- [beamc_core::ssa::RecordRef]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 594:0-597:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.RecordRef where
   mod_atom : Std.U32
   name_atom : Std.U32
 
 /-- [beamc_core::ssa::BsKind]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 563:0-576:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.BsKind where
@@ -126,7 +126,7 @@ inductive ssa.BsKind where
 | PrivateAppend : ssa.BsKind
 
 /-- [beamc_core::ssa::BsSegment]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 584:0-590:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.BsSegment where
   kind : ssa.BsKind
@@ -135,7 +135,7 @@ structure ssa.BsSegment where
   bytes : alloc.vec.Vec Std.U8
 
 /-- [beamc_core::ssa::IntBitOp]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 546:0-559:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.IntBitOp where
@@ -147,7 +147,7 @@ inductive ssa.IntBitOp where
 | Sar : Std.U8 → ssa.IntBitOp
 
 /-- [beamc_core::ssa::InlineBif]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 501:0-542:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.InlineBif where
@@ -169,7 +169,7 @@ inductive ssa.InlineBif where
 | Bnot : ssa.InlineBif
 
 /-- [beamc_core::ssa::FloatOp]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 487:0-496:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.FloatOp where
@@ -181,7 +181,7 @@ inductive ssa.FloatOp where
 | Sqrt : ssa.FloatOp
 
 /-- [beamc_core::ssa::TypeTest]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 466:0-484:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.TypeTest where
@@ -204,7 +204,7 @@ inductive ssa.TypeTest where
 | AnyNativeRecord : ssa.TypeTest
 
 /-- [beamc_core::ssa::CmpOp]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 450:0-463:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.CmpOp where
@@ -216,7 +216,7 @@ inductive ssa.CmpOp where
 | Ge : ssa.CmpOp
 
 /-- [beamc_core::ssa::PrimOp]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 602:0-758:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.PrimOp where
@@ -279,7 +279,7 @@ inductive ssa.PrimOp where
 | NifStart : ssa.PrimOp
 
 /-- [beamc_core::ssa::SsaInstr]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 200:0-374:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.SsaInstr where
@@ -373,7 +373,7 @@ inductive ssa.SsaInstr where
   ssa.SsaInstr
 
 /-- [beamc_core::ssa::SsaBlock]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 192:0-197:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.SsaBlock where
   id : ssa.BlockId
@@ -382,7 +382,7 @@ structure ssa.SsaBlock where
   term : ssa.SsaTerm
 
 /-- [beamc_core::ssa::CallConv]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 171:0-176:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.CallConv where
@@ -390,7 +390,7 @@ inductive ssa.CallConv where
 | UnboxedWorker : ssa.CallConv
 
 /-- [beamc_core::ssa::ValType]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 58:0-69:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.ValType where
@@ -401,7 +401,7 @@ inductive ssa.ValType where
 | RawHeapPtr : ssa.ValType
 
 /-- [beamc_core::ssa::SsaFunction]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 179:0-189:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.SsaFunction where
   id : ssa.FuncId
@@ -415,7 +415,7 @@ structure ssa.SsaFunction where
   val_types : alloc.vec.Vec ssa.ValType
 
 /-- [beamc_core::lower_rt::PrimClass]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 424:0-431:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive lower_rt.PrimClass where
@@ -424,28 +424,28 @@ inductive lower_rt.PrimClass where
 | Call : lower_rt.PrimClass
 
 /-- [beamc_core::lower_rt::BsWebs]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 717:0-721:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 structure lower_rt.BsWebs where
   web : alloc.vec.Vec Std.U32
   count : Std.U32
 
 /-- [beamc_core::lower_rt::Liveness]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1329:0-1332:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 structure lower_rt.Liveness where
   start : alloc.vec.Vec Std.U32
   vals : alloc.vec.Vec ssa.ValId
 
 /-- [beamc_core::lower_rt::LiveScratch]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1562:0-1566:1 -/
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
 structure lower_rt.LiveScratch where
   cur : alloc.vec.Vec Std.U64
   succs : alloc.vec.Vec ssa.BlockId
   vals : alloc.vec.Vec ssa.ValId
 
 /-- [beamc_core::lower_rt::BlockLive]
-    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1455:0-1463:1
+    Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 structure lower_rt.BlockLive where
   n : Std.Usize
@@ -457,28 +457,28 @@ structure lower_rt.BlockLive where
   side_vals : alloc.vec.Vec ssa.ValId
 
 /-- Trait declaration: [beamc_core::mach::FuncTable]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11055:0-11058:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 structure mach.FuncTable (Self : Type _) where
   func_count : Self → Result Std.Usize
   func : Self → Std.Usize → Result ssa.SsaFunction
 
 /-- [beamc_core::mach::NothrowSummary]
-    Source: 'crates/beamc-core/src/mach.rs', lines 11097:0-11100:1
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 structure mach.NothrowSummary where
   «local» : Bool
   callees : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::cfg::Dedup]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 44:0-47:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 structure opt.cfg.Dedup where
   mark : alloc.vec.Vec Std.U32
   stamp : Std.U32
 
 /-- [beamc_core::witness::ValFact]
-    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive witness.ValFact where
@@ -491,13 +491,13 @@ inductive witness.ValFact where
 | Float : witness.ValFact
 
 /-- [beamc_core::opt::util::BitSet]
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 structure opt.util.BitSet where
   words : alloc.vec.Vec Std.U64
 
 /-- [beamc_core::opt::facts::Facts]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1087:0-1094:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 structure opt.facts.Facts where
   vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
@@ -506,7 +506,7 @@ structure opt.facts.Facts where
   accepted : opt.util.BitSet
 
 /-- [beamc_core::opt::cfg::Cfg]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 12:0-25:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 structure opt.cfg.Cfg where
   succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)
@@ -518,14 +518,14 @@ structure opt.cfg.Cfg where
   dom_last : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::util::Stack]
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 89:0-92:1
+    Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
 structure opt.util.Stack (T : Type _) where
   items : alloc.vec.Vec T
   len : Std.Usize
 
 /-- [beamc_core::opt::cfg::SegCfg]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 475:0-487:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 structure opt.cfg.SegCfg where
   seg_start : alloc.vec.Vec Std.U32
@@ -536,7 +536,7 @@ structure opt.cfg.SegCfg where
   dom_last : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::cfg::DefSite]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 818:0-830:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive opt.cfg.DefSite where
@@ -546,7 +546,7 @@ inductive opt.cfg.DefSite where
 | Multi : opt.cfg.DefSite
 
 /-- [beamc_core::opt::cfg::Loops]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 922:0-927:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
     Visibility: public -/
 structure opt.cfg.Loops where
   headers : alloc.vec.Vec Std.U32
@@ -554,7 +554,7 @@ structure opt.cfg.Loops where
   depth : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::witness::FuncTypeWitness]
-    Source: 'crates/beamc-core/src/witness.rs', lines 22:0-27:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.FuncTypeWitness where
   func : ssa.FuncId
@@ -563,7 +563,7 @@ structure witness.FuncTypeWitness where
   ret_types : alloc.vec.Vec ssa.ValType
 
 /-- [beamc_core::ssa::LitNode]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 132:0-168:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.LitNode where
@@ -585,7 +585,7 @@ inductive ssa.LitNode where
   ssa.LitNode
 
 /-- [beamc_core::ssa::SsaRecordDef]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 120:0-128:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.SsaRecordDef where
   mod_atom : Std.U32
@@ -595,7 +595,7 @@ structure ssa.SsaRecordDef where
   field_defaults : alloc.vec.Vec (Option Std.U32)
 
 /-- [beamc_core::ssa::SsaProgram]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 101:0-116:1
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 structure ssa.SsaProgram where
   atom_table : alloc.vec.Vec String
@@ -606,7 +606,7 @@ structure ssa.SsaProgram where
   records : alloc.vec.Vec ssa.SsaRecordDef
 
 /-- [beamc_core::opt::unbox::FKind]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 939:0-944:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[discriminant isize]
 inductive opt.unbox.FKind where
 | No : opt.unbox.FKind
@@ -615,7 +615,7 @@ inductive opt.unbox.FKind where
 | Param : opt.unbox.FKind
 
 /-- [beamc_core::opt::dualabi::Spec]
-    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 173:0-182:1
+    Source: 'crates/beamc-core/src/opt/dualabi.rs'
     Visibility: public -/
 structure opt.dualabi.Spec where
   wrapper : Std.Usize
@@ -627,7 +627,7 @@ structure opt.dualabi.Spec where
   generic : Option Std.Usize
 
 /-- [beamc_core::opt::escape::EscapeStats]
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 21:0-26:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 structure opt.escape.EscapeStats where
   stack_alloc : Std.U32
@@ -636,14 +636,14 @@ structure opt.escape.EscapeStats where
   rejected : Std.U32
 
 /-- [beamc_core::witness::NoEscapeParam]
-    Source: 'crates/beamc-core/src/witness.rs', lines 117:0-120:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.NoEscapeParam where
   func : ssa.FuncId
   param : Std.U32
 
 /-- [beamc_core::opt::escape::NoescapeRun]
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 224:0-234:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 structure opt.escape.NoescapeRun where
   live : alloc.vec.Vec Bool
@@ -656,21 +656,21 @@ structure opt.escape.NoescapeRun where
   dirty : alloc.vec.Vec Bool
 
 /-- [beamc_core::opt::escape::ClaimCheck]
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 238:0-241:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 structure opt.escape.ClaimCheck where
   cid : Std.U32
   ok : Bool
 
 /-- [beamc_core::opt::escape::CallTargets]
-    Source: 'crates/beamc-core/src/opt/escape.rs', lines 245:0-248:1
+    Source: 'crates/beamc-core/src/opt/escape.rs'
     Visibility: public -/
 structure opt.escape.CallTargets where
   fi : Std.U32
   list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::witness::EscapeKind]
-    Source: 'crates/beamc-core/src/witness.rs', lines 38:0-42:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive witness.EscapeKind where
@@ -679,7 +679,7 @@ inductive witness.EscapeKind where
 | MoveOnSend : witness.EscapeKind
 
 /-- [beamc_core::witness::EscapeWitness]
-    Source: 'crates/beamc-core/src/witness.rs', lines 45:0-49:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.EscapeWitness where
   func : ssa.FuncId
@@ -687,7 +687,7 @@ structure witness.EscapeWitness where
   kind : witness.EscapeKind
 
 /-- [beamc_core::opt::facts::EdgeRefine]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 814:0-819:1
+    Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
 structure opt.facts.EdgeRefine where
   feasible : Bool
@@ -696,7 +696,7 @@ structure opt.facts.EdgeRefine where
   facts : Array witness.ValFact 3#usize
 
 /-- [beamc_core::opt::facts::Rel]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 837:0-847:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 @[discriminant isize]
 inductive opt.facts.Rel where
 | None : opt.facts.Rel
@@ -705,14 +705,14 @@ inductive opt.facts.Rel where
 | Ne : ssa.ValId → ssa.ValId → opt.facts.Rel
 
 /-- [beamc_core::opt::facts::Marks]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1654:0-1658:1 -/
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
 structure opt.facts.Marks where
   set : opt.util.BitSet
   dense : Bool
   list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::fold::Origin]
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 411:0-424:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 @[discriminant isize]
 inductive opt.fold.Origin where
 | Unknown : opt.fold.Origin
@@ -726,13 +726,13 @@ inductive opt.fold.Origin where
 | FloatLit : Std.U64 → opt.fold.Origin
 
 /-- [beamc_core::opt::fold::PeepholeState]
-    Source: 'crates/beamc-core/src/opt/fold.rs', lines 475:0-478:1 -/
+    Source: 'crates/beamc-core/src/opt/fold.rs' -/
 structure opt.fold.PeepholeState where
   subst : alloc.vec.Vec ssa.ValId
   origins : alloc.vec.Vec opt.fold.Origin
 
 /-- [beamc_core::opt::gvn::Key]
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 12:0-18:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 structure opt.gvn.Key where
   op : Std.U8
   ty : Std.U8
@@ -741,7 +741,7 @@ structure opt.gvn.Key where
   c : Std.U64
 
 /-- [beamc_core::opt::gvn::Entry]
-    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 228:0-233:1 -/
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 structure opt.gvn.Entry where
   key : opt.gvn.Key
   val : ssa.ValId
@@ -749,7 +749,7 @@ structure opt.gvn.Entry where
   idx : Std.U32
 
 /-- [beamc_core::opt::inline::InlineKey]
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 25:0-29:1
+    Source: 'crates/beamc-core/src/opt/inline.rs'
     Visibility: public -/
 structure opt.inline.InlineKey where
   caller : ssa.FuncId
@@ -757,7 +757,7 @@ structure opt.inline.InlineKey where
   callee : ssa.FuncId
 
 /-- [beamc_core::witness::InlineSitePlan]
-    Source: 'crates/beamc-core/src/witness.rs', lines 30:0-35:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.InlineSitePlan where
   caller : ssa.FuncId
@@ -766,7 +766,7 @@ structure witness.InlineSitePlan where
   callee : ssa.FuncId
 
 /-- [beamc_core::witness::PhysLoc]
-    Source: 'crates/beamc-core/src/witness.rs', lines 52:0-55:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive witness.PhysLoc where
@@ -774,7 +774,7 @@ inductive witness.PhysLoc where
 | SpillSlot : Std.I32 → witness.PhysLoc
 
 /-- [beamc_core::witness::FuncRegAllocWitness]
-    Source: 'crates/beamc-core/src/witness.rs', lines 58:0-63:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.FuncRegAllocWitness where
   func : ssa.FuncId
@@ -782,7 +782,7 @@ structure witness.FuncRegAllocWitness where
   assignments : alloc.vec.Vec (ssa.ValId × witness.PhysLoc)
 
 /-- [beamc_core::opt::spec::Counted]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1465:0-1487:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 structure opt.spec.Counted where
   h : Std.Usize
   b : Std.Usize
@@ -799,13 +799,13 @@ structure opt.spec.Counted where
   bs_step : Std.U64
 
 /-- [beamc_core::opt::rewrite::ConstDefs]
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 646:0-649:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 structure opt.rewrite.ConstDefs where
   block : alloc.vec.Vec Std.Usize
   instr : alloc.vec.Vec (Option ssa.SsaInstr)
 
 /-- [beamc_core::opt::spec::Kind]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 37:0-48:1 -/
+    Source: 'crates/beamc-core/src/opt/spec.rs' -/
 @[discriminant isize]
 inductive opt.spec.Kind where
 | No : opt.spec.Kind
@@ -818,14 +818,14 @@ inductive opt.spec.Kind where
 | Fix : opt.spec.Kind
 
 /-- [beamc_core::witness::SroaReturnPlan]
-    Source: 'crates/beamc-core/src/witness.rs', lines 110:0-113:1
+    Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
 structure witness.SroaReturnPlan where
   func : ssa.FuncId
   arity : Std.U32
 
 /-- [beamc_core::opt::unbox::Kind]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 34:0-43:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs' -/
 @[discriminant isize]
 inductive opt.unbox.Kind where
 | No : opt.unbox.Kind
@@ -838,14 +838,14 @@ inductive opt.unbox.Kind where
 | Fix : opt.unbox.Kind
 
 /-- [beamc_core::ssa::lift::RegisterReadError]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 203:0-206:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[discriminant isize]
 inductive ssa.lift.RegisterReadError where
 | OutOfRange : ssa.lift.RegisterReadError
 | Undefined : ssa.lift.RegisterReadError
 
 /-- [beamc_core::ssa::lift::TermConstant]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 330:0-335:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[discriminant isize]
 inductive ssa.lift.TermConstant where
 | Small : Std.I64 → ssa.lift.TermConstant
@@ -854,7 +854,7 @@ inductive ssa.lift.TermConstant where
 | Literal : Std.U32 → ssa.lift.TermConstant
 
 /-- [beamc_core::ssa::lift::ArithmeticOp]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 472:0-476:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[discriminant isize]
 inductive ssa.lift.ArithmeticOp where
 | Add : ssa.lift.ArithmeticOp
@@ -862,7 +862,7 @@ inductive ssa.lift.ArithmeticOp where
 | Mul : ssa.lift.ArithmeticOp
 
 /-- [beamc_core::ssa::lift::CallTarget]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 545:0-550:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 @[discriminant isize]
 inductive ssa.lift.CallTarget where
 | Direct : ssa.FuncId → ssa.lift.CallTarget
@@ -871,7 +871,7 @@ inductive ssa.lift.CallTarget where
 | Closure : ssa.ValId → ssa.lift.CallTarget
 
 /-- [beamc_core::ssa::program::FuncInfo]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 50:0-60:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 structure ssa.program.FuncInfo where
   module : Std.U32
@@ -882,7 +882,7 @@ structure ssa.program.FuncInfo where
   arity : Std.U32
 
 /-- [beamc_core::ssa::program::Callee]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 63:0-67:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa.program.Callee where
@@ -891,7 +891,7 @@ inductive ssa.program.Callee where
 | Apply : Std.U32 → Std.U32 → ssa.program.Callee
 
 /-- [beamc_core::ssa::program::ModCtx]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 69:0-79:1
+    Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 structure ssa.program.ModCtx where
   mod_atom : Std.U32
@@ -901,28 +901,28 @@ structure ssa.program.ModCtx where
   imports : alloc.vec.Vec ssa.program.Callee
 
 /-- [beamc_core::ssa::program::OnLoadError]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 560:0-563:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[discriminant isize]
 inductive ssa.program.OnLoadError where
 | PackingLimit : ssa.program.OnLoadError
 | MissingFunction : ssa.program.OnLoadError
 
 /-- [beamc_core::ssa::program::LiftFinishError]
-    Source: 'crates/beamc-core/src/ssa/program.rs', lines 797:0-800:1 -/
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[discriminant isize]
 inductive ssa.program.LiftFinishError where
 | FunctionCount : ssa.program.LiftFinishError
 | FunctionOrder : ssa.program.LiftFinishError
 
 /-- [beamc_core::ssa::verify::CompactError]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 343:0-346:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 @[discriminant isize]
 inductive ssa.verify.CompactError where
 | EmptyFunction : ssa.verify.CompactError
 | DanglingEdge : ssa.verify.CompactError
 
 /-- [beamc_core::ssa::verify::SegGraph]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 476:0-487:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 structure ssa.verify.SegGraph where
   base : alloc.vec.Vec Std.U32
   ibase : alloc.vec.Vec Std.U32
@@ -933,13 +933,13 @@ structure ssa.verify.SegGraph where
   plist : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa::verify::Defs]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1121:0-1124:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 structure ssa.verify.Defs where
   node : alloc.vec.Vec Std.U32
   pos : alloc.vec.Vec Std.I64
 
 /-- [beamc_core::ssa::verify::DomInfo]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1200:0-1205:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 structure ssa.verify.DomInfo where
   def_node : alloc.vec.Vec Std.U32
   def_pos : alloc.vec.Vec Std.I64

@@ -22,324 +22,324 @@ set_option maxRecDepth 2048
 namespace beamc_core
 
 /-- [beamc_core::abi::TAG_PRIMARY_MASK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 5:0-5:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PRIMARY_MASK : Std.U64 := 3#u64
 
 /-- [beamc_core::abi::TAG_PRIMARY_HEADER]
-    Source: 'crates/beamc-core/src/abi.rs', lines 6:0-6:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PRIMARY_HEADER : Std.U64 := 0#u64
 
 /-- [beamc_core::abi::TAG_PRIMARY_LIST]
-    Source: 'crates/beamc-core/src/abi.rs', lines 7:0-7:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PRIMARY_LIST : Std.U64 := 1#u64
 
 /-- [beamc_core::abi::TAG_PRIMARY_BOXED]
-    Source: 'crates/beamc-core/src/abi.rs', lines 8:0-8:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PRIMARY_BOXED : Std.U64 := 2#u64
 
 /-- [beamc_core::abi::TAG_PRIMARY_IMMED]
-    Source: 'crates/beamc-core/src/abi.rs', lines 9:0-9:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PRIMARY_IMMED : Std.U64 := 3#u64
 
 /-- [beamc_core::abi::TAG_SMALL_MASK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 12:0-12:36
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_SMALL_MASK : Std.U64 := 15#u64
 
 /-- [beamc_core::abi::TAG_SMALL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 13:0-13:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_SMALL : Std.U64 := 15#u64
 
 /-- [beamc_core::abi::SMALL_SHIFT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 14:0-14:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SMALL_SHIFT : Std.U32 := 4#u32
 
 /-- [beamc_core::abi::TAG_IMMED2_MASK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 16:0-16:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_IMMED2_MASK : Std.U64 := 63#u64
 
 /-- [beamc_core::abi::TAG_PID]
-    Source: 'crates/beamc-core/src/abi.rs', lines 17:0-17:30
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PID : Std.U64 := 3#u64
 
 /-- [beamc_core::abi::TAG_PORT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 18:0-18:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_PORT : Std.U64 := 7#u64
 
 /-- [beamc_core::abi::TAG_ATOM]
-    Source: 'crates/beamc-core/src/abi.rs', lines 19:0-19:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_ATOM : Std.U64 := 11#u64
 
 /-- [beamc_core::abi::TAG_CATCH]
-    Source: 'crates/beamc-core/src/abi.rs', lines 20:0-20:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TAG_CATCH : Std.U64 := 19#u64
 
 /-- [beamc_core::abi::TERM_NIL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 21:0-21:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TERM_NIL : Std.U64 := 27#u64
 
 /-- [beamc_core::abi::TERM_THE_NON_VALUE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 22:0-22:41
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.TERM_THE_NON_VALUE : Std.U64 := 19#u64
 
 /-- [beamc_core::abi::IMMED2_SHIFT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 23:0-23:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.IMMED2_SHIFT : Std.U32 := 6#u32
 
 /-- [beamc_core::abi::HDR_SUBTAG_MASK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 26:0-26:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.HDR_SUBTAG_MASK : Std.U64 := 60#u64
 
 /-- [beamc_core::abi::HDR_ARITY_SHIFT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 27:0-27:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.HDR_ARITY_SHIFT : Std.U32 := 6#u32
 
 /-- [beamc_core::abi::HDR_TUPLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 28:0-28:37
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_TUPLE : Result Std.U64 := 0#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_RESOURCE_BIN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 29:0-29:44
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_RESOURCE_BIN : Result Std.U64 := 1#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_BIGNUM_POS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 30:0-30:42
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_BIGNUM_POS : Result Std.U64 := 2#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_BIGNUM_NEG]
-    Source: 'crates/beamc-core/src/abi.rs', lines 31:0-31:42
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_BIGNUM_NEG : Result Std.U64 := 3#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_REF]
-    Source: 'crates/beamc-core/src/abi.rs', lines 32:0-32:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_REF : Result Std.U64 := 4#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_FUN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 33:0-33:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_FUN : Result Std.U64 := 5#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_FLOAT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 34:0-34:37
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_FLOAT : Result Std.U64 := 6#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_EXPORT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 35:0-35:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_EXPORT : Result Std.U64 := 7#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_REFC_BIN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 36:0-36:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_REFC_BIN : Result Std.U64 := 8#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_HEAP_BIN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 37:0-37:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_HEAP_BIN : Result Std.U64 := 9#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_SUB_BIN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 38:0-38:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_SUB_BIN : Result Std.U64 := 10#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_MAP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 39:0-39:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_MAP : Result Std.U64 := 11#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_NATIVE_RECORD]
-    Source: 'crates/beamc-core/src/abi.rs', lines 40:0-40:45
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_NATIVE_RECORD : Result Std.U64 := 12#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_EXT_PID]
-    Source: 'crates/beamc-core/src/abi.rs', lines 41:0-41:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_EXT_PID : Result Std.U64 := 13#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_EXT_PORT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 42:0-42:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_EXT_PORT : Result Std.U64 := 14#u64 <<< 2#i32
 
 /-- [beamc_core::abi::HDR_EXT_REF]
-    Source: 'crates/beamc-core/src/abi.rs', lines 43:0-43:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.HDR_EXT_REF : Result Std.U64 := 15#u64 <<< 2#i32
 
 /-- [beamc_core::abi::ATOM_FALSE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 46:0-46:30
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_FALSE : Std.U32 := 0#u32
 
 /-- [beamc_core::abi::ATOM_TRUE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 47:0-47:29
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_TRUE : Std.U32 := 1#u32
 
 /-- [beamc_core::abi::ATOM_OK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 48:0-48:27
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_OK : Std.U32 := 2#u32
 
 /-- [beamc_core::abi::ATOM_ERROR]
-    Source: 'crates/beamc-core/src/abi.rs', lines 49:0-49:30
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_ERROR : Std.U32 := 3#u32
 
 /-- [beamc_core::abi::ATOM_UNDEFINED]
-    Source: 'crates/beamc-core/src/abi.rs', lines 50:0-50:34
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_UNDEFINED : Std.U32 := 4#u32
 
 /-- [beamc_core::abi::ATOM_BADARG]
-    Source: 'crates/beamc-core/src/abi.rs', lines 51:0-51:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADARG : Std.U32 := 5#u32
 
 /-- [beamc_core::abi::ATOM_BADARITH]
-    Source: 'crates/beamc-core/src/abi.rs', lines 52:0-52:33
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADARITH : Std.U32 := 6#u32
 
 /-- [beamc_core::abi::ATOM_BADMATCH]
-    Source: 'crates/beamc-core/src/abi.rs', lines 53:0-53:33
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADMATCH : Std.U32 := 7#u32
 
 /-- [beamc_core::abi::ATOM_FUNCTION_CLAUSE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 54:0-54:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_FUNCTION_CLAUSE : Std.U32 := 8#u32
 
 /-- [beamc_core::abi::ATOM_CASE_CLAUSE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 55:0-55:36
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_CASE_CLAUSE : Std.U32 := 9#u32
 
 /-- [beamc_core::abi::ATOM_IF_CLAUSE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 56:0-56:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_IF_CLAUSE : Std.U32 := 10#u32
 
 /-- [beamc_core::abi::ATOM_UNDEF]
-    Source: 'crates/beamc-core/src/abi.rs', lines 57:0-57:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_UNDEF : Std.U32 := 11#u32
 
 /-- [beamc_core::abi::ATOM_BADARITY]
-    Source: 'crates/beamc-core/src/abi.rs', lines 58:0-58:34
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADARITY : Std.U32 := 12#u32
 
 /-- [beamc_core::abi::ATOM_BADFUN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 59:0-59:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADFUN : Std.U32 := 13#u32
 
 /-- [beamc_core::abi::ATOM_BADMAP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 60:0-60:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADMAP : Std.U32 := 14#u32
 
 /-- [beamc_core::abi::ATOM_BADKEY]
-    Source: 'crates/beamc-core/src/abi.rs', lines 61:0-61:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADKEY : Std.U32 := 15#u32
 
 /-- [beamc_core::abi::ATOM_BADRECORD]
-    Source: 'crates/beamc-core/src/abi.rs', lines 62:0-62:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_BADRECORD : Std.U32 := 16#u32
 
 /-- [beamc_core::abi::ATOM_SYSTEM_LIMIT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 63:0-63:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_SYSTEM_LIMIT : Std.U32 := 17#u32
 
 /-- [beamc_core::abi::ATOM_NORMAL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 64:0-64:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_NORMAL : Std.U32 := 18#u32
 
 /-- [beamc_core::abi::ATOM_KILL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 65:0-65:30
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_KILL : Std.U32 := 19#u32
 
 /-- [beamc_core::abi::ATOM_KILLED]
-    Source: 'crates/beamc-core/src/abi.rs', lines 66:0-66:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_KILLED : Std.U32 := 20#u32
 
 /-- [beamc_core::abi::ATOM_EXIT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 67:0-67:30
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_EXIT : Std.U32 := 21#u32
 
 /-- [beamc_core::abi::ATOM_THROW]
-    Source: 'crates/beamc-core/src/abi.rs', lines 68:0-68:31
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_THROW : Std.U32 := 22#u32
 
 /-- [beamc_core::abi::ATOM_NIL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 69:0-69:29
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.ATOM_NIL : Std.U32 := 23#u32
 
 /-- [beamc_core::abi::ATOM_DYNAMIC_CODE_DISABLED]
-    Source: 'crates/beamc-core/src/abi.rs', lines 70:0-70:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.ATOM_DYNAMIC_CODE_DISABLED : Std.U32 := 24#u32
 
 /-- [beamc_core::abi::WELL_KNOWN_ATOM_COUNT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 71:0-71:42
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.WELL_KNOWN_ATOM_COUNT : Std.U32 := 25#u32
 
 /-- [beamc_core::abi::encode_small]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 73:0-81:1
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.encode_small (val : Std.I64) : Result (Option Std.U64) := do
   let i ← 1#i64 <<< 59#i32
@@ -357,7 +357,7 @@ def abi.encode_small (val : Std.I64) : Result (Option Std.U64) := do
       ok (some i3)
 
 /-- [beamc_core::abi::encode_atom]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 83:0-85:1
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.encode_atom (atom_id : Std.U32) : Result Std.U64 := do
   let i ← lift (UScalar.cast .U64 atom_id)
@@ -365,7 +365,7 @@ def abi.encode_atom (atom_id : Std.U32) : Result Std.U64 := do
   ok (i1 ||| abi.TAG_ATOM)
 
 /-- [beamc_core::abi::make_header]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 87:0-89:1
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.make_header (subtag : Std.U64) (arity : Std.U64) : Result Std.U64 := do
   let i ← arity <<< abi.HDR_ARITY_SHIFT
@@ -374,87 +374,87 @@ def abi.make_header (subtag : Std.U64) (arity : Std.U64) : Result Std.U64 := do
   ok (i2 ||| abi.TAG_PRIMARY_HEADER)
 
 /-- [beamc_core::abi::CONTEXT_REDS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 92:0-92:35
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CONTEXT_REDS : Std.I64 := 4000#i64
 
 /-- [beamc_core::abi::CTX_OFF_HEAP_TOP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 95:0-95:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_HEAP_TOP : Std.I32 := 0#i32
 
 /-- [beamc_core::abi::CTX_OFF_HEAP_LIMIT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 96:0-96:41
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_HEAP_LIMIT : Std.I32 := 8#i32
 
 /-- [beamc_core::abi::CTX_OFF_STACK_LIMIT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 97:0-97:42
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_STACK_LIMIT : Std.I32 := 16#i32
 
 /-- [beamc_core::abi::CTX_OFF_SCHED_OS_SP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 98:0-98:42
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_SCHED_OS_SP : Std.I32 := 24#i32
 
 /-- [beamc_core::abi::CTX_OFF_REDS_LEFT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 99:0-99:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_REDS_LEFT : Std.I32 := 32#i32
 
 /-- [beamc_core::abi::CTX_OFF_PID]
-    Source: 'crates/beamc-core/src/abi.rs', lines 100:0-100:34
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_PID : Std.I32 := 40#i32
 
 /-- [beamc_core::abi::CTX_OFF_EXC_CLASS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 101:0-101:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_EXC_CLASS : Std.I32 := 48#i32
 
 /-- [beamc_core::abi::CTX_OFF_EXC_REASON]
-    Source: 'crates/beamc-core/src/abi.rs', lines 102:0-102:41
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_EXC_REASON : Std.I32 := 56#i32
 
 /-- [beamc_core::abi::CTX_OFF_EXC_TRACE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 103:0-103:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_EXC_TRACE : Std.I32 := 64#i32
 
 /-- [beamc_core::abi::CTX_OFF_CATCH_SP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 104:0-104:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_CATCH_SP : Std.I32 := 72#i32
 
 /-- [beamc_core::abi::CTX_OFF_SAVED_PC]
-    Source: 'crates/beamc-core/src/abi.rs', lines 105:0-105:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_SAVED_PC : Std.I32 := 80#i32
 
 /-- [beamc_core::abi::CTX_OFF_SAVED_SP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 106:0-106:39
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_SAVED_SP : Std.I32 := 88#i32
 
 /-- [beamc_core::abi::CTX_OFF_SCHEDULER_PTR]
-    Source: 'crates/beamc-core/src/abi.rs', lines 107:0-107:44
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_SCHEDULER_PTR : Std.I32 := 96#i32
 
 /-- [beamc_core::abi::CTX_OFF_X_REGS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 108:0-108:37
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_OFF_X_REGS : Std.I32 := 104#i32
 
 /-- [beamc_core::abi::CTX_X_REG_COUNT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 109:0-109:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_X_REG_COUNT : Std.Usize := 16#usize
 
 /-- [beamc_core::abi::CTX_OFF_X_EXTRA]
-    Source: 'crates/beamc-core/src/abi.rs', lines 114:0-114:69
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.CTX_OFF_X_EXTRA : Result Std.I32 := do
@@ -463,19 +463,19 @@ def abi.CTX_OFF_X_EXTRA : Result Std.I32 := do
   104#i32 + i1
 
 /-- [beamc_core::abi::CTX_X_MAX_ARGS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 116:0-116:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.CTX_X_MAX_ARGS : Std.Usize := 256#usize
 
 /-- [beamc_core::abi::CTX_X_EXTRA_COUNT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 118:0-118:70
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.CTX_X_EXTRA_COUNT : Result Std.Usize :=
   abi.CTX_X_MAX_ARGS - abi.CTX_X_REG_COUNT
 
 /-- [beamc_core::abi::CTX_SIZE_BYTES]
-    Source: 'crates/beamc-core/src/abi.rs', lines 119:0-119:65
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.CTX_SIZE_BYTES : Result Std.Usize := do
@@ -484,328 +484,328 @@ def abi.CTX_SIZE_BYTES : Result Std.Usize := do
   i1 + 8#usize
 
 /-- [beamc_core::abi::EXC_NONE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 122:0-122:28
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.EXC_NONE : Std.U64 := 0#u64
 
 /-- [beamc_core::abi::EXC_THROW]
-    Source: 'crates/beamc-core/src/abi.rs', lines 123:0-123:29
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.EXC_THROW : Std.U64 := 1#u64
 
 /-- [beamc_core::abi::EXC_ERROR]
-    Source: 'crates/beamc-core/src/abi.rs', lines 124:0-124:29
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.EXC_ERROR : Std.U64 := 2#u64
 
 /-- [beamc_core::abi::EXC_EXIT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 125:0-125:28
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.EXC_EXIT : Std.U64 := 3#u64
 
 /-- [beamc_core::abi::SYM_YIELD]
-    Source: 'crates/beamc-core/src/abi.rs', lines 128:0-128:43
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SYM_YIELD : Str := toStr "beamrt_yield"
 
 /-- [beamc_core::abi::SYM_GC_ALLOC]
-    Source: 'crates/beamc-core/src/abi.rs', lines 129:0-129:49
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_GC_ALLOC : Str := toStr "beamrt_gc_alloc"
 
 /-- [beamc_core::abi::SYM_GROW_STACK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 130:0-130:53
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_GROW_STACK : Str := toStr "beamrt_grow_stack"
 
 /-- [beamc_core::abi::SYM_RAISE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 131:0-131:43
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SYM_RAISE : Str := toStr "beamrt_raise"
 
 /-- [beamc_core::abi::SYM_APPLY_MFA]
-    Source: 'crates/beamc-core/src/abi.rs', lines 132:0-132:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_APPLY_MFA : Str := toStr "beamrt_apply_mfa"
 
 /-- [beamc_core::abi::SYM_APPLY_FUN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 133:0-133:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_APPLY_FUN : Str := toStr "beamrt_apply_fun"
 
 /-- [beamc_core::abi::SYM_MAKE_FUN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 134:0-134:49
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_MAKE_FUN : Str := toStr "beamrt_make_fun"
 
 /-- [beamc_core::abi::SYM_SEND]
-    Source: 'crates/beamc-core/src/abi.rs', lines 135:0-135:41
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SYM_SEND : Str := toStr "beamrt_send"
 
 /-- [beamc_core::abi::SYM_RECV_PEEK]
-    Source: 'crates/beamc-core/src/abi.rs', lines 136:0-136:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_PEEK : Str := toStr "beamrt_recv_peek"
 
 /-- [beamc_core::abi::SYM_RECV_WAIT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 137:0-137:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_WAIT : Str := toStr "beamrt_recv_wait"
 
 /-- [beamc_core::abi::SYM_RECV_REMOVE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 138:0-138:55
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_REMOVE : Str := toStr "beamrt_recv_remove"
 
 /-- [beamc_core::abi::SYM_BIF_ADD]
-    Source: 'crates/beamc-core/src/abi.rs', lines 139:0-139:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_ADD : Str := toStr "beamrt_bif_add"
 
 /-- [beamc_core::abi::SYM_BIF_SUB]
-    Source: 'crates/beamc-core/src/abi.rs', lines 140:0-140:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_SUB : Str := toStr "beamrt_bif_sub"
 
 /-- [beamc_core::abi::SYM_BIF_MUL]
-    Source: 'crates/beamc-core/src/abi.rs', lines 141:0-141:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_MUL : Str := toStr "beamrt_bif_mul"
 
 /-- [beamc_core::abi::SYM_BIF_DIV]
-    Source: 'crates/beamc-core/src/abi.rs', lines 142:0-142:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_DIV : Str := toStr "beamrt_bif_int_div"
 
 /-- [beamc_core::abi::SYM_BIF_REM]
-    Source: 'crates/beamc-core/src/abi.rs', lines 143:0-143:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_REM : Str := toStr "beamrt_bif_rem"
 
 /-- [beamc_core::abi::SYM_BIF_CMP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 144:0-144:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_CMP : Str := toStr "beamrt_bif_cmp"
 
 /-- [beamc_core::abi::SYM_MAP_GET]
-    Source: 'crates/beamc-core/src/abi.rs', lines 145:0-145:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_MAP_GET : Str := toStr "beamrt_map_get"
 
 /-- [beamc_core::abi::SYM_MAP_PUT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 146:0-146:47
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_MAP_PUT : Str := toStr "beamrt_map_put"
 
 /-- [beamc_core::abi::SYM_RECORD_GET]
-    Source: 'crates/beamc-core/src/abi.rs', lines 147:0-147:53
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECORD_GET : Str := toStr "beamrt_record_get"
 
 /-- [beamc_core::abi::SYM_RECORD_PUT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 148:0-148:53
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECORD_PUT : Str := toStr "beamrt_record_put"
 
 /-- [beamc_core::abi::SYM_BS_MATCH]
-    Source: 'crates/beamc-core/src/abi.rs', lines 149:0-149:49
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BS_MATCH : Str := toStr "beamrt_bs_match"
 
 /-- [beamc_core::abi::SYM_BS_CREATE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 150:0-150:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BS_CREATE : Str := toStr "beamrt_bs_create"
 
 /-- [beamc_core::abi::SYM_LOAD_NIF]
-    Source: 'crates/beamc-core/src/abi.rs', lines 151:0-151:49
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_LOAD_NIF : Str := toStr "beamrt_load_nif"
 
 /-- [beamc_core::abi::SYM_ENTRY_MAIN]
-    Source: 'crates/beamc-core/src/abi.rs', lines 152:0-152:53
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_ENTRY_MAIN : Str := toStr "beamrt_entry_main"
 
 /-- [beamc_core::abi::SYM_PRIM]
-    Source: 'crates/beamc-core/src/abi.rs', lines 158:0-158:41
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SYM_PRIM : Str := toStr "beamrt_prim"
 
 /-- [beamc_core::abi::SYM_XRET]
-    Source: 'crates/beamc-core/src/abi.rs', lines 160:0-160:40
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible] def abi.SYM_XRET : Str := toStr "beamc_xret"
 
 /-- [beamc_core::abi::SYM_RECV_NEXT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 161:0-161:51
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_NEXT : Str := toStr "beamrt_recv_next"
 
 /-- [beamc_core::abi::SYM_RECV_MARKER_RESERVE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 162:0-162:71
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_MARKER_RESERVE : Str := toStr "beamrt_recv_marker_reserve"
 
 /-- [beamc_core::abi::SYM_RECV_MARKER_BIND]
-    Source: 'crates/beamc-core/src/abi.rs', lines 163:0-163:65
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_MARKER_BIND : Str := toStr "beamrt_recv_marker_bind"
 
 /-- [beamc_core::abi::SYM_RECV_MARKER_USE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 164:0-164:63
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_MARKER_USE : Str := toStr "beamrt_recv_marker_use"
 
 /-- [beamc_core::abi::SYM_RECV_MARKER_CLEAR]
-    Source: 'crates/beamc-core/src/abi.rs', lines 165:0-165:67
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECV_MARKER_CLEAR : Str := toStr "beamrt_recv_marker_clear"
 
 /-- [beamc_core::abi::SYM_CALL_BIF]
-    Source: 'crates/beamc-core/src/abi.rs', lines 166:0-166:49
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_CALL_BIF : Str := toStr "beamrt_call_bif"
 
 /-- [beamc_core::abi::SYM_BIF_LOOKUP]
-    Source: 'crates/beamc-core/src/abi.rs', lines 167:0-167:53
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_LOOKUP : Str := toStr "beamrt_bif_lookup"
 
 /-- [beamc_core::abi::SYM_BIF_FDIV]
-    Source: 'crates/beamc-core/src/abi.rs', lines 168:0-168:49
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_FDIV : Str := toStr "beamrt_bif_fdiv"
 
 /-- [beamc_core::abi::SYM_BIF_EQ_EXACT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 169:0-169:57
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BIF_EQ_EXACT : Str := toStr "beamrt_bif_eq_exact"
 
 /-- [beamc_core::abi::SYM_BS_START_MATCH]
-    Source: 'crates/beamc-core/src/abi.rs', lines 170:0-170:61
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BS_START_MATCH : Str := toStr "beamrt_bs_start_match"
 
 /-- [beamc_core::abi::SYM_RECORD_MAKE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 171:0-171:55
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECORD_MAKE : Str := toStr "beamrt_record_make"
 
 /-- [beamc_core::abi::SYM_BUILD_STACKTRACE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 172:0-172:65
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_BUILD_STACKTRACE : Str := toStr "beamrt_build_stacktrace"
 
 /-- [beamc_core::abi::SYM_REGISTER_EXPORT]
-    Source: 'crates/beamc-core/src/abi.rs', lines 173:0-173:63
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_REGISTER_EXPORT : Str := toStr "beamrt_register_export"
 
 /-- [beamc_core::abi::SYM_REGISTER_ATOMS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 174:0-174:61
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_REGISTER_ATOMS : Str := toStr "beamrt_register_atoms"
 
 /-- [beamc_core::abi::SYM_ENSURE_X_EXTRA]
-    Source: 'crates/beamc-core/src/abi.rs', lines 177:0-177:61
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_ENSURE_X_EXTRA : Str := toStr "beamrt_ensure_x_extra"
 
 /-- [beamc_core::abi::SYM_CODE_START]
-    Source: 'crates/beamc-core/src/abi.rs', lines 180:0-180:52
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_CODE_START : Str := toStr "beamc_code_start"
 
 /-- [beamc_core::abi::SYM_ATOM_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 181:0-181:52
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_ATOM_TABLE : Str := toStr "beamc_atom_table"
 
 /-- [beamc_core::abi::SYM_EXPORT_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 182:0-182:56
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_EXPORT_TABLE : Str := toStr "beamc_export_table"
 
 /-- [beamc_core::abi::SYM_RECORD_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 183:0-183:56
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_RECORD_TABLE : Str := toStr "beamc_record_table"
 
 /-- [beamc_core::abi::SYM_STACKMAP_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 184:0-184:60
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_STACKMAP_TABLE : Str := toStr "beamc_stackmap_table"
 
 /-- [beamc_core::abi::SYM_PCLN_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 185:0-185:52
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_PCLN_TABLE : Str := toStr "beamc_pcln_table"
 
 /-- [beamc_core::abi::SYM_ON_LOAD_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 186:0-186:58
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_ON_LOAD_TABLE : Str := toStr "beamc_on_load_table"
 
 /-- [beamc_core::abi::SYM_PRIM_TABLE]
-    Source: 'crates/beamc-core/src/abi.rs', lines 187:0-187:52
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_PRIM_TABLE : Str := toStr "beamc_prim_table"
 
 /-- [beamc_core::abi::SYM_LITERALS]
-    Source: 'crates/beamc-core/src/abi.rs', lines 188:0-188:48
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi.SYM_LITERALS : Str := toStr "beamc_literals"
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::GcRootKind}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:9-191:14
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.GcRootKind.Insts.CoreFmtDebug.fmt
   (self : abi.GcRootKind) (f : core.fmt.Formatter) :
@@ -820,42 +820,42 @@ def abi.GcRootKind.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "BinaryMatchBase")
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::GcRootKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:9-191:14 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcRootKind.Insts.CoreFmtDebug : core.fmt.Debug abi.GcRootKind := {
   fmt := abi.GcRootKind.Insts.CoreFmtDebug.fmt
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::GcRootKind}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:16-191:21
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.GcRootKind.Insts.CoreCloneClone.clone
   (self : abi.GcRootKind) : Result abi.GcRootKind := do
   ok self
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::GcRootKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:16-191:21 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcRootKind.Insts.CoreCloneClone : core.clone.Clone abi.GcRootKind := {
   clone := abi.GcRootKind.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::Copy for beamc_core::abi::GcRootKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:23-191:27 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcRootKind.Insts.CoreMarkerCopy : core.marker.Copy abi.GcRootKind := {
   cloneInst := abi.GcRootKind.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::GcRootKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:29-191:38 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcRootKind.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.GcRootKind := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::GcRootKind> for beamc_core::abi::GcRootKind}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:29-191:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq
   (self : abi.GcRootKind) (other : abi.GcRootKind) : Result Bool := do
@@ -864,7 +864,7 @@ def abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::GcRootKind> for beamc_core::abi::GcRootKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:29-191:38 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind : core.cmp.PartialEq
   abi.GcRootKind abi.GcRootKind := {
@@ -872,7 +872,7 @@ def abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::GcRootKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 191:40-191:42 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 impl_def abi.GcRootKind.Insts.CoreCmpEq : core.cmp.Eq abi.GcRootKind := {
   partialEqInst := abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind
@@ -881,7 +881,7 @@ impl_def abi.GcRootKind.Insts.CoreCmpEq : core.cmp.Eq abi.GcRootKind := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::GcLocKind}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:9-199:14
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.GcLocKind.Insts.CoreFmtDebug.fmt
   (self : abi.GcLocKind) (f : core.fmt.Formatter) :
@@ -895,42 +895,42 @@ def abi.GcLocKind.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "SavedCsrMask")
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::GcLocKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:9-199:14 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcLocKind.Insts.CoreFmtDebug : core.fmt.Debug abi.GcLocKind := {
   fmt := abi.GcLocKind.Insts.CoreFmtDebug.fmt
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::GcLocKind}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:16-199:21
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.GcLocKind.Insts.CoreCloneClone.clone
   (self : abi.GcLocKind) : Result abi.GcLocKind := do
   ok self
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::GcLocKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:16-199:21 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcLocKind.Insts.CoreCloneClone : core.clone.Clone abi.GcLocKind := {
   clone := abi.GcLocKind.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::Copy for beamc_core::abi::GcLocKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:23-199:27 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcLocKind.Insts.CoreMarkerCopy : core.marker.Copy abi.GcLocKind := {
   cloneInst := abi.GcLocKind.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::GcLocKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:29-199:38 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcLocKind.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.GcLocKind := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::GcLocKind> for beamc_core::abi::GcLocKind}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:29-199:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind.eq
   (self : abi.GcLocKind) (other : abi.GcLocKind) : Result Bool := do
@@ -939,7 +939,7 @@ def abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::GcLocKind> for beamc_core::abi::GcLocKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:29-199:38 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind : core.cmp.PartialEq
   abi.GcLocKind abi.GcLocKind := {
@@ -947,7 +947,7 @@ def abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::GcLocKind}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 199:40-199:42 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 impl_def abi.GcLocKind.Insts.CoreCmpEq : core.cmp.Eq abi.GcLocKind := {
   partialEqInst := abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind
@@ -956,7 +956,7 @@ impl_def abi.GcLocKind.Insts.CoreCmpEq : core.cmp.Eq abi.GcLocKind := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapRoot}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:9-210:14
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreFmtDebug.fmt
   (self : abi.StackMapRoot) (f : core.fmt.Formatter) :
@@ -970,21 +970,21 @@ def abi.StackMapRoot.Insts.CoreFmtDebug.fmt
     "StackMapRoot loc_kind root_kind reg_or_slot") dyn dyn1 dyn2
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:9-210:14 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreFmtDebug : core.fmt.Debug abi.StackMapRoot := {
   fmt := abi.StackMapRoot.Insts.CoreFmtDebug.fmt
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapRoot}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:16-210:21
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreCloneClone.clone
   (self : abi.StackMapRoot) : Result abi.StackMapRoot := do
   ok self
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:16-210:21 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreCloneClone : core.clone.Clone abi.StackMapRoot
   := {
@@ -992,7 +992,7 @@ def abi.StackMapRoot.Insts.CoreCloneClone : core.clone.Clone abi.StackMapRoot
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::Copy for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:23-210:27 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreMarkerCopy : core.marker.Copy abi.StackMapRoot
   := {
@@ -1000,14 +1000,14 @@ def abi.StackMapRoot.Insts.CoreMarkerCopy : core.marker.Copy abi.StackMapRoot
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:29-210:38 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.StackMapRoot := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapRoot> for beamc_core::abi::StackMapRoot}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:29-210:38
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot.eq
   (self : abi.StackMapRoot) (other : abi.StackMapRoot) : Result Bool := do
@@ -1024,7 +1024,7 @@ def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapRoot> for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:29-210:38 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot : core.cmp.PartialEq
   abi.StackMapRoot abi.StackMapRoot := {
@@ -1032,14 +1032,14 @@ def abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot : core.cmp.PartialEq
 }
 
 /-- [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapRoot}::assert_fields_are_eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:40-210:42
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapRoot.Insts.CoreCmpEq.assert_fields_are_eq
   (self : abi.StackMapRoot) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapRoot}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 210:40-210:42 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapRoot.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapRoot := {
   partialEqInst := abi.StackMapRoot.Insts.CoreCmpPartialEqStackMapRoot
@@ -1047,7 +1047,7 @@ def abi.StackMapRoot.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapRoot := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapEntry}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:9-217:14
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreFmtDebug.fmt
   (self : abi.StackMapEntry) (f : core.fmt.Formatter) :
@@ -1062,7 +1062,7 @@ def abi.StackMapEntry.Insts.CoreFmtDebug.fmt
     "StackMapEntry pc_offset frame_size roots") dyn dyn1 dyn2
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:9-217:14 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreFmtDebug : core.fmt.Debug abi.StackMapEntry
   := {
@@ -1070,7 +1070,7 @@ def abi.StackMapEntry.Insts.CoreFmtDebug : core.fmt.Debug abi.StackMapEntry
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapEntry}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:16-217:21
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreCloneClone.clone
   (self : abi.StackMapEntry) : Result abi.StackMapEntry := do
@@ -1081,7 +1081,7 @@ def abi.StackMapEntry.Insts.CoreCloneClone.clone
   ok { pc_offset := i, frame_size := i1, roots := v }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:16-217:21 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreCloneClone : core.clone.Clone abi.StackMapEntry
   := {
@@ -1089,14 +1089,14 @@ def abi.StackMapEntry.Insts.CoreCloneClone : core.clone.Clone abi.StackMapEntry
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:23-217:32 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.StackMapEntry := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapEntry> for beamc_core::abi::StackMapEntry}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:23-217:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry.eq
   (self : abi.StackMapEntry) (other : abi.StackMapEntry) : Result Bool := do
@@ -1111,7 +1111,7 @@ def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::StackMapEntry> for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:23-217:32 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry : core.cmp.PartialEq
   abi.StackMapEntry abi.StackMapEntry := {
@@ -1119,14 +1119,14 @@ def abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry : core.cmp.PartialEq
 }
 
 /-- [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapEntry}::assert_fields_are_eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:34-217:36
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.StackMapEntry.Insts.CoreCmpEq.assert_fields_are_eq
   (self : abi.StackMapEntry) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::StackMapEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 217:34-217:36 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.StackMapEntry.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapEntry := {
   partialEqInst := abi.StackMapEntry.Insts.CoreCmpPartialEqStackMapEntry
@@ -1135,7 +1135,7 @@ def abi.StackMapEntry.Insts.CoreCmpEq : core.cmp.Eq abi.StackMapEntry := {
 }
 
 /-- [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::PclnEntry}::fmt]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:9-224:14
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreFmtDebug.fmt
   (self : abi.PclnEntry) (f : core.fmt.Formatter) :
@@ -1154,14 +1154,14 @@ def abi.PclnEntry.Insts.CoreFmtDebug.fmt
     "PclnEntry pc_offset mod_atom fun_atom arity line inline_parent") s
 
 /-- Trait implementation: [beamc_core::abi::{impl core::fmt::Debug for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:9-224:14 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreFmtDebug : core.fmt.Debug abi.PclnEntry := {
   fmt := abi.PclnEntry.Insts.CoreFmtDebug.fmt
 }
 
 /-- [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::PclnEntry}::clone]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:16-224:21
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreCloneClone.clone
   (self : abi.PclnEntry) : Result abi.PclnEntry := do
@@ -1182,21 +1182,21 @@ def abi.PclnEntry.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::clone::Clone for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:16-224:21 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreCloneClone : core.clone.Clone abi.PclnEntry := {
   clone := abi.PclnEntry.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [beamc_core::abi::{impl core::marker::StructuralPartialEq for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:23-224:32 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq abi.PclnEntry := {
 }
 
 /-- [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::PclnEntry> for beamc_core::abi::PclnEntry}::eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:23-224:32
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry.eq
   (self : abi.PclnEntry) (other : abi.PclnEntry) : Result Bool := do
@@ -1217,7 +1217,7 @@ def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry.eq
   else ok false
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::PartialEq<beamc_core::abi::PclnEntry> for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:23-224:32 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry : core.cmp.PartialEq
   abi.PclnEntry abi.PclnEntry := {
@@ -1225,14 +1225,14 @@ def abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry : core.cmp.PartialEq
 }
 
 /-- [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::PclnEntry}::assert_fields_are_eq]:
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:34-224:36
+    Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/
 def abi.PclnEntry.Insts.CoreCmpEq.assert_fields_are_eq
   (self : abi.PclnEntry) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [beamc_core::abi::{impl core::cmp::Eq for beamc_core::abi::PclnEntry}]
-    Source: 'crates/beamc-core/src/abi.rs', lines 224:34-224:36 -/
+    Source: 'crates/beamc-core/src/abi.rs' -/
 @[reducible]
 def abi.PclnEntry.Insts.CoreCmpEq : core.cmp.Eq abi.PclnEntry := {
   partialEqInst := abi.PclnEntry.Insts.CoreCmpPartialEqPclnEntry
@@ -1240,7 +1240,7 @@ def abi.PclnEntry.Insts.CoreCmpEq : core.cmp.Eq abi.PclnEntry := {
 }
 
 /-- [beamc_core::mach::X86_ALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 480:0-480:64
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_ALLOC : Array Std.U8 10#usize :=
@@ -1249,21 +1249,21 @@ def mach.X86_ALLOC : Array Std.U8 10#usize :=
     ]
 
 /-- [beamc_core::mach::X86_ARGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 486:0-486:49
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_ARGS : Array Std.U8 6#usize :=
   Array.make 6#usize [ 7#u8, 6#u8, 2#u8, 1#u8, 8#u8, 9#u8 ]
 
 /-- [beamc_core::mach::X86_RETS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 487:0-487:49
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_RETS : Array Std.U8 6#usize :=
   Array.make 6#usize [ 0#u8, 2#u8, 1#u8, 6#u8, 7#u8, 8#u8 ]
 
 /-- [beamc_core::mach::A64_ALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 488:0-490:2
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_ALLOC : Array Std.U8 22#usize :=
@@ -1273,14 +1273,14 @@ def mach.A64_ALLOC : Array Std.U8 22#usize :=
     ]
 
 /-- [beamc_core::mach::A64_ARGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 494:0-494:55
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_ARGS : Array Std.U8 8#usize :=
   Array.make 8#usize [ 0#u8, 1#u8, 2#u8, 3#u8, 4#u8, 5#u8, 6#u8, 7#u8 ]
 
 /-- [beamc_core::mach::X86_FALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 497:0-497:90
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_FALLOC : Array Std.U8 14#usize :=
@@ -1290,7 +1290,7 @@ def mach.X86_FALLOC : Array Std.U8 14#usize :=
     ]
 
 /-- [beamc_core::mach::A64_FALLOC]
-    Source: 'crates/beamc-core/src/mach.rs', lines 501:0-503:2
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_FALLOC : Array Std.U8 22#usize :=
@@ -1301,7 +1301,7 @@ def mach.A64_FALLOC : Array Std.U8 22#usize :=
     ]
 
 /-- [beamc_core::mach::X86_REGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 505:0-520:2
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.X86_REGS : mach.RegInfo :=
@@ -1327,7 +1327,7 @@ def mach.X86_REGS : mach.RegInfo :=
   }
 
 /-- [beamc_core::mach::A64_REGS]
-    Source: 'crates/beamc-core/src/mach.rs', lines 522:0-537:2
+    Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def mach.A64_REGS : mach.RegInfo :=
