@@ -102,7 +102,11 @@ and the runtime (`beamrt::binary`), the native flag means little-endian on
 every supported target. Flags other than little, native and signed (aligned)
 are ignored. -/
 def flagEndian (flags : U32) : Endian :=
-  if flags.val.testBit 1 || flags.val.testBit 4 then .little else .big
+  -- The usual flag words first, so that they reduce by evaluation.
+  match flags.val with
+  | 0 | 4 => .big
+  | 2 | 6 => .little
+  | n => if n.testBit 1 || n.testBit 4 then .little else .big
 
 /-- Integer, float and binary descriptors read a value and a size. String
 descriptors carry their bytes in the table. The length must fit the

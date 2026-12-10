@@ -34,6 +34,66 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
   case NifStart => simp [primitiveWithOperands, primExt, prim] at lowered
   all_goals simp_all [instrExt, callEdge, instr, CoreToFullSsa.Internal.continuation, primitiveBlock]
 
+/-- A production primitive outside the domain of `instr`, with an ordinary
+failure edge (none, or a parameterless block that is not a handler), becomes
+the lowered row of its `FullSsa` primitive with that failure continuation. -/
+theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {op : ssa.PrimOp}
+    {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId} {failure : Option Nat}
+    {translated : ExtPrim} {operands : List Operand}
+    (notOld : prim op = none) (notBif : ∀ k m n, op ≠ .Bif k m n)
+    (notLanding : op ≠ .GetException ∧ op ≠ .CatchValue ∧ op ≠ .NifStart)
+    (lowered : primitiveWithOperands names op (args.val.map (operand entry)) = some (translated, operands))
+    (exit : CoreToFullSsa.Internal.continuation f base fail = some failure)
+    (ordinary : fail.bind (exceptionTarget f base) = none) :
+    instrExt names f base entry (.Prim dsts op args fail) link resume =
+      some (lowerPrimitive translated operands (dsts.val.map (slot entry)) failure) := by
+  have noCall : callEdge (.Prim dsts op args fail) = none := by
+    cases fail with
+    | none => cases op <;> rfl
+    | some e => cases op <;> first | rfl | exact absurd rfl (notBif _ _ _)
+  have noInstr : instr f base entry (.Prim dsts op args fail) link = none := by
+    cases fail with
+    | none => cases op <;> first | exact absurd rfl (notBif _ _ _) | simp_all [instr]
+    | some e => cases op <;> simp_all [instr]
+  have plain : ∀ t o w, primitiveBlock f base t o w fail failure = lowerPrimitive t o w failure := by
+    intro t o w
+    simp only [primitiveBlock, ordinary]
+  unfold instrExt
+  rw [noCall]
+  simp only [noInstr]
+  cases op
+  case GetException => exact absurd rfl notLanding.1
+  case CatchValue => exact absurd rfl notLanding.2.1
+  case NifStart => exact absurd rfl notLanding.2.2
+  all_goals simp [lowered, exit, plain]
+
+/-- An arity test with an ordinary failure edge. -/
+theorem instrExt_testArity_fail {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {n : U32}
+    {dsts args : alloc.vec.Vec ssa.ValId} {e : ssa.BlockId} {target : ssa.SsaBlock}
+    (found : f.blocks.val[e.val]? = some target) (empty : target.params.val = [])
+    (ordinary : handlerAt f e = none) :
+    instrExt names f base entry (.Prim dsts (.TestArity n) args (some e)) link resume =
+      some (.ext (.primitive (.tupleArity n.val) (args.val.map (operand entry))
+        (dsts.val.map (slot entry)) (some (blockPc f base e.val)))) := by
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+    CoreToFullSsa.Internal.continuation, found, empty, primitiveBlock, exceptionTarget, ordinary,
+    lowerPrimitive]
+
+/-- A timeout check with an ordinary failure edge. -/
+theorem instrExt_checkTimeout_fail {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
+    {dsts args : alloc.vec.Vec ssa.ValId} {e : ssa.BlockId} {target : ssa.SsaBlock}
+    (found : f.blocks.val[e.val]? = some target) (empty : target.params.val = [])
+    (ordinary : handlerAt f e = none) :
+    instrExt names f base entry (.Prim dsts .CheckTimeout args (some e)) link resume =
+      some (.ext (.primitive .checkTimeout (args.val.map (operand entry))
+        (dsts.val.map (slot entry)) (some (blockPc f base e.val)))) := by
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+    CoreToFullSsa.Internal.continuation, found, empty, primitiveBlock, exceptionTarget, ordinary,
+    lowerPrimitive]
+
 theorem instrExt_makeCons {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {dst head tail : ssa.ValId} :
     instrExt names f base entry (.MakeCons dst head tail) link resume =
@@ -99,10 +159,6 @@ Native order is little-endian. -/
 theorem primExt_bsGetInteger {names : List String} {unit flags : U32} :
     primExt names (.BsGet .Integer unit flags) =
       some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2))) := rfl
-
-/-- The integer read of the bitstring unroll recognizer is the unit-one case. -/
-theorem getInteger_unroll (flags : U32) :
-    getInteger 1#u32 flags = some (.reference (unrollIntegerRead flags)) := rfl
 
 /-- A new writable binary is the empty construction. Its size operand is dropped. -/
 theorem primitiveWithOperands_bsInitWritable {names : List String} {args : List Operand} :

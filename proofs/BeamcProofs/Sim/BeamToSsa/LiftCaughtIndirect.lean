@@ -10,7 +10,7 @@ open Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps)
 
-open private callEdge from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (callEdge)
 
 /-- The three single-result call instructions retain their operands and
 result slot when the linked exception edge installs a handler. -/

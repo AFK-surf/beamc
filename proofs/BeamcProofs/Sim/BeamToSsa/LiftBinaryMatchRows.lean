@@ -31,8 +31,8 @@ theorem start_match_row {f : ssa.SsaFunction} {names : List String} {base : Nat}
   have next := LiftSsaExt.continuation_some (base := base) found empty
   have noHandler : LiftSsaExt.exceptionTarget f base failure = none := by
     simp [LiftSsaExt.exceptionTarget, ordinary]
-  have notCall : (liftLowering callEdge) (.Prim dsts .BsStartMatch args (some failure)) = none := rfl
-  have raw : (liftLowering rawFailure) (.Prim dsts .BsStartMatch args (some failure)) = some failure := rfl
+  have notCall : BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.Prim dsts .BsStartMatch args (some failure)) = none := rfl
+  have raw : BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure (.Prim dsts .BsStartMatch args (some failure)) = some failure := rfl
   simp only [LiftSsaExt.instr, notCall, CoreToFullSsa.instr, CoreToFullSsa.prim, next, raw]
   unfold_lift primitiveBlock
   simp [noHandler]

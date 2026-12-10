@@ -200,7 +200,7 @@ private def call_cursor (value : FullVal) (extra : Nat) :
         some (.CallDirect dsts id args (some edge)) := installed
     obtain ⟨_, _, _, edgeAt⟩ := ssa.SsaInstr.CallDirect.inj (Option.some.inj same)
     obtain rfl := Option.some.inj edgeAt
-    exact congrArg LiftSsaExt.ExceptionTarget.kind (Option.some.inj (landing_target.symm.trans found))
+    exact congrArg FullSsa.ExceptionTarget.kind (Option.some.inj (landing_target.symm.trans found))
 
 /-- The production CALL pushes this protected caller. The same evidence makes
 the call a guarded transfer whose saved frame the later unwind selects. -/

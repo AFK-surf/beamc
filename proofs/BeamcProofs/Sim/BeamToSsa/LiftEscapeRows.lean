@@ -131,7 +131,7 @@ theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa
   have standard (i : ssa.SsaInstr) := instruction_projection rows links base entry
     (show SameOperands i i from rfl)
   unfold instr
-  cases caught : (liftLowering callEdge) i with
+  cases caught : CoreToFullSsa.callEdge i with
   | some site =>
     obtain ⟨ordinary, edge⟩ := site
     dsimp only

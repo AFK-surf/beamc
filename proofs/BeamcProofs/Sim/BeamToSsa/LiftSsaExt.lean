@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcProofs.Opt.Extracted.LiftCompare
 import BeamcProofs.Opt.Extracted.ProgramSimulation
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCfg
@@ -25,66 +26,17 @@ inductive Primitive where
   | checkTimeout
   | raise (kind : ExcClass)
 
-/-- The production ABI uses tags 1, 2 and 3 for throw, error and exit. -/
-def exceptionClass (tag : U64) : Option ExcClass :=
-  match tag.val with
-  | 1 => some .throw
-  | 2 => some .error
-  | 3 => some .exit
-  | _ => none
+/-! The production helpers shared with `CoreToFullSsa.programExt` have one
+definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
+export BeamcProofs.Opt.Extracted.CoreToFullSsa (exceptionClass createBinSegment utfBinSegment
+  createBinWithUtf flagEndian switchKey afterReductionHeader handlerAt exceptionTarget callEdge
+  rawFailure rawFailure_eq)
+export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 
-/-- Integer, float and binary descriptors read a value and size. String descriptors
-carry their bytes in the table. The length must fit the serialized u32 and
-the bits must be a multiple of the runtime's normalized unit. -/
-private def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
-  match segment.kind, segment.flags.val with
-  | .Integer, 0 | .Integer, 4 => some (.integer (.fromOperand segment.unit.val) .big)
-  | .Integer, 2 | .Integer, 6 => some (.integer (.fromOperand segment.unit.val) .little)
-  | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
-  | .Append, _ | .PrivateAppend, _ => some (.bits (.wholeFromOperand segment.unit.val))
-  | .Float, 0 => some (.float (.fromOperand segment.unit.val) .big)
-  | .Float, 2 => some (.float (.fromOperand segment.unit.val) .little)
-  | .String, _ =>
-    if segment.bytes.val.length < 2 ^ 32 ∧
-        (segment.bytes.val.length * 8) % max 1 segment.unit.val = 0 then
-      some (.string (segment.bytes.val.map fun byte => UInt8.ofNat byte.val))
-    else none
-  | _, _ => none
-
-private def utfBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
-  match segment.kind, segment.flags.val with
-  | .Utf8, _ => some .utf8
-  | .Utf16, 0 => some (.utf16 .big)
-  | .Utf16, 2 => some (.utf16 .little)
-  | .Utf32, 0 => some (.utf32 .big)
-  | .Utf32, 2 => some (.utf32 .little)
-  | _, _ => none
-
-/-- The primitive table reads a value and a size for each non-string
-descriptor. A UTF descriptor discards its size, while the other
-descriptors retain their usual operand layout. -/
-def createBinWithUtf {α : Type} : List ssa.BsSegment → List α → Option (List BinSegment × List α)
-  | [], [] => some ([], [])
-  | [], _ :: _ => none
-  | segment :: tail, args => do
-    let (op, kept, remaining) ←
-      match segment.kind, args with
-      | .String, _ => (createBinSegment segment).map fun op => (op, [], args)
-      | _, value :: size :: rest =>
-        match utfBinSegment segment with
-        | some op => some (op, [value], rest)
-        | none => (createBinSegment segment).map fun op => (op, [value, size], rest)
-      | _, _ => none
-    let (suffix, operands) ← createBinWithUtf tail remaining
-    return (op :: suffix, kept ++ operands)
-
+/-- An integer read with its byte order and signedness taken from the flags
+(`CoreToFullSsa.getInteger`). -/
 private def getInteger (unit flags : U32) : Option Primitive :=
-  match flags.val with
-  | 0 => some (.reference (.bsGetInteger unit.val .big false))
-  | 2 => some (.reference (.bsGetInteger unit.val .little false))
-  | 4 => some (.reference (.bsGetInteger unit.val .big true))
-  | 6 => some (.reference (.bsGetInteger unit.val .little true))
-  | _ => none
+  some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2)))
 
 def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
   match CoreToFullSsa.prim op with
@@ -99,10 +51,8 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
     | .BsGet .Integer unit flags => getInteger unit flags
-    | .BsGet .Binary unit flags =>
-      if flags.val = 0 then some (.reference (.bsGetBinary unit.val)) else none
-    | .BsSkip .Integer unit flags =>
-      if flags.val = 0 then some (.bsSkipInteger unit.val) else none
+    | .BsGet .Binary unit _ => some (.reference (.bsGetBinary unit.val))
+    | .BsSkip .Integer unit _ => some (.bsSkipInteger unit.val)
     | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
     -- The unit test reads a live match context. A zero lower bound tests
     -- only divisibility and returns the unboxed flag used by the branch.
@@ -184,10 +134,14 @@ def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List F
     Option (Primitive × List FullSsa.Operand) :=
   match prim names op with
   | some translated => some (translated, args)
-  | none => do
-    let .BsCreateBin _ descriptors := op | none
-    let (segments, operands) ← createBinWithUtf descriptors.val args
-    return (Primitive.reference (.bsCreateBin segments), operands)
+  | none =>
+    match op with
+    -- A new writable binary is empty: its size operand is only a capacity hint.
+    | .BsInitWritable => some (.reference (.bsCreateBin []), [])
+    | .BsCreateBin _ descriptors => do
+      let (segments, operands) ← createBinWithUtf descriptors.val args
+      return (Primitive.reference (.bsCreateBin segments), operands)
+    | _ => none
 
 @[simp] theorem primitiveWithOperands_of_prim {names : List String} {op : ssa.PrimOp}
     {translated : Primitive} (args : List FullSsa.Operand) (known : prim names op = some translated) :
@@ -240,15 +194,6 @@ def selectDestination (kind : ssa.SwitchKind) (value : FullVal) (cases : List (F
     (fallback : α) : α :=
   ((cases.find? fun (key, _) => selectMatches kind value key).map Prod.snd).getD fallback
 
-def switchKey : ssa.SwitchKey → FullVal
-  | .Small n => .int n.val
-  | .Atom n => .atom n.val
-
-structure ExceptionTarget where
-  pc : Nat
-  kind : HandlerKind
-  deriving DecidableEq
-
 inductive Block where
   | reference (block : FullSsa.Block)
   | primitive (op : Primitive) (args : List FullSsa.Operand)
@@ -266,32 +211,6 @@ inductive Block where
 local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
-
-/-- The compactor may prefix a landing row with a reduction check. -/
-def afterReductionHeader : List ssa.SsaInstr → List ssa.SsaInstr
-  | .RedsCheck _ :: body => body
-  | body => body
-
-/-- A catch edge reads the exception in its own trampoline. A try edge
-can use a jump-only trampoline to a row starting with `GetException`.
-Other failure continuations remain ordinary control-flow edges. -/
-def handlerAt (f : ssa.SsaFunction) (edge : ssa.BlockId) : Option HandlerKind := do
-  let row ← f.blocks.val[edge.val]?
-  match afterReductionHeader row.instrs.val with
-  | .Prim _ .CatchValue _ none :: _ => some .catchHandler
-  | .Prim _ .GetException _ none :: _ => some .tryHandler
-  | [] => do
-    let .Jump dst _ := row.term | none
-    let landing ← f.blocks.val[dst.val]?
-    match afterReductionHeader landing.instrs.val with
-    | .Prim _ .GetException _ none :: _ => some .tryHandler
-    | _ => none
-  | _ => none
-
-def exceptionTarget (f : ssa.SsaFunction) (base : Nat) (edge : ssa.BlockId) :
-    Option ExceptionTarget := do
-  let kind ← handlerAt f edge
-  return ⟨CoreToFullSsa.blockPc f base edge.val, kind⟩
 
 private theorem continuation_none (f : ssa.SsaFunction) (base : Nat) :
     (coreLowering% continuation) f base none = some none := rfl
@@ -333,28 +252,6 @@ private def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : Primitive)
     | .reference old => .reference (.prim ⟨old, args, writes, lowered⟩)
     | _ => .primitive op args writes lowered
 
-/-- Lowering the success path of a call uses the existing calling convention
-and link checks. The separate edge records where an exception is caught. -/
-private def callEdge : ssa.SsaInstr → Option (ssa.SsaInstr × ssa.BlockId)
-  | .CallDirect dst id args (some edge) => some (.CallDirect dst id args none, edge)
-  | .CallBif dst m n args (some edge) => some (.CallBif dst m n args none, edge)
-  | .CallApply dst m n args (some edge) => some (.CallApply dst m n args none, edge)
-  | .CallFun dst fn args (some edge) => some (.CallFun dst fn args none, edge)
-  | .Prim dst (.Bif kind m n) args (some edge) =>
-    some (.Prim dst (.Bif kind m n) args none, edge)
-  | _ => none
-
-private def rawFailure : ssa.SsaInstr → Option ssa.BlockId
-  | .Prim _ _ _ edge | .Add _ _ _ edge | .Sub _ _ _ edge | .Mul _ _ _ edge
-  | .CallDirect _ _ _ edge | .CallBif _ _ _ _ edge | .CallApply _ _ _ _ edge
-  | .CallFun _ _ _ edge | .RecvWait _ edge => edge
-  | .UnboxI64 _ _ edge | .IntDiv _ _ _ edge | .IntRem _ _ _ edge => some edge
-  | _ => none
-
-private theorem rawFailure_eq (i : ssa.SsaInstr) :
-    ssa.verify.instr_edge i = Result.ok (rawFailure i) := by
-  cases i <;> rfl
-
 def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : CoreToFullSsa.Link) : Option Block :=
   match callEdge i with
@@ -387,6 +284,10 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
         match op, args.val, fail with
         | .GetException, [], none => some (.landing .tryHandler writes)
         | .CatchValue, [], none => some (.landing .catchHandler writes)
+        -- The legacy NIF marker in a handler region is a no-op, like `Line`.
+        | .NifStart, [], none =>
+          if dsts.val.isEmpty then some (.reference (.prim ⟨.discard, [.constant .nil], [], none⟩))
+          else none
         | _, _, _ => do
           let (translated, operands) ← primitiveWithOperands names op
             (args.val.map (CoreToFullSsa.operand entry))
@@ -467,6 +368,9 @@ theorem instr_reference {names : List String} {f : ssa.SsaFunction} {base : Nat}
   | prim => simp [instr, ordinary, existing, raw, primitiveBlock]
   | control => simp [instr, ordinary, existing]
 
+/-- The terminator translation. It has the same cases as
+`CoreToFullSsa.termExt` (`CoreToFullSsa.liftTerm_eq`); it keeps its own
+equations for the lift-side proofs until L1 replaces it. -/
 def term (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (control : ssa.SsaTerm) (link : CoreToFullSsa.Link) : Option FullSsa.Term :=
   match control with
@@ -1089,12 +993,6 @@ def exceptionEdge (_runtime : Runtime World) (s : State World) (target : Nat)
     (handler : Handler) (exc : Exception) : TracedStep (State World) :=
   let next := s.atPc target
   .next [] { next with frame := { next.frame with caught := some (handler, exc) } }
-
-/-- The SSA edge carries no BEAM register number; the pending target value
-only needs the kind and exception. Source slot validation stays at the BEAM
-landing instruction. -/
-def ExceptionTarget.handler (edge : ExceptionTarget) : Handler :=
-  ⟨0, edge.pc, edge.kind⟩
 
 private def execPrimitive (runtime : Runtime World) (s : State World)
     (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat)

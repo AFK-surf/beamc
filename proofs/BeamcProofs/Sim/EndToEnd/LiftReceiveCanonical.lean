@@ -11,7 +11,7 @@ open Spec FullMachine
 open BeamcProofs.Opt.Extracted
 
 open private evalIndependent from BeamcProofs.Spec.FullPrim
-open private callEdge from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (callEdge)
 
 private theorem linked_receive_pair {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {rows : Nat → Array Block} {f : ssa.SsaFunction}

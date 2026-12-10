@@ -35,7 +35,7 @@ theorem bit_read_row {f : ssa.SsaFunction} {names : List String} {base pc : Nat}
   have next := LiftSsaExt.continuation_some (base := base) found empty
   have noHandler : LiftSsaExt.exceptionTarget f base failure = none := by
     simp [LiftSsaExt.exceptionTarget, ordinary]
-  have notCall : (liftLowering callEdge) (.Prim dsts (.BsGet kind unit flags) args (some failure)) = none := rfl
+  have notCall : BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.Prim dsts (.BsGet kind unit flags) args (some failure)) = none := rfl
   refine ⟨?_, rfl⟩
   simp only [LiftSsaExt.instr, notCall, CoreToFullSsa.instr, CoreToFullSsa.prim,
     LiftSsaExt.primitiveWithOperands_of_prim _ recognized, next]
