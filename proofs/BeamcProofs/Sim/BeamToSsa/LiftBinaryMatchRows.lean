@@ -380,16 +380,12 @@ theorem get_tail_after_integer {World : Type} (runtime : Runtime World) (caller 
   have tail := get_tail_live runtime caller live
   simpa only [pos, original, Nat.zero_add] using tail
 
-/-- A sized binary read uses the supplied width, including the special
-aligned remainder. Both a rejected size and a short read preserve the process. -/
+/-- A sized binary read uses the supplied integer width. Both a rejected size
+and a short read preserve the process. -/
 theorem get_binary_live {World : Type} (runtime : Runtime World) (caller : Nat)
     {proc : Process World} {address : Nat} {ctx : MatchCtx} (unit : Nat) (size : FullVal)
     (live : proc.heap[address]? = some ctx) :
-    let width : Option Nat :=
-      match size with
-      | .atom atomId =>
-        if atomId = runtime.allAtom ∧ ctx.remaining % max 1 unit = 0 then some ctx.remaining else none
-      | _ => segmentWidth size unit
+    let width : Option Nat := segmentWidth size unit
     Prim.eval runtime caller proc (.bsGetBinary unit) [.matchCtx address, size] =
       match width.bind ctx.take with
       | some (bits, advanced) =>
@@ -421,28 +417,16 @@ theorem get_binary_numeric {World : Type} (runtime : Runtime World) (caller : Na
   by_cases fits : ctx.position + width ≤ ctx.slice.bits.length <;>
     simp [fits, MatchCtx.take, BitSlice.extract]
 
-/-- On a live cursor, an aligned `all` read returns all remaining bits and
-moves the cursor to the end. Misalignment leaves the cursor unchanged. -/
-theorem get_binary_all {World : Type} (runtime : Runtime World) (caller : Nat)
-    {proc : Process World} {address : Nat} {ctx : MatchCtx} (unit : Nat)
-    (live : proc.heap[address]? = some ctx) (inBounds : ctx.position ≤ ctx.slice.bits.length) :
-    Prim.eval runtime caller proc (.bsGetBinary unit) [.matchCtx address, .atom runtime.allAtom] =
-      if ctx.remaining % max 1 unit = 0 then
-        .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩]
-          { proc with heap := proc.heap.set! address { ctx with position := ctx.slice.bits.length } }
-      else .failed ⟨.error, .atom atomBadarg, .nil⟩ proc := by
-  have atEnd : ctx.position + ctx.remaining = ctx.slice.bits.length :=
-    Nat.add_sub_of_le inBounds
-  have take : ctx.take ctx.remaining =
-      some (⟨ctx.slice.bits.drop ctx.position⟩, { ctx with position := ctx.slice.bits.length }) := by
-    unfold MatchCtx.take BitSlice.extract
-    simp only [atEnd, Nat.le_refl, ite_true, pure]
-    change some (BitSlice.mk ((ctx.slice.bits.drop ctx.position).take ctx.remaining), _) = _
-    rw [show ctx.remaining = (ctx.slice.bits.drop ctx.position).length by
-      rw [List.length_drop]
-      rfl, List.take_length]
+/-- A size held in a register must be an integer: an atom, including `all`,
+fails (OTP 29.1.2 `BS_GET_FIELD_SIZE`). Only a literal `all` reads the rest,
+through `Prim.bsGetBinaryAll`. -/
+theorem get_binary_atom {World : Type} (runtime : Runtime World) (caller : Nat)
+    {proc : Process World} {address : Nat} {ctx : MatchCtx} (unit atomId : Nat)
+    (live : proc.heap[address]? = some ctx) :
+    Prim.eval runtime caller proc (.bsGetBinary unit) [.matchCtx address, .atom atomId] =
+      .failed ⟨.error, .atom atomBadarg, .nil⟩ proc := by
   rw [get_binary_live runtime caller unit _ live]
-  by_cases aligned : ctx.remaining % max 1 unit = 0 <;> simp [aligned, take]
+  rfl
 
 private def ensureMinimum (width : U64) (unit : U32) (context flag : ssa.ValId) : ssa.SsaInstr :=
   .Prim (alloc.vec.Vec.from [flag] (by scalar_tac)) (.BsEnsureAtLeast width unit)
