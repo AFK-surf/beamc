@@ -40,7 +40,7 @@ for a in "$@"; do
   esac
 done
 
-python3 - "$HERE" "$MODE" "${modules[@]}" <<'PY'
+python3 - "$HERE" "$MODE" ${modules[@]+"${modules[@]}"} <<'PY'
 import json, os, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 mode = sys.argv[2]
@@ -154,8 +154,10 @@ elif [ "$MODE" = full ]; then
   lake build "${modules[@]}" >/dev/null
 fi
 mkdir -p .lake/audit
-audit_file=$(mktemp .lake/audit/Audit.XXXXXX.lean)
-trap 'rm -f -- "$audit_file"' EXIT
+# BSD mktemp (macOS) only substitutes trailing X's, so make a unique directory instead.
+audit_dir=$(mktemp -d .lake/audit/run.XXXXXX)
+audit_file="$audit_dir/Audit.lean"
+trap 'rm -rf -- "$audit_dir"' EXIT
 printf 'import %s\n' Lean "${modules[@]}" > "$audit_file"
 cat >> "$audit_file" <<'LEAN'
 open Lean Meta
