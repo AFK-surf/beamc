@@ -18,7 +18,7 @@ all of them. Imports run synchronously inside `step`.
 | --- | --- |
 | `monotonic_ms() -> i64` | Nondecreasing monotonic time in milliseconds. Use the same clock and origin as the argument to `step`. |
 | `system_time_ms() -> i64` | Wall-clock time in milliseconds since the Unix epoch. |
-| `write(fd: i32, ptr: i32, len: i32) -> i32` | Write stdout (fd 1) or stderr (fd 2). Return the number of bytes accepted or a negative error. Buffer the bytes and print them after `step` returns. |
+| `write(fd: i32, ptr: i32, len: i32) -> i32` | Write stdout (fd 1) or stderr (fd 2). The runtime's `user` I/O server (`standard_io`) writes fd 1 and its `standard_error` server fd 2, without kernel's `user` or `standard_error` modules. Return the number of bytes accepted or a negative error. Buffer the bytes and print them after `step` returns. |
 | `port_open(port: i64, name_ptr: i32, name_len: i32) -> i32` | Admit `open_port({host, Name}, Options)` with the UTF-8 name before the port exists. Return 0 to accept or a reason code from the table below. The guest then raises `error:Reason`, and the refused port leaves no port, link or pending input behind. Decide from the name alone. Start any asynchronous work after `step` returns. |
 | `port_command(port: i64, ptr: i32, len: i32) -> i32` | Accept an outgoing host-port packet. Return 0 for success or a nonzero value to raise `eio` in the guest. |
 | `port_closed(port: i64)` | The guest closed an admitted port, with `port_close/1`, `{Port, close}`, `exit(Port, Reason)` or the exit of its owner or a linked process. Called once per port, after the port's last `port_command`. A close by `beamrt_wasm_port_exit` is not reported. When the VM exits or traps, the runtime does not report each open port. |

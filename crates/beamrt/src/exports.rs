@@ -2672,6 +2672,8 @@ pub(crate) unsafe fn initialize_program(
     };
     *PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()) = args;
     scheduler::runtime();
+    // Before any program code runs (see `stdio`).
+    crate::stdio::start_standard_error();
     crate::nif_bridge::install_hooks();
     #[cfg(not(target_arch = "wasm32"))]
     if prog.otp_boot {

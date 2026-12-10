@@ -29,7 +29,9 @@ CORPUS_HOST = ROOT / "scripts/run-wasm-corpus.mjs"
 CRYPTO_HOST = FIXTURES / "crypto_host.mjs"
 OTHER_ALGS = ("sha3_256", "md4", "ripemd160", "blake2b", "sha512_256")
 ALGS = ("sha", "sha224", "sha256", "sha384", "sha512", "md5")
-LEAK_SIZES = (10_000, 100_000)
+# Both counts are past start-up: memory the runtime first touches after a few thousand
+# processes (one page more on wasm32-wasip1 between 10,000 and 100,000) is not growth.
+LEAK_SIZES = (100_000, 300_000)
 APP_MODULES = {
     "erts": ("prim_file", "prim_buffer"),
     "kernel": ("application", "application_controller", "application_master", "error_logger",
