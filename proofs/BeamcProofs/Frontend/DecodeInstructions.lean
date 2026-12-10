@@ -702,9 +702,12 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 178 => do
     let [_, .Unsigned n, f] := args | none
     return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
+  -- `<|>` nests to the right, so only the last group may stay unreduced on
+  -- symbolic operands: the frame and type-test group, whose lowering
+  -- `Top/LoaderShape` unfolds, comes last. The groups take disjoint opcodes.
   | _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
-      <|> lowerFrameAndTypes ctx op args
       <|> lowerFloat ctx op args <|> lowerBitsExtra ctx op args <|> lowerRecords ctx op args
+      <|> lowerFrameAndTypes ctx op args
 
 private inductive MatchCommand where
   | ensure (width : Nat) (unit : Option Nat)
