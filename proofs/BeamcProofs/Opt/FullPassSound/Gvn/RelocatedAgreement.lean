@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.RelocatedFrames
-import BeamcProofs.Opt.FullPassSound.StackShape
+import BeamcProofs.Spec.FullSsaStackShape
 
 /-!
 # The stack invariant with relocated frames (X1, cross-frame transitions)
@@ -93,7 +93,7 @@ structure CrossFrame (runtime : Runtime World) (source : Program) (inside : Poin
 
 /-! ## The cross-frame transitions from landing points
 
-The stack half of `CrossFrame` is semantics (`ExtSteps.step_stackShape`); what remains is where
+The stack half of `CrossFrame` is semantics (`Spec.FullSsa.Steps.step_stackShape`); what remains is where
 each landing point lies: the next row of a kept call, the entry of a callee, the resume point of a
 caller. -/
 
@@ -119,7 +119,7 @@ structure CrossPoints (runtime : Runtime World) (source : Program) (inside : Poi
   activation with the mask it was saved with. -/
   resume : ∀ {s s' : State World} {trace : Trace} {k : Nat} {caller : Continuation},
     ¬ inside s.frame.point → FullSsa.step runtime source s = .next trace s' →
-    s.stack.drop k = caller :: s'.stack → ExtSteps.ResumesAt caller s'.frame.point →
+    s.stack.drop k = caller :: s'.stack → Spec.FullSsa.Steps.ResumesAt caller s'.frame.point →
     (inside s'.frame.point ↔ inside caller.frame.point) ∧ ∀ mask, Saved caller mask → Edited s' mask
   /-- A wait blocks in its own activation. -/
   blocked : ∀ {s s' : State World} {trace : Trace}, ¬ inside s.frame.point →
@@ -138,7 +138,7 @@ theorem CrossFrame.ofPoints {runtime : Runtime World} {source : Program} {inside
     CrossFrame runtime source inside Edited Saved where
   level := by
     intro s s' trace outside taken depth
-    rcases ExtSteps.step_stackShape taken with kept | ⟨caller, saved, -⟩ | ⟨k, caller, dropped, -⟩
+    rcases Spec.FullSsa.Steps.step_stackShape taken with kept | ⟨caller, saved, -⟩ | ⟨k, caller, dropped, -⟩
     · exact ⟨kept, points.levelEnter outside taken kept⟩
     · rw [saved, List.length_cons] at depth
       omega
@@ -146,7 +146,7 @@ theorem CrossFrame.ofPoints {runtime : Runtime World} {source : Program} {inside
       omega
   push := by
     intro s s' trace outside taken depth
-    rcases ExtSteps.step_stackShape taken with kept | ⟨caller, saved, point⟩ | ⟨k, caller, dropped, -⟩
+    rcases Spec.FullSsa.Steps.step_stackShape taken with kept | ⟨caller, saved, point⟩ | ⟨k, caller, dropped, -⟩
     · rw [kept] at depth
       omega
     · refine ⟨caller, saved, ?_, points.pushEnter outside taken saved⟩
@@ -156,7 +156,7 @@ theorem CrossFrame.ofPoints {runtime : Runtime World} {source : Program} {inside
       omega
   pop := by
     intro s s' trace outside taken shallower
-    rcases ExtSteps.step_stackShape taken with kept | ⟨caller, saved, -⟩ | ⟨k, caller, dropped, resumes⟩
+    rcases Spec.FullSsa.Steps.step_stackShape taken with kept | ⟨caller, saved, -⟩ | ⟨k, caller, dropped, resumes⟩
     · rw [kept] at shallower
       omega
     · rw [saved, List.length_cons] at shallower

@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.FullPassSound.ExtSteps
+import BeamcProofs.Spec.FullSsaSteps
 
 /-!
 # How a continuing step changes the stack
@@ -7,13 +7,13 @@ Every continuing step of a full-form program (extended rows and handlers include
 the stack, saves the stepping frame as one new caller resumed at its next row, or resumes the
 `k`-th saved caller: at its saved point, at its call's exception edge, or at a handler of its
 frame (`StackShape`, `step_stackShape`). It is the semantic half of the cross-frame transitions
-of the relocated-frame invariant (`Gvn.CrossFrame`); which function each landing point belongs
+of the relocated-frame invariant (`Opt.FullPassSound.Gvn.CrossFrame`); which function each landing point belongs
 to is the layout's half.
 -/
 
-namespace BeamcProofs.Opt.FullPassSound.ExtSteps
+namespace BeamcProofs.Spec.FullSsa.Steps
 
-open Spec FullMachine FullSsa
+open FullMachine
 
 variable {World : Type}
 
@@ -182,7 +182,7 @@ theorem step_stackShape {runtime : Runtime World} {p : Program} {s s' : State Wo
     {trace : Trace} (taken : FullSsa.step runtime p s = .next trace s') : StackShape s s' := by
   have charged := charge_state s runtime 1
   cases ext_transition_next taken with
-  | localStep localRun => exact .level ((scopedStep_next.mp localRun).2.2.1).symm
+  | localStep _ _ _ stack _ => exact .level stack.symm
   | raised _ _ raised => exact RaisedFrom.shape raised
   | direct _ _ _ enter => exact StackShape.of_charged charged.1 charged.2 (enterCall_shape enter)
   | reenter _ _ after =>
@@ -204,4 +204,4 @@ theorem step_stackShape {runtime : Runtime World} {p : Program} {s s' : State Wo
       · simpa only [markCaught, State.currentModule] using point
     · simp only [List.drop_nil, reduceCtorEq] at dropped
 
-end BeamcProofs.Opt.FullPassSound.ExtSteps
+end BeamcProofs.Spec.FullSsa.Steps

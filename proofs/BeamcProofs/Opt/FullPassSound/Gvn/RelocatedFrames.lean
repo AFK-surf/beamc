@@ -1,5 +1,5 @@
 import BeamcProofs.SsaSym.ExecCongrReloc
-import BeamcProofs.Opt.FullPassSound.ExtSteps
+import BeamcProofs.Spec.FullSsaSteps
 
 /-!
 # Relocated frames: activations of the functions an edit does not touch (X1)
