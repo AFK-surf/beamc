@@ -5,7 +5,7 @@ The boundary relation of the hop (`HopR`) is `MachRel` with the source at the to
 (`t.stack = []`: F0 has no non-tail call) and safe (`SafeFrom`: the source never gets stuck from
 `t`, the premise `BackendSim.simulates` has; it gives the operands the rows read). From every
 boundary the template instance of the current row finishes (`boundary_flight`, `Flight` of
-`Sim/F0/Finish.lean`), row by row:
+`Refine/TemplateFlight.lean`), row by row:
 
 * `line`, `const` (`silent_line`, `silent_const`): no Mach step; the source step is prepended to
   the next row's instance (`Flight.prepend`);
@@ -94,13 +94,13 @@ def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
       RedsColdOk arch abi prog tbl g fc pc moves reds.val kc (k + moves.length + 2)) ∧
     (fc.opAt (pc + 1) = fc.opAt pc → rank (pc + 1) < rank pc)) ∨
   -- `jump`
-  (∃ target args b, fc.TermAt pc (.Jump target args) ∧ fc.fn.blocks.val[target.val]? = some b ∧
-    JumpRowOk arch abi prog g fc pc b.params.val args.val (blockPc fc.fn fc.base target.val) ∧
+  (∃ target args b empty, fc.TermAt pc (.Jump target args) ∧
+    fc.fn.blocks.val[target.val]? = some b ∧
+    JumpRowOk arch abi prog g fc pc b.params.val args.val (blockPc fc.fn fc.base target.val) empty ∧
     b.params.val.Nodup ∧
     List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty) args.val
       b.params.val ∧
-    (fc.opAt (blockPc fc.fn fc.base target.val) = fc.opAt pc →
-      rank (blockPc fc.fn fc.base target.val) < rank pc)) ∨
+    (empty = true → rank (blockPc fc.fn fc.base target.val) < rank pc)) ∨
   -- `return`
   (∃ vs v, fc.TermAt pc (.Return vs) ∧ vs.val = [v] ∧ ReturnRowOk arch abi prog g fc pc v) ∨
   -- `raise`
@@ -563,31 +563,46 @@ theorem flight_reds (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
       obtain ⟨b, h⟩ := MFlight.ofRun (fun h => (h rfl).elim) runC (by simp) callAt
       exact ⟨b, h⟩
 
-/-- **`jump`.** -/
+/-- **`jump`.** An empty instance is followed by the target row's (of smaller rank); a nonempty
+one completes with the source step. -/
 theorem flight_jump (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
     (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
-    {params args : List ssa.ValId} {tpc : Nat}
+    {params args : List ssa.ValId} {tpc : Nat} {empty : Bool}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? = some (.control (.condBr
       (.constant (.bool true))
       ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩
       ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)))
-    (jok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc)
+    (jok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc empty)
     (paramsNodup : params.Nodup) (sameLen : params.length = args.length)
     (typedEdge : List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
       args params)
-    (rk : fc.opAt tpc = fc.opAt t.frame.point.pc → rank tpc < rank t.frame.point.pc) :
+    (rk : empty = true → rank tpc < rank t.frame.point.pc) :
     ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
       [] := by
   have row' := row
   rw [← at_.mod] at row'
   have defined := jump_defined sameLen row' (safe_now at_.safe)
-  obtain ⟨tr, t', step, htr, hpoint, hstack, s', run, rel'⟩ :=
+  obtain ⟨tr, t', step, htr, hpoint, hstack, s', hEm, hNe, rel'⟩ :=
     jump_top (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
       ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top jok paramsNodup sameLen typedEdge
       row' defined
-  exact flight_next at_ ih step htr (by rw [hstack]; exact at_.stk) run rel'
-    (by rw [hpoint]; exact rk)
+  have stk' : t'.stack = [] := by rw [hstack]; exact at_.stk
+  have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 (tr ++ []) t' :=
+    .cons (resumeStep_next step) (.nil t')
+  have safe' := safe_after at_.safe seg
+  cases empty with
+  | true =>
+    have e := hEm rfl
+    subst e
+    obtain ⟨b, h⟩ := ih t' ⟨rel', stk', safe'⟩ (by rw [hpoint]; exact rk rfl)
+    exact ⟨b, Flight.prepend (resumeStep_next step) htr h⟩
+  | false =>
+    obtain ⟨s₁, e, d, run⟩ := hNe rfl
+    have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
+        t [] s' :=
+      ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
+    exact MFlight.ofRunDone (fun h => (h rfl).elim) 1 run rfl e d done
 
 /-- The ends of a top-level return. -/
 theorem flight_return (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
