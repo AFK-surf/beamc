@@ -117,8 +117,9 @@ structure ContinuationAgreement (layout : PcLayout) (omitted : Nat → Bool)
   frame : FrameAgreement layout omitted source.frame target.frame
   destination : target.dst = source.dst
   worker : target.workerDsts = source.workerDsts
-  /-- A relocated caller saves the same protected-call exception edge. -/
-  handler : target.callHandler = source.callHandler
+  /-- A relocated caller saves the protected-call exception edge relocated with its frame, as
+  `PcLayout.continuation` does. -/
+  handler : target.callHandler = source.callHandler.map (layout.handler source.frame.point.modAtom)
 
 inductive StackAgreement (layout : PcLayout) :
     List (Nat → Bool) → List Continuation → List Continuation → Prop
