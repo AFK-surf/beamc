@@ -2,8 +2,8 @@
 
 Usage: project-slice.py <generated BeamcCore/<Dir>> <proofs/BeamcCore> <destination> <namespace>
 
-Used for `reflect` (`beam::take_reflection_chunks`) and `orch` (`compile_program_with`). Such
-a slice translates every type its functions (and, for `orch`, its opaque stage calls) mention. Those types
+Used for `reflect` (`beam::take_reflection_chunks`). Such a slice translates every type its
+functions (and any opaque calls) mention. Those types
 already have one canonical translation in a stage slice; a second one would be a different Lean
 type. So every generated type declaration that a stage slice already declares is dropped (after
 checking it has the same shape), and every use of such a type is qualified with the namespace

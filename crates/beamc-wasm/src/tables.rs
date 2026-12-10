@@ -4,7 +4,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::mem::{offset_of, size_of, take};
+use core::mem::{offset_of, size_of};
 
 use beamc_core::abi::{
     SYM_ATOM_TABLE, SYM_ENTRY_MAIN, SYM_EXPORT_TABLE, SYM_LITERALS, SYM_ON_LOAD_TABLE,
@@ -98,10 +98,14 @@ struct OriginalFun {
 
 impl ModuleReflection {
     pub fn from_module(module: &mut BeamModule, original: &[u8]) -> Self {
+        // The one place that takes the reflection chunks out of a module (extracted; see
+        // `beamc_core::beam::take_reflection_chunks`).
+        let (attributes, compile) = beamc_core::beam::take_reflection_chunks(module);
+        let module: &BeamModule = module;
         let mut metadata = ReflectionMetadata {
             name: module.name.clone(),
-            attributes: take(&mut module.attr_chunk),
-            compile: take(&mut module.cinf_chunk),
+            attributes,
+            compile,
             md5: beamc_core::beam_md5::module_digest(original).unwrap_or_default(),
             functions: module
                 .funs
@@ -137,7 +141,7 @@ impl ModuleReflection {
         }
         // The core analysis only needs the FunT identity, which is kept there.
         // The Wasm metadata owns the chunks and the original program digest.
-        let functions = CoreReflection::from_module(module, &[]);
+        let functions = CoreReflection::from_parts(module, Vec::new(), Vec::new(), &[]);
         Self {
             functions,
             metadata,

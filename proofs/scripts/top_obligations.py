@@ -278,7 +278,7 @@ LARGE = {
     "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (pending)",
 }
 META_REMOVABLE = [
-    ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90; this includes that compile_program changes a decoded module only through beam::take_reflection_chunks (whose effect is stripReflection, proved: Top.take_reflection_chunks_strip, closing META-REFLECT)"),
+    ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90; this includes that compile_program changes a decoded module only through beam::take_reflection_chunks (whose effect is stripReflection, proved: Top.take_reflection_chunks_strip, closing META-REFLECT). The native production driver does not call compile_program: it decodes in beamc-driver/src/lib.rs (compile_beams_deferred) -> module_reflection::decode_with_func_masks -> decode_with_reflection(.., ModuleReflection::from_module), and the unextracted from_module wrapper calls the same take_reflection_chunks then the read-only from_parts; that connection is part of this row (and of META-DRIVER). The Wasm path (beamc-wasm tables::ModuleReflection::from_module, also through take_reflection_chunks) is outside the top theorems"),
     ("META-EXTRACT-ENCODE", "Production.encodeProgram is the extraction of encode_program + module_reflection::attach"),
     ("META-IMAGE", "an Image is a CompiledProgram as loaded: text with relocations applied, tables by address"),
 ]
@@ -287,7 +287,7 @@ META_REMOVABLE = [
 # permanently trusted. Every entry says what would have to be extracted to prove it. Moving an
 # item here from OPEN TOTAL is not proof progress: reports give all three numbers.
 ASSUMED_DRIVER = [
-    ("META-DRIVER", "Production.driver is the composition beamc-driver performs (read modules, compile_program, encode, write the object, invoke the linker)",
+    ("META-DRIVER", "Production.driver is the composition beamc-driver performs: read and decode the modules itself (decode_with_func_masks, reflection through ModuleReflection::from_module), the parallel pipeline (pipeline.rs: lift, V3 optimizer with its cache, lower_rt, selection, encode with the backend cache, object repacking), write the object, invoke the linker; it does not call beamc_core::compile_program",
      "extract beamc-driver's build path (main.rs / build.rs) up to the linker invocation"),
     ("META-DRIVER-ORDER", "Production.canonicalOrder is beamc-driver's canonical_module_order / CanonicalInputs::new (#916): after decoding, the input modules sorted by name, on_load modules keeping their input order; the top theorems speak about the source program of that order",
      "move canonical_module_order into beamc-core (extracted, P3 with ORCH) and prove it is that permutation"),
