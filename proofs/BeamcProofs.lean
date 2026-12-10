@@ -187,6 +187,7 @@ import BeamcProofs.Top.OptimizerRoute
 import BeamcProofs.Top.Witness
 import BeamcProofs.Top.Resumable
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Refine.Stage
 import BeamcProofs.Top.OptimizerInputs
 import BeamcProofs.Sim.EndToEnd.LiftOptimizer
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerExtended
