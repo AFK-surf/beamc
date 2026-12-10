@@ -288,6 +288,12 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   bootExported : ∀ source, SourceProgramOf model.link st.beam source →
     ∀ call process native, model.boot obj call process native →
       ∃ start, SourceBoot source call process start
+  /-- [O] `BOOT-ENTRY` (E1, with the encoder's export table): the converse of `BOOT-EXPORT`:
+  every export of the source program has an entry in the loaded image's export table, so the
+  conclusion is not vacuous by an empty table (`ExportBoot` starts only at its entries). -/
+  exportsEntered : ∀ source, SourceProgramOf model.link st.beam source →
+    ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
+      ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry
   -- The imports every stage below links against are the runtime's builtins, `linkExternal
   -- model.link`; they name no function of the program (`linkExternal_outside`, F0 row 6, which
   -- discharges the former `EXT-OUTSIDE`).
