@@ -884,9 +884,6 @@
 1617	mul	V F4340000000000001	X error A6261646172697468	V F4340000000000001	#2 float operands of erlang:+/-/* raise badarith in the spec
 1618	mul	V F47effffff0000002	X error A6261646172697468	V F47effffff0000002	#2 float operands of erlang:+/-/* raise badarith in the spec
 1619	mul	V F3ff0030000000001	X error A6261646172697468	V F3ff0030000000001	#2 float operands of erlang:+/-/* raise badarith in the spec
-3878	floatFromTerm	V F4740000000000001	V f4740000000000000	V F4740000000000000	#1 bignum-to-float double rounding
-3880	floatFromTerm	V F47f0000000000001	V f47f0000000000000	V F47f0000000000000	#1 bignum-to-float double rounding
-4060	floatFromTerm	V F47f0000000000001	V f47f0000000000000	V F47f0000000000000	#1 bignum-to-float double rounding
 4665	bsCreateBin float:1:little:var binary:8:var integer:1:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
 4681	bsCreateBin float:1:little:var integer:16:big:var float:1:big:var	X error A73797374656d5f6c696d6974	X error A626164617267	X error A626164617267	N1 oversized segment size: OTP system_limit, spec badarg
 4684	bsCreateBin float:1:little:var integer:1:little:var	X error A626164617267	V B96:09e2ee56289a96a7d0fcffff	V B96:09e2ee56289a96a7d0fcffff	N2 runtime atom all accepted as a segment size
