@@ -211,6 +211,10 @@ fn parallel_pipeline_matches_sequential_reference() {
     let units = bundled_units();
     let all = units.iter().find(|u| u.name == "all-fixtures").unwrap();
     let bytes: Vec<Vec<u8>> = all.files.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    // The driver numbers modules in canonical order; the sequential reference follows it.
+    let modules: Vec<_> = bytes.iter().map(|b| decode_module(b).unwrap()).collect();
+    let order = beamc_driver::canonical_module_order(&modules);
+    let bytes: Vec<Vec<u8>> = order.iter().map(|&i| bytes[i].clone()).collect();
     let slices: Vec<&[u8]> = bytes.iter().map(|v| v.as_slice()).collect();
     let beam = BeamProgram {
         modules: bytes.iter().map(|b| decode_module(b).unwrap()).collect(),
@@ -1048,8 +1052,11 @@ fn v3_entry_bound_to_key_rejects_altered_entries() {
     let cas = Cas::open(&dir).unwrap();
     let seed = build(Some(&cas));
     assert!(seed.v3.stored > 0);
-    // The keys of this program (the test binary is the compiler: same digest).
-    let beam = BeamProgram { modules: bs.iter().map(|b| decode_module(b).unwrap()).collect() };
+    // The keys of this program (the test binary is the compiler: same digest), with the
+    // modules numbered in the driver's canonical order.
+    let modules: Vec<_> = bs.iter().map(|b| decode_module(b).unwrap()).collect();
+    let order = beamc_driver::canonical_module_order(&modules);
+    let beam = BeamProgram { modules: order.iter().map(|&i| modules[i].clone()).collect() };
     let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
     let w = beamc_oracle::plan_program(&beam, &ssa);
     let run = beamc_driver::pipeline::v3_rounds_start(&ssa, &w);

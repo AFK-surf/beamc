@@ -50,6 +50,64 @@ pub fn decode_beam(raw: &[u8]) -> Result<BeamModule, CompileError> {
     beam::decode_module(beam_bytes(raw)?.as_ref())
 }
 
+/// The order in which the compiler numbers the modules of a program: by module name, so
+/// that function, atom and literal numbers, and the decisions that depend on them, do not
+/// depend on the order of the inputs.
+///
+/// Modules with an `on_load` function keep their input order among themselves: the
+/// runtime runs `on_load` functions in the order of the program's table, which follows the
+/// module order. They take the positions that name order gives to modules with an
+/// `on_load` function, so the result depends only on the set of modules and the input
+/// order of those with one. Equal names (an error later) keep their input order.
+pub fn canonical_module_order(modules: &[BeamModule]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..modules.len()).collect();
+    order.sort_by(|&a, &b| modules[a].name.cmp(&modules[b].name).then(a.cmp(&b)));
+    let mut on_load = (0..modules.len()).filter(|&i| modules[i].on_load.is_some());
+    for slot in order.iter_mut() {
+        if modules[*slot].on_load.is_some() {
+            *slot = on_load.next().expect("as many on_load modules as slots");
+        }
+    }
+    order
+}
+
+/// A program's inputs in [`canonical_module_order`], decoded. Everything that compiles a
+/// program numbers its modules this way.
+pub(crate) struct CanonicalInputs<'a> {
+    pub(crate) raw: Vec<&'a [u8]>,
+    pub(crate) func_masks: Option<Vec<Option<Vec<bool>>>>,
+    pub(crate) modules: Vec<BeamModule>,
+}
+
+impl<'a> CanonicalInputs<'a> {
+    /// Permutes the inputs together: `func_masks` and `predecoded` align with `raw`.
+    pub(crate) fn new(
+        raw: &[&'a [u8]],
+        func_masks: Option<&[Option<Vec<bool>>]>,
+        predecoded: Option<Vec<BeamModule>>,
+    ) -> Result<Self, CompileError> {
+        let decoded = match predecoded {
+            Some(modules) if modules.len() == raw.len() => modules,
+            _ => pipeline::decode_all(raw)?.modules,
+        };
+        let order = canonical_module_order(&decoded);
+        let mut slots: Vec<Option<BeamModule>> = decoded.into_iter().map(Some).collect();
+        Ok(Self {
+            raw: order.iter().map(|&i| raw[i]).collect(),
+            func_masks: func_masks.map(|masks| {
+                order
+                    .iter()
+                    .map(|&i| masks.get(i).cloned().flatten())
+                    .collect()
+            }),
+            modules: order
+                .iter()
+                .map(|&i| slots[i].take().expect("each module taken once"))
+                .collect(),
+        })
+    }
+}
+
 fn beam_bytes(raw: &[u8]) -> Result<Cow<'_, [u8]>, CompileError> {
     if !raw.starts_with(&[0x1f, 0x8b]) {
         return Ok(Cow::Borrowed(raw));
@@ -566,8 +624,13 @@ fn compile_beams_deferred(
             })
         }))
     });
-    let (beam, reflection, pruned_functions) =
-        module_reflection::decode_with_func_masks(raw, func_masks, predecoded)?;
+    let canonical = CanonicalInputs::new(raw, func_masks, predecoded)?;
+    let raw = canonical.raw.as_slice();
+    let (beam, reflection, pruned_functions) = module_reflection::decode_with_func_masks(
+        raw,
+        canonical.func_masks.as_deref(),
+        Some(canonical.modules),
+    )?;
     let on_load_sources = defer_on_load
         .then(|| otp_boot::source_digests(&beam, raw))
         .transpose()?;
@@ -1214,6 +1277,54 @@ fn prune_unreachable_literals(prog: &mut SsaProgram) {
         for lit in rec.field_defaults.iter_mut().flatten() {
             *lit = remap[*lit as usize];
         }
+    }
+}
+
+#[cfg(test)]
+mod canonical_order_tests {
+    use super::*;
+
+    fn module(name: &str, on_load: bool) -> BeamModule {
+        let mut m = decode_beam(include_bytes!("../tests/e2e_fixtures/entry_stubs.beam"))
+            .expect("fixture decodes");
+        m.name = name.into();
+        m.on_load = on_load.then_some((0, 0));
+        m
+    }
+
+    fn names(modules: &[BeamModule]) -> Vec<&str> {
+        canonical_module_order(modules)
+            .into_iter()
+            .map(|i| modules[i].name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn modules_are_numbered_by_name_whatever_their_input_order() {
+        let forward = [module("b", false), module("c", false), module("a", false)];
+        let backward = [module("a", false), module("c", false), module("b", false)];
+        assert_eq!(names(&forward), ["a", "b", "c"]);
+        assert_eq!(names(&backward), ["a", "b", "c"]);
+    }
+
+    /// The runtime runs on_load functions in module order, so modules with one keep
+    /// their input order in the slots that name order gives them.
+    #[test]
+    fn modules_with_on_load_keep_their_input_order() {
+        let modules = [
+            module("main", false),
+            module("z", true),
+            module("b", false),
+            module("a", true),
+        ];
+        assert_eq!(names(&modules), ["z", "b", "main", "a"]);
+        let swapped = [
+            module("a", true),
+            module("b", false),
+            module("z", true),
+            module("main", false),
+        ];
+        assert_eq!(names(&swapped), ["a", "b", "main", "z"]);
     }
 }
 
