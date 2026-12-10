@@ -199,7 +199,8 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
   have canonicalAt : (LiftSourceNames.canonicalModules names raw).fetch beamState.frame.point =
       some (.select instruction) := by
     have fetched := moduleFetch beamState.frame.point.pc
-    change raw.fetch beamState.frame.point = sourceModule.fetch beamState.frame.point at fetched
+    change raw.fetch beamState.frame.point =
+      (sourceModule.fetch beamState.frame.point).map (LiftSourceNames.resolveRecords _) at fetched
     rw [LiftSourceNames.canonical_fetch, fetched, sourceAt]
     rfl
   have beamStep := source_exact_select_step runtime canonicalAt kind sourceRead sourceKeys sourceForward
