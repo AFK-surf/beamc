@@ -41,7 +41,7 @@ private theorem ReadyRound.advance {insertion : LinkedInsertion linked}
   cases phase.step rows conditions reachedOld reachedNew with
   | stuck _ actual => rw [observed_step_budget linked.lowerTarget, observedStep, actual] at runs; cases runs
   | done _ actual _ => rw [projected_done linked.lowerTarget actual] at runs; cases runs
-  | blocked _ actual _ _ => exact (reference_step_unblocked linked.lowerTarget reachedNew actual).elim
+  | blocked _ actual _ _ => exact (reference_step_unblocked linked.lowerTarget actual).elim
   | @next oldTrace newTrace rest oldAfter middle newAfter count sourceStep targetStep visible suffix enough quiet pair =>
     have projected := projected_next linked.lowerTarget targetStep
     obtain ⟨events, middleAt⟩ := TracedStep.next.inj (projected.symm.trans runs)
@@ -67,7 +67,7 @@ private theorem ReadyRound.finish {insertion : LinkedInsertion linked}
   cases phase.step rows conditions reachedOld reachedNew with
   | stuck _ actual => rw [observed_step_budget linked.lowerTarget, observedStep, actual] at runs; cases runs
   | next _ actual _ _ _ _ _ => rw [projected_next linked.lowerTarget actual] at runs; cases runs
-  | blocked _ actual _ _ => exact (reference_step_unblocked linked.lowerTarget reachedNew actual).elim
+  | blocked _ actual _ _ => exact (reference_step_unblocked linked.lowerTarget actual).elim
   | done sourceStep targetStep visible =>
     obtain ⟨events, outcome⟩ := TracedStep.done.inj ((projected_done linked.lowerTarget targetStep).symm.trans runs)
     subst output
@@ -77,11 +77,11 @@ private theorem ReadyRound.finish {insertion : LinkedInsertion linked}
 private theorem ReadyRound.unsuspended {insertion : LinkedInsertion linked}
     {t s t' : State World} {output : Trace} (ready : ReadyRound insertion runtime t s)
     (runs : observedStep runtime target t = .blocked output t') : False := by
-  obtain ⟨_, new, _, rfl, _, reached, _⟩ := ready
+  obtain ⟨_, new, _, rfl, _, _, _⟩ := ready
   rw [observed_step_budget linked.lowerTarget, observedStep] at runs
   generalize raw : FullSsa.step runtime target new = stepResult at runs
   cases stepResult with
-  | blocked => exact reference_step_unblocked linked.lowerTarget reached raw
+  | blocked => exact reference_step_unblocked linked.lowerTarget raw
   | stuck | next | done => cases runs
 
 /-- The observed reference machines agree across an actual production

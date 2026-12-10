@@ -904,8 +904,8 @@ theorem typed_execution_reachable {external : Exports} {state : State World}
   | next beforeReached taken ih =>
     obtain ⟨running⟩ := ih
     exact running.step built closed indexed shapes checks boxed tails bifs beforeReached taken
-  | blocked beforeReached taken _ =>
-    exact (Licm.reference_step_unblocked built beforeReached taken).elim
+  | blocked _ taken _ =>
+    exact (Licm.reference_step_unblocked built taken).elim
 
 end Steps
 

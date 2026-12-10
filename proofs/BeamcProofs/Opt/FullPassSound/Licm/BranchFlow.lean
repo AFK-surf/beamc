@@ -126,7 +126,7 @@ theorem RoundActivation.branch_step {insertion : LinkedInsertion linked}
     (atSource : (source.blocks old.currentModule)[old.frame.point.pc]? = some (.control (.condBr cond yes no))) :
     RoundStep insertion runtime old new := by
   have valid := (empty_reference_handlers linked.lowerSource oldReached).1
-  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock]
+  have localPoint : ssaLocalPoint source old = true := by simp [ssaLocalPoint, atSource, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   have sampleControl : withBudget new old.process.reds = {new with process := old.process} := by
     have processAt := same.process
     cases new

@@ -314,6 +314,12 @@ theorem localOrRaised_exec (runtime : Runtime World) (program : Program) (before
 
 /-! ## Calls -/
 
+/-- An entered call carries no trace. -/
+theorem enterCall_next_nil {s after : State World} {point : Point} {args : List FullVal}
+    {mode : CallMode} {trace : Trace} (run : enterCall s point args mode = .next trace after) :
+    enterCall s point args mode = .next [] after := by
+  cases mode <;> simp_all [enterCall]
+
 /-- A successful invocation of an export or builtin from `before` (`invokeExport`): it enters the
 function, writes a builtin's result into the caller, returns it through a builtin tail call, or
 raises from `before`'s frame and stack (an undefined function, a builtin that raised). -/
@@ -483,8 +489,7 @@ def markCaught (handler : Handler) (saved : Continuation) : Continuation :=
 documentation). -/
 inductive ExtTransition (runtime : Runtime World) (program : Program)
     (before after : State World) : Prop where
-  /-- A row of the active activation that keeps the stack and module (`ssaLocalStep` in
-`Opt/FullPassSound/Scope.lean`). -/
+  /-- A row of the active activation (`Block.isLocal`) that keeps the stack and module. -/
   | localStep {block : Block} {trace : Trace} :
       (program.blocks before.currentModule)[before.frame.point.pc]? = some block →
       Block.isLocal block = true →

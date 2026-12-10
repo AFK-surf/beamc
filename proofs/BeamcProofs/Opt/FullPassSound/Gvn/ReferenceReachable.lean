@@ -109,8 +109,8 @@ theorem reference_related_to_self {core : ssa.SsaProgram} {index : Usize} {f : s
     simp only [takes] at exactMatch
     cases exactMatch
     exact ⟨.next reached (by rw [step, read]; exact takes), ‹_›⟩
-  | blocked reached blocked _ =>
-    exact (Licm.reference_step_unblocked translated reached blocked).elim
+  | blocked _ blocked _ =>
+    exact (Licm.reference_step_unblocked translated blocked).elim
 
 /-- Every prefix of the current activation comes from global reachability,
 including the prefix saved before a resumed call. -/

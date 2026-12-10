@@ -1232,7 +1232,7 @@ private theorem stackSuffix_ext (runtime : Runtime World) (program : Program) (s
       · rw [stackSuffix_prepend]
         exact failed _ _
   cases body with
-  | caughtCall => simp [ssaLocalBlock] at localPoint
+  | caughtCall => simp [ssaLocalBlock, Spec.FullSsa.Block.isLocal] at localPoint
   | primitive op args writes failure =>
     simp only [execExt]
     refine primitive op args writes _ fun process exc => ?_

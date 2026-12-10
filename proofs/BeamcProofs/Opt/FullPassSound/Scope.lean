@@ -42,18 +42,11 @@ theorem scopedStep_next {step : StepFn (State World)} {isLocal : State World →
       rintro ⟨⟨_, rfl⟩, localScope⟩
       exact scope localScope
 
-def ssaLocalBlock : FullSsa.Block → Bool
-  | .control (.callDirect ..) | .control (.reenterLocal ..) | .control (.callWorker ..)
-  | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..)
-  | .control (.ret ..) | .control (.retMany ..) | .ext (.caughtCall ..) => false
-  | _ => true
+/-- The rows that run inside the active activation: the specification's `Block.isLocal`
+(`Spec/FullSsaSteps.lean`). -/
+abbrev ssaLocalBlock (block : FullSsa.Block) : Bool := block.isLocal
 
-/-- `ssaLocalBlock` is the specification's `Block.isLocal` (`Spec/FullSsaSteps.lean`). -/
-theorem ssaLocalBlock_eq_isLocal (block : FullSsa.Block) : ssaLocalBlock block = block.isLocal := by
-  cases block with
-  | prim => rfl
-  | control term => cases term <;> rfl
-  | ext body => cases body <;> rfl
+theorem ssaLocalBlock_eq_isLocal (block : FullSsa.Block) : ssaLocalBlock block = block.isLocal := rfl
 
 def ssaLocalPoint (program : FullSsa.Program) (s : State World) : Bool :=
   ((program.blocks s.currentModule)[s.frame.point.pc]?).any ssaLocalBlock

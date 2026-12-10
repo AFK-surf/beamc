@@ -10,8 +10,7 @@ open BeamcCore.Opt
 (`FullSsa.Steps.ext_step_blocked`), so no machine step suspends. -/
 theorem reference_step_unblocked {core : ssa.SsaProgram} {external : Exports}
     {program : Program} (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some program)
-    {runtime : Runtime World} {before after : State World} {trace : Trace}
-    (_reached : ProgramReachable runtime program before) :
+    {runtime : Runtime World} {before after : State World} {trace : Trace} :
     FullSsa.step runtime program before ≠ .blocked trace after := by
   intro suspended
   obtain ⟨block, read, wait⟩ := FullSsa.Steps.ext_step_blocked suspended

@@ -198,7 +198,7 @@ private theorem omitted_literal_preserves {p : ssa.SsaProgram} {index : Usize} {
     cases instruction <;> try contradiction
     case ConstLiteral =>
       obtain ⟨_, _, rfl⟩ := LowerRtLiteralEntry.linked_literal_translation decoded
-      simp [ssaLocalPoint, loaded, ssaLocalBlock]
+      simp [ssaLocalPoint, loaded, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   obtain ⟨continued, sameMask⟩ := activation.localStep reached
     (empty_reference_handlers before reached).1 localStep
   have registers : forgetRegisters activation.mask next.frame.regs =

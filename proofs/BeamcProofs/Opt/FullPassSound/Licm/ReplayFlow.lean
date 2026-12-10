@@ -220,7 +220,7 @@ theorem LinkedInsertion.replay_flow {p q : ssa.SsaProgram} {fi : Usize}
   have localStep : ssaLocalStep runtime source current = .next [] following := by
     apply scopedStep_next.mpr
     refine ⟨replayed, ?_, rfl, rfl⟩
-    simp [ssaLocalPoint, atOld, ssaLocalBlock]
+    simp [ssaLocalPoint, atOld, ssaLocalBlock, Spec.FullSsa.Block.isLocal]
   let point : SourcePoint round.source :=
     ⟨position.1, chosen.row, chosen.rowAt, position.2.val + 1,
       (List.getElem?_eq_some_iff.mp chosen.operationAt).1⟩
