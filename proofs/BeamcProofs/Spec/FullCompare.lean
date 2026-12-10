@@ -70,6 +70,19 @@ private def compareWithFuel (names : List String) : Nat → FullVal → FullVal 
         thenCompare (compare elems.length elems'.length) fun _ => lex recur elems elems'
       | .bitstring a, .bitstring b => lex (fun a b => some (compare a b)) a.bits b.bits
       | .nil, .nil => some .eq
+      -- OTP 29.1.2 `erts_cmp_compound` (`utils.c:1878-1953`): module, name,
+      -- the exported flag (false first), field count, the keys in definition
+      -- order, then the values in definition order.
+      | .record m n v fields, .record m' n' v' fields' =>
+        let exported : RecordVisibility → Nat
+          | .privateFields => 0
+          | .exportedFields => 1
+        thenCompare (← atoms names m m') fun _ => do
+          thenCompare (← atoms names n n') fun _ =>
+            thenCompare (compare (exported v) (exported v')) fun _ =>
+              thenCompare (compare fields.length fields'.length) fun _ => do
+                thenCompare (← lex (atoms names) (fields.map Prod.fst) (fields'.map Prod.fst))
+                  fun _ => lex recur (fields.map Prod.snd) (fields'.map Prod.snd)
       | _, _ => if lhs.exactEq rhs then some .eq else none
 
 mutual
@@ -77,11 +90,16 @@ mutual
 private def comparisonDepth : FullVal → Nat
   | .cons h t => 1 + max (comparisonDepth h) (comparisonDepth t)
   | .tuple elems => 1 + comparisonDepthList elems
+  | .record _ _ _ fields => 1 + comparisonDepthFields fields
   | _ => 1
 
 private def comparisonDepthList : List FullVal → Nat
   | [] => 0
   | value :: values => max (comparisonDepth value) (comparisonDepthList values)
+
+private def comparisonDepthFields : List (Nat × FullVal) → Nat
+  | [] => 0
+  | (_, value) :: fields => max (comparisonDepth value) (comparisonDepthFields fields)
 
 end
 
@@ -90,5 +108,15 @@ Unrepresented order metadata, such as the creation data for distinct funs,
 leaves the comparison undefined. -/
 def compareTerm (names : List String) (lhs rhs : FullVal) : Option Ordering :=
   compareWithFuel names (comparisonDepth lhs) lhs rhs
+
+/-- Two records that differ only in the exported flag are distinct, and the
+private one orders first (OTP 29.1.2 `utils.c:1181`, `utils.c:1878-1953`). -/
+theorem record_exported_flag_distinguishes :
+    (FullVal.record 0 1 .privateFields []).exactEq (.record 0 1 .exportedFields []) = false ∧
+    compareTerm ["m", "r"] (.record 0 1 .privateFields []) (.record 0 1 .exportedFields []) =
+      some .lt := by
+  constructor
+  · unfold FullVal.exactEq; rfl
+  · first | rfl | decide
 
 end BeamcProofs.Spec.FullVal

@@ -172,8 +172,10 @@ def exactEq : FullVal → FullVal → Bool
   | .bitstring a, .bitstring b => a == b
   | .map vs, .map ws => vs.length == ws.length && equalBindings vs ws
   | .fn f vs, .fn g ws => f == g && exactEqList vs ws
-  | .record m n _ vs, .record m' n' _ ws =>
-    m == m' && n == n' && equalFields vs ws
+  -- OTP 29.1.2 compares the whole record definition (`utils.c:1181`), so the
+  -- exported flag takes part in `=:=`.
+  | .record m n v vs, .record m' n' v' ws =>
+    m == m' && n == n' && v == v' && equalFields vs ws
   | .pid a, .pid b | .port a, .port b | .ref a, .ref b => a == b
   | .matchCtx a, .matchCtx b => a == b
   | .rawStacktrace c t, .rawStacktrace d u => decide (c = d) && exactEq t u
