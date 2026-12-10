@@ -74,9 +74,10 @@ theorem RefinesVal.mono {m m' : Mem} (sub : ∀ a x, m a = some x → m' a = som
   | _, _, .pid h => .pid h
   | _, _, .cons al lt hh ht rh rt =>
     .cons al lt (sub _ _ hh) (sub _ _ ht) (RefinesVal.mono sub rh) (RefinesVal.mono sub rt)
-  | _, _, .tuple al lt hd es => .tuple al lt (sub _ _ hd) (RefinesElems.mono sub es)
+  | _, _, .tuple al lt ln hd es => .tuple al lt ln (sub _ _ hd) (RefinesElems.mono sub es)
   | _, _, .float al lt hd hb => .float al lt (sub _ _ hd) (sub _ _ hb)
-  | _, _, .bignum al lt nf hd ls lv => .bignum al lt nf (sub _ _ hd) (RefinesLimbs.mono sub ls) lv
+  | _, _, .bignum al lt nf ln hd ls lv =>
+    .bignum al lt nf ln (sub _ _ hd) (RefinesLimbs.mono sub ls) lv
 
 theorem RefinesElems.mono {m m' : Mem} (sub : ∀ a x, m a = some x → m' a = some x) :
     ∀ {a : Nat} {es : List Val}, RefinesElems m a es → RefinesElems m' a es
