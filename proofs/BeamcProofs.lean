@@ -181,6 +181,7 @@ import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.EndToEnd.OptimizerStatic
 import BeamcProofs.Sim.EndToEnd.CompilerStatic
 import BeamcProofs.Top
+import BeamcProofs.Top.LoaderShape
 import BeamcProofs.Top.OptimizerRoute
 import BeamcProofs.Top.Witness
 import BeamcProofs.Top.Resumable
