@@ -89,16 +89,105 @@ theorem rawFailure_eq (i : ssa.SsaInstr) :
 
 /-! ## Primitives -/
 
+def extCmp : ssa.CmpOp → ExtCmp
+  | .EqExact => .eqExact
+  | .NeExact => .neExact
+  | .Eq => .eq
+  | .Ne => .ne
+  | .Lt => .lt
+  | .Ge => .ge
+
+/-- Integer, float and binary descriptors read a value and a size. String
+descriptors carry their bytes in the table. The length must fit the
+serialized u32, and the bits must be a multiple of the runtime's normalized
+unit. -/
+def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
+  match segment.kind, segment.flags.val with
+  | .Integer, 0 | .Integer, 4 => some (.integer (.fromOperand segment.unit.val) .big)
+  | .Integer, 2 | .Integer, 6 => some (.integer (.fromOperand segment.unit.val) .little)
+  | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
+  | .Append, _ | .PrivateAppend, _ => some (.bits (.wholeFromOperand segment.unit.val))
+  | .Float, 0 => some (.float (.fromOperand segment.unit.val) .big)
+  | .Float, 2 => some (.float (.fromOperand segment.unit.val) .little)
+  | .String, _ =>
+    if segment.bytes.val.length < 2 ^ 32 ∧
+        (segment.bytes.val.length * 8) % max 1 segment.unit.val = 0 then
+      some (.string (segment.bytes.val.map fun byte => UInt8.ofNat byte.val))
+    else none
+  | _, _ => none
+
+def utfBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
+  match segment.kind, segment.flags.val with
+  | .Utf8, _ => some .utf8
+  | .Utf16, 0 => some (.utf16 .big)
+  | .Utf16, 2 => some (.utf16 .little)
+  | .Utf32, 0 => some (.utf32 .big)
+  | .Utf32, 2 => some (.utf32 .little)
+  | _, _ => none
+
+/-- The primitive table reads a value and a size for each non-string
+descriptor. A UTF descriptor drops its size. -/
+def createBinWithUtf {α : Type} : List ssa.BsSegment → List α → Option (List BinSegment × List α)
+  | [], [] => some ([], [])
+  | [], _ :: _ => none
+  | segment :: tail, args => do
+    let (op, kept, remaining) ←
+      match segment.kind, args with
+      | .String, _ => (createBinSegment segment).map fun op => (op, [], args)
+      | _, value :: size :: rest =>
+        match utfBinSegment segment with
+        | some op => some (op, [value], rest)
+        | none => (createBinSegment segment).map fun op => (op, [value, size], rest)
+      | _, _ => none
+    let (suffix, operands) ← createBinWithUtf tail remaining
+    return (op :: suffix, kept ++ operands)
+
+def getInteger (unit flags : U32) : Option ExtPrim :=
+  match flags.val with
+  | 0 => some (.reference (.bsGetInteger unit.val .big false))
+  | 2 => some (.reference (.bsGetInteger unit.val .little false))
+  | 4 => some (.reference (.bsGetInteger unit.val .big true))
+  | 6 => some (.reference (.bsGetInteger unit.val .little true))
+  | _ => none
+
 /-- The production primitives with a `FullSsa` meaning (`LiftSsaExt.prim`). -/
-def primExt (_names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
+def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
   match prim op with
   | some old => some (.reference old)
   | none =>
     match op with
+    | .Cmp kind => some (.comparison names (extCmp kind))
+    | .TypeTest .Atom => some .isAtom
+    | .TypeTest .Tuple => some .isTuple
+    | .TypeTest .Map => some .isMap
+    | .TypeTest .NonEmptyList => some .isCons
+    | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
+    | .BsGet .Integer unit flags => getInteger unit flags
+    | .BsGet .Binary unit flags =>
+      if flags.val = 0 then some (.reference (.bsGetBinary unit.val)) else none
+    | .BsSkip .Integer unit flags =>
+      if flags.val = 0 then some (.bsSkipInteger unit.val) else none
+    | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
+    -- The unit test reads a live match context. A zero lower bound tests
+    -- only divisibility and returns the unboxed flag used by the branch.
+    | .BsTestUnit unit => some (.reference (.bsEnsureAtLeast 0 unit.val false))
+    | .BsCreateBin _ segments =>
+      (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
     | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
+
+/-- A primitive with the operands `FullSsa` expects. A UTF construction drops
+the sizes of its UTF segments (`LiftSsaExt.primitiveWithOperands`). -/
+def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List Operand) :
+    Option (ExtPrim × List Operand) :=
+  match primExt names op with
+  | some translated => some (translated, args)
+  | none => do
+    let .BsCreateBin _ descriptors := op | none
+    let (segments, operands) ← createBinWithUtf descriptors.val args
+    return (ExtPrim.reference (.bsCreateBin segments), operands)
 
 /-- Lower an uncaught primitive row the way `LiftVertical.lowerBlock` does. A
 row with a reference form uses it, and any other row becomes `.ext`. -/
@@ -144,9 +233,11 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
         | .GetException, [], none => some (.ext (.landing .tryHandler writes))
         | .CatchValue, [], none => some (.ext (.landing .catchHandler writes))
         | _, _, _ => do
-          let translated ← primExt names op
+          let (translated, operands) ← primitiveWithOperands names op (args.val.map (operand entry))
           let failure ← continuation f base fail
-          return primitiveBlock f base translated (args.val.map (operand entry)) writes fail failure
+          return primitiveBlock f base translated operands writes fail failure
+      | .MakeCons dst head tail =>
+        some (.ext (.primitive .makeCons [operand entry head, operand entry tail] [slot entry dst] none))
       | .RecvPeek msg flag =>
         match f.val_types.val[msg.val]?, f.val_types.val[flag.val]? with
         | some .Term, some .Bool => some (.ext (.recvPeek (slot entry msg) (slot entry flag)))

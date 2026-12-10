@@ -149,10 +149,12 @@ theorem instrExt_ext_targets {names : List String} {f : ssa.SsaFunction} {base p
         split at h
         · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
         · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
-        · obtain ⟨translated, _, h⟩ := Option.bind_eq_some_iff.mp h
+        · obtain ⟨⟨translated, operands⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
+          dsimp only at h
           obtain ⟨failure, hfail, h⟩ := Option.bind_eq_some_iff.mp h
           exact primitiveBlock_ext_targets
             (fun t ht => continuation_in_func hfail ht) (Option.some.inj h)
+      · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
       · split at h
         · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
         · cases h
@@ -303,7 +305,7 @@ theorem instrExt_raise_caught {names : List String} {f : ssa.SsaFunction} {base 
     instrExt names f base entry (.Prim dsts (.Raise tag) args (some e)) link resume =
       some (.ext (.caughtPrimitive (.raise cls) (args.val.map (operand entry))
         (dsts.val.map (slot entry)) handler)) := by
-  simp [instrExt, callEdge, instr, prim, primExt, decoded, CoreToFullSsa.Internal.continuation,
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands, decoded, CoreToFullSsa.Internal.continuation,
     found, empty, primitiveBlock, target]
 
 /-- A fixed-class raise without a failure edge throws. -/
@@ -313,7 +315,7 @@ theorem instrExt_raise_uncaught {names : List String} {f : ssa.SsaFunction} {bas
     (decoded : exceptionClass tag = some cls) (one : args.val = [reason]) :
     instrExt names f base entry (.Prim dsts (.Raise tag) args none) link resume =
       some (.control (.throwException cls (operand entry reason) (.constant .nil))) := by
-  simp [instrExt, callEdge, instr, prim, primExt, decoded, CoreToFullSsa.Internal.continuation,
+  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands, decoded, CoreToFullSsa.Internal.continuation,
     primitiveBlock, lowerPrimitive, one]
 
 /-- A caught raise enters its handler with the raised exception pending. -/
