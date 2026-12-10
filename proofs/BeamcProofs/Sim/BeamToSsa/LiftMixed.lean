@@ -330,10 +330,10 @@ theorem linked_edge_bindings {f : ssa.SsaFunction} {base : Nat} {entry : List ss
 private theorem arithmetic_outcome (runtime : Runtime World) (caller : Nat)
     (process : Process World) (kind : ssa.lift.ArithmeticOp) (lhs rhs : FullVal) :
     (LiftControl.arithmeticPrim kind).eval runtime caller process [lhs, rhs] =
-      match lhs, rhs with
-      | .int x, .int y => .values [LiftControl.arithmeticValue x y kind] process []
-      | _, _ => .failed ⟨.error, .atom atomBadarith, .nil⟩ process [] := by
-  cases kind <;> cases lhs <;> first | rfl | cases rhs <;> rfl
+      match LiftControl.arithmeticResult kind lhs rhs with
+      | some value => .values [value] process []
+      | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process [] := by
+  cases kind <;> rfl
 
 private theorem nil_prepend (step : TracedStep (State World)) : TracedStep.prepend [] step = step := by
   cases step <;> rfl
@@ -353,24 +353,24 @@ theorem arithmetic_steps (runtime : Runtime World) (source : LiftGuard.SourcePro
       (.prim ⟨LiftControl.arithmeticPrim kind, operands, [targetDst], none⟩)))
     (sourceRead : src.mapM (FullBeam.Src.read before.frame.regs) = some [lhs, rhs])
     (targetRead : operands.mapM (FullSsa.Operand.read target.frame.regs) = some [lhs, rhs]) :
-    match lhs, rhs with
-    | .int x, .int y =>
-      let value := LiftControl.arithmeticValue x y kind
+    match LiftControl.arithmeticResult kind lhs rhs with
+    | some value =>
       LiftGuard.sourceStep runtime source before =
         .next [] (before.advance.withRegs (before.frame.regs.write sourceDst value)) ∧
       LiftSsaExt.step runtime program target =
         .next [] (target.advance.withRegs (target.frame.regs.write targetDst value))
-    | _, _ =>
+    | none =>
       let exception : Exception := ⟨.error, .atom atomBadarith, .nil⟩
       LiftGuard.sourceStep runtime source before = before.raise exception ∧
       LiftSsaExt.step runtime program target = target.raise exception := by
   have beamStep := LiftGuard.source_fetch_reference runtime source before sourceAt
   simp only [beamStep, FullBeam.exec, sourceRead, LiftSsaExt.step_of_fetch runtime program target targetAt, LiftSsaExt.exec,
     FullSsa.exec, FullSsa.execPrim, targetRead, arithmetic_outcome]
-  cases lhs <;> first
-    | solve | constructor <;> simp [nil_prepend]
-    | cases rhs <;> constructor <;> simp [nil_prepend, RegFile.writeMany,
-        FullSsa.bindResults, State.advance, State.atPc, State.withRegs]
+  cases LiftControl.arithmeticResult kind lhs rhs with
+  | none => constructor <;> simp [nil_prepend]
+  | some value =>
+    constructor <;> simp [nil_prepend, RegFile.writeMany,
+      FullSsa.bindResults, State.advance, State.atPc, State.withRegs]
 
 private theorem unwind_unhandled (process : Process World) (exception : Exception)
     (frame : Frame) (stack : List Continuation) (unhandled : frame.handlers = [])
@@ -397,7 +397,7 @@ theorem unhandled_badarith (runtime : Runtime World) (source : LiftGuard.SourceP
       (.prim ⟨LiftControl.arithmeticPrim kind, operands, [targetDst], none⟩)))
     (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some [lhs, rhs])
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some [lhs, rhs])
-    (nonInteger : ∀ x y, lhs ≠ .int x ∨ rhs ≠ .int y)
+    (fails : LiftControl.arithmeticResult kind lhs rhs = none)
     (noSourceHandler : s.frame.handlers = []) (noTargetHandler : t.frame.handlers = [])
     (noSourceSaved : ∀ caller ∈ s.stack, caller.frame.handlers = [] ∧ caller.callHandler = none)
     (noTargetSaved : ∀ caller ∈ t.stack, caller.frame.handlers = [] ∧ caller.callHandler = none) :
@@ -413,13 +413,8 @@ theorem unhandled_badarith (runtime : Runtime World) (source : LiftGuard.SourceP
       LiftSsaExt.step runtime program t = .done [.evExit exception] (.exited exception) :=
     ⟨failure.1.trans (unwind_unhandled _ _ _ _ noSourceHandler noSourceSaved),
       failure.2.trans (unwind_unhandled _ _ _ _ noTargetHandler noTargetSaved)⟩
-  cases lhs <;> first
-  | exact finish step
-  | rename_i x
-    cases rhs <;> first
-    | exact finish step
-    | rename_i y
-      exact False.elim ((nonInteger x y).elim (· rfl) (· rfl))
+  simp only [fails] at step
+  exact finish step
 
 /-- Match the source guard's pass or fail transition with the real boolean
 slot and the compiled parameter transfer. Backward branches may charge
@@ -2328,8 +2323,10 @@ theorem matched_integer_arithmetic (runtime : Runtime World) {core : ssa.SsaProg
       ObservedSteps core runtime source program s t [] [] s' t' ∧
       LiftSsaExt.step runtime program t = .next [] t' ∧
       StatesAgree core program s' t' := by
-  obtain ⟨beamRun, ssaRun⟩ := arithmetic_steps runtime source program s t kind src operands
+  have steps := arithmetic_steps runtime source program s t kind src operands
     sourceDst targetDst (.int lhs) (.int rhs) sourceAt targetAt sourceRead targetRead
+  simp only [LiftControl.arithmeticResult_int] at steps
+  obtain ⟨beamRun, ssaRun⟩ := steps
   exact ⟨beamRun, ObservedSteps.pair_step beamRun ssaRun rfl, ssaRun, .inl active, agreement.saved, agreement.process⟩
 
 /-- Register-only instructions consume one bytecode position and preserve

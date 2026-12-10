@@ -461,12 +461,6 @@ private def updateTuple : List FullVal → List Nat → List FullVal → Option 
     if i < fields.length then updateTuple (fields.set i value) indices values else none
   | _, _, _ => none
 
-private def arithmetic (f : Int → Int → Int) (process : Process World) :
-    List FullVal → PrimOutcome World
-  | [.int a, .int b] => .values [.int (f a b)] process
-  | [_, _] => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
-  | _ => .malformed
-
 private def divRem (rem raw : Bool) (process : Process World) : List FullVal → PrimOutcome World
   | [.int lhs, .int rhs] =>
     if raw then .malformed
@@ -491,12 +485,86 @@ ties to even. Bignums use `big_to_double` (`erts/emulator/beam/big.c:2412`),
 which rounds the exact integer once to nearest, ties to even, and fails when
 the magnitude is at least 2^1024 or rounds up to 2^1024. A failure raises
 `badarith`. -/
-private def integerFloatBits (value : Int) : Option UInt64 :=
+def integerFloatBits (value : Int) : Option UInt64 :=
   if fixMin ≤ value ∧ value ≤ fixMax then
     some (UInt64.ofNat (Sim.F64.ofSigned (BitVec.ofInt 64 value)).toNat)
   else
     let bits := Sim.F64.rounded (Rat.ofInt value) false
     if Sim.F64.exponent bits < 2047 then some (UInt64.ofNat bits.toNat) else none
+
+/-- The double that a number operand of mixed arithmetic converts to. -/
+def numberDouble : FullVal → Option (Option UInt64)
+  | .floatBits bits => some (some bits)
+  | .int value => some (integerFloatBits value)
+  | _ => none
+
+/-- OTP 29.1.2 `erts_mixed_plus`, `erts_mixed_minus` and `erts_mixed_times`
+(`erts/emulator/beam/erl_arith.c:358` and following): two integers give an
+integer; when either operand is a float, an integer operand converts as
+`(double) signed_val` or `big_to_double` (failing with `badarith`), the
+operation rounds to nearest even, and a non-finite result is `badarith`.
+Any other operand is `badarith`. -/
+/-- The float branch of mixed arithmetic: both operands convert to doubles. -/
+def mixedFloat (op : FloatOp) (a b : FullVal) : Option FullVal :=
+  match numberDouble a, numberDouble b with
+  | some (some x), some (some y) =>
+    let r := Sim.F64.binWord op.bin (BitVec.ofNat 64 x.toNat) (BitVec.ofNat 64 y.toNat)
+    if Sim.F64.exponent r < 2047 then some (.floatBits (UInt64.ofNat r.toNat)) else none
+  | _, _ => none
+
+def mixedArithmetic (op : FloatOp) (f : Int → Int → Int) : FullVal → FullVal → Option FullVal
+  | .int a, .int b => some (.int (f a b))
+  | a, b => mixedFloat op a b
+
+theorem mixedArithmetic_float {op : FloatOp} {f : Int → Int → Int} {a b : FullVal}
+    (notInts : ¬ ∃ x y, a = .int x ∧ b = .int y) : mixedArithmetic op f a b = mixedFloat op a b := by
+  unfold mixedArithmetic
+  split
+  · exact absurd ⟨_, _, rfl, rfl⟩ notInts
+  · rfl
+
+theorem mixedFloat_comm {op : FloatOp} (commutative : op = .add ∨ op = .mul) (a b : FullVal) :
+    mixedFloat op a b = mixedFloat op b a := by
+  unfold mixedFloat
+  cases numberDouble a with
+  | none => cases numberDouble b <;> rfl
+  | some x =>
+    cases x with
+    | none => cases numberDouble b with
+      | none => rfl
+      | some y => cases y <;> rfl
+    | some x =>
+      cases numberDouble b with
+      | none => rfl
+      | some y =>
+        cases y with
+        | none => rfl
+        | some y =>
+          have swap : Sim.F64.binWord op.bin (BitVec.ofNat 64 x.toNat) (BitVec.ofNat 64 y.toNat) =
+              Sim.F64.binWord op.bin (BitVec.ofNat 64 y.toNat) (BitVec.ofNat 64 x.toNat) := by
+            rcases commutative with rfl | rfl
+            · exact Sim.F64.binWord_add_comm _ _
+            · exact Sim.F64.binWord_mul_comm _ _
+          simp only [swap]
+
+theorem mixedArithmetic_comm {op : FloatOp} {f : Int → Int → Int}
+    (fComm : ∀ x y, f x y = f y x) (commutative : op = .add ∨ op = .mul) (a b : FullVal) :
+    mixedArithmetic op f a b = mixedArithmetic op f b a := by
+  by_cases ints : ∃ x y, a = .int x ∧ b = .int y
+  · obtain ⟨x, y, rfl, rfl⟩ := ints
+    simp only [mixedArithmetic, fComm x y]
+  · have swapped : ¬ ∃ x y, b = .int x ∧ a = .int y :=
+      fun ⟨x, y, hb, ha⟩ => ints ⟨y, x, ha, hb⟩
+    rw [mixedArithmetic_float ints, mixedArithmetic_float swapped]
+    exact mixedFloat_comm commutative a b
+
+private def arithmetic (op : FloatOp) (f : Int → Int → Int) (process : Process World) :
+    List FullVal → PrimOutcome World
+  | [a, b] =>
+    match mixedArithmetic op f a b with
+    | some value => .values [value] process
+    | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+  | _ => .malformed
 
 /-- OTP 29.1.2 `FLOAT_OP` (`erts/emulator/beam/emu/float_instrs.tab`) and
 the JIT `emit_float_instr` + `check_float_error`
@@ -668,9 +736,9 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     Prim → List FullVal → PrimOutcome World
   | .move, [value] => .values [value] process
   | .discard, [_] => .values [] process
-  | .add, args => arithmetic (· + ·) process args
-  | .sub, args => arithmetic (· - ·) process args
-  | .mul, args => arithmetic (· * ·) process args
+  | .add, args => arithmetic .add (· + ·) process args
+  | .sub, args => arithmetic .sub (· - ·) process args
+  | .mul, args => arithmetic .mul (· * ·) process args
   | .intDiv raw, args => divRem false raw process args
   | .intRem raw, args => divRem true raw process args
   | .makeTuple, args => .values [.tuple args] process
@@ -1027,11 +1095,13 @@ private def PrimOutcome.withProcess (process : Process World) :
   | .failed exception _ trace => .failed exception process trace
   | .malformed => .malformed
 
-private theorem arithmetic_withProcess (f : Int → Int → Int)
+private theorem arithmetic_withProcess (op : FloatOp) (f : Int → Int → Int)
     (before after : Process World) (args : List FullVal) :
-    (arithmetic f before args).withProcess after = arithmetic f after args := by
+    (arithmetic op f before args).withProcess after = arithmetic op f after args := by
   unfold arithmetic
-  split <;> rfl
+  split
+  · split <;> rfl
+  · rfl
 
 private theorem divRem_withProcess (rem raw : Bool)
     (before after : Process World) (args : List FullVal) :
@@ -1047,15 +1117,40 @@ private theorem Prim.eval_numbered_withProcess (op : Prim) (eligible : op.valueN
     (runtime : Runtime World) (caller : Nat) (before after : Process World) (args : List FullVal) :
     (op.eval runtime caller before args).withProcess after = op.eval runtime caller after args := by
   cases op <;> simp only [Prim.valueNumberable, Bool.false_eq_true] at eligible
-  case add => exact arithmetic_withProcess _ before after args
-  case sub => exact arithmetic_withProcess _ before after args
-  case mul => exact arithmetic_withProcess _ before after args
+  case add => exact arithmetic_withProcess _ _ before after args
+  case sub => exact arithmetic_withProcess _ _ before after args
+  case mul => exact arithmetic_withProcess _ _ before after args
   case intDiv => exact divRem_withProcess _ _ before after args
   case intRem => exact divRem_withProcess _ _ before after args
   all_goals simp only [Prim.eval, evalIndependent]
   all_goals
     split
     all_goals first | contradiction | rfl | (split <;> rfl)
+
+/-- `erlang:'+'/2` either returns one value or raises `badarith`, and the
+outcome depends only on the operands. -/
+theorem Prim.eval_add_cases (a b : FullVal) :
+    (∃ r, ∀ {World : Type} (runtime : Runtime World) (caller : Nat) (p : Process World),
+      Prim.eval runtime caller p .add [a, b] = .values [r] p []) ∨
+    (∀ {World : Type} (runtime : Runtime World) (caller : Nat) (p : Process World),
+      Prim.eval runtime caller p .add [a, b] = .failed ⟨.error, .atom atomBadarith, .nil⟩ p []) := by
+  cases h : mixedArithmetic .add (· + ·) a b with
+  | some r =>
+    exact .inl ⟨r, fun runtime caller p => by simp only [Prim.eval, evalIndependent, arithmetic, h]⟩
+  | none =>
+    exact .inr fun runtime caller p => by simp only [Prim.eval, evalIndependent, arithmetic, h]
+
+theorem Prim.eval_add_swap (runtime : Runtime World) (caller : Nat) (p : Process World)
+    (a b : FullVal) : Prim.eval runtime caller p .add [a, b] = Prim.eval runtime caller p .add [b, a] := by
+  have swap := mixedArithmetic_comm (op := .add) (f := (· + ·)) Int.add_comm (.inl rfl) a b
+  simp only [Prim.eval, evalIndependent, arithmetic]
+  rw [swap]
+
+theorem Prim.eval_mul_swap (runtime : Runtime World) (caller : Nat) (p : Process World)
+    (a b : FullVal) : Prim.eval runtime caller p .mul [a, b] = Prim.eval runtime caller p .mul [b, a] := by
+  have swap := mixedArithmetic_comm (op := .mul) (f := (· * ·)) Int.mul_comm (.inr rfl) a b
+  simp only [Prim.eval, evalIndependent, arithmetic]
+  rw [swap]
 
 /-- A successful numbered expression can be replayed after unrelated
 process activity, because its result depends only on its operands. -/
@@ -1082,10 +1177,13 @@ private theorem consume_heap_mono (proc : Process World) (ref : FullVal)
     · simp [outcomeHeapMono]
   · simp [outcomeHeapMono]
 
-private theorem arithmetic_heap_mono (f : Int → Int → Int) (proc : Process World) (args : List FullVal) :
-    outcomeHeapMono proc.heap.size (arithmetic f proc args) := by
+private theorem arithmetic_heap_mono (op : FloatOp) (f : Int → Int → Int) (proc : Process World)
+    (args : List FullVal) :
+    outcomeHeapMono proc.heap.size (arithmetic op f proc args) := by
   unfold arithmetic
-  split <;> simp [outcomeHeapMono]
+  split
+  · split <;> simp [outcomeHeapMono]
+  · simp [outcomeHeapMono]
 
 private theorem divRem_heap_mono (isRem raw : Bool) (proc : Process World) (args : List FullVal) :
     outcomeHeapMono proc.heap.size (divRem isRem raw proc args) := by
@@ -1154,7 +1252,7 @@ private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (pro
     | exact Nat.le_refl _
     | trivial
     | exact consume_heap_mono proc _ _ _
-    | exact arithmetic_heap_mono _ proc _
+    | exact arithmetic_heap_mono _ _ proc _
     | exact divRem_heap_mono _ _ proc _
     | exact mapGetMany_heap_mono _ proc _
     | exact mapPutMany_heap_mono _ proc _ _

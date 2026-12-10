@@ -922,11 +922,9 @@ private theorem boxed_swap (runtime : Runtime World) (modAtom : Nat) (process : 
     Prim.eval runtime modAtom process .add [left, right] =
       Prim.eval runtime modAtom process .add [right, left] ∧
     Prim.eval runtime modAtom process .mul [left, right] =
-      Prim.eval runtime modAtom process .mul [right, left] := by
-  cases left <;> cases right
-  all_goals first
-    | exact boxed_add_mul_operand_order runtime modAtom process _ _
-    | exact ⟨rfl, rfl⟩
+      Prim.eval runtime modAtom process .mul [right, left] :=
+  ⟨Prim.eval_add_swap runtime modAtom process left right,
+    Prim.eval_mul_swap runtime modAtom process left right⟩
 
 private theorem checked_swap (runtime : Runtime World) (modAtom : Nat) (process : Process World)
     (op : I64Op) (left right : FullVal) (commutative : op = .add ∨ op = .mul) :

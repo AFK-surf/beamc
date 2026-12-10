@@ -31,7 +31,7 @@ theorem raises_badarith (stage : Stage) (value : FullVal) (extra : Nat) :
     sourceStep runtime raw (sourceState value extra 7) = (sourceState value extra 7).raise badarith ∧
     LiftSsaExt.step runtime stage.code (ssaFault stage value extra) = (ssaFault stage value extra).raise badarith :=
   arithmetic_raise (op := .Add) (source_arithmetic value extra) (target_arithmetic stage value extra)
-    rfl (target_read stage value extra) (fun _ _ => .inl (by intro impossible; cases impossible))
+    rfl (target_read stage value extra) rfl
 
 theorem target_unwinds (stage : Stage) (value : FullVal) (extra : Nat) :
     LiftSsaExt.step runtime stage.code (ssaFault stage value extra) = .next [] (ssaCaught stage value extra) :=

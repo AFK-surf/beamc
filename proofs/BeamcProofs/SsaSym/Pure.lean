@@ -45,60 +45,33 @@ private theorem eval_pure_add (runtime : Runtime World) (caller : Nat)
     Prim.eval runtime caller process .add args = (pureEval .add args).at process := by
   simp only [Prim.eval]
   unfold_full_prim evalIndependent
-  (try unfold_full_prim arithmetic)
-  (try unfold_full_prim divRem)
+  unfold_full_prim arithmetic
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
   all_goals (try rfl)
-  all_goals (cases a <;> (try rfl))
-  all_goals (try (cases b <;> (try rfl)))
-  all_goals
-    first
-    | rfl
-    | (dsimp only [pureEval, pureArith, pureDivRem, PureOutcome.at, badarithExc]
-       first
-       | rfl
-       | (split_ifs <;> rfl)
-       | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
+  dsimp only [pureEval, pureArith]
+  cases mixedArithmetic .add _ a b <;> rfl
 
 private theorem eval_pure_sub (runtime : Runtime World) (caller : Nat)
     (process : Process World) (args : List FullVal) :
     Prim.eval runtime caller process .sub args = (pureEval .sub args).at process := by
   simp only [Prim.eval]
   unfold_full_prim evalIndependent
-  (try unfold_full_prim arithmetic)
-  (try unfold_full_prim divRem)
+  unfold_full_prim arithmetic
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
   all_goals (try rfl)
-  all_goals (cases a <;> (try rfl))
-  all_goals (try (cases b <;> (try rfl)))
-  all_goals
-    first
-    | rfl
-    | (dsimp only [pureEval, pureArith, pureDivRem, PureOutcome.at, badarithExc]
-       first
-       | rfl
-       | (split_ifs <;> rfl)
-       | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
+  dsimp only [pureEval, pureArith]
+  cases mixedArithmetic .sub _ a b <;> rfl
 
 private theorem eval_pure_mul (runtime : Runtime World) (caller : Nat)
     (process : Process World) (args : List FullVal) :
     Prim.eval runtime caller process .mul args = (pureEval .mul args).at process := by
   simp only [Prim.eval]
   unfold_full_prim evalIndependent
-  (try unfold_full_prim arithmetic)
-  (try unfold_full_prim divRem)
+  unfold_full_prim arithmetic
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
   all_goals (try rfl)
-  all_goals (cases a <;> (try rfl))
-  all_goals (try (cases b <;> (try rfl)))
-  all_goals
-    first
-    | rfl
-    | (dsimp only [pureEval, pureArith, pureDivRem, PureOutcome.at, badarithExc]
-       first
-       | rfl
-       | (split_ifs <;> rfl)
-       | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
+  dsimp only [pureEval, pureArith]
+  cases mixedArithmetic .mul _ a b <;> rfl
 
 set_option maxHeartbeats 1000000 in
 private theorem eval_pure_intDiv (raw : Bool) (runtime : Runtime World) (caller : Nat)

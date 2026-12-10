@@ -137,6 +137,17 @@ def arithmeticValue (lhs rhs : Int) : ssa.lift.ArithmeticOp → FullVal
   | .Sub => .int (lhs - rhs)
   | .Mul => .int (lhs * rhs)
 
+/-- The result of `erlang:'+'`, `'-'` or `'*'` on any operands
+(`Spec.mixedArithmetic`); `none` raises `badarith`. -/
+def arithmeticResult : ssa.lift.ArithmeticOp → FullVal → FullVal → Option FullVal
+  | .Add => mixedArithmetic .add (· + ·)
+  | .Sub => mixedArithmetic .sub (· - ·)
+  | .Mul => mixedArithmetic .mul (· * ·)
+
+theorem arithmeticResult_int (kind : ssa.lift.ArithmeticOp) (lhs rhs : Int) :
+    arithmeticResult kind (.int lhs) (.int rhs) = some (arithmeticValue lhs rhs kind) := by
+  cases kind <;> rfl
+
 theorem lift_arithmetic (runtime : Runtime World)
     (beam : FullBeam.Program) (ssap : FullSsa.Program) (source target : State World)
     (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (link : CoreToFullSsa.Link)
