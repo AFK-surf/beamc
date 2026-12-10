@@ -2339,6 +2339,23 @@ pub fn make_refc_binary<A: TermAlloc + ?Sized>(
     Eterm::make_boxed(p)
 }
 
+/// [`make_refc_binary`] for a binary `byte_size` bytes long whose allocator is charged only
+/// `charged_bytes` of it (an in-place append charges the bytes it adds). The ProcBin is
+/// registered at `charged_bytes`, then given its real size. That relies on every allocator
+/// reading the size word either inside `track_offheap` (a process charges it there) or only
+/// after this returns (a fragment is charged when a process absorbs it, for the full size).
+pub(crate) fn make_refc_binary_charged<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    rc: *mut RcBinary,
+    byte_size: usize,
+    charged_bytes: usize,
+) -> Eterm {
+    let binary = make_refc_binary(a, rc, charged_bytes);
+    // SAFETY: `binary` is the ProcBin just built, its size word right after the header.
+    unsafe { *binary.boxed_ptr().add(1) = byte_size as u64 };
+    binary
+}
+
 /// Builds a tuple and its referenced ProcBin in a single allocation. Registering the
 /// binary can tighten a process's heap limit, so both objects must be reserved first.
 pub(crate) fn make_refc_binary_pair<A: TermAlloc + ?Sized>(
