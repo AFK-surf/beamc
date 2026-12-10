@@ -14,6 +14,10 @@ structure Context where
   modAtom : Nat
   literals : List (Option FullVal)
   offsets : Array Nat
+  /-- The exported native record declarations of the whole linked program by
+  module and name, when the projection sees every module; `none` when a
+  single module is decoded on its own. -/
+  records : Option (Nat → Nat → Option RecordLayout) := none
 
 def Context.src (ctx : Context) := source ctx.link ctx.module ctx.literals
 
@@ -217,14 +221,8 @@ private def lowerBits (ctx : Context) (op : Nat) (args : List BeamArg) : Option 
     return .exec (.bsCreateBin segments) args [← register dst] (← ctx.failTarget fail)
   | _, _ => none
 
-def Context.recordLayout (ctx : Context) (arg : BeamArg) : Option RecordLayout := do
-  let nameAtom ← match arg with
-    | .Atom i =>
-      if ctx.module.atoms.val[i.val]? = some "_" then none else ctx.atom arg
-    | .LiteralRef i => do
-      let .tuple [.atom owner, .atom recordAtom] ← ctx.literals[i.val]?.join | none
-      if owner = ctx.modAtom then some recordAtom else none
-    | _ => none
+/-- The declaration of a record of this module from its `Recs` chunk. -/
+def Context.layoutNamed (ctx : Context) (nameAtom : Nat) : Option RecordLayout := do
   let record ← ctx.module.records.val.find? fun r =>
     atomId ctx.link ctx.module r.name_atom.val == some nameAtom
   let defaults ← (record.field_atoms.val.zip record.field_defaults.val).mapM
@@ -237,6 +235,26 @@ def Context.recordLayout (ctx : Context) (arg : BeamArg) : Option RecordLayout :
       return (field, value)
   return ⟨ctx.modAtom, nameAtom, if record.exported then .exportedFields else .privateFields,
     defaults⟩
+
+/-- A local creation names a record of this module by atom
+(`gen.create_local_record`, OTP 29.1.2 `generators.tab:255`); the exported
+flag is not checked. -/
+def Context.recordLayout (ctx : Context) (arg : BeamArg) : Option RecordLayout := do
+  let nameAtom ← match arg with
+    | .Atom i =>
+      if ctx.module.atoms.val[i.val]? = some "_" then none else ctx.atom arg
+    | _ => none
+  ctx.layoutNamed nameAtom
+
+/-- The declaration that a `{M, N}` creation id resolves to: `some none`
+raises `{badrecord, {M, N}}` (undeclared or not exported,
+`erl_create_native_record`, `erl_record.c:344`); `none` when another
+module's declarations are not visible to this projection. -/
+def Context.externalLayout (ctx : Context) (modAtom nameAtom : Nat) :
+    Option (Option RecordLayout) :=
+  let exported := fun (layout : RecordLayout) => layout.visibility == .exportedFields
+  if modAtom = ctx.modAtom then some ((ctx.layoutNamed nameAtom).filter exported)
+  else ctx.records.map fun table => (table modAtom nameAtom).filter exported
 
 private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
@@ -261,16 +279,23 @@ private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
     let fields ← pairs fields.val
     return .exec (.getRecordElements (← fields.mapM (ctx.atom ∘ Prod.fst)))
       [← ctx.src record] (← fields.mapM (register ∘ Prod.snd)) (← ctx.failTarget fail)
+  -- OTP 29.1.2 `ops.tab`: creation with an atom id is local, with a `{M, N}`
+  -- id external; an update (`Src=xy`) ignores the id.
   | 189, [fail, id, record, dst, .Unsigned _, .List fields] => do
-    let layout ← ctx.recordLayout id
     let fields ← pairs fields.val
     let keys ← fields.mapM (ctx.atom ∘ Prod.fst)
     let values ← fields.mapM (ctx.src ∘ Prod.snd)
     let dst ← register dst
     let fail ← ctx.failTarget fail
     match record with
-    | .Nil => pure (.exec (.putRecord layout true keys) values [dst] fail)
-    | _ => pure (.exec (.putRecord layout false keys) ((← ctx.src record) :: values) [dst] fail)
+    | .Nil =>
+      match id with
+      | .LiteralRef i => do
+        let .tuple [.atom modAtom, .atom nameAtom] ← ctx.literals[i.val]?.join | none
+        let layout ← ctx.externalLayout modAtom nameAtom
+        pure (.exec (.createRecord layout modAtom nameAtom keys) values [dst] fail)
+      | _ => pure (.exec (.putRecord (← ctx.recordLayout id) true keys) values [dst] fail)
+    | _ => pure (.exec (.updateNativeRecord keys) (.reg (← register record) :: values) [dst] fail)
   | 181, [.Atom _, .Unsigned size, record, dst, .List updates] => do
     let updates ← pairs updates.val
     let indices ← updates.mapM fun (index, _) =>
@@ -463,10 +488,8 @@ private def lowerBitsExtra (ctx : Context) (op : Nat) (args : List BeamArg) :
 -- F-B: tuple and record group.
 
 /-- OTP 29.1.2 `ops.tab`: `set_tuple_element s S P` stores into the tuple
-held in an X/Y register; `get_record_field Fail Src Id Field Dst` with an
-atom id (`_` or a local record name) or a `{Module, Name}` literal; and the
-updating `put_record` with the wildcard id, which ignores the id
-(`erl_update_native_record`). -/
+held in an X/Y register; and `get_record_field Fail Src Id Field Dst` with an
+atom id (`_` or a local record name) or a `{Module, Name}` literal. -/
 private def lowerRecords (ctx : Context) (op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
   match op, args with
@@ -477,20 +500,12 @@ private def lowerRecords (ctx : Context) (op : Nat) (args : List BeamArg) :
     let ref ← match id with
       | .Atom i =>
         if ctx.module.atoms.val[i.val]? = some "_" then some .any
-        else (ctx.atom id).map .name
+        else (ctx.atom id).map .local
       | .LiteralRef i => do
         let .tuple [.atom modAtom, .atom nameAtom] ← ctx.literals[i.val]?.join | none
-        some (.remote modAtom nameAtom)
+        some (.external modAtom nameAtom)
       | _ => none
     return .exec (.getRecordField ref (← ctx.atom field)) [← ctx.src src]
-      [← register dst] (← ctx.failTarget fail)
-  | 189, [fail, .Atom i, record, dst, .Unsigned _, .List fields] => do
-    if ctx.module.atoms.val[i.val]? ≠ some "_" then none else
-    let source ← register record
-    let fields ← pairs fields.val
-    let keys ← fields.mapM (ctx.atom ∘ Prod.fst)
-    let values ← fields.mapM (ctx.src ∘ Prod.snd)
-    return .exec (.updateNativeRecord keys) (.reg source :: values)
       [← register dst] (← ctx.failTarget fail)
   | _, _ => none
 

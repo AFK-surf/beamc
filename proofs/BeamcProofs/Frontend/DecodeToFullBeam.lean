@@ -13,7 +13,7 @@ def instructionOffsets (m : BeamModule) : Array Nat :=
 def moduleContext (link : Linkage) (m : BeamModule) (literals : List (Option FullVal)) :
     Option Context := do
   let modAtom ← atomId link m 0
-  return ⟨link, m, modAtom, literals, instructionOffsets m⟩
+  return { link, module := m, modAtom, literals, offsets := instructionOffsets m }
 
 def instructionPieces (ctx : Context) : Option (List (List FullBeam.Instr)) :=
   ctx.module.code.val.zipIdx.mapM fun (ins, i) => do
