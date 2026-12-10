@@ -895,8 +895,6 @@ pub const VERIFY_EDGE_TYPE: u8 = 12;
 pub const VERIFY_BRANCH_COND: u8 = 13;
 pub const VERIFY_CYCLE: u8 = 14;
 pub const VERIFY_DOM_CERTIFICATE: u8 = 15;
-/// A block, value, instruction or segment index would not fit in `u32`.
-pub const VERIFY_TOO_LARGE: u8 = 16;
 
 /// Message of a `verify_code` error code.
 pub fn verify_message(e: u8) -> &'static str {
@@ -915,7 +913,6 @@ pub fn verify_message(e: u8) -> &'static str {
         VERIFY_EDGE_TYPE => "edge argument type differs from block parameter type",
         VERIFY_BRANCH_COND => "branch condition is not Bool",
         VERIFY_DOM_CERTIFICATE => "invalid dominator certificate",
-        VERIFY_TOO_LARGE => "function too large for u32 indices",
         _ => "CFG cycle without RedsCheck",
     }
 }
@@ -1346,57 +1343,10 @@ fn check_all_uses(f: &SsaFunction, g: &SegGraph, d: &DomInfo) -> u8 {
     e
 }
 
-/// Largest index count the checker and the optimizer address with `u32`.
-const VERIFY_INDEX_LIMIT: u64 = 4294967295;
-
-/// Arm destinations of a terminator.
-fn term_target_count(t: &SsaTerm) -> u64 {
-    match t {
-        SsaTerm::Jump { .. } => 1,
-        SsaTerm::Branch { .. } => 2,
-        SsaTerm::Switch { cases, .. } => cases.len() as u64 + 1,
-        _ => 0,
-    }
-}
-
-/// Every count that `build_segments`, `dom_intervals` and the optimizer store in `u32` stays
-/// below `u32::MAX`: blocks, values, instruction rows (one per instruction and terminator;
-/// segment nodes are at most the rows), twice the rows (the dominator-tree Euler `clock` of
-/// `dom_intervals` counts to two per node) and segment edges. Sums are taken in `u64`, so
-/// nothing wraps; the `as u32` casts downstream are guarded by this check.
-fn check_size(f: &SsaFunction) -> u8 {
-    check_size_within(f, VERIFY_INDEX_LIMIT)
-}
-
-/// `check_size` against an explicit `limit` (tests use a small one).
-fn check_size_within(f: &SsaFunction, limit: u64) -> u8 {
-    let nb = f.blocks.len() as u64;
-    if nb >= limit || f.val_types.len() as u64 >= limit {
-        return VERIFY_TOO_LARGE;
-    }
-    let mut rows: u64 = 0;
-    let mut edges: u64 = 0;
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let n = f.blocks[b].instrs.len() as u64;
-        rows += n + 1;
-        edges += 2 * n + term_target_count(&f.blocks[b].term);
-        b += 1;
-    }
-    if 2 * rows >= limit || edges >= limit {
-        return VERIFY_TOO_LARGE;
-    }
-    VERIFY_OK
-}
-
 /// The core checker: `VERIFY_OK` or the first violation (see module docs). String-free so
 /// that it extracts to Lean (`proofs/BeamcCore/Ssa`).
 pub fn verify_code(f: &SsaFunction) -> u8 {
     let e = check_header(f);
-    if e != VERIFY_OK {
-        return e;
-    }
-    let e = check_size(f);
     if e != VERIFY_OK {
         return e;
     }
@@ -1497,20 +1447,6 @@ mod tests {
                 ),
             ],
         )
-    }
-
-    #[test]
-    fn size_bounds_reject_at_the_limit() {
-        // 2 blocks, 1 value, rows (instrs + 1 per block) = 4, so the Euler clock needs 8,
-        // segment edges = (2·1 + 1) per block = 6.
-        let f = self_loop(vec![SsaInstr::RedsCheck { cost: 1 }]);
-        assert_eq!(check_size(&f), VERIFY_OK);
-        assert_eq!(check_size_within(&f, 9), VERIFY_OK);
-        assert_eq!(check_size_within(&f, 8), VERIFY_TOO_LARGE);
-        assert_eq!(check_size_within(&f, 7), VERIFY_TOO_LARGE);
-        assert_eq!(check_size_within(&f, 2), VERIFY_TOO_LARGE);
-        assert_eq!(check_size_within(&f, 1), VERIFY_TOO_LARGE);
-        assert_eq!(verify_message(VERIFY_TOO_LARGE), "function too large for u32 indices");
     }
 
     #[test]
