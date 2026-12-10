@@ -58,9 +58,12 @@ opcode has a branch in the reference front end (`Frontend/DecodeInstructions.lea
 `LiftGuard`): about 95 of the 137 opcodes the lifter accepts, so of the 98 `stdlib` modules of
 OTP 29.1.2 only 5 lie entirely inside (`SCOPE-FRAGMENT` rows; E1's measurement at `624f00da`);
 (2) every literal decodes to a value under `model.link` (`DECODE-LIT-TOTAL`); (3) the module's
-FunT index / label, export keys, atom names and record names are unique (the compiler does not
-check them yet; `SCOPE-FRAGMENT`); and (4) `model.link` is the compiler's atom table, an explicit
-premise (`LinkAgrees`). Condition (3), and condition (1) for the opcode groups `Top/Fragment.lean`
+FunT index / label, export keys and record names are unique, which the decoder checks
+(`validate_module`'s `check_conformance`; the rows go once that check is proved to imply them),
+and its atom names are unique, which neither the decoder nor OTP requires (a repeated name is
+harmless; the reference front end is to stop requiring it) (`SCOPE-FRAGMENT`); and (4)
+`model.link` is the compiler's atom table, an explicit premise (`LinkAgrees`). Condition (3),
+and condition (1) for the opcode groups `Top/Fragment.lean`
 lists, are the explicit premise `InFragmentAll` (one field per `SCOPE-FRAGMENT` row); an opcode in
 no listed group stays under `DECODE-PROJ`.
 

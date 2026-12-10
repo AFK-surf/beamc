@@ -329,10 +329,14 @@ emits them; they only occur in hand-built `.beam` files:
 Atom names are compared as names: an AtU8 table that repeats a name is accepted, as by the
 loader. The unit tests in `beam/validate.rs` build one counterexample for each row.
 
+An integer operand with no bytes is rejected (`empty integer operand`). The compact term
+format cannot encode one, so no `.beam` file that OTP loads is affected; the check makes every
+decoded integer operand a value of the reference semantics.
+
 ## Modules the OTP validator rejects
 
-The reference semantics treat as malformed every instruction shape that the OTP 29.1.2 loader refuses, and also the shapes that only the compiler's validator (`beam_validator.erl`) refuses (`Top/LoaderShape.lean`); the decoder refuses them in turn (`beam::validate`, the checks of the DECODE row; until each check lands, beamc may still compile such a module). OTP's loader does not run the validator, so a hand-written `.beam` that `erlc` would never produce can load in OTP and still be refused by beamc:
-- a type test whose fail label is 0 (`beam_validator.erl:1917-1921`);
+The reference semantics treat as malformed every instruction shape that the OTP 29.1.2 loader refuses, and also the shapes that only the compiler's validator (`beam_validator.erl`) refuses (`Top/LoaderShape.lean`); the decoder refuses them at decode time (`beam::validate::check_loader_shape`). OTP's loader does not run the validator, so a hand-written `.beam` that `erlc` would never produce can load in OTP and still be refused by beamc:
+- one of the 16 type tests of `SCOPE-FRAGMENT` row F2 (`is_integer`, `is_float`, `is_number`, `is_pid`, `is_reference`, `is_port`, `is_binary`, `is_list`, `is_function`, `is_boolean`, `is_function2`, `is_bitstr`, `is_tagged_tuple`, `is_any_native_record`, `is_native_record`, `is_record_accessible`) whose fail label is 0 (`beam_validator.erl:1917-1921`); the other test opcodes are not yet checked for this;
 - `trim N Remaining` with `N + Remaining` beyond the frame (`:620-626`);
 - `init_yregs` naming a register that is not a Y register (`:429-437`);
 - a `select_val` / `select_tuple_arity` choice list with a trailing unpaired entry (`:2112-2125`, `:2205-2214`).

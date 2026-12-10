@@ -71,7 +71,11 @@ pub fn sort_keyed(v: &mut [(u64, u32)]) {
         let mut lo = 0;
         while lo < n {
             let mid = if lo + width < n { lo + width } else { n };
-            let hi = if lo + 2 * width < n { lo + 2 * width } else { n };
+            let hi = if lo + 2 * width < n {
+                lo + 2 * width
+            } else {
+                n
+            };
             merge_keyed(v, &mut buf, lo, mid, hi);
             lo += 2 * width;
         }
@@ -122,7 +126,11 @@ pub fn sort_by_name(idx: &mut [u32], names: &[String]) {
         let mut lo = 0;
         while lo < n {
             let mid = if lo + width < n { lo + width } else { n };
-            let hi = if lo + 2 * width < n { lo + 2 * width } else { n };
+            let hi = if lo + 2 * width < n {
+                lo + 2 * width
+            } else {
+                n
+            };
             merge_by_name(idx, &mut buf, lo, mid, hi, names);
             lo += 2 * width;
         }
@@ -294,7 +302,10 @@ mod tests {
 
     #[test]
     fn equal_names_share_an_id() {
-        let names: Vec<String> = ["b", "a", "b", "c", "a"].iter().map(|s| s.to_string()).collect();
+        let names: Vec<String> = ["b", "a", "b", "c", "a"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(name_ids(&names), Some(vec![0, 1, 0, 3, 1]));
     }
 }

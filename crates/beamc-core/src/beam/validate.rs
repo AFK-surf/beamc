@@ -11,10 +11,13 @@
 //! - export/local/lambda table labels are function entry labels with matching arity;
 //! - every literal is a well-formed ETF term.
 
-use super::opcodes::{self, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE};
+use super::keys::{first_repeated_key, name_ids};
+use super::opcodes::{
+    self, OP_ALLOCATE_HEAP, OP_FUNC_INFO, OP_INIT_YREGS, OP_INT_CODE_END, OP_LABEL, OP_LINE,
+    OP_TEST_HEAP, OP_TRIM,
+};
 use super::{derr, derr_n, etf, BeamArg, BeamModule, MAX_REG};
 use crate::CompileError;
-use super::keys::{first_repeated_key, name_ids};
 use alloc::vec::Vec;
 
 fn is_reg(a: &BeamArg) -> bool {
@@ -69,6 +72,12 @@ fn check_arg_ranges(
         BeamArg::Atom(i) => {
             if *i as usize >= m.atoms.len() {
                 return Err(derr_n("atom operand out of range", *i as u64));
+            }
+        }
+        // The compact-term reader produces at least one byte; an empty one has no value.
+        BeamArg::BigInt(bytes) => {
+            if bytes.is_empty() {
+                return Err(derr("empty integer operand"));
             }
         }
         BeamArg::LiteralRef(i) => {
@@ -236,7 +245,7 @@ fn check_bounds(ins: &super::BeamInstr) -> Result<(), CompileError> {
         || op == opcodes::OP_ALLOCATE_ZERO
         || op == opcodes::OP_ALLOCATE_HEAP
         || op == opcodes::OP_ALLOCATE_HEAP_ZERO
-        || op == opcodes::OP_TRIM
+        || op == OP_TRIM
         || op == opcodes::OP_DEALLOCATE
     {
         (0, MAX_REG as u64)
@@ -313,19 +322,22 @@ fn check_call_arity(
 }
 
 /// Validate instruction `i`; returns `true` if it is a `func_info`.
-fn check_instr(
+/// The checks of one instruction that look at it alone: a loadable opcode of OTP 29's table,
+/// its operand count, kinds and ranges, and its operand shapes (`check_loader_shape`).
+fn check_instr_operands(
     m: &BeamModule,
     defined: &[bool],
-    i: usize,
-    entry_arity: &mut [u32],
-) -> Result<bool, CompileError> {
-    let ins = &m.code[i];
+    ins: &super::BeamInstr,
+) -> Result<(), CompileError> {
     let info = match opcodes::op_info(ins.opcode as u32) {
         Some(x) => x,
         None => return Err(derr_n("unknown opcode", ins.opcode as u64)),
     };
     if info.obsolete {
-        return Err(derr_n("opcode is not loadable by OTP 29", ins.opcode as u64));
+        return Err(derr_n(
+            "opcode is not loadable by OTP 29",
+            ins.opcode as u64,
+        ));
     }
     if ins.args.len() != info.arity as usize {
         return Err(derr_n(
@@ -335,10 +347,21 @@ fn check_instr(
     }
     check_spec(m, ins.opcode, info.spec.as_bytes(), &ins.args)?;
     check_args_ranges(m, defined, &ins.args, 0)?;
+    check_bounds(ins)?;
+    check_loader_shape(ins)
+}
+
+fn check_instr(
+    m: &BeamModule,
+    defined: &[bool],
+    i: usize,
+    entry_arity: &mut [u32],
+) -> Result<bool, CompileError> {
+    let ins = &m.code[i];
+    check_instr_operands(m, defined, ins)?;
     if ins.opcode == OP_INT_CODE_END && i + 1 != m.code.len() {
         return Err(derr("int_code_end before end of code"));
     }
-    check_bounds(ins)?;
     if ins.opcode != OP_FUNC_INFO {
         return Ok(false);
     }
@@ -358,6 +381,205 @@ fn check_instr(
         None => return Err(derr("func_info is not followed by an entry label")),
     }
     Ok(true)
+}
+
+/// Words a heap need asks for, as the OTP 29 loader reads it (`beam_file.c`,
+/// `marshal_allocation_list`): an unsigned count, or an allocation list of at most 3
+/// `(kind, count)` entries with kinds 0 (words, 1 word each), 1 (floats, 2) or 2 (funs, 2),
+/// each count at most `INT32_MAX / 3`, and a running total at most `INT32_MAX`. `None` if the
+/// loader refuses it.
+fn heap_need(a: &BeamArg) -> Option<u64> {
+    match a {
+        BeamArg::Unsigned(w) => Some(*w),
+        BeamArg::AllocList(items) => {
+            if items.len() > 3 {
+                return None;
+            }
+            let mut sum: u64 = 0;
+            let mut ok = true;
+            let mut k = 0;
+            while k < items.len() {
+                let (kind, number) = items[k];
+                let size: u64 = if kind == 0 {
+                    1
+                } else if kind == 1 || kind == 2 {
+                    2
+                } else {
+                    0
+                };
+                if size == 0 || number as u64 > 2147483647 / 3 {
+                    ok = false;
+                    k = items.len();
+                } else {
+                    sum += size * number as u64;
+                    if sum > 2147483647 {
+                        ok = false;
+                        k = items.len();
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
+            if ok {
+                Some(sum)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether every entry of an `init_yregs` list is a plain `y` register below `MAX_REG`
+/// (`beam_validator.erl`, `init_yregs`).
+fn all_y_regs(regs: &[BeamArg]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < regs.len() {
+        if is_small_y_reg(&regs[k]) {
+            k += 1;
+        } else {
+            ok = false;
+            k = regs.len();
+        }
+    }
+    ok
+}
+
+/// A plain `y` register below `MAX_REG`.
+fn is_small_y_reg(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::YReg(r) => *r < MAX_REG,
+        _ => false,
+    }
+}
+
+/// The 16 type tests of `SCOPE-FRAGMENT` row F2 (`Fragment.typeTestOps`), which take a fail
+/// label first. Other test opcodes (`is_atom`, `is_nil`, `is_tuple`, `test_arity`, the
+/// comparisons, ...) are not in this list, so their fail label is not checked here.
+fn is_type_test(op: u16) -> bool {
+    matches!(
+        op,
+        45 | 46 | 47 | 49 | 50 | 51 | 53 | 55 | 77 | 114 | 115 | 129 | 159 | 186 | 187 | 190
+    )
+}
+
+/// Operand shapes outside `LoaderShape` (`proofs/BeamcProofs/Top/LoaderShape.lean`, which
+/// cites the OTP sources) although their operand kinds are right. Two kinds of rejection:
+/// * the OTP 29 loader refuses the shape: `is_tagged_tuple` of arity 0, a native-record test on
+///   a non-register, an `is_record_accessible` scope that is not an atom, a heap need the
+///   loader refuses;
+/// * only OTP's `beam_validator` refuses it (the loader does not run it; listed in
+///   `docs/OTP29_CONFORMANCE.md`, "Modules the OTP validator rejects"): one of the 16 type
+///   tests of `is_type_test` without a fail label, a `trim` past the `y` window, an `init_yregs` entry that is not a `y` register,
+///   a `select_val` / `select_tuple_arity` choice list with an unpaired last entry
+///   (`beam_validator:assert_choices`).
+fn check_loader_shape(ins: &super::BeamInstr) -> Result<(), CompileError> {
+    if !(tagged_tuple_arity_ok(ins)
+        && native_record_source_ok(ins)
+        && record_scope_ok(ins)
+        && heap_need_ok(ins))
+    {
+        return Err(derr_n(
+            "operand shape not loadable by OTP 29 for opcode",
+            ins.opcode as u64,
+        ));
+    }
+    if !(type_test_fail_label_ok(ins) && trim_ok(ins) && init_yregs_ok(ins) && select_ok(ins)) {
+        return Err(derr_n(
+            "operand shape rejected by the OTP validator for opcode",
+            ins.opcode as u64,
+        ));
+    }
+    Ok(())
+}
+
+/// A type test of `is_type_test` branches to a real label (not 0).
+// A `match` with literal results, not `!matches!`: Aeneas turns a negated `bool` into a `Prop`.
+#[allow(clippy::match_like_matches_macro)]
+fn type_test_fail_label_ok(ins: &super::BeamInstr) -> bool {
+    if !is_type_test(ins.opcode) {
+        return true;
+    }
+    match ins.args[0] {
+        BeamArg::Label(0) => false,
+        _ => true,
+    }
+}
+
+/// `is_tagged_tuple` has a nonzero arity.
+// A `match` with literal results, not `!matches!`: Aeneas turns a negated `bool` into a `Prop`.
+#[allow(clippy::match_like_matches_macro)]
+fn tagged_tuple_arity_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode != 159 {
+        return true;
+    }
+    match ins.args[2] {
+        BeamArg::Unsigned(0) => false,
+        _ => true,
+    }
+}
+
+/// The native-record tests read a register.
+fn native_record_source_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode != 186 && ins.opcode != 187 && ins.opcode != 190 {
+        return true;
+    }
+    is_reg(&ins.args[1])
+}
+
+/// The scope of `is_record_accessible` is an atom.
+fn record_scope_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode != 190 {
+        return true;
+    }
+    matches!(ins.args[2], BeamArg::Atom(_))
+}
+
+/// `trim N Remaining` stays inside the `y` window.
+fn trim_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode != OP_TRIM {
+        return true;
+    }
+    match (&ins.args[0], &ins.args[1]) {
+        (BeamArg::Unsigned(n), BeamArg::Unsigned(r)) => {
+            *n <= MAX_REG as u64 && *r <= MAX_REG as u64 - *n
+        }
+        _ => true,
+    }
+}
+
+/// `init_yregs` lists plain `y` registers below `MAX_REG`.
+fn init_yregs_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode != OP_INIT_YREGS {
+        return true;
+    }
+    match &ins.args[0] {
+        BeamArg::List(regs) => all_y_regs(regs),
+        _ => false,
+    }
+}
+
+/// The choice list of `select_val` / `select_tuple_arity` has no unpaired last entry.
+fn select_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode != opcodes::OP_SELECT_VAL && ins.opcode != opcodes::OP_SELECT_TUPLE_ARITY {
+        return true;
+    }
+    match &ins.args[2] {
+        BeamArg::List(choices) => choices.len() % 2 == 0,
+        _ => false,
+    }
+}
+
+/// The heap need of `allocate_heap` / `test_heap` is one the loader accepts.
+fn heap_need_ok(ins: &super::BeamInstr) -> bool {
+    if ins.opcode == OP_ALLOCATE_HEAP {
+        heap_need(&ins.args[1]).is_some()
+    } else if ins.opcode == OP_TEST_HEAP {
+        heap_need(&ins.args[0]).is_some()
+    } else {
+        true
+    }
 }
 
 fn check_record_defaults(m: &BeamModule, r: &super::NativeRecordDef) -> Result<(), CompileError> {
@@ -575,17 +797,26 @@ fn first_misnamed_export(t: &[super::ExportEntry], names: &[u32], ids: &[u32]) -
     bad
 }
 
-/// Export keys `(name id, arity)`, by ExpT position.
-fn export_keys(t: &[super::ExportEntry], ids: &[u32]) -> Vec<u64> {
+/// Export keys `(name id, arity)`, by ExpT position; `None` if a name is outside the atom table.
+fn export_keys(t: &[super::ExportEntry], ids: &[u32]) -> Option<Vec<u64>> {
     let mut keys = Vec::with_capacity(t.len());
+    let mut ok = true;
     let mut k = 0;
     while k < t.len() {
         let a = t[k].fun_atom as usize;
-        let name = if a < ids.len() { ids[a] as u64 } else { u32::MAX as u64 + 1 };
-        keys.push((name << 32) | t[k].arity as u64);
-        k += 1;
+        if a < ids.len() {
+            keys.push(((ids[a] as u64) << 32) | t[k].arity as u64);
+            k += 1;
+        } else {
+            ok = false;
+            k = t.len();
+        }
     }
-    keys
+    if ok {
+        Some(keys)
+    } else {
+        None
+    }
 }
 
 /// FunT `index` fields, by FunT position.
@@ -599,17 +830,26 @@ fn fun_index_keys(t: &[super::FunEntry]) -> Vec<u64> {
     keys
 }
 
-/// Native record name ids, by Recs position.
-fn record_keys(t: &[super::NativeRecordDef], ids: &[u32]) -> Vec<u64> {
+/// Native record name ids, by Recs position; `None` if a name is outside the atom table.
+fn record_keys(t: &[super::NativeRecordDef], ids: &[u32]) -> Option<Vec<u64>> {
     let mut keys = Vec::with_capacity(t.len());
+    let mut ok = true;
     let mut k = 0;
     while k < t.len() {
         let a = t[k].name_atom as usize;
-        let name = if a < ids.len() { ids[a] as u64 } else { u32::MAX as u64 + 1 };
-        keys.push(name);
-        k += 1;
+        if a < ids.len() {
+            keys.push(ids[a] as u64);
+            k += 1;
+        } else {
+            ok = false;
+            k = t.len();
+        }
     }
-    keys
+    if ok {
+        Some(keys)
+    } else {
+        None
+    }
 }
 
 fn check_all_record_defaults(m: &BeamModule) -> Result<(), CompileError> {
@@ -661,6 +901,20 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
 /// Labels, instructions, call arities and function count; returns `entry_arity`
 /// (`entry_arity[l]` = arity + 1 if label `l` is a function entry, else 0).
 fn check_code(m: &BeamModule) -> Result<Vec<u32>, CompileError> {
+    // Pass 1: labels.
+    let defined = check_labels(m)?;
+    let mut entry_arity: Vec<u32> = Vec::new();
+    entry_arity.resize(m.label_count as usize, 0);
+    // Pass 2: operands and function structure.
+    let func_count = check_instrs(m, &defined, &mut entry_arity)?;
+    // Pass 3: call arities, the end of the code, the function count.
+    check_code_end(m, &entry_arity, func_count)?;
+    Ok(entry_arity)
+}
+
+/// The atom table is not empty, the label count is plausible, and every label is defined once;
+/// returns the table of defined labels.
+fn check_labels(m: &BeamModule) -> Result<Vec<bool>, CompileError> {
     if m.atoms.is_empty() {
         return Err(derr("empty atom table"));
     }
@@ -669,16 +923,20 @@ fn check_code(m: &BeamModule) -> Result<Vec<u32>, CompileError> {
     if m.label_count == 0 || m.label_count as usize > m.code.len() + 1 {
         return Err(derr_n("invalid label count", m.label_count as u64));
     }
-    // Pass 1: labels.
     let mut defined: Vec<bool> = Vec::new();
     defined.resize(m.label_count as usize, false);
     define_labels(m, &mut defined)?;
-    let mut entry_arity: Vec<u32> = Vec::new();
-    entry_arity.resize(m.label_count as usize, 0);
-    // Pass 2: operands and function structure.
-    let func_count = check_instrs(m, &defined, &mut entry_arity)?;
-    // Pass 3: call arities agree with their targets.
-    check_call_arities(m, &entry_arity)?;
+    Ok(defined)
+}
+
+/// Call arities agree with their targets, the code ends with `int_code_end`, and the
+/// function count is the header's.
+fn check_code_end(
+    m: &BeamModule,
+    entry_arity: &[u32],
+    func_count: u32,
+) -> Result<(), CompileError> {
+    check_call_arities(m, entry_arity)?;
     let n = m.code.len();
     if n == 0 || m.code[n - 1].opcode != OP_INT_CODE_END {
         return Err(derr("code does not end with int_code_end"));
@@ -686,7 +944,7 @@ fn check_code(m: &BeamModule) -> Result<Vec<u32>, CompileError> {
     if func_count != m.function_count {
         return Err(derr_n("function count mismatch", func_count as u64));
     }
-    Ok(entry_arity)
+    Ok(())
 }
 
 /// ExpT, LocT and FunT entries point at function entries of their arity.
@@ -732,13 +990,21 @@ fn check_conformance(m: &BeamModule) -> Result<(), CompileError> {
             m.exports[e].label as u64,
         ));
     }
-    if let Some(e) = first_repeated_key(&export_keys(&m.exports, &ids)) {
+    let exports = match export_keys(&m.exports, &ids) {
+        Some(keys) => keys,
+        None => return Err(derr("export name outside the atom table")),
+    };
+    if let Some(e) = first_repeated_key(&exports) {
         return Err(derr_n("duplicate export", e as u64));
     }
     if let Some(f) = first_repeated_key(&fun_index_keys(&m.funs)) {
         return Err(derr_n("duplicate lambda index", f as u64));
     }
-    if let Some(r) = first_repeated_key(&record_keys(&m.records, &ids)) {
+    let records = match record_keys(&m.records, &ids) {
+        Some(keys) => keys,
+        None => return Err(derr("record name outside the atom table")),
+    };
+    if let Some(r) = first_repeated_key(&records) {
         return Err(derr_n("duplicate record name", r as u64));
     }
     let f = first_shared_fun_label(&m.funs, m.label_count);
@@ -755,6 +1021,7 @@ fn check_conformance(m: &BeamModule) -> Result<(), CompileError> {
 mod tests {
     use super::*;
     use crate::beam::{decode_module, ExportEntry};
+    use alloc::vec;
 
     /// An export with arity `u32::MAX` must not pass validation: `arity + 1` used to wrap to
     /// 0 (= "not a function entry") in release builds, so an export pointing at any non-entry
@@ -786,7 +1053,8 @@ mod tests {
 
     /// `probe`: `a() -> fun(X) -> X + 1 end`, `b() -> fun(X) -> X + 2 end`, `f(X) -> {X}`.
     fn lambdas() -> BeamModule {
-        let m = decode_module(include_bytes!("../../tests/fixtures/lambdas.beam")).expect("decodes");
+        let m =
+            decode_module(include_bytes!("../../tests/fixtures/lambdas.beam")).expect("decodes");
         assert_eq!(m.funs.len(), 2);
         m
     }
@@ -806,8 +1074,15 @@ mod tests {
     #[test]
     fn otp29_unloadable_opcode_is_rejected() {
         let mut m = lambdas();
-        let i = m.code.iter().position(|ins| ins.opcode == OP_LINE).expect("a line instruction");
-        m.code[i] = super::super::BeamInstr { opcode: 94, args: Vec::new() };
+        let i = m
+            .code
+            .iter()
+            .position(|ins| ins.opcode == OP_LINE)
+            .expect("a line instruction");
+        m.code[i] = super::super::BeamInstr {
+            opcode: 94,
+            args: Vec::new(),
+        };
         assert!(rejected_with(&m, "not loadable by OTP 29"));
     }
 
@@ -858,5 +1133,127 @@ mod tests {
         let last = m.atoms[m.atoms.len() - 1].clone();
         m.atoms.push(last);
         assert!(validate_module(&m).is_ok());
+    }
+
+    /// `shp`: `t(X) when is_integer(X) -> 1; t({a, _} = Y) -> element(2, Y); t(_) -> 0.`,
+    /// `u(A, B)` with a frame and a heap test.
+    fn shapes() -> BeamModule {
+        decode_module(include_bytes!("../../tests/fixtures/shapes.beam")).expect("decodes")
+    }
+
+    fn position(m: &BeamModule, opcode: u16) -> usize {
+        m.code
+            .iter()
+            .position(|ins| ins.opcode == opcode)
+            .expect("instruction present")
+    }
+
+    fn replace_line(m: &mut BeamModule, opcode: u16, args: Vec<BeamArg>) {
+        let i = position(m, OP_LINE);
+        m.code[i] = super::super::BeamInstr { opcode, args };
+    }
+
+    const SHAPE: &str = "operand shape not loadable by OTP 29";
+    const VALIDATOR: &str = "operand shape rejected by the OTP validator";
+
+    #[test]
+    fn type_test_without_fail_label_is_rejected() {
+        let mut m = shapes();
+        let i = position(&m, 45);
+        m.code[i].args[0] = BeamArg::Label(0);
+        assert!(rejected_with(&m, VALIDATOR));
+    }
+
+    #[test]
+    fn empty_integer_operand_is_rejected() {
+        let mut m = shapes();
+        let i = position(&m, 45);
+        m.code[i].args[1] = BeamArg::BigInt(Vec::new());
+        assert!(rejected_with(&m, "empty integer operand"));
+        m.code[i].args[1] = BeamArg::BigInt(vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(validate_module(&m).is_ok());
+    }
+
+    #[test]
+    fn tagged_tuple_of_arity_zero_is_rejected() {
+        let mut m = shapes();
+        let i = position(&m, 159);
+        m.code[i].args[2] = BeamArg::Unsigned(0);
+        assert!(rejected_with(&m, SHAPE));
+    }
+
+    #[test]
+    fn native_record_tests_need_a_register() {
+        let mut m = shapes();
+        let i = position(&m, 45);
+        let fail = m.code[i].args[0].clone();
+        m.code[i] = super::super::BeamInstr {
+            opcode: 186,
+            args: vec![fail.clone(), BeamArg::Nil],
+        };
+        assert!(rejected_with(&m, SHAPE));
+        m.code[i] = super::super::BeamInstr {
+            opcode: 190,
+            args: vec![fail, BeamArg::XReg(0), BeamArg::XReg(1)],
+        };
+        assert!(rejected_with(&m, SHAPE));
+    }
+
+    #[test]
+    fn trim_past_the_y_window_is_rejected() {
+        let mut m = shapes();
+        replace_line(
+            &mut m,
+            OP_TRIM,
+            vec![BeamArg::Unsigned(1000), BeamArg::Unsigned(100)],
+        );
+        assert!(rejected_with(&m, VALIDATOR));
+    }
+
+    #[test]
+    fn init_yregs_of_an_x_register_is_rejected() {
+        let mut m = shapes();
+        replace_line(
+            &mut m,
+            OP_INIT_YREGS,
+            vec![BeamArg::List(vec![BeamArg::XReg(0)])],
+        );
+        assert!(rejected_with(&m, VALIDATOR));
+    }
+
+    #[test]
+    fn heap_needs_the_loader_refuses_are_rejected() {
+        let bad = [
+            vec![(0, 1), (1, 1), (2, 1), (0, 1)],
+            vec![(3, 1)],
+            vec![(0, 2147483647 / 3 + 1)],
+            vec![(1, 715827882), (1, 715827882)],
+        ];
+        for items in bad {
+            let mut m = shapes();
+            let i = position(&m, OP_TEST_HEAP);
+            m.code[i].args[0] = BeamArg::AllocList(items);
+            assert!(rejected_with(&m, SHAPE));
+        }
+        let mut m = shapes();
+        let i = position(&m, OP_TEST_HEAP);
+        m.code[i].args[0] = BeamArg::AllocList(vec![(0, 6), (1, 1), (2, 1)]);
+        assert!(validate_module(&m).is_ok());
+    }
+
+    #[test]
+    fn select_with_an_unpaired_choice_is_rejected() {
+        let mut m = shapes();
+        let fail = m.code[position(&m, 45)].args[0].clone();
+        replace_line(
+            &mut m,
+            opcodes::OP_SELECT_VAL,
+            vec![
+                BeamArg::XReg(0),
+                fail.clone(),
+                BeamArg::List(vec![BeamArg::Nil, fail, BeamArg::Nil]),
+            ],
+        );
+        assert!(rejected_with(&m, VALIDATOR));
     }
 }
