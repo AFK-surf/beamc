@@ -14,7 +14,7 @@ namespace BeamcProofs.Opt.Extracted.TcoConcrete
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok loop_ind add1_ok vidx_ok push_ok)
 open BeamcProofs.Opt.Escape (vidx_mut_ok)
-open BeamcProofs.Opt.Extracted (TailRewrite tco_rewrite_blocks)
+open BeamcProofs.Opt.Extracted (TailRewrite tco_rewrite_blocks EntryCharges entry_charges_all_edges_sound)
 
 private theorem vec_eq {α : Type} {a b : alloc.vec.Vec α} (h : a.val = b.val) : a = b := by
   apply alloc.vec.Vec.ext; exact h
@@ -48,7 +48,10 @@ private theorem tco_loop1_spec (functions grown : alloc.vec.Vec ssa.SsaFunction)
         allocated.val_types.val[v]? = orig.val_types.val[v]?) ∧
       newParams.val.length = oldParams.val.length ∧
       newParams.val.Nodup ∧
-      (∀ v ∈ newParams.val, orig.val_types.val.length ≤ v.val) := by
+      (∀ v ∈ newParams.val, orig.val_types.val.length ≤ v.val) ∧
+      (∀ (i : Nat) (v p : ssa.ValId), newParams.val[i]? = some v → oldParams.val[i]? = some p →
+        p.val < orig.val_types.val.length →
+        allocated.val_types.val[v.val]? = orig.val_types.val[p.val]?) := by
   have hfiLt : fi.val < functions.val.length := (List.getElem?_eq_some_iff.mp horig).1
   unfold opt.tco.tco_loop1 at h
   let Inv (st : alloc.vec.Vec ssa.SsaFunction × opt.facts.Facts × alloc.vec.Vec ssa.ValId × Usize) : Prop :=
@@ -61,10 +64,14 @@ private theorem tco_loop1_spec (functions grown : alloc.vec.Vec ssa.SsaFunction)
       np.val.length = k.val ∧
       k.val ≤ oldParams.val.length ∧
       np.val.Nodup ∧
-      (∀ v ∈ np.val, orig.val_types.val.length ≤ v.val ∧ v.val < cur.val_types.val.length)
+      (∀ v ∈ np.val, orig.val_types.val.length ≤ v.val ∧ v.val < cur.val_types.val.length) ∧
+      (∀ (i : Nat) (v p : ssa.ValId), np.val[i]? = some v → oldParams.val[i]? = some p →
+        p.val < orig.val_types.val.length →
+        cur.val_types.val[v.val]? = orig.val_types.val[p.val]?)
   have hinit : Inv (functions, facts, alloc.vec.Vec.with_capacity _ oldParams.len, 0#usize) := by
     refine ⟨orig, ?_, rfl, by simp, fun _ _ => rfl, by simp [alloc.vec.Vec.with_capacity],
-      Nat.zero_le _, by simp [alloc.vec.Vec.with_capacity], by simp [alloc.vec.Vec.with_capacity]⟩
+      Nat.zero_le _, by simp [alloc.vec.Vec.with_capacity], by simp [alloc.vec.Vec.with_capacity],
+      fun i v p h => by simp [alloc.vec.Vec.with_capacity] at h⟩
     apply vec_eq
     rw [alloc.vec.Vec.set_val_eq]
     have hget : functions.val[fi.val] = orig :=
@@ -78,8 +85,12 @@ private theorem tco_loop1_spec (functions grown : alloc.vec.Vec ssa.SsaFunction)
       (∀ v, v < orig.val_types.val.length → allocated.val_types.val[v]? = orig.val_types.val[v]?) ∧
       np.val.length = oldParams.val.length ∧
       np.val.Nodup ∧
-      (∀ v ∈ np.val, orig.val_types.val.length ≤ v.val)) ?_ _ _ hinit h
-  rintro ⟨fs, fx, np, k⟩ ⟨cur, hfsEq, hcurMeta, hcurLen, hcurPref, hnpLen, hkLe, hnpNodup, hnpRange⟩
+      (∀ v ∈ np.val, orig.val_types.val.length ≤ v.val) ∧
+      (∀ (i : Nat) (v p : ssa.ValId), np.val[i]? = some v → oldParams.val[i]? = some p →
+        p.val < orig.val_types.val.length →
+        allocated.val_types.val[v.val]? = orig.val_types.val[p.val]?)) ?_ _ _ hinit h
+  rintro ⟨fs, fx, np, k⟩
+    ⟨cur, hfsEq, hcurMeta, hcurLen, hcurPref, hnpLen, hkLe, hnpNodup, hnpRange, hnpTypes⟩
   constructor
   · intro out hdone
     simp only [opt.tco.tco_loop1.body] at hdone
@@ -90,15 +101,18 @@ private theorem tco_loop1_spec (functions grown : alloc.vec.Vec ssa.SsaFunction)
         have : ¬ (k.val < oldParams.val.length) := by simpa using hge
         omega
       simp only [Result.ok.injEq, ControlFlow.done.injEq] at hdone; subst out
-      exact ⟨cur, hfsEq, hcurMeta, by omega, hcurPref, by omega, hnpNodup, fun v hv => (hnpRange v hv).1⟩
+      exact ⟨cur, hfsEq, hcurMeta, by omega, hcurPref, by omega, hnpNodup, fun v hv => (hnpRange v hv).1,
+        hnpTypes⟩
   · intro next hn
     simp only [opt.tco.tco_loop1.body] at hn
     split at hn
     · rename_i hlt
       have hkLt : k.val < oldParams.val.length := by simpa using hlt
-      iterate 5
-        rw [bind_eq_ok] at hn
-        obtain ⟨_, _, hn⟩ := hn
+      rw [bind_eq_ok] at hn; obtain ⟨sf, hsf, hn⟩ := hn
+      rw [bind_eq_ok] at hn; obtain ⟨vi, hvi, hn⟩ := hn
+      rw [bind_eq_ok] at hn; obtain ⟨i1, hi1, hn⟩ := hn
+      rw [bind_eq_ok] at hn; obtain ⟨ty, hty, hn⟩ := hn
+      rw [bind_eq_ok] at hn; obtain ⟨_, _, hn⟩ := hn
       rw [bind_eq_ok] at hn
       obtain ⟨⟨f, put⟩, hf, hn⟩ := hn
       obtain ⟨hfi', hfAt, rfl⟩ := vidx_mut_ok _ _ _ _ hf
@@ -124,7 +138,7 @@ private theorem tco_loop1_spec (functions grown : alloc.vec.Vec ssa.SsaFunction)
       have hsetEq : fs.set fi f' = functions.set fi f' := by
         apply vec_eq
         rw [hfsEq, alloc.vec.Vec.set_val_eq, alloc.vec.Vec.set_val_eq, alloc.vec.Vec.set_val_eq, List.set_set]
-      refine ⟨⟨f', hsetEq, ?_, ?_, ?_, ?_, by omega, ?_, ?_⟩,
+      refine ⟨⟨f', hsetEq, ?_, ?_, ?_, ?_, by omega, ?_, ?_, ?_⟩,
         by change oldParams.val.length - k'.val < oldParams.val.length - k.val; omega⟩
       · rw [hf'Meta, hcurMeta]
       · simp [hf'Vt, hcurLen, hk']; omega
@@ -142,6 +156,36 @@ private theorem tco_loop1_spec (functions grown : alloc.vec.Vec ssa.SsaFunction)
         · have hr := hnpRange w hw
           exact ⟨hr.1, by simp [hf'Vt]; omega⟩
         · exact ⟨by omega, by simp [hf'Vt]; omega⟩
+      · -- the fresh parameter has the type of the old one
+        obtain ⟨_, hsfEq⟩ := vidx_ok _ _ _ hsf
+        obtain ⟨hviLt, hviEq⟩ := vidx_ok _ _ _ hvi
+        have hi1Eq : i1 = UScalar.cast .Usize vi := (Result.ok_injective hi1).symm
+        obtain ⟨htyLt, htyEq⟩ := vidx_ok _ _ _ hty
+        have hsfCur : sf = cur := by rw [hsfEq, hfEq]
+        intro i w pp hw hp hpLt
+        rw [hnp'Val] at hw
+        by_cases hi : i < np.val.length
+        · rw [List.getElem?_append_left hi] at hw
+          have hwr := (hnpRange w (List.mem_of_getElem? hw)).2
+          rw [hf'Vt, List.getElem?_append_left hwr]
+          exact hnpTypes i w pp hw hp hpLt
+        · have hiEq : i = np.val.length := by
+            have := (List.getElem?_eq_some_iff.mp hw).1; simp at this; omega
+          subst hiEq
+          rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self] at hw
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hw
+          subst hw
+          have hpEq : pp = vi := by
+            rw [hnpLen] at hp
+            rw [List.getElem?_eq_getElem hviLt] at hp
+            rw [hviEq]; exact (Option.some.inj hp).symm
+          subst hpEq
+          rw [hf'Vt, hvVal, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+          simp only [List.getElem?_cons_zero]
+          have hget : sf.val_types.val[i1.val]? = some ty := by
+            rw [List.getElem?_eq_getElem htyLt, htyEq]
+          rw [hi1Eq, BeamcProofs.Ssa.cast_usize, hsfCur] at hget
+          rw [← hcurPref _ hpLt, hget]
     · simp at hn
 
 private theorem prepend_entry_loop0_spec (n : Usize) (moved : U32) (mapOut : alloc.vec.Vec U32)
@@ -402,6 +446,16 @@ structure TcoConcreteEdit (p q : ssa.SsaProgram) (fi : Usize) where
   blockRewrite : ∀ (j : Nat) (relBlk : ssa.SsaBlock), relocated.blocks.val[j]? = some relBlk →
     ∃ cnt rewBlk, rewritten.blocks.val[j]? = some rewBlk ∧
       TailRewrite relBlk original.id header charges cnt rewBlk
+  /-- The relocated old entry takes id `n`; every other block keeps its id. -/
+  relIds : ∀ (b : Nat) (origBlk relBlk : ssa.SsaBlock), original.blocks.val[b]? = some origBlk →
+    relocated.blocks.val[if b = 0 then original.blocks.val.length else b]? = some relBlk →
+    relBlk.id.val = if b = 0 then original.blocks.val.length else origBlk.id.val
+  /-- Each fresh parameter has the type of the entry parameter it replaces. -/
+  npTypes : ∀ (k : Nat) (v w : ssa.ValId), params.val[k]? = some v → origEntry.params.val[k]? = some w →
+    w.val < original.val_types.val.length →
+    rewritten.val_types.val[v.val]? = original.val_types.val[w.val]?
+  /-- Without an appended charge, the old entry charges before any edge. -/
+  chargesOk : charges = true → EntryCharges origEntry.instrs.val
 
 theorem tco_concrete_output {p q : ssa.SsaProgram} {fi : Usize}
     {fx fx' : opt.facts.Facts} {count : U32}
@@ -432,7 +486,7 @@ theorem tco_concrete_output {p q : ssa.SsaProgram} {fi : Usize}
       Result.ok_injective (holdP.symm.trans (val_ids_clone entry.params))
     subst holdPEq
     rw [bind_eq_ok] at h; obtain ⟨⟨grown, grownFacts, params⟩, halloc, h⟩ := h
-    obtain ⟨allocated, hgrownEq, hallocMeta, hvtLe, hvtPref, hparLen, hparNodup, hparFresh⟩ :=
+    obtain ⟨allocated, hgrownEq, hallocMeta, hvtLe, hvtPref, hparLen, hparNodup, hparFresh, hparTypes⟩ :=
       tco_loop1_spec p.functions grown fi src hsrcAt fx grownFacts entry.params params
         (hvtBound src entry hsrcAt hentryAt) halloc
     change Std.bind (alloc.vec.Vec.index_mut _ grown fi) _ = ok (count, q, fx') at h
@@ -447,8 +501,8 @@ theorem tco_concrete_output {p q : ssa.SsaProgram} {fi : Usize}
     dsimp only at h
     rw [hallocEq] at h
     change Std.bind (alloc.vec.Vec.index _ allocated.blocks 0#usize) _ = ok (count, q, fx') at h
-    rw [bind_eq_ok] at h; obtain ⟨allocatedEntry, _, h⟩ := h
-    rw [bind_eq_ok] at h; obtain ⟨charges, _, h⟩ := h
+    rw [bind_eq_ok] at h; obtain ⟨allocatedEntry, hallocEntry, h⟩ := h
+    rw [bind_eq_ok] at h; obtain ⟨charges, hcharges, h⟩ := h
     rw [val_ids_clone, bind_ok] at h
     rw [bind_eq_ok] at h; obtain ⟨⟨header, relocated⟩, hloc, h⟩ := h
     change Std.bind (opt.tco.tco_loop2 src.id 0#usize relocated charges header 0#u32) _ = ok (count, q, fx') at h
@@ -571,6 +625,39 @@ theorem tco_concrete_output {p q : ssa.SsaProgram} {fi : Usize}
             alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (by simp; omega)]
           exact hvAt,
       blockRewrite := hpieces.2
+      relIds := fun b origBlk relBlk hbAt hrelAt => by
+        obtain ⟨relBlk', hvAt, hrelId, _⟩ := hvSpec.2 b origBlk (by simpa [hblocksEq] using hbAt)
+        by_cases hb0 : b = 0
+        · subst hb0
+          simp only [↓reduceIte] at hrelAt ⊢
+          rw [hrelBlocks, hv2Val, List.getElem?_append_right
+            (by simp [alloc.vec.Vec.set_val_eq, hvSpec.1, hblocksEq])] at hrelAt
+          simp [alloc.vec.Vec.set_val_eq, hvSpec.1, hblocksEq] at hrelAt
+          rw [← hrelAt]
+          show (UScalar.cast .U32 _ : U32).val = _
+          rw [UScalar.cast_val_eq]
+          change src.blocks.val.length % 2 ^ 32 = src.blocks.val.length
+          exact Nat.mod_eq_of_lt (by have := U32.max_eq; omega)
+        · have hbLt : b < v.val.length := (List.getElem?_eq_some_iff.mp hvAt).1
+          simp only [hb0, ↓reduceIte] at hrelAt ⊢
+          rw [hrelBlocks, hv2Val, List.getElem?_append_left (by simp [alloc.vec.Vec.set_val_eq]; exact hbLt),
+            alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (by simp; omega), hvAt] at hrelAt
+          cases Option.some.inj hrelAt
+          rw [hrelId]
+      npTypes := fun k v w hv hw hwLt => by
+        dsimp only [final]
+        rw [htailMeta.2.2.2.2.2.2.2, hrelMeta]
+        exact hparTypes k v w hv hw hwLt
+      chargesOk := fun hc => by
+        obtain ⟨he0', hAE⟩ := vidx_ok _ _ _ hallocEntry
+        have hAEq : allocatedEntry = entry := by
+          rw [hAE]
+          have : allocated.blocks.val[0]? = some entry := by rw [hblocksEq]; exact hentryAt
+          exact Option.some.inj ((List.getElem?_eq_getElem he0').symm.trans this)
+        rw [hc] at hcharges
+        have := entry_charges_all_edges_sound _ hcharges
+        rw [hAEq] at this
+        simpa using this
     }⟩
 
 end BeamcProofs.Opt.Extracted.TcoConcrete
