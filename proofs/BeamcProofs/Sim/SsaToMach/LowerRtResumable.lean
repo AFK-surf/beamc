@@ -338,7 +338,8 @@ theorem erased_stage (check : RuntimeCheck) (runtime : Runtime World)
     (after : CoreToFullSsa.program (replaceFunction p slot output) external = some target) :
     StageResumable runtime external p (replaceFunction p slot output) := by
   have code := compact_eq_of_layout (checkFilter check) atSlot shape outside before after
-  refine ⟨source, target, before, after, ?_, ?_, ?_, ?_⟩
+  refine ⟨source, target, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program before,
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program after, ?_, ?_, ?_, ?_⟩
   · simpa only [compact, Compaction.apply] using congrArg FullSsa.Program.atomTable code
   · have := congrArg (fun P : FullSsa.Program => funSignatures P.funs) code
     simpa only [compact_signatures] using this

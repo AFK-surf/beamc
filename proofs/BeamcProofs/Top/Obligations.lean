@@ -84,7 +84,7 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [O] `P-LOWSEM-LINK` (C2): the lowered SSA program is in the `CoreToFullSsa` domain. Removed by
   C2's `lower_rt` simulation PR together with `P-LOWSEM`. Consumed by `BackendSim`, which is
   indexed by `lowered`. -/
-  lowLinks : CoreToFullSsa.program (loweredProgram st.optimized st.low) external = some lowered
+  lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low) external = some lowered
   /-- [O] `P-LOWSEM` (C2): `lower_rt` refines the optimizer output resumably (`StageResumable`, a
   `ResumableHop` per valid entry; it subsumes the former `P-LOWSEM`, `LOW-BLOCK` and the
   `lower_rt` part of `RESUME-SCOPE`). Large item: C2's sub-tasks L1–L6 (one hop per `lower_rt`
@@ -318,7 +318,15 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [W] The `FullSsa` meaning of the lifter output. -/
   input : FullSsa.Program
   /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the `CoreToFullSsa` domain. -/
-  inputLinks : CoreToFullSsa.program st.core external = some input
+  inputLinks : CoreToFullSsa.programExt st.core external = some input
+  /-- [O] `LIFT-PROJECT` (Front C, part of L1): the lifter's rows, projected to `FullSsa`, are
+  the full-form translation of the lifter output (`project lifted = input`, i.e.
+  `programExt = project ∘ LiftSsaExt.program`). Inside the domain of the reference translation
+  `CoreToFullSsa.program` it follows from `LiftVertical.linked_project_eq` and
+  `CoreToFullSsa.programExt_of_program` (`liftProject_of_program`), so programs such as F0 owe
+  nothing here; a program with extended rows (any `func_info` fail block, select, handler or
+  receive) needs the L1 equivalence. -/
+  liftProject : LiftVertical.project lifted = input
   /-- [O] `OPT-RTLINK` (Front C, with `M5`): the lifter output's atom table agrees with the
   runtime's (`FullSsa.Program.RuntimeLinked`). -/
   inputRuntimeLinked : input.RuntimeLinked model.runtime
@@ -369,6 +377,17 @@ theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
       ((parts.sroaStage withStats execution).trans prepare)).trans
       (parts.finishStage withStats execution)
 
+/-- `LIFT-PROJECT` inside the domain of the reference translation: there the lifter took its
+reference rows, and `programExt` agrees with `program`. -/
+theorem liftProject_of_program {core : ssa.SsaProgram} {external : Exports}
+    {lifted : LiftSsaExt.Program} {standard input : FullSsa.Program}
+    (linked : LiftSsaExt.program core external = some lifted)
+    (accepted : CoreToFullSsa.program core external = some standard)
+    (full : CoreToFullSsa.programExt core external = some input) :
+    LiftVertical.project lifted = input := by
+  rw [(LiftVertical.linked_project_eq linked accepted).2]
+  exact Option.some.inj ((CoreToFullSsa.programExt_of_program accepted).symm.trans full)
+
 /-- **The chain below the lift** (proved): from each booted entry, the program `lower_rt` hands to
 instruction selection refines the lifted program resumably, from its entry of the same call to the
 linked entry. -/
@@ -392,8 +411,7 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
   have present : (call.entry obligations.backend.lowered).isSome := by rw [exported call, hs]; rfl
   obtain ⟨point, hp⟩ := Option.isSome_iff_exists.mp present
   have chain := hop call process s point obligations.inputRuntimeLinked valid hs hp
-  rw [← (LiftVertical.linked_project_eq obligations.liftLinks obligations.inputLinks).2, ← linked]
-    at chain
+  rw [← obligations.liftProject, ← linked] at chain
   exact ⟨point, hp, chain⟩
 
 /-! ## From the driver's output to one compilation -/

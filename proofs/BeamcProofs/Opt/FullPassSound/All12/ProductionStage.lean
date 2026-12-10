@@ -243,7 +243,8 @@ theorem ProductionOptStageR.stageResumable {contract : ProgramPassContract} {Wor
     (stage : ProductionOptStageR contract source target) :
     Top.StageResumable runtime external a b := by
   have sound := stage.sound runtime valid
-  refine ⟨source, target, before, after, sound.atoms, sound.signatures, sound.exports, ?_⟩
+  refine ⟨source, target, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program before,
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program after, sound.atoms, sound.signatures, sound.exports, ?_⟩
   intro call process s t linked validCall hs ht
   exact stage.hop runtime valid linked call process validCall ht hs
 
