@@ -1428,7 +1428,7 @@ pub(crate) fn encode_program_par_with_options(
     target: beamc_core::Target,
     options: beamc_core::encode::AssemblyOptions<'_>,
 ) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
-    use beamc_core::encode::{assemble_program_with_options, encode_context, encode_function_code};
+    use beamc_core::encode::{encode_context, encode_function_code};
     let ctx = encode_context(prog)?;
     let idx: Vec<usize> = (0..prog.functions.len()).collect();
     let coded = par_map(&idx, |_, &i| encode_function_code(prog, &ctx, i, target));
@@ -1436,5 +1436,90 @@ pub(crate) fn encode_program_par_with_options(
     for c in coded {
         codes.push(c?);
     }
-    assemble_program_with_options(prog, ctx, target, codes, options)
+    assemble_verified(prog, ctx, target, codes, options, &mut Timings::default())
+}
+
+/// Number of outputs `verify_encoded` validated in this process (tests check that the switch
+/// really ran the validator).
+static VERIFIED_OUTPUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many outputs `verify_encoded` validated in this process so far.
+pub fn verified_outputs() -> u64 {
+    VERIFIED_OUTPUTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `verify_encoded` switch: 0 = from `BEAMC_VERIFY_ENCODED` (default off), 1 = on, 2 = off.
+static VERIFY_ENCODED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Force `verify_encoded` on or off for this process (overrides `BEAMC_VERIFY_ENCODED`).
+/// Turning it off leaves the output outside the end-to-end guarantee; the bytes are the same
+/// either way (the validator only reads the output).
+pub fn set_verify_encoded(on: bool) {
+    VERIFY_ENCODED.store(if on { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether `verify_encoded` runs: off by default (its cost is above the budget for a default
+/// build, see README); on with `BEAMC_VERIFY_ENCODED=1`, `--verify-encoded` or
+/// `set_verify_encoded(true)`.
+pub fn verify_encoded_enabled() -> bool {
+    match VERIFY_ENCODED.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => std::env::var("BEAMC_VERIFY_ENCODED").is_ok_and(|v| v == "1"),
+    }
+}
+
+/// Assemble and validate the output with `verify_encoded` (V1b): the per-function
+/// re-emission runs on all cores, the cross-function checks once. Code taken from the backend
+/// cache carries no witness yet (V1.7b): such an output is not validated, which is reported.
+pub(crate) fn assemble_verified(
+    prog: &beamc_core::mach::PhysMachProgram,
+    ctx: beamc_core::encode::EncodeCtx,
+    target: beamc_core::Target,
+    codes: Vec<beamc_core::encode::FuncCode>,
+    options: beamc_core::encode::AssemblyOptions<'_>,
+    t: &mut Timings,
+) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
+    use beamc_core::encode::verify::{finish_walk, prepare_function, walk_chunk};
+    let n = codes.len();
+    let unverified = beamc_core::encode::unverified_functions(&codes);
+    let (out, witness) =
+        beamc_core::encode::assemble_program_with_options_witness(prog, ctx, target, codes, options)?;
+    t.mark("V6.assemble");
+    if !verify_encoded_enabled() {
+        // Default build: outside the encoding guarantee (README, "Post-encoding validation").
+        crate::drop_in_background(witness);
+        return Ok(out);
+    }
+    if unverified != 0 {
+        // Unreachable when the caches are bypassed as they must be with the switch on; never
+        // hand back an unvalidated output the user asked to validate.
+        return Err(CompileError {
+            stage: "verify",
+            message: format!("{unverified} of {n} functions carry no encoding witness (code cache); refusing an unvalidated output"),
+        });
+    }
+    let idx: Vec<usize> = (0..n).collect();
+    let prepared = par_map(&idx, |_, &i| prepare_function(prog, &witness, target, i));
+    let mut pre = Vec::with_capacity(n);
+    for p in prepared {
+        pre.push(p?);
+    }
+    t.mark("V6.verify.reemit");
+    // Walk disjoint function ranges on all cores, then the cross-function checks once.
+    let parts = std::thread::available_parallelism().map_or(1, |p| p.get()).clamp(1, 4);
+    let step = n.div_ceil(parts).max(1);
+    let ranges: Vec<(usize, usize)> = (0..n).step_by(step).map(|lo| (lo, (lo + step).min(n))).collect();
+    let walked = par_map(&ranges, |_, &(lo, hi)| walk_chunk(prog, &out, &witness, &pre, lo, hi));
+    let mut chunks = Vec::with_capacity(walked.len());
+    for c in walked {
+        chunks.push(c?);
+    }
+    t.mark("V6.verify.walk");
+    let checked = finish_walk(prog, &out, &witness, chunks);
+    crate::drop_in_background((pre, witness));
+    checked?;
+    VERIFIED_OUTPUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    t.mark("V6.verify.finish");
+    Ok(out)
 }

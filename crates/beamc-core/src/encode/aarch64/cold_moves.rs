@@ -79,7 +79,7 @@ impl FrameMove {
     }
 }
 
-pub(super) struct Sites {
+pub(in crate::encode) struct Sites {
     frame: u32,
     cold: bool,
     cold_start: usize,
@@ -87,8 +87,17 @@ pub(super) struct Sites {
 }
 
 impl Sites {
-    pub(super) fn new(frame: u32, outline: bool) -> Self {
+    pub(in crate::encode) fn new(frame: u32, outline: bool) -> Self {
         Self { frame, cold: false, cold_start: usize::MAX, outline }
+    }
+
+    /// `emit` in the cold section (for the verifier: once cold, the output depends only on
+    /// the frame, the outlining flag and the ops).
+    pub(in crate::encode) fn emit_cold(
+        &mut self, e: &mut A64Emitter, relocs: &mut Vec<Relocation>, ops: &[MachOp], i: usize,
+    ) -> usize {
+        self.cold = true;
+        self.emit(e, relocs, ops, i)
     }
 
     pub(super) fn emit(

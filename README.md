@@ -171,6 +171,42 @@ cd proofs && lake build BeamcProofs    # build all proofs
 bash proofs/scripts/audit.sh --verbose # enforce 0 sorry / 0 bv_decide / standard axioms only
 ```
 
+### Post-encoding validation (`verify_encoded`)
+
+`crates/beamc-core/src/encode/verify.rs` checks a native build's final `.text` and tables
+against the Mach program before the object is written, and fails closed. Each group of Mach
+ops is re-emitted by the per-op emitter (or its rewrite rule) and compared byte for byte.
+Every relocation, branch, call, stub, StackMap / Pcln row, export, on-load, primitive and
+literal entry is checked against the layout the checker walked itself.
+
+- **It is off by default.** `--verify-encoded` or `BEAMC_VERIFY_ENCODED=1` turns it on. The
+  object bytes are the same either way, because the checker only reads the output. A default
+  build is **not** covered by the encoding guarantee.
+- **Condition for turning it on by default** (done in its own PR, with the full cost table):
+  on a large corpus, a cold build's 4-thread wall time and CPU time each grow by ≤ 7 %, and
+  V1.7b covers the code-cache path.
+- With the switch on, the build reuses no cached encoded code or cached object (backend
+  code cache, whole-program object, pre-tree-shake object, executable object; it still
+  writes them), so every function is encoded and validated; an output with unvalidated code
+  is a `verify` error, never a successful build. V1.7b makes cache hits verifiable
+  (`R-CACHE-0` in `proofs/README.md`).
+- Wasm targets have no encoding validator: `--verify-encoded` with a `wasm32-*` target is an
+  error.
+- Not validated yet: the reduction-checkpoint table (`REDS-SITE`; V1.7c derives it from the
+  verified layout) and the sections the driver repacks into the object after this check
+  (`obj_stackmap`, `obj_pcln`, `obj_literals`, `obj_startup`; V1.7d).
+- `beamc_core::encode::encode_program` and `assemble_program_with_options` validate
+  unconditionally; only the driver has the switch.
+- CI gate:
+  - `crates/beamc-driver/tests/verify_switch_tests.rs`: with the switch on, every module of
+    the repository corpus is accepted on all three native targets, with the same bytes as
+    with the switch off;
+  - `beamc-verify-check`'s unit test: every text and metadata mutation is rejected.
+- The OTP stdlib / full-OTP runs and larger mutation counts use
+  `cargo run --release -p beamc-bench --bin beamc-verify-check -- [--each] [--mutations N] <dir>`.
+- `scripts/check-verify-extractable.sh` keeps the checker inside the Aeneas subset until it is
+  extracted into `proofs/` (V1.7c).
+
 ## Corpus Compatibility & Benchmarks
 
 - **OTP 29 & Hex ecosystem corpus**:

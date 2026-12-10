@@ -1,0 +1,138 @@
+//! `verify_encoded` (V1b) gate. The validator is off by default (`BEAMC_VERIFY_ENCODED=1` or
+//! `--verify-encoded` turns it on), so CI keeps it from rotting here:
+//! - it only reads the output: compiling with it on and off yields the same object bytes;
+//! - it accepts every module of the repository corpus on every native target (zero false
+//!   rejects), with the same bytes as a build with it off.
+//!
+//! The mutation gate (corrupted outputs must be rejected) is in
+//! `crates/beamc-bench/src/bin/beamc-verify-check.rs`. One test per binary: the switch is
+//! process-wide.
+
+use beamc_core::Target;
+use std::path::{Path, PathBuf};
+
+const TARGETS: [Target; 3] = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+
+fn build(refs: &[&[u8]], target: Target, verify: bool) -> Result<Vec<u8>, String> {
+    beamc_driver::set_verify_encoded(verify);
+    let p = beamc_driver::compile_beams(refs, target, true).map_err(|e| format!("{e:?}"))?;
+    beamc_driver::write_object(&p).map_err(|e| format!("{e:?}"))
+}
+
+/// Every `.beam` in the repository's test fixtures, one per module name (sorted by path).
+fn repo_corpus() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut dirs = vec![
+        root.join("tests/fixtures"),
+        root.join("crates/beamc-core/tests/fixtures"),
+        root.join("crates/beamc-driver/tests"),
+    ];
+    let mut files = Vec::new();
+    while let Some(d) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "beam") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut seen = std::collections::BTreeSet::new();
+    files.retain(|p| seen.insert(p.file_name().map(|n| n.to_os_string())));
+    files
+}
+
+#[test]
+fn validator_on_and_off_produce_identical_objects() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut raws = Vec::new();
+    for name in ["arith.beam", "data_ops.beam", "native_rec.beam", "proc_ring.beam"] {
+        raws.push(std::fs::read(root.join(name)).expect("fixture"));
+    }
+    let refs: Vec<&[u8]> = raws.iter().map(|r| r.as_slice()).collect();
+    for target in TARGETS {
+        let before = beamc_driver::verified_outputs();
+        let on = build(&refs, target, true).expect("verified build");
+        assert_eq!(beamc_driver::verified_outputs(), before + 1, "{target:?}: the validator did not run");
+        let off = build(&refs, target, false).expect("unverified build");
+        assert_eq!(on, off, "{target:?}: object bytes differ");
+    }
+
+    // With the switch on, cached outputs are not reused: a warm whole-program object (same key)
+    // and warm per-function code (another program key, same functions) both come back
+    // validated in this build, with the bytes of the cold build.
+    let dir = std::env::temp_dir().join(format!("beamc-verify-switch-cas-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = beamc_driver::cas::Cas::open(&dir).expect("open temp CAS");
+    for target in TARGETS {
+        beamc_driver::set_verify_encoded(false);
+        let (cold, _) = beamc_driver::compile_beams_cas(&refs, target, true, &cas, b"").expect("cold");
+        let (_, warm) = beamc_driver::compile_beams_cas(&refs, target, true, &cas, b"").expect("warm");
+        assert!(warm.program_hit, "{target:?}: the warm build should hit the program cache");
+        beamc_driver::set_verify_encoded(true);
+        for salt in [b"".as_slice(), b"other program key".as_slice()] {
+            let before = beamc_driver::verified_outputs();
+            let (obj, sum) = beamc_driver::compile_beams_cas(&refs, target, true, &cas, salt).expect("verified");
+            assert!(!sum.program_hit, "{target:?}: a cached object was reused with the switch on");
+            assert_eq!(beamc_driver::verified_outputs(), before + 1, "{target:?}: the validator did not run");
+            if salt.is_empty() {
+                assert_eq!(obj, cold, "{target:?}: object bytes differ from the cold build");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Repository corpus, one module per program: a module the pipeline rejects with the
+    // validator off is not the validator's business; every other one must pass it. All builds
+    // with the switch off run first and then all with it on (the switch is process-wide), each
+    // phase spread over the available cores.
+    let corpus = repo_corpus();
+    assert!(corpus.len() >= 100, "repository corpus not found ({} files)", corpus.len());
+    let raws: Vec<Vec<u8>> = corpus.iter().map(|f| std::fs::read(f).expect("read")).collect();
+    let jobs: Vec<(usize, Target)> =
+        (0..raws.len()).flat_map(|i| TARGETS.into_iter().map(move |t| (i, t))).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let run_all = |verify: bool| -> Vec<Result<Vec<u8>, String>> {
+        beamc_driver::set_verify_encoded(verify);
+        let mut results: Vec<Option<Result<Vec<u8>, String>>> = vec![None; jobs.len()];
+        std::thread::scope(|scope| {
+            let chunk = jobs.len().div_ceil(threads);
+            for (slots, work) in results.chunks_mut(chunk).zip(jobs.chunks(chunk)) {
+                let raws = &raws;
+                scope.spawn(move || {
+                    for (slot, &(i, target)) in slots.iter_mut().zip(work) {
+                        let r = beamc_driver::compile_beams(&[&raws[i]], target, true)
+                            .map_err(|e| format!("{e:?}"))
+                            .and_then(|p| beamc_driver::write_object(&p));
+                        *slot = Some(r);
+                    }
+                });
+            }
+        });
+        results.into_iter().map(|r| r.expect("build ran")).collect()
+    };
+    let off = run_all(false);
+    let before = beamc_driver::verified_outputs();
+    let on = run_all(true);
+    let ran = beamc_driver::verified_outputs() - before;
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+    for (k, &(i, target)) in jobs.iter().enumerate() {
+        let Ok(off) = &off[k] else { continue };
+        match &on[k] {
+            Ok(on) if on == off => checked += 1,
+            Ok(_) => failures.push(format!("{target:?} {}: object bytes differ", corpus[i].display())),
+            Err(e) => failures.push(format!("{target:?} {}: rejected: {e}", corpus[i].display())),
+        }
+    }
+    beamc_driver::set_verify_encoded(false);
+    assert!(failures.is_empty(), "verify_encoded gate failed:\n{}", failures.join("\n"));
+    assert!(checked >= 300, "too few module builds checked: {checked}");
+    // Every successful build with the switch on went through the validator (none was served
+    // unvalidated, e.g. from a cache).
+    let succeeded = on.iter().filter(|r| r.is_ok()).count() as u64;
+    assert_eq!(ran, succeeded, "validator runs {ran} != successful verified builds {succeeded}");
+}

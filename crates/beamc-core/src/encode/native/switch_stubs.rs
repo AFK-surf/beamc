@@ -18,7 +18,7 @@ use crate::encode::{
 use crate::mach::{AluOp, Cond, JumpTable, SwitchTableKind, SwitchValKind};
 use crate::CompileError;
 
-const PREFIX: &str = "$beamc.sw.";
+pub(in crate::encode) const PREFIX: &str = "$beamc.sw.";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum SwitchHelper {
@@ -484,6 +484,28 @@ fn lookup_helper_u32(entries: &[(SwitchHelper, u32)], target: SwitchHelper) -> O
 }
 
 /// Resolve all `$beamc.sw.*` relocations on x86-64 by emitting each referenced helper once.
+/// The helper body `resolve_x64` places for `symbol` (for the verifier).
+pub(in crate::encode) fn expected_x64_helper(e: &mut X86Emitter, symbol: &str) -> bool {
+    match SwitchHelper::parse(symbol) {
+        Some(h) => {
+            emit_x64_helper(e, h);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The helper body `resolve_a64` places for `symbol` (for the verifier).
+pub(in crate::encode) fn expected_a64_helper(e: &mut A64Emitter, symbol: &str) -> bool {
+    match SwitchHelper::parse(symbol) {
+        Some(h) => {
+            emit_a64_helper(e, h);
+            true
+        }
+        None => false,
+    }
+}
+
 pub(in crate::encode) fn resolve_x64(
     e: &mut X86Emitter,
     relocs: &mut Vec<Relocation>,

@@ -37,7 +37,7 @@ use std::sync::OnceLock;
 
 use beamc_core::abi::{GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use beamc_core::encode::{
-    assemble_program_with_options, encode_function_code, AssemblyOptions, CompiledProgram,
+    encode_function_code, AssemblyOptions, CompiledProgram,
     EncodeCtx, FuncCode, FuncFixup, FuncLayout, FuncMeta, OutlineInfo, OutlinePatch, OutlineRun,
     PrimFixup, RelocKind, Relocation,
 };
@@ -1233,6 +1233,7 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         meta,
         align,
         outline,
+        steps: _,
     } = c;
     w.u8(*align);
     w.bytes(text);
@@ -1563,6 +1564,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
                 has_hot_loop,
                 hot_fixup_count,
             },
+            steps: Vec::new(),
         },
     })
 }
@@ -1958,7 +1960,9 @@ fn run_backend_v4_v5(
     };
     // Either code width carries the selected function's assembly stub and
     // descriptors. Usually the compact entry is the only lookup.
-    let cached = if code_pack.is_empty() {
+    // With `verify_encoded` on, cached code is not reused (it carries no witness until V1.7b):
+    // every function is encoded and validated in this build; the cache is still written.
+    let cached = if code_pack.is_empty() || crate::pipeline::verify_encoded_enabled() {
         (0..n).map(|_| None).collect()
     } else {
         par_map(&idx, |_, &i| {
@@ -2129,8 +2133,7 @@ fn compile_ssa_with_packs_impl(
     for (k, b) in blobs {
         code_pack.put(k, b);
     }
-    let out = assemble_program_with_options(&phys, ctx, target, all, options)?;
-    t.mark("V6.assemble");
+    let out = crate::pipeline::assemble_verified(&phys, ctx, target, all, options, t)?;
     crate::drop_in_background((phys, sums));
     Ok((out, stats, packs.into_owned()))
 }
@@ -2405,6 +2408,7 @@ mod tests {
                 has_hot_loop: true,
                 hot_fixup_count: 1,
             },
+            steps: Vec::new(),
         };
         let b = encode_entry(&f, &c);
         let d = decode_entry(&b).unwrap();

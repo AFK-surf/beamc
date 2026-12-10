@@ -23,6 +23,26 @@ pub(super) struct PrimTable {
     ids: Vec<u32>,
 }
 
+impl Clone for PrimTable {
+    fn clone(&self) -> Self {
+        let mut entries = Vec::with_capacity(self.entries.len());
+        for e in &self.entries {
+            entries.push(PrimTableEntry {
+                opcode: e.opcode,
+                payload_offset: e.payload_offset,
+                payload_len: e.payload_len,
+                reserved: e.reserved,
+            });
+        }
+        PrimTable {
+            entries,
+            payload: self.payload.clone(),
+            starts: self.starts.clone(),
+            ids: self.ids.clone(),
+        }
+    }
+}
+
 impl PrimTable {
     pub(super) fn build(functions: &[PhysMachFunction]) -> Result<Self, CompileError> {
         let mut starts = Vec::with_capacity(functions.len() + 1);

@@ -593,6 +593,20 @@ pub(super) fn emit_mem_pair(
     0
 }
 
+/// The stub `resolve` places for the setup relocation `symbol`/`addend` (for the verifier).
+pub(in crate::encode) fn expected_stub(
+    e: &mut X86Emitter,
+    relocs: &mut Vec<Relocation>,
+    symbol: &str,
+    addend: i64,
+    prims: &super::super::PrimTable,
+) -> bool {
+    match Setup::decode_reloc(symbol, addend, false) {
+        Some((setup, 0)) => emit_stub(setup, e, relocs, prims).is_ok(),
+        _ => false,
+    }
+}
+
 pub(in crate::encode) fn resolve(
     e: &mut X86Emitter,
     relocs: &mut Vec<Relocation>,

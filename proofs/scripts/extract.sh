@@ -95,7 +95,7 @@ slice_starts() {
       # The per-op "ops to bytes" core (`emit_ops` -> `emit_op`; names and errors stay outside).
       echo "crate::encode::x86_64::emit_ops"
       impl_methods "$a64" A64Emitter crate::encode::aarch64
-      free_fns "$a64" crate::encode::aarch64 | grep -vE '::(encode|encode_function_code|assemble_code)$'
+      free_fns "$a64" crate::encode::aarch64 | grep -vE '::(encode|encode_witness|encode_function_code|assemble_code)$'
       echo "crate::encode::aarch64::RET"
       echo "crate::encode::aarch64::BRK0"
       echo "crate::encode::aarch64::NOP"
