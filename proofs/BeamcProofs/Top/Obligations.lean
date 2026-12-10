@@ -439,7 +439,8 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
       DriverAgrees obj img
   /-- [S] The open obligations of the compilation the driver run denotes. -/
   compilation : ∀ st img, (∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
-      CompileSpec (prod.canonicalOrder raw) target witness (alloc.vec.Vec.deref extra) st ∧
+      CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
+        (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.ends.finish eR st.mach target = ok (.Ok img, e1)) →
     DriverAgrees obj img → OpenObligations isa reds model block st witness img obj

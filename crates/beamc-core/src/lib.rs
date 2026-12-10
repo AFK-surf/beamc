@@ -61,13 +61,13 @@ pub(crate) trait PipelineEnds<O> {
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
 /// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
-/// `0` production, `CERTIFIED | OPT_VERIFY` the certified build the top theorems speak about);
-/// no stage reads it yet.
+/// `0` production, `CERTIFIED | OPT_VERIFY` the certified build the top theorems speak about).
+/// In the certified build the optimizer does not run (`opt_ssa` is the lifted program).
 pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     inputs: &I,
     target: Target,
     program_witness: &witness::ProgramWitness,
-    _mode: u64,
+    mode: u64,
     ends: &mut E,
 ) -> Result<O, CompileError> {
     let n = inputs.count();
@@ -83,7 +83,12 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     }
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
-    let opt_ssa = opt::optimize_program(&core_ssa, program_witness)?;
+    // Certified build v0: the optimizer is the identity (no pass hands over a hop yet).
+    let opt_ssa = if mode & build_mode::CERTIFIED != 0 {
+        core_ssa
+    } else {
+        opt::optimize_program(&core_ssa, program_witness)?
+    };
     let low_ssa = lower_rt::lower_program(&opt_ssa, target)?;
     let extra_external = ends.extra_external(&low_ssa);
     let mach_prog = mach::select_and_validate_with_external(

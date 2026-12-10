@@ -26,14 +26,19 @@ noncomputable section
 
 namespace BeamcCore.Orch
 
+/-- [beamc_core::build_mode::CERTIFIED]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.CERTIFIED : Std.U64 := 1#u64
+
 /-- [beamc_core::compile_program_with]: loop body 0:
     Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop_body]
 def compile_program_with_loop.body
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
   (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
-  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (n : Std.Usize) (ends : E)
-  (modules : alloc.vec.Vec beamc_core.beam.BeamModule) (i : Std.Usize) :
+  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (n : Std.Usize)
+  (ends : E) (modules : alloc.vec.Vec beamc_core.beam.BeamModule) (i : Std.Usize) :
   Result (ControlFlow (E × (alloc.vec.Vec beamc_core.beam.BeamModule) × Std.Usize)
     ((core.result.Result O BeamcCore.Opt.CompileError) × E))
   := do
@@ -59,38 +64,65 @@ def compile_program_with_loop.body
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      let r1 ← opt.optimize_program val program_witness
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let r2 ← lower_rt.lower_program val1 target
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let extra_external ← PipelineEndsInst.extra_external ends val2
+      let i1 ← lift (mode &&& build_mode.CERTIFIED)
+      if i1 != 0#u64
+      then
+        let r1 ← lower_rt.lower_program val target
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let extra_external ← PipelineEndsInst.extra_external ends val1
           let s := alloc.vec.Vec.deref program_witness.regalloc
           let s1 := alloc.vec.Vec.deref extra_external
-          let r3 ← mach.select_and_validate_with_external val2 target s s1
-          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-          match cf3 with
-          | core.ops.control_flow.ControlFlow.Continue val3 =>
-            let (r4, ends1) ← PipelineEndsInst.finish ends val3 target
-            ok (done (r4, ends1))
+          let r2 ← mach.select_and_validate_with_external val1 target s s1
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let (r3, ends1) ← PipelineEndsInst.finish ends val2 target
+            ok (done (r3, ends1))
           | core.ops.control_flow.ControlFlow.Break residual =>
-            let r4 ←
+            let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (done (r4, ends))
+            ok (done (r3, ends))
         | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
+          let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (done (r3, ends))
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-        ok (done (r2, ends))
+          ok (done (r2, ends))
+      else
+        let r1 ← opt.optimize_program val program_witness
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let r2 ← lower_rt.lower_program val1 target
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let extra_external ← PipelineEndsInst.extra_external ends val2
+            let s := alloc.vec.Vec.deref program_witness.regalloc
+            let s1 := alloc.vec.Vec.deref extra_external
+            let r3 ← mach.select_and_validate_with_external val2 target s s1
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val3 =>
+              let (r4, ends1) ← PipelineEndsInst.finish ends val3 target
+              ok (done (r4, ends1))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (done (r4, ends))
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r3 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (done (r3, ends))
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (done (r2, ends))
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -103,13 +135,13 @@ def compile_program_with_loop.body
 def compile_program_with_loop
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
   (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
-  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (ends : E) (n : Std.Usize)
-  (modules : alloc.vec.Vec beamc_core.beam.BeamModule) (i : Std.Usize) :
+  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (ends : E)
+  (n : Std.Usize) (modules : alloc.vec.Vec beamc_core.beam.BeamModule) (i : Std.Usize) :
   Result ((core.result.Result O BeamcCore.Opt.CompileError) × E)
   := do
   loop
     (fun (ends1, modules1, i1) => compile_program_with_loop.body RawModulesInst
-      PipelineEndsInst inputs target program_witness n ends1 modules1 i1)
+      PipelineEndsInst inputs target program_witness mode n ends1 modules1 i1)
     (ends, modules, i)
 
 /-- [beamc_core::compile_program_with]:
@@ -117,12 +149,12 @@ def compile_program_with_loop
 def compile_program_with
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
   (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
-  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (_mode : Std.U64) (ends : E) :
+  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (ends : E) :
   Result ((core.result.Result O BeamcCore.Opt.CompileError) × E)
   := do
   let n ← RawModulesInst.count inputs
   let modules := alloc.vec.Vec.with_capacity beamc_core.beam.BeamModule n
   compile_program_with_loop RawModulesInst PipelineEndsInst inputs target
-    program_witness ends n modules 0#usize
+    program_witness mode ends n modules 0#usize
 
 end BeamcCore.Orch
