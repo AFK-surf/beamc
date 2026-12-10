@@ -1308,6 +1308,27 @@ impl Proc {
         self.receive(|_| true, timeout)
     }
 
+    /// The next message, or `None` once the process has a pending exit (it was killed or
+    /// linked to a process that died): the body then returns, dropping what it holds, and the
+    /// process exits with that reason. For Rust bodies that run in programs, which must not
+    /// rely on `die_now` unwinding them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn receive_any_or_exit(&mut self) -> Option<Eterm> {
+        loop {
+            let p = self.process();
+            crate::scheduler::fetch_signals(p);
+            if p.pending_exit.is_some() {
+                return None;
+            }
+            if p.mbox.peek().is_some() {
+                return Some(crate::scheduler::recv_remove(p));
+            }
+            // As `recv_wait_body` with no timeout, without its exit on a pending signal.
+            p.yield_reason = crate::process::Y_WAIT;
+            unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
+        }
+    }
+
     // ---- process management ----
     #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn(&mut self, f: impl FnOnce(&mut Proc) + Send + 'static) -> Eterm {

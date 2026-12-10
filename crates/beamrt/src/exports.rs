@@ -2626,6 +2626,8 @@ pub(crate) unsafe fn initialize_program(
     argv: *const *const core::ffi::c_char,
     desc: *const crate::program::ProgramDesc,
 ) -> Result<crate::program::Program, i32> {
+    // From here on a panic of the runtime ends the instance (`fatal::panicked`).
+    crate::fatal::install_panic_hook();
     let prog = match crate::program::link_bif_families(desc)
         .and_then(|desc| crate::program::register(&desc))
     {
