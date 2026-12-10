@@ -579,10 +579,11 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
     // One segment per namespace: V3 results, IRC witnesses, backend lowering summaries,
     // and backend code (which includes the selected primitive descriptors).
     assert_eq!(files(&dir.join("packs")), 4, "one segment per pack namespace per build");
+    // Besides the entries: `LAYOUT` and the build's usage records (`beamc cache gc`).
+    let entries = files(&dir) - files(&dir.join("usage")) - 1;
     assert!(
-        files(&dir) <= 5,
-        "cold build stores the program object and four pack segments, not {} files",
-        files(&dir)
+        entries <= 5,
+        "cold build stores the program object and four pack segments, not {entries} files"
     );
 
     // Warm run (same input): whole-program CAS hits, byte-identical object.

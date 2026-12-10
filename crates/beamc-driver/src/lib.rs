@@ -4,6 +4,7 @@
 
 pub mod backend_cache;
 mod cabi_scan;
+pub mod cache_gc;
 pub mod cas;
 pub mod incremental;
 pub mod link;
@@ -20,6 +21,7 @@ pub mod pipeline;
 pub mod treeshake;
 pub mod v3_cache;
 pub mod compiler_id;
+pub mod usage;
 pub mod wasm;
 
 pub use cabi_scan::{
@@ -761,13 +763,10 @@ fn compile_beams_deferred(
         // Release `v3_pack` immediately after V3 finishes so it does not overlap with
         // `prune_functions`, `regalloc`, or `backend_packs` loading.
         if let Some(v3) = v3_pack.take() {
-            if v3s.stored > 0 {
-                flushes.push(JoinOnDrop::new(std::thread::spawn(move || {
-                    let _ = v3.flush();
-                })));
-            } else {
-                drop_in_background(v3);
-            }
+            // Also without new entries: the flush records which entries were used.
+            flushes.push(JoinOnDrop::new(std::thread::spawn(move || {
+                let _ = v3.flush();
+            })));
         }
         let mut ssa_opt = Some(ssa);
         if fbip_path.is_none() {
@@ -804,13 +803,10 @@ fn compile_beams_deferred(
                 t.mark("regalloc");
                 // New entries are written while the backend runs (a failed cache write
                 // only costs future misses).
-                if r.2 > 0 {
-                    flushes.push(JoinOnDrop::new(std::thread::spawn(move || {
-                        let _ = pack.flush();
-                    })));
-                } else {
-                    drop_in_background(pack);
-                }
+                // Also without new entries: the flush records which entries were used.
+                flushes.push(JoinOnDrop::new(std::thread::spawn(move || {
+                    let _ = pack.flush();
+                })));
                 t.mark("cas.store");
                 r
             }
@@ -853,11 +849,8 @@ fn compile_beams_deferred(
                 backend_cache::compile_ssa_with_deferred_packs_owned(
                     opt, target, witness, packs, t, options,
                 )?;
-            if stats.code_hits == stats.functions && stats.lower_hits == stats.functions {
-                drop_in_background(packs);
-            } else {
-                flushes.push(JoinOnDrop::new(std::thread::spawn(move || packs.flush())));
-            }
+            // Also when everything hit: the flush records which entries were used.
+            flushes.push(JoinOnDrop::new(std::thread::spawn(move || packs.flush())));
             (program, stats)
         }
         None => (

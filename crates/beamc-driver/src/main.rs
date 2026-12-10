@@ -28,6 +28,7 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [-V|--version] <module.beam>...
+       beamc cache gc --cache-dir DIR --used-since UNIX_SECONDS [--dry-run] [--json] [--force]
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
@@ -100,7 +101,9 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                object exists it is returned without re-running V3 at all.
                                Produces a single closed-world ELF/Mach-O/Wasm object (never an ar
                                archive) — one atom table, one export table, zero duplicate
-                               globals (CORPUS_AUDIT.md §5, R2 P0 #1).
+                               globals (CORPUS_AUDIT.md §5, R2 P0 #1). Builds record
+                               what they used; `beamc cache gc --help` trims the
+                               directory to what was used since a given time (CI caches)
   -V, --version                print compiler version and exit";
 
 fn fail(msg: impl std::fmt::Display) -> ! {
@@ -129,6 +132,9 @@ fn print_compile_summary(
 fn main() {
     disable_transparent_huge_pages();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "cache") {
+        cache_command(&args[1..]);
+    }
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!("{USAGE}");
         std::process::exit(2);
@@ -483,7 +489,15 @@ fn main() {
             }
             known
         })
-        .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
+        .and_then(|dir| match Cas::open(dir) {
+            Ok(cas) => Some(cas),
+            // A cache another beamc version laid out is not ours to read or extend.
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                eprintln!("beamc: warning: --cache-dir ignored: {e}");
+                None
+            }
+            Err(e) => fail(format!("cache: {e}")),
+        });
 
     let wasm_stress_gc = target.is_wasm()
         && std::env::var_os("BEAMC_WASM_STRESS_GC").is_some_and(|value| value == "1");
@@ -956,11 +970,125 @@ fn main() {
             st[2].load(Relaxed)
         );
     }
+    if let Some(cas) = &cas {
+        // A lost record only lets `beamc cache gc` drop entries this build used.
+        let _ = cas.flush_usage();
+    }
     let cache_note = cache_note.trim_start_matches(", ");
     if cache_note.is_empty() {
         eprintln!("beamc: wrote {}", out.display());
     } else {
         eprintln!("beamc: wrote {} ({})", out.display(), cache_note);
+    }
+}
+
+const CACHE_USAGE: &str = "usage: beamc cache gc --cache-dir DIR --used-since UNIX_SECONDS [--dry-run] [--json] [--force]
+
+  Remove from a --cache-dir what no build used since UNIX_SECONDS (an integer or decimal
+  number of seconds since the Unix epoch, e.g. from `date +%s`). Builds record which cache
+  entries they read or wrote (DIR/usage); gc keeps those used at or after the given time,
+  and entries written since then by a build whose record it cannot see yet, rewrites each
+  pack namespace into one segment, removes everything else (also damaged segments and
+  temp files older than an hour), and merges the usage records. Builds may run meanwhile;
+  only one gc runs at a time (DIR/gc.lock). gc refuses a directory no build has opened
+  as a cache (no DIR/LAYOUT), and refuses when no build recorded a use since the given
+  time: run it only after the builds succeeded.
+
+  --dry-run   report what would be removed, change nothing
+  --json      print the report as one JSON object on stdout
+  --force     collect even when no build recorded a use since the given time
+
+  In CI, to save a cache holding only the current working set:
+    restore DIR; T0=$(date +%s); build with --cache-dir DIR ...;
+    beamc cache gc --cache-dir DIR --used-since $T0  # only if the builds succeeded
+    save DIR";
+
+/// Parse `--used-since`: seconds since the Unix epoch, integer or decimal, into nanoseconds.
+fn parse_used_since(s: &str) -> Option<u64> {
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    if int.is_empty() || !int.bytes().all(|b| b.is_ascii_digit()) || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let secs: u64 = int.parse().ok()?;
+    let mut nanos = 0u64;
+    for (i, b) in frac.bytes().take(9).enumerate() {
+        nanos += u64::from(b - b'0') * 10u64.pow(8 - i as u32);
+    }
+    secs.checked_mul(1_000_000_000)?.checked_add(nanos)
+}
+
+/// `beamc cache ...` (exits).
+fn cache_command(args: &[String]) -> ! {
+    let usage = |msg: &str| -> ! {
+        if !msg.is_empty() {
+            eprintln!("beamc cache: {msg}");
+        }
+        eprintln!("{CACHE_USAGE}");
+        std::process::exit(2);
+    };
+    if args.first().map(String::as_str) != Some("gc") {
+        usage(if args.iter().any(|a| a == "-h" || a == "--help") { "" } else { "unknown subcommand" });
+    }
+    let (mut dir, mut since, mut dry_run, mut json, mut force) = (None, None, false, false, false);
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--cache-dir" => dir = it.next().map(PathBuf::from),
+            "--used-since" => {
+                let v = it.next().map(String::as_str).unwrap_or("");
+                since = Some(parse_used_since(v).unwrap_or_else(|| {
+                    usage(&format!("--used-since: not a number of seconds since the Unix epoch: {v:?}"))
+                }));
+            }
+            "--dry-run" => dry_run = true,
+            "--force" => force = true,
+            "--json" => json = true,
+            "-h" | "--help" => usage(""),
+            other => usage(&format!("unknown argument {other:?}")),
+        }
+    }
+    let Some(dir) = dir else { usage("--cache-dir is required") };
+    let Some(used_since) = since else { usage("--used-since is required") };
+    let opts = beamc_driver::cache_gc::GcOptions { used_since, dry_run, force };
+    match beamc_driver::cache_gc::gc(&dir, &opts) {
+        Ok(r) => {
+            if json {
+                println!("{}", r.json(dry_run, used_since));
+            }
+            let mb = |b: u64| b as f64 / 1e6;
+            eprintln!(
+                "beamc cache gc{}: {}: {:.1} MB -> {:.1} MB; kept {} entries in {} files, removed {} entries and {} files ({} damaged segments, {} stale temp files); merged {} usage records",
+                if dry_run { " (dry run)" } else { "" },
+                dir.display(),
+                mb(r.before_bytes),
+                mb(r.after_bytes),
+                r.kept_entries,
+                r.kept_files,
+                r.removed_entries,
+                r.removed_files,
+                r.damaged_segments,
+                r.stale_temp_files,
+                r.records_merged,
+            );
+            std::process::exit(0);
+        }
+        Err(e) => {
+            if json {
+                let mut q = String::from("\"");
+                for c in e.chars() {
+                    match c {
+                        '"' => q.push_str("\\\""),
+                        '\\' => q.push_str("\\\\"),
+                        c if (c as u32) < 0x20 => q.push_str(&format!("\\u{:04x}", c as u32)),
+                        c => q.push(c),
+                    }
+                }
+                q.push('"');
+                println!("{{\"ok\":false,\"error\":{q}}}");
+            }
+            eprintln!("beamc cache gc: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
