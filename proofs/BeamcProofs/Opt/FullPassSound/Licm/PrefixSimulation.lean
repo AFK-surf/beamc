@@ -118,4 +118,22 @@ theorem target_prefix_rank_bound {target : StepFn T} {ready : T → S → Prop} 
     rw [prefixRank, dite_eq_right absent]
     exact Nat.zero_le _
 
+/-- A segment from a stuck state is empty. -/
+theorem Segment.of_stuck {T : Type} {next : StepFn T} {a b : T} {n : Nat} {trace : Trace}
+    (path : Segment next a n trace b) (stuck : next a = .stuck) : a = b := by
+  cases path with
+  | nil => rfl
+  | cons first _ =>
+    rw [stuck] at first
+    cases first
+
+/-- A target state before a paired point that is stuck is itself the paired point: the prefix
+only takes `.next` steps. -/
+theorem BeforePairedStep.stuck_ready {T S : Type} {next : StepFn T} {ready : T → S → Prop} {bound : Nat}
+    {t : T} {s : S} (paired : BeforePairedStep next ready bound t s) (stuck : next t = .stuck) : ready t s := by
+  obtain ⟨_, _, _, path, atNext⟩ := paired
+  have same := Segment.of_stuck path stuck
+  subst same
+  exact atNext
+
 end BeamcProofs.Opt.FullPassSound.Licm

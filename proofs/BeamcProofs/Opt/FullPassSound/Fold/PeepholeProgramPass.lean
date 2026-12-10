@@ -1774,4 +1774,61 @@ theorem production_peephole_program_pass
   exact ⟨coordinates.layout.exports external, target, ProgramPassUnder.forProgram sound,
     linked.external_relocation, after, ProgramPassUnder.forProgram_apply sound⟩
 
+/-! ## The resumable hop (P2)
+
+Appended only; nothing above is changed. These expose what the stage needs to hand the
+peephole simulation over as a resumable hop (`ProductionOptStageR.ofPeepholeVerified`) instead
+of collapsing it into `ProgramPipelineSound`. A stuck target state is at a paired point (the
+silent preheader prefix only takes `.next` steps), where the matched row's `MatchedMachineResult`
+pairs a stuck target step only with a stuck source step. The `suspended` case of
+`PeepholeReplay.simulation` is discharged by `Licm.reference_step_unblocked` (registered under
+`OPT-BLOCK`). -/
+
+private theorem PeepholeReplay.ready_stuck {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
+    (aligned : PeepholeReachableAligned linked runtime t s) (stuck : step runtime target t = .stuck) :
+    ∃ n trace s', Segment (step runtime source) s n trace s' ∧ step runtime source s' = .stuck := by
+  obtain ⟨reached, skipped, atChunk, prefixPath, ready⟩ := aligned
+  rcases ready.classify replay.rowsFit with reduction | matched | primitive
+  · obtain ⟨_, _, _, _, targetStep, _⟩ := ready.replay_reduction replay.rowsFit reduction
+    cases targetStep.symm.trans stuck
+  · have result := replay.aligned_matches ready matched
+    rw [stuck] at result
+    generalize found : step runtime source atChunk = sourceResult at result
+    cases result
+    exact ⟨skipped, [], atChunk, prefixPath, found⟩
+  · have result := replay.primitive_matches ready reached primitive
+    rw [stuck] at result
+    generalize found : step runtime source atChunk = sourceResult at result
+    cases result
+    exact ⟨skipped, [], atChunk, prefixPath, found⟩
+
+/-- A stuck target related by the peephole simulation is matched by a source stuck after the
+source's prefix. -/
+theorem PeepholeReplay.simulation_stuck {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
+    (related : replay.simulation.related t s) (stuck : step runtime target t = .stuck) :
+    ∃ n trace s', Segment (step runtime source) s n trace s' ∧ step runtime source s' = .stuck := by
+  change BeforePairedStep (step runtime target) (PeepholeReachableAligned linked runtime)
+    (instructionCount run.updated.blocks.val) t s at related
+  exact replay.ready_stuck (Licm.BeforePairedStep.stuck_ready related stuck) stuck
+
+/-- The peephole simulation relates the entry states of every valid exported call. -/
+theorem PeepholeReplay.simulation_initial {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} (replay : PeepholeReplay linked runtime)
+    (call : ExportedCall) (process : Process World) {t s : Point} (valid : call.ValidFor source)
+    (after : call.entry target = some t) (before : call.entry source = some s) :
+    replay.simulation.related (State.initial t process call.args) (State.initial s process call.args) := by
+  have signatures : funSignatures target.funs = funSignatures source.funs := by
+    rw [linked.reference_tables.2.1]
+    exact coordinates.layout.closure_signatures _
+  have validTarget : call.ValidFor target := by
+    simpa only [ExportedCall.ValidFor, signatures] using valid
+  change BeforePairedStep (step runtime target) (PeepholeReachableAligned linked runtime)
+    (instructionCount run.updated.blocks.val)
+    (State.initial t process call.args) (State.initial s process call.args)
+  exact replay.reachable_prefix (.entry call process t validTarget after)
+    (linked.exported_initial_pair replay.verified replay.codeFit replay.tableFit replay.tableWithin
+      call process valid before after)
+
 end BeamcProofs.Opt.FullPassSound.Fold

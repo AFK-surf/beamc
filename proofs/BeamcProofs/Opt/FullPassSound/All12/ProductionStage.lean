@@ -136,11 +136,13 @@ Inherited scope limits (scoreboard rows, not new premises):
 * `OPT-EXT`: the instances for DCE, GVN and Fold go through `LinkedReference`, whose reference
   lowering covers only the programs `CoreToFullSsa` translates without extended rows.
 * `OPT-BLOCK`: `CoreToFullSsa` lowers no receive wait today (`Licm.reference_step_unblocked`).
-  Some pass proofs that the instances reuse discharge the `.blocked` case of a reachability
-  induction with that lemma (`Gvn/ReferenceReachable.lean`, `Fold/FoldTargetReads.lean`,
-  `Fold/InstalledMachine.lean`, `Fold/PeepholeCanonical.lean`, `Licm/RoundSimulation.lean`,
-  `Fold/PeepholeProgramPass.lean`); for those instances the `suspended` case is vacuous under the
-  current translation and has to be proved when the translation produces receive rows.
+  Some pass proofs discharge the `.blocked` case with that lemma; for the instances that reuse
+  them the `suspended` case is vacuous under the current translation and has to be proved when
+  the translation produces receive rows. Checked by a transitive dependency closure (with a
+  positive control): of the migrated instances, `ofFoldLiteralInputsWithBitmap`, `ofLicmVerified`
+  (whose round simulation discharges `suspended` by `ReadyRound.unsuspended`) and
+  `ofPeepholeVerified` (whose simulation discharges it directly) depend on it; GVN, DCE,
+  forwarding, remove-unreachable, merge-blocks and the cleanup composition do not.
   The interface itself assumes nothing about blocking.
 * `StageResumable` lowers both sides with the same `external`; stages that relocate exports
   (`pcLayout.exports external`) are bridged under `ExternalWithoutCode`, where relocation is the
