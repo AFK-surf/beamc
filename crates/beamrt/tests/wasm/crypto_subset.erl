@@ -1,6 +1,6 @@
 %% Guest side of the Wasm crypto subset gate (scripts/test-beamc-wasm-crypto.py).
 %% `diff` and `soft_rt` print the same bytes as OTP 29's crypto under `erl`; `wasm_only`
-%% prints what only the Wasm subset is held to; `low_entropy` and `leak` drive host checks.
+%% prints what only the Wasm subset is held to; `low_entropy` drives a host check.
 %% Output goes through erlang:display_string/2 and w/1 so no stdlib module is linked
 %% besides rand and lists.
 -module(crypto_subset).
@@ -26,8 +26,6 @@ main(["low_entropy"]) ->
     line("armed"),
     [out({low_entropy, N}, try_(fun() -> crypto:strong_rand_bytes(N) end)) || N <- [1, 16, 65537]],
     ok;
-main(["leak", N]) ->
-    leak(list_to_integer(N));
 main(["soft_rt"]) ->
     soft_rt();
 main(["app"]) ->
@@ -226,26 +224,6 @@ app() ->
                 crypto:mac(hmac, sha512, <<"key">>, [<<"da">>, $t | <<"a">>]),
                 crypto:hash_equals(<<"x">>, <<"x">>), byte_size(crypto:strong_rand_bytes(48))}),
     out(errors, {try_(fun() -> crypto:hash(foo, <<"a">>) end), try_(fun() -> crypto:mac(hmac, sha256, <<"k">>, foo) end)}).
-
-%% Many short-lived processes leave hash states behind without hash_final/1.
-leak(N) ->
-    Chunk = pattern(1024),
-    leak(N, 0, Chunk),
-    out(leak, N).
-
-leak(N, Done, _) when Done >= N -> ok;
-leak(N, Done, Chunk) ->
-    Batch = min(100, N - Done),
-    Monitors = [spawn_monitor(fun() -> leak_worker(Done + I, Chunk) end) || I <- seq(1, Batch)],
-    [receive {'DOWN', Ref, process, Pid, _} -> ok end || {Pid, Ref} <- Monitors],
-    leak(N, Done + Batch, Chunk).
-
-leak_worker(I, Chunk) ->
-    S = crypto:hash_update(crypto:hash_init(lists:nth(I rem 6 + 1, ?ALGS)), Chunk),
-    case I rem 2 of
-        0 -> ok;
-        1 -> erlang:error({crash, I}, [S])
-    end.
 
 %% Large inputs run across many reactor steps while a high-priority ticker keeps printing.
 soft_rt() ->

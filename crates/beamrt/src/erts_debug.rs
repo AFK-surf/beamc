@@ -297,16 +297,6 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     match atom_name(args[0]) {
         "available_internal_state" => return Ok(Eterm::TRUE),
         "reds_left" => return Ok(Eterm::small(p.ctx.reds_left.max(0))),
-        // Collections that fell back to an exact-size space, and processes killed because
-        // even that could not be allocated (beamrt-specific).
-        "gc_exact_retries" => {
-            let n = crate::gc::GC_EXACT_RETRIES.load(Ordering::Relaxed);
-            return Ok(make_uint(p, n));
-        }
-        "gc_oom_kills" => {
-            let n = crate::gc::GC_OOM_KILLS.load(Ordering::Relaxed);
-            return Ok(make_uint(p, n));
-        }
         // Timers the schedulers' wheels hold, and `receive ... after` timers found dead in
         // them (beamrt-specific).
         "timer_wheel_len" => {
@@ -429,12 +419,6 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             "deallocations" | "thread_progress" | "timer_cancellations" => Ok(Eterm::OK),
             _ => Err(Exc::badarg()),
         },
-        // beamrt-specific fault injection: the caller's next collection in
-        // `beamrt_gc_alloc` leaves no free words, which ends it with reason `killed`.
-        "gc_alloc_shortfall" if value == Eterm::TRUE => {
-            crate::gc::inject_alloc_shortfall(p.pid());
-            Ok(Eterm::OK)
-        }
         "mbuf" => {
             let (copy, fragment) = heap::copy_to_frag(value);
             p.attach_frag(fragment);

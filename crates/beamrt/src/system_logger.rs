@@ -60,19 +60,6 @@ pub(crate) fn max_heap_reached(process: &mut Process, limit: usize, words: usize
     );
 }
 
-/// The collector could not allocate `words` words for this process: it is killed.
-pub(crate) fn heap_alloc_failed(process: &mut Process, words: usize) {
-    let pid = process.pid();
-    report_error(
-        process,
-        "Cannot allocate ~p heap words for process ~p: out of memory, kill: true~n",
-        |heap| {
-            let words = heap::make_uint(heap, words as u64);
-            heap::make_list(heap, &[words, pid])
-        },
-    );
-}
-
 fn report_error(
     process: &mut Process,
     message: &str,

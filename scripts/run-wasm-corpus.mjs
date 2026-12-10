@@ -23,13 +23,29 @@ function reportMemory(memory) {
   process.on('exit', () => writeSync(2, `\nbeamc_wasm_peak_bytes=${memory.buffer.byteLength}\n`));
 }
 
+// After a trap, the reason the runtime recorded (beamc_wasm_abi::FatalBlock), if any:
+// printed as `beamc_wasm_fatal=<kind>,<requested>,<memory>` on stderr, exit status 3.
+function fatalOrThrow(exports, error) {
+  if (!(error instanceof WebAssembly.RuntimeError) || typeof exports.beamrt_wasm_fatal !== 'function') {
+    throw error;
+  }
+  const [magic, kind, requested, memory] = new Uint32Array(exports.memory.buffer, exports.beamrt_wasm_fatal(), 4);
+  if (magic !== abi.FATAL_MAGIC) throw error;
+  writeSync(2, `beamc_wasm_fatal=${kind},${requested},${memory}\n`);
+  process.exitCode = 3;
+}
+
 if (target === 'wasm32-wasip1') {
   assert(WebAssembly.Module.imports(module).every(({ module }) => module === 'wasi_snapshot_preview1'));
   const wasi = new WASI({ version: 'preview1', args: argv, returnOnExit: true });
   const instance = new WebAssembly.Instance(module, wasi.getImportObject());
   assert.equal(instance.exports.beamrt_wasm_set_stress(stress), abi.HOST_OK);
   reportMemory(instance.exports.memory);
-  process.exitCode = wasi.start(instance);
+  try {
+    process.exitCode = wasi.start(instance);
+  } catch (error) {
+    fatalOrThrow(instance.exports, error);
+  }
 } else {
   assert.equal(target, 'wasm32-unknown-unknown');
   assert(WebAssembly.Module.imports(module).every(({ module }) => module === 'beamrt_host'));
@@ -87,7 +103,13 @@ if (target === 'wasm32-wasip1') {
     const now = monotonicMs();
     if (now > clock) clock = now;
     wall = BigInt(Date.now());
-    const result = wasm.beamrt_wasm_step(clock, 4000n);
+    let result;
+    try {
+      result = wasm.beamrt_wasm_step(clock, 4000n);
+    } catch (error) {
+      fatalOrThrow(wasm, error);
+      break;
+    }
     assert.notEqual(result, abi.STEP_ERROR);
     const tag = Number(result & 255n);
     switch (tag) {

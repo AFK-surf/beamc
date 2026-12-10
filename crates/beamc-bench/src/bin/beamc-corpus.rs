@@ -54,14 +54,14 @@ fn named(v: &str) -> (String, PathBuf) {
 }
 
 /// Global symbols defined by `libbeamrt.a` (`nm -g --defined-only`), building the static library
-/// (`cargo build --release -p beamrt`) when it is missing. Returns the source of the list too.
+/// (`cargo build --release -p beamrt-static`) when it is missing. Returns the source of the list too.
 fn beamrt_symbols(ws: &Path) -> (BTreeSet<String>, String) {
     let lib = ws.join("target/release/libbeamrt.a");
     if !lib.is_file() {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let _ = Command::new(cargo)
             .current_dir(ws)
-            .args(["build", "--release", "-p", "beamrt"])
+            .args(["build", "--release", "-p", "beamrt-static"])
             .status();
     }
     let out = Command::new("nm")

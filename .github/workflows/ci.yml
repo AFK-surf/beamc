@@ -182,8 +182,8 @@ jobs:
           ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
           fetch=$!
           cargo check -p beamc-wasm --target wasm32-unknown-unknown
-          cargo build --release -p beamc-driver -p beamrt -p beamc-core -p beamc-wasm-abi
-          cargo build --release -p beamrt --target wasm32-wasip1 --target wasm32-unknown-unknown
+          cargo build --release -p beamc-driver -p beamrt-static -p beamc-core -p beamc-wasm-abi
+          cargo build --release -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
           status=0
           wait "$fetch" || status=$?
           cat "$RUNNER_TEMP/js-tools.log"
@@ -233,6 +233,9 @@ jobs:
       - name: Single-scheduler latency and frozen-clock gate
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
+      - name: Out of memory ends the instance (reactor, WASI, native)
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/test-beamc-out-of-memory.py --no-build
       - name: Save Cargo registry and build artifacts (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true

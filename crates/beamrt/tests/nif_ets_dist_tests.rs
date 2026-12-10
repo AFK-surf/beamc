@@ -633,7 +633,7 @@ fn find_libbeamrt_a() -> Option<PathBuf> {
             Some("debug" | "release")
         ) {
             scan(&dir.join("deps"), "libbeamrt-");
-            if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt")) {
+            if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt-static")) {
                 for e in rd.flatten() {
                     scan(&e.path().join("out"), "libbeamrt-");
                 }
@@ -649,7 +649,7 @@ fn find_libbeamrt_a() -> Option<PathBuf> {
 #[test]
 fn static_archive_nif_linked_into_c_host_with_libbeamrt_a() {
     let Some(lib) = find_libbeamrt_a() else {
-        eprintln!("SKIP: libbeamrt.a not found next to the test binary (build with `cargo build -p beamrt`)");
+        eprintln!("SKIP: libbeamrt.a not found next to the test binary (build with `cargo build -p beamrt-static`)");
         return;
     };
     let d = tmp_dir();

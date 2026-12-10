@@ -40,6 +40,7 @@ dependencies = [
  "beamc-wasm",
  "beamc-wasm-abi",
  "beamrt",
+ "beamrt-static",
  "flate2",
  "mimalloc",
 ]
@@ -77,6 +78,13 @@ dependencies = [
  "sha2",
  "unicode-normalization",
  "zlib-rs",
+]
+
+[[package]]
+name = "beamrt-static"
+version = "0.1.0"
+dependencies = [
+ "beamrt",
 ]
 
 [[package]]

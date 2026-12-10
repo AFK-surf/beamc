@@ -75,7 +75,7 @@ It compiles standard OTP 29 `.beam` files produced by Erlang (`erlc`), Elixir (`
 ### Build
 
 ```sh
-cargo build --release -p beamc-driver -p beamrt
+cargo build --release -p beamc-driver -p beamrt-static
 ```
 
 This produces `target/release/beamc` and `target/release/libbeamrt.a`.

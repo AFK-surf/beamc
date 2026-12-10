@@ -59,6 +59,7 @@ Reason codes are defined by `beamc_wasm_abi::HostReason`. The guest sees the ato
 | `beamrt_wasm_abi_version() -> i32` | Return the host ABI version, 2. Check it before `init` to reject an older runtime. |
 | `beamrt_wasm_port_exit(port: i64, reason: i32) -> i32` | End an open host port with a reason code. 0 is a normal ERTS `driver_exit`: the owner leaves the port's links first, so it gets no exit signal even when it traps exits, while other linked processes and monitors are notified with `normal`. Other codes are a `driver_failure_posix`: links get an exit signal with the reason, which ends an owner that does not trap exits, and monitors get `DOWN`. The host does not receive `port_closed`. Returns -1 for an unknown or closed port. |
 | `beamrt_wasm_setenv(ptr: i32, key_len: i32, value_len: i32) -> i32` | Set an environment variable read by `os:getenv/0,1,2` and `os:env/0`. `ptr` is the start of an allocated buffer holding the key followed by the value. A `value_len` of -1 unsets the key. The key must be nonempty without `=`, and both must be UTF-8 without NUL. Valid before and after `init` and between steps. |
+| `beamrt_wasm_fatal() -> i32` | Optional; on the reactor and on WASI. After any export throws (`step`, `_start`, or any other), call it once: it returns the address of four little-endian `u32`s, `magic`, `kind`, `requested` and `memory`. A `magic` of `0xBEA7FA7A` means the runtime ended the instance on purpose, for the reason in `kind` (see "Memory and Durable Objects"); any other value is an unknown trap, a guest panic for one. A program linked before this export has none: treat its traps as unknown. Call no other export afterwards. |
 
 The status codes for `deliver`, `free`, `port_exit` and `setenv` are 0 for success, -1 for
 invalid input or runtime state, and -2 for reentrant use. Call `port_exit` and `setenv`
@@ -145,23 +146,44 @@ of live heap. Runtime structures, reserved stack memory and JavaScript have sepa
 accounting. Heap block pools and the released stack chunk retained by each process have
 separate limits.
 
-When linear memory cannot grow far enough:
+When linear memory cannot grow far enough for an allocation, the instance ends, as OTP ends
+the node (`erts_exit` with "Cannot allocate …"). No process gets a catchable exception, so
+no `try` or `catch` turns an exhausted memory into a wrong answer. Before that, the
+collector retries a space it cannot get at the exact size the collection needs, and binary
+construction (`<<A/binary, B/binary>>`) does without the room it reserves for later appends.
+This holds for one oversized request too: a `binary:copy/2` whose result would be 1 GiB
+ends the instance. Only a size beyond what the runtime can represent at all (a result over
+2 GiB on Wasm, over 2^63 bytes natively) raises `error:system_limit` in the process that
+asked for it, checked before anything is allocated.
 
-- A BIF whose output cannot be allocated (`binary:copy/1,2`, `term_to_binary/1,2`,
-  `unicode:characters_to_binary/1,2,3`, `binary:replace/3,4`, `iolist_to_binary/1`,
-  `list_to_bitstring/1` and binary construction such as `<<A/binary, B/binary>>`) raises
-  `error:system_limit` in the calling process.
-- When the collector cannot allocate its spaces, it retries at the exact size the
-  collection needs, and if that fails too it ends the process with reason `killed`, as a
-  `max_heap_size` kill does, with a report to the system logger. A collection that would
-  leave fewer free words than the heap check that asked for it ends the process the same
-  way (the collector's sizing rules this out; it is checked anyway).
-- Any other failed allocation still aborts: treat the resulting Wasm trap as a failed
-  instance. This includes two `term_to_binary/1,2` cases: a fun whose environment is
-  large (its bytes grow in one buffer until the fun's size is written) and the
-  `compressed` option's output.
+The runtime writes `beamrt: fatal: out of memory: cannot allocate <N> bytes` to stderr (fd 2)
+and records the reason before the trap, where `beamrt_wasm_fatal` finds it:
 
-A failed `beamrt_wasm_alloc` is reported via its zero result.
+| `kind` | Reason | `requested` | `memory` |
+| --- | --- | --- | --- |
+| 1 | Linear memory could not grow far enough | Bytes the failed allocation asked for (`u32::MAX` if more) | Linear memory size in bytes when it failed |
+| 2 | A runtime invariant failed, a bug in the runtime: a collection left fewer free words than the heap check that asked for it (the stderr line starts `beamrt: fatal: internal error:`) | Bytes the heap check needed | Linear memory size in bytes |
+
+Other values of `kind` are reserved; a guest panic that is to be told apart later will use
+this block with a new value. A host serving requests should treat kind 1 as
+"retry later" (the instance as a whole ran out, not the request), start a new instance, and
+admit requests by the memory they may need. Inside an instance, `max_heap_size` is the
+limit per process: it ends just that process with reason `killed`, as in OTP.
+
+A native program ends the same way, with the same line on stderr. For kind 1 it exits with
+status 75 (`EX_TEMPFAIL`), without a core dump; OTP writes a crash dump and exits with
+status 1. For kind 2 it calls `abort()`, which leaves a core dump to debug the runtime with,
+as OTP does when one of its own invariants fails (`ERTS_ABORT_EXIT`).
+
+`beamrt_wasm_alloc` is the exception: its buffer comes from the system allocator, not the
+runtime's, and a failure returns 0 to the host instead of ending the instance. What the
+host does with the 0 is up to it; treating it as the instance running out of memory is the
+consistent choice.
+
+The `erl_nif` allocation functions of a static NIF also keep OTP's contract: `enif_alloc`
+and `enif_realloc` return `NULL`, and `enif_alloc_binary` and `enif_realloc_binary` return
+0, when the memory is not there, and the NIF decides what to do. Only the runtime's own
+allocations end the instance.
 
 A Durable Object alarm can run after Cloudflare evicts the object from memory. Transparent
 survival of the BEAM VM across eviction is out of scope. Restore application state from

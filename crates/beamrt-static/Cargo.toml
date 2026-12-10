@@ -1,0 +1,20 @@
+[package]
+name = "beamrt-static"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# `libbeamrt.a`: the runtime (`crates/beamrt`) with its global allocator, the archive every
+# program beamc links. `cargo build -p beamrt-static` builds it.
+[lib]
+name = "beamrt"
+# `rlib` too, as `beamrt` had before this crate existed: with a crate type that is not linked,
+# cargo builds the archive without running LTO, so it is the same archive as before (thin LTO
+# over the whole runtime grows the programs' `.text` by 2 to 3.5%). Nothing links the rlib.
+crate-type = ["staticlib", "rlib"]
+# Its output names collide with `beamrt`'s (both libraries are `beamrt`), and it has nothing
+# to document: `cargo doc --workspace` documents `beamrt`.
+doc = false
+
+[dependencies]
+runtime = { package = "beamrt", path = "../beamrt" }

@@ -44,7 +44,7 @@ fn runtime_archive() -> PathBuf {
         ) {
             scan(dir, "libbeamrt");
             scan(&dir.join("deps"), "libbeamrt-");
-            if let Ok(rd) = fs::read_dir(dir.join("build").join("beamrt")) {
+            if let Ok(rd) = fs::read_dir(dir.join("build").join("beamrt-static")) {
                 for entry in rd.flatten() {
                     scan(&entry.path().join("out"), "libbeamrt-");
                 }

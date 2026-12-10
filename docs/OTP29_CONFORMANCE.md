@@ -10,7 +10,7 @@ This report compares stock Erlang/OTP 29.1.2 with Linux x86-64 executables built
 - All reported runs use strict mode with the `erts_debug` init shim disabled. Tests that launch OTP peers are excluded in both paths. Additional cases requiring dynamic BEAM loading are listed in `tools/otp_suites/closed_world.json`.
 
 ```sh
-cargo build -p beamc-driver -p beamrt
+cargo build -p beamc-driver -p beamrt-static
 cargo test -p beamc-driver --test otp_suites_tests
 BEAMC_OTP_BIN=/path/to/otp-29.1.2/bin cargo test -p beamc-driver --test otp_suites_tests otp29_unblock_differential
 
@@ -199,3 +199,26 @@ The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime B
 With `include_shared_binaries => true`, `max_heap_size` also counts the refc binaries a process references, as OTP counts `bin_old_vheap` and the off-heap overhead (`erl_gc.c`, `has_reached_max_heap_size`). A binary grown in place by `<<Acc/binary, X/binary>>` is charged for the bytes each append adds, as OTP's `update_wb_overhead` does (`erl_bits.c`), so appending up to N bytes charges about N bytes.
 
 One difference remains: OTP keeps one `BinRef` per buffer and points every binary that extends it at that `BinRef`, while beamc gives each of them its own ProcBin. After a collection, beamc counts every live one at its full size. A process that keeps many of the intermediate binaries of one buffer alive (each `Acc` of a fold, say) is therefore counted for each of them, where OTP counts the buffer once.
+
+## Memory exhaustion
+
+As in OTP, an allocation the memory is not there for ends the whole instance: a native
+program, or a Wasm instance. OTP's `erts_alc_fatal_error` calls
+`erts_exit(ERTS_DUMP_EXIT, "Cannot allocate …")` (`erts/emulator/beam/erl_alloc.c`), which
+writes a crash dump and exits with status 1. beamrt writes no crash dump: it prints
+`beamrt: fatal: out of memory: cannot allocate <N> bytes` on stderr and exits with status 75
+(`EX_TEMPFAIL`), or on Wasm traps after recording the reason for the host
+(`beamrt_wasm_fatal`, see `docs/wasm-host-contract.md`). No process gets a catchable
+exception. `error:system_limit` is raised only for sizes beyond what can be represented, as
+OTP's bit syntax raises it when a size overflows (`erl_bits.c`). `max_heap_size` keeps its
+per-process OTP semantics: the process alone ends, with reason `killed`.
+
+Where the boundary lies:
+- **The runtime's own allocations** end the instance. This covers the process heaps, messages, ETS, ports, runtime modules such as `prim_file` and `zlib`, and Rust's `Vec` and `Box` inside the runtime.
+- **The `erl_nif` allocation functions** keep OTP's contract. As in OTP 29 (`enif_alloc` and `enif_realloc` are `erts_alloc_fnf`, `erl_nif.c`), `enif_alloc` and `enif_realloc` return `NULL`, and `enif_alloc_binary` and `enif_realloc_binary` return 0, when the memory is not there; the NIF must act on it.
+- **On Wasm, `beamrt_wasm_alloc`** returns 0 to the host.
+
+A broken invariant of the runtime is reported the same way, as an internal error, not as memory running out. A collection that leaves fewer free words than its heap check needs is one. Natively it calls `abort()`, leaving a core dump as OTP's `ERTS_ABORT_EXIT` does; on Wasm it traps with kind 2.
+
+`libbeamrt.a`, the archive every program links, carries the runtime's global allocator. The archive is built by `crates/beamrt-static` (`cargo build -p beamrt-static`). The runtime library itself (`crates/beamrt`, a Rust library) defines none, so Rust hosts that link it keep their own allocator. Those hosts are the compiler's tests and the benchmarks, and in them a failed allocation is Rust's default abort.
+

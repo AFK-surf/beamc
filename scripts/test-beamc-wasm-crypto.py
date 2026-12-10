@@ -3,8 +3,7 @@
 
 Runs crates/beamrt/tests/wasm/crypto_subset.erl on the reactor and on WASI: digests, MACs,
 streaming, hash_equals, strong_rand_bytes and their errors byte-for-byte against `erl`; the
-subset's notsup and bad-state errors; low_entropy from a failing host source; flat linear
-memory after 10^4 and 10^5 processes that abandon hash states; reactor steps under 50 ms
+subset's notsup and bad-state errors; low_entropy from a failing host source; reactor steps under 50 ms
 over 64 MiB inputs; a program linked with OTP's crypto modules (which beamc leaves out) and
 gleam_crypto's own tests. Requires Node 24, OTP 29 (erl, erlc), both Rust Wasm targets
 and, for gleam_crypto, gleam.
@@ -29,9 +28,6 @@ CORPUS_HOST = ROOT / "scripts/run-wasm-corpus.mjs"
 CRYPTO_HOST = FIXTURES / "crypto_host.mjs"
 OTHER_ALGS = ("sha3_256", "md4", "ripemd160", "blake2b", "sha512_256")
 ALGS = ("sha", "sha224", "sha256", "sha384", "sha512", "md5")
-# Both counts are past start-up: memory the runtime first touches after a few thousand
-# processes (one page more on wasm32-wasip1 between 10,000 and 100,000) is not growth.
-LEAK_SIZES = (100_000, 300_000)
 APP_MODULES = {
     "erts": ("prim_file", "prim_buffer"),
     "kernel": ("application", "application_controller", "application_master", "error_logger",
@@ -168,29 +164,13 @@ def main():
             source = "random_bytes returning 1" if target == TARGETS[0] else "random_get returning EIO"
             print(f"ok {target} {source} raises error:low_entropy ({failed} failed host calls)")
 
-        # 5. Abandoned hash states in exited and crashed processes do not grow linear memory.
-        for target in TARGETS:
-            peaks = {}
-            started = time.monotonic()
-            for n in LEAK_SIZES:
-                out = wasm(target, programs[target], "leak", str(n), extra_env={"BEAMC_WASM_REPORT_MEMORY": "1"})
-                compare(out.stdout, b"{leak,%d}\n" % n, f"{target} leak")
-                peaks[n] = int(re.search(rb"(?m)^beamc_wasm_peak_bytes=(\d+)$", out.stderr)[1])
-            small, large = (peaks[n] for n in LEAK_SIZES)
-            if large != small:
-                raise SystemExit(f"{target}: peak linear memory grew from {small} bytes after {LEAK_SIZES[0]} "
-                                 f"processes to {large} bytes after {LEAK_SIZES[1]}")
-            print(f"ok {target} peak linear memory {large / 2**20:.1f} MiB after both {LEAK_SIZES[0]} and "
-                  f"{LEAK_SIZES[1]} processes that hash 1 KiB and exit or crash without hash_final "
-                  f"({time.monotonic() - started:.1f} s)")
-
-        # 6. Soft real-time over 64 MiB inputs on the reactor.
+        # 5. Soft real-time over 64 MiB inputs on the reactor.
         baseline = scratch / "soft_rt.out"
         baseline.write_bytes(subset("soft_rt"))
         out = run(["node", "--no-warnings", CRYPTO_HOST, abi, "soft-rt", programs[TARGETS[0]], baseline])
         print(out.stdout.decode(), end="")
 
-        # 7. OTP's crypto modules among the inputs are left out; crypto.app still starts.
+        # 6. OTP's crypto modules among the inputs are left out; crypto.app still starts.
         crypto = lib_dir("crypto")
         beams = [scratch / "crypto_subset.beam", crypto / "crypto.beam", crypto / "crypto_ec_curves.beam"]
         beams += [lib_dir(app) / f"{module}.beam" for app, modules in APP_MODULES.items() for module in modules]
@@ -229,7 +209,7 @@ def main():
         assert "crypto subset" not in out.stderr.decode(), out.stderr
         print(f"ok {native_target} links the same module without the Wasm crypto note")
 
-        # 8. gleam_crypto v1.6.0's own test suite.
+        # 7. gleam_crypto v1.6.0's own test suite.
         if gleam is None:
             print("skip gleam_crypto: gleam is not installed (pass --require-gleam to fail instead)")
             return

@@ -350,6 +350,40 @@ pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
 pub const SYM_TYPE_TEST: &str = "beamrt_wasm_type_test";
 pub const SYM_SET_STRESS: &str = "beamrt_wasm_set_stress";
 
+/// Export `() -> u32` of both Wasm targets: the address of the runtime's [`FatalBlock`].
+/// After the instance traps (`step` or `_start` throws), the host calls it once: a block whose
+/// `magic` is [`FATAL_MAGIC`] says why the instance ended; any other value, an unknown trap
+/// (a guest panic, for one). Optional: programs linked before it have no such export.
+pub const SYM_FATAL: &str = "beamrt_wasm_fatal";
+/// [`FatalBlock::magic`] of a recorded fatal reason.
+pub const FATAL_MAGIC: u32 = 0xBEA7_FA7A;
+/// [`FatalBlock::kind`]: the runtime could not allocate memory (`requested` bytes, with a
+/// linear memory of `memory` bytes). Values other than these two are reserved.
+pub const FATAL_OUT_OF_MEMORY: u32 = 1;
+/// [`FatalBlock::kind`]: a runtime invariant failed (a bug in the runtime): a collection left
+/// fewer free words than the heap check that asked for it (`requested`: the bytes needed).
+pub const FATAL_INTERNAL_ERROR: u32 = 2;
+
+/// Why the instance ended, written right before the trap. Little-endian `u32`s.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FatalBlock {
+    pub magic: u32,
+    pub kind: u32,
+    /// Bytes requested, `u32::MAX` if more.
+    pub requested: u32,
+    /// Linear memory size in bytes when it happened, `u32::MAX` if more.
+    pub memory: u32,
+}
+
+const _: () = {
+    assert!(size_of::<FatalBlock>() == 16);
+    assert!(offset_of!(FatalBlock, magic) == 0);
+    assert!(offset_of!(FatalBlock, kind) == 4);
+    assert!(offset_of!(FatalBlock, requested) == 8);
+    assert!(offset_of!(FatalBlock, memory) == 12);
+};
+
 /// Reactor host ABI version, returned by [`SYM_ABI_VERSION`].
 pub const HOST_ABI_VERSION: i32 = 2;
 /// Reactor export `() -> i32` returning [`HOST_ABI_VERSION`].

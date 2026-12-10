@@ -366,7 +366,7 @@ impl RcBinary {
 
     /// Copies `bytes` into a new single-allocation inline binary (panics on layout overflow or allocation failure).
     pub fn from_slice_inline(bytes: &[u8]) -> *mut RcBinary {
-        Self::try_from_slice_inline(bytes).expect("out of memory")
+        Self::try_from_slice_inline(bytes).expect("binary size beyond the allocator's layout limit")
     }
 
     /// Copies `bytes` into a new `malloc`-backed binary (`None` on OOM).
@@ -377,9 +377,11 @@ impl RcBinary {
         Some(b)
     }
 
-    /// Copies `bytes` into a new binary (aborts on OOM; not for FFI entry points).
+    /// Copies `bytes` into a new binary for the runtime's own use: memory that is not there
+    /// ends the instance ([`crate::fatal::out_of_memory`]). `enif_*` entry points use
+    /// [`RcBinary::try_from_slice`], which returns `None` as OTP's do.
     pub fn from_slice(bytes: &[u8]) -> *mut RcBinary {
-        Self::try_from_slice(bytes).expect("out of memory")
+        Self::try_from_slice(bytes).unwrap_or_else(|| crate::fatal::out_of_memory(bytes.len()))
     }
 
     /// A refc binary over bytes owned by a NIF resource object (keeps the resource alive).
@@ -1402,8 +1404,9 @@ impl BsOutput {
     }
 }
 
-/// Why a bitstring construction failed: invalid segments (`badarg`) or a result whose
-/// memory cannot be allocated (`system_limit`, rather than aborting the runtime).
+/// Why a bitstring construction failed: invalid segments (`badarg`) or a result larger than
+/// any size the runtime can represent (`system_limit`). Memory that is not there for a
+/// result of a representable size ends the instance (`fatal::out_of_memory`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BsError {
     BadArg,
@@ -1576,8 +1579,13 @@ fn copy_append(
     let mut bytes = Vec::new();
     let slack = if cfg!(target_arch = "wasm32") { total.min(WASM_BS_APPEND_SLACK) } else { total };
     let roomy = total.saturating_add(slack).clamp(256, isize::MAX as usize);
-    if bytes.try_reserve_exact(roomy).is_err() {
-        // Without the room for later appends, if that fits.
+    let roomy_reserved = {
+        let _trying = crate::fatal::TryAlloc::begin();
+        bytes.try_reserve_exact(roomy)
+    };
+    if roomy_reserved.is_err() {
+        // Without the room for later appends. Only a size beyond what a `Vec` can hold fails
+        // here (`system_limit`): memory that is not there ends the instance.
         bytes
             .try_reserve_exact(total)
             .map_err(|_| BsError::SystemLimit)?;
@@ -2316,6 +2324,28 @@ mod tests {
         assert_eq!(size, 100 + 5_000 * 26);
         let charged = p.heap.binary_words();
         assert!(charged <= 3 * size / 8, "{charged} words charged for {size} bytes");
+    }
+
+    /// When the room for later appends cannot be allocated, `bs_append`'s copy takes the
+    /// exact size and the result is still right.
+    #[test]
+    fn bs_append_copies_into_an_exact_buffer_when_the_roomy_one_fails() {
+        let mut p = crate::process::Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let line = crate::heap::make_binary(&mut p, &[b'x'; 26]);
+        let acc = crate::heap::make_binary(&mut p, &[b'y'; 100]);
+        // 126 bytes; the room for later appends would make it 256.
+        crate::fatal::fail_next::arm(256);
+        let out = bs_create(&mut p, &[whole(acc), whole(line)]).unwrap();
+        let mut want = vec![b'y'; 100];
+        want.extend_from_slice(&[b'x'; 26]);
+        assert_eq!(as_bytes(out).unwrap(), &want[..]);
+        let rc = out.word(REFC_BIN_BLOB - 1) as *const RcBinary;
+        assert_eq!(unsafe { (*rc).cap() }, 126);
     }
 
     use crate::heap::HeapFrag;

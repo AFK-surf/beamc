@@ -335,7 +335,7 @@ fn main() {
     for (what, p) in [("beamc", &cli.beamc), ("libbeamrt.a", &cli.beamrt), ("erlc", &cli.erlc)] {
         if !p.is_file() {
             eprintln!(
-                "{what} not found at {} (cargo build --release -p beamc-driver -p beamrt)",
+                "{what} not found at {} (cargo build --release -p beamc-driver -p beamrt-static)",
                 p.display()
             );
             std::process::exit(2);

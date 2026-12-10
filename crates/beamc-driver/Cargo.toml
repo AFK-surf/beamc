@@ -18,5 +18,9 @@ flate2 = "1"
 mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
-# Built for the end-to-end tests, which link standalone executables against `libbeamrt.a`.
+# The runtime library, for the tests that call into it.
 beamrt = { path = "../beamrt" }
+# Built for the end-to-end tests, which link standalone executables against `libbeamrt.a`
+# (the archive programs link, with the runtime's global allocator).
+# Renamed: its library is also called `beamrt`; the tests never refer to it.
+beamrt-archive = { package = "beamrt-static", path = "../beamrt-static" }

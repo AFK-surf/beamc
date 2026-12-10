@@ -10,7 +10,7 @@ From the repository root, with OTP 29, Node 22 or later and the Rust Wasm target
 
 ```sh
 cargo build --release -p beamc-driver
-cargo build --release -p beamrt --target wasm32-unknown-unknown
+cargo build --release -p beamrt-static --target wasm32-unknown-unknown
 (cd js/beamc-wasm && npm ci && npm run build)
 cd examples/wasm-workers
 npm install --no-package-lock

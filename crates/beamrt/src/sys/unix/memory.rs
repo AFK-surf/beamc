@@ -1,4 +1,4 @@
-use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
+use std::alloc::{GlobalAlloc, Layout, System};
 
 #[cfg(target_os = "linux")]
 use libc::MADV_NOHUGEPAGE;
@@ -16,7 +16,7 @@ pub(crate) fn page_size() -> Option<usize> {
 pub(crate) fn alloc_block(layout: Layout, mapped: bool) -> *mut u64 {
     let ptr = try_alloc_block(layout, mapped);
     if ptr.is_null() {
-        handle_alloc_error(layout);
+        crate::fatal::out_of_memory(layout.size());
     }
     ptr
 }
@@ -41,7 +41,9 @@ pub(crate) fn try_alloc_block(layout: Layout, mapped: bool) -> *mut u64 {
             libc::madvise(ptr, layout.size(), MADV_NOHUGEPAGE);
             ptr.cast()
         } else {
-            alloc(layout).cast()
+            // The system allocator itself: a null here is for the caller to handle, while
+            // the global allocator would end the instance.
+            System.alloc(layout).cast()
         }
     }
 }
@@ -51,7 +53,7 @@ pub(crate) unsafe fn free_block(ptr: *mut u64, layout: Layout, mapped: bool) {
         let result = munmap(ptr.cast(), layout.size());
         debug_assert_eq!(result, 0);
     } else {
-        dealloc(ptr.cast(), layout);
+        System.dealloc(ptr.cast(), layout);
     }
 }
 
@@ -105,10 +107,7 @@ pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize) -> (usize, usi
         )
     };
     if base == libc::MAP_FAILED {
-        panic!(
-            "beamrt: mmap of {len}-byte process stack slab failed: {}",
-            std::io::Error::last_os_error()
-        );
+        crate::fatal::out_of_memory(len);
     }
     let base = base as usize;
     #[cfg(target_os = "linux")]

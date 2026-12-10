@@ -4379,7 +4379,6 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
     // with it, and a fault injected for it and not taken.
     disarm_recv_timer(p);
-    crate::gc::forget_injected_alloc_shortfall(me);
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);

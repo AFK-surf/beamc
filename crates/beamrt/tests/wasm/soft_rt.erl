@@ -288,92 +288,20 @@ run_groups(Groups, Only) ->
                                Only =:= [] orelse [atom_to_list(Name)] -- Only =:= []],
     ok.
 
-%% Outputs and heaps a 96 MiB reactor cannot hold. Each runs in its own process, and on
-%% Wasm must end the expected way while the runtime carries on: `done` (it fits, e.g. a
-%% 48 MiB concatenation with less room for later appends), `retried` (done after the
-%% collector fell back to an exact-size space), `system_limit` (the output cannot be
-%% allocated) or `killed` (not even the exact-size space). Native runs just finish.
+%% A size beyond what the runtime can represent raises `system_limit` in the process that
+%% asked, on every target. Memory that is not there ends the whole instance instead
+%% (scripts/test-beamc-out-of-memory.py).
 oom_groups() ->
     Text = <<"0123456789abcdef">>,
     [
-        {concat_2x24, fun() -> binary:copy(Text, 3 * ?MIB div 2) end,
-         expect(done, fun(B) -> <<B/binary, B/binary>> end)},
-        {concat_2x32, fun() -> binary:copy(Text, 2 * ?MIB) end,
-         expect(system_limit, fun(B) -> <<B/binary, B/binary>> end)},
-        {copy_huge, fun() -> 200 * ?MIB end,
-         expect(system_limit, fun(N) -> binary:copy(<<1>>, N) end)},
-        {term_to_binary_48, fun() -> 3 * ?MIB end,
-         expect(system_limit, fun(N) -> term_to_binary(binary:copy(Text, N)) end)},
-        {unicode_48, fun() -> 3 * ?MIB end,
-         expect(system_limit, fun(N) -> unicode:characters_to_binary(binary:copy(Text, N)) end)},
-        {replace_48, fun() -> 3 * ?MIB end,
-         expect(system_limit, fun(N) -> binary:replace(binary:copy(Text, N), <<"f0">>, <<"F0">>, [global]) end)},
-        %% 1.2 M cells: the middle of where the fullsweep needs the exact-size space on both
-        %% Linux x86-64 and macOS aarch64 builds (1.1-1.5 M and 1.0-1.3 M measured).
-        {gc_heap_1200k, fun() -> 1200000 end, expect(retried, fun heap_hog/1)},
-        {gc_heap_2m, fun() -> 2000000 end, expect(killed, fun heap_hog/1)},
-        {gc_alloc_shortfall, fun() -> 10000 end, everywhere(killed, fun alloc_shortfall/1)}
+        %% 2^64 bytes natively, 2^32 on Wasm: more than a binary can be on that target (the
+        %% count stays a small integer and a usize on both).
+        {copy_size_limit, fun() -> case erlang:system_info(system_architecture) of
+                                       "wasm32" ++ _ -> {Text, 1 bsl 28};
+                                       _ -> {binary:copy(Text, 4), 1 bsl 58}
+                                   end end,
+         fun({B, N}) -> try binary:copy(B, N) of _ -> copied catch error:system_limit -> system_limit end end}
     ].
-
-%% Runs Fun(In) in its own process; on Wasm checks how it ended against Expect.
-expect(Expect, Fun) ->
-    fun(In) ->
-        Seen = outcome(Fun, In),
-        case erlang:system_info(system_architecture) of
-            "wasm32" ++ _ when Seen =/= Expect -> erlang:error({expected, Expect, got, Seen});
-            _ -> survived
-        end
-    end.
-
-%% As expect/2, on every target.
-everywhere(Expect, Fun) ->
-    fun(In) ->
-        case outcome(Fun, In) of
-            Expect -> survived;
-            Seen -> erlang:error({expected, Expect, got, Seen})
-        end
-    end.
-
-%% How Fun(In), run in its own process, ended.
-outcome(Fun, In) ->
-    erts_debug:set_internal_state(available_internal_state, true),
-    Retries = erts_debug:get_internal_state(gc_exact_retries),
-    Kills = erts_debug:get_internal_state(gc_oom_kills),
-    {Pid, Ref} = spawn_monitor(fun() -> Fun(In), ok end),
-    Outcome = receive
-        {'DOWN', Ref, process, Pid, normal} -> done;
-        {'DOWN', Ref, process, Pid, killed} -> killed;
-        {'DOWN', Ref, process, Pid, {system_limit, _}} -> system_limit;
-        {'DOWN', Ref, process, Pid, Reason} -> erlang:error({unexpected, Reason})
-    end,
-    Retried = erts_debug:get_internal_state(gc_exact_retries) > Retries,
-    %% A collector kill is counted (and reported) once per process.
-    Killed = erts_debug:get_internal_state(gc_oom_kills) - Kills,
-    case {Outcome, Retried, Killed} of
-        {done, true, 0} -> retried;
-        {killed, _, 1} -> killed;
-        {Other, false, 0} -> Other;
-        Unclassified -> Unclassified
-    end.
-
-%% The collection a heap check of compiled code asks for leaves fewer free words than the
-%% check needs (injected: the collector's sizing never does so on its own). Only this
-%% process ends, with reason `killed`, counted and reported as a collector kill.
-alloc_shortfall(N) ->
-    ok = erts_debug:set_internal_state(gc_alloc_shortfall, true),
-    Big = dup(N, {N, 1}, []),
-    N = length(Big),
-    ok.
-
-%% A list of N cells kept live through a fullsweep. (A binary comprehension used to force
-%% fullsweeps here by binary pressure, but only because every append charged the whole binary.)
-heap_hog(N) ->
-    erlang:process_flag(max_heap_size, 0),
-    Big = dup(N, {N, 1}, []),
-    true = erlang:garbage_collect(),
-    P = << <<((I * 31 + 7) rem 256)>> || I <- sequence(60000, []) >>,
-    {N, 60000} = {length(Big), byte_size(P)},
-    ok.
 
 bulk_groups() ->
     Text = <<"0123456789abcdef">>,
