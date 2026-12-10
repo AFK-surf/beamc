@@ -33,8 +33,8 @@ def JumpTarget (row : Block) (destination : Nat) : Prop :=
   | _ => False
 
 def RowLayout (layout : PcLayout) (point : Point) (row : Block) : Prop :=
-  (HasFallthrough row → layout point.modAtom (point.pc + 1) = layout point.modAtom point.pc + 1) ∧
-  (∀ dest, JumpTarget row dest →
+  (RelocatedCodeRegion.HasFallthrough row → layout point.modAtom (point.pc + 1) = layout point.modAtom point.pc + 1) ∧
+  (∀ dest, RelocatedCodeRegion.JumpTarget row dest →
     (layout point.modAtom dest ≤ layout point.modAtom point.pc ↔ dest ≤ point.pc)) ∧
   ∀ body, row = .ext body → body.waits → ∀ dest,
     (layout point.modAtom dest ≤ layout point.modAtom (point.pc + 1) ↔ dest ≤ point.pc + 1)
@@ -55,7 +55,7 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
   cases row with
   | ext body =>
     exact layout.execExt runtime source target state body id exports funs (fun _ _ => rfl)
-      (adjacent trivial) (fun dest => direction dest trivial) (checked.2.2 body rfl)
+      (fun _ => adjacent trivial) (fun dest _ => direction dest trivial) (checked.2.2 body rfl)
   | prim body =>
     exact layout.execPrim runtime state body id (by simp only [List.map_id, regs])
       (adjacent trivial) direction
@@ -88,7 +88,7 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
       simp only [exec, rewriteBlock, execTerm, rewriteControl, List.map_id, regs]
       cases args.mapM (Operand.read state.frame.regs)
       · rfl
-      · exact layout.callLocal runtime state pc _ mode (adjacent trivial)
+      · exact layout.callLocal runtime state pc _ mode (fun _ => adjacent trivial)
     | reenterLocal pc args =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, List.map_id, regs]
       cases args.mapM (Operand.read state.frame.regs) <;> rfl
@@ -99,22 +99,22 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
       | some values =>
         by_cases accepted : CallRep.acceptsAll params values
         · simp only [ite_eq_left accepted]
-          exact layout.callLocal runtime state pc values mode (adjacent trivial)
+          exact layout.callLocal runtime state pc values mode (fun _ => adjacent trivial)
         · simp only [ite_eq_right accepted, PcLayout.result]
     | callImport m n args mode =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, List.map_id, regs, exports]
       cases args.mapM (Operand.read state.frame.regs)
       · rfl
-      · exact layout.callExt runtime source.exports state m n _ mode (adjacent trivial)
+      · exact layout.callExt runtime source.exports state m n _ mode (fun _ => adjacent trivial)
     | callClosure closure args mode =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, List.map_id, regs, exports, funs]
       cases closure.read state.frame.regs <;> cases args.mapM (Operand.read state.frame.regs)
-      all_goals first | rfl | exact layout.callFun runtime state source.exports source.funs _ _ mode (adjacent trivial)
+      all_goals first | rfl | exact layout.callFun runtime state source.exports source.funs _ _ mode (fun _ => adjacent trivial)
     | callApply m n args mode =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, List.map_id, regs, exports]
       cases m.read state.frame.regs <;> cases n.read state.frame.regs <;>
         cases args.mapM (Operand.read state.frame.regs)
-      all_goals first | rfl | exact layout.applyCall runtime source.exports state _ _ _ mode (adjacent trivial)
+      all_goals first | rfl | exact layout.applyCall runtime source.exports state _ _ _ mode (fun _ => adjacent trivial)
     | recvWait resume timeout =>
       simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, regs]
       cases timeout.read state.frame.regs

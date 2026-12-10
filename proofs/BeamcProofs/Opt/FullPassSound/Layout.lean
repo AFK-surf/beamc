@@ -7,6 +7,11 @@ open Spec FullMachine FullSsa
 
 abbrev PcLayout := Nat → Nat → Nat
 
+/-- A call that saves the caller's continuation at the following pc (not a tail call). -/
+def _root_.BeamcProofs.Spec.FullMachine.CallMode.Keeps : CallMode → Prop
+  | .tail => False
+  | .keep _ | .keepMany _ => True
+
 def PcLayout.point (layout : PcLayout) (point : Point) : Point :=
   { point with pc := layout point.modAtom point.pc }
 
@@ -290,13 +295,24 @@ Passes that remove intervening instructions must establish this adjacency
 for each surviving non-tail call. -/
 theorem PcLayout.enterCall (layout : PcLayout) (state : State World) (point : Point)
     (args : List FullVal) (mode : CallMode)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     FullMachine.enterCall (layout.state state) (layout.point point) args mode =
       layout.result (FullMachine.enterCall state point args mode) := by
-  change layout state.frame.point.modAtom (state.frame.point.pc + 1) =
-    layout state.frame.point.modAtom state.frame.point.pc + 1 at adjacent
-  cases mode <;>
+  cases mode with
+  | tail =>
+    simp [FullMachine.enterCall, PcLayout.result, PcLayout.state, PcLayout.continuation,
+      PcLayout.frame, PcLayout.point]
+  | keep dst =>
+    have adjacent := adjacent trivial
+    change layout state.frame.point.modAtom (state.frame.point.pc + 1) =
+      layout state.frame.point.modAtom state.frame.point.pc + 1 at adjacent
+    simp [FullMachine.enterCall, PcLayout.result, PcLayout.state, PcLayout.continuation,
+      PcLayout.frame, PcLayout.point, State.advance, State.atPc, adjacent]
+  | keepMany dsts =>
+    have adjacent := adjacent trivial
+    change layout state.frame.point.modAtom (state.frame.point.pc + 1) =
+      layout state.frame.point.modAtom state.frame.point.pc + 1 at adjacent
     simp [FullMachine.enterCall, PcLayout.result, PcLayout.state, PcLayout.continuation,
       PcLayout.frame, PcLayout.point, State.advance, State.atPc, adjacent]
 
@@ -306,7 +322,7 @@ theorem PcLayout.prepend (layout : PcLayout) (trace : Trace) (step : TracedStep 
 
 theorem PcLayout.callLocal (layout : PcLayout) (runtime : Runtime World) (state : State World)
     (pc : Nat) (args : List FullVal) (mode : CallMode)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     FullMachine.callLocal runtime (layout.state state) (layout state.currentModule pc) args mode =
       layout.result (FullMachine.callLocal runtime state pc args mode) := by
@@ -377,7 +393,7 @@ def PcLayout.closures (layout : PcLayout) (funs : FunEntries) : FunEntries :=
 theorem PcLayout.invokeFunction (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
     (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
     (found : exports modAtom funAtom args.length = .function target)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     invokeExport runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
       layout.result (invokeExport runtime exports state modAtom funAtom args mode) := by
@@ -388,7 +404,7 @@ theorem PcLayout.invokeFunction (layout : PcLayout) (runtime : Runtime World) (e
 undefined exports. The BIF sees the original caller module and arguments. -/
 theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
     (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     FullMachine.invokeExport runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
       layout.result (FullMachine.invokeExport runtime exports state modAtom funAtom args mode) := by
@@ -410,25 +426,26 @@ theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exp
     cases outcome with
     | raised exception => exact layout.raise updated exception
     | returned value =>
-      have kept (dst : Nat) :
+      have kept (next : layout state.currentModule (state.frame.point.pc + 1) =
+          layout state.currentModule state.frame.point.pc + 1) (dst : Nat) :
           TracedStep.next [] ((layout.state updated).advance.withRegs (updated.frame.regs.write dst value)) =
             TracedStep.next [] (layout.state (updated.advance.withRegs (updated.frame.regs.write dst value))) :=
         congrArg (fun next => TracedStep.next [] (next.withRegs (updated.frame.regs.write dst value)))
-          (layout.advance updated adjacent)
+          (layout.advance updated next)
       cases mode with
       | tail => exact layout.returnValues updated [value]
-      | keep dst => exact kept dst
+      | keep dst => exact kept (adjacent trivial) dst
       | keepMany dsts =>
         cases dsts with
         | nil => rfl
         | cons dst rest =>
           cases rest with
-          | nil => exact kept dst
+          | nil => exact kept (adjacent trivial) dst
           | cons _ _ => rfl
 
 theorem PcLayout.callExt (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
     (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     FullMachine.callExt runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
       layout.result (FullMachine.callExt runtime exports state modAtom funAtom args mode) := by
@@ -447,7 +464,7 @@ theorem PcLayout.callLocalClosure (layout : PcLayout) (runtime : Runtime World) 
     (captures args : List FullVal) (mode : CallMode)
     (found : funs modAtom index = some entry) (count : args.length = arity)
     (signature : entry.signature = ⟨arity, captures.length⟩)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     callFun runtime (layout.exports exports) (layout.closures funs) (layout.state state)
       (.fn (.local modAtom index arity) captures) args mode =
@@ -468,7 +485,7 @@ including arity and capture checks before entering the relocated body. -/
 theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : State World)
     (exports : Exports) (funs : FunEntries) (funVal : FullVal) (args : List FullVal)
     (mode : CallMode)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     FullMachine.callFun runtime (layout.exports exports) (layout.closures funs)
       (layout.state state) funVal args mode =
@@ -507,7 +524,7 @@ theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : 
 
 theorem PcLayout.applyCall (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
     (state : State World) (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : mode.Keeps → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1) :
     FullMachine.apply runtime (layout.exports exports) (layout.state state) modVal funVal args mode =
       layout.result (FullMachine.apply runtime exports state modVal funVal args mode) := by
@@ -692,6 +709,56 @@ private theorem mapM_read_congr (regs : RegFile) (read : Operand → Operand) (o
     have rest := ih (fun value member => unchanged value (by simp [member]))
     simp only [List.map_cons, List.mapM_cons, first, rest]
 
+/-- Whether a control row can continue at the physical row after it: handler bookkeeping,
+receive timeouts, reduction checks, and calls that save a return address (`mode.Keeps`). A
+tail call, a jump, a return or a raise never does. -/
+def _root_.BeamcProofs.Spec.FullSsa.Term.HasFallthrough : Term → Prop
+  | .installHandler .. | .removeTry .. | .landingPad .. | .finishCatch .. | .checkReductions ..
+  | .recvWait .. => True
+  | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode | .callClosure _ _ mode
+  | .callApply _ _ _ mode => mode.Keeps
+  | _ => False
+
+/-- The jump destinations whose direction (backward or forward) a control row inspects. -/
+def _root_.BeamcProofs.Spec.FullSsa.Term.JumpTarget (term : Term) (destination : Nat) : Prop :=
+  match term with
+  | .branch target | .recvWait target _ => destination = target
+  | .condBr _ yes no => destination = yes.target ∨ destination = no.target
+  | _ => False
+
+/-- Whether a row can continue at the physical row after it. Only these rows need their
+successor to stay adjacent under a relocation, so rows may be inserted after a row that never
+falls through (a jump, a return, a tail call, a select). -/
+def HasFallthrough : Block → Prop
+  | .prim _ => True
+  | .control term => term.HasFallthrough
+  | .ext (.caughtCall term _) => term.HasFallthrough
+  | .ext (.select ..) => False
+  | .ext _ => True
+
+/-- The jump destinations whose direction a row inspects. A wait's timeout continues at the
+next row, whose direction follows from adjacency, and its resume edge is measured from the
+next row (`RowLayout`'s third part); handler targets are relocated, never compared. -/
+def JumpTarget (row : Block) (destination : Nat) : Prop :=
+  match row with
+  | .prim body => destination ∈ body.failBlock
+  | .control term => term.JumpTarget destination
+  | .ext (.primitive _ _ _ failure) => destination ∈ failure
+  | .ext (.caughtCall term _) => term.JumpTarget destination
+  | .ext (.select _ _ cases fallback) =>
+    ∃ edge, (edge = fallback ∨ edge ∈ cases.map Prod.snd) ∧ destination = edge.target
+  | .ext _ => False
+
+/-- What a relocation must keep for one row at `point`: its successor adjacent if it falls
+through, the direction of every jump it inspects, and, for a wait, the direction of its resume
+edge from the next row. -/
+def RowLayout (layout : PcLayout) (point : Point) (row : Block) : Prop :=
+  (HasFallthrough row → layout point.modAtom (point.pc + 1) = layout point.modAtom point.pc + 1) ∧
+  (∀ dest, JumpTarget row dest →
+    (layout point.modAtom dest ≤ layout point.modAtom point.pc ↔ dest ≤ point.pc)) ∧
+  ∀ body, row = .ext body → body.waits → ∀ dest,
+    (layout point.modAtom dest ≤ layout point.modAtom (point.pc + 1) ↔ dest ≤ point.pc + 1)
+
 /-- Executing a control instruction commutes with relocating its program
 points and substituting operands whose read results agree. -/
 theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
@@ -699,10 +766,11 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
     (exports : target.exports = layout.exports source.exports)
     (funs : target.funs = layout.closures source.funs)
     (reads : ∀ operand ∈ controlOperands term, (read operand).read state.frame.regs = operand.read state.frame.regs)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : term.HasFallthrough → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1)
-    (direction : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
-      pc ≤ state.frame.point.pc) :
+    (direction : ∀ pc, term.JumpTarget pc →
+      (layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
+        pc ≤ state.frame.point.pc)) :
     execTerm runtime target (layout.state state) (rewriteControl (layout state.currentModule) read term) =
       layout.result (execTerm runtime source state term) := by
   have regs : (layout.state state).frame.regs = state.frame.regs := rfl
@@ -710,7 +778,7 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
       (args.map read).mapM (Operand.read state.frame.regs) = args.mapM (Operand.read state.frame.regs) :=
     mapM_read_congr state.frame.regs read args (fun operand member => reads operand (members member))
   cases term with
-  | branch pc => exact layout.jump runtime state pc (direction pc)
+  | branch pc => exact layout.jump runtime state pc (direction pc rfl)
   | condBr condition yes no =>
     refine layout.conditional runtime source target state condition yes no read
       (reads condition (by simp [controlOperands])) ?_ ?_
@@ -718,12 +786,15 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
       exact reads arg.2 (by
         apply List.mem_cons_of_mem
         exact List.mem_flatMap.mpr ⟨edge, member, List.mem_map.mpr ⟨arg, argMember, rfl⟩⟩)
-    · intro edge _
-      exact direction edge.target
-  | installHandler slot pc kind => exact layout.pushHandler state slot pc kind adjacent
-  | removeTry slot => exact layout.tryEnd state slot adjacent
-  | landingPad slot => exact layout.tryCase state slot adjacent
-  | finishCatch slot => exact layout.catchEnd runtime state slot adjacent
+    · intro edge member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl
+      · exact direction _ (Or.inl rfl)
+      · exact direction _ (Or.inr rfl)
+  | installHandler slot pc kind => exact layout.pushHandler state slot pc kind (adjacent trivial)
+  | removeTry slot => exact layout.tryEnd state slot (adjacent trivial)
+  | landingPad slot => exact layout.tryCase state slot (adjacent trivial)
+  | finishCatch slot => exact layout.catchEnd runtime state slot (adjacent trivial)
   | raiseTryClause operand =>
     have same := reads operand (by simp [controlOperands])
     simp only [execTerm, rewriteControl, regs, same]
@@ -781,10 +852,10 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
     simp only [execTerm, rewriteControl, regs, same]
     cases timeout.read state.frame.regs with
     | none => rfl
-    | some value => exact layout.waitTimeout runtime state resume value adjacent (direction resume)
+    | some value => exact layout.waitTimeout runtime state resume value (adjacent trivial) (direction resume rfl)
   | checkReductions cost =>
     exact congrArg (TracedStep.next (state.charge runtime cost).1)
-      (layout.advance (state.charge runtime cost).2 adjacent)
+      (layout.advance (state.charge runtime cost).2 (adjacent trivial))
   | ret operand =>
     have same := reads operand (by simp [controlOperands])
     simp only [execTerm, rewriteControl, regs, same]
@@ -837,8 +908,6 @@ theorem PcLayout.execWait (layout : PcLayout) (runtime : Runtime World) (state :
     (unchanged : ∀ arg ∈ resume.arguments, (read arg.2).read state.frame.regs = arg.2.read state.frame.regs)
     (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1)
-    (direction : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
-      pc ≤ state.frame.point.pc)
     (directionNext : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule (state.frame.point.pc + 1) ↔
       pc ≤ state.frame.point.pc + 1) :
     FullSsa.execWait runtime (layout.state state) value (timedOut.map (layout state.currentModule))
@@ -848,9 +917,14 @@ theorem PcLayout.execWait (layout : PcLayout) (runtime : Runtime World) (state :
       layout state.currentModule state.advance.frame.point.pc := by
     simp only [State.advance, State.atPc, PcLayout.state, PcLayout.frame, PcLayout.point]
     exact adjacent.symm
+  have forward : layout state.currentModule state.advance.frame.point.pc ≤
+      layout state.currentModule state.frame.point.pc ↔ state.advance.frame.point.pc ≤ state.frame.point.pc := by
+    change layout state.currentModule (state.frame.point.pc + 1) ≤
+      layout state.currentModule state.frame.point.pc ↔ state.frame.point.pc + 1 ≤ state.frame.point.pc
+    rw [adjacent]
+    omega
   unfold FullSsa.execWait
-  rw [next, layout.waitTimeout runtime state state.advance.frame.point.pc value adjacent
-    (direction state.advance.frame.point.pc)]
+  rw [next, layout.waitTimeout runtime state state.advance.frame.point.pc value adjacent forward]
   cases waited : FullMachine.waitTimeout runtime state state.advance.frame.point.pc value with
   | next trace mid =>
     simp only [PcLayout.result]
@@ -895,10 +969,11 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
     (funs : target.funs = layout.closures source.funs)
     (reads : ∀ operand ∈ extOperands body,
       (read operand).read state.frame.regs = operand.read state.frame.regs)
-    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+    (adjacent : HasFallthrough (.ext body) → layout state.currentModule (state.frame.point.pc + 1) =
       layout state.currentModule state.frame.point.pc + 1)
-    (direction : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
-      pc ≤ state.frame.point.pc)
+    (direction : ∀ pc, JumpTarget (.ext body) pc →
+      (layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
+        pc ≤ state.frame.point.pc))
     (directionNext : body.waits → ∀ pc, layout state.currentModule pc ≤ layout state.currentModule (state.frame.point.pc + 1) ↔
       pc ≤ state.frame.point.pc + 1) :
     FullSsa.execExt runtime target (layout.state state)
@@ -926,7 +1001,7 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
         | none => rfl
         | some written =>
           dsimp only
-          rw [layout.advance state adjacent]
+          rw [layout.advance state (adjacent trivial)]
           rfl
       | failed exception process trace =>
         let updated : State World := { state with process }
@@ -939,7 +1014,8 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
           change (FullMachine.jump runtime (layout.state updated) (layout state.currentModule target)).prepend trace =
             layout.result ((FullMachine.jump runtime updated target).prepend trace)
           rw [layout.prepend]
-          exact congrArg (fun output => output.prepend trace) (layout.jump runtime updated target (direction target))
+          exact congrArg (fun output => output.prepend trace)
+            (layout.jump runtime updated target (direction target rfl))
   | caughtPrimitive op args writes handler =>
     have same := arguments args (fun _ member => member)
     simp only [FullSsa.execExt, ExtBlock.relocate, FullSsa.execExtPrimitive, regs, same]
@@ -957,7 +1033,7 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
         | none => rfl
         | some written =>
           dsimp only
-          rw [layout.advance state adjacent]
+          rw [layout.advance state (adjacent trivial)]
           rfl
       | failed exception process trace =>
         rw [layout.prepend]
@@ -972,7 +1048,8 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
     · rw [if_neg guard, if_neg guard]
       let inner : State World :=
         { state with frame := { state.frame with handlers := [handler.handler] }, stack := [] }
-      have call := layout.execControl runtime source target inner term read exports funs reads adjacent direction
+      have call := layout.execControl runtime source target inner term read exports funs reads adjacent
+        direction
       simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at guard
       have modules : ∀ events next, execTerm runtime source inner term = .next events next →
           ∀ saved ∈ next.stack, saved.frame.point.modAtom = state.currentModule := by
@@ -993,7 +1070,8 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
     | some value =>
       simp only
       rw [selectDestination_map (Edge.relocate (layout state.currentModule) read)]
-      refine layout.execEdge runtime state _ read ?_ (direction _)
+      refine layout.execEdge runtime state _ read ?_
+        (direction _ ⟨_, selectDestination_mem kind value cases fallback, rfl⟩)
       intro arg member
       apply reads
       have chosen := selectDestination_mem kind value cases fallback
@@ -1004,7 +1082,7 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
       · exact ⟨_, .inr (List.mem_map.mp inCases), arg, member, rfl⟩
   | recvPeek message flag =>
     simp only [FullSsa.execExt, ExtBlock.relocate]
-    rw [layout.advance state adjacent]
+    rw [layout.advance state (adjacent trivial)]
     rfl
   | recvWait duration timedOut resume =>
     have same := reads duration (by simp [extOperands, ExtBlock.operands])
@@ -1015,13 +1093,13 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
       exact layout.execWait runtime state value (some timedOut) resume read
         (fun arg member => reads arg.2 (by
           simp only [extOperands, ExtBlock.operands, List.mem_cons, List.mem_map]
-          exact .inr ⟨arg, member, rfl⟩)) adjacent direction (directionNext trivial)
+          exact .inr ⟨arg, member, rfl⟩)) (adjacent trivial) (directionNext trivial)
   | recvWaitForever resume =>
     simp only [FullSsa.execExt, ExtBlock.relocate]
     exact layout.execWait runtime state _ none resume read
       (fun arg member => reads arg.2 (by
         simp only [extOperands, ExtBlock.operands, List.mem_map]
-        exact ⟨arg, member, rfl⟩)) adjacent direction (directionNext trivial)
+        exact ⟨arg, member, rfl⟩)) (adjacent trivial) (directionNext trivial)
   | landing kind writes =>
     simp only [FullSsa.execExt, ExtBlock.relocate, regs]
     cases caught : state.frame.caught with
@@ -1042,7 +1120,7 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
         cases bindResults state.frame.regs writes (landingValues runtime kind exc) with
         | none => rfl
         | some written =>
-          rw [layout.advance state adjacent]
+          rw [layout.advance state (adjacent trivial)]
           rfl
       · simp only [kindMatch, ite_false]
         rfl
@@ -1311,8 +1389,9 @@ theorem keptControl_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Op
     layout.result (step runtime program state)
   simp only [step, relocated, lookup, exec, rewriteBlock]
   apply layout.execControl runtime program (apply keep use program) state term _ rfl rfl sameReads
-  · simp only [layout, position_next, retained, ite_true]
-  · intro target
+  · intro _
+    simp only [layout, position_next, retained, ite_true]
+  · intro target _
     exact jump_direction (keep state.currentModule) _ target retained
 
 def blockOperands : Block → List Operand
@@ -1370,8 +1449,9 @@ theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand �
       have nextKept := waitNext state.currentModule state.frame.point.pc body lookup retained
       apply layout.execExt runtime program (apply keep use program) state body _ rfl rfl
         (sameReads (.ext body) lookup)
-      · simp only [layout, position_next, retained, ite_true]
-      · intro target
+      · intro _
+        simp only [layout, position_next, retained, ite_true]
+      · intro target _
         exact jump_direction (keep state.currentModule) _ target retained
       · intro _ target
         exact jump_direction (keep state.currentModule) _ target nextKept
