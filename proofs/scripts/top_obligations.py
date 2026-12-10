@@ -30,13 +30,25 @@ COMPOSE_PREMISES = [
     "binding the ENCODE witness opAddr to the image layout the selection's groups run over",
     "using gc_preserves_full with the coverage GcCovered hands over",
 ]
-# Layer 3: optimizer stages expanded (non-mechanical; K2 table 01:40 UTC, Front K route audit).
+# Layer 3: optimizer stages expanded. The input premises of proved passes are read from
+# `Top/OptimizerInputs.lean` (mechanical: every row names a Lean field resolved at build time);
+# the Route B validators and the forward wiring are still an explicit list (non-mechanical).
 OPTIMIZER_ITEMS = (
-    ["K2 row %d: verify_code / VerifiedFacts source of a proved pass's input" % i for i in range(1, 15)]
-    + ["Route B validator soundness: " + p for p in
-       ["schedule", "inline", "dual_abi + redirect_all", "spec_loops", "spec_return", "remat", "unroll"]]
+    ["Route B validator soundness: " + p for p in
+     ["schedule", "inline", "dual_abi + redirect_all", "spec_loops", "spec_return", "remat", "unroll"]]
     + ["forward: wire ForwardAlias.forward_sound into the default finish stage"]
 )
+
+
+def input_premises(root):
+    src = open(root + "/BeamcProofs/Top/OptimizerInputs.lean").read()
+    body = re.search(r"def optimizerInputPremises : List InputPremise := \[(.*?)\n\]", src, re.S)
+    if not body:
+        fail("optimizerInputPremises not found")
+    rows = re.findall(r"⟨(\d+), ``([\w.']+),\s*\"([^\"]*)\"⟩", body.group(1))
+    if len(rows) != body.group(1).count("⟨"):
+        fail("optimizerInputPremises has an entry the census cannot parse")
+    return rows
 # Layer 4: DRIVER expanded (non-mechanical).
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
@@ -69,6 +81,7 @@ TCB = [
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); processes spawned with a closure are outside the statement"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt. Agreement of the ABI's message events with the oracle is the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
+    ("TCB-SHA256", "SHA-256 collision resistance: content-addressed backend_cache (B2 V1.7b) and v3_cache (Front K Route B §9b) keys"),
 ]
 
 
@@ -171,6 +184,7 @@ def main(obligations_file):
         print("  W %-20s %-18s %s" % (f[0], f[1], f[4]))
 
     ctors, covered = mach_ops(root)
+    premises = input_premises(root)
     machop_open = {isa: len(ctors) - len(c) for isa, c in covered.items()}
 
     expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
@@ -182,7 +196,9 @@ def main(obligations_file):
         ("Mach->ISA ops x ISA without a per-op lemma (%s)" % ", ".join(
             "%s %d/%d" % (isa, len(c), len(ctors)) for isa, c in covered.items()),
          sum(machop_open.values()), "mechanical (parsed from FragX86 / FragA64)"),
-        ("optimizer: 14 input premises + 7 Route B + forward", len(OPTIMIZER_ITEMS), "non-mechanical"),
+        ("optimizer: input premises of proved passes (Top/OptimizerInputs.lean)", len(premises),
+         "mechanical"),
+        ("optimizer: 7 Route B validators + forward wiring", len(OPTIMIZER_ITEMS), "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("RESUME-SCOPE: after the first blocking receive (not in the conclusion)", len(RESUME_SCOPE),
          "non-mechanical"),
@@ -205,6 +221,9 @@ def main(obligations_file):
     print("  Mach ops without a per-op ISA lemma:")
     for isa, c in covered.items():
         print("    %-8s %s" % (isa, " ".join(x for x in ctors if x not in c)))
+    print("  optimizer input premises (Top/OptimizerInputs.lean):")
+    for row, name, subject in premises:
+        print("    row %-3s %-70s %s" % (row, name, subject))
     print("  optimizer items:")
     for p in OPTIMIZER_ITEMS:
         print("    " + p)
