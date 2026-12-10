@@ -85,6 +85,11 @@ DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
     "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
 ]
+# Spec / production mismatches found by the lines (non-mechanical): the Lean semantics disagrees
+# with what production does; each closes by changing the spec or by an invariant every pass keeps.
+SPEC_MISMATCH = [
+    "I64-UNCHECKED (Front C spec + Front K optimizer facts; lead 05:06): I64 Add/Sub/Mul without an overflow exit (overflow: None) wrap in production Mach (mach.rs:3851) but CoreToFullSsa lowers them to checkedI64 raising badarith; only fold introduces them (facts::arith_proven_small) and nothing keeps 'no overflow' through licm (speculated) or dce/rewrite (deleted). Close by making the spec semantics agree (wrapping and pure) or by a no-overflow invariant every pass preserves",
+]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
 # Weights (rule R8, lead 02:39): a field that merged several earlier items carries their number,
 # so merging never lowers OPEN TOTAL; once its owner splits it into sub-tasks the weight becomes
@@ -129,14 +134,14 @@ ASSUMED_DRIVER = [
      "extract run_local and the neutral-shell materialization (or move the runner into beamc-core) and prove its result depends only on the context"),
     ("META-V3-BIND", "a V3 hit is used only if its bytes end in SHA-256(tag || key || entry), else a counted miss (v3_entry_bound_to_key_rejects_altered_entries). The digest has no secret: it catches torn, truncated or misplaced bytes, not a writer of the cache directory. Premise TCB-CACHE-DIR: the cache directory is written only by beamc processes. With it and TCB-SHA256: hit => the entry bytes are R(ctx) for the same ctx",
      "extract decode_outcome's digest check (SHA-256 itself stays TCB-SHA256)"),
-    ("META-V3-ID", "the V3 key's compiler identity is compiler_id::compiler_digest(), SHA-256 of the running image's bytes: Linux /proc/self/exe; other Unix the own path with (dev, ino, size, mtime) checked before and after hashing, else no cache; OpenBSD (own path from argv[0]) no cache. Residual: a replacement between exec and the first digest request on non-Linux. backend_cache::build_id: B2 V1.7b",
-     "not provable in Lean (identity of the running binary); would become TCB if kept"),
 ]
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt; and the native wait (a runtime call, ABI to be fixed by V2's R-RT-RecvWait) agrees with runtime.wait. The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
+    ("TCB-COMPILER-ID", "the V3 key's compiler identity compiler_id::compiler_digest() (SHA-256 of the running image's bytes: Linux /proc/self/exe; other Unix the own path with (dev, ino, size, mtime) checked before and after hashing, else no cache; OpenBSD no cache) is the binary actually running; residual on non-Linux: a replacement between exec and the first digest request (was META-V3-ID; not provable in Lean; backend_cache::build_id: B2 V1.7b)"),
+    ("TCB-CACHE-DIR", "the v3_cache / backend_cache directories are written only by beamc processes (premise of META-V3-BIND: the entry digest has no secret, so it does not stop another writer)"),
     ("TCB-SHA256", "SHA-256 collision resistance: content-addressed backend_cache (B2 V1.7b) and v3_cache (Front K Route B §9b) keys"),
 ]
 
@@ -287,6 +292,7 @@ def main(obligations_file):
          "non-mechanical, rows with file:line"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
+        ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
@@ -325,6 +331,9 @@ def main(obligations_file):
     print("  " + LIFT_BRIDGE)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
+        print("    " + p)
+    print("  SPEC-MISMATCH items:")
+    for p in SPEC_MISMATCH:
         print("    " + p)
     print("  META removable:")
     for i, d in META_REMOVABLE:
