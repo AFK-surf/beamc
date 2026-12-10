@@ -31,6 +31,7 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
   case Bif k m n => exact absurd rfl (notBif k m n)
   case GetException => exact absurd rfl notLanding.1
   case CatchValue => exact absurd rfl notLanding.2
+  case NifStart => simp [primitiveWithOperands, primExt, prim] at lowered
   all_goals simp_all [instrExt, callEdge, instr, CoreToFullSsa.Internal.continuation, primitiveBlock]
 
 theorem instrExt_makeCons {names : List String} {f : ssa.SsaFunction} {base : Nat}
@@ -85,16 +86,35 @@ theorem primExt_bsEnsureExactly {names : List String} {width : U64} :
 theorem primExt_bsTestUnit {names : List String} {unit : U32} :
     primExt names (.BsTestUnit unit) = some (.reference (.bsEnsureAtLeast 0 unit.val false)) := rfl
 
-theorem primExt_bsSkipInteger {names : List String} {unit flags : U32} (plain : flags.val = 0) :
-    primExt names (.BsSkip .Integer unit flags) = some (.bsSkipInteger unit.val) := by
-  simp [primExt, prim, plain]
+/-- An integer skip ignores the flag word. -/
+theorem primExt_bsSkipInteger {names : List String} {unit flags : U32} :
+    primExt names (.BsSkip .Integer unit flags) = some (.bsSkipInteger unit.val) := rfl
 
-theorem primExt_bsGetBinary {names : List String} {unit flags : U32} (plain : flags.val = 0) :
-    primExt names (.BsGet .Binary unit flags) = some (.reference (.bsGetBinary unit.val)) := by
-  simp [primExt, prim, plain]
+/-- A binary read ignores the flag word. -/
+theorem primExt_bsGetBinary {names : List String} {unit flags : U32} :
+    primExt names (.BsGet .Binary unit flags) = some (.reference (.bsGetBinary unit.val)) := rfl
 
+/-- An integer read takes its byte order and signedness from the flag word.
+Native order is little-endian. -/
 theorem primExt_bsGetInteger {names : List String} {unit flags : U32} :
-    primExt names (.BsGet .Integer unit flags) = getInteger unit flags := rfl
+    primExt names (.BsGet .Integer unit flags) =
+      some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2))) := rfl
+
+/-- The integer read of the bitstring unroll recognizer is the unit-one case. -/
+theorem getInteger_unroll (flags : U32) :
+    getInteger 1#u32 flags = some (.reference (unrollIntegerRead flags)) := rfl
+
+/-- A new writable binary is the empty construction. Its size operand is dropped. -/
+theorem primitiveWithOperands_bsInitWritable {names : List String} {args : List Operand} :
+    primitiveWithOperands names .BsInitWritable args = some (.reference (.bsCreateBin []), []) := rfl
+
+/-- The legacy NIF marker is a no-op row. -/
+theorem instrExt_nifStart_legacy {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
+    {dsts args : alloc.vec.Vec ssa.ValId} (noDsts : dsts.val = []) (noArgs : args.val = []) :
+    instrExt names f base entry (.Prim dsts .NifStart args none) link resume =
+      some (.prim ⟨.discard, [.constant .nil], [], none⟩) := by
+  simp [instrExt, callEdge, instr, prim, noDsts, noArgs]
 
 theorem primExt_bsCreateBin {names : List String} {unit : U32}
     {descriptors : alloc.vec.Vec ssa.BsSegment} {segments : List BinSegment}

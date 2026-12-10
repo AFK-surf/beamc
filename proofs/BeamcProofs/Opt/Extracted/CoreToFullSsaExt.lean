@@ -97,33 +97,36 @@ def extCmp : ssa.CmpOp → ExtCmp
   | .Lt => .lt
   | .Ge => .ge
 
+/-- Byte order of a production bit-syntax flag word. As in `mach/match_read.rs`
+and the runtime (`beamrt::binary`), the native flag means little-endian on
+every supported target. Flags other than little, native and signed (aligned)
+are ignored. -/
+def flagEndian (flags : U32) : Endian :=
+  if flags.val.testBit 1 || flags.val.testBit 4 then .little else .big
+
 /-- Integer, float and binary descriptors read a value and a size. String
 descriptors carry their bytes in the table. The length must fit the
 serialized u32, and the bits must be a multiple of the runtime's normalized
 unit. -/
 def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
-  match segment.kind, segment.flags.val with
-  | .Integer, 0 | .Integer, 4 => some (.integer (.fromOperand segment.unit.val) .big)
-  | .Integer, 2 | .Integer, 6 => some (.integer (.fromOperand segment.unit.val) .little)
-  | .Binary, 0 => some (.bits (.fromOperand segment.unit.val))
-  | .Append, _ | .PrivateAppend, _ => some (.bits (.wholeFromOperand segment.unit.val))
-  | .Float, 0 => some (.float (.fromOperand segment.unit.val) .big)
-  | .Float, 2 => some (.float (.fromOperand segment.unit.val) .little)
-  | .String, _ =>
+  match segment.kind with
+  | .Integer => some (.integer (.fromOperand segment.unit.val) (flagEndian segment.flags))
+  | .Binary => some (.bits (.fromOperand segment.unit.val))
+  | .Append | .PrivateAppend => some (.bits (.wholeFromOperand segment.unit.val))
+  | .Float => some (.float (.fromOperand segment.unit.val) (flagEndian segment.flags))
+  | .String =>
     if segment.bytes.val.length < 2 ^ 32 ∧
         (segment.bytes.val.length * 8) % max 1 segment.unit.val = 0 then
       some (.string (segment.bytes.val.map fun byte => UInt8.ofNat byte.val))
     else none
-  | _, _ => none
+  | _ => none
 
 def utfBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
-  match segment.kind, segment.flags.val with
-  | .Utf8, _ => some .utf8
-  | .Utf16, 0 => some (.utf16 .big)
-  | .Utf16, 2 => some (.utf16 .little)
-  | .Utf32, 0 => some (.utf32 .big)
-  | .Utf32, 2 => some (.utf32 .little)
-  | _, _ => none
+  match segment.kind with
+  | .Utf8 => some .utf8
+  | .Utf16 => some (.utf16 (flagEndian segment.flags))
+  | .Utf32 => some (.utf32 (flagEndian segment.flags))
+  | _ => none
 
 /-- The primitive table reads a value and a size for each non-string
 descriptor. A UTF descriptor drops its size. -/
@@ -142,13 +145,9 @@ def createBinWithUtf {α : Type} : List ssa.BsSegment → List α → Option (Li
     let (suffix, operands) ← createBinWithUtf tail remaining
     return (op :: suffix, kept ++ operands)
 
+/-- An integer read with its byte order and signedness taken from the flags. -/
 def getInteger (unit flags : U32) : Option ExtPrim :=
-  match flags.val with
-  | 0 => some (.reference (.bsGetInteger unit.val .big false))
-  | 2 => some (.reference (.bsGetInteger unit.val .little false))
-  | 4 => some (.reference (.bsGetInteger unit.val .big true))
-  | 6 => some (.reference (.bsGetInteger unit.val .little true))
-  | _ => none
+  some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2)))
 
 /-- The production primitives with a `FullSsa` meaning (`LiftSsaExt.prim`). -/
 def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
@@ -164,10 +163,8 @@ def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
     | .BsGet .Integer unit flags => getInteger unit flags
-    | .BsGet .Binary unit flags =>
-      if flags.val = 0 then some (.reference (.bsGetBinary unit.val)) else none
-    | .BsSkip .Integer unit flags =>
-      if flags.val = 0 then some (.bsSkipInteger unit.val) else none
+    | .BsGet .Binary unit _ => some (.reference (.bsGetBinary unit.val))
+    | .BsSkip .Integer unit _ => some (.bsSkipInteger unit.val)
     | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
     -- The unit test reads a live match context. A zero lower bound tests
     -- only divisibility and returns the unboxed flag used by the branch.
@@ -184,10 +181,14 @@ def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List O
     Option (ExtPrim × List Operand) :=
   match primExt names op with
   | some translated => some (translated, args)
-  | none => do
-    let .BsCreateBin _ descriptors := op | none
-    let (segments, operands) ← createBinWithUtf descriptors.val args
-    return (ExtPrim.reference (.bsCreateBin segments), operands)
+  | none =>
+    match op with
+    -- A new writable binary is empty: its size operand is only a capacity hint.
+    | .BsInitWritable => some (.reference (.bsCreateBin []), [])
+    | .BsCreateBin _ descriptors => do
+      let (segments, operands) ← createBinWithUtf descriptors.val args
+      return (ExtPrim.reference (.bsCreateBin segments), operands)
+    | _ => none
 
 /-- Lower an uncaught primitive row the way `LiftVertical.lowerBlock` does. A
 row with a reference form uses it, and any other row becomes `.ext`. -/
@@ -232,6 +233,9 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
         match op, args.val, fail with
         | .GetException, [], none => some (.ext (.landing .tryHandler writes))
         | .CatchValue, [], none => some (.ext (.landing .catchHandler writes))
+        -- The legacy NIF marker in a handler region is a no-op, like `Line`.
+        | .NifStart, [], none =>
+          if dsts.val.isEmpty then some (.prim ⟨.discard, [.constant .nil], [], none⟩) else none
         | _, _, _ => do
           let (translated, operands) ← primitiveWithOperands names op (args.val.map (operand entry))
           let failure ← continuation f base fail
