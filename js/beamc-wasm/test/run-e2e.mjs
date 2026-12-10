@@ -254,11 +254,24 @@ try {
   await bounded('download', results.download, downloadBaseline, () => download(3 * HUNDRED_MB));
   rss.stop();
 
-  // Upload time per MiB does not grow with the body. On workerd the body reaches the guest in
-  // 4 KiB pieces, one reactor step each, and every piece ends a receive with a 60 s timeout:
-  // the steps must not slow down as those waits add up (beamrt removes a wait's timer when it
-  // ends). The best of three 8 MiB uploads against the best of two 90 MiB ones: at most twice
-  // the time per MiB on workerd; recorded on the others.
+  // Upload work per MiB does not grow with the body. On workerd the body reaches the guest in
+  // 4 KiB pieces, one reactor step each, and every piece ends a receive with a 60 s timeout.
+  // Two gates, on every server:
+  // - The timers those waits leave behind (#937's cause, directly): after the uploads the
+  //   runtime's timer wheel holds what it held before, and no receive timer was found dead
+  //   in it (stale_recv_timers is exactly 0 on Wasm, which is single-threaded).
+  // - The complexity class of the time per MiB: the best of two 90 MiB uploads against the
+  //   best of three 8 MiB ones, compared within one process. Linear work keeps the ratio near
+  //   1 (0.87-0.97 measured in CI); quadratic work makes it near 90 / 8 = 11.25. At most 4
+  //   tells the two apart with room for load. This is the only check that sees per-step cost
+  //   growing with accumulated state of any kind (a runtime structure walked step by step,
+  //   buffers joined quadratically on the host, collection cost growing with the heap); the
+  //   timer wheel is the direct check for one known cause.
+  const timers = async () => {
+    const [wheel, stale] = (await (await fetch(`${base}/timers`)).text()).split(':').map(Number);
+    return { wheel, stale };
+  };
+  const timersBefore = await timers();
   const timedUpload = async bytes => {
     const started = performance.now();
     await upload(bytes);
@@ -271,11 +284,21 @@ try {
   };
   const small = await best(8 << 20, 3);
   const large = await best(90 << 20, 2);
+  const timersAfter = await timers();
   const perMibRatio = +((large / 90) / (small / 8)).toFixed(2);
-  results.upload_scaling = { ms_8mib: Math.round(small), ms_90mib: Math.round(large), per_mib_ratio: perMibRatio };
+  results.upload_scaling = {
+    ms_8mib: Math.round(small), ms_90mib: Math.round(large), per_mib_ratio: perMibRatio,
+    timer_wheel_before: timersBefore.wheel, timer_wheel_after: timersAfter.wheel,
+    stale_recv_timers: timersAfter.stale - timersBefore.stale,
+  };
   console.error(`${kind} upload: 8 MiB in ${Math.round(small)} ms, 90 MiB in ${Math.round(large)} ms, `
-    + `${perMibRatio} times the time per MiB`);
-  if (kind === 'workerd') check(perMibRatio <= 2, `90 MiB took ${perMibRatio} times the time per MiB of 8 MiB`);
+    + `${perMibRatio} times the time per MiB; timer wheel ${timersBefore.wheel} -> ${timersAfter.wheel}, `
+    + `${timersAfter.stale - timersBefore.stale} stale receive timers`);
+  check(timersAfter.wheel === timersBefore.wheel,
+    `the timer wheel held ${timersBefore.wheel} timers before 204 MiB of uploads and ${timersAfter.wheel} after`);
+  check(timersAfter.stale === timersBefore.stale,
+    `${timersAfter.stale - timersBefore.stale} dead receive timers were found during the uploads`);
+  check(perMibRatio <= 4, `90 MiB took ${perMibRatio} times the time per MiB of 8 MiB: worse than linear`);
 
   // A handler that answers before reading a 1 MiB body: the client gets the answer.
   const rejected = await fetch(`${base}/reject`, { method: 'POST', body: new Uint8Array(1 << 20) });
@@ -288,8 +311,8 @@ try {
   // connection; workerd takes it as a half-close and learns of the disconnect only when a
   // write fails (README, Ingress).
   // At 20 ms between events this shows only that the handler ends; at 2 s it shows when:
-  // within 500 ms on Node and Bun; on workerd at the next event, between 1 s (not at once:
-  // if workerd starts noticing a FIN, the README needs updating) and 3 s.
+  // within 500 ms on Node and Bun; on workerd by the next event, within 3 s. Only the bound
+  // is asserted: how much sooner workerd notices is the platform's, and recorded.
   const sseExit = async every => {
     const before = await (await fetch(`${base}/sse-stats`)).text();
     const want = `econnreset:${Number(before.split(':')[1]) + 1}`;
@@ -299,7 +322,6 @@ try {
     const gone = performance.now();
     abort.abort();
     const limit = kind === 'workerd' ? every + 1000 : 500;
-    const floor = kind === 'workerd' && every >= 2000 ? every / 2 : 0;
     let stats = before;
     while (performance.now() - gone < limit + 1000) {
       stats = await (await fetch(`${base}/sse-stats`)).text();
@@ -309,8 +331,6 @@ try {
     const ms = Math.round(performance.now() - gone);
     check(stats === want, `after the disconnect the SSE handler stats are ${stats}`);
     check(ms < limit, `the SSE handler (an event every ${every} ms) ended ${ms} ms after the disconnect`);
-    check(ms >= floor, `on workerd the SSE handler ended ${ms} ms after the disconnect, before the next `
-      + 'write: workerd now notices a FIN, so update the README');
     return ms;
   };
   results.sse_handler_exit = { reason: 'econnreset', observed_within_ms: await sseExit(20) };

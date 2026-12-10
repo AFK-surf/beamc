@@ -711,6 +711,12 @@ route(<<"/halt">>, _, _Req) ->
     erlang:halt(0);
 route(<<"/trap">>, _, _Req) ->
     js_host_trap:trap();
+route(<<"/timers">>, _, Req) ->
+    %% The runtime's timer structures, for the structural gates of run-e2e.mjs.
+    _ = erts_debug:set_internal_state(available_internal_state, true),
+    Len = erts_debug:get_internal_state(timer_wheel_len),
+    Stale = erts_debug:get_internal_state(stale_recv_timers),
+    beamc_wasm_ingress:reply(Req, 200, [], [integer_to_binary(Len), $:, integer_to_binary(Stale)]);
 route(<<"/procs">>, _, Req) ->
     beamc_wasm_ingress:reply(Req, 200, [], integer_to_binary(erlang:system_info(process_count)));
 route(<<"/slow">>, _, Req) ->
