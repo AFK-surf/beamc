@@ -20,6 +20,8 @@ def a64WrittenReg : Inst → Option Reg
   -- `LDP` writes both transfer registers (its writeback form only `SP`): report `x27` if either
   -- transfer register is `x27`.
   | .pair true _ t1 t2 _ _ => if t2 = 27 then some 27 else some t1
+  -- `BLR` writes the link register.
+  | .blr _ => some 30
   | _ => none
 
 private theorem wz_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) (hd : d ≠ 27) :
@@ -58,6 +60,7 @@ private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenRe
   case fmovDD | fmovDX | scvtf | fpBin | fsqrt | fsubNonfiniteSelf | fneg =>
     exact wd_keep_reds _ _ _
   case branchLink => simp [A64St.wz, Function.update]
+  case blr => simp [A64St.wz, Function.update]
   case fmovXD | fcvtzs =>
     exact wz_keep_reds _ _ _ (fun h => hi (congrArg some h))
   case pair load mode rt1 rt2 rn imm7 _ _ hwb =>

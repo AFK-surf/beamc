@@ -306,6 +306,12 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   flags are unchanged. -/
   | jmpReg {n s r} : ExecX86 n s ⟨0, false, [0xFF], 4, some (.reg r), []⟩
       { s with pc := (s.r r.toNat).toNat }
+  /-- `CALL r/m64` (`FF /2`, register form; SDM vol. 2A, CALL, near absolute indirect): the
+  target is read from the register before RSP changes (so `call rsp` jumps to the old RSP value);
+  then `RSP -= 8`, the address of the next instruction (`RIP + n`) is stored at the new RSP, and
+  `RIP` := the target; flags are unchanged. -/
+  | callReg {n s r} : ExecX86 n s ⟨0, false, [0xFF], 2, some (.reg r), []⟩
+      (s.call n (s.r r.toNat).toNat)
   | call {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0xE8], 0, none, [a, b, c, d]⟩ (s.call n t)
   | ret {s} : ExecX86 1 s ⟨0, false, [0xC3], 0, none, []⟩ s.ret

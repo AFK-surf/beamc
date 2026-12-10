@@ -102,17 +102,29 @@ MACH_CONTROL = ["Label", "Jmp", "Jcc"]
 EV_COVERED = {}
 # Each EncodedEv* arm must name an op listed here, and every listed theorem must exist.
 EV_LEMMA_FILES = {
-    "x86_64": ["X86Frame.lean", "X86FrameEmit.lean", "Trap.lean"],
-    "aarch64": ["A64FrameCore.lean", "A64Frame.lean", "A64Grow.lean", "Trap.lean"],
+    "x86_64": ["X86Frame.lean", "X86FrameEmit.lean", "X86FrameMachEv.lean", "Trap.lean",
+               "X86CallEmit.lean", "X86Call.lean", "X86CallMachEv.lean", "X86BlockSym.lean"],
+    "aarch64": ["A64FrameCore.lean", "A64Frame.lean", "A64Grow.lean", "Trap.lean", "A64FrameEv.lean",
+                "A64Call.lean", "A64CallEv.lean", "A64BlockSym.lean"],
 }
 EV_LEMMAS = {
-    "x86_64": {"FrameEnter": ["x86_emit_frameEnter", "x86_frameEnter_run"],
-               "FrameExit": ["x86_emit_frameExit", "x86_frameExit_run"],
+    "x86_64": {"FrameEnter": ["x86_emit_frameEnter", "x86_frameEnter_run", "x86_frameEnter_machEv"],
+               "FrameExit": ["x86_emit_frameExit", "x86_frameExit_run", "x86_frameExit_machEv"],
+               "CallFunc": ["x86_emit_callFunc", "x86_callFunc_run", "x86_callFunc_machEv"],
+               "CallInd": ["x86_emit_callInd", "x86_callInd_run", "x86_callInd_machEv"],
+               "TailJmpFunc": ["x86_emit_tailJmpFunc", "x86_tailJmpFunc_run", "x86_tailJmpFunc_machEv"],
+               "TailJmpInd": ["x86_emit_tailJmpInd", "x86_tailJmpInd_run", "x86_tailJmpInd_machEv"],
+               "CallRt": ["x86_emit_callRt", "x86_callRt_prefix_run"],
                "Ret": ["x86_emit_ret", "x86_ret_run"],
                "GrowStack": ["x86_emit_growStack", "x86_growStack_prefix_run", "x86_growStack_suffix_run"],
                "Trap": ["x86_emit_trap", "ud2_no_step"]},
-    "aarch64": {"FrameEnter": ["a64_emit_frameEnter"],
-                "FrameExit": ["a64_emit_frameExit"],
+    "aarch64": {"FrameEnter": ["a64_emit_frameEnter", "a64_emit_frameEnter_machEv"],
+                "FrameExit": ["a64_emit_frameExit", "a64_emit_frameExit_machEv"],
+                "CallFunc": ["a64_emit_callFunc", "a64_bl_run", "a64_callFunc_machEv"],
+                "CallInd": ["a64_emit_callInd", "a64_blr_run", "a64_callInd_machEv"],
+                "TailJmpFunc": ["a64_emit_tailJmpFunc", "a64_b_run", "a64_tailJmpFunc_machEv"],
+                "TailJmpInd": ["a64_emit_tailJmpInd", "a64_tailJmpInd_run", "a64_tailJmpInd_machEv"],
+                "CallRt": ["a64_emit_callRt", "a64_callRt_prefix_run"],
                 "Ret": ["a64_emit_ret"],
                 "GrowStack": ["a64_emit_growStack", "a64_grow_prefix_run", "a64_grow_suffix_run"],
                 "Trap": ["a64_emit_trap", "brk0_no_step"]},
@@ -129,8 +141,8 @@ ENCODE_GAPS = [
     "ENC-X86-REL8 (B2, V1.9; Front B's ISA part is done): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved); what is left is an X86Layout over the relaxed bytes, built by verify_encoded",
     "ENC-A64-BRANCH (Front B + B2): A64 Jmp/Jcc bytes after relax_with_tbz and the a64_pairs fused groups (cbz / tbz); B2's opaque row a64-pair is the validator side",
     "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits; and of the V1.4 frame lemmas: 8 * |saved CSRs| <= frame < 2^31, saved_csr_mask < 8 (frame_size_for_csr / MAX_FRAME_BYTES make them true; not yet proved from them)",
-    "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits; and of the V1.4 frame lemmas: A64FrameOk (frame % 8 = 0, 8 * (|saved| + 1) <= frame <= 32768; true by frame_size_for_csr / MAX_FRAME_BYTES, not yet proved from them)",
-    "EV-BRIDGE (Front B + V2): FrameEnter, FrameExit, Ret, GrowStack and Trap have ISA run facts (x86_frameEnter_run, a64_emit_frameEnter, x86_ret_run / a64_emit_ret, the grow prefix/suffix runs, ud2_no_step / brk0_no_step) but no theorem in main yet connects them to MachEv's frame / ret / grow / trap edges: the FrameEnterPost / FrameExitPost bridges are proved on MachEv's draft (PR #1034) and land with MachEv r4; Ret needs retAddr from the layout witness, B2 V1.9",
+    "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits; and of the V1.4 frame lemmas: A64FrameOk (frame % 16 = 0, i.e. SP stays 16-aligned for the SP-based STP/LDP, 8 * (|saved| + 1) <= frame <= 32768; true by frame_size_for_csr / MAX_FRAME_BYTES, not yet proved from them)",
+    "EV-BRIDGE (Front B + V2; marker only: covers 5 ops x 2 ISAs = 10 bridges (FrameEnter, FrameExit, Ret, GrowStack, Trap on x86-64 and AArch64), counted in the simulates weight): 4 are proved (FrameEnter / FrameExit: x86_frameEnter_machEv, x86_frameExit_machEv, a64_emit_frameEnter_machEv, a64_emit_frameExit_machEv); 6 remain: Ret, GrowStack and Trap have ISA run facts (x86_ret_run / a64_emit_ret, the grow prefix/suffix runs, ud2_no_step / brk0_no_step) but no theorem yet connects them to MachEv's ret / grow / trap edges (Ret needs retAddr from the layout witness, B2 V1.9; GrowStack and Trap go through MachEv's rtCall / trap rows). The call / tail ops are bridged to CallPost / TailPost as well (V1.5: x86_callFunc_machEv, x86_callInd_machEv, a64_callInd_machEv, ...), under layout premises the layout witness (B2 V1.9) must supply: the return address is Prog.retAddr (hra) and the rel32 / imm26 target or the target register is the callee's funcAt entry (hent / htgt / hentry); no theorem yet builds the MachEvStep edge from them. CallRt: emission and the ISA prefix up to the call are proved (x86_callRt_prefix_run, a64_callRt_prefix_run); the post-return suffix (callRtSuffixBytes, a64CallRtPost) has byte facts but no run lemma yet, and the call itself is the trusted rtCall row",
 ]
 # Owners of the optimizer input premise rows: K2's per-pass preservation line
 # shrinks; rows on Route B's path move to Front K; rows with no work in flight are orphans.
@@ -318,7 +330,7 @@ TCB = [
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress (since Front B V1.2 the x86 CF is an Option Bool and reading it undefined, after idiv, is stuck: that this stuck state counts relies on this clause); abi.failStopAt marks exactly the states at which beamrt ends the instance and nothing else: the FatalBlock exits (fatal::out_of_memory: native _exit(75), Wasm FatalBlock kind 1, from the allocator, heap-block, stack-slab, mailbox-node, GC-space and NIF-binary failures; fatal::collection_short and the explicit runtime aborts: native abort(), Wasm kind 2) and the runtime panics on every target (a panic hook ends the instance before any unwinding: native abort(), Wasm FatalBlock kind 2, #1025); the list is the runtime line's audit of the fail-stop exits at the #972 merge. A fail-stop can cut a runtime primitive in the middle: the trace keeps the events emitted before it, and effects of that primitive outside the instance (data a host port already accepted, a prim_file offset already advanced, a message already queued to one of several receivers) are not events and are not covered; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4)"),
-    ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits; V1.4 adds one AArch64 rule, ExecA64.pair (STP/LDP, Arm ARM C6.2; writeback only with an SP base, LDP rt1 = rt2 and STNP/LDNP excluded), covered by the DiffFuzz executable step (execA64Step sound and complete)"),
+    ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits; V1.4 adds one AArch64 rule, ExecA64.pair (STP/LDP, Arm ARM C6.2; writeback only with an SP base, LDP rt1 = rt2 and STNP/LDNP excluded), covered by the DiffFuzz executable step (execA64Step sound and complete); V1.5 adds ExecA64.blr (BLR, Arm ARM C6.2) and ExecX86.callReg (CALL r/m64 register form, Intel SDM vol. 2A), both covered by the DiffFuzz executable steps; SP alignment checks (AArch64 SP-based accesses with a misaligned SP fault on hardware) are not modelled"),
     ("TCB-REFSEM", "the reference semantics (FullBeam / LiftGuard.sourceStep, FullPrim, Runtime) is faithful to OTP 29.1.2: the north star the conclusion is stated against; the evidence today is only SpecFuzz's Prim.eval-level differential (known disagreements are the SPEC-OTP rows), no module-level differential yet"),
     ("TCB-AENEAS", "Charon / Aeneas extraction: the extracted Lean functions (BeamcCore/*) behave as the Rust functions of beamc-core they are extracted from"),
     ("TCB-LEAN", "the Lean 4 kernel (4.36) and the three standard axioms propext, Classical.choice, Quot.sound"),

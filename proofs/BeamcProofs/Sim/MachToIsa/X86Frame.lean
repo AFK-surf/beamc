@@ -880,10 +880,13 @@ theorem x86_growStack_resume (code : List Std.U8) (u : X86St) (os : BitVec 64)
     rw [r, Function.update_of_ne hk4, popRegs_not_mem _ _ _ _ _ hk']
 
 /-- `MachEv` (G1) ops whose production bytes have their ISA-level facts here: `x86_emit_frameEnter` + `x86_frameEnter_run`, `x86_emit_frameExit` + `x86_frameExit_run`, `x86_emit_ret` + `x86_ret_run`, `x86_emit_growStack` + `x86_growStack_prefix_run` / `x86_growStack_suffix_run`, `x86_emit_trap` + `ud2_no_step` (`Trap.lean`).
-Read by `top-obligations.sh`. The bridges to `MachEv`'s posts come with `MachEv` itself; the call
-ops are V1.5. -/
+V1.5 (`X86CallEmit`, `X86Call`, `X86CallMachEv`): `CallFunc`, `CallInd` (via `ExecX86.callReg`),
+`TailJmpFunc`, `TailJmpInd` (B3's `x86_emit_tailJmpInd`) and `CallRt` (prefix up to the call; its
+`MachEv` edge is the trusted `rtCall` row). The bridges to `MachEv`'s posts are in
+`X86FrameMachEv` / `X86CallMachEv`. Read by `top-obligations.sh`. -/
 def EncodedEvX86 : beamc_core.mach.MachOp → Prop
   | .FrameEnter _ | .FrameExit _ | .Ret | .GrowStack _ | .Trap => True
+  | .CallFunc _ _ | .CallInd _ _ | .TailJmpFunc _ | .TailJmpInd _ | .CallRt _ _ => True
   | _ => False
 
 end BeamcProofs.Sim
