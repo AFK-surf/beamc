@@ -26,7 +26,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64|wasm32-wasip1|wasm32-unknown-unknown] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
-[--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
+[--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--certified] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
@@ -93,6 +93,8 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                off by default; also BEAMC_VERIFY_ENCODED=1)
   --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
                                BEAMC_THREADS=N caps the worker threads)
+  --certified                  certified build: the optimizer does not run (only stages with a
+                               closing proof run; for now that is none of the optimizer passes)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -221,6 +223,10 @@ fn main() {
             }
             "--verify-encoded" => {
                 beamc_driver::set_verify_encoded(true);
+                i += 1;
+            }
+            "--certified" => {
+                beamc_driver::set_certified_build(true);
                 i += 1;
             }
             "--no-opt" => {

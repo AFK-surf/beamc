@@ -27,7 +27,8 @@ pub use cabi_scan::{
     wasm_link_extra_static_nifs,
 };
 pub use pipeline::{
-    fresh_build_required, set_verify_encoded, verified_outputs, verify_encoded_enabled, Timings,
+    certified_build, fresh_build_required, set_certified_build, set_verify_encoded, verified_outputs,
+    verify_encoded_enabled, Timings,
 };
 
 use std::borrow::Cow;
@@ -720,7 +721,11 @@ fn compile_beams_deferred(
         };
         let mut opt = {
             let mut v3c = v3_pack.as_ref().map(pipeline::V3Cache::new);
-            let opt = match pipeline::optimize_program_prepared_cached(
+            let opt = if pipeline::certified_build() {
+                // Certified build: no optimizer (identity), as on the fallback path below.
+                ssa.clone()
+            } else {
+            match pipeline::optimize_program_prepared_cached(
                 &ssa,
                 &w,
                 fx,
@@ -734,6 +739,7 @@ fn compile_beams_deferred(
                     p
                 }
                 Err(_) => ssa.clone(),
+            }
             };
             if let Some(c) = &v3c {
                 v3s = V3CacheStats {
@@ -817,7 +823,11 @@ fn compile_beams_deferred(
     } else {
         drop_in_background(beam);
         let w = ProgramWitness::default();
-        let (mut o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        let mut o = if pipeline::certified_build() {
+            ssa.clone()
+        } else {
+            pipeline::optimize_program_par(&ssa, &w, None, t)?.0
+        };
         let backend_packs = cache.map(backend_cache::DeferredBackendPacks::spawn);
         if let Some(entries) = &original_entries {
             prune_unreachable_functions(&mut o, entries);

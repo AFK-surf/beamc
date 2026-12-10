@@ -1554,6 +1554,20 @@ pub fn verified_outputs() -> u64 {
 }
 
 /// `verify_encoded` switch: 0 = from `BEAMC_VERIFY_ENCODED` (default off), 1 = on, 2 = off.
+static CERTIFIED_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Certified build (`--certified`): the optimizer does not run. Its output is the lifted
+/// program itself, the same shape as the optimizer's fallback path, so `lower_rt` receives the
+/// lift output (no `opt_begin`). Passes return to certified builds one at a time, each with a
+/// proof over `programExt` (lead ruling 2026-12-10).
+pub fn set_certified_build(on: bool) {
+    CERTIFIED_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn certified_build() -> bool {
+    CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static VERIFY_ENCODED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Force `verify_encoded` on or off for this process (overrides `BEAMC_VERIFY_ENCODED`).
