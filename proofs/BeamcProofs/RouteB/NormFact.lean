@@ -109,8 +109,8 @@ theorem by_fact_const (hold : FactsHold table E) {f : ssa.SsaFunction} (typed : 
     rcases kind with ⟨k, lo, hi, rfl⟩ | k <;> unfold TyIs at ht <;> rw [k] at ht <;>
       cases Option.some.inj ht <;>
       rcases hx with ⟨n, rfl⟩ | ⟨a, rfl⟩ | ⟨n, rfl⟩ | ⟨b, rfl⟩ <;>
-      simp_all [ReprOf, MaterializationRep, factValue, gamma] <;>
-      (cases b <;> simp_all [factValue, gamma])
+      simp_all [ReprOf, MaterializationRep, factValue, gamma]
+    cases b <;> simp_all
   exact singleton_from_fact single rep' realized
 
 /-- **Branch folding.** A value whose fact is the atom `id` is that atom, or the raw boolean
