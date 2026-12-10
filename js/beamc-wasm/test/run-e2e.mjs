@@ -176,26 +176,32 @@ try {
   //   (on Linux Node a step of some 70 MiB in any of the 300 MB transfers), so only this
   //   total is checked, not the growth between two transfers.
   // - Live memory, on Node and Bun (test/serve.mjs; workerd has nothing finer than the RSS):
-  //   its peak may exceed its baseline by at most 192 MiB. Buffering is a level that lasts
-  //   until the transfer ends, so sampling cannot miss it; garbage awaiting collection is
-  //   bounded by the collector's thresholds, not by the bytes moved. On Node it includes the
-  //   Wasm linear memory, which memory.grow never gives back: growth in the window stays.
+  //   its peak, sampled every 10 ms, may exceed its baseline, taken after a collection, by at
+  //   most 192 MiB. Buffering is a level that lasts until the transfer ends, so sampling
+  //   cannot miss it. On Node, garbage awaiting collection is bounded by the collector's
+  //   thresholds, not by the bytes moved; the measure includes the Wasm linear memory, which
+  //   memory.grow never gives back: growth in the window stays. On Bun the live measure is
+  //   the RSS, the same quantity as the RSS bound above (test/serve.mjs says why): there it is
+  //   only a comparison, and the RSS bound does the constraining.
   //   A positive control first holds 64 MiB on the server: the measure must see 48 of them.
   // Both bounds are set for the default 100 MB (E2E_BYTES): with less, they catch less.
   const memory = async query => (kind === 'workerd' ? undefined : (await fetch(`${base}/__memory${query}`)).json());
   const mib = bytes => +(bytes / 2 ** 20).toFixed(1);
   if (kind !== 'workerd') {
-    const hold = async mb => (await (await fetch(`${base}/__hold?mb=${mb}`)).json()).live;
+    const hold = async mb => (await fetch(`${base}/__hold?mb=${mb}`)).json();
     const before = await hold(0);
-    const seen = mib((await hold(64)) - before);
+    const after = await hold(64);
     await hold(0);
+    const seen = mib(after.live - before.live);
     results.live_control_64mib_seen_mib = seen;
-    console.error(`${kind} live memory saw ${seen} MiB of a 64 MiB buffer`);
+    const commit = after.commit === undefined ? '' : ` (Bun's currentCommit saw ${mib(after.commit - before.commit)} MiB)`;
+    console.error(`${kind} live memory saw ${seen} MiB of a 64 MiB buffer${commit}`);
     check(seen >= 48, `the live memory saw ${seen} MiB of a 64 MiB buffer`);
   }
+  // The garbage collection first: memory it gives back must not count as growth.
   const measure = async () => {
-    rss.reset();
     const live = await memory('?reset');
+    rss.reset();
     return { rss: rss.now(), live: live?.live };
   };
   const bounded = async (name, record, baseline, transfer) => {
@@ -253,23 +259,41 @@ try {
   check(rejected.status === 413 && (await rejected.text()) === 'too large', `early 413: ${rejected.status}`);
   results.early_413 = 'ok';
 
-  // SSE: the client goes away; the handler ends with econnreset.
-  const before = await (await fetch(`${base}/sse-stats`)).text();
-  const count = Number(before.split(':')[1]);
-  const abort = new AbortController();
-  const sse = await fetch(`${base}/sse`, { signal: abort.signal });
-  const events = sse.body.getReader();
-  for (let i = 0; i < 3; ++i) await events.read();
-  const gone = performance.now();
-  abort.abort();
-  let stats = before;
-  while (performance.now() - gone < 3000) {
-    stats = await (await fetch(`${base}/sse-stats`)).text();
-    if (stats === `econnreset:${count + 1}`) break;
-  }
-  const sseMs = performance.now() - gone;
-  check(stats === `econnreset:${count + 1}`, `after the disconnect the SSE handler stats are ${stats}`);
-  results.sse_handler_exit = { reason: 'econnreset', observed_within_ms: Math.round(sseMs) };
+  // SSE: the client reads the first event and goes away (fetch's abort closes the connection
+  // with a FIN when nothing is unread); the handler ends with econnreset. How soon the host
+  // learns of it depends on the server: Node and Bun take the FIN as the end of the
+  // connection; workerd takes it as a half-close and learns of the disconnect only when a
+  // write fails (README, Ingress).
+  // At 20 ms between events this shows only that the handler ends; at 2 s it shows when:
+  // within 500 ms on Node and Bun; on workerd at the next event, between 1 s (not at once:
+  // if workerd starts noticing a FIN, the README needs updating) and 3 s.
+  const sseExit = async every => {
+    const before = await (await fetch(`${base}/sse-stats`)).text();
+    const want = `econnreset:${Number(before.split(':')[1]) + 1}`;
+    const abort = new AbortController();
+    const sse = await fetch(`${base}/sse?every=${every}`, { signal: abort.signal });
+    await sse.body.getReader().read();
+    const gone = performance.now();
+    abort.abort();
+    const limit = kind === 'workerd' ? every + 1000 : 500;
+    const floor = kind === 'workerd' && every >= 2000 ? every / 2 : 0;
+    let stats = before;
+    while (performance.now() - gone < limit + 1000) {
+      stats = await (await fetch(`${base}/sse-stats`)).text();
+      if (stats === want) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const ms = Math.round(performance.now() - gone);
+    check(stats === want, `after the disconnect the SSE handler stats are ${stats}`);
+    check(ms < limit, `the SSE handler (an event every ${every} ms) ended ${ms} ms after the disconnect`);
+    check(ms >= floor, `on workerd the SSE handler ended ${ms} ms after the disconnect, before the next `
+      + 'write: workerd now notices a FIN, so update the README');
+    return ms;
+  };
+  results.sse_handler_exit = { reason: 'econnreset', observed_within_ms: await sseExit(20) };
+  results.sse_handler_exit.every_2s_observed_within_ms = await sseExit(2000);
+  console.error(`${kind} SSE handler ended ${results.sse_handler_exit.observed_within_ms} ms after the disconnect `
+    + `with an event every 20 ms, ${results.sse_handler_exit.every_2s_observed_within_ms} ms with one every 2 s`);
 
   if (kind === 'node') {
     // toNodeListener: the guest's URL comes from the request target on the Host header's
