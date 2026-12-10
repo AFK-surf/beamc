@@ -43,7 +43,6 @@ OPTIMIZER_ITEMS = (
 # Layer 4: DRIVER expanded (non-mechanical).
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
-    "cache-key argument for v3_cache",
     "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
 ]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
@@ -75,6 +74,14 @@ META_REMOVABLE = [
 ASSUMED_DRIVER = [
     ("META-DRIVER", "Production.driver is the composition beamc-driver performs (read modules, compile_program, encode, write the object, invoke the linker)",
      "extract beamc-driver's build path (main.rs / build.rs) up to the linker invocation"),
+    ("META-V3-SER", "v3_cache::KeyedContext::serialize is injective: tagged, length-prefixed, exhaustive destructuring; left inverse KeyedContext::decode (tests keyed_context_round_trips, keyed_context_every_field_changes_key, corpus v3_scalar_steps_read_only_keyed_context); unextracted driver code",
+     "move KeyedContext and its serializer into beamc-core (extracted) and prove decode ∘ serialize = some"),
+    ("META-V3-RUNNER", "a V3 cache entry is run_local(ctx): the runner reads only its KeyedContext (neutral shell materialized from ctx, function table ctx.table_len() long); residual: the shell's atom table / literal pool lengths are the build's, read only as bounds of ids ctx names (audit_keyed_context pads both); functions that append clones run globally and are never cached",
+     "extract run_local and the neutral-shell materialization (or move the runner into beamc-core) and prove its result depends only on the context"),
+    ("META-V3-BIND", "a V3 hit is used only if its bytes end in SHA-256(key || entry); otherwise a counted miss (v3_entry_bound_to_key_rejects_altered_entries); with TCB-SHA256: hit => the entry bytes are R(ctx) for the same ctx",
+     "extract decode_outcome's digest check (SHA-256 itself stays TCB-SHA256)"),
+    ("META-V3-ID", "the V3 key's compiler identity is compiler_id::compiler_digest(), SHA-256 of the compiler executable's bytes (backend_cache::build_id: B2 V1.7b)",
+     "not provable in Lean (identity of the running binary); would become TCB if kept"),
 ]
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
