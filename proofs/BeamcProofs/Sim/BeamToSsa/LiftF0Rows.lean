@@ -374,7 +374,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
       F0Function m info)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ ∀ cls reason, blk.term ≠ .Raise cls reason := by
+    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ LiftF0Compact.F0TermOut blk.term := by
   obtain ⟨info, m, mc, atInfo, atModule, _, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
     compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
   have f0 := shape info m atInfo atModule
@@ -419,6 +419,16 @@ theorem lift_function_f0_no_raise {prog : beam.BeamProgram} {ctx : ssa.program.P
       F0Function m info)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
     ∀ blk ∈ f.blocks.val, ∀ cls reason, blk.term ≠ .Raise cls reason :=
+  fun blk member => (lift_function_f0 shape lifted blk member).2.not_raise
+
+/-- The terminators of the lift of an F0 function: `Return`, `Jump`, `TailCallDirect`,
+`TailCallBif`, `TailCallApply` or `Unreachable`. -/
+theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
+    {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
+    (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
+      F0Function m info)
+    (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
+    ∀ blk ∈ f.blocks.val, LiftF0Compact.F0TermOut blk.term :=
   fun blk member => (lift_function_f0 shape lifted blk member).2
 
 /-- (a) Every row of the lift of an F0 function is an F0 row. -/
