@@ -202,19 +202,21 @@ inductive UtfEncoding where
   deriving Repr
 
 -- F-B: tuple and record group.
-/-- The record an access names: any record (`_`), a record of this name
-from any module (a local access, `erl_get_local_record_field`), or an
-exported record of a module (`erl_get_record_field`). -/
+/-- The record an access names, as the compiler's `RECORD_REF_ANY`,
+`RECORD_REF_LOCAL` and `RECORD_REF_EXTERNAL`: any record (`'_'`), a record of
+this name from any module (an atom id, `erl_get_local_record_field`,
+`erl_record.c:470`), or an exported record of a module (a `{M, N}` id,
+`erl_get_record_field`, `erl_record.c:512`). -/
 inductive RecordRef where
   | any
-  | name (nameAtom : Nat)
-  | remote (modAtom nameAtom : Nat)
+  | local (nameAtom : Nat)
+  | external (modAtom nameAtom : Nat)
   deriving Repr
 
 def RecordRef.admits : RecordRef → Nat → Nat → RecordVisibility → Bool
   | .any, _, _, _ => true
-  | .name n, _, nameAtom, _ => nameAtom == n
-  | .remote m n, modAtom, nameAtom, visibility =>
+  | .local n, _, nameAtom, _ => nameAtom == n
+  | .external m n, modAtom, nameAtom, visibility =>
     modAtom == m && nameAtom == n && visibility == .exportedFields
 
 /-- Primitive arguments are resolved before evaluation. The enclosing machine determines
@@ -306,6 +308,10 @@ inductive Prim where
   | getRecordField (ref : RecordRef) (field : Nat)
   /-- `put_record` with the wildcard id: update fields of any native record. -/
   | updateNativeRecord (keys : List Nat)
+  /-- `put_record` creation with a `{M, N}` id (`erl_create_native_record`,
+  `erl_record.c:344`): the declaration of `(M, N)` if it is exported, resolved
+  when the program is linked; `none` raises `{badrecord, {M, N}}`. -/
+  | createRecord (layout : Option RecordLayout) (modAtom nameAtom : Nat) (keys : List Nat)
   deriving Repr
 
 inductive PrimOutcome (World : Type) where
@@ -854,6 +860,16 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
       else .failed (taggedError atomBadrecord value) process
     | _ => .failed (taggedError atomBadrecord value) process
   -- `erl_update_native_record` ignores the id; the compiler tests the operand first.
+  | .createRecord layout modAtom nameAtom keys, values =>
+    if values.length = keys.length then
+      match layout with
+      | some layout =>
+        match createFields layout runtime.badfieldAtom runtime.novalueAtom keys values with
+        | .ok fields =>
+          .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
+        | .error exception => .failed exception process
+      | none => .failed (taggedError atomBadrecord (.tuple [.atom modAtom, .atom nameAtom])) process
+    else .malformed
   | .updateNativeRecord keys, .record modAtom nameAtom visibility fields :: values =>
     if values.length = keys.length then
       match updateFields runtime.badfieldAtom modAtom nameAtom fields keys values with
@@ -877,23 +893,23 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
           .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
         | .error exception => .failed exception process
       else .failed badarg process
-    | false, original@(.record modAtom nameAtom visibility fields) :: vals =>
+    -- OTP 29.1.2 `erl_update_native_record` (`erl_record.c:381`) ignores the id.
+    | false, .record modAtom nameAtom visibility fields :: vals =>
       if vals.length ≠ keys.length then .malformed
-      else if layout.modAtom == modAtom && layout.nameAtom == nameAtom && layout.accessible caller then
+      else
         match updateFields runtime.badfieldAtom modAtom nameAtom fields keys vals with
         | .ok updated => .values [.record modAtom nameAtom visibility updated] process
         | .error exception => .failed exception process
-      else .failed (taggedError atomBadrecord original) process
     | false, value :: _ => .failed (taggedError atomBadrecord value) process
     | false, [] => .malformed
   | .getRecordElements keys =>
     match args with
-    | [.record modAtom _ visibility fields] =>
-      if caller == modAtom || visibility == .exportedFields then
-        match keys.mapM (fun key => fields.findSome? fun (k, v) => if k = key then some v else none) with
-        | some vals => .values vals process
-        | none => .failed badarg process
-      else .failed badarg process
+    -- OTP 29.1.2 `erl_get_record_elements` (`erl_record.c:223`) checks neither
+    -- the caller nor the exported flag; a missing key takes the failure label.
+    | [.record _ _ _ fields] =>
+      match keys.mapM (fun key => fields.findSome? fun (k, v) => if k = key then some v else none) with
+      | some vals => .values vals process
+      | none => .failed badarg process
     | [_] => .failed badarg process
     | _ => .malformed
   | .callBif modAtom funAtom =>
