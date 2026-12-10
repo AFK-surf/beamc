@@ -1115,9 +1115,12 @@ def main():
     ap.add_argument("--lean-runner", type=Path, default=None,
                     help="beam_diff_runner executable (not needed with --lean-out)")
     ap.add_argument("--json-out", type=Path, default=None)
-    ap.add_argument("--known", type=Path, default=None,
-                    help="TSV of accepted spec mismatches (id, OTP, Lean, label) for this seed and "
-                         "count: exit 1 only on other mismatches, changed results or fixed entries")
+    ap.add_argument("--known", type=Path, action="append", default=None,
+                    help="TSV of accepted mismatches (id, OTP, Lean, beamc, label) for this seed and "
+                         "count: exit 1 only on other mismatches, changed results or fixed entries. "
+                         "Repeatable (a --v1-count run takes known_module.tsv for the v0 section and "
+                         "known_module_v1.tsv for the rest); the '#SF' line whose v1= matches the run "
+                         "gives the executed/skipped counts")
     ap.add_argument("--write-known", type=Path, default=None,
                     help="write the current 3-way mismatches as such a TSV (label column: -)")
     ap.add_argument("--dump-decoded", type=Path, default=None,
@@ -1390,6 +1393,7 @@ def main():
         three_way_matched = 0
         three_way_mismatches = []
         two_way_skipped_by_bridge = 0
+        skipped_ids = []
         two_way_matched = 0
         two_way_mismatches = []
         lean_stuck_or_other = 0
@@ -1409,6 +1413,7 @@ def main():
 
             if l_res[0] == "SKIP":
                 two_way_skipped_by_bridge += 1
+                skipped_ids.append(idx)
                 if e_res is not None and b_res is not None and norm_term_for_compare(e_res) == norm_term_for_compare(b_res):
                     two_way_matched += 1
                 else:
@@ -1492,42 +1497,56 @@ def main():
         # (Lean column null).
         mismatches = three_way_mismatches + two_way_mismatches
 
+        skipped_text = ",".join(map(str, skipped_ids)) or "-"
         if args.write_known:
+            # A --v1-count run writes the v1 section only: the v0 entries stay in
+            # known_module.tsv (pass it with --known).
             with open(args.write_known, "w") as fh:
                 fh.write(f"# diff_beam.py --seed {args.seed} --count {args.count}{v1_tag}: accepted mismatches\n"
-                         f"#SF executed={three_way_executed} skipped={two_way_skipped_by_bridge}\n"
+                         f"#SF{v1_tag} executed={three_way_executed} skipped={two_way_skipped_by_bridge} "
+                         f"skipped_ids={skipped_text}\n"
                          "# id\tOTP\tLean\tbeamc\tlabel\n")
                 for m in mismatches:
+                    if args.v1_count and m["id"] < V1_BASE:
+                        continue
                     e, l, b = key_of(m)
                     fh.write(f"{m['id']}\t{e}\t{l}\t{b}\t-\n")
         if args.known:
             known, counts = {}, None
-            for line in args.known.read_text().splitlines():
-                if line.startswith("#SF "):
-                    counts = dict(kv.split("=") for kv in line.split()[1:])
-                elif line and not line.startswith("#"):
+            for path in args.known:
+                for line in path.read_text().splitlines():
+                    if line.startswith("#SF "):
+                        fields = dict(kv.split("=") for kv in line.split()[1:])
+                        if int(fields.get("v1", 0)) == args.v1_count:
+                            counts = fields
+                        continue
+                    if not line or line.startswith("#"):
+                        continue
                     kid, e, l, b, _label = line.split("\t")
                     if int(kid) in known:
                         sys.exit(f"--known: duplicate id {kid}")
                     known[int(kid)] = (e, l, b)
             if counts is None:
-                sys.exit("--known: missing '#SF executed=N skipped=N' line")
+                sys.exit(f"--known: no '#SF executed=N skipped=N' line for v1={args.v1_count}")
             found = {m["id"]: key_of(m) for m in mismatches}
             new = [m for m in mismatches if known.get(m["id"]) != key_of(m)]
             # Every recorded entry must recur with the same OTP, Lean and beamc results; one
             # that now agrees, is skipped or no longer runs fails as well.
             gone = sorted(i for i in known if found.get(i) != known[i])
+            # The skipped programs themselves, not only their number, are part of the record.
             coverage = (int(counts["executed"]) != three_way_executed
-                        or int(counts["skipped"]) != two_way_skipped_by_bridge)
+                        or int(counts["skipped"]) != two_way_skipped_by_bridge
+                        or counts.get("skipped_ids", skipped_text) != skipped_text)
             for m in new:
                 print("  NEW MISMATCH:", json.dumps({k: v for k, v in m.items() if k != "src"}))
             if gone:
                 print(f"  RECORDED BUT NOT REPRODUCED (fixed, skipped or changed): {gone}")
                 print(f"  a spec fix shrinks the list in the same PR: rerun with "
-                      f"--write-known {args.known}, keep the labels of the entries that remain")
+                      f"--write-known {args.known[-1]}, keep the labels of the entries that remain")
             if coverage:
                 print(f"  COVERAGE CHANGED: executed {three_way_executed} (recorded {counts['executed']}), "
-                      f"skipped {two_way_skipped_by_bridge} (recorded {counts['skipped']})")
+                      f"skipped {two_way_skipped_by_bridge} (recorded {counts['skipped']}), "
+                      f"skipped ids {skipped_text} (recorded {counts.get('skipped_ids', 'not recorded')})")
             print(f"  known: {len(mismatches) - len(new)} accepted, {len(new)} new or changed, "
                   f"{len(gone)} not reproduced")
             fail = bool(new or gone or coverage or beamc_batch_errors)
