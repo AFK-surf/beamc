@@ -69,31 +69,31 @@ def joinedBits (integer : Int) (slice : BitSlice) (width : Nat) : List Bool :=
 
 private theorem build_integer_inputs (integer : Int) (slice : BitSlice) (width : Int) :
     Inputs.build ⟨.int integer, .bitstring slice, .int width⟩ =
-      (segmentWidth (.int width) 1).bind fun n =>
+      (createWidth (.int width) 1).bind fun n =>
         (slice.extract 0 n).map fun part => (BitSlice.encodeInteger .big 8 integer).bits ++ part.bits := by
   have first : BinSegment.emit ClosureCall.runtime.allAtom (.integer (.fromOperand 1) .big)
       [.int integer, .int 8, .bitstring slice, .int width] =
       some (BitSlice.encodeInteger .big 8 integer, [.bitstring slice, .int width]) := rfl
   have second : BinSegment.emit ClosureCall.runtime.allAtom (.bits (.fromOperand 1))
       [.bitstring slice, .int width] =
-      (segmentWidth (.int width) 1).bind fun n => (slice.extract 0 n).map fun part => (part, []) := by
+      (createWidth (.int width) 1).bind fun n => (slice.extract 0 n).map fun part => (part, []) := by
     change (do
-      let (size, rest) ← (segmentWidth (.int width) 1).map fun n => (some n, ([] : List FullVal))
+      let (size, rest) ← (createWidth (.int width) 1).map fun n => (some n, ([] : List FullVal))
       match size with
       | some n => (slice.extract 0 n).map (·, rest)
       | none => if slice.bits.length % 1 = 0 then some (slice, rest) else none) = _
-    cases segmentWidth (.int width) 1 <;> rfl
+    cases createWidth (.int width) 1 <;> rfl
   simp only [Inputs.build, Inputs.operands, modelSegments, BinSegment.build, first, second, bind, Option.bind]
-  cases size : segmentWidth (.int width) 1 with
+  cases size : createWidth (.int width) 1 with
   | none => rfl
   | some n => cases part : slice.extract 0 n <;> simp [part, BinSegment.build]
 
 private theorem width_fits (n : Nat) (small : (n : Int) ≤ fixMax) :
-    segmentWidth (.int n) 1 = some n := by
-  have withinWord : n < 18446744073709551616 := by
+    createWidth (.int n) 1 = some n := by
+  have withinWord : n < 9223372036854775808 := by
     unfold fixMax at small
     omega
-  simp [segmentWidth, small, withinWord]
+  simp [createWidth, small, withinWord]
 
 theorem build_success (integer : Int) (slice : BitSlice) (n : Nat)
     (small : (n : Int) ≤ fixMax) (enough : n ≤ slice.bits.length) :
@@ -110,7 +110,7 @@ theorem build_too_short (integer : Int) (slice : BitSlice) (n : Nat)
 theorem build_negative (integer : Int) (slice : BitSlice) (n : Int) (negative : n < 0) :
     Inputs.build ⟨.int integer, .bitstring slice, .int n⟩ = none := by
   rw [build_integer_inputs]
-  simp [segmentWidth, Int.not_le.mpr negative]
+  simp [createWidth, Int.not_le.mpr negative]
 
 theorem build_integer_type (value : BitSlice) (slice width : FullVal) :
     Inputs.build ⟨.bitstring value, slice, width⟩ = none := rfl
@@ -125,7 +125,7 @@ theorem construction_eval (pcModule : Nat) (process : Process Unit) (v : Inputs)
     Prim.eval ClosureCall.runtime pcModule process (.bsCreateBin modelSegments) v.operands =
       match v.build with
       | some bits => .values [.bitstring ⟨bits⟩] process
-      | none => .failed badarg process := rfl
+      | none => .failed (bsCreateBinFailure modelSegments v.operands) process := rfl
 
 abbrev Step := State Unit → TracedStep (State Unit)
 

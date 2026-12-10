@@ -88,10 +88,15 @@ private def pairs : List α → Option (List (α × α))
 
 private def inert (pc : Nat) : FullBeam.Instr := .jump (pc + 1)
 
+/-- Segment flags as `beam_asm:flag_to_bit/1` encodes them: little 2,
+signed 4, native 16. The loader's `NativeEndian` (`erts/emulator/beam/
+generators.tab:43`) turns native into the host order, little endian on
+every target of this compiler. -/
 private def bitsFlags (ctx : Context) : BeamArg → Option (Endian × Bool)
   | .Unsigned flags =>
-    if flags.val &&& 6 = flags.val then
-      some (if flags.val.testBit 1 then .little else .big, flags.val.testBit 2)
+    if flags.val &&& 22 = flags.val then
+      some (if flags.val.testBit 1 || flags.val.testBit 4 then .little else .big,
+        flags.val.testBit 2)
     else none
   | .Nil => some (.big, false)
   | .LiteralRef i => do
@@ -101,7 +106,7 @@ private def bitsFlags (ctx : Context) : BeamArg → Option (Endian × Bool)
       | .cons (.atom a) rest => do
         let (endian, signed) ← go rest
         match ctx.link.names[a]? with
-        | some "little" => some (.little, signed)
+        | some "little" | some "native" => some (.little, signed)
         | some "signed" => some (endian, true)
         | some "big" | some "unsigned" => some (endian, signed)
         | _ => none
@@ -139,7 +144,10 @@ private def lowerBinSegment (ctx : Context) (kind : String) (unit : Nat)
   | "integer" =>
     return (.integer (.fromOperand unit) endian, [← ctx.src value, ← ctx.src size])
   | "binary" =>
-    return (.bits (.fromOperand unit), [← ctx.src value, ← ctx.src size])
+    -- The loader resolves a literal `all` (`BSC_BINARY_ALL`); a run-time atom is a `badarg`.
+    let size' : SegmentSize := if atomName ctx.module size = some "all" then .wholeFromOperand unit
+      else .fromOperand unit
+    return (.bits size', [← ctx.src value, ← ctx.src size])
   | "float" =>
     return (.float (.fromOperand unit) endian, [← ctx.src value, ← ctx.src size])
   | _ => none
@@ -157,8 +165,11 @@ theorem lower_string_segment_literal_size (ctx : Context) (offset : U64) (size :
 private def lowerBinSegments (ctx : Context) :
     List BeamArg → Option (List BinSegment × List FullBeam.Src)
   | [] => some ([], [])
-  | kind :: .Unsigned _ :: .Unsigned unit :: flags :: value :: size :: rest => do
-    let (segment, args) ← lowerBinSegment ctx (← atomName ctx.module kind) unit.val flags value size
+  | kind :: segment :: unit :: flags :: value :: size :: rest => do
+    -- The segment index and unit are encoded as integer operands.
+    let _ ← nonnegativeImmediate segment
+    let unit ← nonnegativeImmediate unit
+    let (segment, args) ← lowerBinSegment ctx (← atomName ctx.module kind) unit flags value size
     let (tail, restArgs) ← lowerBinSegments ctx rest
     return (segment :: tail, args ++ restArgs)
   | _ => none
@@ -178,6 +189,9 @@ private def lowerBits (ctx : Context) (op : Nat) (args : List BeamArg) : Option 
       [← ctx.src ctxArg, ← ctx.src size] [← register dst] (← ctx.failTarget fail)
   | 119, [fail, ctxArg, .Unsigned _, size, .Unsigned unit, flags, dst] => do
     let _ ← bitsFlags ctx flags
+    if atomName ctx.module size = some "all" then
+      return .exec (.bsGetBinaryAll unit.val) [← ctx.src ctxArg] [← register dst]
+        (← ctx.failTarget fail)
     return .exec (.bsGetBinary unit.val)
       [← ctx.src ctxArg, ← ctx.src size] [← register dst] (← ctx.failTarget fail)
   | 120, [fail, ctxArg, size, .Unsigned unit, flags] => do
@@ -401,6 +415,48 @@ private def lowerFloat (ctx : Context) (op : Nat) (args : List BeamArg) :
       [← floatRegister dst]
   | _, _ => none
 
+-- F-B: bitstring group.
+
+/-- OTP 29.1.2 `ops.tab` (emu and JIT): the UTF, float and writable-buffer
+match instructions take a real failure label (`Fail=f`) and a match context
+in an X or Y register. `bs_skip_utf*` read and discard. `bs_get_utf32` is a
+32-bit integer read followed by `i_bs_validate_unicode_retract`.
+`bs_start_match4 resume` is a move on 64-bit hosts. `bs_init_writable`
+replaces x0 with an empty writable bitstring, using x0 only as a size hint
+(`erts_bs_init_writable`, `erl_bits.c:2021`). -/
+private def lowerBitsExtra (ctx : Context) (op : Nat) (args : List BeamArg) :
+    Option FullBeam.Instr :=
+  let realFail (fail : BeamArg) : Option (Option Nat) := (ctx.jumpTarget fail).map some
+  let context (ms : BeamArg) : Option FullBeam.Src := (register ms).map .reg
+  match op, args with
+  | 138, [fail, ms, .Unsigned _, .Unsigned _, dst] => do
+    return .exec (.bsGetUtf .utf8 false) [← context ms] [← register dst] (← realFail fail)
+  | 139, [fail, ms, .Unsigned _, .Unsigned _] => do
+    return .exec (.bsGetUtf .utf8 true) [← context ms] [] (← realFail fail)
+  | 140, [fail, ms, .Unsigned _, flags, dst] => do
+    let (endian, _) ← bitsFlags ctx flags
+    return .exec (.bsGetUtf (.utf16 endian) false) [← context ms] [← register dst]
+      (← realFail fail)
+  | 141, [fail, ms, .Unsigned _, flags] => do
+    let (endian, _) ← bitsFlags ctx flags
+    return .exec (.bsGetUtf (.utf16 endian) true) [← context ms] [] (← realFail fail)
+  | 142, [fail, ms, .Unsigned _, flags, dst] => do
+    let (endian, _) ← bitsFlags ctx flags
+    return .exec (.bsGetUtf (.utf32 endian) false) [← context ms] [← register dst]
+      (← realFail fail)
+  | 143, [fail, ms, .Unsigned _, flags] => do
+    let (endian, _) ← bitsFlags ctx flags
+    return .exec (.bsGetUtf (.utf32 endian) true) [← context ms] [] (← realFail fail)
+  | 118, [fail, ms, .Unsigned _, size, .Unsigned unit, flags, dst] => do
+    let (endian, _) ← bitsFlags ctx flags
+    return .exec (.bsGetFloat unit.val endian) [← context ms, ← ctx.src size]
+      [← register dst] (← realFail fail)
+  | 133, [] => some (.exec .move [.lit (.bitstring ⟨[]⟩)] [0])
+  | 170, [.Atom i, .Unsigned _, src, dst] => do
+    if ctx.module.atoms.val[i.val]? ≠ some "resume" then none else
+    return .exec .move [← ctx.src src] [← register dst]
+  | _, _ => none
+
 private def comparison : Nat → Option Comparison
   | 39 => some .lt
   | 40 => some .ge
@@ -588,7 +644,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
   | _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
       <|> lowerFrameAndTypes ctx op args
-      <|> lowerFloat ctx op args
+      <|> lowerFloat ctx op args <|> lowerBitsExtra ctx op args
 
 private inductive MatchCommand where
   | ensure (width : Nat) (unit : Option Nat)

@@ -103,7 +103,7 @@ def Constructs (v : Inputs) (bits : List Bool) : Prop :=
 across the SSA failure trampoline. Both programs return from the failure label. -/
 def Rejects (v : Inputs) : Prop :=
   Prim.eval ClosureCall.runtime 31 (initial 2 v).process (.bsCreateBin modelSegments) v.operands =
-    .failed badarg (initial 2 v).process ∧
+    .failed (bsCreateBinFailure modelSegments v.operands) (initial 2 v).process ∧
   At (sourceStep atomTable) 2 2 v 5 0 (some v.integer) ∧
   At targetStep 4 0 v 7 11 none ∧
   At targetStep 5 0 v 5 11 none ∧
