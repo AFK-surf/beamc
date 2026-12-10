@@ -1960,9 +1960,9 @@ fn run_backend_v4_v5(
     };
     // Either code width carries the selected function's assembly stub and
     // descriptors. Usually the compact entry is the only lookup.
-    // With `verify_encoded` on, cached code is not reused (it carries no witness until V1.7b):
-    // every function is encoded and validated in this build; the cache is still written.
-    let cached = if code_pack.is_empty() || crate::pipeline::verify_encoded_enabled() {
+    // With a fail-closed validator on, cached code is not reused (it was not validated in this
+    // build): every function is selected, encoded and validated here; the cache is still written.
+    let cached = if code_pack.is_empty() || crate::pipeline::fresh_build_required() {
         (0..n).map(|_| None).collect()
     } else {
         par_map(&idx, |_, &i| {
@@ -1978,7 +1978,7 @@ fn run_backend_v4_v5(
     let need: Vec<usize> = (0..n).filter(|&i| cached[i].is_none()).collect();
     ensure_lowered(&mut low, &mut real, &need, &lower)?;
     let select = |low: &LowProgram, i: usize| {
-        mach::select_function_with_match_ctx(
+        let f = mach::select_function_with_match_ctx(
             low,
             i,
             target,
@@ -1986,7 +1986,8 @@ fn run_backend_v4_v5(
             &nothrow,
             compact_cold[i],
             match_ctx_params[i],
-        )
+        );
+        crate::pipeline::verify_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
     };
     let selected = par_map(&need, |_, &i| select(&low, i));
     let mut selected = selected.into_iter();

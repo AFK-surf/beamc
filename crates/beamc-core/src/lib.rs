@@ -9,6 +9,8 @@ pub mod beam_md5;
 pub mod encode;
 pub mod lower_rt;
 pub mod mach;
+pub mod mach_verify;
+pub mod ssa_sym;
 pub mod md5;
 pub mod module_reflection;
 pub mod opt;
