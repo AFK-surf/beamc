@@ -22,7 +22,7 @@ open CoreToFullSsa (operand slot)
 open Licm (SourcePoint)
 
 variable {program : Program} {f : ssa.SsaFunction} {base : Nat}
-  {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
+  {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {runtime : Runtime World}
 
 /-- An integer comparison lowers to the boxed form exactly for a `Term` destination. -/
 theorem cmp_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {actual : Block}
@@ -61,24 +61,22 @@ theorem RegsTyped.commit_cmp {site : SourcePoint f} {equality : Bool} {dst lhs r
     {body : PrimBlock} {before after : State World}
     (found : site.block.instrs.val[site.column]? =
       some (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs))
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val
-      (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry
+      (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+    (edge : PrimSite program before body
       ((verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)).map
-        (slot code.entry.params.val)))
+        (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
       ((verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)).map
-        (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+        (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨boxed, shape, ty⟩ := cmp_lowering lowered
   cases Block.prim.inj shape
   have dests : verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) =
       [dst] := by cases equality <;> rfl
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace _ evaluated index id value hd hv
   obtain ⟨v, rfl, rep⟩ := cmp_result evaluated
   rw [dests] at hd
@@ -144,22 +142,20 @@ theorem RegsTyped.commit_arith {sigs : Sigs} {site : SourcePoint f} {opcode : ss
     (shape : opcode = .Add dst lhs rhs fail ∨ opcode = .Sub dst lhs rhs fail ∨
       opcode = .Mul dst lhs rhs fail)
     (found : site.block.instrs.val[site.column]? = some opcode)
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry opcode link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (edge : PrimSite program before body
+      ((verifierDestinations opcode).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+      ((verifierDestinations opcode).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨t, intLike, tyDst⟩ : ∃ t, IntLike t ∧ TyIs f dst t := by
     rcases shape with rfl | rfl | rfl <;> exact (let ⟨t, l, d, _⟩ := row; ⟨t, l, d⟩)
   have dests : verifierDestinations opcode = [dst] := by
     rcases shape with rfl | rfl | rfl <;> rfl
   obtain ⟨_, kind⟩ := arith_lowering shape lowered
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace _ evaluated index id value hd hv
   rw [dests] at hd
   cases index with
@@ -183,19 +179,17 @@ theorem RegsTyped.commit_box {sigs : Sigs} {site : SourcePoint f} {opcode : ssa.
     (row : RowTyped sigs f opcode)
     (shape : opcode = .BoxI64 dst src ∨ ∃ fb, opcode = .UnboxI64 dst src fb)
     (found : site.block.instrs.val[site.column]? = some opcode)
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry opcode link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (edge : PrimSite program before body
+      ((verifierDestinations opcode).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+      ((verifierDestinations opcode).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   have dests : verifierDestinations opcode = [dst] := by
     rcases shape with rfl | ⟨_, rfl⟩ <;> rfl
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace reads evaluated index id value hd hv
   rw [dests] at hd
   cases index with
@@ -308,19 +302,17 @@ theorem RegsTyped.commit_prim_row {sigs : Sigs} {site : SourcePoint f}
     (row : RowTyped sigs f (.Prim dsts op args fail))
     (pending : PrimPendingSound f)
     (found : site.block.instrs.val[site.column]? = some (.Prim dsts op args fail))
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts op args fail) code.link =
+    (lowered : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link =
       some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations (.Prim dsts op args fail)).map (slot code.entry.params.val)))
+    (edge : PrimSite program before body
+      ((verifierDestinations (.Prim dsts op args fail)).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations (.Prim dsts op args fail)).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+      ((verifierDestinations (.Prim dsts op args fail)).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨p, hp, hop⟩ := prim_lowering lowered
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro vals results process trace _ evaluated index id value hd hv
   change dsts.val[index]? = some id at hd
   rw [hop] at evaluated
@@ -354,24 +346,22 @@ theorem RegsTyped.commit_divide {site : SourcePoint f} {rem : Bool} {dst lhs rhs
     {fb : ssa.BlockId} {body : PrimBlock} {before after : State World}
     (found : site.block.instrs.val[site.column]? =
       some (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb))
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val
-      (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb) code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry
+      (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb) link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+    (edge : PrimSite program before body
       ((verifierDestinations (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb)).map
-        (slot code.entry.params.val)))
+        (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
       ((verifierDestinations (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb)).map
-        (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+        (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨raw, exit, shape, ty⟩ := CoreToFullSsa.instr_divide_shape lowered
   cases Block.prim.inj shape
   have dests : verifierDestinations (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb) =
       [dst] := by cases rem <;> rfl
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace _ evaluated index id value hd hv
   obtain ⟨v, rfl, rep⟩ := divide_result evaluated
   rw [dests] at hd
@@ -387,24 +377,22 @@ one for an `F64` destination. -/
 theorem RegsTyped.commit_floatBits {site : SourcePoint f} {dst : ssa.ValId} {bits : Std.U64}
     {body : PrimBlock} {before after : State World}
     (found : site.block.instrs.val[site.column]? = some (.ConstFloatBits dst bits))
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.ConstFloatBits dst bits)
-      code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry (.ConstFloatBits dst bits)
+      link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations (.ConstFloatBits dst bits)).map (slot code.entry.params.val)))
+    (edge : PrimSite program before body
+      ((verifierDestinations (.ConstFloatBits dst bits)).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations (.ConstFloatBits dst bits)).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+      ((verifierDestinations (.ConstFloatBits dst bits)).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨v, shape, typed⟩ : ∃ v, Block.prim body =
-      .prim ⟨.move, [.constant v], [slot code.entry.params.val dst], none⟩ ∧ TypedVal f dst v := by
+      .prim ⟨.move, [.constant v], [slot entry dst], none⟩ ∧ TypedVal f dst v := by
     rcases CoreToFullSsa.instr_floatBits_shape lowered with ⟨ty, shape⟩ | ⟨ty, shape⟩
     · exact ⟨_, shape, .Term, ty, trivial⟩
     · exact ⟨_, shape, .F64, ty, trivial⟩
   cases Block.prim.inj shape
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace reads evaluated index id value hd hv
   have argsEq : args = [v] := by simpa [Operand.read] using reads.symm
   subst argsEq
@@ -425,23 +413,21 @@ theorem reprOf_term_of_notRaw {v : FullVal} (h : CoreToFullSsa.NotRaw v) : ReprO
 production link is, `CoreToFullSsa.programLink_literal_notRaw`). -/
 theorem RegsTyped.commit_literal {site : SourcePoint f} {dst : ssa.ValId} {lit : Std.U32}
     {body : PrimBlock} {before after : State World}
-    (literals : ∀ i v, code.link.literal i = some v → CoreToFullSsa.NotRaw v)
+    (literals : ∀ i v, link.literal i = some v → CoreToFullSsa.NotRaw v)
     (found : site.block.instrs.val[site.column]? = some (.ConstLiteral dst lit))
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.ConstLiteral dst lit)
-      code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry (.ConstLiteral dst lit)
+      link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations (.ConstLiteral dst lit)).map (slot code.entry.params.val)))
+    (edge : PrimSite program before body
+      ((verifierDestinations (.ConstLiteral dst lit)).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations (.ConstLiteral dst lit)).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+      ((verifierDestinations (.ConstLiteral dst lit)).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨ty, v, linked, shape⟩ := CoreToFullSsa.instr_literal_shape lowered
   have typed : TypedVal f dst v := ⟨.Term, ty, reprOf_term_of_notRaw (literals _ _ linked)⟩
   cases Block.prim.inj shape
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace reads evaluated index id value hd hv
   have argsEq : args = [v] := by simpa [Operand.read] using reads.symm
   subst argsEq
@@ -466,6 +452,8 @@ def F1aRow (ins : ssa.SsaInstr) : Prop :=
     (∃ ds op xs fl, ins = .Prim ds op xs fl ∧ ∀ b m n, op ≠ .Bif b m n) ∨
     (∃ d l r fb, ins = .IntDiv d l r fb ∨ ins = .IntRem d l r fb) ∨
     (∃ d bits, ins = .ConstFloatBits d bits)
+
+variable {code : ReferenceFunctionCode program f base}
 
 /-- **F1 (numeric part): register typing at every reachable state.** -/
 theorem typed_reachable_f1a {sigs : Sigs}
@@ -496,35 +484,39 @@ theorem typed_reachable_f1a {sigs : Sigs}
   · -- F0 rows
     rcases f0 with ⟨dst, n, rfl⟩ | ⟨dst, a, rfl⟩ | ⟨dst, rfl⟩ | empty
     · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inl ⟨n, rfl⟩) lowered
-      exact RegsTyped.commit_const typedRow (.inl ⟨n, rfl⟩) found lowered current adjacent inModule
-        edge transfer active.known
+      exact RegsTyped.commit_const typedRow (.inl ⟨n, rfl⟩) found lowered adjacent
+        (code.prim_site found current adjacent inModule edge lowered) transfer active.known
     · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inr (.inl ⟨a, rfl⟩)) lowered
-      exact RegsTyped.commit_const typedRow (.inr (.inl ⟨a, rfl⟩)) found lowered current adjacent
-        inModule edge transfer active.known
+      exact RegsTyped.commit_const typedRow (.inr (.inl ⟨a, rfl⟩)) found lowered adjacent
+        (code.prim_site found current adjacent inModule edge lowered) transfer active.known
     · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inr (.inr rfl)) lowered
-      exact RegsTyped.commit_const typedRow (.inr (.inr rfl)) found lowered current adjacent
-        inModule edge transfer active.known
+      exact RegsTyped.commit_const typedRow (.inr (.inr rfl)) found lowered adjacent
+        (code.prim_site found current adjacent inModule edge lowered) transfer active.known
     · exact RegsTyped.commit_silent found empty current adjacent edge transfer active.known
   · obtain ⟨_, rfl, _⟩ := cmp_lowering (equality := true) lowered
-    exact RegsTyped.commit_cmp (equality := true) found lowered current adjacent inModule edge
+    exact RegsTyped.commit_cmp (equality := true) found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered)
       transfer active.known
   · obtain ⟨_, rfl, _⟩ := cmp_lowering (equality := false) lowered
-    exact RegsTyped.commit_cmp (equality := false) found lowered current adjacent inModule edge
+    exact RegsTyped.commit_cmp (equality := false) found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered)
       transfer active.known
   · have isPrim : ∃ body, actual = .prim body := by
       rcases shape with rfl | rfl | rfl <;> simp only [CoreToFullSsa.instr] at lowered <;>
         (obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered) <;>
         exact ⟨_, (Option.some.inj built).symm⟩
     obtain ⟨body, rfl⟩ := isPrim
-    exact RegsTyped.commit_arith typedRow shape found lowered current adjacent inModule edge
+    exact RegsTyped.commit_arith typedRow shape found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered)
       transfer active.known
   · cases Option.some.inj lowered
-    exact RegsTyped.commit_box typedRow (.inl rfl) found lowered current adjacent inModule edge
+    exact RegsTyped.commit_box typedRow (.inl rfl) found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered)
       transfer active.known
   · obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered
     cases Option.some.inj built
-    exact RegsTyped.commit_box typedRow (.inr ⟨fb, rfl⟩) found lowered current adjacent inModule
-      edge transfer active.known
+    exact RegsTyped.commit_box typedRow (.inr ⟨fb, rfl⟩) found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered) transfer active.known
   · have isPrim : ∃ body, actual = .prim body := by
       simp only [CoreToFullSsa.instr] at lowered
       split at lowered
@@ -534,17 +526,21 @@ theorem typed_reachable_f1a {sigs : Sigs}
         obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp rest
         exact ⟨_, (Option.some.inj built).symm⟩
     obtain ⟨body, rfl⟩ := isPrim
-    exact RegsTyped.commit_prim_row typedRow pending found lowered current adjacent inModule edge
+    exact RegsTyped.commit_prim_row typedRow pending found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered)
       transfer active.known
   · rcases shape with rfl | rfl
     · obtain ⟨raw, exit, rfl, _⟩ := CoreToFullSsa.instr_divide_shape (rem := false) lowered
-      exact RegsTyped.commit_divide (rem := false) found lowered current adjacent inModule edge
+      exact RegsTyped.commit_divide (rem := false) found lowered adjacent
+        (code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
     · obtain ⟨raw, exit, rfl, _⟩ := CoreToFullSsa.instr_divide_shape (rem := true) lowered
-      exact RegsTyped.commit_divide (rem := true) found lowered current adjacent inModule edge
+      exact RegsTyped.commit_divide (rem := true) found lowered adjacent
+        (code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
   · rcases CoreToFullSsa.instr_floatBits_shape lowered with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-      exact RegsTyped.commit_floatBits found lowered current adjacent inModule edge transfer
+      exact RegsTyped.commit_floatBits found lowered adjacent
+        (code.prim_site found current adjacent inModule edge lowered) transfer
         active.known
 
 end BeamcProofs.SsaSym

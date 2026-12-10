@@ -24,12 +24,12 @@ theorem checked_destinations_unique {f : ssa.SsaFunction} {row column : Nat}
 /-- A successful primitive continuation binds exactly the vector returned
 by its evaluator. Explicit failure edges cannot reach this continuation. -/
 theorem sequential_primitive_bind
-    {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    {code : ReferenceFunctionCode program f base} {site : SourcePoint f}
+    {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {site : SourcePoint f}
     {opcode : ssa.SsaInstr} {body : PrimBlock}
     {runtime : Runtime World} {before after : State World} {trace : Trace}
     (found : site.block.instrs.val[site.column]? = some opcode)
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
+    (lowered : CoreToFullSsa.instr f base entry opcode link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
     (handlers : before.frame.handlers = []) (stack : after.stack = before.stack)
     (takes : execPrim runtime before body = .next trace after) :

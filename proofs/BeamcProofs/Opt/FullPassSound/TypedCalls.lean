@@ -224,35 +224,39 @@ theorem TypedFrame.commit_local (checks : F1Program core) (fr : TypedFrame core 
     · -- F0 rows
       rcases f0 with ⟨dst, n, rfl⟩ | ⟨dst, a, rfl⟩ | ⟨dst, rfl⟩ | empty
       · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inl ⟨n, rfl⟩) lowered
-        exact RegsTyped.commit_const typedRow (.inl ⟨n, rfl⟩) found lowered current adjacent inModule
-          edge transfer active.known
+        exact RegsTyped.commit_const typedRow (.inl ⟨n, rfl⟩) found lowered adjacent
+          (fr.code.prim_site found current adjacent inModule edge lowered) transfer active.known
       · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inr (.inl ⟨a, rfl⟩)) lowered
-        exact RegsTyped.commit_const typedRow (.inr (.inl ⟨a, rfl⟩)) found lowered current adjacent
-          inModule edge transfer active.known
+        exact RegsTyped.commit_const typedRow (.inr (.inl ⟨a, rfl⟩)) found lowered adjacent
+          (fr.code.prim_site found current adjacent inModule edge lowered) transfer active.known
       · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inr (.inr rfl)) lowered
-        exact RegsTyped.commit_const typedRow (.inr (.inr rfl)) found lowered current adjacent
-          inModule edge transfer active.known
+        exact RegsTyped.commit_const typedRow (.inr (.inr rfl)) found lowered adjacent
+          (fr.code.prim_site found current adjacent inModule edge lowered) transfer active.known
       · exact RegsTyped.commit_silent found empty current adjacent edge transfer active.known
     · obtain ⟨_, rfl, _⟩ := cmp_lowering (equality := true) lowered
-      exact RegsTyped.commit_cmp (equality := true) found lowered current adjacent inModule edge
+      exact RegsTyped.commit_cmp (equality := true) found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
     · obtain ⟨_, rfl, _⟩ := cmp_lowering (equality := false) lowered
-      exact RegsTyped.commit_cmp (equality := false) found lowered current adjacent inModule edge
+      exact RegsTyped.commit_cmp (equality := false) found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
     · have isPrim : ∃ body, actual = .prim body := by
         rcases shape with rfl | rfl | rfl <;> simp only [CoreToFullSsa.instr] at lowered <;>
           (obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered) <;>
           exact ⟨_, (Option.some.inj built).symm⟩
       obtain ⟨body, rfl⟩ := isPrim
-      exact RegsTyped.commit_arith typedRow shape found lowered current adjacent inModule edge
+      exact RegsTyped.commit_arith typedRow shape found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
     · cases Option.some.inj lowered
-      exact RegsTyped.commit_box typedRow (.inl rfl) found lowered current adjacent inModule edge
+      exact RegsTyped.commit_box typedRow (.inl rfl) found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
     · obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered
       cases Option.some.inj built
-      exact RegsTyped.commit_box typedRow (.inr ⟨fb, rfl⟩) found lowered current adjacent inModule
-        edge transfer active.known
+      exact RegsTyped.commit_box typedRow (.inr ⟨fb, rfl⟩) found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered) transfer active.known
     · have isPrim : ∃ body, actual = .prim body := by
         simp only [CoreToFullSsa.instr] at lowered
         split at lowered
@@ -262,24 +266,29 @@ theorem TypedFrame.commit_local (checks : F1Program core) (fr : TypedFrame core 
           obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp rest
           exact ⟨_, (Option.some.inj built).symm⟩
       obtain ⟨body, rfl⟩ := isPrim
-      exact RegsTyped.commit_prim_row typedRow pending found lowered current adjacent inModule edge
+      exact RegsTyped.commit_prim_row typedRow pending found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered)
         transfer active.known
     · rcases shape with rfl | rfl
       · obtain ⟨raw, exit, rfl, _⟩ := CoreToFullSsa.instr_divide_shape (rem := false) lowered
-        exact RegsTyped.commit_divide (rem := false) found lowered current adjacent inModule edge
+        exact RegsTyped.commit_divide (rem := false) found lowered adjacent
+          (fr.code.prim_site found current adjacent inModule edge lowered)
           transfer active.known
       · obtain ⟨raw, exit, rfl, _⟩ := CoreToFullSsa.instr_divide_shape (rem := true) lowered
-        exact RegsTyped.commit_divide (rem := true) found lowered current adjacent inModule edge
+        exact RegsTyped.commit_divide (rem := true) found lowered adjacent
+          (fr.code.prim_site found current adjacent inModule edge lowered)
           transfer active.known
     · rcases CoreToFullSsa.instr_floatBits_shape lowered with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-        exact RegsTyped.commit_floatBits found lowered current adjacent inModule edge transfer
+        exact RegsTyped.commit_floatBits found lowered adjacent
+          (fr.code.prim_site found current adjacent inModule edge lowered) transfer
           active.known
   · -- `ConstLiteral`: the production link's literals are `NotRaw`
     obtain ⟨_, _, _, rfl⟩ := CoreToFullSsa.instr_literal_shape lowered
     exact RegsTyped.commit_literal (fun i v found => by
         rw [fr.codeLink] at found
         exact CoreToFullSsa.programLink_literal_notRaw core found)
-      found lowered current adjacent inModule edge transfer active.known
+      found lowered adjacent
+        (fr.code.prim_site found current adjacent inModule edge lowered) transfer active.known
   · -- `CallDirect` is not a local step
     have atLocal := (scopedStep_next.mp takes).2.1
     have sourceBlock : (program.blocks before.currentModule)[before.frame.point.pc]? = some actual := by

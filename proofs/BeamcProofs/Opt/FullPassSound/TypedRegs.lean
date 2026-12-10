@@ -233,47 +233,64 @@ theorem RegsTyped.commit_silent {site : SourcePoint f} {opcode : ssa.SsaInstr}
   subst cont
   exact regsTyped_move known transfer.registers.registers (fun _ _ wrote _ => by simp at wrote)
 
-/-- A lowered primitive row keeps the typing when each result it can bind has the type of its
-destination. -/
-theorem RegsTyped.commit_primitive {site : SourcePoint f} {opcode : ssa.SsaInstr} {body : PrimBlock}
-    {before after : State World}
+/-- The step from `before` runs the primitive row `body`, which commits exactly `writes`. It is
+what a row commit needs of the code it runs in (`ReferenceFunctionCode.prim_site` for reference
+code). -/
+def PrimSite (program : Program) (before : State World) (body : PrimBlock) (writes : List Nat) : Prop :=
+  (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) ∧
+    writes = body.replacements
+
+/-- In reference code, a sequential edge out of a primitive row is a `PrimSite`. -/
+theorem _root_.BeamcProofs.Opt.FullPassSound.Gvn.ReferenceFunctionCode.prim_site
+    (code : ReferenceFunctionCode program f base)
+    {site : SourcePoint f} {opcode : ssa.SsaInstr} {before after : State World} {writes : List Nat}
     (found : site.block.instrs.val[site.column]? = some opcode)
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
     (current : before.frame.point.pc = site.pc base)
     (adjacent : after.frame.point.pc = site.pc base + 1)
     (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc writes)
+    {body : PrimBlock}
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body)) :
+    PrimSite program before body writes := by
+  obtain ⟨actual, loaded, translated⟩ := code.instruction_at site.atRow found
+  cases Option.some.inj (translated.symm.trans lowered)
+  refine ⟨by rw [inModule, current]; exact loaded, ?_⟩
+  rw [current, adjacent] at edge
+  exact code.primitive_edge_commits site.atRow found loaded lowered edge
+
+/-- A lowered primitive row keeps the typing when each result it can bind has the type of its
+destination. -/
+theorem RegsTyped.commit_primitive {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {site : SourcePoint f} {opcode : ssa.SsaInstr} {body : PrimBlock}
+    {before after : State World}
+    (found : site.block.instrs.val[site.column]? = some opcode)
+    (lowered : CoreToFullSsa.instr f base entry opcode link = some (.prim body))
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (edge : PrimSite program before body ((verifierDestinations opcode).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs)
+      ((verifierDestinations opcode).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs)
     (outcomes : ∀ {args results : List FullVal} {process : Process World} {trace : Trace},
       body.args.mapM (Operand.read before.frame.regs) = some args →
       body.op.eval runtime before.currentModule before.process args = .values results process trace →
         ∀ {index : Nat} {id : ssa.ValId} {value : FullVal},
           (verifierDestinations opcode)[index]? = some id → results[index]? = some value →
           TypedVal f id value) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
-  obtain ⟨actual, loaded, translated⟩ := code.instruction_at site.atRow found
-  cases Option.some.inj (translated.symm.trans lowered)
-  have atBlock : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) := by
-    rw [inModule, current]
-    exact loaded
+    RegsTyped f entry after.frame.regs := by
+  have atBlock : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) :=
+    edge.1
   obtain ⟨trace, handlers, localStep⟩ := transfer.primitive atBlock
   obtain ⟨takes, _, stack, _⟩ := scopedStep_next.mp localStep
   rw [FullSsa.step, atBlock] at takes
   obtain ⟨args, results, process, reads, evaluated, write⟩ :=
     Fold.sequential_primitive_bind found lowered adjacent handlers stack.symm takes
-  have edgeAt := edge
-  rw [current, adjacent] at edgeAt
-  have slots := code.primitive_edge_commits site.atRow found loaded lowered edgeAt
-  rw [← slots] at write
+  rw [← edge.2] at write
   intro id x read
   rcases writeMany_read write _ x read with old | ⟨i, hs, hv⟩
   · exact known id x old
   · rw [List.getElem?_map] at hs
     obtain ⟨d, hd, hslot⟩ := Option.map_eq_some_iff.mp hs
-    cases CoreToFullSsa.slot_injective code.entry.params.val hslot
+    cases CoreToFullSsa.slot_injective entry hslot
     exact outcomes reads evaluated hd hv
 
 /-- A constant row's lowering: one `move` of the constant its destination's type selects. -/
@@ -297,27 +314,24 @@ theorem const_lowering {sigs : Sigs} {entry : List ssa.ValId} {link : CoreToFull
     exact ⟨_, rfl, .Term, row, trivial⟩
 
 /-- **F0: constant rows** (`ConstSmall` in both lanes, `ConstAtom`, `ConstNil`) keep the typing. -/
-theorem RegsTyped.commit_const {sigs : Sigs} {site : SourcePoint f} {opcode : ssa.SsaInstr}
+theorem RegsTyped.commit_const {sigs : Sigs} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {site : SourcePoint f} {opcode : ssa.SsaInstr}
     {body : PrimBlock} {dst : ssa.ValId} {before after : State World}
     (row : RowTyped sigs f opcode)
     (kind : (∃ n, opcode = .ConstSmall dst n) ∨ (∃ a, opcode = .ConstAtom dst a) ∨
       opcode = .ConstNil dst)
     (found : site.block.instrs.val[site.column]? = some opcode)
-    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
-    (current : before.frame.point.pc = site.pc base)
+    (lowered : CoreToFullSsa.instr f base entry opcode link = some (.prim body))
     (adjacent : after.frame.point.pc = site.pc base + 1)
-    (inModule : before.currentModule = f.mod_atom.val)
-    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (edge : PrimSite program before body ((verifierDestinations opcode).map (slot entry)))
     (transfer : ReferenceTransfer runtime program before after
-      ((verifierDestinations opcode).map (slot code.entry.params.val)))
-    (known : RegsTyped f code.entry.params.val before.frame.regs) :
-    RegsTyped f code.entry.params.val after.frame.regs := by
+      ((verifierDestinations opcode).map (slot entry)))
+    (known : RegsTyped f entry before.frame.regs) :
+    RegsTyped f entry after.frame.regs := by
   obtain ⟨v, shape, typed⟩ := const_lowering row kind lowered
   cases Block.prim.inj shape
   have dests : verifierDestinations opcode = [dst] := by
     rcases kind with ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> rfl
-  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  refine RegsTyped.commit_primitive found lowered adjacent edge transfer known ?_
   intro args results process trace reads evaluated index id value hd hv
   have argsEq : args = [v] := by simpa [Operand.read] using reads.symm
   subst argsEq
@@ -398,8 +412,8 @@ theorem typed_reachable_f0 {sigs : Sigs}
     obtain ⟨actual, _, lowered⟩ := code.instruction_at active.point.atRow found
     obtain ⟨v, shape, _⟩ := const_lowering typedRow kind lowered
     subst shape
-    exact RegsTyped.commit_const typedRow kind found lowered current adjacent inModule edge transfer
-      active.known
+    exact RegsTyped.commit_const typedRow kind found lowered adjacent
+      (code.prim_site found current adjacent inModule edge lowered) transfer active.known
   rcases rowOk with ⟨dst, n, rfl⟩ | ⟨dst, a, rfl⟩ | ⟨dst, rfl⟩ | empty
   · exact constCase (.inl ⟨n, rfl⟩)
   · exact constCase (.inr (.inl ⟨a, rfl⟩))
