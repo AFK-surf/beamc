@@ -44,9 +44,7 @@ use beamc_core::abi_names::tables::{
     SCALED_STACK_MAP_BINARY_BASE, SCALED_V2_BINARY_BASE, SCALED_V2_CSR_MASK_BASE,
     SCALED_V2_REG_BINARY_BASE, SCALED_V2_REG_TERM_BASE, STACK_MAP_SLOT_SCALE,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, RwLock};
 #[cfg(target_arch = "wasm32")]
@@ -63,6 +61,29 @@ pub static GC_WORDS_RECLAIMED: StripedCounter = StripedCounter::new();
 /// exact size, and processes killed because even that failed (`erts_debug` internal state).
 pub static GC_EXACT_RETRIES: StripedCounter = StripedCounter::new();
 pub static GC_OOM_KILLS: StripedCounter = StripedCounter::new();
+
+/// Fault injection (`erts_debug:set_internal_state(gc_alloc_shortfall, true)`, behind
+/// `available_internal_state`): the pid of the process whose next collection in
+/// `beamrt_gc_alloc` is made to leave no free words, so that the shortfall branch, which
+/// the collector's sizing never reaches on its own, can be tested; 0 when none.
+static ALLOC_SHORTFALL: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn inject_alloc_shortfall(pid: Eterm) {
+    ALLOC_SHORTFALL.store(pid.0, Ordering::Release);
+}
+
+/// Applies an injected shortfall to `p` once: its heap limit drops to its heap top.
+#[inline]
+pub(crate) fn take_injected_alloc_shortfall(p: &mut Process) {
+    let pid = p.pid().0;
+    if ALLOC_SHORTFALL.load(Ordering::Relaxed) == pid
+        && ALLOC_SHORTFALL
+            .compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    {
+        p.ctx.set_heap_limit(p.ctx.heap_top());
+    }
+}
 
 // ------------------------------------------------------------------------------------------
 // Code map (stack maps + pc→line tables per compiled module)
@@ -1685,6 +1706,13 @@ fn collect_inner(
     if major {
         target = target.max(young_live + p.heap.old_used_words());
     }
+    // A retry can find literals retired since the previous pass (another scheduler erased or
+    // replaced a persistent term), whose copies `last_live` does not count: reserve their
+    // slabs' words, a bound on what this pass copies out of them, so a retry never comes up
+    // short again (`beamrt_gc_alloc` relies on the last one leaving `need` words free).
+    if retries > 0 {
+        target = target.saturating_add(retired.as_ref().map_or(0, |r| r.sweep.words()));
+    }
     let mut size = next_heap_size(
         p.heap
             .min_heap
@@ -2077,15 +2105,16 @@ fn try_exact_block(words: usize) -> Option<Block> {
     })
 }
 
-/// The collector could not allocate its spaces, even at their exact size: end this process
-/// like a `max_heap_size` kill (reason `killed`, reported to the system logger) instead of
-/// aborting the whole runtime. The heap is consistent, but a minor pass of this or an
-/// earlier round may have left old-to-young edges that only a fullsweep repairs: every
+/// The collector could not allocate its spaces, even at their exact size, or (from
+/// `beamrt_gc_alloc`) left fewer free words than the caller is about to bump-allocate: end
+/// this process like a `max_heap_size` kill (reason `killed`, reported to the system logger)
+/// instead of aborting the whole runtime. The heap is consistent, but a minor pass of this or
+/// an earlier round may have left old-to-young edges that only a fullsweep repairs: every
 /// collection until the process exits is made major (as `defer_gc` does). The kill is
 /// counted and reported once, when it sets the exit reason.
 #[cold]
 #[inline(never)]
-fn gc_out_of_memory(p: &mut Process, words: usize) {
+pub(crate) fn gc_out_of_memory(p: &mut Process, words: usize) {
     p.heap.minor_since_major = p.heap.fullsweep_after;
     if p.pending_exit.is_none() {
         GC_OOM_KILLS.add(1);
