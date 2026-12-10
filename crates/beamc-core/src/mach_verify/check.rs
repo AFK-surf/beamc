@@ -37,7 +37,7 @@ use crate::mach::{
     csr_regs, reg_info, validate_regalloc_w, AluOp, Cond, LocTable, MachOp, PhysMachFunction,
     RegInfo, RtSym, ShiftOp, NO_SAFEPOINT,
 };
-use crate::ssa::{BsKind, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, BsKind, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::ssa_sym::ssa::{
     instr_sym, Kind, OP_ADD_I64, OP_ADD_I64_WRAP, OP_ADD_TERM, OP_BOX_I64, OP_CMP, OP_CONS_HEAD,
     OP_CONS_TAIL, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_MAKE_CONS, OP_MAKE_TUPLE,
@@ -571,6 +571,23 @@ pub fn verify_selection_fn(
     };
     if mf.id != f.id {
         return Err(mismatch(f, "function id mismatch", 0, 0, 0));
+    }
+    // The frame holds every saved CSR slot (and the AArch64 LR slot): the encoders place them
+    // with a saturating subtraction, so a too-small frame would alias slots (MachEv premise).
+    let nsaved = mf.saved_csr_mask.count_ones() as u64
+        + match target {
+            Target::LinuxX86_64 => 0,
+            _ => 1,
+        };
+    let fs = mf.frame_size as u64;
+    if fs >= (1u64 << 31) || (fs != 0 && 8 * nsaved > fs) || (fs == 0 && mf.saved_csr_mask != 0) {
+        return Err(mismatch(
+            f,
+            "frame too small for its saved registers",
+            0,
+            0,
+            0,
+        ));
     }
     // Coverage: every instruction / terminator must have a rule, and no instruction the
     // shared layer calls `Unsupported` is ever covered (the L2 theorem says nothing there).
@@ -2862,6 +2879,32 @@ impl<'a> Cx<'a> {
 
     /// R_ALLOC: the word of a freshly built object with `fields` (header first when
     /// `header != NONE`) tagged `tag`, if the heap writes contain it.
+    /// `k` starts an object of the fresh region written since the last call: parsing the
+    /// region from its base the way the collector does (a header word with primary tag `00`
+    /// spans `1 + arity` words, anything else starts a two-word cons cell) reaches `k`
+    /// exactly, so a pointer to `k` is never into the interior of another object.
+    fn is_object_start(&self, st: &St, b: u32, k: i64) -> bool {
+        let mut p = 0i64;
+        while p < k {
+            let w = self.hwrite_at(st, b, p);
+            if w == NONE {
+                return false;
+            }
+            let size = match self.ar.imm_of(w) {
+                Some(h) if h & 3 == crate::abi::TAG_PRIMARY_HEADER => {
+                    let n = h >> crate::abi::HDR_ARITY_SHIFT;
+                    if n > (1 << 20) {
+                        return false;
+                    }
+                    8 * (1 + n as i64)
+                }
+                _ => 16,
+            };
+            p += size;
+        }
+        p == k
+    }
+
     fn find_object(&mut self, st: &St, header: u64, fields: &[u32], tag: u64) -> u32 {
         let mut i = 0;
         while i < st.hwrites.len() {
@@ -2871,7 +2914,7 @@ impl<'a> Cx<'a> {
             } else {
                 fields.len() > 0 && v == fields[0]
             };
-            if first_ok && self.hwrite_at(st, b, k) == v {
+            if first_ok && self.hwrite_at(st, b, k) == v && self.is_object_start(st, b, k) {
                 let mut ok = true;
                 let mut j = 0;
                 let skip = if header != u64::MAX { 0 } else { 1 };
@@ -3880,7 +3923,13 @@ impl<'a> Cx<'a> {
                 if sp == NONE {
                     return Err(self.err(st, "yield safepoint without its RedsCheck"));
                 }
-                self.sp_pairs.push((safepoint, sp));
+                // The stack map is the owed RedsCheck's: its roots must be held now, and no
+                // GC value may have been defined since (it would not be in that map).
+                let (ob, ok_) = st.owed_at;
+                if !self.no_new_term_since(ob, ok_, st.b, st.k) {
+                    return Err(self.err(st, "deferred yield after a new GC value"));
+                }
+                self.safepoint_at(st, ob, ok_, safepoint, true)?;
             }
         } else {
             self.retire_to(st, found)?;
@@ -3898,8 +3947,25 @@ impl<'a> Cx<'a> {
     /// `Raise { class, reason }`: R-RT Raise(ctx, class, reason) records the exception and
     /// returns; the path must then propagate it (THE_NON_VALUE return).
     fn raise_term(&mut self, st: &mut St, safepoint: u32) -> Result<(), CompileError> {
+        // Jump threading: the SSA may reach its `Raise` block through unconditional jumps
+        // whose blocks the machine code does not keep (bounded like other continuations).
+        let mut hops = 0;
+        loop {
+            if st.succ != NONE {
+                let c = st.succ;
+                self.fall_into(st, c);
+            }
+            let n = self.f.blocks[st.b as usize].instrs.len() as u32;
+            self.retire_to(st, n)?;
+            match &self.f.blocks[st.b as usize].term {
+                SsaTerm::Jump { target, .. } if hops < 8 => {
+                    st.succ = target.0;
+                    hops += 1;
+                }
+                _ => break,
+            }
+        }
         let blk = &self.f.blocks[st.b as usize];
-        self.retire_to(st, blk.instrs.len() as u32)?;
         let (class, reason) = match &blk.term {
             SsaTerm::Raise { class, reason } => (*class, *reason),
             _ => return Err(self.err(st, "raise helper for a non-raise terminator")),
@@ -3959,6 +4025,55 @@ impl<'a> Cx<'a> {
     }
 
     /// The LowerRt safepoint of the RedsCheck owed on this path (last retired one).
+    /// No `Term` value is defined between instruction `ok` of block `ob` (exclusive) and
+    /// instruction `k` of block `b` (exclusive): same block, or `b` a direct SSA successor of
+    /// `ob` (the deferred yield's stack map is `ob`'s RedsCheck's).
+    fn no_new_term_since(&self, ob: u32, ok: u32, b: u32, k: u32) -> bool {
+        if ob == b {
+            return k > ok && !self.term_defined_between(b, ok + 1, k);
+        }
+        let mut succs: Vec<BlockId> = Vec::new();
+        crate::lower_rt::term_succs(&self.f.blocks[ob as usize].term, &mut succs);
+        let mut direct = false;
+        let mut i = 0;
+        while i < succs.len() {
+            if succs[i].0 == b {
+                direct = true;
+            }
+            i += 1;
+        }
+        if !direct {
+            return false;
+        }
+        // `b`'s parameters only rename edge arguments, which are older values (or new ones,
+        // caught by the definition check).
+        let n = self.f.blocks[ob as usize].instrs.len() as u32;
+        !self.term_defined_between(ob, ok + 1, n) && !self.term_defined_between(b, 0, k)
+    }
+
+    /// Some instruction `lo..hi` of block `b` defines a `Term` value.
+    fn term_defined_between(&self, b: u32, lo: u32, hi: u32) -> bool {
+        let blk = &self.f.blocks[b as usize];
+        let mut j = lo as usize;
+        let mut defs: Vec<ValId> = Vec::new();
+        while j < hi as usize && j < blk.instrs.len() {
+            defs.clear();
+            crate::lower_rt::instr_defs(&blk.instrs[j], &mut defs);
+            let mut d = 0;
+            while d < defs.len() {
+                // Constants (immediates, literal-pool terms) are never collected.
+                if self.f.val_types[defs[d].0 as usize] == ValType::Term
+                    && self.konst[defs[d].0 as usize] == NONE
+                {
+                    return true;
+                }
+                d += 1;
+            }
+            j += 1;
+        }
+        false
+    }
+
     fn find_reds_safepoint(&self, st: &St) -> u32 {
         let (b, k) = st.owed_at;
         if b == NONE {
@@ -4043,8 +4158,15 @@ impl<'a> Cx<'a> {
             // The helper never collects (R-RT): only the owner is checked.
             return Ok(());
         }
+        // A collecting safepoint: everything allocated so far must lie below the heap top
+        // (every caller checks this; enforced here so none can skip it).
+        if !self.heap_settled(st) {
+            return Err(self.err(st, "collecting call with objects above the heap top"));
+        }
         let nwant = self.low.safepoints[found].roots.len();
         let got = self.mf.safepoints[spi].roots.clone();
+        // Words shown to represent a live GC value here (any root holding one is a term).
+        let mut justified: Vec<u32> = Vec::new();
         let mut i = 0;
         while i < nwant {
             let (x, kind) = self.low.safepoints[found].roots[i];
@@ -4053,12 +4175,32 @@ impl<'a> Cx<'a> {
                 // A value equal by definition to another one (e.g. `x = y + 0`) may be held
                 // under the other's name: on a miss, accept the expansion of its definition.
                 let mut ok = self.root_holds(st, &got, vx);
+                let term_x = self.vtype(x) == ValType::Term;
+                if ok && term_x {
+                    justified.push(vx);
+                }
+                // A block parameter entered by fall-through is held under the edge argument's
+                // word (`alias`).
+                if !ok {
+                    let w = self.sem(st, x);
+                    ok = w != vx && w != NONE && self.root_holds(st, &got, w);
+                    let typed = match self.ar.get(w) {
+                        Node::Val(y) => self.f.val_types[y as usize] == ValType::Term,
+                        _ => self.is_term_word(w),
+                    };
+                    if ok && term_x && typed {
+                        justified.push(w);
+                    }
+                }
                 if !ok {
                     if let Some((db, dk)) = self.def_of(x) {
                         if db != st.b || dk < st.k {
                             let ins = self.f.blocks[db as usize].instrs[dk as usize].clone();
                             let alt = self.expand(st, &ins);
                             ok = alt != NONE && self.root_holds(st, &got, alt);
+                            if ok && term_x {
+                                justified.push(alt);
+                            }
                         }
                     }
                 }
@@ -4080,7 +4222,7 @@ impl<'a> Cx<'a> {
             );
             if got[r].root_kind == GcRootKind::TaggedTerm && is_loc {
                 let h = self.root_word(st, &got[r]);
-                if !self.is_term_word(h) {
+                if !self.is_term_word(h) && !contains_u32(&justified, h) {
                     let what = if h == NONE {
                         "GC root location does not hold a term: never written"
                     } else {
@@ -4367,6 +4509,17 @@ fn contains_fact(fs: &[Fact], f: Fact) -> bool {
     let mut i = 0;
     while i < fs.len() {
         if fs[i] == f {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn contains_u32(v: &[u32], x: u32) -> bool {
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] == x {
             return true;
         }
         i += 1;
