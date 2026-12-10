@@ -184,6 +184,7 @@ import BeamcProofs.Top.OptimizerRoute
 import BeamcProofs.Top.Witness
 import BeamcProofs.Top.Resumable
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Refine.Compose
 import BeamcProofs.Refine.Stage
 import BeamcProofs.Opt.FullPassSound.Gvn.ReplayHop
 import BeamcProofs.Opt.FullPassSound.All12.MatchStepHop
