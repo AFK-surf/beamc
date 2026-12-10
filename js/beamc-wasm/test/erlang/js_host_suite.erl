@@ -42,6 +42,10 @@ scenario("queue") ->
     true = erlang:port_close(Queue),
     send(Ctl, <<"queue:ok">>);
 
+scenario("oom") ->
+    %% Holds 1 MiB binaries until memory runs out: the instance ends at the failed allocation.
+    oom();
+
 scenario("trap") ->
     Ctl = ctl(),
     _Probe = erlang:open_port({host, "test:probe"}, [binary]),
@@ -581,6 +585,14 @@ drain_ws(Port, 16) ->
 drain_ws(Port, N) ->
     {text, <<>>} = beamc_wasm_ws:recv(Port, 5000),
     drain_ws(Port, N + 1).
+
+oom() ->
+    %% What is held must stay observable: kept in the process dictionary, and each binary
+    %% made from how many there are. An accumulator only the loop itself uses would be dead
+    %% code the compiler may drop, and then nothing is held.
+    Held = case get(oom_held) of undefined -> []; L -> L end,
+    put(oom_held, [binary:copy(<<(length(Held)):32>>, 262144) | Held]),
+    oom().
 
 ctl() ->
     erlang:open_port({host, "test:ctl"}, [binary]).

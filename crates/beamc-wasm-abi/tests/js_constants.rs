@@ -11,7 +11,24 @@ fn constant(name: &str) -> i64 {
         .find_map(|line| line.strip_prefix(&prefix))
         .unwrap_or_else(|| panic!("abi.ts lacks {name}"));
     let value = line.trim_end_matches(';').trim_end_matches('n');
-    value.parse().unwrap_or_else(|_| panic!("{name} = {line}"))
+    let parsed = match value.strip_prefix("0x") {
+        Some(hex) => i64::from_str_radix(hex, 16),
+        None => value.parse(),
+    };
+    parsed.unwrap_or_else(|_| panic!("{name} = {line}"))
+}
+
+/// The `{ name: value, ... }` entries of `export const NAME = Object.freeze({ ... })`.
+fn frozen_table(name: &str) -> Vec<(String, i64)> {
+    ABI_TS
+        .split(&format!("export const {name} = Object.freeze({{"))
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .unwrap_or_else(|| panic!("abi.ts lacks {name}"))
+        .split(',')
+        .filter_map(|entry| entry.split_once(':'))
+        .map(|(key, value)| (key.trim().to_owned(), value.trim().parse().unwrap()))
+        .collect()
 }
 
 #[test]
@@ -30,19 +47,27 @@ fn scalar_constants_match() {
 
 #[test]
 fn reason_table_matches() {
-    let table = ABI_TS
-        .split("export const HOST_REASONS = Object.freeze({")
-        .nth(1)
-        .and_then(|rest| rest.split("}").next())
-        .expect("abi.ts lacks HOST_REASONS");
-    let entries: Vec<(String, i32)> = table
-        .split(',')
-        .filter_map(|entry| entry.split_once(':'))
-        .map(|(name, code)| (name.trim().to_owned(), code.trim().parse().unwrap()))
-        .collect();
-    let expected: Vec<(String, i32)> = HostReason::ALL
+    let expected: Vec<(String, i64)> = HostReason::ALL
         .iter()
-        .map(|reason| (reason.name().to_owned(), reason.code()))
+        .map(|reason| (reason.name().to_owned(), i64::from(reason.code())))
         .collect();
-    assert_eq!(entries, expected);
+    assert_eq!(frozen_table("HOST_REASONS"), expected);
+}
+
+#[test]
+fn fatal_block_matches() {
+    let sym = format!("export const SYM_FATAL = '{SYM_FATAL}';");
+    assert!(ABI_TS.lines().any(|line| line == sym), "abi.ts lacks {sym}");
+    assert_eq!(constant("FATAL_MAGIC"), i64::from(FATAL_MAGIC));
+    assert_eq!(constant("FATAL_OUT_OF_MEMORY"), i64::from(FATAL_OUT_OF_MEMORY));
+    assert_eq!(constant("FATAL_INTERNAL_ERROR"), i64::from(FATAL_INTERNAL_ERROR));
+    assert_eq!(constant("FATAL_BLOCK_BYTES"), size_of::<FatalBlock>() as i64);
+    let offsets = [
+        ("magic", std::mem::offset_of!(FatalBlock, magic)),
+        ("kind", std::mem::offset_of!(FatalBlock, kind)),
+        ("requested", std::mem::offset_of!(FatalBlock, requested)),
+        ("memory", std::mem::offset_of!(FatalBlock, memory)),
+    ];
+    let expected: Vec<(String, i64)> = offsets.iter().map(|(name, at)| ((*name).to_owned(), *at as i64)).collect();
+    assert_eq!(frozen_table("FATAL_FIELDS"), expected);
 }

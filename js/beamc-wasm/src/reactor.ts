@@ -2,8 +2,9 @@
 // macrotasks. It knows host ports only through the HostDriver interface.
 
 import {
-  EXITED, HOST_ABI_VERSION, HOST_OK, HOST_REASONS, IDLE, MORE_WORK, RANDOM_CHUNK, STEP_ERROR,
-  WAIT_TIMER, isPortReason, type PortReason, type Term,
+  EXITED, FATAL_BLOCK_BYTES, FATAL_FIELDS, FATAL_INTERNAL_ERROR, FATAL_OUT_OF_MEMORY, FATAL_MAGIC, HOST_ABI_VERSION, HOST_OK, HOST_REASONS, IDLE,
+  MORE_WORK, RANDOM_CHUNK, STEP_ERROR,
+  WAIT_TIMER, isPortReason, type PortEnd, type PortReason, type Term,
 } from './abi.js';
 import { defaultAdapter, type RuntimeAdapter, type WasmSource } from './adapter.js';
 import { registerLimits, type Limits } from './internal.js';
@@ -134,6 +135,48 @@ interface WasmExports {
   beamrt_wasm_deliver(dest: bigint, ptr: number, len: number): number;
   beamrt_wasm_port_exit(port: bigint, reason: number): number;
   beamrt_wasm_setenv(ptr: number, keyLen: number, valueLen: number): number;
+  /** After a trap: where the runtime wrote why (FATAL_* in abi.ts). Optional. */
+  beamrt_wasm_fatal?: () => number;
+}
+
+/**
+ * The guest ran out of memory: its runtime said so before it trapped (`beamrt_wasm_fatal`).
+ * What `exited` rejects with and `onFatal` receives then; other traps keep their
+ * WebAssembly.RuntimeError.
+ */
+/**
+ * The runtime ended the instance because one of its own invariants failed
+ * (FATAL_INTERNAL_ERROR): a deterministic defect of the runtime, not of the guest or the
+ * load. Retrying the same work fails the same way.
+ */
+export class RuntimeInternalError extends Error {
+  readonly reason = 'internal' as const;
+
+  constructor(
+    /** Bytes the failed check needed (saturated at 2^32 - 1). */
+    readonly requested: number,
+    /** The linear memory's size then, in bytes. */
+    readonly memory: number,
+    options?: { cause?: unknown },
+  ) {
+    super(`the beamc runtime failed an internal check: ${requested} bytes needed, ${memory} bytes of linear memory`, options);
+    this.name = 'RuntimeInternalError';
+  }
+}
+
+export class GuestOutOfMemory extends Error {
+  readonly reason = 'enomem' as const;
+
+  constructor(
+    /** Bytes the failed allocation asked for (saturated at 2^32 - 1). */
+    readonly requested: number,
+    /** The linear memory's size then, in bytes. */
+    readonly memory: number,
+    options?: { cause?: unknown },
+  ) {
+    super(`the guest ran out of memory: ${requested} bytes requested, ${memory} bytes of linear memory`, options);
+    this.name = 'GuestOutOfMemory';
+  }
 }
 
 type GuestEvent =
@@ -189,6 +232,10 @@ function abortError(message: string): Error {
   return typeof DOMException === 'function'
     ? new DOMException(message, 'AbortError')
     : Object.assign(new Error(message), { name: 'AbortError' });
+}
+
+function portAbort(message: string, end: PortEnd): Error {
+  return Object.assign(abortError(message), { portEnd: end });
 }
 
 function validEnvKey(key: string): boolean {
@@ -476,6 +523,17 @@ class ReactorCore<Env> implements Reactor<Env> {
     if (version !== HOST_ABI_VERSION) {
       throw new Error(`the beamc runtime speaks host ABI ${version}, but @beamc/wasm needs ${HOST_ABI_VERSION}`);
     }
+    try {
+      this.#initialize(exports);
+    } catch (error) {
+      // A trap, or memory the instance does not have, says why in the runtime's FatalBlock.
+      throw this.#fatalCause(error);
+    }
+    // Guest code starts in a new macrotask, after createReactor's caller has the reactor.
+    this.#kick(this.#adapter.yieldTask());
+  }
+
+  #initialize(exports: WasmExports): void {
     // The guest's first step can read these.
     const env = this.#env as Record<string, unknown> | undefined;
     const inject = this.#options.injectEnv ?? true;
@@ -496,8 +554,6 @@ class ReactorCore<Env> implements Reactor<Env> {
     }
     if (this.#importFailure) throw this.#importFailure.error;
     if (status !== HOST_OK) throw new Error(`beamc reactor initialization failed (${status})`);
-    // Guest code starts in a new macrotask, after createReactor's caller has the reactor.
-    this.#kick(this.#adapter.yieldTask());
   }
 
   #init(wasm: WasmExports): number {
@@ -508,7 +564,7 @@ class ReactorCore<Env> implements Reactor<Env> {
     const table = 4 * strings.length;
     const size = Math.max(1, table + strings.reduce((sum, s) => sum + s.length, 0));
     const ptr = wasm.beamrt_wasm_alloc(size);
-    if (!ptr) throw new Error('could not allocate argv');
+    if (!ptr) throw new GuestOutOfMemory(size, wasm.memory.buffer.byteLength);
     try {
       const pointers = new DataView(wasm.memory.buffer, ptr, table);
       let at = ptr + table;
@@ -707,7 +763,7 @@ class ReactorCore<Env> implements Reactor<Env> {
     if (!record.open) return;
     this.#closed(record);
     this.#ports.delete(record.handle.id);
-    record.controller.abort(abortError(`beamc port closed (${cause})`));
+    record.controller.abort(portAbort(`beamc port closed (${cause})`, { by: cause }));
     try {
       record.driver.closed?.(record.handle, cause);
     } catch (error) {
@@ -743,10 +799,18 @@ class ReactorCore<Env> implements Reactor<Env> {
     const code = isPortReason(reason) ? HOST_REASONS[reason] : HOST_REASONS.eio;
     this.#closed(record);
     this.#ports.delete(record.handle.id);
-    record.controller.abort(abortError(`beamc port exited by the host (${reason})`));
+    record.controller.abort(portAbort(`beamc port exited by the host (${reason})`, { by: 'host', reason }));
     const id = record.handle.id;
     this.#outside(() => {
-      if (this.#live && this.#wasm!.beamrt_wasm_port_exit(id, code) === HOST_OK) this.wake();
+      if (!this.#live) return;
+      let status: number;
+      try {
+        status = this.#wasm!.beamrt_wasm_port_exit(id, code);
+      } catch (error) {
+        this.#fail(error);
+        return;
+      }
+      if (status === HOST_OK) this.wake();
     });
   }
 
@@ -797,19 +861,25 @@ class ReactorCore<Env> implements Reactor<Env> {
     if (!this.#live) return false;
     const wasm = this.#wasm!;
     let status: number;
-    if (bytes.length === 0) {
-      status = wasm.beamrt_wasm_deliver(dest, 0, 0);
-    } else {
-      const ptr = this.#stage(bytes);
-      if (!ptr) return false;
-      status = wasm.beamrt_wasm_deliver(dest, ptr, bytes.length);
+    try {
+      status = bytes.length === 0
+        ? wasm.beamrt_wasm_deliver(dest, 0, 0)
+        : wasm.beamrt_wasm_deliver(dest, this.#stage(bytes), bytes.length);
+    } catch (error) {
+      // A trap, or bytes the instance has no memory for: the instance ends.
+      this.#fail(error);
+      return false;
     }
     if (status !== HOST_OK) return false;
     this.wake();
     return true;
   }
 
-  /** Copies bytes into a reused guest buffer that grows by powers of two. */
+  /**
+   * Copies bytes into a reused guest buffer that grows by powers of two. When the doubled
+   * size does not fit, the exact size is tried; when that does not either, the instance's
+   * memory cannot take what the host must hand over: GuestOutOfMemory, and the instance ends.
+   */
   #stage(bytes: Uint8Array): number {
     const wasm = this.#wasm!;
     if (bytes.length > this.#scratchCap) {
@@ -818,8 +888,9 @@ class ReactorCore<Env> implements Reactor<Env> {
       this.#scratchCap = 0;
       let cap = MIN_SCRATCH;
       while (cap < bytes.length) cap *= 2;
-      const ptr = wasm.beamrt_wasm_alloc(cap);
-      if (!ptr) return 0;
+      let ptr = wasm.beamrt_wasm_alloc(cap);
+      if (!ptr && cap > bytes.length) ptr = wasm.beamrt_wasm_alloc((cap = bytes.length));
+      if (!ptr) throw new GuestOutOfMemory(bytes.length, wasm.memory.buffer.byteLength);
       this.#scratchPtr = ptr;
       this.#scratchCap = cap;
     }
@@ -837,7 +908,17 @@ class ReactorCore<Env> implements Reactor<Env> {
       throw new RangeError(`invalid value for environment variable ${key}`);
     }
     this.#outside(() => {
-      if (this.#wasm && this.#state !== 'failed' && this.#state !== 'disposed') this.#applySetenv(key, value);
+      if (!this.#wasm || this.#state === 'failed' || this.#state === 'disposed') return;
+      try {
+        this.#applySetenv(key, value);
+      } catch (error) {
+        // A trap, or memory the instance does not have, ends the instance. A variable the
+        // runtime refuses is a RangeError: thrown to the caller when setenv runs at once,
+        // but when it was deferred during a step it surfaces in the run loop, which then
+        // fails the instance as for any error there.
+        if (error instanceof RangeError) throw error;
+        this.#fail(error);
+      }
     });
   }
 
@@ -848,7 +929,7 @@ class ReactorCore<Env> implements Reactor<Env> {
     both.set(k);
     both.set(v, k.length);
     const ptr = this.#stage(both.length ? both : Uint8Array.of(0));
-    if (!ptr || this.#wasm!.beamrt_wasm_setenv(ptr, k.length, value === null ? -1 : v.length) !== HOST_OK) {
+    if (this.#wasm!.beamrt_wasm_setenv(ptr, k.length, value === null ? -1 : v.length) !== HOST_OK) {
       throw new RangeError(`the runtime rejected environment variable ${key}`);
     }
   }
@@ -866,6 +947,32 @@ class ReactorCore<Env> implements Reactor<Env> {
 
   // ---- termination ----------------------------------------------------------------
 
+  /**
+   * Why an export threw (any of them: init, step, deliver, port_exit, setenv, alloc), as the
+   * runtime recorded it (beamrt_wasm_fatal, read once, the only export called afterwards):
+   * out of memory becomes GuestOutOfMemory. Anything else stays as it was.
+   */
+  #fatalCause(error: unknown): unknown {
+    const fatal = this.#wasm?.beamrt_wasm_fatal;
+    if (error instanceof GuestOutOfMemory || typeof fatal !== 'function') return error;
+    try {
+      const at = fatal() >>> 0;
+      const view = new DataView(this.#wasm!.memory.buffer);
+      if (at === 0 || at + FATAL_BLOCK_BYTES > view.byteLength) return error;
+      const field = (offset: number) => view.getUint32(at + offset, true);
+      if (field(FATAL_FIELDS.magic) !== FATAL_MAGIC) return error;
+      const requested = field(FATAL_FIELDS.requested);
+      const memory = field(FATAL_FIELDS.memory);
+      switch (field(FATAL_FIELDS.kind)) {
+        case FATAL_OUT_OF_MEMORY: return new GuestOutOfMemory(requested, memory, { cause: error });
+        case FATAL_INTERNAL_ERROR: return new RuntimeInternalError(requested, memory, { cause: error });
+        default: return error;
+      }
+    } catch {
+      return error;
+    }
+  }
+
   #finish(code: number): void {
     this.#exitCode = code;
     this.#state = 'exited';
@@ -875,6 +982,7 @@ class ReactorCore<Env> implements Reactor<Env> {
 
   #fail(error: unknown): void {
     if (!this.#live) return;
+    error = this.#fatalCause(error);
     this.#state = 'failed';
     this.#teardown();
     this.#rejectExit(error);

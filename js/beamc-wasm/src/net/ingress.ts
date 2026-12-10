@@ -22,6 +22,7 @@ import {
   dataFrame, FrameReader, FrameWriter, HostCredit, OP_CREDIT_TO_HOST, failPort, pumpToGuest,
   streamFromGuest,
 } from '../protocol.js';
+import { portEndOf } from '../abi.js';
 import { limitsOf } from '../internal.js';
 import { headerPairs, headersFrom, messageOf, nullBodyStatus } from './common.js';
 
@@ -47,8 +48,10 @@ export interface IngressDriver extends HostDriver<any> {
   /** Passes the request to a guest acceptor of `listener` (default 'default'). */
   handle(request: Request, listener?: string): Promise<Response>;
   /**
-   * The VM ended: answers every waiting request and every later one with 503 at once. Call
-   * it from `reactor.exited.finally(...)`; handleRequest and BeamDurableObject do.
+   * The VM ended: answers every waiting request and every later one with 503 (and
+   * retry-after) at once. Call it from `reactor.exited.finally(...)`; handleRequest and
+   * BeamDurableObject do. A request whose handler had not answered yet when the VM ended gets
+   * the same 503; one whose response had started can only be cut off.
    */
   close(reason?: string): void;
 }
@@ -82,6 +85,10 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
   const exchanges = new WeakMap<PortHandle<any>, Exchange>();
   let pending = 0;
   let closed: string | undefined;
+  // Unavailable for now: the guest has no acceptor, or its VM ended and a new one may serve.
+  const unavailable = (text: string) => new Response(text, {
+    status: 503, headers: { 'content-type': 'text/plain; charset=utf-8', 'retry-after': '1' },
+  });
 
   function dispatch(slot: Slot, request: Request, respond: (response: Response) => void) {
     const { port } = slot;
@@ -102,8 +109,15 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
       exchange.respond = undefined;
       respond(response);
     };
-    // A guest that ends the port without a response: the handler crashed or the VM ended.
-    port.signal.addEventListener('abort', () => exchange.respond?.(plain(502, 'the guest handler ended without a response')), { once: true });
+    // The port ended before a response: why decides the status. The VM ended (exit, trap or
+    // disposal): unavailable for now (503). The guest closed it, the handler crashed, or the
+    // host ended it (a client that went away reads nothing): the handler's failure (502).
+    port.signal.addEventListener('abort', () => {
+      if (!exchange.respond) return;
+      exchange.respond(portEndOf(port.signal.reason)?.by === 'vm'
+        ? unavailable('the guest VM ended before answering')
+        : plain(502, 'the guest handler ended without a response'));
+    }, { once: true });
     // A client that goes away ends the exchange at once.
     request.signal?.addEventListener('abort', () => port.exit('econnreset'), { once: true });
     if (!port.deliver(head)) return;
@@ -201,7 +215,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
       for (const queue of waiting.values()) {
         for (const waiter of queue.splice(0)) {
           clearTimeout(waiter.timer);
-          waiter.respond(plain(503, reason));
+          waiter.respond(unavailable(reason));
         }
       }
       pending = 0;
@@ -210,7 +224,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
     handle(request, listener = 'default') {
       return new Promise<Response>(respond => {
         if (closed !== undefined) {
-          respond(plain(503, closed));
+          respond(unavailable(closed));
           return;
         }
         const slot = takeSlot(listener);
@@ -219,7 +233,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
           return;
         }
         if (pending >= maxPending) {
-          respond(plain(503, 'no guest acceptor is free'));
+          respond(unavailable('no guest acceptor is free'));
           return;
         }
         ++pending;
@@ -233,7 +247,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
             if (at === -1) return;
             queue!.splice(at, 1);
             --pending;
-            respond(plain(503, 'no guest acceptor became free in time'));
+            respond(unavailable('no guest acceptor became free in time'));
           }, acceptTimeoutMs),
         };
         queue.push(waiter);
