@@ -10,16 +10,16 @@ the `RankedSimulationRel` of such a hop from per-step facts, independently of `M
 * `Rin m s owed` — in flight: inside the current instance, the source still at `s`, the instance
   having emitted `owed` that the source has not (a tail BIF call emits the BIF event at the call,
   the source with the return);
-* `remaining m s owed` — a measure of the in-flight state that every in-flight middle step
-  decreases (e.g. the least number of middle steps within which every run from `m` completes the
-  instance: it depends on the middle state, not only on `s`, as a yield cold path taken or not
-  changes it).
+* `remaining m s owed` — a measure of the in-flight state, in a well-founded total order `lt`,
+  that every in-flight middle step decreases. It depends on the middle state, not only on `s` (a
+  yield cold path taken or not changes it), and need not be a `Nat` (past a runtime call or a
+  frame entry the middle relation branches infinitely, so a lexicographic `Nat × Nat` measure).
 
 `TemplateSim` collects the hypotheses: entering an instance at a boundary (`enter`), each middle
 step in flight either staying in flight (owing its events, `remaining` dropping) or completing the
 instance with a source segment of at least one step emitting what is owed (`step`), middle ends
 (`ends`), and the source emitting what is owed (`realize`). `TemplateSim.sim` is the ranked
-simulation (`related := Rin`, rank `remaining`); `TemplateSim.deadEnd` gives the dead-end matching
+simulation (`related := Rin`, rank `remaining`, order `lt`); `TemplateSim.deadEnd` gives the dead-end matching
 `progress_of_hops` asks of the second hop, from a local fact about stuck in-flight states.
 
 F0 ledger row 21 (the first vertical slice, `proofs/F0.md`).
@@ -34,14 +34,19 @@ open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents)
 /-- **The hypotheses of a template simulation.** -/
 structure TemplateSim {M S : Type} (midEdge : M → Trace → M → Prop)
     (midEnds : M → Trace → Final → Prop) (low : StepFn S)
-    (R : M → S → Prop) (Rin : M → S → Trace → Prop) (remaining : M → S → Trace → Nat) : Prop where
+    (R : M → S → Prop) (Rin : M → S → Trace → Prop) {ρ : Type} (lt : ρ → ρ → Prop)
+    (remaining : M → S → Trace → ρ) : Prop where
+  /-- The order of the measure: well-founded, transitive and total. -/
+  wf : WellFounded lt
+  trans : ∀ {a b c}, lt a b → lt b c → lt a c
+  total : ∀ a b, lt a b ∨ a = b ∨ lt b a
   /-- At a boundary an instance starts, owing nothing. -/
   enter : ∀ {m s}, R m s → Rin m s []
   /-- A middle step in flight stays in flight, owing its events too, with less `remaining`, or
   completes the instance with at least one source step emitting what was owed and the step's
   events. -/
   step : ∀ {m s owed}, Rin m s owed → ∀ {trace m'}, midEdge m trace m' →
-    (Rin m' s (owed ++ trace) ∧ remaining m' s (owed ++ trace) < remaining m s owed) ∨
+    (Rin m' s (owed ++ trace) ∧ lt (remaining m' s (owed ++ trace)) (remaining m s owed)) ∨
       ∃ n sourceTrace s', 0 < n ∧ Segment (resumeStep low) s n sourceTrace s' ∧
         eraseRuntimeEvents sourceTrace = eraseRuntimeEvents (owed ++ trace) ∧ R m' s'
   /-- A middle end in flight is matched by a source run ending in the same result, emitting what
@@ -57,18 +62,18 @@ structure TemplateSim {M S : Type} (midEdge : M → Trace → M → Prop)
 namespace TemplateSim
 
 variable {M S : Type} {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop}
-  {low : StepFn S} {R : M → S → Prop} {Rin : M → S → Trace → Prop}
-  {remaining : M → S → Trace → Nat}
+  {low : StepFn S} {R : M → S → Prop} {Rin : M → S → Trace → Prop} {ρ : Type}
+  {lt : ρ → ρ → Prop} {remaining : M → S → Trace → ρ}
 
 /-- **The ranked simulation of a template hop**, lagging by what the instance in flight owes. -/
-def sim (h : TemplateSim midEdge midEnds low R Rin remaining) :
+def sim (h : TemplateSim midEdge midEnds low R Rin lt remaining) :
     RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) where
   related := Rin
-  Rank := Nat
-  lt := (· < ·)
-  wf := Nat.lt_wfRel.wf
-  trans := Nat.lt_trans
-  total := Nat.lt_trichotomy
+  Rank := ρ
+  lt := lt
+  wf := h.wf
+  trans := h.trans
+  total := h.total
   rank := remaining
   continuing := by
     intro m s owed related _ trace m' executed
@@ -85,14 +90,14 @@ def sim (h : TemplateSim midEdge midEnds low R Rin remaining) :
     exact h.realize related owes
 
 /-- A boundary is related, owing nothing. -/
-theorem sim_related (h : TemplateSim midEdge midEnds low R Rin remaining) {m : M} {s : S}
+theorem sim_related (h : TemplateSim midEdge midEnds low R Rin lt remaining) {m : M} {s : S}
     (boundary : R m s) : h.sim.related m s [] :=
   h.enter boundary
 
 /-- **Dead ends.** If an in-flight middle state that neither steps, nor ends, nor is at a permitted
 middle terminal (`midStop`) sits over a source state that is stuck now or after one step, the dead
 end is matched by a stuck source run (the `deadEnd` premise of `progress_of_hops`). -/
-theorem deadEnd (h : TemplateSim midEdge midEnds low R Rin remaining) (midStop : M → Prop)
+theorem deadEnd (h : TemplateSim midEdge midEnds low R Rin lt remaining) (midStop : M → Prop)
     (stuckLocal : ∀ {m s owed}, Rin m s owed → (¬ ∃ trace m', midEdge m trace m') →
       (¬ ∃ last final, midEnds m last final) → ¬ midStop m →
       low s = .stuck ∨ ∃ trace s', resumeStep low s = .next trace s' ∧ low s' = .stuck)
