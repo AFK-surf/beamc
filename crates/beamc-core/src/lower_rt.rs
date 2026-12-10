@@ -871,20 +871,28 @@ fn bs_op_inline_ok(consts: &[Option<u64>], op: &PrimOp, args: &[ValId], dsts: &[
 
 /// A `bs_get` (binary) / `bs_skip` (integer or binary) whose size is a run-time `Term`: the
 /// inline web computes `size * unit` itself (`unit` a power of two; a size that is not a
-/// non-negative small, or too large for the rest, fails the match, as in OTP).
+/// non-negative small, or too large for the rest, fails the match, as in OTP). A segment
+/// whose size is the literal default (`BS_FLAG_DEFAULT_SIZE`, the rest of the binary) is not
+/// a size value: it stays with the generic primitive on every backend.
 pub fn bs_var_size_ok(op: &PrimOp, args: &[ValId]) -> bool {
-    let (unit, kind_ok) = match op {
-        PrimOp::BsSkip { kind, unit, .. } => (
+    let (unit, flags, kind_ok) = match op {
+        PrimOp::BsSkip { kind, unit, flags } => (
             *unit,
+            *flags,
             match kind {
                 BsKind::Integer | BsKind::Binary => true,
                 _ => false,
             },
         ),
-        PrimOp::BsGet { kind: BsKind::Binary, unit, .. } => (*unit, true),
-        _ => (0, false),
+        PrimOp::BsGet { kind: BsKind::Binary, unit, flags } => (*unit, *flags, true),
+        _ => (0, 0, false),
     };
-    kind_ok && args.len() == 2 && unit >= 1 && unit <= 256 && pow2_log(unit as u64) != u32::MAX
+    kind_ok
+        && flags & crate::ssa::BS_FLAG_DEFAULT_SIZE == 0
+        && args.len() == 2
+        && unit >= 1
+        && unit <= 256
+        && pow2_log(unit as u64) != u32::MAX
 }
 
 fn uf_find(parent: &mut [u32], v: u32) -> u32 {

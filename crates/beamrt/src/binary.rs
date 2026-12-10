@@ -1299,6 +1299,10 @@ pub const BS_UTF32: u32 = 5;
 pub const BS_FLAG_LITTLE: u32 = 1;
 pub const BS_FLAG_SIGNED: u32 = 2;
 pub const BS_FLAG_NATIVE: u32 = 4;
+/// The size is the literal default (`all` for a whole binary, `undefined` for UTF segments),
+/// marked by the compiler from the instruction operand (`beamc_core::ssa::BS_FLAG_DEFAULT_SIZE`);
+/// a size *value* is never read as the default.
+pub const BS_FLAG_DEFAULT_SIZE: u32 = 8;
 
 /// One `bs_create_bin` segment as laid out by compiled code.
 #[repr(C)]
@@ -1667,12 +1671,6 @@ fn write_aligned_tail(
     Ok(Some(offset))
 }
 
-/// A segment size meaning "the default / the whole value": `all` or `undefined`.
-#[inline(always)]
-fn is_default_size(t: Eterm) -> bool {
-    t == Eterm::from_atom(abi::ATOM_UNDEFINED) || t == crate::atom!("all")
-}
-
 /// Bytes that hold `bits`, when this target can address that many: `system_limit` otherwise
 /// (a binary that large cannot exist here, whatever the memory). The one check behind every
 /// length a construction derives from bit counts, before anything is allocated; on 64-bit
@@ -1721,7 +1719,9 @@ impl EncodedSegment {
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
         let size_t = Eterm(s.size);
         let unit = s.unit.max(1) as u64;
-        let explicit = if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY) {
+        let explicit = if s.flags & BS_FLAG_DEFAULT_SIZE != 0 {
+            None
+        } else if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY) {
             if let Some(x) = size_t.as_small() {
                 let ux = u64::try_from(x).map_err(|_| BsError::BadArg)?;
                 // A size in bits that is not a non-negative signed 64-bit number is
@@ -1743,8 +1743,6 @@ impl EncodedSegment {
                 } else {
                     BsError::SystemLimit
                 });
-            } else if is_default_size(size_t) {
-                None
             } else {
                 return Err(BsError::BadArg);
             }
@@ -2266,7 +2264,7 @@ mod tests {
     fn whole(t: Eterm) -> BsSegment {
         BsSegment {
             kind: BS_BINARY,
-            flags: 0,
+            flags: BS_FLAG_DEFAULT_SIZE,
             value: t.0,
             size: crate::atom!("all").0,
             unit: 8,
@@ -2357,6 +2355,7 @@ mod tests {
         ] {
             for bin in [acc, small_bin] {
                 let seg = BsSegment {
+                    flags: 0,
                     size: bad.0,
                     ..whole(bin)
                 };
@@ -2710,7 +2709,7 @@ mod tests {
         // 3. Invalid segment still returns BadArg cleanly.
         let bad = BsSegment {
             kind: BS_BINARY,
-            flags: 0,
+            flags: BS_FLAG_DEFAULT_SIZE,
             value: Eterm::small(1).0,
             size: crate::atom!("all").0,
             unit: 8,
