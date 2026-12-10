@@ -21,11 +21,11 @@ GROUPS = ["EndToEndObligations", "OpenObligations", "OptimizerParts", "BackendPa
 ALL = GROUPS + ["BackendSim"]
 
 # Layer 1: BACKEND-COMPOSE = the BackendSim deliverables (Lean) + these premises (non-mechanical).
+# P-REPR (G2) and MachEv (G1) are sub-tasks 1-2 of V2's decomposition of `simulates` (WEIGHTS) and
+# are counted there; the ISA meaning of control and call ops is the Mach->ISA layer.
 COMPOSE_PREMISES = [
-    "P-REPR: FullVal -> heap word representation (V2 gap G2)",
     "P-SPREL: root locations hold the current values (SafepointRelFull; value part of P-RA-LIVE)",
     "P-OPND: operands of a safepoint call are not roots",
-    "MachEv: Mach event semantics with calls / runtime / frames / Ret (G1), and the ISA meaning of control and call ops",
     "binding the GC witnesses (spAt, place, frameRA, frames) to native states",
     "binding the ENCODE witness opAddr to the image layout the selection's groups run over",
     "using gc_preserves_full with the coverage GcCovered hands over",
@@ -53,7 +53,7 @@ DRIVER_ITEMS = [
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition after 06:30"),
     "lowHop": (6, "owner decomposition: C2 L1-L6 (02:07); absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
-    "simulates": (7, "absorbed: selection, entry, complete, terminal, diverges, layout, RESUME-SCOPE backend (#925); V2 decomposition pending"),
+    "simulates": (9, "owner decomposition: V2 (03:05) G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec*, L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
 }
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
 OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
