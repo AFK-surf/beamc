@@ -352,7 +352,7 @@ private theorem append_compacted_block {α β : Type} {r : α → β → Prop}
   | nil => exact .cons last .nil
   | cons h _ ih => exact .cons h ih
 
-private theorem compact_live_blocks (live : opt.util.BitSet)
+theorem compact_live_blocks (live : opt.util.BitSet)
     (source out : alloc.vec.Vec ssa.SsaBlock) (mapping : alloc.vec.Vec Std.U32)
     (capacity : Std.Usize)
     (h : opt.rewrite.remove_unreachable_loop1 live source.len mapping 0#usize source
