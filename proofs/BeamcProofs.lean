@@ -455,6 +455,7 @@ import BeamcProofs.Sim.MachToIsa.Trap
 import BeamcProofs.Spec.F0Builtins
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Sim.MachEv
+import BeamcProofs.Sim.MachRel
 import BeamcProofs.Sim.SsaToMach.ColdStack
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.SsaSym.Fails

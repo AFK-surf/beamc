@@ -106,11 +106,6 @@ structure Arch where
   registers, the pinned heap-top / reds registers and, on AArch64, `x30` (saved in the OS-stack
   save area, `str x30, [sp, #64]`, and reloaded). -/
   growKeeps : List Nat
-  /-- R-RT-BifCmp: every register `BifCmp` may change, allocatable or not (for its future row). -/
-  cmpClobbers : List Nat
-  /-- R-RT-FLATMAP / R-RT-RECVNEXT: every register a process-stack thunk may change (for their
-  future rows). -/
-  thunkClobbers : ThunkKind → List Nat
 
 /-- x86-64: RSP = 4, RAX = 0, CSRs rbx/rbp/r12 (`mach::X86_CSR`); `push` order puts slot `k` at
 `frame - 8 * (n - k)` (`encode/x86_64.rs` `FrameEnter`). No veneer. -/
@@ -134,12 +129,6 @@ def Arch.x86 : Arch where
     | .grow => 8
     | _ => 16
   growKeeps := [7, 6, 2, 1, 8, 9, 13, 14]
-  cmpClobbers := [0, 1, 2, 6, 7, 10, 11, 46, 47]
-  thunkClobbers
-    | .flatMapGet1 => [0, 10, 11]
-    | .flatMapPut1 => [0, 7, 10, 11]
-    | .recvNext => [0, 1, 10]
-    | _ => []
 
 /-- AArch64: SP = 31, x0, CSRs x19..x25 (`mach::A64_CSR`); slot `k` at `frame - 8 * (n + 1 - k)`
 with LR at `frame - 8` (`encode/aarch64.rs` `FrameEnter`). Veneers clobber `x16`, `x17`. -/
@@ -157,12 +146,6 @@ def Arch.a64 : Arch where
   cArgs := [0, 1, 2, 3, 4, 5, 6, 7]
   callAlign _ := 16
   growKeeps := [0, 1, 2, 3, 4, 5, 6, 7, 26, 27, 30]
-  cmpClobbers := [0, 1, 2, 3, 15, 16, 17, 30, 62, 63]
-  thunkClobbers
-    | .flatMapGet1 => [0, 15, 16, 17, 30]
-    | .flatMapPut1 => [0, 15, 16, 17, 30]
-    | .recvNext => [0, 9, 10, 11, 16, 17, 30]
-    | _ => []
 
 /-- The runtime-call argument word `i` (`0` is `ctx`). -/
 def Arch.arg (arch : Arch) (m : MState) (i : Nat) : BitVec 64 :=
@@ -243,7 +226,8 @@ structure Abi where
   xRegs : Nat
   excClassOf : BitVec 64 → Option ExcClass
   traceRepr : HeapView → BitVec 64 → List (BitVec 64) → FullVal → Prop
-  /-- The exception `GrowStack` exits with when the stack cannot grow (`system_limit`). -/
+  /-- The exception a process exits with when its stack reservation is exhausted at a
+  `GrowStack` (`system_limit`, `exports.rs:893-900`). -/
   growExit : Exception
   /-- `STACK_GUARD`: `stack_limit` stays at least this far above the lowest mapped stack address
   (R-STACK, R-GROW; at least the leaf elision bound 512 plus the stack-check slack). -/
@@ -468,13 +452,6 @@ inductive Resume where
   | next
   | restart
 
-/-- The trace shapes a row may produce (for auditing the table; `RowSem.holds` fixes the trace). -/
-inductive EventShape where
-  | none
-  | yield
-  | bif
-  | gc
-
 /-- The semantic effect of a row, interpreted once by `RowSem.holds`. Rows not written yet are
 `unmodeled`: they have no behaviour. -/
 inductive RowSem where
@@ -512,7 +489,6 @@ structure AbiRow where
   mayExit : Bool
   mayExhaust : Bool
   resumes : Resume
-  events : EventShape
   sem : RowSem
 
 /-- The table, the native-thunk ids, and signal arrival: `signals w msgs exit w'` says that,
@@ -659,12 +635,16 @@ def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Call
     (prog.stackRoots s.func (s.m.pc + 1)).isSome ∧
     ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
 
+/-- **The call-site guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
+(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row. -/
+def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
+  ∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s
+
 /-- **Table well-formedness** (design §2), decidable row by row: written slots lie in the
 caller's frame below its CSR / LR save area (so never over a save slot or a return address), SP is
-not in `regsKept`, and only collecting rows have a `gc` trace. -/
+not in `regsKept`. -/
 def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
-  (∀ c, arch.spReg ∉ (tbl.row c).regsKept ∧
-    ((tbl.row c).events = .gc → (tbl.row c).collects = true)) ∧
+  (∀ c, arch.spReg ∉ (tbl.row c).regsKept) ∧
   ∀ f pc c, tbl.calleeAt prog f pc = some c → ∀ (m : MState) a, m.pc = pc → Written (tbl.row c) m a →
       (m.regs arch.spReg).toNat ≤ a ∧
       a + 8 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
@@ -673,7 +653,7 @@ def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
 /-- An OSBODY row (R-RT-OSBODY): every register but SP / `ctx` / the CSRs clobbered, the common
 `ctx` fields synchronised. -/
 def osBodyRow (collects mayExit : Bool) (writes : List CtxField) (liveX : MState → Nat)
-    (events : EventShape) (sem : RowSem) : AbiRow where
+    (sem : RowSem) : AbiRow where
   regsKept := []
   collects := collects
   ctxWrites
@@ -684,7 +664,6 @@ def osBodyRow (collects mayExit : Bool) (writes : List CtxField) (liveX : MState
   mayExit := mayExit
   mayExhaust := true
   resumes := .next
-  events := events
   sem := sem
 
 /-- A row not written yet: no behaviour. -/
@@ -697,7 +676,6 @@ def unmodeledRow : AbiRow where
   mayExit := false
   mayExhaust := false
   resumes := .next
-  events := .none
   sem := .unmodeled
 
 /-- **The concrete table** (F0 rows; every other callee is `unmodeledRow` until its row is
@@ -709,26 +687,26 @@ written). `xArgs` gives the x-register file size for the root count of the resol
 | `CallRt Raise` | R-RT-OSBODY, raise | no | no |
 | `CallFunc CallBifDirect` | R-RT-CallBifDirect | yes (`resolve_mfa_impl`) | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | R-RT-XENTRY / ApplyMfa | yes (`collect_at_call`) | yes (`:1384`) |
-| `GrowStack` | R-GROW | no | yes (`system_limit`) | -/
+| `GrowStack` | R-GROW | no | yes (pending exit; `system_limit` is a `Halts`) | -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : AbiTable W where
   thunkOf := thunkOf
   signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
   row
-    | .rt .Yield => osBodyRow true true [] (fun _ => 0) .yield .yield
-    | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .none .raise
+    | .rt .Yield => osBodyRow true true [] (fun _ => 0) .yield
+    | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise
     | .thunk .bifDirect =>
-      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bif .bifDirect
+      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
     | .thunk .applyMfaPacked =>
       osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun m => ((unpack (arch.arg m 1)).map (fun t => t.2.2)).getD 0) .bif
+        (fun m => ((unpack (arch.arg m 1)).map (fun t => t.2.2)).getD 0)
         (.applyMfa unpack exportOf)
     | .grow =>
       { regsKept := arch.growKeeps, collects := false,
         ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
         writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := true, mayExhaust := true,
-        resumes := .next, events := .none, sem := .grow }
+        resumes := .next, sem := .grow }
     | _ => unmodeledRow
 
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
@@ -747,7 +725,8 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
   raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
   s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.proc.pendingExit = none ∧
-  s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧ (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat ∧
+  2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
   s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat
@@ -838,8 +817,10 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
 * `returned`: after a top-level return (R-RT-BOOT-RET). A pending exit takes precedence
   (`scheduler.rs:2482-2484`); else the word is a term, or `THE_NON_VALUE` with a recorded class
   (the uncaught exception). `THE_NON_VALUE` with class `0` has no end.
-* `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit, or the
-  row's own exit (`GrowStack`: `system_limit`). Exits caused by signals arriving during the call
+* `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit. A
+  `GrowStack` whose stack reservation is exhausted is `MachEv.StackExit` (the process exits with
+  `system_limit`, the instance continues), a separate resource terminal with no source
+  counterpart (lead ruling 12-10 15:10). Exits caused by signals arriving during the call
   come with the non-message signal design (Front C, after 12-11 00:00) as a further constructor.
 
 Ordinary ops and `Trap` never end a run: a `fault` state has no edge and no end (stuck). -/
@@ -855,14 +836,29 @@ inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog :
       MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
   | exited {s c e} : s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = some c →
       MachEv.CallSiteOk arch abi prog (tbl.row c) c s → (tbl.row c).mayExit = true →
-      ((∃ r, s.proc.pendingExit = some r ∧ e = MachEv.exitOf r) ∨ (c = .grow ∧ e = abi.growExit)) →
+      (∃ r, s.proc.pendingExit = some r ∧ e = MachEv.exitOf r) →
       MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
 
-/-- An instance-level fail-stop: only at a runtime call whose row `mayExhaust`, under
-`CallSiteOk`. Not an `Ends`: it is the permitted non-progress of `BackendSim.progress`. -/
+/-- An instance-level fail-stop (OOM, panic): only at a runtime call whose row `mayExhaust`,
+under `CallSiteOk`. Not an `Ends`: it is the permitted non-progress of `BackendSim.progress`. -/
 def MachEv.Halts {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) (s : MachEv.State W) : Prop :=
   s.outcome = .running ∧ ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
     MachEv.CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExhaust = true
+
+
+/-- **The stack-reservation exit** (R-GROW, lead ruling 12-10 15:10): at a `GrowStack` under
+`CallSiteOk`, when the stack cannot grow by `frame` within the reservation, the process exits with
+`system_limit` (`evExit abi.growExit`) and the instance continues. The source language has no stack
+limit, so this terminal has no `FullSsa` counterpart: the top-level conclusion lists it explicitly
+(V5), scoped to `GrowStack` sites whose reservation is exhausted. Not an `Ends`, not a `Halts`. -/
+def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=
+  s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some .grow ∧
+    MachEv.CallSiteOk arch abi prog (tbl.row .grow) .grow s ∧
+    (∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
+      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard +
+        (frame.val + 15) / 16 * 16) ∧
+    trace = [.evExit abi.growExit]
 
 end BeamcProofs.Sim
