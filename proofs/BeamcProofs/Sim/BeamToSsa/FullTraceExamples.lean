@@ -103,7 +103,7 @@ theorem selective_receive_retains_skipped_messages :
   rw [run_simulates]
   with_unfolding_all rfl
 
-private def layout : RecordLayout := ⟨40, 80, .privateFields, [(42, .nil)]⟩
+private def layout : RecordLayout := ⟨40, 80, .privateFields, [(42, some .nil)]⟩
 
 private def recordProgram : FullBeam.Program where
   exports := exports

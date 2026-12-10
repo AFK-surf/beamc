@@ -201,6 +201,22 @@ inductive UtfEncoding where
   | utf32 (endian : Endian)
   deriving Repr
 
+-- F-B: tuple and record group.
+/-- The record an access names: any record (`_`), a record of this name
+from any module (a local access, `erl_get_local_record_field`), or an
+exported record of a module (`erl_get_record_field`). -/
+inductive RecordRef where
+  | any
+  | name (nameAtom : Nat)
+  | remote (modAtom nameAtom : Nat)
+  deriving Repr
+
+def RecordRef.admits : RecordRef → Nat → Nat → RecordVisibility → Bool
+  | .any, _, _, _ => true
+  | .name n, _, nameAtom, _ => nameAtom == n
+  | .remote m n, modAtom, nameAtom, visibility =>
+    modAtom == m && nameAtom == n && visibility == .exportedFields
+
 /-- Primitive arguments are resolved before evaluation. The enclosing machine determines
 guard and exception control and binds the results. -/
 inductive Prim where
@@ -283,6 +299,13 @@ inductive Prim where
   /-- `bs_get_binary2` with the literal size `all`: the rest of the bits,
   whose length must be a multiple of the unit (`i_bs_get_binary_all2`). -/
   | bsGetBinaryAll (unit : Nat)
+  -- F-B: tuple and record group.
+  /-- `set_tuple_element`: replace one element of a tuple in its register. -/
+  | tupleSet (index : Nat)
+  /-- `get_record_field`: read one field of a native record. -/
+  | getRecordField (ref : RecordRef) (field : Nat)
+  /-- `put_record` with the wildcard id: update fields of any native record. -/
+  | updateNativeRecord (keys : List Nat)
   deriving Repr
 
 inductive PrimOutcome (World : Type) where
@@ -385,14 +408,45 @@ private def mapGetMany (withResults : Bool) (process : Process World)
   | _ :: _ => .failed badarg process
   | [] => .malformed
 
-private def updateFields : List (Nat × FullVal) → List Nat → List FullVal →
-    Option (List (Nat × FullVal))
-  | fields, [], [] => some fields
-  | fields, key :: keys, value :: values =>
-    if fields.any (·.1 == key) then
-      updateFields (fields.map fun field => if field.1 = key then (key, value) else field) keys values
-    else none
-  | _, _, _ => none
+/-- The least atom id of a list. OTP walks record keys in flatmap key order,
+which orders atoms by their atom-table index (`erts_cmp_flatmap_keys`,
+`erts/emulator/beam/erl_utils.h:267`); the first offending key it meets is
+therefore the one with the least index. -/
+private def leastAtom : List Nat → Option Nat
+  | [] => none
+  | k :: ks => some ((leastAtom ks).elim k (min k))
+
+/-- `{Tag, {{Module, Name}, Field}}` as raised by `erl_record.c`. -/
+private def recordFieldError (tag modAtom nameAtom field : Nat) : Exception :=
+  ⟨.error, .tuple [.atom tag, .tuple [.tuple [.atom modAtom, .atom nameAtom], .atom field]], .nil⟩
+
+private def givenValue (keys : List Nat) (values : List FullVal) (key : Nat) : Option FullVal :=
+  ((keys.zip values).find? (·.1 == key)).map Prod.snd
+
+/-- OTP 29.1.2 `erl_update_native_record` (`erl_record.c`): a key that is
+not a field raises `{badfield, {{M, N}, K}}`; the other fields keep their
+values. -/
+private def updateFields (badfield modAtom nameAtom : Nat)
+    (fields : List (Nat × FullVal)) (keys : List Nat) (values : List FullVal) :
+    Except Exception (List (Nat × FullVal)) :=
+  match leastAtom (keys.filter fun key => !fields.any (·.1 == key)) with
+  | some key => .error (recordFieldError badfield modAtom nameAtom key)
+  | none => .ok (fields.map fun (key, old) => (key, (givenValue keys values key).getD old))
+
+/-- OTP 29.1.2 `erl_create_local_native_record` (`erl_record.c`): an unknown
+key raises `{badfield, …}`, which takes priority over a field without a
+default that was not given, `{novalue, {{M, N}, F}}`. -/
+private def createFields (layout : RecordLayout) (badfield novalue : Nat) (keys : List Nat)
+    (values : List FullVal) : Except Exception (List (Nat × FullVal)) :=
+  match leastAtom (keys.filter fun key => !layout.defaults.any (·.1 == key)) with
+  | some key => .error (recordFieldError badfield layout.modAtom layout.nameAtom key)
+  | none =>
+    let missing := layout.defaults.filterMap fun (key, default) =>
+      if default.isNone && !keys.contains key then some key else none
+    match leastAtom missing with
+    | some key => .error (recordFieldError novalue layout.modAtom layout.nameAtom key)
+    | none => .ok (layout.defaults.map fun (key, default) =>
+        (key, ((givenValue keys values key).orElse fun _ => default).getD .nil))
 
 private def updateTuple : List FullVal → List Nat → List FullVal → Option (List FullVal)
   | fields, [], [] => some fields
@@ -784,6 +838,28 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
   | .bsGetBinaryAll unit, [ref] =>
     consume process ref (fun ctx => if ctx.remaining % max 1 unit = 0 then some ctx.remaining else none)
       fun bits => [.bitstring bits]
+  -- F-B: tuple and record group. `set_tuple_element` relies on
+  -- `beam_validator` for a tuple and an index in range.
+  | .tupleSet index, [.tuple values, value] =>
+    if index < values.length then .values [.tuple (values.set index value)] process
+    else .malformed
+  -- OTP 29.1.2 `erl_get_record_field` / `erl_get_local_record_field`.
+  | .getRecordField ref field, [value] =>
+    match value with
+    | .record modAtom nameAtom visibility fields =>
+      if ref.admits modAtom nameAtom visibility then
+        match fields.find? (·.1 == field) with
+        | some (_, found) => .values [found] process
+        | none => .failed (recordFieldError runtime.badfieldAtom modAtom nameAtom field) process
+      else .failed (taggedError atomBadrecord value) process
+    | _ => .failed (taggedError atomBadrecord value) process
+  -- `erl_update_native_record` ignores the id; the compiler tests the operand first.
+  | .updateNativeRecord keys, .record modAtom nameAtom visibility fields :: values =>
+    if values.length = keys.length then
+      match updateFields runtime.badfieldAtom modAtom nameAtom fields keys values with
+      | .ok updated => .values [.record modAtom nameAtom visibility updated] process
+      | .error exception => .failed exception process
+    else .malformed
   | _, _ => .malformed
 
 /-- Module identity is observable only to caller-sensitive BIF dispatch and
@@ -794,17 +870,19 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
   | .putRecord layout create keys =>
     match create, args with
     | true, vals =>
-      if layout.accessible caller then
-        match updateFields layout.defaults keys vals with
-        | some fields =>
+      if vals.length ≠ keys.length then .malformed
+      else if layout.accessible caller then
+        match createFields layout runtime.badfieldAtom runtime.novalueAtom keys vals with
+        | .ok fields =>
           .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
-        | none => .failed badarg process
+        | .error exception => .failed exception process
       else .failed badarg process
     | false, original@(.record modAtom nameAtom visibility fields) :: vals =>
-      if layout.modAtom == modAtom && layout.nameAtom == nameAtom && layout.accessible caller then
-        match updateFields fields keys vals with
-        | some updated => .values [.record modAtom nameAtom visibility updated] process
-        | none => .failed badarg process
+      if vals.length ≠ keys.length then .malformed
+      else if layout.modAtom == modAtom && layout.nameAtom == nameAtom && layout.accessible caller then
+        match updateFields runtime.badfieldAtom modAtom nameAtom fields keys vals with
+        | .ok updated => .values [.record modAtom nameAtom visibility updated] process
+        | .error exception => .failed exception process
       else .failed (taggedError atomBadrecord original) process
     | false, value :: _ => .failed (taggedError atomBadrecord value) process
     | false, [] => .malformed

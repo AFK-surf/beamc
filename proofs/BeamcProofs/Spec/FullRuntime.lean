@@ -100,6 +100,11 @@ structure Runtime (World : Type) where
   allAtom : Nat
   sliceReds : Nat := 4000
   markerSlots : Nat := 8
+  /-- Atom ids of the native record error tags `badfield` and `novalue`, which
+  the runtime interns although the compiler ABI does not preassign them. The
+  defaults serve only programs without native records. -/
+  badfieldAtom : Nat := 0
+  novalueAtom : Nat := 0
   invokeBif : BifOracle World
   /-- The environment resolves pids, ports, registered names and remote destinations. -/
   send : World → EntityId → FullVal → FullVal → BifOutcome × World
@@ -126,7 +131,9 @@ structure RecordLayout where
   modAtom : Nat
   nameAtom : Nat
   visibility : RecordVisibility
-  defaults : List (Nat × FullVal)
+  /-- Each field with its default value; `none` marks a field without a
+  default, which a creation must set (OTP `novalue` otherwise). -/
+  defaults : List (Nat × Option FullVal)
   deriving Repr
 
 def RecordLayout.accessible (layout : RecordLayout) (caller : Nat) : Bool :=
