@@ -1536,12 +1536,32 @@ pub fn linear_check_selected(
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
     match_ctx: u64,
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
+    linear_check_labelled(low, i, target, selected, match_ctx, false).0
+}
+
+/// [`linear_check_selected`], also returning the gate report verdict (`None`: not run). With
+/// `for_report` the checker runs even when its gate is off (it then only labels the function:
+/// no counters, no errors, no messages).
+fn linear_check_labelled(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    match_ctx: u64,
+    for_report: bool,
+) -> (
+    Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    Option<String>,
+) {
     use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
     use std::sync::atomic::Ordering::Relaxed;
     let mode = linear_check_mode();
-    let f = selected?;
-    if mode == LinearCheckMode::Off {
-        return Ok(f);
+    let f = match selected {
+        Ok(f) => f,
+        Err(e) => return (Err(e), None),
+    };
+    if mode == LinearCheckMode::Off && !for_report {
+        return (Ok(f), None);
     }
     let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         linear_check(low, i, target, &f, match_ctx)
@@ -1552,6 +1572,14 @@ pub fn linear_check_selected(
         block: 0,
         instr: 0,
     });
+    let label = match &verdict {
+        LinearVerdict::Accepted(_) => "accepted".to_string(),
+        LinearVerdict::Uncovered(why) => format!("uncovered:{why}"),
+        LinearVerdict::Mismatch { why, .. } => format!("mismatch:{why}"),
+    };
+    if mode == LinearCheckMode::Off {
+        return (Ok(f), Some(label));
+    }
     match verdict {
         LinearVerdict::Accepted(_) => {
             LINEAR_CHECK_STATS[0].fetch_add(1, Relaxed);
@@ -1559,10 +1587,11 @@ pub fn linear_check_selected(
         LinearVerdict::Uncovered(why) => {
             LINEAR_CHECK_STATS[1].fetch_add(1, Relaxed);
             if mode == LinearCheckMode::Strict {
-                return Err(CompileError::new(
+                let e = CompileError::new(
                     "linear_check",
                     format!("function {} outside the linear-check fragment ({why})", i),
-                ));
+                );
+                return (Err(e), Some(label));
             }
         }
         LinearVerdict::Mismatch {
@@ -1576,12 +1605,12 @@ pub fn linear_check_selected(
                 "linear_check: {why} (function {i} block {block} instr {instr} op {pc})"
             );
             if mode == LinearCheckMode::On || mode == LinearCheckMode::Strict {
-                return Err(CompileError::new("linear_check", m));
+                return (Err(CompileError::new("linear_check", m)), Some(label));
             }
             eprintln!("beamc: {m}");
         }
     }
-    Ok(f)
+    (Ok(f), Some(label))
 }
 
 /// Counters of the selection validator (report mode).
@@ -1600,10 +1629,28 @@ pub fn verify_selected_function(
     nothrow: &[bool],
     match_ctx: u64,
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
+    verify_selected_labelled(low, i, target, selected, nothrow, match_ctx).0
+}
+
+/// [`verify_selected_function`], also returning the gate report verdict (`None`: not run).
+fn verify_selected_labelled(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    nothrow: &[bool],
+    match_ctx: u64,
+) -> (
+    Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    Option<String>,
+) {
     let mode = verify_selection_mode();
-    let f = selected?;
+    let f = match selected {
+        Ok(f) => f,
+        Err(e) => return (Err(e), None),
+    };
     if mode == VerifySelectionMode::Off {
-        return Ok(f);
+        return (Ok(f), None);
     }
     use std::sync::atomic::Ordering::Relaxed;
     // The validator runs by default: a bug in it must not abort a `report` build.
@@ -1619,25 +1666,238 @@ pub fn verify_selected_function(
     match verdict {
         Ok(v) if v.covered => {
             VERIFY_SELECTION_STATS[0].fetch_add(1, Relaxed);
+            (Ok(f), Some("accepted".to_string()))
         }
         Ok(v) => {
             VERIFY_SELECTION_STATS[1].fetch_add(1, Relaxed);
+            let form = beamc_core::mach_verify::form_name(v.form);
+            let label = format!("uncovered:{form}");
             if mode == VerifySelectionMode::Strict {
                 let mut m = String::from("function not covered by the selection validator (form ");
-                m.push_str(beamc_core::mach_verify::form_name(v.form));
+                m.push_str(form);
                 m.push(')');
-                return Err(CompileError::new("verify_selection", m));
+                return (Err(CompileError::new("verify_selection", m)), Some(label));
             }
+            (Ok(f), Some(label))
         }
         Err(e) => {
             VERIFY_SELECTION_STATS[2].fetch_add(1, Relaxed);
+            let why = e.message.strip_prefix("verify_selection: ").unwrap_or(&e.message);
+            let label = format!("mismatch:{why}");
             if mode == VerifySelectionMode::On || mode == VerifySelectionMode::Strict {
-                return Err(e);
+                return (Err(e), Some(label));
             }
             eprintln!("beamc: {}", e.message);
+            (Ok(f), Some(label))
         }
     }
-    Ok(f)
+}
+
+/// The selection gates of one function, in order: `verify_selection`, then the linear checker
+/// (each a no-op when its gate is off), recording the function in the gate report when one is
+/// requested (`BEAMC_GATE_REPORT`). Every selected function passes here.
+pub fn gate_selected_function(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    nothrow: &[bool],
+    match_ctx: u64,
+) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
+    let report = gate_report_enabled();
+    let selected_ok = selected.is_ok();
+    let (f, sel) = verify_selected_labelled(low, i, target, selected, nothrow, match_ctx);
+    let (f, lin) = linear_check_labelled(low, i, target, f, match_ctx, report);
+    if report && selected_ok {
+        gate_report_function(low, i, target, lin.as_deref(), sel.as_deref());
+    }
+    f
+}
+
+// ---------------------------------------------------------------------------------------------
+// Per-function gate report (`BEAMC_GATE_REPORT=<path>`).
+// ---------------------------------------------------------------------------------------------
+
+/// Header of the gate report: one row per selected function and target.
+///
+/// * `module`, `function` (`mod:fun/arity`), `target` (the selection target: `x86_64-linux`,
+///   `aarch64-linux`, `aarch64-macos`; OpenBSD builds share the Linux one);
+/// * `linear`: `accepted`, `uncovered:<reason>` or `mismatch:<reason>` (the linear checker runs
+///   for the report even when `BEAMC_LINEAR_CHECK` is off; it is cheap and never fails the build
+///   then); `-` when it did not run (the selection or an earlier fail-closed gate failed);
+/// * `verify_selection`: likewise, `-` when `BEAMC_VERIFY_SELECTION` is off;
+/// * `module_info`: `1` for `module_info/0` and `module_info/1`, else `0`;
+/// * `index`: the function's index in the compiled program. Names are not unique: the optimizer's
+///   clones (dual-ABI entries, specializations) keep their origin's `mod:fun/arity`, so rows of
+///   one build are told apart by `(function, index)`.
+///
+/// A function whose code came from the backend cache is not selected nor checked in this build:
+/// its row says `cached` in both verdict columns. A whole object served from the cache (program,
+/// pre-tree-shake or executable object hit) selects nothing: one row with module and function `*`
+/// and `cached:<program|pre-treeshake|exe-object>` verdicts stands for all of it (`module_info`
+/// and `index` `-`; `target` `-` for Wasm). Rows are appended as functions finish (in no
+/// particular order).
+///
+/// One path per process: the file is created (truncated) when the build starts, so two processes
+/// given the same path overwrite each other's rows; give each process its own path (e.g. one per
+/// module) and concatenate. An I/O error (create or write) fails the build (`beamc` exits
+/// non-zero after reporting it once). `--certified` builds do not select through this pipeline
+/// and refuse `BEAMC_GATE_REPORT`.
+pub const GATE_REPORT_HEADER: &str =
+    "module\tfunction\ttarget\tlinear\tverify_selection\tmodule_info\tindex";
+
+/// The report file: `None` when no report is requested; `Some(None)` when it was requested but
+/// could not be created (the failure is recorded, see [`gate_report_failed`]). Opened once per
+/// process: created (truncating an old report) with its header written, by [`gate_report_init`]
+/// at the start of a build, or by the first row a library caller writes.
+fn gate_report_file() -> Option<&'static Mutex<Option<std::fs::File>>> {
+    static FILE: std::sync::OnceLock<Option<Mutex<Option<std::fs::File>>>> =
+        std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        use std::io::Write as _;
+        let path = std::env::var_os("BEAMC_GATE_REPORT").filter(|v| !v.is_empty())?;
+        let opened = std::fs::File::create(&path)
+            .and_then(|mut f| writeln!(f, "{GATE_REPORT_HEADER}").map(|()| f));
+        match opened {
+            Ok(f) => Some(Mutex::new(Some(f))),
+            Err(e) => {
+                gate_report_error(&format!(
+                    "cannot create {}: {e}",
+                    std::path::Path::new(&path).display()
+                ));
+                Some(Mutex::new(None))
+            }
+        }
+    })
+    .as_ref()
+}
+
+static GATE_REPORT_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Record a report I/O failure; the first one is printed, later ones only keep the flag set.
+fn gate_report_error(msg: &str) {
+    if !GATE_REPORT_FAILED.swap(true, Ordering::SeqCst) {
+        eprintln!("beamc: BEAMC_GATE_REPORT: {msg}; the report is incomplete");
+    }
+}
+
+/// Some write to the gate report failed in this process (the build must not succeed).
+pub fn gate_report_failed() -> bool {
+    GATE_REPORT_FAILED.load(Ordering::SeqCst)
+}
+
+/// `BEAMC_GATE_REPORT` is set to a non-empty path (does not open it).
+pub fn gate_report_requested() -> bool {
+    std::env::var_os("BEAMC_GATE_REPORT").is_some_and(|v| !v.is_empty())
+}
+
+/// Start of a build: when a report is requested, create it now (truncating a report left by an
+/// earlier build, so a build that fails before selecting anything leaves a header-only file,
+/// never a stale one) and write its header. `Ok(true)`: a report is being written.
+pub fn gate_report_init() -> Result<bool, String> {
+    let on = gate_report_file().is_some();
+    if gate_report_failed() {
+        return Err("BEAMC_GATE_REPORT: the report file could not be created".into());
+    }
+    Ok(on)
+}
+
+/// `BEAMC_GATE_REPORT` is set (and not empty).
+pub fn gate_report_enabled() -> bool {
+    gate_report_file().is_some()
+}
+
+/// Name of a selection target in the gate report.
+pub fn gate_report_target(target: beamc_core::Target) -> &'static str {
+    match target {
+        beamc_core::Target::LinuxX86_64 => "x86_64-linux",
+        beamc_core::Target::LinuxAArch64 => "aarch64-linux",
+        beamc_core::Target::MacOSAArch64 => "aarch64-macos",
+    }
+}
+
+/// One report field: tabs, newlines and backslashes escaped (atoms may contain them).
+fn gate_report_field(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+}
+
+/// One report row (fields escaped), `line` without the newline.
+pub fn gate_report_line(fields: &[&str]) -> String {
+    let mut line = String::new();
+    for (k, f) in fields.iter().enumerate() {
+        if k > 0 {
+            line.push('\t');
+        }
+        gate_report_field(&mut line, f);
+    }
+    line
+}
+
+fn gate_report_write(line: &str) {
+    use std::io::Write as _;
+    let Some(file) = gate_report_file() else {
+        return;
+    };
+    let mut guard = file.lock().unwrap_or_else(|e| e.into_inner());
+    // `None`: creation failed, already recorded.
+    if let Some(f) = guard.as_mut() {
+        if let Err(e) = writeln!(f, "{line}") {
+            gate_report_error(&format!("write failed: {e}"));
+        }
+    }
+}
+
+/// Record one selected function (`linear` / `verify_selection` verdicts, `None`: not run).
+fn gate_report_function(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+    linear: Option<&str>,
+    verify_selection: Option<&str>,
+) {
+    let f = &low.functions[i].ssa;
+    let atom = |a: u32| low.atom_table.get(a as usize).map_or("?", |s| s.as_str());
+    let module = atom(f.mod_atom);
+    let fun = atom(f.fun_atom);
+    let name = format!("{module}:{fun}/{}", f.arity);
+    let module_info = if fun == "module_info" && f.arity <= 1 { "1" } else { "0" };
+    gate_report_write(&gate_report_line(&[
+        module,
+        &name,
+        gate_report_target(target),
+        linear.unwrap_or("-"),
+        verify_selection.unwrap_or("-"),
+        module_info,
+        &i.to_string(),
+    ]));
+}
+
+/// Record a function whose selected code came from the backend cache (not checked here).
+pub fn gate_report_cached_function(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+) {
+    if gate_report_enabled() {
+        gate_report_function(low, i, target, Some("cached"), Some("cached"));
+    }
+}
+
+/// Record a whole object served from the cache (`what`: which cache), nothing selected.
+pub fn gate_report_cached_object(target: Option<beamc_core::Target>, what: &str) {
+    if gate_report_enabled() {
+        let t = target.map_or("-", gate_report_target);
+        let v = format!("cached:{what}");
+        gate_report_write(&gate_report_line(&["*", "*", t, &v, &v, "-", "-"]));
+    }
 }
 
 pub fn select_program_par_with_external(
@@ -1660,8 +1920,7 @@ pub fn select_program_par_with_external(
             compact_cold[i],
             match_ctx_params[i],
         );
-        let f = verify_selected_function(low, i, target, f, &nothrow, match_ctx_params[i]);
-        linear_check_selected(low, i, target, f, match_ctx_params[i])
+        gate_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {

@@ -2527,6 +2527,7 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
         if let Some(pre) = predecoded {
             drop_in_background(pre);
         }
+        pipeline::gate_report_cached_object(Some(target), "program");
         t.mark("cas.program_lookup");
         return Ok((
             bytes,
