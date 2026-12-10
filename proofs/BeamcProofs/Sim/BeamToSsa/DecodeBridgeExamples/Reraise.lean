@@ -35,7 +35,7 @@ private theorem reraiseDecode32 (width : System.Platform.numBits = 32) :
   have hasExports : core.option.Option.is_none reraiseChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some reraiseChunks.line = false := rfl
   have valid := validModule
-  simp only [beam.decode_module, reraiseSplitChunks, reraiseParseAtoms, reraiseReadCode, reraiseParseCode,
+  simp only [beam.decode_module, beam.decode_module_raw, reraiseSplitChunks, reraiseParseAtoms, reraiseReadCode, reraiseParseCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   cbv
@@ -47,7 +47,7 @@ private theorem reraiseDecode64 (width : System.Platform.numBits = 64) :
   have hasExports : core.option.Option.is_none reraiseChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some reraiseChunks.line = false := rfl
   have valid := validModule
-  simp only [beam.decode_module, reraiseSplitChunks, reraiseParseAtoms, reraiseReadCode, reraiseParseCode,
+  simp only [beam.decode_module, beam.decode_module_raw, reraiseSplitChunks, reraiseParseAtoms, reraiseReadCode, reraiseParseCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   cbv

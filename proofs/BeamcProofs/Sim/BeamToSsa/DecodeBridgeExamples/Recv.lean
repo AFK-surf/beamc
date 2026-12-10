@@ -33,7 +33,7 @@ theorem recvDecode :
   have hasExports : core.option.Option.is_none recvChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some recvChunks.line = false := rfl
   have valid := validModule
-  simp only [beam.decode_module, splitChunks, parseAtoms, recvReadCode, recvParseCode,
+  simp only [beam.decode_module, beam.decode_module_raw, splitChunks, parseAtoms, recvReadCode, recvParseCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   rcases System.Platform.numBits_eq with h | h <;> cbv

@@ -35,7 +35,7 @@ theorem localCallsDecode :
   have hasExports : core.option.Option.is_none localCallsChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some localCallsChunks.line = false := rfl
   have valid := validModule
-  simp only [beam.decode_module, localCallsSplitChunks, localCallsParseAtoms, localCallsReadCode, localCallsParseCode,
+  simp only [beam.decode_module, beam.decode_module_raw, localCallsSplitChunks, localCallsParseAtoms, localCallsReadCode, localCallsParseCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
   rcases System.Platform.numBits_eq with h | h <;> cbv

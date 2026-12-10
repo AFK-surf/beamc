@@ -74,7 +74,7 @@ theorem loopBeamBytes_decode :
   have hasExports : core.option.Option.is_none loopChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some loopChunks.line = false := rfl
   have valid := loopValid
-  simp only [beam.decode_module, loopSplit, loopAtoms, loopReadCode,
+  simp only [beam.decode_module, beam.decode_module_raw, loopSplit, loopAtoms, loopReadCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false, loopCode,
     loopReadExports, loopExports, loopReadImports, loopImports,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]

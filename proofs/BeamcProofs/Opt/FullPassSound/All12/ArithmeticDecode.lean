@@ -55,7 +55,7 @@ theorem arithConstBytes_decode :
   have hasImports : core.option.Option.is_none arithConstChunks.impt = false := rfl
   have hasExports : core.option.Option.is_none arithConstChunks.expt = false := rfl
   have noLineTable : core.option.Option.is_some arithConstChunks.line = false := rfl
-  simp only [beam.decode_module, arithConstChunksEval, arithConstAtomsEval,
+  simp only [beam.decode_module, beam.decode_module_raw, arithConstChunksEval, arithConstAtomsEval,
     arithConstReadCode, hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false,
     arithConstCodeEval, readExports, parseExports, readLocalEmpty, parseLocalEmpty,
     readImports, parseImports, readEmptyStrings,

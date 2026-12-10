@@ -29,7 +29,7 @@ theorem inlineBeamBytes_decode : beam.decode_module inlineBeamBytes = ok (.Ok in
   have noLocals : beam.chunk_data inlineBeamBytes Inline.chunks.loct = ok none := rfl
   have parseLocals : beam.parse_exports none inlineBeamModule.atoms.deref =
       ok (.Ok inlineBeamModule.locals) := rfl
-  simp only [beam.decode_module, Inline.chunksEval, Inline.atomsEval, Inline.readCode,
+  simp only [beam.decode_module, beam.decode_module_raw, Inline.chunksEval, Inline.atomsEval, Inline.readCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false, Inline.codeEval,
     Inline.readExport, Inline.parseExports, noLocals, parseLocals, Inline.readImport, Inline.parseImports,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
@@ -47,7 +47,7 @@ theorem tcoBeamBytes_decode : beam.decode_module tcoBeamBytes = ok (.Ok tcoBeamM
   have noLocals : beam.chunk_data tcoBeamBytes TailCall.chunks.loct = ok none := rfl
   have parseLocals : beam.parse_exports none tcoBeamModule.atoms.deref =
       ok (.Ok tcoBeamModule.locals) := rfl
-  simp only [beam.decode_module, TailCall.chunksEval, TailCall.atomsEval, TailCall.readCode,
+  simp only [beam.decode_module, beam.decode_module_raw, TailCall.chunksEval, TailCall.atomsEval, TailCall.readCode,
     hasImports, hasExports, noLineTable, Bool.false_eq_true, ite_false, TailCall.codeEval,
     TailCall.readExport, TailCall.parseExports, noLocals, parseLocals, TailCall.readImport, TailCall.parseImports,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok]

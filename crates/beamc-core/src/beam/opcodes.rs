@@ -28,7 +28,8 @@ pub struct OpInfo {
     pub name: &'static str,
     pub arity: u8,
     pub spec: &'static str,
-    /// Opcode is no longer emitted by OTP >= 23 compilers and is rejected by the OTP 29 loader.
+    /// Rejected by the OTP 29 loader (no longer emitted by OTP >= 23 compilers); `validate`
+    /// rejects every instruction with this flag, so the rule is exactly the loader's.
     pub obsolete: bool,
 }
 
@@ -273,13 +274,13 @@ pub const OPCODES: [OpInfo; 192] = [
         name: "allocate_zero",
         arity: 2,
         spec: "UU",
-        obsolete: false,
+        obsolete: true,
     },
     OpInfo {
         name: "allocate_heap_zero",
         arity: 3,
         spec: "UMU",
-        obsolete: false,
+        obsolete: true,
     },
     OpInfo {
         name: "test_heap",
@@ -291,7 +292,7 @@ pub const OPCODES: [OpInfo; 192] = [
         name: "init",
         arity: 1,
         spec: "D",
-        obsolete: false,
+        obsolete: true,
     },
     OpInfo {
         name: "deallocate",
@@ -753,13 +754,13 @@ pub const OPCODES: [OpInfo; 192] = [
         name: "fclearerror",
         arity: 0,
         spec: "",
-        obsolete: false,
+        obsolete: true,
     },
     OpInfo {
         name: "fcheckerror",
         arity: 1,
         spec: "L",
-        obsolete: false,
+        obsolete: true,
     },
     OpInfo {
         name: "fmove",
@@ -975,7 +976,7 @@ pub const OPCODES: [OpInfo; 192] = [
         name: "bs_test_unit",
         arity: 3,
         spec: "LSU",
-        obsolete: false,
+        obsolete: true,
     },
     OpInfo {
         name: "bs_match_string",

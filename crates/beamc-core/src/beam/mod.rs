@@ -24,6 +24,7 @@
 
 pub mod etf;
 pub mod inflate;
+pub mod keys;
 pub mod opcodes;
 pub mod reader;
 mod validate;
@@ -1197,8 +1198,17 @@ pub fn take_reflection_chunks(module: &mut BeamModule) -> (Vec<u8>, Vec<u8>) {
     (attr, cinf)
 }
 
-/// Decode an OTP 29 `.beam` IFF file into a validated `BeamModule`.
+/// Decode an OTP 29 `.beam` IFF file into a validated `BeamModule`: `decode_module_raw`, then
+/// `validate::validate_module` on its result. Kept as these two steps so that "decoded" implies
+/// "validated" by one bind (the Lean proofs about `validate_module` rely on it).
 pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
+    let module = decode_module_raw(bytes)?;
+    validate::validate_module(&module)?;
+    Ok(module)
+}
+
+/// Parse the chunks of a `.beam` file into a `BeamModule`, without `validate_module`.
+fn decode_module_raw(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     let chunks = split_chunks(bytes)?;
     let atoms = parse_atoms(bytes, &chunks)?;
     let code_data = match chunk_data(bytes, chunks.code) {
@@ -1255,7 +1265,6 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
         nifs,
         code_format,
     };
-    validate::validate_module(&module)?;
     Ok(module)
 }
 
