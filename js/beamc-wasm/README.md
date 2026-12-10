@@ -461,6 +461,35 @@ ok = beamc_wasm_tcp:shutdown(S),                     % half-close; read on until
 eof = beamc_wasm_tcp:recv(S, 5000).
 ```
 
+A process that receives the connection's messages itself, as with `gen_tcp`'s active mode (a
+`gen_server` that pipelines requests, say), passes each message to
+`beamc_wasm_tcp:message(Port, Msg)`: `{ok, Data}`, `eof`, `closed` or `{error, Reason}` as
+`recv/2` answers, `ignore` for an internal frame it has handled (credit, a read delivered), or
+`unknown` for a message that is not this connection's, `{'EXIT', Port, _}` included (a
+process that traps exits gets it after the result that ended the connection: ignore it). It is the same frame handling as
+`recv/2`, which waits for messages and passes them to it. Calling it consumes the data and
+grants the host credit for more, so data still in the mailbox stays within the receive
+window; `send/2` in the same process takes only credit from the mailbox. Before a STARTTLS
+upgrade the host reads only when asked and `message/2` never asks: use `recv/2` until
+`starttls/2` has returned, or no data arrives. A connection's state is kept in the process that connected it, so
+use it there (a `gen_server` connects in `init/1`).
+
+```erlang
+handle_info(Msg, #{sock := S} = State) ->
+    case beamc_wasm_tcp:message(S, Msg) of
+        {ok, Data} -> {noreply, parse(Data, State)};
+        ignore -> {noreply, State};
+        unknown -> {noreply, State};
+        Ended -> {stop, Ended, State}              % eof, closed or {error, Reason}
+    end.
+```
+
+On Workers, an open TCP socket keeps a Durable Object in memory, and billed for duration, for
+up to 15 minutes per connection, idle or not; after that the socket goes on working but no
+longer keeps the object from being evicted
+([TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/#considerations),
+[Durable Object lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)).
+
 A driver instance serves one reactor: create one `wsDriver` and one `tcpDriver` per reactor
 and do not share them.
 

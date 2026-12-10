@@ -270,6 +270,19 @@ scenario("grant-fail") ->
     {error, eio} = beamc_wasm_rpc:recv(Rpc, 5000),
     send(Ctl, <<"grant-fail:ok">>);
 
+scenario("tcp-active") ->
+    %% A process that takes the connection's messages itself, as with gen_tcp's active mode,
+    %% through beamc_wasm_tcp:message/2. The window is 1,000 bytes and the peer sends 3,000:
+    %% they arrive because each message/2 grants its data back. Then eof, and closed once this
+    %% side shuts down too.
+    Ctl = ctl(),
+    {ok, S} = beamc_wasm_tcp:connect("fake.example", 1, #{window => 1000}),
+    Data = active_until_eof(S, []),
+    3000 = byte_size(Data),
+    ok = beamc_wasm_tcp:shutdown(S),
+    closed = active_next(S),
+    send(Ctl, <<"tcp-active:ok">>);
+
 scenario("golden") ->
     Ctl = ctl(),
     %% Generated from test/vectors.json by test/gen-vectors-erl.mjs.
@@ -605,6 +618,23 @@ oom() ->
     Held = case get(oom_held) of undefined -> []; L -> L end,
     put(oom_held, [binary:copy(<<(length(Held)):32>>, 262144) | Held]),
     oom().
+
+active_until_eof(S, Acc) ->
+    case active_next(S) of
+        {ok, Data} -> active_until_eof(S, [Acc | Data]);
+        eof -> iolist_to_binary(Acc)
+    end.
+
+active_next(S) ->
+    receive
+        Msg ->
+            case beamc_wasm_tcp:message(S, Msg) of
+                ignore -> active_next(S);
+                Result -> Result
+            end
+    after 5000 ->
+        error(stalled)
+    end.
 
 ctl() ->
     erlang:open_port({host, "test:ctl"}, [binary]).
