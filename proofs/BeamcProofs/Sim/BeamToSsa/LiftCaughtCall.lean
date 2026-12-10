@@ -11,7 +11,7 @@ open Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps)
 
-open private callEdge from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (callEdge)
 
 /-- A boxed direct call installed by the extended linker uses the resolved
 callee PC and slots. Its independent exception edge can be a direct

@@ -15,7 +15,7 @@ open MergeBlocksEntry MergeBlocksPreds
 open BeamcProofs.Opt.FullPassSound.Gvn (RewrittenBlocks)
 open BeamcProofs.Ssa (bind_eq_ok)
 
-open private callEdge from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (callEdge)
 open private protected_call_exit linked_protected_call
   from BeamcProofs.Sim.EndToEnd.LiftOptimizerHandlerCompaction
 

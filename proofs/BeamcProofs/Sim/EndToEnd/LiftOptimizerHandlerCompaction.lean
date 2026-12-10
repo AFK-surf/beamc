@@ -10,7 +10,7 @@ open Aeneas Aeneas.Std BeamcCore.Opt Result
 open Spec FullMachine
 open BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted
-open private callEdge from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (callEdge)
 
 variable {World : Type}
 
