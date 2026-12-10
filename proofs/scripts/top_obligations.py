@@ -81,6 +81,8 @@ OPT_EXT_ITEMS = [
 # (Continuation.callHandler); LiftSsaExt still keeps it in the saved frame and reads it back through the
 # program-dependent `returnCaller` (Sim/BeamToSsa/LiftSsaExt.lean). The two encodings are not yet bridged.
 LIFT_BRIDGE = "LIFT-CAUGHTCALL-BRIDGE: relate LiftSsaExt's caughtCall encoding (handler in the saved frame, returnCaller) to FullSsa's (Continuation.callHandler)"
+# Split out of liftHop (L2-L4); Front C does not count it again when decomposing liftHop.
+LIFT_COVER_NEW = "LIFT-COVER-NEW: source instructions newly modelled by the reference semantics (F3 96-102, F4 67/191, F5 118/133/138-143) have no continuing or stop sites in LiftReverse.Coverage (owner: Front C; split from liftHop L2-L4)"
 
 
 # Layer 4: DRIVER expanded (non-mechanical).
@@ -148,17 +150,17 @@ INPUT_OWNERS = {
 SCOPE_FRAGMENT_OWNERS = {
     "frame": "F1 frame (13, 136, 172; 14/15 rejected by the OTP 29 loader): F-A PR-1",
     "typeTests": "F2 type tests: F-A PR-1",
-    "floats": "F3 floats incl. FReg (96-102; 94/95 rejected by the OTP 29 loader): F-B 'float register opcodes'",
-    "tupleRecord": "F4 set_tuple_element / get_record_field: F-B 'set_tuple_element, get_record_field and OTP record model'",
-    "bits": "F5 bit syntax (118, 133, 138-143): F-B 'UTF, float and writable bitstring opcodes'",
+    "floats": "F3 floats incl. FReg (96-102): reference semantics modelled by F-B #1050 (lift coverage: LIFT-COVER-NEW); 94/95 are refused by the OTP 29 loader, a faithful refusal outside this row",
+    "tupleRecord": "F4 set_tuple_element / get_record_field: reference semantics modelled by F-B #1050 (lift coverage: LIFT-COVER-NEW)",
+    "bits": "F5 bit syntax (118, 133, 138-143): reference semantics modelled by F-B #1050 (lift coverage: LIFT-COVER-NEW); UTF segment construction in bs_create_bin and the obsolete bs_put_utf* / bs_utf*_size stay refused",
     "timeout": "F6 timeout: F-A PR-1",
     "metadata": "F7 nif_start / on_load: F-A PR-3",
     "testHeap": "S1 test_heap with an allocation list: F-A PR-1",
-    "startMatch": "S2 bs_start_match4 fail atom resume: F-B bitstring PR",
-    "bitFlags": "S3 native / unusual flags: F-B bitstring PR",
-    "createBin": "S4 bs_create_bin unit / all / system_limit: F-B bitstring PR",
+    "startMatch": "S2 bs_start_match4 fail atom resume: reference semantics modelled by F-B #1050",
+    "bitFlags": "S3 flags: native modelled by F-B #1050; flag bits outside {2, 4, 16} and improper flag lists are not modelled",
+    "createBin": "S4 bs_create_bin integer unit / literal all / system_limit: reference semantics modelled by F-B #1050",
     "bsMatch": "S5 bs_match =:= value >= 2^width: F-B proposes a faithful refusal (the OTP loader merges adjacent =:=, erlc does not produce it); stays counted until the lead rules",
-    "putRecord": "S6 put_record external / {M,N} of another module (whole-program record table in projectModules): F-B record PR",
+    "putRecord": "S6 put_record: '_' update, local and own-module {M,N} creation modelled by F-B #1050; creation of another module's record needs the whole-program record table in projectModules (F-B follow-up PR)",
     "fieldLists": "S7 odd-length field lists: unowned",
     "atomsUnique": "U1 atom names distinct: E1 relaxes the reference (OTP accepts duplicates), after this PR",
     "exportsUnique": "U2 export keys distinct: beamc rejects at encode, invisible in Lean; pending the lead",
@@ -634,6 +636,7 @@ def main(obligations_file):
         ("OPT-EXT: optimizer pass theorems restricted to reference programs", len(OPT_EXT_ITEMS),
          "non-mechanical, rows with file:line"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
+        (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
@@ -715,6 +718,7 @@ def main(obligations_file):
     for name, kind, where in OPT_EXT_ITEMS:
         print("    %-46s [%s] %s" % (name, kind, where))
     print("  " + LIFT_BRIDGE)
+    print("  " + LIFT_COVER_NEW)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
