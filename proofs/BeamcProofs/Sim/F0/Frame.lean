@@ -168,7 +168,11 @@ theorem exit_frame {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp
       rw [toNat_add_small _ _ (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega),
         BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
       omega
-    refine ⟨m2, Run.single eExit, rfl, ?_, rfl, rfl, spM2,
+    have dExit : Det arch abi prog tbl runtime { s with m := m1, proc := p } []
+        { s with m := m2, proc := p } :=
+      step_frameExit (s := { s with m := m1, proc := p }) rel.running
+        (opAt_of hops (by show ops[m1.pc]? = _; exact hexit)) frNe post
+    refine ⟨m2, Run.single eExit dExit, rfl, ?_, rfl, rfl, spM2,
       fun r sp notCsr notLr => exitRegs_other sp (fun h => notCsr (savedSub _ h)) notLr⟩
     rcases archOk.ra with ⟨hra, hlr, hpush⟩ | ⟨r, slot, hra, hlr, -, -, -, -, -, hslot, hpush⟩
     · have loc : raLoc arch prog s bootSp 0 = .slot (entrySpAt s bootSp 0) := by

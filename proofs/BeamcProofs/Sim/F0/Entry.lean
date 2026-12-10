@@ -118,17 +118,17 @@ def EnterStep (arch : Arch) (prog : Prog) (ops : List mach.MachOp) (u : MachEv.S
     ops[u.m.pc]? = some (.FrameEnter fr) ∧
     FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
 
-/-- The frame step is a `MachEv` run. -/
-theorem enterStep_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+/-- The frame step is nothing (zero frame) or a `MachEv` step (`FrameEnter`, not determined:
+the spill area it leaves is any). -/
+theorem enterStep_step {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {ops : List mach.MachOp} {u : MachEv.State W} {m' : MState} {ent : Bool}
     (running : u.outcome = .running) (hops : prog.funcs[u.func]? = some ops)
     (step : EnterStep arch prog ops u m' ent) :
-    Run arch abi prog tbl runtime u [] { u with m := m', entered := ent } := by
+    (m' = u.m ∧ ent = u.entered) ∨
+      MachEvStep arch abi prog tbl runtime u [] { u with m := m', entered := ent } := by
   rcases step with ⟨-, rfl, rfl⟩ | ⟨hf, rfl, fr, hfr, hop, post⟩
-  · exact Run.refl _
-  · have e : MachEvStep arch abi prog tbl runtime u [] { u with m := m', entered := true } :=
-      .frameEnter running (opAt_of hops hop) (by rw [hfr]; exact hf) post
-    exact Run.single e
+  · exact .inl ⟨rfl, rfl⟩
+  · exact .inr (.frameEnter running (opAt_of hops hop) (by rw [hfr]; exact hf) post)
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
   {s0 u : MachEv.State W} {fc : FuncCert}
@@ -137,7 +137,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
 what the frame step leaves: SP lowered by the frame (or not), the other registers, the words
 outside the new frame and the heap view kept, and the return address where `MachRel` looks. -/
 theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (pre : PreFrame arch abi prog s0 u)
     (hfc : cert.funcs u.func = some fc) {ops moves : List mach.MachOp}
     (hops : prog.funcs[u.func]? = some ops) (movesOk : ∀ op ∈ moves, MoveOk arch abi prog u.func op)
@@ -191,7 +191,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     stackYoung := sep2,
     ctxw := sep3 }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves
       ({ u with m := m', entered := ent } : MachEv.State W) pre.running hops laid movesOk env1
   -- `ctx` words other than the x registers are kept.
   have ctxKept : ∀ f, (∀ i, f ≠ .xReg i) →
@@ -294,7 +294,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
 `FrameEnter` post-state) and the moves, `MachRel` holds between the first row's boundary and the
 initial source state, with the boot SP as the entry SP. -/
 theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (pre : PreFrame arch abi prog s0 u)
     (hfc : cert.funcs u.func = some fc) {ops moves : List mach.MachOp}
     (ok : EntryBodyOk arch abi prog u.func fc ops moves u.m.pc)
@@ -322,7 +322,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
   · -- No frame.
     rcases ok.frame with ⟨-, hkb, laid⟩ | ⟨hf', -⟩
     swap; · exact absurd hf hf'
-    refine entry_after archOk abiOk hv pre hfc ok.funcs ok.movesOk ok.locs process args count
+    refine entry_after archOk abiOk hv pok pre hfc ok.funcs ok.movesOk ok.locs process args count
       argsRepr typed0 world0 mail0 (m' := u.m) (ent := u.entered) (by rw [hf]; rfl)
       (by rw [pre.notEntered]; rfl) (fun _ _ => rfl) (fun _ _ _ => rfl) rfl (.inr hf) rfl laid hkb ?_
     intro m2 keep2 untouched2
@@ -379,7 +379,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
       · exact .inl h
       · exact .inr (by rw [spNat]; omega)
     have bigFits := (fits u.func).resolve_left hf
-    refine entry_after archOk abiOk hv pre hfc ok.funcs ok.movesOk ok.locs process args count
+    refine entry_after archOk abiOk hv pok pre hfc ok.funcs ok.movesOk ok.locs process args count
       argsRepr typed0 world0 mail0 (m' := m') (ent := true) (by rw [spNat]; omega)
       (by rw [if_pos rfl, psp]; rfl) pregs mem' (by rw [penv]) (.inl rfl)
       (by
